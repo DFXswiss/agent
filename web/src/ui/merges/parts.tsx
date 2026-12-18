@@ -32,8 +32,6 @@ export function ChangeFailed({ failure, testId }: { readonly failure: ChangeFail
   );
 }
 
-/** The name of a person, or the words for one whose name the browser does not know (calm pages C9: never the bare
- *  ID); the ID only on demand, behind the shared copy control. */
 const FIELD = 'min-h-11 rounded border border-gray-400 px-2';
 
 /** The choice of one person of `candidates` in a form (a grant, a merge manager), with its label. An option holds
@@ -78,6 +76,8 @@ export function PersonSelect({
   );
 }
 
+/** The name of a person, or the words for one whose name the browser does not know (calm pages C9: never the bare
+ *  ID); the ID only on demand, behind the shared copy control. */
 export function PersonName({
   org,
   id,

@@ -15,6 +15,7 @@ import type { PlatformConfig } from '../../src/core/config/check';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setConfig } from '../../src/core/store/slices/config';
+import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import { I18nProvider } from '../../src/ui/i18n';
 import { MergeGrantsSection } from '../../src/ui/merges/MergeGrantsSection';
 import { MergeManagersSection } from '../../src/ui/merges/MergeManagersSection';
@@ -26,17 +27,29 @@ import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
 import { emptyBrowser, mount } from './chat-world';
 
-// a person whose name the browser knows: `named.on` makes every person "Olga" for one test (the directory comes from
-// signed profile events, which these tests do not write)
-const named = vi.hoisted(() => ({ on: false }));
-vi.mock('../../src/ui/names/names', async (original) => {
-  const real = await original<typeof import('../../src/ui/names/names')>();
-  return {
-    ...real,
-    knownPersonName: (...args: Parameters<typeof real.knownPersonName>) =>
-      named.on ? 'Olga' : real.knownPersonName(...args),
+let profileSeq = 1;
+
+/** A verified `member.profile` of `user` in the org scope: the directory then knows the name. */
+function profile(t: TaskWorld, user: string, name: string): EventEntry {
+  const header = {
+    id: `p${profileSeq}`,
+    kind: 'member.profile',
+    ref: user,
+    author: user,
+    ts: '2026-12-18T09:00:00.000Z',
   };
-});
+  return {
+    org: t.org,
+    scopeId: t.org,
+    scopeSeq: profileSeq++,
+    receivedAt: null,
+    event: { header },
+    status: 'verified',
+    code: null,
+    header,
+    body: { display_name: name },
+  } as EventEntry;
+}
 
 const HEAD = 'a'.repeat(40);
 const NEW_HEAD = 'b'.repeat(40);
@@ -941,17 +954,14 @@ describe('merge managers', () => {
     expect(screen.getByTestId('merge.managers').textContent).not.toContain(OTHER);
   });
 
-  it('names a known person by name in the list and in the form', async () => {
+  it('names a known person by name in the list, the end menu and the form', async () => {
     const t = await taskWorld();
-    named.on = true;
-    try {
-      serveManagers(t, [manager(t)]);
-      renderManagers(t, true, [OTHER]);
-      expect(await screen.findByTestId('merge.managers.person.name')).toHaveTextContent('Olga');
-      expect(within(screen.getByTestId('merge.managers.person')).getByRole('option')).toHaveTextContent('Olga');
-    } finally {
-      named.on = false;
-    }
+    act(() => putEvents(t.store, t.org, [profile(t, t.me.id, 'Olga'), profile(t, OTHER, 'Bob')]));
+    serveManagers(t, [manager(t)]);
+    renderManagers(t, true, [OTHER]);
+    expect(await screen.findByTestId('merge.managers.person.name')).toHaveTextContent('Olga');
+    expect(screen.getByTestId('merge.managers.end.actions.more')).toHaveAccessibleName('End: Olga');
+    expect(within(screen.getByTestId('merge.managers.person')).getByRole('option')).toHaveTextContent('Bob');
   });
 
   it('lets an admin appoint a person who is none yet, and end a right only after the confirmation', async () => {
