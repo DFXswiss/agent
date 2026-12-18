@@ -1175,6 +1175,7 @@
    "MAX_NUMBER": "integer"
   },
   "src/agent_runner/github/pages.py": {
+   "MAX_COMMENT_DEPTH": "page",
    "MAX_PAGE": "time"
   },
   "src/agent_runner/github/pull_list.py": {
@@ -1398,6 +1399,7 @@
    "MAX_DECISIONS": "answer",
    "MAX_GITHUB_ID": "integer",
    "MAX_BODY_OFFSET": "size",
+   "MAX_COMMENT_DEPTH": "page",
    "MAX_LABELS": "answer",
    "MAX_NUMBER": "integer",
    "MAX_PAGE": "time",

@@ -23,7 +23,7 @@ import httpx
 import pytest
 
 from agent_runner.crypto.encoding import body_json
-from agent_runner.github import app, issues, pulls
+from agent_runner.github import app, issues, pages, pulls
 from agent_runner.github.client import GitHubOptions
 from agent_runner.github.executors import EXECUTORS
 from agent_runner.operations import checks
@@ -397,6 +397,50 @@ def test_the_note_of_a_later_page_names_the_comments_by_their_number(store_dsn: 
             assert "note" not in whole  # page 1: a hundred short comments fit whole
 
     asyncio.run(main())
+
+
+def test_a_comment_beyond_a_thousand_is_reached_by_its_page_of_one(store_dsn: str) -> None:
+    """Comment 1500, cut on page 15 of 100: the note names page 1500 of one, which the formal checks admit (the depth
+    rule, not the listings' 1000 pages), and that page reads the comment whole."""
+    long_comment = "Review 1500: " + "r" * 99_987
+    comments = review_comments(1499, 10)
+    comments.append(
+        {"id": 1500, "user": {"login": "reviewer"}, "body": long_comment, "created_at": "2026-12-18T18:00:00Z"}
+    )
+
+    async def main() -> None:
+        async with mocked(store_dsn, github_double(Budget(), "Short text.", comments)) as env:
+            params = {**ISSUE, "comments_page": 15}
+            checks.BETWEEN["github.get_issue"](params)
+            fifteenth = await execute(env, "github.get_issue", params)
+            assert len(body_json(fifteenth)) <= pulls.RESULT_BUDGET
+            assert fifteenth["note"] == issues.COMMENTS_NOTE.format(first=1500, last=1500)
+            assert fifteenth["comments_next_page"] is None
+            text, _answers = await read_comment(env, 1500)
+            assert text == long_comment
+            fourteenth = await execute(env, "github.get_issue", {**ISSUE, "comments_page": 14})
+            assert (fourteenth["comments_next_page"], "note" in fourteenth) == (15, False)
+
+    asyncio.run(main())
+
+
+def test_comment_pages_are_bounded_by_their_depth() -> None:
+    """`comments_page` times `comments_per_page` (default 100) at most 100000: 1000 pages of 100, every comment of an
+    issue by its page of one; contract, runner and `next_page` share the bound."""
+    between = checks.BETWEEN["github.get_issue"]
+    base = {"repo": "o/app", "number": 1}
+    for params in ({"comments_page": 1000}, {"comments_page": 100000, "comments_per_page": 1}, {}):
+        between({**base, **params})
+    for params in ({"comments_page": 1001}, {"comments_page": 2001, "comments_per_page": 50}):
+        with pytest.raises(CheckFailed) as refused:
+            between({**base, **params})
+        assert refused.value.code == "params_invalid"
+    rule = checks.TYPES["github.get_issue"].fields["comments_page"]
+    assert [rule(value) for value in (1, 100000, 100001)] == [True, True, False]
+    assert SCHEMAS.errors("ops/github.get_issue.params.json", {**base, "comments_page": 100001}) != []
+    assert checks.MAX_COMMENT_DEPTH == pages.MAX_COMMENT_DEPTH == issues.WIDEST_PAGE
+    link = httpx.Headers({"link": '<https://api.mock/x?page=1501>; rel="next"'})
+    assert (pages.next_page(link), pages.next_page(link, 100000)) == (None, 1501)
 
 
 def test_the_note_names_the_first_comment_cut_or_left_out() -> None:

@@ -72,10 +72,11 @@ COMMENTS_NOTE = (
     "{last}; a long comment goes on with comment_offset."
 )
 """The `note` of a page of `github.get_issue` whose comments were left out or cut (`comment_note`): GitHub numbers the
-pages by `comments_per_page`, so with a page of one the page number is the comment's number in the issue."""
-WIDEST_PAGE = 100000
-"""The highest comment number a page can name (`comments_page` 1000 times `comments_per_page` 100): `get_issue` fits
-the answer with the note at its widest before it names the real numbers, so the real note always fits."""
+pages by `comments_per_page`, so with a page of one the page number is the comment's number in the issue; the formal
+checks admit every such page (`pages.MAX_COMMENT_DEPTH`)."""
+WIDEST_PAGE = pages.MAX_COMMENT_DEPTH
+"""The highest comment number a page can name: `get_issue` fits the answer with the note at its widest before it names
+the real numbers, so the real note always fits."""
 SCAN_NOTE = (
     "Only the first {rows} entries of the list (issues and pull requests together) were read. To reach issues "
     "beyond them, filter by labels or state, or turn the order around with direction."
@@ -253,7 +254,7 @@ async def get_issue(ctx: OperationContext, client: GitHubClient) -> dict[str, An
                 continue
             comments.append(made[0])
             truncated = truncated or made[1]
-        next_page = pages.next_page(answer.headers)
+        next_page = pages.next_page(answer.headers, pages.MAX_COMMENT_DEPTH // per_page)
     result.update(
         body=window(body, offset),
         pull_request="pull_request" in issue,

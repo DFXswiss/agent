@@ -2209,8 +2209,8 @@
         "comments_page": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 1000,
-          "description": "default 1"
+          "maximum": 100000,
+          "description": "default 1; at most 100000 comments deep: comments_page times comments_per_page is at most 100000 (1000 pages of 100, or the comment number itself for a page of one)"
         },
         "comments_per_page": {
           "type": "integer",
@@ -2696,13 +2696,13 @@
             {
               "type": "integer",
               "minimum": 2,
-              "maximum": 1000
+              "maximum": 100000
             },
             {
               "type": "null"
             }
           ],
-          "description": "the page to ask for next, null on the last page"
+          "description": "the page to ask for next, null on the last page and beyond 100000 comments deep"
         },
         "truncated": {
           "type": "boolean"

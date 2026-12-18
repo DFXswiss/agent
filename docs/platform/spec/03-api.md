@@ -5761,7 +5761,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     entries that break the result contract are left out (they keep their place in the count) and titles cut to 1024 chars (`truncated`)
 - Type: `github.get_issue`
   - Params: `{repo,number,comments_page?,comments_per_page?,body_offset?,comment_offset?}`
-  - Formal checks (runner): allow-list (when set); number ≥ 1; `comments_page` 1–1000 (1); `comments_per_page` 1–100 (100); `body_offset` 0–262144 (0); `comment_offset` 0–262144 (0) only with `comments_per_page` 1 and not above 0 with a `body_offset` above 0
+  - Formal checks (runner): allow-list (when set); number ≥ 1; `comments_page` 1–100000 (1) with `comments_page` × `comments_per_page` ≤ 100000; `comments_per_page` 1–100 (100); `body_offset` 0–262144 (0); `comment_offset` 0–262144 (0) only with `comments_per_page` 1 and not above 0 with a `body_offset` above 0
   - Dedupe fields: –
   - Window: –
   - Result: `{number,title,body,state,state_reason,author,labels,assignees,created_at,updated_at,closed_at,url,pull_request,comments_total,comments:[{id,author,body,created_at}],comments_next_page,truncated,body_offset,body_next_offset,comment_offset?,comment_next_offset?,note?}`: one page of comments, oldest first;

@@ -101,6 +101,9 @@ LABEL_RE = re.compile(r"^[^,\x00-\x1f\x7f]{1,100}$")
 MAX_LABELS = 20
 MAX_PER_PAGE = 100
 MAX_PAGE = 1000
+MAX_COMMENT_DEPTH = 100000
+"""How deep `github.get_issue` pages into an issue's comments: `comments_page` times `comments_per_page` at most this
+(`_issue_read_check`), so a page of one reaches every comment a note names (`pages.MAX_COMMENT_DEPTH`, the same)."""
 MAX_BODY_OFFSET = 262144
 """The highest `body_offset` of `github.get_issue` and `github.get_pull_request`: the longest body they read
 (`pulls.MAX_TEXT`), so the next offset an answer names is always one the session may send."""
@@ -513,7 +516,7 @@ TYPES: Mapping[str, TypeRules] = {
         {
             "repo": REPO,
             "number": _number,
-            "comments_page": _range(1, MAX_PAGE),
+            "comments_page": _range(1, MAX_COMMENT_DEPTH),
             "comments_per_page": _range(1, MAX_PER_PAGE),
             "body_offset": _range(0, MAX_BODY_OFFSET),
             "comment_offset": _range(0, MAX_BODY_OFFSET),
@@ -1011,8 +1014,15 @@ def _pull_read_check(params: Mapping[str, Any]) -> None:
 
 
 def _issue_read_check(params: Mapping[str, Any]) -> None:
-    """`github.get_issue` with `comment_offset` continues the one comment of a page of one (`comments_per_page` 1); a
+    """`github.get_issue` pages at most `MAX_COMMENT_DEPTH` comments deep (`comments_page` times `comments_per_page`,
+    default 100); `comment_offset` continues the one comment of a page of one (`comments_per_page` 1), and a
     continuation of the body reads no comments, so it takes no `comment_offset` above 0."""
+    if params.get("comments_page", 1) * params.get("comments_per_page", 100) > MAX_COMMENT_DEPTH:
+        raise CheckFailed(
+            "params_invalid",
+            pointers=[_pointer("comments_page")],
+            message=f"comments_page times comments_per_page is at most {MAX_COMMENT_DEPTH}.",
+        )
     if "comment_offset" not in params:
         return
     if params.get("comments_per_page") != 1 or (params["comment_offset"] > 0 and params.get("body_offset", 0) > 0):
