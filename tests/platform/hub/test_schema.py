@@ -3209,6 +3209,7 @@ PLAINTEXT_ALLOWED = {
     ("pr_fix", "error_code"),
     ("monitor_run", "result_sealed"),  # the run's result sealed under the workgroup key; the hub never opens it
     ("audit", "result"),  # closed list ok/denied/rejected/duplicate/failed
+    ("audit_read_wait", "result"),  # the same closed list: the row of `audit` a read appends once chained
     ("session", "agent_path"),  # ordinals joined by dots, a subagent's place below its main agent (ADR-095)
     # the hub's own HMAC secret of a GitHub webhook, which the hub makes and must hold to verify GitHub's signature
     # (ADR-798 A1.2, 04-crypto.md section 7); no user's or organization's secret, it never leaves the hub
@@ -3411,6 +3412,7 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
     # and the time of a core pull request's newest change (ADR-1316 P5, migration 20261215213012_core_pull_facts)
     assert functions == sorted(
         [
+            ("audit_read_wait_kept",),  # ADR-063 section 3 amendment of 2026-12-18: only the chain place, once
             ("core_pull_changed",),
             ("core_pull_changed_by",),
             ("core_pull_claimed",),

@@ -513,6 +513,11 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
     # link and after a task is closed or opened again (ADR-1137 section 7, migration 20261214231556_core_pull_claimed;
     # 4 = insert, 16 = update)
     expected.append(("core_pull", "core_pull_claimed", "O", 1 | 2 | 4, "core_pull_claimed"))
+    # rule E-66: a read's first row that waits for its place in the chain is never deleted, and only its chain place is
+    # set, once, before every update and delete and before a truncate, also by the previous hub code (ADR-063 section 3
+    # amendment of 2026-12-18, migration 20261218173012_audit_read_wait)
+    expected.append(("audit_read_wait", "audit_read_wait_kept", "A", 1 | 2 | 8 | 16, "audit_read_wait_kept"))
+    expected.append(("audit_read_wait", "audit_read_wait_no_truncate", "A", 2 | 32, "audit_read_wait_kept"))
     expected.append(("core_pull_task", "core_pull_task_claims", "O", 1 | 4, "core_pull_claimed"))
     expected.append(("task", "task_core_pull_claims", "O", 1 | 16, "core_pull_claimed"))
     # and the time of the newest change of a core pull request: set before an insert or update of the pull request, and

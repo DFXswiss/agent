@@ -71,9 +71,7 @@ _NEWEST: LiteralString = "SELECT max(id) FROM hub.audit_read_wait WHERE chained_
 UNBOUNDED = 2**63 - 1
 """The `upto` of a single pass: every waiting row."""
 _WAITING: LiteralString = f"SELECT EXISTS (SELECT 1 FROM hub.audit_read_wait WHERE {_CHAINABLE})"
-_OPEN: LiteralString = (
-    f"SELECT id, {_COLUMNS} FROM hub.audit_read_wait WHERE {_CHAINABLE} ORDER BY id LIMIT %(batch)s"
-)
+_OPEN: LiteralString = f"SELECT id, {_COLUMNS} FROM hub.audit_read_wait WHERE {_CHAINABLE} ORDER BY id LIMIT %(batch)s"
 _CHAINED: LiteralString = (
     "UPDATE hub.audit_read_wait w SET chained_seq = c.seq FROM unnest(%s::bigint[], %s::bigint[]) AS c(id, seq)"
     " WHERE w.id = c.id AND w.chained_seq IS NULL"
@@ -139,7 +137,9 @@ def _accepted(record: Sequence[Any]) -> AuditRow | None:
     try:
         validate_row(row)
     except AuditRowInvalid as exc:
-        LOG.error("read log: the waiting first row %d does not pass this release's check (%s); it waits", record[0], exc)
+        LOG.error(
+            "read log: the waiting first row %d does not pass this release's check (%s); it waits", record[0], exc
+        )
         with _skipped_lock:
             _skipped.add(int(record[0]))
         return None
@@ -180,17 +180,24 @@ def chain(
 
 
 def chain_all(pool: ConnectionPool[Connection], *, wait: bool, batch: int = BATCH) -> dict[int, int]:
-    """Passes over the rows that waited when it began (`upto`, the newest of them) until one appends nothing (with
-    `wait` each waits for the lock): every such row this release can append is appended, whatever the backlog, and the
-    passes end also while new reads keep waiting."""
+    """Passes over the rows that waited when it began (`upto`, the newest of them) until one neither appends a row nor
+    leaves a new one out (`_skipped`; with `wait` each waits for the lock): every such row this release can append is
+    appended, whatever the backlog and however many rows it cannot, and the passes end also while new reads keep
+    waiting."""
     with transaction(pool) as connection:
         newest = connection.execute(_NEWEST).fetchone()
     if newest is None or newest[0] is None:
         return {}
     found: dict[int, int] = {}
-    while passed := chain(pool, wait=wait, batch=batch, upto=int(newest[0])):
+    while True:
+        with _skipped_lock:
+            left_out = len(_skipped)
+        passed = chain(pool, wait=wait, batch=batch, upto=int(newest[0]))
         found.update(passed)
-    return found
+        with _skipped_lock:
+            more = len(_skipped) > left_out
+        if not passed and not more:
+            return found
 
 
 def chained(pool: ConnectionPool[Connection], ids: Sequence[int]) -> dict[int, int]:

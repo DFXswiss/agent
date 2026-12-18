@@ -361,7 +361,7 @@ class ReadLog:
         for the audit lock (`readwait.chain`); the final flush, and a sweep while more windows wait than `max_keys`, run
         passes that wait for it until no row waits (`readwait.chain_all`), so a stop drops no repeat count and the
         windows that wait stay bounded (background work, never a request). A failure is logged; the rows and windows
-        wait for the next sweep."""
+        wait for the next sweep, and at a stop `stop` names the repeats that are lost (`unplaced`)."""
         with self._lock:
             mine = {
                 window.waiting: window
@@ -438,3 +438,17 @@ class ReadLog:
                 await asyncio.to_thread(self.flush, final=True)
         except Exception:
             LOG.error("read log: final write failed; the repeats of %d windows are lost", self.pending())
+            return
+        lost = self.unplaced()
+        if lost:  # the final pass failed, or a read stored its row to wait after the pass began
+            LOG.error("read log: at the stop the repeats of %d windows whose first row still waits are lost", lost)
+
+    def unplaced(self) -> int:
+        """The windows with repeats whose first row waits for its place in the chain: their repeats cannot be
+        written."""
+        with self._lock:
+            return sum(
+                1
+                for window in (*self._open.values(), *self._ended)
+                if window.repeats and window.waiting is not None and window.first_seq is None
+            )

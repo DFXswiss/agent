@@ -9,6 +9,7 @@ inner block ends and the executor's exit then finds the thread done: the test fa
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from collections.abc import Iterator
@@ -170,7 +171,9 @@ def test_the_passes_go_on_until_no_row_waits(hub_pool: Pool) -> None:
     assert [row[2] for row in waiting_rows(hub_pool)] == sorted(found.values())
 
 
-def test_the_passes_end_at_the_rows_that_waited_when_they_began(hub_pool: Pool, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_passes_end_at_the_rows_that_waited_when_they_began(
+    hub_pool: Pool, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A read that is stored to wait while the passes run (the lock contention that started them goes on) is left for a
     later sweep: the passes end, they do not chase new rows."""
     log = ReadLog(hub_pool)
@@ -261,3 +264,53 @@ def test_a_try_append_inside_a_held_block_with_kept_rows_is_refused(hub_pool: Po
         hold(connection, make_row())
         with pytest.raises(RuntimeError, match="held block"):
             try_append_audits(connection, [make_row()])
+
+
+def test_the_passes_go_past_a_batch_this_release_cannot_append(hub_pool: Pool, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A pass whose whole batch is rows this release does not accept appends nothing but leaves them out; the passes go
+    on and append the rows after them."""
+    monkeypatch.setattr(readwait, "_skipped", set())
+    with hub_pool.connection() as connection:
+        connection.execute(
+            "INSERT INTO hub.audit_read_wait (at, actor_kind, action, result, detail)"
+            " VALUES (%s, 'user', 'read.me', 'ok', %s)",
+            (FIXED_NOW, Jsonb({"unexpected": 1})),
+        )
+    log = ReadLog(hub_pool)
+    with ThreadPoolExecutor(max_workers=1) as worker, audit_lock_held(hub_pool):
+        worker.submit(log.admit, make_row(resource="me.devices")).result(timeout=10)
+    found = readwait.chain_all(hub_pool, wait=False, batch=1)
+    assert len(found) == 1
+    assert [item.row.action for item in stored(hub_pool)] == ["read.me.devices"]
+
+
+def test_a_stop_names_the_repeats_it_cannot_write(
+    hub_pool: Pool, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """When the final pass cannot append a window's waiting first row, the stop says that its repeats are lost."""
+    log = ReadLog(hub_pool)
+    row = make_row()
+    with ThreadPoolExecutor(max_workers=1) as worker, audit_lock_held(hub_pool):
+        worker.submit(log.admit, row).result(timeout=10)
+        worker.submit(log.admit, row).result(timeout=10)
+
+    def broken(*_args: Any, **_kwargs: Any) -> dict[int, int]:
+        raise RuntimeError("database gone")
+
+    monkeypatch.setattr(readwait, "chain_all", broken)
+    assert log.unplaced() == 1
+    with caplog.at_level(logging.ERROR, logger="agent_hub.readlog"):
+        asyncio.run(log.stop())
+    assert "at the stop the repeats of 1 windows whose first row still waits are lost" in caplog.text
+
+
+def test_a_stop_after_every_row_found_its_place_names_nothing(hub_pool: Pool, caplog: pytest.LogCaptureFixture) -> None:
+    log = ReadLog(hub_pool)
+    row = make_row()
+    with ThreadPoolExecutor(max_workers=1) as worker, audit_lock_held(hub_pool):
+        worker.submit(log.admit, row).result(timeout=10)
+        worker.submit(log.admit, row).result(timeout=10)
+    with caplog.at_level(logging.ERROR, logger="agent_hub.readlog"):
+        asyncio.run(log.stop())
+    assert "are lost" not in caplog.text
+    assert log.unplaced() == 0

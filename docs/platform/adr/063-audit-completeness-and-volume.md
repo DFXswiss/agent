@@ -143,14 +143,16 @@ The contracts change additively (`contracts/changes/KOR-40.md`).
   (`agent_hub.audit.chain.try_append_audits`); while it is held, the prepared row - the same row, with the acting agent
   and the placement filled in and `at` the time of the read - is stored in `hub.audit_read_wait` in the read's own
   transaction, which commits before the answer leaves (`agent_hub.audit.readwait`).
-  The read log's sweeper of every hub process appends the waiting rows to the chain within a sweep of 5 s once the lock
-  is free, in their order, and sets `chained_seq` once; a sweep takes the lock only when it is free, except the two
-  background cases below that wait for it.
+  The read log's sweeper of every hub process tries every 5 s to append the waiting rows to the chain, in their order,
+  at most 200 per pass, and sets `chained_seq` once; a sweep takes the lock only when it is free at that moment, except
+  the two background cases below that wait for it.
+  So a waiting row reaches the chain at the first sweep of any process that finds the lock free, which under lasting
+  contention or a backlog can be many sweeps later; `reads_waiting` shows how long the oldest one has waited.
   What holds as before: no read leaves without a committed record (a failed store is `503`); the chain stays gapless
   and hash-linked, and every row in it is appended under the lock; the row is exactly the row the read would have
   appended; a repeat row's `first_seq` names the first row's place (the window ends only once it has one).
   What changes: under contention the row's place in the chain comes after rows of writers that committed meanwhile,
-  so its `seq` order can differ from its `at` order by the seconds the lock was held, and between the answer and that
+  so its `seq` order can differ from its `at` order by as long as the row waited, and between the answer and that
   pass the record is a committed row of `hub.audit_read_wait`, outside the hash chain.
   `GET /v1/orgs/{org}/audit/verify` names those rows (`reads_waiting`: how many wait and since when).
   A stop drops no repeat count: its final flush waits for the lock, pass after pass, until no waiting row is left, as its repeat rows always
