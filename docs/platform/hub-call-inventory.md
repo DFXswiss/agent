@@ -973,6 +973,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - #1496 at 7e3a246, with the lock of the owner's principal in `occasions.new_version` (0.9 ms with a mark to end): another account 26.9 ms, the same login again 30.5 ms (2026-12-18).
 - #1496 at cad1f50 (the upload's naming as its own statement, `accounts.UPLOADED`): another account 27.2 ms, the same login again 36.1 ms; after it, with the upload naming timed by the hub and `same` reading it alone: 20.4 and 22.7 ms on a 2-core work VM (2026-12-18).
 - #1496 at bc107c7, the seeded tables quieted before the timed calls (`tests/platform/hub/quiet.py`): another account 28.5 ms, the same login again 31.5 ms (2026-12-18, a 2-core work VM).
+- #1496 at fbfa3a8, `accounts.SAME` locking the naming row it reads, after `quiet`: another account 34.0 ms, the same login again 25.9 ms (2026-12-18, a 1-core work VM).
 - The same login again (the mark kept): 30.5 and 21.1 / 43.7, 32.4 and 42.4 ms.
 - The first base run, on a cold cache right after the checkout, took 142.4 and 396.5 ms; the four runs after it on the same VM, base and head in turn, stayed under 45 ms.
 - The second program's own subscription by the owner (`openai_subscription`, a block ended, `tests/platform/hub/credentials/test_program_login_store_timing.py`): base 23.8 ms, head 25.4 ms.
@@ -990,10 +991,11 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 ### M54
 
 - Call: `POST /v1/me/credentials/rotate`: the rotation of every record of the owner to the next epoch, through the hub's application from the request to the last byte, 20 calls, the slowest named.
-- Since #1496 the rotation keeps the namings of the owner's records made since their last version current (`records._NAMED_SINCE`), so a later upload of the same account still counts as the same login.
+- Since #1496 the rotation keeps the upload naming of the owner's primary record made since its last version current (`records._NAMED_SINCE`), so a later upload of the same account still counts as the same login; since fbfa3a8 it leaves the namings of further records as they are, and a rotation chosen as a deadlock victim runs once more.
 - Volume: as [M52](#m52), with a naming of every record of the owner as well.
 - Base b4b17bf: 17.5 ms; #1496 at f1ce39f: 18.1 and 21.1 ms, at 7e3a246: 23.8 ms, with `seen_at` never moved back (`GREATEST`): 24.9 ms; the statement `_NAMED_SINCE` alone 0.4 and 0.5 ms (f1ce39f), 0.5 ms with `GREATEST`.
 - #1496 at bc107c7, the seeded tables quieted before the timed calls: 23.0 ms; `_NAMED_SINCE` alone 0.5 ms (2026-12-18, a 2-core work VM).
+- #1496 at fbfa3a8, `_NAMED_SINCE` on the primary record's upload naming only, after `quiet`: 20.5 ms; `_NAMED_SINCE` alone 0.3 ms (2026-12-18, a 1-core work VM).
 - Measured: 2026-12-18 by #1496 on a 4-core work VM with PostgreSQL 16, `tests/platform/hub/credentials/test_own_login_store_timing.py`.
 
 ### M50
