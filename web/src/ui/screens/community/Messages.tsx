@@ -11,12 +11,11 @@
 import { useLayoutEffect, useMemo, useRef } from 'react';
 import type { Community } from '../../../core/community/engine';
 import type { CommunityMessage } from '../../../core/store/slices/community';
-import { useNow } from '../../countdown/useNow';
 import { useI18n } from '../../i18n';
 import { type RowAttributes, type RowProps, WindowedList } from '../../lists/WindowedList';
 import { MessageActions } from './MessageActions';
 import { initials } from '../../work/Avatar';
-import { dayKey, dayLabel, Mark, MessageText, Received } from './parts';
+import { Mark, MessageText, Received } from './parts';
 
 /** Rows rendered at first, rows added by "Show earlier", the cap. */
 export const WINDOW = 100;
@@ -44,14 +43,12 @@ function Body({ message }: { readonly message: CommunityMessage }) {
 /** One row: the message, whether it starts a day (its day label), and what its menu needs. */
 interface Item {
   readonly message: CommunityMessage;
-  readonly firstOfDay: boolean;
   readonly me: string | null;
   readonly engine: Community;
   readonly onNotice: (text: string) => void;
 }
 
-const sameItem = (a: Item, b: Item): boolean =>
-  a.message === b.message && a.firstOfDay === b.firstOfDay && a.me === b.me;
+const sameItem = (a: Item, b: Item): boolean => a.message === b.message && a.me === b.me;
 
 const itemKey = (item: Item): string => String(item.message.seq);
 
@@ -66,18 +63,6 @@ function attributes({ message, me }: Item): RowAttributes {
   };
 }
 
-function DayLabel({ at }: { readonly at: number }) {
-  const { t, locale } = useI18n();
-  // the day labels ("Today") follow midnight
-  const now = useNow(true, 60_000);
-  return (
-    // a quiet line between the days, no heading (one heading level per page)
-    <p className="self-center py-2 font-mono text-xs text-gray-500" data-testid="community.day">
-      {dayLabel(at, now, locale, t)}
-    </p>
-  );
-}
-
 function Message({ item }: RowProps<Item>) {
   const { message, me, engine, onNotice } = item;
   const { t } = useI18n();
@@ -85,7 +70,6 @@ function Message({ item }: RowProps<Item>) {
   const name = message.name ?? t('community.unknown');
   return (
     <>
-      {item.firstOfDay && <DayLabel at={message.at} />}
       {/* the design's message: the sender's initials in a 32 px circle (an own message's quiet), beside it the bubble
           with the sender line (name, mark, time, menu) above the text */}
       <div className="grid min-w-0 grid-cols-[32px_minmax(0,1fr)] gap-4">
@@ -146,11 +130,9 @@ export function Messages({
     if (!first && newest.author === me) top.current?.scrollIntoView?.({ block: 'nearest' });
   }, [newest, me]);
   const items = useMemo(() => {
-    // newest first; a message opens its day when the one above it (newer) is of another day
-    const ordered = [...messages].reverse();
-    return ordered.map((message, index): Item => ({
+    // newest first; each message names its day with its time (no separator between days, the DFX Work design)
+    return [...messages].reverse().map((message): Item => ({
       message,
-      firstOfDay: index === 0 || dayKey(ordered[index - 1]!.at) !== dayKey(message.at),
       me,
       engine,
       onNotice,

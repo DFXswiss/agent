@@ -30,10 +30,13 @@
   "hidden.keys": "the outputs of your passkeys, your private keys and the keys of organizations and workgroups",
   "hidden.credentials": "the values of your credentials (API keys, subscription tokens, GitHub access)",
   "javascript.title": "Trust in the delivered code",
-  "javascript.body": "Encryption in a web browser depends on the JavaScript the server delivers. A strict content security policy, integrity hashes on the scripts of the start page and a reproducible build limit this risk, but a compromised server could still deliver changed code, also for parts that load later (terminal, charts, formatted text). This page cannot detect that by itself; only an independent comparison of the build hash with the published one can.",
+  "javascript.body": "Encryption in this browser depends on the code the server delivers. Compare the build hash with the one published for this version.",
   "devices.title": "Execution devices",
-  "devices.body": "The devices that run your tasks decrypt the content of the workgroups assigned to them: they process prompts, files and answers in plaintext. Assign only devices you trust; removing a device from a workgroup rotates the workgroup's keys. A session reads only its own workgroup, whoever instructs it; what it writes into that workgroup becomes readable for everybody who reads it.",
+  "devices.body": "The devices that run your tasks decrypt the content of the workgroups assigned to them. Assign only devices you trust.",
   "community.title": "Community",
-  "community.body": "Community messages are readable by every user of the platform; they are not confidential like tasks, whiteboards and credentials. Encryption keeps their text and the sender names out of the server's database and backups, but a manipulated server could read messages and even write messages in another user's name. Do not share anything confidential there.",
-  "community.open": "Community"
+  "community.body": "Community messages are readable by every user of the platform. Do not share anything confidential there.",
+  "community.open": "Community",
+  "devices.fleet": "Devices and VMs of the platform",
+  "col.item": "Item",
+  "copy": "Copy"
 }

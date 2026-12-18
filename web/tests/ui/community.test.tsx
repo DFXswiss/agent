@@ -311,21 +311,18 @@ describe('community messages', () => {
       ],
     });
     mount(w);
-    // newest first (the DFX Work design): each day's label stands above its newest message
-    const days = screen.getAllByTestId('community.day');
-    expect(days.map((day) => day.textContent)).toEqual([
-      'Today',
-      // the message without a time is a day of its own
-      expect.any(String),
-      'Today',
-      'Yesterday',
-      new Intl.DateTimeFormat('en', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(
-        NOON.getTime() - 5 * DAY,
-      ),
-    ]);
     // the rows in the order of the hub's sequence, oldest first, for the checks below
     const items = screen.getAllByTestId('community.message').reverse();
     expect(items.map((item) => Number(item.dataset.seq))).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    // no separator between days: each message names its day with its time (today the time alone)
+    expect(screen.queryByTestId('community.day')).toBeNull();
+    const timeOf = (item: HTMLElement) => within(item).queryByTestId('community.message.time')?.textContent ?? null;
+    expect(timeOf(items[0]!)).toBe(
+      `${new Intl.DateTimeFormat('en', { day: 'numeric', month: 'short' }).format(NOON.getTime() - 5 * DAY)} 12:00`,
+    );
+    expect(timeOf(items[1]!)).toBe('Yesterday 12:00');
+    expect(timeOf(items[5]!)).toBeNull();
+    expect(timeOf(items[7]!)).toMatch(/^\d\d:\d\d$/);
     expect(items.map((item) => item.dataset.status)).toEqual([
       'verified',
       'verified',
