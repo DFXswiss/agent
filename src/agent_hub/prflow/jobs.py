@@ -2,7 +2,7 @@
 
 Every `SWEEP_INTERVAL_SECONDS` while the switch `hub_pr_orchestration` is on, one pass plans at most `SWEEP_LIMIT` pull
 requests (`store.candidates`, going on after the last one of the pass before) and records their intents in the shadow
-(`store.record`). Each pull request is decided in a transaction of its own, so a pass holds no row a request needs
+(`store.record_new`). Each pull request is decided in a transaction of its own, so a pass holds no row a request needs
 longer than one decision (ADR-1191 section 3). A pass:
 
 1. reads the pull request as the reader keeps it (`store.read_pull`) and revalidates it there: a repository that is no

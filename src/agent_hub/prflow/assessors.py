@@ -1,13 +1,13 @@
-"""The assessor the shadow job asks for exactly one head (ADR-1661 steps 2 and 3).
+"""The assessor the shadow job and the live job ask for exactly one head (ADR-1661 steps 2, 3 and 5).
 
-`Assessor.assess` answers `plan.Assessment` of exactly the view's head, or None when it has none. The job drops an
-assessment of another head and treats an exception as no assessment, so an assessor can only make the plan smaller,
-never act on a guess.
+`Assessor.assess` answers `plan.Assessment` of exactly the view's head, or None when it has none. The jobs drop an
+assessment of another head and treat an exception as no assessment, so an assessor can only make the plan smaller and
+keep a write from being made, never act on a guess.
 
-`Unassessed` is the assessor of step 2: it knows nothing and answers None for every head, so the planner records only
-the cancellation of a head the pull request left and the status `assessment_pending`. Step 3 replaces it with the
-adapter of the decision engine of ADR-1658 (`agent_hub.mergepolicy`), in a pull request of its own once that engine is
-on `develop`.
+The shipped assessor is `facts.FactsAssessor` (step 3, `jobs.ASSESSOR`): the hub's own facts of the head, decided as
+auto-merge decides. `Unassessed` is the assessor of step 2: it knows nothing and answers None for every head, so the
+planner records only the cancellation of a head the pull request left and the status `assessment_pending`; the tests
+use it where they plan without facts.
 """
 
 from __future__ import annotations

@@ -201,7 +201,9 @@ async def _reviews(github: GitHubClient, repo: str, number: int) -> list[tuple[d
 
 
 def checks_state(runs: list[dict[str, Any]], statuses: list[dict[str, Any]]) -> str:
-    """The one state of a head's checks (module docstring)."""
+    """The one state of a head's checks (module docstring); the hub's own status `HUB_STATUS` is no check of the head
+    and is left out."""
+    statuses = [status for status in statuses if status["context"] != HUB_STATUS]
     if not runs and not statuses:
         return "none"
     failed = any(run["status"] == "completed" and run["conclusion"] not in GOOD_CONCLUSIONS for run in runs) or any(

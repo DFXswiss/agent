@@ -25,7 +25,7 @@ from agent_hub import features
 from agent_hub.crypto.ids import uuid7
 from agent_hub.prflow import jobs, live, store
 from agent_hub.prflow.assessors import Unassessed
-from agent_hub.prflow.plan import Assessment
+from agent_hub.prflow.plan import Assessment, Intent
 from agent_hub.prflow.routes import Chain
 from tests.platform.hub.conftest import FixedClock
 
@@ -38,6 +38,8 @@ OFF = features.Switches("dev", frozenset())
 CHAINS = {REPO: Chain.of(["develop", "staging", "main"]), OTHER: Chain.of(["develop", "main"])}
 
 Pool = ConnectionPool[psycopg.Connection[Any]]
+CHAINS_OF = jobs.chains
+"""The shipped `jobs.chains`, which every other test replaces with the invented chains (`_fresh`)."""
 
 
 @pytest.fixture(autouse=True)
@@ -303,14 +305,17 @@ def test_a_live_dispatch_counts_from_its_run_not_from_its_record(
     late = recorded + store.LIVE_WINDOW + timedelta(seconds=1)
     assert store.read_done(owner, pull, late).dispatched_at == recorded
     ran = recorded + timedelta(seconds=30)
-    owner.execute(
-        "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at)"
-        " VALUES (%s, %s, %s, 'refused:github_502', %s)",
-        (uuid7(), ORG, key[0], ran),
-    )
-    # a refused dispatch counts from its run as well, so the recovery and the question to a person follow it
+    insert = "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, %s, %s)"
+    owner.execute(insert, (uuid7(), ORG, key[0], "claimed", ran))
+    # claimed and never recorded (the hub stopped after the call): carried out at its claim
+    assert store.read_done(owner, pull).dispatched_at == ran
+    owner.execute(insert, (uuid7(), ORG, key[0], "refused:github_502", ran + timedelta(seconds=2)))
+    # a refused dispatch counts from its claim as well, so the recovery and the question to a person follow it; the
+    # claim and the outcome are one intent, never two rows of it
     assert store.read_done(owner, pull).dispatched_at == ran
     assert store.read_done(owner, pull, late).dispatched_at == ran
+    rows = owner.execute(store._DONE, (None, repo, 7, [HEAD], ORG, store.KEYS_LIMIT)).fetchall()
+    assert len(rows) == len({row[0] for row in rows})
 
 
 def test_only_a_check_run_of_the_head_is_a_seen_light_check(owner: psycopg.Connection[Any]) -> None:
@@ -403,6 +408,39 @@ def test_unlisted_and_unchained_repositories_are_skipped(
             0,
         )
     assert (gone, 9) in opened
+
+
+def test_a_full_pass_goes_on_after_its_last_pull_request_and_reads_no_ended_ones(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    repo = _repo(owner)
+    for number in (7, 8, 9):
+        _pull(owner, repo, number)
+    _pull(owner, repo, 3, state="closed", closed_at=clock() - timedelta(minutes=5))
+    first, ended = store.candidates(owner, 2, clock())
+    assert (first, ended) == ([(repo, 7), (repo, 8)], [(repo, 3)])
+    # a later position of the cycle: the open ones after it, and the closed ones only at the start of a cycle
+    assert store.candidates(owner, 2, clock(), first[-1]) == ([(repo, 9)], [])
+
+
+def test_an_intent_recorded_twice_is_new_only_once(owner: psycopg.Connection[Any], clock: FixedClock) -> None:
+    repo = _repo(owner)
+    _pull(owner, repo, 7)
+    pull = store.read_pull(owner, repo, 7)
+    assert pull is not None
+    intent = Intent("status", "e" * 64, HEAD, {"description": "assessment_pending"})
+    other = Intent("status", "f" * 64, HEAD, {"description": "review1_missing"})
+    assert store.record_new(owner, pull, [intent], clock()) == [intent]
+    assert store.record_new(owner, pull, [intent, other], clock()) == [other]
+
+
+def test_the_chains_skip_a_repository_that_lists_no_branches() -> None:
+    entries = [
+        SimpleNamespace(repo=None, alias="listed", branches=("develop", "main")),
+        SimpleNamespace(repo="Invented-Org/Bare", alias="bare", branches=()),
+    ]
+    found = CHAINS_OF(entries)
+    assert set(found) == {"alias:listed"}
 
 
 def test_the_writer_may_only_read_and_insert(writer: psycopg.Connection[Any], owner: psycopg.Connection[Any]) -> None:

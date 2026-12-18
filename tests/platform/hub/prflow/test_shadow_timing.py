@@ -23,7 +23,8 @@ import pytest
 from agent_hub.crypto.ids import uuid7
 from agent_hub.prflow import store
 from agent_hub.prflow.plan import Intent, intent_key
-from tests.platform.hub.conftest import FixedClock
+from tests.platform.hub.conftest import FixedClock, HubDatabase
+from tests.platform.hub.quiet import quiet
 
 BOUND = 0.100
 CALLS = 20
@@ -36,6 +37,7 @@ CLOSED = ENDED_OLD + ENDED_NEW
 """The closed pull requests take the numbers below the open ones, as a repository's history does: a read of the open
 candidates in the order of the unique key would step through all of them first."""
 ORG = UUID("01930000-0000-7000-8000-000000000002")
+SEEDED = ("hub.core_repo", "hub.core_pull", "hub.core_pull_facts", "hub.core_pull_intent")
 
 
 def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
@@ -97,9 +99,10 @@ def _each_call(label: str, call: Callable[[], object]) -> None:
 
 @pytest.mark.timing
 def test_every_statement_of_the_shadow_job_stays_within_100_ms(
-    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
 ) -> None:
     repo = _seed(owner, clock)
+    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     now = clock()
     opened, ended = store.candidates(writer, 200, now)
     assert (len(opened), len(ended)) == (200, ENDED_NEW)
@@ -120,6 +123,6 @@ def test_every_statement_of_the_shadow_job_stays_within_100_ms(
         attempt = str(next(counter))
         key = intent_key(pull.view.repo, middle, pull.view.head_sha, "status", attempt)
         with writer.transaction():
-            store.record(writer, pull, [Intent("status", key, pull.view.head_sha, {"description": attempt})], now)
+            store.record_new(writer, pull, [Intent("status", key, pull.view.head_sha, {"description": attempt})], now)
 
     _each_call("record", record)

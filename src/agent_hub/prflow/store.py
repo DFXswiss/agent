@@ -12,14 +12,15 @@
   records for the head it left at the same instant as the new head's intents, so their order would be a guess.
 - `read_done`: what the hub recorded for the view's head (`plan.Done`). An intent of the mode `shadow` counts as
   carried out when it was recorded, since nothing carries it out; one of the mode `live` (ADR-1661 step 5) once
-  `prflow.live` recorded its run, whatever the outcome, at the time of that run, or - when it never ran within
+  `prflow.live` claimed or recorded it, whatever the outcome, at the time of its first row (the claim; one value per
+  intent, however many rows its run has), or - when it never ran within
   `LIVE_WINDOW` - at its record, so the recovery, the fix and the question to a person follow a write that did not
   happen as they follow one that did not help. `dispatched_at` and `rerun_at` are those times of the newest
   `ci_dispatch`/`ci_recover` and `ci_rerun`; the transitions and statuses count as recorded, so a write that failed is
   not planned again for the same head. `light_seen`: the reader keeps a check run of the head
   (`hub.core_check`); a commit status - the hub's own `agent/hub` among them - is no run.
-- `record`: the planned intents in a mode (`SHADOW` or `LIVE`), once per key and organization
-  (`INSERT ... ON CONFLICT DO NOTHING`); the number of new rows.
+- `record_new`: the planned intents in a mode (`SHADOW` or `LIVE`), once per key and organization
+  (`INSERT ... ON CONFLICT DO NOTHING`); the intents that were new.
 
 Every statement reads or writes one pull request through an index, or at most `limit` candidates; none takes a lock
 a request waits for (ADR-1191 section 3). The rows hold metadata only (the migration `20261218175158_pr_flow_intent`).
@@ -81,10 +82,11 @@ _PULL = (
 )
 _DONE = (
     "SELECT i.key, i.kind, i.head_sha, i.detail,"
-    " CASE WHEN i.mode = 'shadow' THEN i.recorded_at WHEN r.key IS NOT NULL THEN r.ran_at"
-    "   WHEN i.recorded_at <= %s::timestamptz THEN i.recorded_at END"
+    " CASE WHEN i.mode = 'shadow' THEN i.recorded_at"
+    "   ELSE COALESCE("
+    "     (SELECT min(r.ran_at) FROM hub.core_pull_intent_run r WHERE r.org_id = i.org_id AND r.key = i.key),"
+    "     CASE WHEN i.recorded_at <= %s::timestamptz THEN i.recorded_at END) END"
     " FROM hub.core_pull_intent i"
-    " LEFT JOIN hub.core_pull_intent_run r ON r.org_id = i.org_id AND r.key = i.key"
     " WHERE i.repo_id = %s AND i.number = %s AND i.head_sha = ANY(%s) AND i.org_id = %s"
     " ORDER BY i.recorded_at, i.id LIMIT %s"
 )
@@ -171,13 +173,6 @@ def read_done(connection: Connection[Any], pull: Pull, now: datetime | None = No
         status=None if status is None else str(status),
         status_writes=len(statuses),
     )
-
-
-def record(
-    connection: Connection[Any], pull: Pull, intents: Sequence[Intent], now: datetime, mode: str = SHADOW
-) -> int:
-    """The intents, each once per key (module docstring); the number of new rows."""
-    return len(record_new(connection, pull, intents, now, mode))
 
 
 def record_new(

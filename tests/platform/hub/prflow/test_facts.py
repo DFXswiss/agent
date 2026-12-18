@@ -14,7 +14,8 @@ import psycopg
 from agent_hub.automerge import hubfacts
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
-from agent_hub.prflow import facts, store
+from agent_hub.prflow import facts, jobs, store
+from agent_hub.prflow.routes import Chain
 from tests.platform.hub.automerge.test_conditions import NOW, PASSING
 
 HEAD = "a" * 40
@@ -108,6 +109,45 @@ def test_old_facts_or_facts_of_another_head_are_no_assessment(owner: psycopg.Con
     assert facts.FactsAssessor().assess(owner, aged) is None
     other = _seed(owner, built_ago=timedelta(seconds=1), built_head="b" * 40)
     assert facts.FactsAssessor().assess(owner, other) is None
+
+
+def _deliver(owner: psycopg.Connection[Any], pull: store.Pull, kind: str, name: str) -> None:
+    """A check of the head as the webhook hand-off keeps GitHub's delivery (`agent_hub.pulls.handoff`)."""
+    owner.execute(
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, conclusion, github_id, read_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, 'completed', 'success', 1, now())",
+        (uuid7(), ORG, pull.repo_id, HEAD, kind, name),
+    )
+
+
+def test_the_hub_s_own_status_coming_back_keeps_the_facts_fresh_and_writes_no_second_status(
+    owner: psycopg.Connection[Any],
+) -> None:
+    """The write loop of Review 2 (migration 20261218195431_core_pull_changed_own_status): the status `agent/hub` the
+    live job wrote comes back as a delivery; it is no change of the head, so the facts stay fresh, the assessment
+    stays, and the next pass records no second status. Any other check of the head still makes the facts stale."""
+    pull = _seed(owner, built_ago=timedelta(seconds=1))
+    known = {pull.full_name.lower(): Chain.of(["develop", "main"])}
+    now = owner.execute("SELECT now()").fetchone()[0]  # type: ignore[index]
+
+    def decide() -> int:
+        found = jobs.decide(
+            owner, pull.repo_id, 7, now=now, known=known, budget=10, assessor=facts.FactsAssessor(), mode=store.LIVE
+        )
+        return found[1]
+
+    def statuses() -> list[str]:
+        rows = owner.execute("SELECT detail->>'description' FROM hub.core_pull_intent WHERE kind = 'status'")
+        return [str(row[0]) for row in rows]
+
+    assert decide() >= 1
+    assert statuses() == ["merge_allowed"]
+    _deliver(owner, pull, "status", "agent/hub")
+    assert facts.FactsAssessor().assess(owner, pull) is not None
+    assert decide() == 0
+    assert statuses() == ["merge_allowed"]
+    _deliver(owner, pull, "check_run", "lint")
+    assert facts.FactsAssessor().assess(owner, pull) is None
 
 
 def test_a_pull_request_the_reader_no_longer_keeps_is_no_assessment(owner: psycopg.Connection[Any]) -> None:

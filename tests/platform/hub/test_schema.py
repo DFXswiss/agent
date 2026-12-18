@@ -3611,7 +3611,8 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("core_pull", "(closed_at, repo_id, number) WHERE (state <> 'open'::text)"),
         ("core_pull", "(repo_id, number) WHERE (state = 'open'::text)"),
         # ADR-1661 step 5, migrations 20261218193540_core_pull_intent_run and 20261218193541_core_pull_intent_recorded
-        ("core_pull_intent_run", "(org_id, key)"),
+        ("core_pull_intent_run", "(org_id, key, outcome)"),
+        ("core_pull_intent_run", "(org_id, key) WHERE (outcome <> 'claimed'::text)"),
         ("core_pull_intent", "(recorded_at, org_id, key)"),
         ("pr_involvement", "(wg_id, epoch, tag, at, id)"),  # ADR-650, migration 0081_pr_involvement
         ("pr_involvement", "(task_id)"),

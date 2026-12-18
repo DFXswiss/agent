@@ -3,20 +3,30 @@
 Every `LIVE_INTERVAL_SECONDS` while the switches `hub_pr_orchestration` and `hub_pr_live` are on and the hub's writer
 is available (`WRITER`), one pass takes at most `LIVE_LIMIT` recorded intents that are a GitHub write of the hub
 (`plan.WRITES`: `status`, `ready`, `draft_hold`, `ci_dispatch`, `ci_recover`, `ci_rerun`, `ci_cancel`), recorded in
-the mode `live` within `LIVE_WINDOW` and not yet run (`hub.core_pull_intent_run`), oldest first. An intent recorded in
-the mode `shadow` is never carried out: the shadow job records `live` only while `hub_pr_live` is on and the writer is
-available (`jobs.sweep`), so a head planned before keeps its shadow record and is written from its next change. Each
-one, in a transaction of its own:
+the mode `live` within `LIVE_WINDOW` and without any row in `hub.core_pull_intent_run`, oldest first. An intent
+recorded in the mode `shadow` is never carried out: the shadow job records `live` only while `hub_pr_live` is on and
+the writer is available (`jobs.sweep`), so a head planned before keeps its shadow record and is written from its next
+change. Each one at most once:
 
-1. takes the hub's advisory lock of its key without waiting (another hub process that holds it carries it out) and,
-   holding it, skips the intent when another process recorded its run since the pending read;
-2. revalidates it against the reader's newest row of the pull request, in a repository still listed and coordinated:
-   an intent of another head than the current one, or of a pull request that is no longer open, is `stale`; a
-   `ci_cancel`, made for exactly a head the pull request left or a closed pull request, is `stale` the other way round,
-   once the pull request is open at that head again;
-3. hands it to the writer and records the outcome once: `done`, `refused:<code>` (`WriteRefused`) or `failed` (any
-   other error, logged with the key). A recorded outcome is never run again; the next head is planned and recorded
-   anew.
+1. In a first transaction the job takes the hub's advisory lock of its key without waiting (another hub process that
+   holds it carries it out) and, holding it, skips the intent when another process claimed or recorded it since the
+   pending read. It revalidates the intent against the reader's newest row of the pull request (`store.read_pull`), in
+   a repository still listed and coordinated: an intent of another head than the current one, or of a pull request
+   that is no longer open, is `stale`; a `ci_cancel`, made for exactly a head the pull request left or a closed pull
+   request, is `stale` the other way round, once the pull request is open at that head again. A `ready`,
+   `draft_hold`, `ci_dispatch` or `ci_rerun` is decided on the assessment of the head, so the job asks the assessor
+   (`jobs.ASSESSOR`, the hub's own facts) again and records `stale` unless it still allows the write (`RECHECK`):
+   Ready needs `ready_allowed`, a draft hold a hold, a dispatch a clean Review 1 and missing light checks, a re-run
+   failed light checks; no assessment of exactly the head allows none of them. A stale intent is recorded at once;
+   any other is claimed (`claimed`), and the transaction commits.
+2. The job hands the claimed write to the writer outside every database transaction, so a call to GitHub holds no row
+   and no lock a request waits for (ADR-1191 section 3).
+3. In a second transaction it records the outcome: `done`, `refused:<code>` (`WriteRefused`) or `failed` (any other
+   error, logged with the key).
+
+An intent with a claim is never run again, whether or not its outcome was recorded: a hub that stopped after the call,
+or a second transaction that failed, leaves the claim, which counts as carried out at its time (`store.read_done`).
+So a write happens at most once, never twice; the next head is planned and recorded anew.
 
 The writer is the hub's own GitHub write installation (ADR-1316 decision D-1, the owner's decision; ADR-1660 section 7
 for the merge). Until the hub holds it the writer is `Unconfigured`: the job reads nothing and writes nothing, and
@@ -29,7 +39,7 @@ ADR-1660).
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Protocol, cast
@@ -41,7 +51,9 @@ from agent_hub.features import HUB_PR_LIVE, HUB_PR_ORCHESTRATION
 from agent_hub.jobs import Job
 
 from . import store
-from .plan import CONTEXT, WRITES
+from .assessors import Assessor
+from .facts import FactsAssessor
+from .plan import CONTEXT, WRITES, Assessment
 
 LOG = logging.getLogger("agent_hub.prflow")
 LIVE_INTERVAL_SECONDS = 30.0
@@ -50,11 +62,23 @@ LIVE_WINDOW = store.LIVE_WINDOW
 DESCRIPTION_MAX = 140
 """GitHub's limit of a commit status description, in characters."""
 LOCK = 1661_0005
-"""The advisory lock class of a key being carried out (`pg_try_advisory_xact_lock(LOCK, hashtext(key))`)."""
+"""The advisory lock class of a key being claimed (`pg_try_advisory_xact_lock(LOCK, hashtext(key))`)."""
+CLAIMED = "claimed"
+"""The row a write gets before its GitHub call (module docstring, step 1)."""
+RUN_PAGES = 5
+"""The most pages of a head's workflow runs (`per_page` 100) a cancellation or re-run reads."""
 SUCCESS = frozenset({"merge_allowed", "ready_allowed", "release_needs_person"})
 """The explanations the status `CONTEXT` shows as `success`; a hold, a defect, a failure or an off-route pull request
 shows `failure` (`FAILURE_MARKS`), everything else `pending`."""
 FAILURE_MARKS = ("held:", "defects", "failed", "refused", "not_a_route", "back_merge", "conflict")
+RECHECK: Mapping[str, Callable[[Assessment], bool]] = {
+    "ready": lambda assessment: assessment.ready_allowed,
+    "draft_hold": lambda assessment: bool(assessment.holds),
+    "ci_dispatch": lambda assessment: assessment.review1 == "clean" and assessment.light == "missing",
+    "ci_rerun": lambda assessment: assessment.light == "failed",
+}
+"""The writes decided on the assessment of the head, and what the assessment must still say right before the write
+(module docstring, step 1)."""
 
 _PENDING = (
     "SELECT i.org_id, i.repo_id, i.number, i.head_sha, i.kind, i.key, i.detail FROM hub.core_pull_intent i"
@@ -62,14 +86,10 @@ _PENDING = (
     " AND NOT EXISTS (SELECT 1 FROM hub.core_pull_intent_run r WHERE r.org_id = i.org_id AND r.key = i.key)"
     " ORDER BY i.recorded_at, i.id LIMIT %s"
 )
-_PULL = (
-    "SELECT r.full_name, p.state, p.head_sha, p.head FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
-    " WHERE p.repo_id = %s AND p.number = %s AND r.unlisted_at IS NULL AND r.coordinated AND r.full_name IS NOT NULL"
-)
-_RAN = "SELECT 1 FROM hub.core_pull_intent_run WHERE org_id = %s AND key = %s"
+_RAN = "SELECT 1 FROM hub.core_pull_intent_run WHERE org_id = %s AND key = %s LIMIT 1"
 _RUN = (
     "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, %s, %s)"
-    " ON CONFLICT (org_id, key) DO NOTHING"
+    " ON CONFLICT DO NOTHING"
 )
 
 
@@ -132,13 +152,18 @@ _ACTIVE = frozenset({"queued", "in_progress", "waiting", "requested", "pending"}
 _RERUN = frozenset({"failure", "cancelled", "timed_out", "startup_failure"})
 _READY = "mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { clientMutationId } }"
 _DRAFT = "mutation($id: ID!) { convertPullRequestToDraft(input: {pullRequestId: $id}) { clientMutationId } }"
+_ENDED = 409
+"""GitHub's answer to a cancellation or re-run of a run that already ended or already runs again: nothing left to do."""
+_PER_PAGE = 100
 
 
 class GitHubWriter:
     """The writer over the hub's write installation (module docstring). `light` names the light workflow files of each
     repository (`owner/name` in lower case) that a dispatch starts with the inputs `head` and `pr`, as the CI gate of
     ADR-902 dispatches them, and the only runs a re-run starts again; a repository it does not name refuses both
-    (`no_light_workflows`)."""
+    (`no_light_workflows`). A cancellation, re-run or dispatch of several runs or workflows goes on over all of them
+    after a refusal, takes GitHub's `409` (the run already ended) as done, and raises the first other refusal after the
+    last one; the runs of a head are read in pages of 100, at most `RUN_PAGES`."""
 
     def __init__(self, call: Call, light: Mapping[str, Sequence[str]]) -> None:
         self._call = call
@@ -153,10 +178,27 @@ class GitHubWriter:
             raise WriteRefused(f"github_{status}")
         return answer
 
+    def _each(self, posts: Iterable[tuple[str, Mapping[str, Any] | None]]) -> None:
+        """Every post of `posts`, also after a refusal; the first refusal other than `_ENDED` after the last one."""
+        refused: WriteRefused | None = None
+        for path, body in posts:
+            status, _ = self._call("POST", path, body)
+            if status >= 400 and status != _ENDED and refused is None:
+                refused = WriteRefused(f"github_{status}")
+        if refused is not None:
+            raise refused
+
     def _runs(self, write: Write) -> list[Mapping[str, Any]]:
-        answer = self._ok("GET", f"/repos/{write.repo}/actions/runs?head_sha={write.head_sha}&per_page=100")
-        runs = answer.get("workflow_runs") if isinstance(answer, Mapping) else None
-        return [run for run in runs or () if isinstance(run, Mapping)]
+        found: list[Mapping[str, Any]] = []
+        for page in range(1, RUN_PAGES + 1):
+            path = f"/repos/{write.repo}/actions/runs?head_sha={write.head_sha}&per_page={_PER_PAGE}&page={page}"
+            answer = self._ok("GET", path)
+            runs = answer.get("workflow_runs") if isinstance(answer, Mapping) else None
+            listed = runs if isinstance(runs, list) else []
+            found += [run for run in listed if isinstance(run, Mapping)]
+            if len(listed) < _PER_PAGE:
+                break
+        return found
 
     def _node(self, write: Write) -> str:
         answer = self._ok("GET", f"/repos/{write.repo}/pulls/{write.number}")
@@ -192,9 +234,8 @@ class GitHubWriter:
             raise WriteRefused("graphql_error")
 
     def _cancel(self, write: Write) -> None:
-        for run in self._runs(write):
-            if run.get("status") in _ACTIVE:
-                self._ok("POST", f"/repos/{write.repo}/actions/runs/{run.get('id')}/cancel")
+        active = [run for run in self._runs(write) if run.get("status") in _ACTIVE]
+        self._each((f"/repos/{write.repo}/actions/runs/{run.get('id')}/cancel", None) for run in active)
 
     def _files(self, write: Write) -> tuple[str, ...]:
         files = self._light.get(write.repo.lower())
@@ -205,69 +246,96 @@ class GitHubWriter:
     def _rerun(self, write: Write) -> None:
         # only the light checks: a heavy suite, the guard or a release workflow starts only by hand (ADR-902)
         paths = {f".github/workflows/{name}" for name in self._files(write)}
-        for run in self._runs(write):
-            light = run.get("path") in paths
-            if light and run.get("status") == "completed" and run.get("conclusion") in _RERUN:
-                self._ok("POST", f"/repos/{write.repo}/actions/runs/{run.get('id')}/rerun-failed-jobs")
+        red = [
+            run
+            for run in self._runs(write)
+            if run.get("path") in paths and run.get("status") == "completed" and run.get("conclusion") in _RERUN
+        ]
+        self._each((f"/repos/{write.repo}/actions/runs/{run.get('id')}/rerun-failed-jobs", None) for run in red)
 
     def _dispatch(self, write: Write) -> None:
         files = self._files(write)
         body: dict[str, Any] = {"ref": write.head_ref, "inputs": {"head": write.head_sha, "pr": str(write.number)}}
-        for name in files:
-            self._ok("POST", f"/repos/{write.repo}/actions/workflows/{name}/dispatches", body)
+        self._each((f"/repos/{write.repo}/actions/workflows/{name}/dispatches", body) for name in files)
 
 
-def _revalidated(connection: Any, row: Sequence[Any]) -> Write | None:
-    """The write of a pending row against the reader's newest row (module docstring, step 2); None when it is stale."""
+def _allowed(connection: Any, pull: store.Pull, kind: str, assessor: Assessor) -> bool:
+    """The assessment of the head still allows a write decided on it (`RECHECK`); any other write is allowed."""
+    check = RECHECK.get(kind)
+    if check is None:
+        return True
+    try:
+        # a savepoint: a statement of the assessor that fails rolls back to here, so the claim goes on
+        with connection.transaction():
+            assessment = assessor.assess(connection, pull)
+    except Exception:  # an assessor's failure allows nothing that needs an assessment
+        LOG.exception("prflow.live assessor repo=%s number=%d failed", pull.repo_id, pull.view.number)
+        return False
+    return assessment is not None and assessment.head_sha == pull.view.head_sha and check(assessment)
+
+
+def _revalidated(connection: Any, row: Sequence[Any], assessor: Assessor) -> Write | None:
+    """The write of a pending row against the reader's newest row (module docstring, step 1); None when it is stale."""
     _, repo_id, number, head_sha, kind, _, detail = row
-    pull = connection.execute(_PULL, (repo_id, number)).fetchone()
+    pull = store.read_pull(connection, cast(UUID, repo_id), int(number))
     if pull is None:
         return None
-    full_name, state, current, head_ref = pull
-    at_head = state == "open" and current == head_sha
+    view = pull.view
+    at_head = view.state == "open" and view.head_sha == head_sha
     # a cancellation is for a head the pull request left or a closed one: stale once it is open at that head again
     if at_head == (kind == "ci_cancel"):
         return None
-    return Write(str(full_name), int(number), str(head_ref), str(head_sha), str(kind), dict(detail))
+    if not _allowed(connection, pull, str(kind), assessor):
+        return None
+    return Write(pull.full_name, int(number), view.head_ref, str(head_sha), str(kind), dict(detail))
 
 
-def _outcome(connection: Any, row: Sequence[Any], writer: Writer) -> str | None:
-    """Revalidate and carry out one recorded intent (module docstring, steps 1 to 3); None when another process holds
-    its lock."""
-    org, key = row[0], row[5]
+def _claim(connection: Any, row: Sequence[Any], now: datetime, assessor: Assessor) -> tuple[str | None, Write | None]:
+    """Step 1 of the module docstring: (`stale`, None) for an intent recorded stale, (`claimed`, its write) for one
+    claimed, (None, None) when another process holds its lock or claimed it first."""
+    org, key = cast(UUID, row[0]), str(row[5])
     locked = connection.execute("SELECT pg_try_advisory_xact_lock(%s, hashtext(%s))", (LOCK, key)).fetchone()
     if not locked or not locked[0]:
-        return None
-    # another process may have carried it out and committed between the pending read and this lock
+        return None, None
+    # another process may have claimed it and committed between the pending read and this lock
     if connection.execute(_RAN, (org, key)).fetchone() is not None:
-        return None
-    write = _revalidated(connection, row)
-    if write is None:
-        return "stale"
+        return None, None
+    write = _revalidated(connection, row, assessor)
+    outcome = "stale" if write is None else CLAIMED
+    connection.execute(_RUN, (uuid7(), org, key, outcome, now))
+    return outcome, write
+
+
+def _carried_out(row: Sequence[Any], write: Write, writer: Writer) -> str:
+    """Step 2 of the module docstring, outside every transaction: the outcome of the write."""
     try:
         writer.write(write)
     except WriteRefused as refused:
         return f"refused:{refused.code}"
     except Exception:  # an error the writer did not name is recorded as `failed` and never stops the pass
-        LOG.exception("prflow.live key=%s org=%s failed", key, org)
+        LOG.exception("prflow.live key=%s org=%s failed", row[5], row[0])
         return "failed"
     return "done"
 
 
-def run_pass(pool: Any, now: datetime, writer: Writer) -> dict[str, int]:
-    """One pass of the live job (module docstring); the count of each outcome."""
+def run_pass(pool: Any, now: datetime, writer: Writer, assessor: Assessor | None = None) -> dict[str, int]:
+    """One pass of the live job (module docstring); the count of each outcome (`locked` for an intent another process
+    holds, `error` for one whose transaction failed)."""
     if not writer.available():
         return {}
+    deciding = FactsAssessor() if assessor is None else assessor
     with transaction(pool) as connection:
         rows = connection.execute(_PENDING, (now - LIVE_WINDOW, sorted(WRITES), LIVE_LIMIT)).fetchall()
     counted: dict[str, int] = {}
     for row in rows:
         try:
             with transaction(pool) as connection:
-                outcome = _outcome(connection, row, writer)
-                if outcome is not None:
+                outcome, write = _claim(connection, row, now, deciding)
+            if write is not None:
+                outcome = _carried_out(row, write, writer)
+                with transaction(pool) as connection:
                     connection.execute(_RUN, (uuid7(), cast(UUID, row[0]), row[5], outcome, now))
-        except Exception:  # one intent's failure is logged and never stops the others
+        except Exception:  # one intent's failure is logged and never stops the others; a claim is never run again
             LOG.exception("prflow.live key=%s failed", row[5])
             outcome = "error"
         name = "locked" if outcome is None else outcome
@@ -278,11 +346,13 @@ def run_pass(pool: Any, now: datetime, writer: Writer) -> dict[str, int]:
 
 
 def sweep(context: Any) -> dict[str, int]:
-    """The job: one pass while both switches are on (module docstring)."""
+    """The job: one pass while both switches are on (module docstring), with the shadow job's assessor."""
+    from .jobs import ASSESSOR  # noqa: PLC0415 - `jobs` imports this module for its job list
+
     switches = context.config.features
     if not (switches.enabled(HUB_PR_ORCHESTRATION) and switches.enabled(HUB_PR_LIVE)):
         return {}
-    return run_pass(context.pool, context.clock(), WRITER[0])
+    return run_pass(context.pool, context.clock(), WRITER[0], ASSESSOR[0])
 
 
 JOBS = (Job("prflow.live", LIVE_INTERVAL_SECONDS, sweep),)
