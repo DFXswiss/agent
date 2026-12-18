@@ -78,8 +78,8 @@ describe('the device capacity on the start page', () => {
       people: [{ ...RUNNER_HOURS.people[0], user_id: t.me.id }, RUNNER_HOURS.people[1]],
     }));
     const { router } = open(t, 'de');
-    const subscriptions = await screen.findByTestId('home.netfree.heading');
-    expect(subscriptions).toHaveTextContent('Modellverfügbarkeit');
+    const subscriptions = await screen.findByTestId('home.availability');
+    expect(subscriptions).toHaveAccessibleName('Modellverfügbarkeit');
     const devices = await screen.findByTestId('home.devices');
     expect(within(devices).getByTestId('home.devices.heading')).toHaveTextContent('Geräte: netto frei');
     expect(devices).toHaveAccessibleName('Geräte: netto frei');
@@ -208,7 +208,7 @@ describe('the device capacity on the start page', () => {
     setLog(t.store, t.org, null as never);
     open(t);
     await screen.findByTestId('home.netfree.tasks');
-    expect(screen.getByTestId('home.netfree.heading')).toBeInTheDocument();
+    expect(screen.getByTestId('home.availability')).toBeInTheDocument();
     expect(screen.queryByTestId('home.devices')).toBeNull();
     expect(t.client.of(HOURS)).toHaveLength(0);
     expect(t.client.of(CAPACITY_READ)).toHaveLength(0);

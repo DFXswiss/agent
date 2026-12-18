@@ -185,10 +185,11 @@ describe('task dashboard', () => {
     const { t, beta } = await world();
     mount(t);
     await waitFor(() => expect(titles()).toEqual(['Weekly report', 'Write docs', 'Fix payments']));
+    // the workgroup's name alone in its column (the prototype's); the organization of each stands in the preview
     expect(screen.getAllByTestId('tasks.row.wg').map((node) => node.textContent)).toEqual([
-      'Acme · Default',
-      'Beta · Ops',
-      'Acme · Default',
+      'Default',
+      'Ops',
+      'Default',
     ]);
     await waitFor(() => expect(count('status.todo')).toBe('2'));
     // every organization shown: one answer of the hub over every membership, without a list of organizations, and no
@@ -482,7 +483,7 @@ describe('task dashboard', () => {
     t.client.on('GET /v1/me/tasks/counts', () => new Promise(() => undefined));
     mount(t);
     await waitFor(() => expect(titles()).toHaveLength(3));
-    expect(screen.getAllByTestId('tasks.row.wg')[1]).toHaveTextContent('Organization · Ops');
+    expect(screen.getAllByTestId('tasks.row.wg')[1]).toHaveTextContent(/^Ops$/);
     expect(
       within(screen.getByTestId('tasks.filter.org'))
         .getAllByRole('option')

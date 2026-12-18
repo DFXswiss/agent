@@ -493,6 +493,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'the five task states of the DFX Work design as the tiles of the organization card (closed list)',
   },
+  'src/ui/screens/home/ModelAvailability.tsx': {
+    count: 2,
+    reason:
+      'the SVG lines of the trend of "Model availability", one per provider of the workspace for the past 24 hours ' +
+      'and one per provider for the preview (closed: the providers of the hub summary), no list of rows',
+  },
   'src/ui/screens/home/people/PeopleView.tsx': {
     count: 1,
     reason:

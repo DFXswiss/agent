@@ -749,6 +749,35 @@ export function OverviewScreen() {
           onFilters={(filters) => setTable({ ...table, filters: [...filters] })}
         />
       )}
+      {/* the grouping, the saved views and "Manage labels" (ADR-455), behind "More filters and counts" as well: the
+          prototype has no row of their own above the list (at 390 px they stacked above it); not for a situation of
+          the start page, whose list is the hub's attention list */}
+      {situation === null && (
+        <div className="flex min-w-0 flex-wrap items-end gap-x-4 gap-y-2" data-testid="tasks.views">
+          {mode !== 'board' && (
+            <GroupControl value={applied} onChange={setGrouping} fields={fields} person={personOn} />
+          )}
+          <ViewsBar
+            org={org}
+            userId={userId}
+            current={current}
+            active={activeView}
+            onApply={apply}
+            onActive={setActiveView}
+            orderKept={mode === 'table' ? tableSortKept === table.sort : isColumn(order)}
+          />
+          {!dialog && (
+            <button
+              type="button"
+              className="min-h-11 rounded border border-gray-300 px-4 text-sm md:min-h-10"
+              onClick={() => setDialog(true)}
+              data-testid="tasks.labels.manage"
+            >
+              {t('ticketing.labels.manage')}
+            </button>
+          )}
+        </div>
+      )}
     </>
   );
   // while the hub has the start page of net free on (ADR-1189), whose page shows no person and no analysis: what only
@@ -861,30 +890,6 @@ export function OverviewScreen() {
         />
       ) : (
         <div className="flex min-w-0 flex-col gap-4" data-testid="tasks.dashboard" data-mode={mode}>
-          <div className="flex flex-wrap items-end gap-x-4 gap-y-2" data-testid="tasks.views">
-            {mode !== 'board' && (
-              <GroupControl value={applied} onChange={setGrouping} fields={fields} person={personOn} />
-            )}
-            <ViewsBar
-              org={org}
-              userId={userId}
-              current={current}
-              active={activeView}
-              onApply={apply}
-              onActive={setActiveView}
-              orderKept={mode === 'table' ? tableSortKept === table.sort : isColumn(order)}
-            />
-            {!dialog && (
-              <button
-                type="button"
-                className="min-h-11 rounded border border-gray-300 px-4 text-sm"
-                onClick={() => setDialog(true)}
-                data-testid="tasks.labels.manage"
-              >
-                {t('ticketing.labels.manage')}
-              </button>
-            )}
-          </div>
           {dialog && <LabelsDialog org={org} onClose={() => setDialog(false)} />}
           {mode !== 'board' && groupBy === PERSON && (
             <PeopleStatus people={people.people} failed={people.failed} narrowed={narrowed} />

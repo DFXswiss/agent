@@ -55,6 +55,9 @@ export interface Column<T> {
   readonly numeric?: boolean;
   /** The value the column is ordered by (`useTableSort`); absent: the column cannot be ordered there. */
   readonly sortValue?: (row: T) => string | number | null;
+  /** From `md` the column takes the width the others leave and no more (`w-full max-w-0`), so a one-line cell is cut
+   *  with an ellipsis instead of widening the table (the task list's titles). */
+  readonly fill?: boolean;
 }
 
 export interface TableSort {
@@ -242,8 +245,9 @@ function cellClass<T>(column: Column<T>, kit: boolean, menu: boolean, rounded: b
   const beside = column.kind === 'title' && menu ? ` ${TITLE_BESIDE_MENU}` : '';
   const wide = column.priority === 3 && column.kind !== 'menu' ? ' hidden lg:table-cell' : '';
   const corner = rounded ? ` ${INNER.lastCells}` : '';
+  const fill = column.fill === true ? ' md:w-full md:max-w-0' : '';
   // from `md` the hover tint is the cells', so the last row's corners can round it (a row's tint cannot be rounded)
-  return `${base} md:border-b md:border-gray-200 md:group-last:border-b-0 md:group-hover:bg-gray-50 ${kind}${beside}${wide}${corner}`;
+  return `${base} md:border-b md:border-gray-200 md:group-last:border-b-0 md:group-hover:bg-gray-50 ${kind}${beside}${wide}${corner}${fill}`;
 }
 
 export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {

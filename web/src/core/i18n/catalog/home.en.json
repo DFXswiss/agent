@@ -35,5 +35,11 @@
   "card.waiting.empty": "Nothing is waiting for you.",
   "card.mine": "My tasks",
   "card.mine.empty": "You have no tasks here.",
-  "new-agent": "New task with agent"
+  "new-agent": "New task with agent",
+  "availability.free": "{percent} free",
+  "availability.none": "No workspace quota readings yet.",
+  "availability.usable": "{n} of {total} subscriptions usable",
+  "availability.release": "Frees up {time}",
+  "availability.ahead": "+24 h",
+  "availability.trend": "DFX Workspace over the last 24 hours, {percent} free now"
 }

@@ -123,6 +123,8 @@ export interface TaskTableProps {
   readonly owner?: boolean;
   /** The preview of the chosen task beside the card table from 1100 px (the Tasks page, `TaskPreview`). */
   readonly preview?: boolean;
+  /** The card table's time column as "Since" (Home's "Waiting for you", `TaskCardTable`). */
+  readonly since?: boolean;
 }
 
 /** The width from which the Tasks page shows its preview beside the table (06-web.md section 12.1: `lg`). */
@@ -415,6 +417,7 @@ export function TaskTable({
   card = true,
   owner = false,
   preview = false,
+  since = false,
 }: TaskTableProps) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
@@ -490,7 +493,10 @@ export function TaskTable({
           row,
           title,
           owner: knownPersonName(t, directory, owner) ?? null,
-          workgroup: showWorkgroup ? (several ? `${orgName} · ${wgName}` : wgName) : null,
+          // the workgroup's name alone (the prototype's column); the organization of a list of several stands in the
+          // preview
+          workgroup: showWorkgroup ? wgName : null,
+          organization: showWorkgroup && several ? orgName : null,
           now,
           attention: attention[row.task_id],
           assignee: assignee === null ? null : personName(t, directory, assignee),
@@ -583,6 +589,7 @@ export function TaskTable({
             showWorkgroup={showWorkgroup}
             owner={owner}
             card={card}
+            since={since}
             testId="tasks.list"
           />
         ) : (

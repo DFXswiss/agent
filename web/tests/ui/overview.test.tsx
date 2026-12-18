@@ -404,8 +404,36 @@ describe('task overview', () => {
       'grid',
       'grid-cols-[minmax(0,1fr)_minmax(320px,400px)]',
     );
-    for (const id of ['tasks.row.owner', 'tasks.row.agent', 'tasks.row.status', 'tasks.row.urgency', 'tasks.row.topic'])
+    // the prototype's facts in its order, as plain words: workgroup, person, last activity, agent, ticket status,
+    // urgency, topic, created, repository, pull request - no badge, no chip
+    expect(
+      within(within(preview).getByTestId('tasks.preview.facts'))
+        .getAllByRole('term')
+        .map((term) => term.textContent),
+    ).toEqual([
+      'Workgroup',
+      'Person',
+      'Last activity',
+      'Agent',
+      'Ticket status',
+      'Urgency',
+      'Topic',
+      'Created',
+      'Repository',
+      'Pull request',
+    ]);
+    for (const id of [
+      'tasks.row.person',
+      'tasks.row.agent',
+      'tasks.row.status',
+      'tasks.row.urgency',
+      'tasks.row.topic',
+    ])
       expect(within(preview).getByTestId(id)).toBeInTheDocument();
+    for (const gone of ['tasks.row.ticket', 'tasks.row.modes', 'tasks.row.monitor', 'tasks.row.analysis'])
+      expect(within(preview).queryByTestId(gone)).toBeNull();
+    expect(within(preview).getByTestId('tasks.preview.repo')).toHaveTextContent(/^None$/);
+    expect(within(preview).getByTestId('tasks.preview.pulls')).toHaveTextContent(/^None$/);
     expect(within(preview).getByTestId('tasks.preview.open').getAttribute('href')).toContain('?tab=details');
     expect(preview).toHaveClass('lg:sticky', 'lg:overflow-y-auto');
     // a click on another row shows that task; the title is a button there, the row's link is "Open task"
@@ -434,6 +462,23 @@ describe('task overview', () => {
     fireEvent.click(titleSort);
     expect(titleSort.closest('th')).toHaveAttribute('aria-sort', 'descending');
     expect(sorted()[0]).toBe('Working task');
+    // the arrow says what the rows show: "Last activity" starts with the newest first, as descending
+    const activitySort = screen
+      .getAllByTestId('tasks.card-table.sort')
+      .find((button) => button.dataset.column === 'activity')!;
+    const times = () =>
+      screen.getAllByTestId('tasks.row').map((row) => Date.parse(row.querySelector('time')!.getAttribute('datetime')!));
+    fireEvent.click(activitySort);
+    expect(activitySort.closest('th')).toHaveAttribute('aria-sort', 'descending');
+    expect(times()).toEqual([...times()].sort((a, b) => b - a));
+    fireEvent.click(activitySort);
+    expect(activitySort.closest('th')).toHaveAttribute('aria-sort', 'ascending');
+    expect(times()).toEqual([...times()].sort((a, b) => a - b));
+    // the title on one line, cut with an ellipsis, the whole title on hover; its cell takes the room the others leave
+    const title = screen.getAllByTestId('tasks.row.title').find((node) => node.textContent === 'Working task')!;
+    expect(title).toHaveClass('block', 'truncate');
+    expect(title).toHaveAttribute('title', 'Working task');
+    expect(title.closest('td')).toHaveClass('md:w-full', 'md:max-w-0');
     // the state in the five words of the design with its ring: the hub's, nothing where the hub names none
     const state = (task: string) =>
       screen
@@ -507,6 +552,9 @@ describe('task overview', () => {
     expect(more).toHaveTextContent(/^More filters and counts$/);
     expect(more).toHaveAttribute('aria-expanded', 'false');
     expect(barSelect('situation')).toBeNull();
+    // no row of grouping, saved views and "Manage labels" above the list (at 390 px it stacked there)
+    expect(screen.queryByTestId('tasks.views')).toBeNull();
+    expect(screen.queryByTestId('tasks.labels.manage')).toBeNull();
     fireEvent.click(more);
     expect(router.state.location.search).toBe('?filters=1');
     const panel = screen.getByTestId('tasks.more-filters');
@@ -522,6 +570,9 @@ describe('task overview', () => {
       'tickets.filter.github-org',
       'tickets.filter.github-repo',
       'dashboard.counts',
+      // the grouping, the saved views and "Manage labels" (ADR-455) stand here too, with every function
+      'tasks.views',
+      'tasks.labels.manage',
     ])
       expect(panel).toContainElement(screen.getByTestId(id));
     for (const id of ['tasks.filter.search', 'tasks.filter.wg', 'tasks.filter.work-state', 'tasks.filter.mine'])

@@ -24,7 +24,7 @@
 // but the same columns
 // followed by them, without the ticket status and the status mark (the card shows its one state in the attention
 // line, 06-web.md section 4.0).
-import { memo, type ReactNode } from 'react';
+import { memo, type ReactNode, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { exactTime } from '../../../core/calm/time';
 import { type Figure, rowFigures } from '../../../core/consumption/figures';
@@ -36,7 +36,7 @@ import { TimeLabel } from '../../calm/TimeLabel';
 import type { AttentionRow } from '../../../core/store/slices/attention';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import type { Directory, Title } from '../../../core/tasks/directory';
-import { taskStatus, taskUrgency } from '../../../core/tasks/tickets';
+import { selectMeta, taskStatus, taskUrgency } from '../../../core/tasks/tickets';
 import { AgentName, type AgentNameIds } from '../../agents/AgentName';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
@@ -145,15 +145,22 @@ export function TaskTitle({
   title,
   overview,
   row,
+  oneLine = false,
 }: {
   readonly title: Title;
   readonly overview: boolean;
   readonly row: TaskRow;
+  /** One line, cut with an ellipsis, the whole title on hover (the rows of the card table, the prototype's title
+   *  cell). */
+  readonly oneLine?: boolean;
 }) {
   const { t } = useI18n();
   return (
     <span
-      className={`${overview ? 'text-blue-800' : ''} min-w-0 font-medium [overflow-wrap:anywhere]`}
+      className={`${overview ? 'text-blue-800' : ''} min-w-0 font-medium ${
+        oneLine ? 'block truncate' : '[overflow-wrap:anywhere]'
+      }`}
+      {...(oneLine && title.status === 'verified' && { title: title.text })}
       data-testid="tasks.row.title"
       data-status={title.status}
     >
@@ -176,6 +183,8 @@ export interface TaskItemData {
   readonly owner: string | null;
   /** The name of the row's workgroup, shown in lists of several workgroups. */
   readonly workgroup: string | null;
+  /** The name of the row's organization in a list of several organizations (the preview names it), else absent. */
+  readonly organization?: string | null;
   readonly now: number;
   /** This row's attention record, selected once by the containing list. */
   readonly attention: AttentionRow | undefined;
@@ -578,18 +587,34 @@ export function TaskPreviewDialog({ item, onClose }: { readonly item: TaskItemDa
   );
 }
 
-/** The facts of the preview, each with its name (`TaskPreview`, `TaskPreviewDialog`). */
+/**
+ * The facts of the preview, each with its name and as plain words, in the prototype's order (`previewBody`):
+ * workgroup (with the organization in a list of several), person, last activity, agent, ticket status, urgency, topic,
+ * creation, repository and pull request - no badge and no chip (the working modes, the monitor and the ticket parts
+ * stand on the task's page).
+ */
 function PreviewFacts({ item, className }: { readonly item: TaskItemData; readonly className: string }) {
   const { t } = useI18n();
+  const { app } = useAppEnv();
   const noPr = useNoPr(item);
   const label = useTaskLabel(item.row);
   const { row, assignee = null, topic = null } = item;
   const figures = item.figures ?? null;
+  const meta = useStore(
+    useMemo(() => selectMeta(row.wg_id, row.task_id), [row.wg_id, row.task_id]),
+    app.store,
+  );
+  const repository = meta?.github_repo || null;
+  const none = t('tasks.preview.none');
+  const links = row.pr_links ?? 0;
   return (
     <dl className={`flex min-w-0 flex-col ${className}`} data-testid="tasks.preview.facts">
+      {item.organization != null && <Fact label={t('tasks.preview.org')}>{item.organization}</Fact>}
       {item.workgroup !== null && <Fact label={t('tasks.column.workgroup')}>{item.workgroup}</Fact>}
-      <Fact label={t('tasks.column.owner')}>
-        <span data-testid="tasks.row.owner">{item.owner ?? t('tasks.owner.unknown')}</span>
+      <Fact label={t('tickets.field.person')}>
+        <span data-testid="tasks.row.person" data-person={row.assignee_id}>
+          {assignee ?? t('tickets.person.none')}
+        </span>
       </Fact>
       <Fact label={t('tasks.column.activity')}>
         <TimeLabel at={parseTime(row.last_activity_at)} now={item.now} testId="tasks.preview.activity" />
@@ -602,35 +627,17 @@ function PreviewFacts({ item, className }: { readonly item: TaskItemData; readon
           titled
           handle={label?.kind !== 'handle'}
         />
-        <ModeChips row={row} testId="tasks.row.modes" />
-        <MonitorChip row={row} testId="tasks.row.monitor" />
-        <AnalysisBadge row={row} testId="tasks.row.analysis" />
       </Fact>
-      {label !== null ? (
-        // work management (ADR-906 section 10; WM-06): the ticket parts
-        <Fact label={t('tickets.field.status')}>
-          <TicketParts row={row} person={assignee} status testId="tasks.row.ticket" />
-        </Fact>
-      ) : (
-        <>
-          {/* the values in words under their names, as the prototype's facts ("Ticket status", "Urgency") */}
-          <Fact label={t('tickets.field.status')}>
-            <span data-testid="tasks.row.status" data-status={taskStatus(row)}>
-              {t(`tickets.status.${taskStatus(row)}`)}
-            </span>
-          </Fact>
-          <Fact label={t('tickets.field.urgency')}>
-            <span data-testid="tasks.row.urgency" data-urgency={taskUrgency(row)}>
-              {t(`tickets.urgency.${taskUrgency(row)}`)}
-            </span>
-          </Fact>
-          <Fact label={t('tickets.field.person')}>
-            <span data-testid="tasks.row.person" data-person={row.assignee_id}>
-              {assignee ?? t('tickets.person.none')}
-            </span>
-          </Fact>
-        </>
-      )}
+      <Fact label={t('tickets.field.status')}>
+        <span data-testid="tasks.row.status" data-status={taskStatus(row)}>
+          {t(`tickets.status.${taskStatus(row)}`)}
+        </span>
+      </Fact>
+      <Fact label={t('tickets.field.urgency')}>
+        <span data-testid="tasks.row.urgency" data-urgency={taskUrgency(row)}>
+          {t(`tickets.urgency.${taskUrgency(row)}`)}
+        </span>
+      </Fact>
       <Fact label={t('tickets.field.topic')}>
         <span data-testid="tasks.row.topic" data-topic={row.topic_id}>
           {topic ?? t('tickets.topic.none')}
@@ -639,13 +646,19 @@ function PreviewFacts({ item, className }: { readonly item: TaskItemData; readon
       <Fact label={t('tasks.preview.created')}>
         <TimeLabel at={parseTime(row.created_at)} now={item.now} testId="tasks.preview.created" />
       </Fact>
-      {noPr !== null && (
-        <Fact label={t('tasks.preview.pull')}>
-          <Disclosure inline summary={<span className={NO_PR}>{t('tasks.no-pr')}</span>} testId="tasks.row.no_pr">
-            {noPr}
-          </Disclosure>
-        </Fact>
-      )}
+      <Fact label={t('tasks.preview.repo')}>
+        <span data-testid="tasks.preview.repo">{repository ?? none}</span>
+      </Fact>
+      <Fact label={t('tasks.preview.pull')}>
+        {/* the hub's numbers of the linked pull requests; "No PR" in words (what it means on hover) */}
+        <span data-testid="tasks.preview.pulls" data-links={links} {...(noPr !== null && { title: noPr })}>
+          {links > 0
+            ? t('tasks.preview.pulls', { count: links, open: row.pr_open ?? 0 })
+            : noPr !== null
+              ? t('tasks.no-pr')
+              : none}
+        </span>
+      </Fact>
       {figures !== null && (
         <Fact label={t(`tasks.order.${figures}`)}>
           <RowFigures row={row} order={figures} inset={false} />

@@ -641,7 +641,10 @@ describe('situation view', () => {
       cleanupAll();
       mount(w, `/o/${w.org}?show=decision`);
       // before the summary: both records opened, the list follows the browser statuses (the fallback): only `UNNAMED`
-      await waitFor(() => expect(w.client.of(HUB_SUMMARY)).toHaveLength(1));
+      // (the read of "Needs a decision"; the card "Model availability" reads the summary with its course as well)
+      await waitFor(() =>
+        expect(w.client.of(HUB_SUMMARY).filter((call) => !call.target.includes('step='))).toHaveLength(1),
+      );
       await waitFor(() => expect(shown()).toEqual([UNNAMED]));
       return { w, release };
     };

@@ -62,6 +62,7 @@ import { ElsewhereList, type GroupBy, Overview, TileHint, tileHint, tileScope, u
 import { PeopleView } from './people/PeopleView';
 import { SubscriptionRequests } from '../../subscriptions/SubscriptionRequests';
 import { useSubscriptions, useSummary } from '../../subscriptions/useSubscriptions';
+import { ModelAvailability, useAvailabilityRead } from './ModelAvailability';
 import { PAGE, PageHead } from '../../calm/Page';
 import { OrgCard } from './OrgCard';
 import { HEAD_BUTTON, HEAD_PRIMARY, HomeCards } from './HomeCards';
@@ -105,8 +106,11 @@ export function HomeScreen() {
     setNewParam(next === autoOpen ? null : next ? '1' : '0');
   };
   const now = useNow(true, 30_000);
-  // loaded for "Needs a decision" (the subscriptions that need their owner): the own records and, from the hub's
-  // summary, the token files of an operator (`withFiles`)
+  // the reads of the card "Model availability" (the prototype's Home always shows it: the figures first, as on "My
+  // subscriptions")
+  const availability = useAvailabilityRead();
+  // loaded for "Needs a decision" (the subscriptions that need their owner): the own records, opened at once, and,
+  // from the hub's summary, the token files of an operator (`withFiles`)
   const subscriptions = useSubscriptions();
   const summary = useSummary(subscriptions.rows, null);
   const owned = useMemo(
@@ -278,6 +282,7 @@ export function HomeScreen() {
       {/* the organization with the five task states as its tiles, then what waits for the reader and the reader's own
           tasks (the prototype's Home) */}
       <OrgCard org={org} state={state} userId={userId} directory={directory} />
+      <ModelAvailability state={availability} />
       <HomeCards org={org} state={state} userId={userId} directory={directory} now={now} />
       <Overview
         org={org}

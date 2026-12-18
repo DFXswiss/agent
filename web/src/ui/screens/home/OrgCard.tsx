@@ -20,12 +20,12 @@ import { useI18n } from '../../i18n';
 import { useTaskCounts } from '../tasks/TaskCounters';
 import { TaskTable } from '../tasks/TaskTable';
 import { WORK_RING } from '../tasks/WorkStateLabel';
+import { CARD_BUTTON } from './HomeCards';
 import { useAcross } from './Overview';
 import '../../../core/i18n/lazy/tasks';
 
-const GHOST =
-  'inline-flex min-h-11 items-center rounded px-2 text-sm font-medium text-gray-700 hover:bg-gray-100 ' +
-  'focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 md:min-h-8';
+/** "Members" and "Clear": the prototype's `btn btn-ghost btn-sm`, the outlined small button of a card's head. */
+const GHOST = CARD_BUTTON;
 
 /** The word of a tile: "Finished today" for the finished tasks, else the state's word. */
 const tileLabel = (t: (key: string) => string, state: WorkState): string =>

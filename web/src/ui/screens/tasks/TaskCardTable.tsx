@@ -48,7 +48,9 @@ const timeOf = (item: TaskItemData, since: boolean): string =>
 const titleText = (item: TaskItemData): string | null => (item.title.status === 'verified' ? item.title.text : null);
 
 /** The hit area of the title when it chooses the row for the preview: the whole row, left-aligned text. */
-const SELECT_HIT = `${ROW_HIT} min-w-0 text-left`;
+const SELECT_HIT = `${ROW_HIT} block w-full min-w-0 text-left`;
+/** The title's link: a block, so its one line is cut at the cell's edge. */
+const OPEN_HIT = `${ROW_HIT} block min-w-0`;
 
 export function TaskCardTable({
   items,
@@ -68,16 +70,18 @@ export function TaskCardTable({
       id: 'title',
       header: t('tasks.column.title'),
       kind: 'title',
+      // one line, cut with an ellipsis, the whole title on hover (the prototype's title cell)
+      fill: true,
       sortable: true,
       sortValue: titleText,
       cell: (item) =>
         onSelect === undefined ? (
           <Link
-            className={ROW_HIT}
+            className={OPEN_HIT}
             to={`/o/${encodeURIComponent(item.org)}/t/${encodeURIComponent(item.row.task_id)}?tab=details`}
             data-testid="tasks.row.open"
           >
-            <TaskTitle title={item.title} overview={false} row={item.row} />
+            <TaskTitle title={item.title} overview={false} row={item.row} oneLine />
           </Link>
         ) : (
           <button
@@ -91,7 +95,7 @@ export function TaskCardTable({
             onClick={() => onSelect(item.row.task_id)}
             data-testid="tasks.row.select"
           >
-            <TaskTitle title={item.title} overview={false} row={item.row} />
+            <TaskTitle title={item.title} overview={false} row={item.row} oneLine />
           </button>
         ),
     };
@@ -102,7 +106,7 @@ export function TaskCardTable({
       sortable: true,
       sortValue: (item) => item.workgroup,
       cell: (item) => (
-        <span className="text-gray-700" data-testid="tasks.row.wg" data-wg={item.row.wg_id}>
+        <span className="text-gray-700 md:whitespace-nowrap" data-testid="tasks.row.wg" data-wg={item.row.wg_id}>
           {item.workgroup}
         </span>
       ),
@@ -115,7 +119,7 @@ export function TaskCardTable({
       sortable: true,
       sortValue: (item) => item.owner,
       cell: (item) => (
-        <span className="text-gray-700" data-testid="tasks.row.owner">
+        <span className="text-gray-700 md:whitespace-nowrap" data-testid="tasks.row.owner">
           {item.owner ?? t('tasks.owner.unknown')}
         </span>
       ),
@@ -130,15 +134,21 @@ export function TaskCardTable({
         const state = item.attention?.work_state ?? null;
         return state === null ? null : WORK_STATES.indexOf(state);
       },
-      cell: (item) => <RowState item={item} />,
+      cell: (item) => (
+        <span className="inline-flex md:whitespace-nowrap">
+          <RowState item={item} />
+        </span>
+      ),
     };
     const activity: Column<TaskItemData> = {
       id: 'activity',
       header: t(since ? 'tasks.column.since' : 'tasks.column.activity'),
       kind: 'time',
       sortable: true,
-      // the newest first on the first click, as the design's "Last activity" and "Since"
-      sortValue: (item) => -parseTime(timeOf(item, since)),
+      // the newest first on the first click, as the design's "Last activity" and "Since": the order by the time itself
+      // starting descending, so the arrow says what the rows show (`firstDirection`)
+      numeric: true,
+      sortValue: (item) => parseTime(timeOf(item, since)),
       cell: (item) => (
         <span className="relative z-[1] inline-flex">
           <TimeLabel at={parseTime(timeOf(item, since))} now={item.now} testId="tasks.row.activity" />
