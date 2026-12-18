@@ -20,6 +20,7 @@ import { useAppEnv } from '../../shell/context';
 import { shallowSame } from '../audit/select';
 import { NotificationMessage, namesSelector, useNames } from './text';
 import { useOpen } from './useOpen';
+import { PAGE as PAGE_FRAME } from '../../calm/Page';
 
 /** Rows rendered at first, rows added by a move or a loaded page, the cap. */
 export const WINDOW = 100;
@@ -106,10 +107,7 @@ export function NotificationsScreen() {
   };
   const unread = rows.some((row) => row.read_at === null);
   return (
-    <main
-      className="mx-auto flex w-full max-w-6xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8"
-      data-testid="notifications.screen"
-    >
+    <main className={PAGE_FRAME} data-testid="notifications.screen">
       <header className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-[26px] leading-8 font-bold tracking-tight">{t('notifications.title')}</h1>
         {unread && (

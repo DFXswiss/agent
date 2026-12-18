@@ -87,8 +87,9 @@ import { OwnerNames, useTexts } from '../../subscriptions/texts';
 import { UrgencyHoldsLine } from '../../subscriptions/UrgencyHolds';
 import { type TokenUse, TokenUseChart, useTokenUse } from '../../subscriptions/WorkspaceHoursChart';
 import '../../../core/i18n/lazy/subscription-login';
+import { PAGE } from '../../calm/Page';
 
-const MAIN = 'mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8';
+const MAIN = PAGE;
 const LINK = 'inline-flex min-h-11 items-center self-start text-blue-800 underline';
 /** The most subscriptions that need an action standing in the open below the charts, to keep the page short (ADR-796
  *  section 8 point 5); further ones are behind the closed line of the waiting list, in the hub's order. */

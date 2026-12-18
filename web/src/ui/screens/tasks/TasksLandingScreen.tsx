@@ -58,6 +58,7 @@ import '../../../core/i18n/lazy/analysis';
 import '../../../core/i18n/lazy/mainagent';
 import '../../../core/i18n/lazy/tasks';
 import '../../../core/i18n/lazy/tickets';
+import { PAGE } from '../../calm/Page';
 
 const SITUATION = 'situation';
 const TEXT_LINK = 'flex min-h-11 items-center text-sm text-blue-800 underline';
@@ -132,10 +133,7 @@ export function TasksLandingScreen() {
     figure('urgent', t('tickets.urgency.urgent'), counts?.byUrgency.urgent, '?urgency=urgent'),
   ];
   return (
-    <main
-      className="mx-auto flex w-full min-w-0 max-w-6xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8"
-      data-testid="tasks.landing"
-    >
+    <main className={PAGE} data-testid="tasks.landing">
       <div className="flex flex-col justify-between gap-x-4 gap-y-2 md:flex-row md:items-start">
         <div className="flex min-w-0 flex-col gap-1">
           <h1 className="text-[26px] leading-8 font-bold tracking-tight" data-testid="tasks.landing.title">

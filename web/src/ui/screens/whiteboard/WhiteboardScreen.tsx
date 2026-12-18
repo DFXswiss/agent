@@ -9,6 +9,7 @@ import { useI18n } from '../../i18n';
 import { Board } from '../../whiteboard/Board';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { Unlocking } from '../../unlock/Unlocking';
+import { PAGE } from '../../calm/Page';
 
 export function WhiteboardScreen() {
   const { org, wg } = useParams() as { readonly org: string; readonly wg?: string };
@@ -41,10 +42,7 @@ export function WhiteboardScreen() {
     ...workgroups.map((id) => ({ id, to: boardPath(wgBoard(org, id)), label: wgName(id) })),
   ];
   return (
-    <main
-      className="mx-auto flex w-full max-w-6xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8"
-      data-testid="whiteboard.screen"
-    >
+    <main className={PAGE} data-testid="whiteboard.screen">
       <h1 className="text-[26px] leading-8 font-bold tracking-tight" data-testid="whiteboard.title">
         {title}
       </h1>

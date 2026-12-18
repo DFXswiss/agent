@@ -3,12 +3,13 @@
 import { useParams } from 'react-router-dom';
 import { useI18n } from '../../i18n';
 import { AuditView } from './AuditView';
+import { PAGE } from '../../calm/Page';
 
 export function AuditScreen() {
   const { org } = useParams() as { org: string };
   const { t } = useI18n();
   return (
-    <section className="flex flex-col gap-4 p-4" data-testid="audit.screen">
+    <section className={PAGE} data-testid="audit.screen">
       <h1 className="text-[26px] leading-8 font-bold tracking-tight" data-testid="audit.title">
         {t('audit.title')}
       </h1>

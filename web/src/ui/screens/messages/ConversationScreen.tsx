@@ -39,6 +39,7 @@ import { useDirectory, useOrgView } from '../tasks/hooks';
 import { useThread } from './data';
 import { LoadState, MoreError } from './MessagesScreen';
 import { conversationPath, messagesPath } from './paths';
+import { PAGE } from '../../calm/Page';
 
 /** The most characters of the message a reply quotes. */
 export const QUOTE_CHARS = 80;
@@ -321,10 +322,7 @@ function Conversation() {
         ]
       : [];
   return (
-    <main
-      className="mx-auto flex w-full min-w-0 max-w-6xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8"
-      data-testid="direct.conversation.screen"
-    >
+    <main className={PAGE} data-testid="direct.conversation.screen">
       <header className="flex flex-col gap-1">
         <Link
           className="inline-flex min-h-11 items-center gap-1 self-start text-sm text-blue-800 underline"

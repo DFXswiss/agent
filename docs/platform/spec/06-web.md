@@ -5338,7 +5338,12 @@ The rules of the DFX Work design for every page of the app (the parts with a loo
 - **Spacing.**
   Padding, margins and gaps take 8, 16, 24 or 32 px.
   Inside one item - between a mark and its word, a label and its value, the lines of one row - they may also take 2 or 4 px.
-  A page has an inset of 16 px below `md`, 24 px from `md` and 32 px beside the full sidebar from `lg`, and 24 px between its blocks from `md`.
+  A page has an inset of 16 px below `md`, 24 px from `md` and 32 px beside the full sidebar from `lg`, 16 px between its blocks below `md` and 24 px from `md`.
+- **Page width.**
+  Every page of a signed-in person's work takes the whole content column beside the navigation, with no maximum width and never as a narrow centred column, so its content starts at the same place on every page (owner decision of 2026-12-18).
+  The one page container is `PAGE` of `ui/calm/Page.tsx` (the element `Page`), with the inset and the gaps above.
+  Its head `PageHead` holds the 26 px bold heading at the left and the page's tools or primary action at the right, wrapping below the heading where the row is too narrow, 16 px above the first block.
+  The exceptions are the ones named in the next lines: the entry flow, the offers page, the error pages and the task page.
   The pages of the entry flow keep their narrow column with 24 px on every side (sign-in, connect, invite, recovery), and the public page of the offers keeps 16 px: they are no pages of a signed-in person's work.
   The error pages (`ui/screens/errors/ErrorLayout.tsx`) keep the narrow column of the entry flow with 24 px on every side, since they also stand before the sign-in.
   The task page (`ui/screens/task/TaskScreen.tsx`) keeps 16 px.
@@ -5358,8 +5363,22 @@ The rules of the DFX Work design for every page of the app (the parts with a loo
 - **Dialogs.**
   Every dialog is the one sheet of `ui/responsive/Sheet.tsx`: its title in a head with a line below it, an inset of 24 px (16 px below `md`), at most 560 px wide from `md`, radius 12 and a 1 px line without a shadow.
   Its actions stand at its end, left-aligned, Cancel first and then the primary action (`DialogActions`); there is no Close link in the head.
+  A dialog that only shows something is the same sheet with `dismiss`: its body, then the one button that closes it.
 - **Tables.**
   A sortable column has a header button with the arrow of its order (both chevrons while the column does not order the rows, one chevron in the direction while it does) and `aria-sort`; the head stands on the card's surface without a tinted row.
+  The card table is `ResponsiveTable` with column kinds (`title`, `status`, `time`, `num`, `extra`, `menu`) and `card`: radius 12 and a 1 px line, the head in 12 px secondary text with a 1 px line below it.
+  Below `md` a row is two lines: the title on the first, with the row menu at its top right, then the state, the time and the further cells; a column of kind `extra` is left out on a phone.
+  `useTableSort` holds the order: a column of numbers starts descending, every other column ascending.
+- **Row menu.**
+  The action of a row is `RowMenu`: one 16 px three-dot button without a frame, 32 px from `md` and 44 px below, named "Actions for <name>", opening the menu of the row's actions with a destructive one last, in red.
+- **Segmented control.**
+  The switch between a few views or values (`ToggleGroup`, also `Segmented` of `ui/calm`) is as wide as its labels and never stretched: the buttons on a sunken track, the chosen one raised on the surface, 40 px high from `md` and 44 px below.
+- **Charts.**
+  A chart of one or two plain lines is `LineChart` of `ui/calm`: a 2 px line in the primary colour, a second one in the tertiary text colour, three hairline gridlines, no area, a 4 px dot on the last point only, the largest value and 0 at the left and the first, the middle and the last x label below in 11 px monospace, 220 px high and 180 px below `md`.
+- **IDs.**
+  An ID a page shows is `ShortId`: its first eight characters in the monospace, the whole ID in the tooltip, and a click copies the whole ID.
+- **Connection.**
+  The state of the live connection is a ring with its word in the header (`ui/shell/ConnectionBanner.tsx`), never a coloured strip across the page (§12.5).
 - **Summary figures.**
   The figures of an overview (`ui/calm/Overview.tsx`) are tiles: as many in a row as fit at 180 px (140 px below `md`), equal heights, the label above and the number at the foot; on a phone the label and the number share one line.
 
@@ -5772,6 +5791,7 @@ devices – the live connection waits for a free place (n s left)** (the hub ref
 `429 rate_limited`: the client waits its `Retry-After`, 15 s when missing or invalid, at most 300 s, and connects
 again by itself; a `429` of a pull, the session key's request limit, is an ordinary "Reconnecting" that waits its
 `Retry-After`, else the backoff), **Offline** (`navigator.onLine` false).
+The state stands in the header as a ring with its words (live: passed, connecting: working, reconnecting and the wait for a free place: waiting, offline: failed), not as a strip across the page; a polite live region announces each change of the state, not the seconds of a countdown.
 Writes are not queued offline: send buttons show "Offline" and retries re-use
 the same IDs (idempotent, `03-api.md` §1).
 After reconnect the client pulls all cursors before showing "Live".

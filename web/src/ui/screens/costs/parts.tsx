@@ -41,8 +41,9 @@ import { COMPUTED_PALETTE, REAL_PALETTE } from './palette';
 import type { CostPeriodState, CostRead } from './useCosts';
 // the bases of the token values in the words of the task's tab "Consumption" (`consumption.basis.*`)
 import '../../../core/i18n/lazy/consumption';
+import { PAGE } from '../../calm/Page';
 
-export const MAIN = 'mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8';
+export const MAIN = PAGE;
 export const LINK = 'inline-flex min-h-11 min-w-0 items-center text-blue-800 underline [overflow-wrap:anywhere]';
 const QUIET = 'text-sm text-gray-600';
 const FIELD = 'min-h-11 min-w-0 rounded border bg-white px-2';

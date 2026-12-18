@@ -46,6 +46,7 @@ import { Unlocking } from '../../unlock/Unlocking';
 import { BUTTON } from '../members/ActionDialog';
 import { Levels, type PullsScope, ScopeGate, useLocked } from './parts';
 import { StalePeople } from './StalePeople';
+import { PAGE } from '../../calm/Page';
 
 const FIGURE_LINK =
   '-my-1 inline-flex min-h-11 min-w-11 items-center underline decoration-gray-400 underline-offset-4 ' +
@@ -126,11 +127,7 @@ function Landing({ scope }: { readonly scope: PullsScope }) {
     ...(id === 'stale' && { hint: t('pulls.summary.stale.goal') }),
   });
   return (
-    <main
-      className="mx-auto flex w-full min-w-0 max-w-6xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8"
-      data-testid="pulls.screen"
-      data-wg={wg}
-    >
+    <main className={PAGE} data-testid="pulls.screen" data-wg={wg}>
       <div className="flex flex-col justify-between gap-x-4 gap-y-2 md:flex-row md:items-start">
         <div className="flex min-w-0 flex-col gap-1">
           <h1

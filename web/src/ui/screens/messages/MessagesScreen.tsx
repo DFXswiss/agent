@@ -22,6 +22,7 @@ import { memberName } from '../members/MembersScreen';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { type Load, useConversations } from './data';
 import { conversationPath, messagesPath } from './paths';
+import { PAGE } from '../../calm/Page';
 
 interface Item {
   readonly org: string;
@@ -188,10 +189,7 @@ export function MessagesScreen() {
         ]
       : [];
   return (
-    <main
-      className="mx-auto flex w-full min-w-0 max-w-6xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8"
-      data-testid="direct.screen"
-    >
+    <main className={PAGE} data-testid="direct.screen">
       <header className="flex flex-col gap-1">
         <h1 className="text-[26px] leading-8 font-bold tracking-tight">{t('direct.title')}</h1>
         <p className="text-sm text-gray-700">{t('direct.intro')}</p>

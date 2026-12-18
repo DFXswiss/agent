@@ -47,6 +47,7 @@ import { ProductionLogsSection } from './ProductionLogsSection';
 import { ProfilesSection } from './ProfilesSection';
 import { SupportSection } from './SupportSection';
 import '../../../core/i18n/lazy/wg-settings';
+import { PAGE } from '../../calm/Page';
 
 interface Draft {
   readonly input: SettingsInput;
@@ -302,10 +303,7 @@ export function WgSettingsScreen() {
       </p>
     );
   return (
-    <main
-      className="mx-auto flex w-full max-w-6xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8"
-      data-testid="wg-settings.screen"
-    >
+    <main className={PAGE} data-testid="wg-settings.screen">
       <Link
         className="min-h-11 self-start py-2 text-sm text-blue-800 underline"
         to={`/o/${encodeURIComponent(org)}/w/${encodeURIComponent(wg)}`}

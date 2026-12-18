@@ -22,8 +22,9 @@ import { LoadError } from '../errors/pages';
 import { PRIMARY } from '../members/ActionDialog';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { BackLink, Failure, Loading, milestonePath, useMilestoneDetail, useMilestoneName } from './parts';
+import { PAGE } from '../../calm/Page';
 
-const MAIN = 'mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8';
+const MAIN = PAGE;
 const FIELD = 'min-h-11 min-w-0 rounded border border-gray-300 bg-white px-2';
 /** The value of the scope choice for the organization. */
 const ORG_SCOPE = '';

@@ -221,7 +221,7 @@ describe('the dashboard of ADR-455', () => {
     fireEvent.click(screen.getByTestId('tasks.mode.board'));
     expect(screen.getByTestId('tasks.dashboard')).toHaveAttribute('data-mode', 'board');
     // the sub-page shell has one width for the list, the table and the board
-    expect(screen.getByTestId('tasks.overview')).toHaveClass('max-w-6xl');
+    expect(screen.getByTestId('tasks.overview')).toHaveClass('w-full', 'lg:px-8');
     expect(screen.queryByTestId('tasks.group.by')).toBeNull();
     fireEvent.click(screen.getByTestId('views.save-as'));
     fireEvent.change(screen.getByTestId('views.name'), { target: { value: 'Board view' } });
@@ -231,7 +231,7 @@ describe('the dashboard of ADR-455', () => {
     chooseView('');
     fireEvent.click(screen.getByTestId('tasks.mode.list'));
     expect(screen.getByTestId('tasks.dashboard')).toHaveAttribute('data-mode', 'list');
-    expect(screen.getByTestId('tasks.overview')).toHaveClass('max-w-6xl');
+    expect(screen.getByTestId('tasks.overview')).toHaveClass('w-full', 'lg:px-8');
     expect(screen.getByTestId('tasks.group.by')).toBeInTheDocument();
     await waitFor(() =>
       expect(screen.getAllByTestId('views.option').some((node) => node.textContent === 'Board view')).toBe(true),

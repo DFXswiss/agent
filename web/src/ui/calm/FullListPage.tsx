@@ -19,6 +19,7 @@ import type { ListId } from '../../core/lists/ids';
 import { useI18n } from '../i18n';
 import { type RowAttributes, type RowProps, WindowedList } from '../lists/WindowedList';
 import { type CustomFilters, FilterBar, type FilterBarProps, type FilterDef } from './FilterBar';
+import { PAGE } from './Page';
 import { useQueryParam, useUrlFilters } from './useQuery';
 
 /** An order to choose from; the first one is the default and leaves the address as it is. */
@@ -164,11 +165,7 @@ export function FullListPage<T = never>(props: FullListPageProps<T> | FullListBo
   };
   return (
     // the marker tells the calm-page guard that this is a full-list sub-page, which may be long (`e2e/volume/calm.ts`)
-    <main
-      className="mx-auto flex w-full min-w-0 max-w-6xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8"
-      data-calm-page="full-list"
-      data-testid={testId}
-    >
+    <main className={PAGE} data-calm-page="full-list" data-testid={testId}>
       <header className="flex flex-col gap-1">
         <Link
           className="inline-flex min-h-11 items-center gap-1 self-start text-sm text-blue-800 underline"

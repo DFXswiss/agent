@@ -20,6 +20,7 @@ import { useI18n } from '../../i18n';
 import { useReason } from '../../settings/sections/github/reason';
 import { useAppEnv } from '../../shell/context';
 import { useOrgView } from '../tasks/hooks';
+import { PAGE } from '../../calm/Page';
 
 const BUTTON = 'min-h-11 rounded border border-gray-300 px-4 text-sm disabled:opacity-50';
 
@@ -69,10 +70,7 @@ export function PullOverviewScreen() {
   const [saved, setSaved] = useState(false);
   const [failed, setFailed] = useState<{ readonly code: string; readonly lines: readonly number[] } | null>(null);
   const page = (children: ReactNode) => (
-    <main
-      className="mx-auto flex w-full max-w-2xl min-w-0 flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8"
-      data-testid="pull-overview"
-    >
+    <main className={PAGE} data-testid="pull-overview">
       <div className="flex flex-col gap-1">
         <h1 className="text-[26px] leading-8 font-bold tracking-tight" data-testid="pull-overview.title">
           {t('repos.setting.title')}

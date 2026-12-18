@@ -27,11 +27,12 @@ import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
 import { MONITOR_TONE, MonitorStateLabel, MonitorTime } from '../../monitors/parts';
 import { useAppEnv } from '../../shell/context';
+import { PAGE } from '../../calm/Page';
 
 export const MONITORS = '/monitors';
 export const MONITORS_ALL = '/monitors/all';
 
-const MAIN = 'mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8';
+const MAIN = PAGE;
 
 /** What the store holds of a monitor's task: its number (from the task row) and its verified title (from the events of
  *  the monitor's workgroup); each null while not held. */

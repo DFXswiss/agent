@@ -132,6 +132,7 @@ import {
   WorkStartsSection,
   WorkStartsSource,
 } from './WorkStarts';
+import { PAGE } from '../../calm/Page';
 
 /** The overview is read again this often while the page is visible (the runners sample every 15 s). */
 export const POLL_MS = 15_000;
@@ -143,7 +144,7 @@ export const VM_PAGE = 10;
 export const VM_MAX_ROWS = 100;
 
 const NAME_KINDS = [...PROFILE_KINDS, DEVICE_PROFILE];
-const MAIN = 'mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8';
+const MAIN = PAGE;
 const LINK = 'inline-flex min-h-11 min-w-0 items-center font-medium text-blue-800 underline [overflow-wrap:anywhere]';
 const FLEET = '/platform/fleet';
 

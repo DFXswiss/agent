@@ -17,6 +17,7 @@ import { signOutHere } from '../push/start';
 import { useAppEnv } from '../shell/context';
 import { formerTarget, PAGE_TITLES, sectionAnchor, type SettingsPage } from './pages';
 import { useHashScroll } from './useHashScroll';
+import { PAGE } from '../calm/Page';
 
 export function SettingsScreen({
   page = 'account',
@@ -43,12 +44,7 @@ export function SettingsScreen({
     navigate('/login', { replace: true });
   };
   return (
-    <main
-      ref={main}
-      className="mx-auto flex max-w-2xl flex-col gap-6 p-4 md:p-6 lg:px-8"
-      data-testid="settings.page"
-      data-page={page}
-    >
+    <main ref={main} className={PAGE} data-testid="settings.page" data-page={page}>
       <h1 className="text-[26px] leading-8 font-bold tracking-tight">{t(PAGE_TITLES[page])}</h1>
       {page === 'account' && app.landingOrg() === null && <p data-testid="settings.no-org">{t('settings.no-org')}</p>}
       {shown.map(({ id, titleKey, Component }) => (

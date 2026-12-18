@@ -28,6 +28,7 @@ import {
   TOTAL_ID,
   useColumns,
 } from './parts';
+import { PAGE } from '../../calm/Page';
 
 /** The total row: the hub's totals under the label "Total". */
 export function totalRow(summary: RepoSummary, label: string): RepoRow {
@@ -80,10 +81,7 @@ function Landing({ org }: { readonly org: string }) {
   const shown = summary === null ? [] : summary.repos.slice(0, OVERVIEW_LIMIT);
   const rows = summary === null || shown.length === 0 ? shown : [...shown, totalRow(summary, t('repos.total'))];
   return (
-    <main
-      className="mx-auto flex w-full min-w-0 max-w-6xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8"
-      data-testid="repos.screen"
-    >
+    <main className={PAGE} data-testid="repos.screen">
       <header className="flex flex-wrap items-baseline justify-between gap-2">
         <h1 className="text-[26px] leading-8 font-bold tracking-tight" data-testid="repos.title">
           {t('repos.title')}

@@ -7,12 +7,13 @@ import '../../../core/i18n/lazy/monitoring';
 import { Link } from 'react-router-dom';
 import { useI18n } from '../../i18n';
 import { OverviewNotes, TreeList, useMonitoringView } from './view';
+import { PAGE } from '../../calm/Page';
 
 export function UnassignedScreen() {
   const { t } = useI18n();
   const view = useMonitoringView();
   return (
-    <section className="flex flex-col gap-4 p-4" data-testid="monitoring.unassigned.screen">
+    <section className={PAGE} data-testid="monitoring.unassigned.screen">
       <Link
         className="inline-flex min-h-11 items-center self-start text-sm text-gray-700 underline"
         to={`/o/${encodeURIComponent(view.org)}/monitoring`}

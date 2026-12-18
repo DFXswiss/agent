@@ -24,6 +24,7 @@ import { CapacityCharts } from './CapacityCharts';
 import { RunnerHoursChart } from './RunnerHoursChart';
 import { useUnits } from './units';
 import { OverviewError, useOverview } from './view';
+import { PAGE } from '../../calm/Page';
 
 export function MonitoringScreen() {
   const { t } = useI18n();
@@ -47,7 +48,7 @@ export function MonitoringScreen() {
   const unassigned = summary?.unassigned ?? 0;
   const devices = `/o/${encodeURIComponent(org)}/devices`;
   return (
-    <section className="flex flex-col gap-4 p-4" data-testid="monitoring.screen">
+    <section className={PAGE} data-testid="monitoring.screen">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h1 className="text-[26px] leading-8 font-bold tracking-tight" data-testid="monitoring.title">
           {t('monitoring.title')}

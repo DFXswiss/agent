@@ -31,6 +31,7 @@ import { MAX_ROWS, PAGE, sameValue } from '../members/lists';
 import { usePagedList } from '../members/usePagedList';
 import { ExpirySelect } from '../devices/parts';
 import { useInviter } from './useInviter';
+import { PAGE as PAGE_FRAME } from '../../calm/Page';
 
 function CreateForm(props: {
   readonly onCreated: (created: PreparedPlatformInvite) => void;
@@ -274,10 +275,7 @@ export function PlatformInvitesScreen() {
   // anyone without the right sees the neutral "not available" page (06-web.md section 12.6)
   if (!inviter) return <NotAvailable testId="platform-invites.forbidden" />;
   return (
-    <main
-      className="mx-auto flex w-full max-w-6xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8"
-      data-testid="platform-invites.screen"
-    >
+    <main className={PAGE_FRAME} data-testid="platform-invites.screen">
       <h1 className="text-[26px] leading-8 font-bold tracking-tight">{t('platform-invites.title')}</h1>
       {created !== null && <Result created={created} onDone={() => setCreated(null)} />}
       {created === null && mode === 'closed' && (

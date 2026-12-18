@@ -43,6 +43,7 @@ import { givenBy } from '../../names/names';
 import { conversationPath } from '../messages/paths';
 import { MAX_ROWS, PAGE, sameValue } from './lists';
 import '../../../core/i18n/lazy/names';
+import { PAGE as PAGE_FRAME } from '../../calm/Page';
 
 /** The dialog that is open, with what it acts on. */
 export type Open =
@@ -330,10 +331,7 @@ export function MembersScreen() {
   const run = (planner: Planner) => (progress: (step: SubmitProgress) => void) =>
     submitBatch(app.tasks, org, planner, progress);
   return (
-    <main
-      className="mx-auto flex w-full max-w-6xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8"
-      data-testid="members.screen"
-    >
+    <main className={PAGE_FRAME} data-testid="members.screen">
       <h1 className="text-[26px] leading-8 font-bold tracking-tight">{t('members.title')}</h1>
       {admin && <AdmitSection org={org} state={state} directory={directory} />}
       {admin && <InviteSection org={org} state={state} directory={directory} />}

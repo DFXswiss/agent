@@ -46,6 +46,7 @@ import { useStore } from '../../hooks/useStore';
 import { APP_START, startTarget } from '../login/StartRedirect';
 import { TaskScreen } from '../task/TaskScreen';
 import '../../../core/i18n/lazy/hosted';
+import { PAGE } from '../../calm/Page';
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 /** The page's Web Locks (absent in a browser without them: each tab starts on its own). */
@@ -264,10 +265,7 @@ export function OrchestratorScreen() {
   }
   const shown = start.held?.held ?? start.status;
   return (
-    <main
-      className="mx-auto flex w-full max-w-xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8"
-      data-testid="hosted.screen"
-    >
+    <main className={PAGE} data-testid="hosted.screen">
       <h1 className="text-[26px] leading-8 font-bold tracking-tight" data-testid="hosted.title">
         {t('hosted.title')}
       </h1>

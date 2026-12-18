@@ -9,6 +9,7 @@ import { type ComponentType, Suspense } from 'react';
 import { useI18n } from '../i18n';
 import { ERROR_BUTTON, ErrorLayout } from '../screens/errors/ErrorLayout';
 import { ChunkBoundary } from './ChunkBoundary';
+import { PAGE } from '../calm/Page';
 
 const loaders = new Set<() => Promise<void>>();
 
@@ -21,7 +22,7 @@ export async function preloadScreens(): Promise<void> {
 export function ScreenLoading() {
   const { t } = useI18n();
   return (
-    <div className="flex flex-col gap-4 p-4" role="status" aria-busy="true" data-testid="screen.loading">
+    <div className={PAGE} role="status" aria-busy="true" data-testid="screen.loading">
       <span className="sr-only">{t('app.loading')}</span>
       <div className="h-7 w-1/3 rounded bg-gray-200" />
       <div className="h-4 w-2/3 rounded bg-gray-100" />

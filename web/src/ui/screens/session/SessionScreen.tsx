@@ -35,6 +35,7 @@ import { WorkvmRuntime } from './WorkvmRuntime';
 import { Timeline } from '../../task-tabs/chat/Timeline';
 import { useChatPaging } from '../../task-tabs/chat/useChatPaging';
 import { activeTab, Tabs } from '../task/Tabs';
+import { PAGE } from '../../calm/Page';
 
 const BrowserTab = lazy(() => import('../../browser/BrowserTab'));
 
@@ -84,7 +85,7 @@ function SessionView({ entry }: { readonly entry: SessionEntry }) {
   return (
     <main
       // the design's page frame, as on the task page: 16 px on a phone, 24 px from a tablet, 32 px on a wide screen
-      className="mx-auto flex w-full min-w-0 max-w-6xl flex-col gap-6 p-4 md:p-6 lg:px-8"
+      className={PAGE}
       data-testid="session.screen"
     >
       {/* the design's page head: the session's name with its state ring on the right, its facts below */}

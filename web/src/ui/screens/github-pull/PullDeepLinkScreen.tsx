@@ -46,6 +46,7 @@ import { ERROR_LINK, ErrorLayout } from '../errors/ErrorLayout';
 import { APP_START } from '../login/StartRedirect';
 import { useDirectory } from '../tasks/hooks';
 import '../../../core/i18n/lazy/pulls';
+import { PAGE } from '../../calm/Page';
 
 const LINK =
   'inline-flex min-h-11 items-center text-blue-800 underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700';
@@ -244,12 +245,7 @@ function Landing({
 }) {
   const { t } = useI18n();
   return (
-    <main
-      className="mx-auto flex w-full min-w-0 max-w-6xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8"
-      data-testid="deeplink.screen"
-      data-pull={pullLabel(pull)}
-      data-status={status.kind}
-    >
+    <main className={PAGE} data-testid="deeplink.screen" data-pull={pullLabel(pull)} data-status={status.kind}>
       <div className="flex min-w-0 flex-col gap-1">
         <h1
           className="text-[26px] font-bold leading-8 tracking-tight [overflow-wrap:anywhere]"

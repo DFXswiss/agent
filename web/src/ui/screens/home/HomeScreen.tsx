@@ -63,6 +63,7 @@ import { ElsewhereList, type GroupBy, Overview, TileHint, tileHint, tileScope, u
 import { PeopleView } from './people/PeopleView';
 import { SubscriptionRequests } from '../../subscriptions/SubscriptionRequests';
 import { useSubscriptions, useSummary } from '../../subscriptions/useSubscriptions';
+import { PAGE } from '../../calm/Page';
 
 /** The most subscriptions that need their owner the landing page shows above the tasks of "Needs a decision". */
 export const REQUESTS_LIMIT = 3;
@@ -214,10 +215,7 @@ export function HomeScreen() {
     </section>
   );
   return (
-    <main
-      className="mx-auto flex w-full min-w-0 max-w-6xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8"
-      data-testid="home.screen"
-    >
+    <main className={PAGE} data-testid="home.screen">
       <Overview
         org={org}
         show={show}

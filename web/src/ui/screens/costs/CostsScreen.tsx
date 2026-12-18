@@ -37,7 +37,7 @@ export function CostsScreen() {
   const base = costsPath(org);
   const empty = answer !== null && answer.totals.realMicroUsd === 0 && answer.totals.computedMicroUsd === 0;
   return (
-    <main className={`${MAIN} lg:max-w-7xl`} data-testid="costs.page">
+    <main className={MAIN} data-testid="costs.page">
       {/* the heading and the period switch side by side where there is room */}
       <div className="flex min-w-0 flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <header className="flex min-w-0 flex-col gap-1">

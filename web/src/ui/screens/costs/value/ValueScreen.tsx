@@ -38,9 +38,10 @@ import { useValueRead, useValueView, valuePath, viewSearch } from './useValue';
 /** The rows of each list on the overview (as the costs overview: five keep the page within its height, C2). */
 export const OVERVIEW_ROWS = 5;
 
-/** The frame of the costs pages (`MAIN`) with the gap of the phone at 12 px, from `md` 16 px, and the wide page from
- *  `lg` (written out: two gap classes on one element would leave the order of the stylesheet to decide). */
-export const PHONE_MAIN = 'mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-3 p-4 md:gap-4 lg:max-w-7xl';
+/** The page container (`PAGE` of `calm/Page.tsx`: the whole content column, the same inset) with the gap of the phone
+ *  at 12 px instead of 16 px (written out: two gap classes on one element would leave the order of the stylesheet to
+ *  decide). */
+export const PHONE_MAIN = 'flex w-full min-w-0 flex-col gap-3 p-4 md:gap-6 md:p-6 md:pb-8 lg:px-8';
 
 export function ValueScreen() {
   const { org } = useParams() as { org: string };

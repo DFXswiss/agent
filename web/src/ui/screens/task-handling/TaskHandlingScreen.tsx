@@ -28,6 +28,7 @@ import { useReason } from '../../settings/sections/github/reason';
 import { useAppEnv } from '../../shell/context';
 import { useOrgView } from '../tasks/hooks';
 import '../../../core/i18n/lazy/handling';
+import { PAGE } from '../../calm/Page';
 
 const BUTTON = 'min-h-11 rounded border border-gray-300 px-4 text-sm disabled:opacity-50';
 const MODEL_FIELDS = ['orchestratorModel', 'executorModel', 'sessionModel'] as const;
@@ -171,10 +172,7 @@ export function TaskHandlingScreen() {
     </div>
   );
   const page = (children: ReactNode) => (
-    <main
-      className="mx-auto flex w-full max-w-2xl min-w-0 flex-col gap-6 p-4 md:p-6 lg:px-8"
-      data-testid="task-handling"
-    >
+    <main className={PAGE} data-testid="task-handling">
       {heading}
       {children}
     </main>

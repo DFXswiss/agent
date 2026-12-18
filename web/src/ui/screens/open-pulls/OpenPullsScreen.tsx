@@ -29,6 +29,7 @@ import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 import { useChanges } from '../repos/hooks';
+import { PAGE } from '../../calm/Page';
 
 /** The address of the landing page of `org`. */
 export const openPullsPath = (org: string): string => `/o/${encodeURIComponent(org)}/open-pulls`;
@@ -116,10 +117,7 @@ function Landing({ org }: { readonly org: string }) {
     },
   ];
   return (
-    <main
-      className="mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8"
-      data-testid="open-pulls"
-    >
+    <main className={PAGE} data-testid="open-pulls">
       <h1 className="text-[26px] leading-8 font-bold tracking-tight" data-testid="open-pulls.title">
         {t('repos.open.title')}
       </h1>

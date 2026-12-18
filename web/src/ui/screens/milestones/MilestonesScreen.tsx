@@ -39,11 +39,12 @@ import {
   useMilestoneList,
   useMilestoneName,
 } from './parts';
+import { PAGE } from '../../calm/Page';
 
 /** The open milestones the overview shows: one read of ten (C3). */
 export const OVERVIEW_READ = 10;
 
-const MAIN = 'mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8';
+const MAIN = PAGE;
 const LINK = 'inline-flex min-h-11 min-w-0 items-center font-medium text-blue-800 underline [overflow-wrap:anywhere]';
 const PRIMARY_LINK = 'inline-flex min-h-11 items-center self-start rounded bg-blue-700 px-4 text-white';
 

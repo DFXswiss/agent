@@ -19,6 +19,7 @@ import { loginTarget } from '../../shell/guard';
 import { Composer } from './Composer';
 import { Messages } from './Messages';
 import { MutedUsers } from './MutedUsers';
+import { PAGE } from '../../calm/Page';
 
 /** After this long without a key the waiting text says that another user has to be online. */
 export const LONG_WAIT_MS = 120_000;
@@ -237,7 +238,7 @@ export function CommunityScreen() {
     // what the head leaves; a longer conversation lets the page scroll, so the conversation keeps following its newest
     // message
     <main
-      className="mx-auto flex min-h-full w-full max-w-3xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8"
+      className={`${PAGE} min-h-full`}
       data-testid="community.screen"
       data-phase={phase}
       data-read={visit.read === 'read'}

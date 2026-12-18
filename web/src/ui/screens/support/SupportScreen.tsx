@@ -41,6 +41,7 @@ import { BUTTON, PRIMARY } from '../members/ActionDialog';
 import { type RowAttributes, type RowProps, WindowedList } from '../../lists/WindowedList';
 import { NoName } from '../../names/names';
 import '../../../core/i18n/lazy/names';
+import { PAGE as PAGE_FRAME } from '../../calm/Page';
 
 /** Rows rendered at first, rows added by a move, the cap (ADR-086 section 1). */
 export const WINDOW = 50;
@@ -83,10 +84,7 @@ function Frame({ children }: { readonly children: ReactNode }) {
   const { t } = useI18n();
   const person = useStore(isSupportPerson, app.store);
   return (
-    <main
-      className="mx-auto flex w-full max-w-6xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8"
-      data-testid="support.screen"
-    >
+    <main className={PAGE_FRAME} data-testid="support.screen">
       <h1 className="text-[26px] leading-8 font-bold tracking-tight">{t('support.area.title')}</h1>
       {person ? (
         children

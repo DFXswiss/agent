@@ -53,6 +53,7 @@ import { SESSION_VM_CPUS_DEFAULT } from '../../../core/vmsize';
 import { VmCpusSelect } from '../../vm/VmCpusSelect';
 import '../../../core/i18n/lazy/names';
 import '../../../core/i18n/lazy/workgroups';
+import { PAGE as PAGE_FRAME } from '../../calm/Page';
 
 export type Open =
   | { readonly kind: 'create' }
@@ -710,10 +711,7 @@ export function WorkgroupsScreen() {
   const admin = canManage(state, userId);
   const close = () => setOpen(null);
   return (
-    <main
-      className="mx-auto flex w-full max-w-6xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8"
-      data-testid="workgroups.screen"
-    >
+    <main className={PAGE_FRAME} data-testid="workgroups.screen">
       <h1 className="text-[26px] leading-8 font-bold tracking-tight">{t('workgroups.title')}</h1>
       {admin && (
         <div className="flex flex-wrap gap-2">
