@@ -2,8 +2,9 @@
 
 - `Assessor`: whether exactly one pull request at exactly one head may merge now, with the trusted policy version and
   the merge method. `version` names the trusted policy version a new request is pinned to without any read (it runs
-  inside a request, ADR-1191). The hub's assessor is `agent_hub.merging.assessor.PolicyAssessor`, the decision engine of
-  ADR-1658 (`agent_hub.mergepolicy`).
+  inside a request, ADR-1191). The hub's assessor is `agent_hub.mergepolicy.engine.HubAssessor` (ADR-1688), the merge
+  assessment of ADR-1658; a request recorded before it is in place is pinned to its `VERSION` all the same
+  (`requests._insert`).
 - `Writer`: the single write of a merge, with the pinned head as GitHub's expected head SHA, and the read whether a pull
   request is already merged at a head. The hub's writer is `agent_hub.merging.github_writer.AppWriter`, which merges
   with the hub's own GitHub App (ADR-1316 D-1); its key stays in the hub's process, no token reaches a device, a
@@ -12,7 +13,8 @@
 Both ship fail-closed: `Unassessed` passes nothing (`assessment_unavailable`), `Unconfigured` is unavailable, so the
 executor claims nothing. `configure` is the one place that sets others, for the hub's start and for tests. The hub's
 start sets the decision engine, `agent_hub.mergepolicy.engine.HubAssessor` (ADR-1688), while it runs its jobs with the
-switch `merge_executor` on; the writer stays `Unconfigured` until the owner's decision D-1 of ADR-1316.
+switch `merge_executor` on; the executor's job sets the writer (`agent_hub.merging.jobs`) when the hub holds its
+merge App (the owner's decision D-1 of ADR-1316).
 """
 
 from __future__ import annotations
@@ -31,7 +33,6 @@ class Pinned:
     person under a grant, else the hub's own path of `origin`) and its attempts so far."""
 
     id: str
-    org: str
     repo: str
     number: int
     base: str
@@ -40,6 +41,7 @@ class Pinned:
     attempts: int
     origin: str = "api"
     person: bool = True
+    org: str = ""
 
 
 @dataclass(frozen=True)
@@ -65,7 +67,7 @@ class Written:
 
 
 class Assessor(Protocol):
-    def version(self, connection: Any, org: str, repo: str, base: str) -> str | None: ...
+    def version(self, connection: Any, repo: str, base: str) -> str | None: ...
 
     def assess(self, request: Pinned) -> Assessment: ...
 
@@ -77,12 +79,16 @@ class Writer(Protocol):
 
     def merge(self, request: Pinned, method: str) -> Written: ...
 
+    def queued(self, request: Pinned) -> bool: ...
+
+    def dequeue(self, request: Pinned) -> bool: ...
+
 
 class Unassessed:
     """No decision engine: no version, so the executor refuses every request (`assessment_unavailable`) before it
     would assess it, and an assessment never passes."""
 
-    def version(self, connection: Any, org: str, repo: str, base: str) -> str | None:
+    def version(self, connection: Any, repo: str, base: str) -> str | None:
         return None
 
     def assess(self, request: Pinned) -> Assessment:
@@ -101,6 +107,12 @@ class Unconfigured:
     def merge(self, request: Pinned, method: str) -> Written:
         return Written("refused", code="executor_unavailable")
 
+    def queued(self, request: Pinned) -> bool:
+        return False
+
+    def dequeue(self, request: Pinned) -> bool:
+        return True
+
 
 class _InUse:
     """The assessor and the writer the hub process uses (fail-closed until `configure`)."""
@@ -117,6 +129,24 @@ def current() -> Assessor:
 def writer() -> Writer:
     """The writer in use."""
     return _InUse.writer
+
+
+class _HandOver:
+    """Whether auto-merge hands its orders to the executor in this hub (`set_hand_over`)."""
+
+    on = False
+
+
+def hands_over() -> bool:
+    """Whether auto-merge hands an attempt it orders to the hub's merge executor instead of the device
+    (`agent_hub.automerge.store.decide`): the hub runs with `merge_executor` on and holds its merge App, which every
+    process of the hub knows from its configuration alike, whether it runs the executor's job or not."""
+    return _HandOver.on
+
+
+def set_hand_over(on: bool) -> None:
+    """Set `hands_over` at the hub's start (`agent_hub.app`) and back at its stop and in tests."""
+    _HandOver.on = on
 
 
 def configure(*, assessor: Assessor | None = None, writer_: Writer | None = None) -> None:

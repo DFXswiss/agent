@@ -84,6 +84,15 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
   settled from the pull request with the merge account (`agent_runner.github.automerge.outcome_of`), so while
   `identity_id` is null, or while the device cannot open the link, it is not reported - the link stays `merging` and
   assigned until the account is valid again and the device opens the link, and nothing merges meanwhile.
+- **Executed by the hub** (ADR-1660 section 3, `merging.policy.hands_over`): while the hub runs its merge executor
+  with its merge App, an attempt ordered for a pull request of the executor's mandate (`merging.MERGE_REPOS`) goes into
+  the executor's queue (`merging.requests.enqueue_automatic`, origin `auto_merge`, or `merge_order` under a person's
+  order, keyed `auto-<attempt>`) instead of to the device: the answer names no attempt, and the link's assignment
+  neither an attempt nor a pending one (`Link.handed`). At the link's next report the executor's request is its
+  outcome (`_executed`): `merged`; `outdated` after a stop that refuses nothing about the head; counted against the
+  head after the executor's attempts ran out; `refused` (`rights_denied`) else. A request the hub's own queue refuses
+  (a freeze, a person's live request, facts that moved) counts against the head and is never handed to the device
+  instead; a repository outside the mandate keeps the device's way.
 - **Settled** (`settled`, `POST /v1/device/auto-merge-attempts`): the device keeps a task's attempt rows until the hub
   no longer awaits them (the wipe's gate `auto_merge`, `agent_runner.taskwipe.wipe`). A row is marked reported when the
   answer of the report that carried its outcome took it, or when the hub answers that no link is `merging` with its
@@ -161,6 +170,9 @@ from agent_hub.automerge.reads import READ_REASONS
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
+from agent_hub.merging import MERGE_REPOS
+from agent_hub.merging import policy as merging_policy
+from agent_hub.merging import requests as merge_requests
 from agent_hub.operations.releases import RELEASE_BASES  # the branches never an auto-merge base (ADR-695 section 2)
 from agent_hub.orgs import rights
 
@@ -366,6 +378,9 @@ class Link:
     merge_order: UUID | None = None
     """The person's merge order that covers the link (`agent_hub.automerge.orders`, ADR-1433): its head needs no class
     (`Conditions.merge_order`, which `_link` sets from it)."""
+    handed: bool = False
+    """The open attempt went to the hub's merge executor (module docstring, "Executed by the hub"): the device never
+    carries it out, and its outcome is the executor's (`_executed`)."""
 
     @property
     def wanted(self) -> bool:
@@ -409,7 +424,7 @@ class Link:
     def may_carry_out(self) -> bool:
         """The assignment hands the pending attempt to the device as an order: only a candidate's, and never one a
         person's setting restarted since (module docstring, "Carried out")."""
-        return self.candidate and self.outcome_pending and not cast(State, self.state).restarted
+        return self.candidate and self.outcome_pending and not cast(State, self.state).restarted and not self.handed
 
 
 _LINKS = (
@@ -422,7 +437,9 @@ _LINKS = (
     " a.state, a.reason, a.head_key, a.facts_key, a.attempt, a.refusals, a.updated_at, a.restarted, a.classed,"
     " a.dispatched, a.method, a.readied, a.told_key, a.ordered, a.head_sha, a.reason_detail, a.class_reason, "
     + orders.COVERING.format(link="l", task="t")
-    + " FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id"
+    + ", (a.attempt IS NOT NULL AND EXISTS (SELECT 1 FROM hub.merge_request q WHERE q.wg_id = l.wg_id"
+    " AND q.actor_kind = 'hub' AND q.origin IN ('auto_merge', 'merge_order')"
+    " AND q.idempotency_key = 'auto-' || a.attempt::text))" + " FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id"
     " LEFT JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
     " LEFT JOIN hub.pr_link_auto_merge s ON s.wg_id = l.wg_id AND s.epoch = l.epoch AND s.tag = l.tag"
     " LEFT JOIN hub.auto_merge_release r ON r.wg_id = l.wg_id"
@@ -458,7 +475,7 @@ def conditions_json(conditions: Conditions) -> dict[str, Any]:
 def _link(row: tuple[Any, ...]) -> Link:
     (wg_id, epoch, tag, task_id, org_id, task_open, ended, setting, stored, mode_on, enabled, identity_id, account,
      state, reason, head_key, facts_key, attempt, refusals, updated_at, restarted, classed, dispatched,
-     method, readied, told_key, ordered, head_sha, detail, why, merge_order) = row  # fmt: skip
+     method, readied, told_key, ordered, head_sha, detail, why, merge_order, handed) = row  # fmt: skip
     return Link(
         merge_order=cast(UUID | None, merge_order),
         wg_id=cast(UUID, wg_id),
@@ -495,6 +512,7 @@ def _link(row: tuple[Any, ...]) -> Link:
             head_sha,
             why,
         ),
+        handed=bool(handed),
     )
 
 
@@ -616,7 +634,7 @@ def assignment(link: Link) -> dict[str, Any] | None:
         "attempt": _order(cast(State, link.state)) if link.may_carry_out else None,
         "finished": True,  # the hub merges by the owner's rule of 2026-12-14 (module docstring, "Finished")
     }
-    if link.outcome_pending and not link.may_carry_out:
+    if link.outcome_pending and not link.may_carry_out and not link.handed:
         found["pending_attempt"] = {"id": str(cast(State, link.state).attempt)}
     if link.by_class:
         found["by_class"] = True  # the order of the link names its class (module docstring, "Classes")
@@ -1003,6 +1021,76 @@ def prefetch(connection: Connection, keys: Iterable[Key], now: datetime) -> Pref
     return Prefetched(hubfacts.kept_many(connection, wanted, now), reads.rows(connection, wanted))
 
 
+_EXECUTED = (
+    "SELECT state, reason FROM hub.merge_request WHERE wg_id = %s AND actor_kind = 'hub'"
+    " AND origin IN ('auto_merge', 'merge_order') AND idempotency_key = %s"
+)
+"""The executor's request of an attempt (`_executed`), by the unique key of the hub's requests
+(`merge_request_key_hub`)."""
+_PULL_OF = (
+    "SELECT r.full_name, p.base FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %s"
+    " WHERE r.id = %s"
+)
+STOPPED_BY_HUB = frozenset({"cancelled", "switch_off", "order_ended"})
+"""The ends of an executor's request that refuse nothing about the head: the attempt is outdated and decided again."""
+
+
+def _key_of(attempt: UUID) -> str:
+    return f"auto-{attempt}"
+
+
+def _executed(connection: Connection, link: Link, state: State) -> Outcome | None:
+    """The outcome of an attempt the hub's executor carries out (module docstring, "Executed by the hub"), None while
+    its request waits or runs: `merged`; `outdated` after a stop that refuses nothing about the head (`STOPPED_BY_HUB`),
+    or counted against the head after its attempts ran out (`UNCLEAR`); `refused` (`rights_denied`, the code a
+    device names for a rule the head broke) else."""
+    attempt = cast(UUID, state.attempt)
+    row = connection.execute(_EXECUTED, (link.wg_id, _key_of(attempt))).fetchone()
+    if row is None or row[0] in ("queued", "running"):
+        return None
+    ended, reason = str(row[0]), row[1]
+    if ended == MERGED:
+        return Outcome(attempt, MERGED, None)
+    if ended == "failed":
+        return Outcome(attempt, "outdated", UNCLEAR)
+    if ended == "cancelled" or reason in STOPPED_BY_HUB:
+        return Outcome(attempt, "outdated", None)
+    return Outcome(attempt, "refused", "rights_denied")
+
+
+def _hand_over(connection: Connection, link: Link, decision: Decision, found: hubfacts.Kept, now: datetime) -> None:
+    """Give the attempt ordered now to the hub's merge executor instead of the device (module docstring, "Executed by
+    the hub"): a request of the hub's path (`auto_merge`, or `merge_order` under a person's order) pinned to the head,
+    keyed by the attempt. A repository outside the executor's mandate keeps the device's way; a request the hub's own
+    queue refuses (a freeze, a live request of a person, facts that moved) is refused against the head and never
+    handed to the device instead."""
+    ordered = cast(State, decision.ordered)
+    row = connection.execute(_PULL_OF, (found.number, found.repo_id)).fetchone()
+    if row is None or str(row[0]).lower() not in MERGE_REPOS:
+        return
+    origin = "merge_order" if link.merge_order is not None else "auto_merge"
+    attempt = cast(UUID, ordered.attempt)
+    try:
+        with connection.transaction():
+            merge_requests.enqueue_automatic(
+                connection,
+                link.wg_id,
+                origin=origin,
+                repo=str(row[0]),
+                number=found.number,
+                base=str(row[1]),
+                head_sha=cast(str, ordered.head_sha),
+                key=_key_of(attempt),
+                now=now,
+                order=link.merge_order,
+            )
+    except HubError:
+        decision.ordered = None
+        _against_head(decision, ordered, Outcome(attempt, "refused", "rights_denied"))
+        return
+    decision.ordered = None  # the device carries nothing out: the answer names no attempt
+
+
 def decide(
     connection: Connection,
     key: Key,
@@ -1019,6 +1107,9 @@ def decide(
     link = links(connection, [key])[key]
     decision = Decision(before, [])
     reported = report.attempt
+    if link.handed and before is not None and before.attempt is not None:
+        # an attempt the hub's executor carries out: its outcome is the executor's, never a device's
+        reported = _executed(connection, link, before)
     known = reported is not None and reported.outcome == MERGED and ordered_here(before, reported.id)
     ended = reported is not None and _outcome(decision, reported, ordered=known)
     # the head of a reported outcome, by its key and in the clear
@@ -1038,6 +1129,8 @@ def decide(
                 read = None if prefetched is None else prefetched.reads.get(key, reads.NOT_TIED)
                 unread = reads.why(connection, key) if read is None else reads.reason_of(read)
             _facts(decision, link, facts, now, unread)
+            if decision.ordered is not None and found is not None and merging_policy.hands_over():
+                _hand_over(connection, link, decision, found, now)
             link = replace(link, state=decision.state)
     if decision.state is not None and decision.state.reason not in READ_REASONS and decision.state.detail is not None:
         # a detail goes only with a reason without facts (module docstring, "Without facts")

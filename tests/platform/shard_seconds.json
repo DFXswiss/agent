@@ -584,7 +584,6 @@
   "hub/mergepolicy/test_golden.py": 0.6,
   "hub/mergepolicy/test_inputs.py": 0.1,
   "hub/mergepolicy/test_shadow.py": 0.1,
-  "hub/merging/test_assessor.py": 2.0,
   "hub/merging/test_executor.py": 7.0,
   "hub/merging/test_github_writer.py": 3.0,
   "hub/merging/test_merge_requests.py": 4.0,

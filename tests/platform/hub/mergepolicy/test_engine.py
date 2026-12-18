@@ -12,14 +12,14 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import timedelta
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import pytest
 
 from agent_hub.automerge.rules import policy as approval
 from agent_hub.crypto.encoding import format_time
-from agent_hub.features import MERGE_EXECUTOR, Switches
+from agent_hub.features import MERGE_CRITERIA_HUB, MERGE_EXECUTOR, Switches
 from agent_hub.mergepolicy import engine
 from agent_hub.mergepolicy.inputs import KEY, config_subset
 from agent_hub.merging import policy
@@ -85,7 +85,7 @@ def request(base: str = "develop", head: str = HEAD) -> Pinned:
 
 
 def assessor(found: tuple[Any, ...] | None) -> engine.HubAssessor:
-    return engine.HubAssessor(FakePool(found), lambda: NOW)
+    return engine.HubAssessor(FakePool(found), lambda: NOW, criteria_on_hub=True)
 
 
 def test_the_version_is_pinned_and_follows_the_shipped_policy(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -105,7 +105,7 @@ def test_a_persons_request_of_a_clean_head_passes_with_the_method() -> None:
 
 def test_the_read_is_one_statement_by_the_requests_key() -> None:
     pool = FakePool(row(stored(feature_facts(APP))))
-    engine.HubAssessor(pool, lambda: NOW).assess(request())
+    engine.HubAssessor(pool, lambda: NOW, criteria_on_hub=True).assess(request())
     assert pool.asked == [(engine._ROW, ("01a28a0c-0000-7000-8000-0000000000aa",))]
 
 
@@ -211,3 +211,19 @@ def test_install_puts_the_assessor_in_place_and_keeps_the_writer() -> None:
     engine.uninstall()
     assert isinstance(policy.current(), policy.Unassessed)
     assert policy.writer() is writer
+
+
+def test_without_the_owners_decision_d7_no_request_of_any_stage_passes() -> None:
+    """ADR-1316 D-7 (ADR-1660 section 5): the workgroup's merge criteria live with the device; until the owner switched
+    `merge_criteria_hub` on, every request fails on `merge_criteria` without a read - a feature, a release and a direct
+    one alike - and `install` takes the switch from the hub's features."""
+    pool = FakePool(row(stored(feature_facts(APP, change_class="none"))))
+    for base in ("develop", "staging", "main"):
+        found = engine.HubAssessor(pool, lambda: NOW).assess(request(base))
+        assert (found.passes, found.reasons, found.policy_version) == (False, ("merge_criteria",), engine.VERSION)
+    assert pool.asked == []
+    assert engine.install(context(MERGE_EXECUTOR)) is True
+    assert cast(engine.HubAssessor, policy.current()).criteria_on_hub is False
+    assert engine.install(context(MERGE_EXECUTOR, MERGE_CRITERIA_HUB)) is True
+    assert cast(engine.HubAssessor, policy.current()).criteria_on_hub is True
+    engine.uninstall()

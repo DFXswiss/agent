@@ -145,7 +145,7 @@ A webhook missed in step 2 is refused (`401 signature_invalid`, counted per reas
 ### 2.2 The hub's merge App (ADR-1660 section 7, ADR-1316 D-1)
 
 The merge executor merges with a GitHub App of its own, separate from the reader's read-only App of section 2.1.
-Without its three variables the executor's writer and assessor stay fail-closed: it claims nothing, and every merge request waits.
+Without its three variables the executor's writer stays fail-closed: it claims nothing, and every merge request waits (the assessor, ADR-1688, is put in place by the switch alone).
 Only production gets it; a partial or malformed set refuses the hub's start, the message names the variable, never its value.
 
 1. **The App** (an owner of the GitHub organization DFXswiss): Settings → Developer settings → GitHub Apps → New GitHub App, installable only on this account, no webhook.
@@ -156,6 +156,7 @@ Only production gets it; a partial or malformed set refuses the hub's start, the
    - `AGENT_HUB_MERGE_APP_ID`, `AGENT_HUB_MERGE_APP_INSTALLATION_ID`;
    - `AGENT_HUB_MERGE_APP_KEY`: the `.pem` in base64 on one line; delete the downloaded file afterwards.
 5. **The switches**: `merge_requests` and `merge_executor` on for the environment in `src/agent_hub/features.json` (a reviewed change), then a release.
+   The executor still refuses every request with `merge_criteria` until the owner decides ADR-1316 D-7 for the hub's merges (the workgroup's merge criteria live in device-held settings the hub cannot read) and, if the hub's own conditions are to stand for them, the switch `merge_criteria_hub` is on for the environment in the same way.
 6. Restart the hub; the log line `merging.execute wired app_id=<id>` says the executor runs with the App.
 
 Emergency stop: `PUT /v1/orgs/{org}/merge-freeze {"frozen": true}` at once; the workgroup's auto-merge switch stops the hub's own paths.

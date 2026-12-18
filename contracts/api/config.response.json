@@ -278,6 +278,10 @@
         "hub_pr_orchestration": {
           "type": "boolean",
           "description": "ADR-1661 step 2: the shadow of the hub's pull request orchestration - the job prflow.shadow records the planned intents of the core pull requests in the hub and writes nothing on GitHub; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "merge_criteria_hub": {
+          "type": "boolean",
+          "description": "ADR-1660 section 5 and ADR-1316 D-7: on, the hub's own conditions stand for the workgroup's merge criteria when the hub merges; off, the executor's assessor refuses every request with merge_criteria; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [

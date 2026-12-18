@@ -415,7 +415,7 @@ it never holds or derives a scope key, a private key, a PRF output, a code or a 
 zero-knowledge canary scan, KM-36); its own operator settings aside, the credentials it holds are its read login
 at the log store of the production logs ([ADR-775](adr/775-production-logs-through-the-hub.md)) and the private key of its read-only GitHub App ([ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md), rule [E-83](KONZEPT.md#e-83)), and for a
 `loki.query` it sees the query text and relays the result in memory only.
-A GitHub App of the hub that writes for coordination is the open decision D-1 of [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) (rule [E-88](KONZEPT.md#e-88)); until the owner decides it the hub holds no such key.
+A GitHub App of the hub that writes for coordination is decision D-1 of [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) (rule [E-88](KONZEPT.md#e-88)), which the owner took on 2026-12-18 for the merge ([ADR-1660](adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) section 7): the hub holds the key of its merge App (`AGENT_HUB_MERGE_APP_*`) in its service environment, its installation tokens in memory only; the owner creates the App and its key.
 It sees the metadata of rights and key distribution (who is entitled to which
 epoch, who wrapped for whom, when a rotation happened) and the counters of [A4](KONZEPT.md#a-4).
 The read log of
@@ -648,7 +648,7 @@ test of a rule that only one component enforces, as `path::test name`.
 - Rule: KM-36
   - Statement: The hub never holds a scope key, private key, PRF output, code or credential value (its own operator settings aside: the database credentials, ADR-775 its read login at the log store and ADR-1137 the private key of its read-only GitHub App); a full flow leaves no canary in its database or logs.
     The exception of [ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (rule [E-83](KONZEPT.md#e-83)): the App's key lies in the hub's service environment, its installation tokens in the hub's memory only.
-    No further exception: whether the hub also holds a second GitHub App that writes for coordination is the open decision D-1 of [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) (rule [E-88](KONZEPT.md#e-88)), which only the owner takes.
+    One further exception, decision D-1 of [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) (rule [E-88](KONZEPT.md#e-88)) as the owner took it on 2026-12-18: the key of the hub's merge App ([ADR-1660](adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) section 7) lies in the hub's service environment, its installation tokens in the hub's memory only; no other writing App.
   - Enforced by: hub
   - Evidence: test:`e2e/platform/specs/e2e-09-zero-knowledge.spec.ts::the hub sees no confidential content over the full flows`; test:`tests/platform/hub/requests/test_devices_and_zero_knowledge.py::test_canaries_never_reach_hub_storage`
 - Rule: KM-37
@@ -1357,8 +1357,8 @@ bearing on keys).
   - Section: –
 - Concept: [E-88](KONZEPT.md#e-88)
   - Bearing on the key model: Hub work runs only on the hub; runner devices run CI jobs, sessions and VMs ([ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md)).
-    The rule moves coordination off the devices; whether the hub gets a second GitHub App that writes for coordination is its open decision D-1, which only the owner takes.
-    No new key, no new key holder.
+    The rule moves coordination off the devices; its decision D-1, taken by the owner on 2026-12-18, gives the hub a second GitHub App that merges ([ADR-1660](adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) section 7).
+    One new key, held by the hub alone; no new key holder.
   - Status: none
   - Section: –
 - Concept: [E-89](KONZEPT.md#e-89)
