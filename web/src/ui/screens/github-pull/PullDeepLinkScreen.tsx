@@ -36,8 +36,10 @@ import {
 } from '../../../core/pulls/deeplink';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { Overview, OverviewList } from '../../calm/Overview';
+import { mergeRequestsOn } from '../../../core/work/features';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import { MergeRequestSection } from '../../merges/MergeRequestSection';
 import type { RowProps } from '../../lists/WindowedList';
 import { PullRow } from '../../pulls/PullRow';
 import { ResponsibleAnswer } from '../../pulls/Responsible';
@@ -187,6 +189,26 @@ function Notes({ found, onRetry }: { readonly found: DeepLinkFound; readonly onR
   );
 }
 
+/** "Merge through the hub" once per organization and workgroup that links the pull request (ADR-1660: a request names
+ *  the workgroup of the task the pull request is linked to), only while the hub has the switch `merge_requests` on. */
+function MergeSections({ pull, hits }: { readonly pull: PullRef; readonly hits: readonly DeepLinkHit[] }) {
+  const { app } = useAppEnv();
+  const on = useStore(mergeRequestsOn, app.store);
+  const places = useMemo(() => {
+    const seen = new Map<string, { readonly org: string; readonly wg: string }>();
+    for (const hit of hits) seen.set(`${hit.org} ${hit.link.wg}`, { org: hit.org, wg: hit.link.wg });
+    return [...seen.values()];
+  }, [hits]);
+  if (!on) return null;
+  return (
+    <>
+      {places.map(({ org, wg }) => (
+        <MergeRequestSection key={`${org} ${wg}`} org={org} wg={wg} repo={pull.repo} number={pull.number} />
+      ))}
+    </>
+  );
+}
+
 function Found({
   pull,
   found,
@@ -219,6 +241,7 @@ function Found({
           </Overview>
         </section>
       )}
+      <MergeSections pull={pull} hits={hits} />
       {tasks.map(({ org, responsible }) => (
         <section key={org} className="flex flex-col gap-1" data-testid="deeplink.tasks" data-org={org}>
           <OrgName org={org} />

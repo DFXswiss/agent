@@ -1,0 +1,338 @@
+// The merge grants of a workgroup and the merge freeze of its organization (ADR-1660 sections 1 and 6;
+// contracts/changes/HUB-MERGE-REQUESTS.md): a section of the workgroup's settings, shown only while the hub has the
+// switch `merge_requests` on. Every reader sees who may ask the hub to merge which repository into which base, and
+// whether merges are frozen; nothing is granted by a role or by GitHub.
+//
+// Setting and revoking a grant and freezing merges is a separate right the hub decides (ADR-1660 names `org:admin`;
+// the owner may give it a right of its own): the controls are shown to `manage`, which the settings page passes as
+// the hub's answer of who may manage merges (today the admins of the organization), and the hub refuses everyone else.
+// A grant for a release base (`staging`, `main`) is a release grant, said so beside the form.
+import { useCallback, useEffect, useId, useState } from 'react';
+import { type GrantList, listGrants, loadFreeze, revokeGrant, setFreeze, setGrant } from '../../core/merges/api';
+import { isBranch, isReleaseBase, type MergeFreeze, type MergeGrant } from '../../core/merges/model';
+import { requestErrorCode } from '../../core/requests/client';
+import { TimeLabel } from '../calm/TimeLabel';
+import { useI18n } from '../i18n';
+import { knownPersonName } from '../names/names';
+import { useDirectory } from '../screens/tasks/hooks';
+import { useAppEnv } from '../shell/context';
+import '../../core/i18n/lazy/merge';
+
+const BUTTON =
+  'min-h-11 self-start rounded border border-gray-400 px-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 disabled:opacity-60';
+const FIELD = 'min-h-11 rounded border border-gray-400 px-2';
+const REPO = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
+
+type Load<T> =
+  | { readonly kind: 'loading' }
+  | { readonly kind: 'ready'; readonly value: T }
+  | { readonly kind: 'failed'; readonly code: string };
+
+function GrantRow({
+  org,
+  grant,
+  manage,
+  busy,
+  onRevoke,
+}: {
+  readonly org: string;
+  readonly grant: MergeGrant;
+  readonly manage: boolean;
+  readonly busy: boolean;
+  readonly onRevoke: (id: string) => void;
+}) {
+  const { t } = useI18n();
+  const directory = useDirectory(org, true);
+  const person = knownPersonName(t, directory, grant.person_id) ?? grant.person_id;
+  const revoked = grant.revoked_at !== null;
+  return (
+    <li
+      className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm"
+      data-testid="merge.grants.row"
+      data-grant={grant.id}
+      data-revoked={revoked}
+    >
+      <span className={revoked ? 'text-gray-600 line-through' : ''}>
+        {t(grant.release ? 'merge.grants.row.release' : 'merge.grants.row', {
+          person,
+          repo: grant.repo,
+          base: grant.base,
+        })}
+      </span>
+      {grant.until !== null && !revoked && (
+        <span className="text-gray-700">
+          <TimeLabel at={Date.parse(grant.until)} variant="until" testId="merge.grants.until" />
+        </span>
+      )}
+      {revoked && (
+        <span className="text-gray-700">
+          <TimeLabel at={Date.parse(grant.revoked_at!)} testId="merge.grants.revoked" />
+        </span>
+      )}
+      {manage && !revoked && (
+        <button
+          type="button"
+          className={BUTTON}
+          disabled={busy}
+          onClick={() => onRevoke(grant.id)}
+          data-testid="merge.grants.revoke"
+          aria-label={`${t('merge.grants.revoke')}: ${person}, ${grant.repo}, ${grant.base}`}
+        >
+          {t('merge.grants.revoke')}
+        </button>
+      )}
+    </li>
+  );
+}
+
+function GrantForm({
+  candidates,
+  org,
+  busy,
+  onGrant,
+}: {
+  readonly candidates: readonly string[];
+  readonly org: string;
+  readonly busy: boolean;
+  readonly onGrant: (person: string, repo: string, base: string) => void;
+}) {
+  const { t } = useI18n();
+  const directory = useDirectory(org, true);
+  const id = useId();
+  const [person, setPerson] = useState(candidates[0] ?? '');
+  const [repo, setRepo] = useState('');
+  const [base, setBase] = useState('develop');
+  const valid = candidates.includes(person) && REPO.test(repo) && isBranch(base);
+  return (
+    <form
+      className="flex flex-col gap-2"
+      data-testid="merge.grants.form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (valid && !busy) onGrant(person, repo, base);
+      }}
+    >
+      <h4 className="text-sm font-semibold">{t('merge.grants.add')}</h4>
+      <label className="flex flex-col gap-1 text-sm" htmlFor={`${id}-person`}>
+        {t('merge.grants.person')}
+        <select
+          id={`${id}-person`}
+          className={FIELD}
+          value={person}
+          onChange={(event) => setPerson(event.target.value)}
+          data-testid="merge.grants.person"
+        >
+          {candidates.map((candidate) => (
+            <option key={candidate} value={candidate}>
+              {knownPersonName(t, directory, candidate) ?? candidate}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="flex flex-col gap-1 text-sm" htmlFor={`${id}-repo`}>
+        {t('merge.grants.repo')}
+        <input
+          id={`${id}-repo`}
+          className={FIELD}
+          value={repo}
+          onChange={(event) => setRepo(event.target.value.trim())}
+          autoComplete="off"
+          data-testid="merge.grants.repo"
+        />
+      </label>
+      <label className="flex flex-col gap-1 text-sm" htmlFor={`${id}-base`}>
+        {t('merge.grants.base')}
+        <input
+          id={`${id}-base`}
+          className={FIELD}
+          value={base}
+          onChange={(event) => setBase(event.target.value.trim())}
+          autoComplete="off"
+          data-testid="merge.grants.base"
+        />
+      </label>
+      {isReleaseBase(base) && (
+        <p className="text-sm text-amber-900" data-testid="merge.grants.release">
+          {t('merge.grants.release')}
+        </p>
+      )}
+      <button type="submit" className={BUTTON} disabled={!valid || busy} data-testid="merge.grants.save">
+        {t('merge.grants.save')}
+      </button>
+    </form>
+  );
+}
+
+function Freeze({ org, manage }: { readonly org: string; readonly manage: boolean }) {
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  const id = useId();
+  const [freeze, setFreezeState] = useState<Load<MergeFreeze>>({ kind: 'loading' });
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    loadFreeze(app.tasks, org).then(
+      (value) => live && setFreezeState({ kind: 'ready', value }),
+      (caught: unknown) => live && setFreezeState({ kind: 'failed', code: requestErrorCode(caught) }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [app, org]);
+  const change = async (frozen: boolean) => {
+    setBusy(true);
+    setFailed(null);
+    try {
+      setFreezeState({ kind: 'ready', value: await setFreeze(app.tasks, org, frozen, reason.trim() || null) });
+      setReason('');
+    } catch (caught) {
+      setFailed(requestErrorCode(caught));
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (freeze.kind !== 'ready') return null;
+  const { frozen } = freeze.value;
+  return (
+    <div className="flex flex-col gap-2" data-testid="merge.freeze" data-frozen={frozen}>
+      <h4 className="text-sm font-semibold">{t('merge.freeze.title')}</h4>
+      <p role="status" className={`text-sm ${frozen ? 'text-red-800' : 'text-gray-800'}`}>
+        {t(frozen ? 'merge.freeze.on' : 'merge.freeze.off')}
+      </p>
+      {frozen && freeze.value.reason !== null && (
+        <p className="text-sm" data-testid="merge.freeze.reason">
+          {t('merge.freeze.reason', { reason: freeze.value.reason })}
+        </p>
+      )}
+      {manage && (
+        <>
+          <label className="flex flex-col gap-1 text-sm" htmlFor={`${id}-reason`}>
+            {t('merge.freeze.reason.label')}
+            <input
+              id={`${id}-reason`}
+              className={FIELD}
+              value={reason}
+              maxLength={500}
+              onChange={(event) => setReason(event.target.value)}
+              data-testid="merge.freeze.reason.input"
+            />
+          </label>
+          <button
+            type="button"
+            className={BUTTON}
+            disabled={busy}
+            onClick={() => void change(!frozen)}
+            data-testid="merge.freeze.toggle"
+          >
+            {t(frozen ? 'merge.freeze.unset' : 'merge.freeze.set')}
+          </button>
+        </>
+      )}
+      {failed !== null && (
+        <p role="alert" className="text-sm text-red-800" data-testid="merge.freeze.failed" data-code={failed}>
+          {t('merge.failed')}
+        </p>
+      )}
+    </div>
+  );
+}
+
+export function MergeGrantsSection({
+  org,
+  wg,
+  manage,
+  candidates,
+}: {
+  readonly org: string;
+  readonly wg: string;
+  /** Whether the person may set and revoke grants and freeze merges (module comment); the hub decides again. */
+  readonly manage: boolean;
+  /** The persons a grant may name: the members with write access to the workgroup (ADR-1660 section 2). */
+  readonly candidates: readonly string[];
+}) {
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  const headingId = useId();
+  const [grants, setGrants] = useState<Load<GrantList>>({ kind: 'loading' });
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  const read = useCallback(() => {
+    listGrants(app.tasks, wg).then(
+      (value) => setGrants({ kind: 'ready', value }),
+      (caught: unknown) => setGrants({ kind: 'failed', code: requestErrorCode(caught) }),
+    );
+  }, [app, wg]);
+  useEffect(read, [read]);
+  const act = async (work: () => Promise<unknown>) => {
+    setBusy(true);
+    setFailed(null);
+    try {
+      await work();
+      read();
+    } catch (caught) {
+      setFailed(requestErrorCode(caught));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="flex flex-col gap-3" aria-labelledby={headingId} data-testid="merge.grants">
+      <h2 id={headingId} className="text-lg font-semibold">
+        {t('merge.grants.title')}
+      </h2>
+      <p className="text-sm text-gray-800">{t('merge.grants.intro')}</p>
+      {grants.kind === 'loading' && (
+        <p role="status" className="text-sm text-gray-700">
+          {t('merge.grants.loading')}
+        </p>
+      )}
+      {grants.kind === 'failed' && (
+        <p role="alert" className="text-sm text-red-800" data-testid="merge.grants.failed" data-code={grants.code}>
+          {t('merge.grants.failed')}
+        </p>
+      )}
+      {grants.kind === 'ready' &&
+        (grants.value.grants.length === 0 ? (
+          <p className="text-sm text-gray-800" data-testid="merge.grants.none">
+            {t('merge.grants.none')}
+          </p>
+        ) : (
+          <ul className="flex flex-col gap-1" data-testid="merge.grants.list">
+            {grants.value.grants.map((grant) => (
+              <GrantRow
+                key={grant.id}
+                org={org}
+                grant={grant}
+                manage={manage}
+                busy={busy}
+                onRevoke={(id) => void act(() => revokeGrant(app.tasks, wg, id))}
+              />
+            ))}
+          </ul>
+        ))}
+      {grants.kind === 'ready' && grants.value.cut && <p className="text-xs text-gray-700">{t('merge.grants.cut')}</p>}
+      {manage ? (
+        <GrantForm
+          candidates={candidates}
+          org={org}
+          busy={busy}
+          onGrant={(personId, repo, base) =>
+            void act(() => setGrant(app.tasks, wg, { personId, repo, base, until: null }))
+          }
+        />
+      ) : (
+        <p className="text-sm text-gray-700" data-testid="merge.grants.read_only">
+          {t('merge.grants.read_only')}
+        </p>
+      )}
+      {failed !== null && (
+        <p role="alert" className="text-sm text-red-800" data-testid="merge.grants.action_failed" data-code={failed}>
+          {t('merge.failed')}
+        </p>
+      )}
+      <Freeze org={org} manage={manage} />
+    </section>
+  );
+}

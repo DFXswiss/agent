@@ -1,0 +1,246 @@
+// Merge requests, grants and the freeze of the web client (ADR-1660, contracts/changes/HUB-MERGE-REQUESTS.md): the forms
+// it reads, the calls it makes - only the hub's routes, never GitHub -, the target it confirms and never another one,
+// the reasons of the hub's refusals, and when the live progress reads again.
+import { describe, expect, it } from 'vitest';
+import {
+  cancelRequest,
+  listGrants,
+  listRequests,
+  loadFreeze,
+  loadTarget,
+  mergeErrorReason,
+  requestMerge,
+  revokeGrant,
+  setFreeze,
+  setGrant,
+  showRequest,
+} from '../../../src/core/merges/api';
+import { FOLLOW_MS, nextReadIn, requestOf } from '../../../src/core/merges/live';
+import {
+  isMergeEvent,
+  isMergeFreeze,
+  isMergeGrant,
+  isMergeRequest,
+  type MergeRequest,
+  REASONS,
+  reasonKey,
+} from '../../../src/core/merges/model';
+import { HubError } from '../../../src/core/net/signedFetch';
+import { FakeClient } from '../tasks/world';
+
+const ORG = '0193002d-0000-7000-8000-000000000001';
+const WG = '0193002d-0000-7000-8000-000000000002';
+const PERSON = '0193002d-0000-7000-8000-000000000003';
+const ID = '0193002d-0000-7000-8000-000000000004';
+const HEAD = 'a'.repeat(40);
+const TIME = '2026-12-18T17:00:00.000Z';
+
+const request = (changes: Partial<Record<keyof MergeRequest, unknown>> & Record<string, unknown> = {}) => ({
+  id: ID,
+  repo: 'dfxswiss/agent',
+  number: 42,
+  base: 'develop',
+  head_sha: HEAD,
+  actor_kind: 'person',
+  actor_id: PERSON,
+  origin: 'api',
+  state: 'queued',
+  reason: null,
+  cancel_requested: false,
+  created_at: TIME,
+  updated_at: TIME,
+  merge_sha: null,
+  ...changes,
+});
+
+const grant = (changes: Record<string, unknown> = {}) => ({
+  id: ID,
+  person_id: PERSON,
+  repo: 'dfxswiss/agent',
+  base: 'develop',
+  release: false,
+  until: null,
+  set_by: PERSON,
+  set_at: TIME,
+  revoked_by: null,
+  revoked_at: null,
+  ...changes,
+});
+
+const row = (changes: Record<string, unknown> = {}) => ({
+  repo: 'dfxswiss/agent',
+  number: 42,
+  base: 'develop',
+  head: 'feature/x',
+  head_sha: HEAD,
+  state: 'open',
+  draft: false,
+  read_at: TIME,
+  ...changes,
+});
+
+const context = (client: FakeClient) => ({ client, now: () => Date.parse(TIME) });
+const onlyHub = (client: FakeClient) => client.calls.every((call) => call.target.startsWith('/v1/'));
+
+describe('forms', () => {
+  it('reads a request and refuses one out of form', () => {
+    expect(isMergeRequest(request())).toBe(true);
+    expect(isMergeRequest(request({ actor_kind: 'hub', actor_id: null, origin: 'merge_order' }))).toBe(true);
+    expect(isMergeRequest(request({ state: 'merged', merge_sha: 'c'.repeat(40) }))).toBe(true);
+    expect(isMergeRequest(request({ later_field: 1 }))).toBe(true);
+    for (const bad of [
+      request({ state: 'done' }),
+      request({ merge_sha: 'c'.repeat(40) }),
+      request({ actor_kind: 'hub' }),
+      request({ actor_id: null }),
+      request({ origin: 'github' }),
+      request({ reason: 'Free text' }),
+      request({ head_sha: 'a'.repeat(39) }),
+      request({ number: 0 }),
+      'x',
+    ]) {
+      expect(isMergeRequest(bad)).toBe(false);
+    }
+  });
+
+  it('reads events, grants and the freeze', () => {
+    const event = { at: TIME, state: 'refused', actor_kind: 'hub', actor_id: null, reason: 'stale_head', attempt: 1 };
+    expect(isMergeEvent(event)).toBe(true);
+    expect(isMergeEvent({ ...event, actor_kind: 'person' })).toBe(false);
+    expect(isMergeGrant(grant())).toBe(true);
+    expect(isMergeGrant(grant({ base: 'main', release: true }))).toBe(true);
+    expect(isMergeGrant(grant({ release: true }))).toBe(false);
+    expect(isMergeGrant(grant({ base: 'staging' }))).toBe(false);
+    expect(isMergeGrant(grant({ revoked_by: PERSON }))).toBe(false);
+    expect(isMergeFreeze({ frozen: true, reason: 'incident', set_by: PERSON, set_at: TIME })).toBe(true);
+    expect(isMergeFreeze({ frozen: 'yes' })).toBe(false);
+  });
+
+  it('has words for every reason of ADR-1660 and "another reason" for any other code', () => {
+    for (const code of REASONS) expect(reasonKey(code)).toBe(`merge.reason.${code}`);
+    expect(reasonKey('later_reason')).toBe('merge.reason.other');
+  });
+});
+
+describe('calls', () => {
+  it('confirms the hub row and asks exactly that target with an idempotency key', async () => {
+    const client = new FakeClient();
+    client.on(`GET /v1/orgs/${ORG}/pulls/DFXswiss/agent/42`, () => row());
+    client.on(`POST /v1/workgroups/${WG}/merge-requests`, () => ({ request: request() }));
+    const target = await loadTarget(context(client), ORG, WG, 'DFXswiss/agent', 42);
+    expect(target).toMatchObject({ base: 'develop', headSha: HEAD, state: 'open', release: false, readAt: TIME });
+    expect(await requestMerge(context(client), target, 'replay-0001')).toEqual(request());
+    expect(client.of(`POST /v1/workgroups/${WG}/merge-requests`)[0]!.body).toEqual({
+      repo: 'dfxswiss/agent',
+      number: 42,
+      base: 'develop',
+      head_sha: HEAD,
+      idempotency_key: 'replay-0001',
+    });
+    // a new key for a new request
+    await requestMerge(context(client), target);
+    const key = (client.of(`POST /v1/workgroups/${WG}/merge-requests`)[1]!.body as { idempotency_key: string })
+      .idempotency_key;
+    expect(key).toMatch(/^[0-9a-f-]{36}$/);
+    await expect(requestMerge(context(client), target, 'short')).rejects.toThrow('request_invalid');
+    expect(onlyHub(client)).toBe(true);
+  });
+
+  it('never takes an answer of another target as the request', async () => {
+    const client = new FakeClient();
+    client.on(`GET /v1/orgs/${ORG}/pulls/DFXswiss/agent/42`, () => row());
+    const target = await loadTarget(context(client), ORG, WG, 'DFXswiss/agent', 42);
+    for (const other of [request({ head_sha: 'b'.repeat(40) }), request({ base: 'main' }), request({ number: 7 })]) {
+      client.on(`POST /v1/workgroups/${WG}/merge-requests`, () => ({ request: other }));
+      await expect(requestMerge(context(client), target)).rejects.toThrow('unavailable');
+    }
+  });
+
+  it('marks a release base and refuses a row out of form', async () => {
+    const client = new FakeClient();
+    client.on(`GET /v1/orgs/${ORG}/pulls/DFXswiss/agent/7`, () => row({ number: 7, base: 'staging' }));
+    expect((await loadTarget(context(client), ORG, WG, 'DFXswiss/agent', 7)).release).toBe(true);
+    for (const bad of [row({ head_sha: 'x' }), row({ repo: 'other/repo' }), row({ base: null }), row({ number: 1 })]) {
+      client.on(`GET /v1/orgs/${ORG}/pulls/DFXswiss/agent/42`, () => bad);
+      await expect(loadTarget(context(client), ORG, WG, 'DFXswiss/agent', 42)).rejects.toThrow('unavailable');
+    }
+  });
+
+  it('lists, shows and cancels requests', async () => {
+    const client = new FakeClient();
+    const history = [
+      { at: TIME, state: 'queued', actor_kind: 'person', actor_id: PERSON, reason: null, attempt: null },
+    ];
+    client.on(`GET /v1/workgroups/${WG}/merge-requests`, () => ({ requests: [request()], cut: false }));
+    client.on(`GET /v1/workgroups/${WG}/merge-requests/${ID}`, () => ({ request: request(), history }));
+    client.on(`POST /v1/workgroups/${WG}/merge-requests/${ID}/cancel`, () => ({
+      request: request({ state: 'cancelled', reason: 'cancelled' }),
+    }));
+    expect((await listRequests(context(client), WG)).requests).toHaveLength(1);
+    expect((await showRequest(context(client), WG, ID)).history).toEqual(history);
+    expect((await cancelRequest(context(client), WG, ID)).state).toBe('cancelled');
+    client.on(`GET /v1/workgroups/${WG}/merge-requests`, () => ({ requests: [request({ state: 'x' })], cut: false }));
+    await expect(listRequests(context(client), WG)).rejects.toThrow('unavailable');
+    client.on(`GET /v1/workgroups/${WG}/merge-requests/${ID}`, () => ({ request: request(), history: 'x' }));
+    await expect(showRequest(context(client), WG, ID)).rejects.toThrow('unavailable');
+  });
+
+  it('lists, sets and revokes grants and sets the freeze', async () => {
+    const client = new FakeClient();
+    client.on(`GET /v1/workgroups/${WG}/merge-grants`, () => ({ grants: [grant()], cut: true }));
+    client.on(`POST /v1/workgroups/${WG}/merge-grants`, () => ({ grant: grant({ base: 'main', release: true }) }));
+    client.on(`POST /v1/workgroups/${WG}/merge-grants/${ID}/revoke`, () => ({
+      grant: grant({ revoked_by: PERSON, revoked_at: TIME }),
+    }));
+    client.on(`GET /v1/orgs/${ORG}/merge-freeze`, () => ({ frozen: false, reason: null, set_by: null, set_at: null }));
+    client.on(`PUT /v1/orgs/${ORG}/merge-freeze`, (body) => ({ ...(body as object), set_by: PERSON, set_at: TIME }));
+    expect(await listGrants(context(client), WG)).toEqual({ grants: [grant()], cut: true });
+    await setGrant(context(client), WG, { personId: PERSON, repo: 'DFXswiss/agent', base: 'main', until: null });
+    expect(client.of(`POST /v1/workgroups/${WG}/merge-grants`)[0]!.body).toEqual({
+      person_id: PERSON,
+      repo: 'dfxswiss/agent',
+      base: 'main',
+      release: true,
+    });
+    expect((await revokeGrant(context(client), WG, ID)).revoked_at).toBe(TIME);
+    expect((await loadFreeze(context(client), ORG)).frozen).toBe(false);
+    expect((await setFreeze(context(client), ORG, true, 'incident')).frozen).toBe(true);
+    expect(client.of(`PUT /v1/orgs/${ORG}/merge-freeze`)[0]!.body).toEqual({ frozen: true, reason: 'incident' });
+    expect(onlyHub(client)).toBe(true);
+  });
+
+  it('names the reason of a refusal', () => {
+    expect(mergeErrorReason(new HubError('conflict', 409, { reason: 'stale_head' }))).toBe('stale_head');
+    expect(mergeErrorReason(new HubError('forbidden', 403, { reason: 'no_grant' }))).toBe('no_grant');
+    expect(mergeErrorReason(new HubError('forbidden', 403))).toBeNull();
+    expect(mergeErrorReason(new HubError('unavailable', 503, { reason: 'x' }))).toBeNull();
+    expect(mergeErrorReason(new HubError('conflict', 409, { reason: 'Free Text' }))).toBeNull();
+    expect(mergeErrorReason(new Error('x'))).toBeNull();
+  });
+});
+
+describe('live progress', () => {
+  it('reads again only a live request on a visible page', () => {
+    expect(nextReadIn({ state: 'queued' }, true)).toBe(FOLLOW_MS);
+    expect(nextReadIn({ state: 'running' }, true)).toBe(FOLLOW_MS);
+    expect(nextReadIn({ state: 'running' }, false)).toBeNull();
+    for (const state of ['merged', 'refused', 'failed', 'cancelled'] as const)
+      expect(nextReadIn({ state }, true)).toBeNull();
+    expect(nextReadIn(null, true)).toBeNull();
+  });
+
+  it('follows the live request of the pull request, else its newest ended one', () => {
+    const ended = request({ id: '0193002d-0000-7000-8000-000000000005', state: 'refused', updated_at: TIME });
+    const newer = request({
+      id: '0193002d-0000-7000-8000-000000000006',
+      state: 'failed',
+      updated_at: '2026-12-18T18:00:00.000Z',
+    });
+    const live = request({ id: '0193002d-0000-7000-8000-000000000007', state: 'running' });
+    const other = request({ id: '0193002d-0000-7000-8000-000000000008', number: 7 });
+    const all = [ended, newer, other] as MergeRequest[];
+    expect(requestOf(all, 'DFXswiss/agent', 42)?.id).toBe(newer.id);
+    expect(requestOf([...all, live] as MergeRequest[], 'DFXswiss/agent', 42)?.id).toBe(live.id);
+    expect(requestOf(all, 'DFXswiss/agent', 99)).toBeNull();
+  });
+});

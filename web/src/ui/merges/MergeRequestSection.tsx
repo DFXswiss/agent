@@ -1,0 +1,441 @@
+// "Merge through the hub" of one pull request (ADR-1660; contracts/changes/HUB-MERGE-REQUESTS.md): shown on the page of
+// the pull request for each workgroup that links it, only while the hub has the switch `merge_requests` on.
+//
+// - The exact target as the hub's own reader keeps it: the pull request, the base and the head (12 digits, the whole
+//   head on request) and when the hub read it. Nothing is read from GitHub.
+// - A person with write access to the workgroup confirms exactly that head into that base (one checkbox), a release base
+//   once more as a release (a second one), and asks the hub. The hub checks the grant, the head and everything else again
+//   and pins the request; a refusal is said in words with its code on request. A moved head reads the target again and
+//   asks for a new confirmation; a lost answer keeps its idempotency key, so asking again is the same request.
+// - Without write access the section says why and offers no control (the hub would refuse it anyway). It never offers a
+//   GitHub merge or names a GitHub command: GitHub's merge button is not used, whatever the person's role there.
+// - The request of this pull request: its state in words, who or what decided it (a person, or automatically by
+//   auto-merge, a merge order or the coordinator), its reason, and its decision history; read again every few seconds
+//   while it waits or runs and the page is visible (`core/merges/live.ts`). Its requester or an admin cancels it.
+import { useCallback, useEffect, useId, useState } from 'react';
+import { uuid7 } from '../../core/encoding/ids';
+import {
+  cancelRequest,
+  listRequests,
+  loadTarget,
+  mergeErrorReason,
+  type MergeTarget,
+  requestMerge,
+  type RequestDetail,
+  showRequest,
+} from '../../core/merges/api';
+import { nextReadIn, requestOf } from '../../core/merges/live';
+import { isLive, type MergeEvent, type MergeRequest, reasonKey } from '../../core/merges/model';
+import { requestErrorCode } from '../../core/requests/client';
+import { TimeLabel } from '../calm/TimeLabel';
+import { useI18n } from '../i18n';
+import { knownPersonName } from '../names/names';
+import { useDirectory, useOrgView } from '../screens/tasks/hooks';
+import { useAppEnv } from '../shell/context';
+import '../../core/i18n/lazy/merge';
+
+const BUTTON =
+  'min-h-11 self-start rounded border border-gray-400 px-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 disabled:opacity-60';
+const PRIMARY =
+  'min-h-11 self-start rounded bg-blue-700 px-4 text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 disabled:opacity-60';
+const SHORT = 12;
+
+/** Whether the page is visible (the live progress reads only then). */
+function useVisible(): boolean {
+  const [visible, setVisible] = useState(() => document.visibilityState !== 'hidden');
+  useEffect(() => {
+    const changed = () => setVisible(document.visibilityState !== 'hidden');
+    document.addEventListener('visibilitychange', changed);
+    return () => document.removeEventListener('visibilitychange', changed);
+  }, []);
+  return visible;
+}
+
+type Load<T> =
+  | { readonly kind: 'loading' }
+  | { readonly kind: 'ready'; readonly value: T }
+  | { readonly kind: 'failed'; readonly code: string };
+
+/** A reason in words, its code on request (calm pages C8). */
+function Reason({ code, testId }: { readonly code: string; readonly testId: string }) {
+  const { t } = useI18n();
+  return (
+    <span className="flex flex-col" data-testid={testId} data-reason={code}>
+      <span>{t(reasonKey(code))}</span>
+      <details className="text-xs text-gray-700">
+        <summary className="min-h-11 cursor-pointer py-3">{t('merge.reason')}</summary>
+        {t('merge.reason.code', { code })}
+      </details>
+    </span>
+  );
+}
+
+function Head({ sha }: { readonly sha: string }) {
+  const { t } = useI18n();
+  return (
+    <span className="flex flex-col">
+      <code className="font-mono" data-testid="merge.target.head" data-sha={sha}>
+        {sha.slice(0, SHORT)}
+      </code>
+      <details className="text-xs">
+        <summary className="min-h-11 cursor-pointer py-3">{t('merge.target.head.full')}</summary>
+        <code className="font-mono [overflow-wrap:anywhere]" data-testid="merge.target.head.full">
+          {sha}
+        </code>
+      </details>
+    </span>
+  );
+}
+
+function Target({ target }: { readonly target: MergeTarget }) {
+  const { t } = useI18n();
+  return (
+    <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm" data-testid="merge.target">
+      <dt className="font-medium">{t('merge.target.pull')}</dt>
+      <dd data-testid="merge.target.pull">{`${target.repo}#${target.number}`}</dd>
+      <dt className="font-medium">{t('merge.target.base')}</dt>
+      <dd data-testid="merge.target.base">{target.base}</dd>
+      <dt className="font-medium">{t('merge.target.head')}</dt>
+      <dd>
+        <Head sha={target.headSha} />
+      </dd>
+      {target.readAt !== null && (
+        <dd className="col-span-2 text-gray-700">
+          <TimeLabel at={Date.parse(target.readAt)} testId="merge.target.read_at" />
+        </dd>
+      )}
+    </dl>
+  );
+}
+
+/** One transition of the decision history. */
+function HistoryRow({ event, org }: { readonly event: MergeEvent; readonly org: string }) {
+  const { t } = useI18n();
+  const directory = useDirectory(org, true);
+  const who =
+    event.actor_kind === 'hub'
+      ? t('merge.history.by.hub')
+      : t('merge.history.by.person', { name: knownPersonName(t, directory, event.actor_id) ?? event.actor_id! });
+  return (
+    <li className="flex flex-col gap-0.5" data-testid="merge.history.row" data-state={event.state}>
+      <span className="flex flex-wrap gap-x-2">
+        <TimeLabel at={Date.parse(event.at)} testId="merge.history.at" />
+        <span className="font-medium">{t(`merge.state.${event.state}`)}</span>
+        <span>{who}</span>
+        {event.attempt !== null && event.attempt !== undefined && (
+          <span>{t('merge.history.attempt', { attempt: String(event.attempt) })}</span>
+        )}
+      </span>
+      {event.reason !== null && <Reason code={event.reason} testId="merge.history.reason" />}
+    </li>
+  );
+}
+
+/** The request of this pull request, its decision history and its cancel. */
+function Current({
+  org,
+  detail,
+  mayCancel,
+  onCancel,
+  busy,
+}: {
+  readonly org: string;
+  readonly detail: RequestDetail;
+  readonly mayCancel: boolean;
+  readonly onCancel: () => void;
+  readonly busy: boolean;
+}) {
+  const { t } = useI18n();
+  const headingId = useId();
+  const { request, history } = detail;
+  const live = isLive(request);
+  return (
+    <section className="flex flex-col gap-2" aria-labelledby={headingId} data-testid="merge.request">
+      <h3 id={headingId} className="text-sm font-semibold">
+        {t('merge.request.title')}
+      </h3>
+      <p
+        role="status"
+        aria-live="polite"
+        className="text-sm"
+        data-testid="merge.request.state"
+        data-state={request.state}
+        data-origin={request.origin}
+      >
+        <span className="font-medium">{t(`merge.state.${request.state}`)}</span>
+        {' – '}
+        {t(`merge.origin.${request.origin}`)}
+        {request.cancel_requested && live && (
+          <span className="block" data-testid="merge.request.cancel_requested">
+            {t('merge.state.cancel_requested')}
+          </span>
+        )}
+      </p>
+      {request.reason !== null && <Reason code={request.reason} testId="merge.request.reason" />}
+      {request.merge_sha !== null && (
+        <p className="text-sm" data-testid="merge.request.merge_sha">
+          {t('merge.merge_commit', { sha: request.merge_sha.slice(0, SHORT) })}
+        </p>
+      )}
+      {live && <p className="text-xs text-gray-700">{t('merge.progress.live')}</p>}
+      <h4 className="text-sm font-semibold">{t('merge.history')}</h4>
+      {history.length === 0 ? (
+        <p className="text-sm text-gray-700">{t('merge.history.empty')}</p>
+      ) : (
+        <ol className="flex flex-col gap-1 text-sm" data-testid="merge.history">
+          {history.map((event, index) => (
+            <HistoryRow key={`${event.at} ${index}`} event={event} org={org} />
+          ))}
+        </ol>
+      )}
+      {live && mayCancel && !request.cancel_requested && (
+        <button type="button" className={BUTTON} onClick={onCancel} disabled={busy} data-testid="merge.cancel">
+          {busy ? t('merge.cancelling') : t('merge.cancel')}
+        </button>
+      )}
+    </section>
+  );
+}
+
+/** The section for one workgroup that links the pull request (module comment). */
+export function MergeRequestSection({
+  org,
+  wg,
+  repo,
+  number,
+}: {
+  readonly org: string;
+  readonly wg: string;
+  readonly repo: string;
+  readonly number: number;
+}) {
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  const headingId = useId();
+  const visible = useVisible();
+  const { state: log, userId } = useOrgView(org);
+  const writer = log !== null && userId !== null && log.canWriteWg(userId, wg);
+  const admin = log !== null && userId !== null && log.isAdmin(userId);
+  const [target, setTarget] = useState<Load<MergeTarget>>({ kind: 'loading' });
+  const [detail, setDetail] = useState<RequestDetail | null>(null);
+  const [readFailed, setReadFailed] = useState<string | null>(null);
+  const [exact, setExact] = useState(false);
+  const [release, setRelease] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [refusal, setRefusal] = useState<{ readonly reason: string | null; readonly code: string } | null>(null);
+  // the key of the request asked last: a retry after a lost answer is the same request (ADR-1660 section 2)
+  const [key, setKey] = useState<string | undefined>(undefined);
+
+  const fetchTarget = useCallback(
+    () =>
+      loadTarget(app.tasks, org, wg, repo, number).then(
+        (value) => setTarget({ kind: 'ready', value }),
+        (caught: unknown) => setTarget({ kind: 'failed', code: requestErrorCode(caught) }),
+      ),
+    [app, org, wg, repo, number],
+  );
+
+  // a new read of the target asks for a new confirmation: the head may have moved
+  const readTarget = useCallback(() => {
+    setTarget({ kind: 'loading' });
+    setExact(false);
+    setRelease(false);
+    setKey(undefined);
+    void fetchTarget();
+  }, [fetchTarget]);
+
+  const readRequest = useCallback(
+    (known: MergeRequest | null): Promise<void> =>
+      (known !== null
+        ? Promise.resolve<string | null>(known.id)
+        : listRequests(app.tasks, wg).then((list) => requestOf(list.requests, repo, number)?.id ?? null)
+      )
+        .then((id) => (id === null ? null : showRequest(app.tasks, wg, id)))
+        .then(
+          (found) => {
+            setDetail(found);
+            setReadFailed(null);
+          },
+          // the last answer stays; the next tick reads again
+          (caught: unknown) => setReadFailed(requestErrorCode(caught)),
+        ),
+    [app, wg, repo, number],
+  );
+
+  useEffect(() => {
+    void fetchTarget();
+    void readRequest(null);
+  }, [fetchTarget, readRequest]);
+
+  // the live progress: read again while the request waits or runs and the page is visible
+  const current = detail?.request ?? null;
+  const wait = nextReadIn(current, visible);
+  useEffect(() => {
+    if (wait === null || current === null) return undefined;
+    const timer = window.setTimeout(() => void readRequest(current), wait);
+    return () => window.clearTimeout(timer);
+  }, [wait, current, readRequest, detail]);
+
+  const ask = async () => {
+    if (target.kind !== 'ready') return;
+    setBusy(true);
+    setRefusal(null);
+    const chosen = key ?? uuid7(app.tasks.now());
+    setKey(chosen);
+    try {
+      const request = await requestMerge(app.tasks, target.value, chosen);
+      setKey(undefined);
+      setExact(false);
+      setRelease(false);
+      await readRequest(request);
+    } catch (caught) {
+      const code = requestErrorCode(caught);
+      const reason = mergeErrorReason(caught);
+      setRefusal({ reason, code });
+      // the hub answered: the next ask is a new request; a lost answer keeps the key for the same request
+      if (code !== 'unavailable') setKey(undefined);
+      // a moved head or base: read the target again and confirm anew
+      if (reason === 'stale_head' || reason === 'base_mismatch' || reason === 'not_open') readTarget();
+      if (reason === 'duplicate') await readRequest(null);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const cancel = async () => {
+    if (current === null) return;
+    setBusy(true);
+    try {
+      await cancelRequest(app.tasks, wg, current.id);
+      await readRequest(current);
+    } catch (caught) {
+      setRefusal({ reason: mergeErrorReason(caught), code: requestErrorCode(caught) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const liveRequest = current !== null && isLive(current);
+  const ready = target.kind === 'ready' ? target.value : null;
+  const canAsk = writer && ready !== null && ready.state === 'open' && !liveRequest;
+  const confirmed = exact && (ready === null || !ready.release || release);
+  const mayCancel = admin || (current !== null && current.actor_id !== null && current.actor_id === userId);
+
+  return (
+    <section
+      className="flex flex-col gap-3 rounded border border-gray-300 p-3"
+      aria-labelledby={headingId}
+      data-testid="merge.section"
+      data-wg={wg}
+    >
+      <h2 id={headingId} className="text-base font-semibold">
+        {t('merge.title')}
+      </h2>
+      <p className="text-sm text-gray-800">{t('merge.intro')}</p>
+      <p className="text-sm text-gray-800" data-testid="merge.github_note">
+        {t('merge.github_note')}
+      </p>
+      {target.kind === 'loading' && (
+        <p role="status" className="text-sm text-gray-700" data-testid="merge.target.loading">
+          {t('merge.target.loading')}
+        </p>
+      )}
+      {target.kind === 'failed' && (
+        <div role="alert" className="flex flex-col gap-2" data-testid="merge.target.failed" data-code={target.code}>
+          <p className="text-sm text-red-800">{t('merge.target.failed')}</p>
+          <button type="button" className={BUTTON} onClick={readTarget} data-testid="merge.target.retry">
+            {t('merge.target.retry')}
+          </button>
+        </div>
+      )}
+      {ready !== null && (
+        <>
+          <h3 className="text-sm font-semibold">{t('merge.target')}</h3>
+          <Target target={ready} />
+          {ready.state !== 'open' && (
+            <p className="text-sm text-gray-800" data-testid="merge.target.not_open">
+              {t('merge.target.not_open')}
+            </p>
+          )}
+          {ready.state === 'open' && ready.draft && (
+            <p className="text-sm text-amber-900" data-testid="merge.target.draft">
+              {t('merge.target.draft')}
+            </p>
+          )}
+        </>
+      )}
+      {!writer && (
+        <p className="text-sm text-gray-800" data-testid="merge.no_write">
+          {t('merge.no_write')}
+        </p>
+      )}
+      {canAsk && (
+        <form
+          className="flex flex-col gap-2"
+          data-testid="merge.form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (confirmed && !busy) void ask();
+          }}
+        >
+          <label className="flex min-h-11 items-start gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="mt-1 h-5 w-5"
+              checked={exact}
+              onChange={(event) => setExact(event.target.checked)}
+              data-testid="merge.confirm.exact"
+            />
+            <span>{t('merge.confirm.exact')}</span>
+          </label>
+          {ready.release && (
+            <>
+              <label className="flex min-h-11 items-start gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  className="mt-1 h-5 w-5"
+                  checked={release}
+                  onChange={(event) => setRelease(event.target.checked)}
+                  data-testid="merge.confirm.release"
+                />
+                <span>{t('merge.confirm.release', { base: ready.base })}</span>
+              </label>
+              <p className="text-xs text-gray-700">{t('merge.confirm.release.note')}</p>
+            </>
+          )}
+          <button type="submit" className={PRIMARY} disabled={!confirmed || busy} data-testid="merge.ask">
+            {busy ? t('merge.requesting') : t('merge.request')}
+          </button>
+        </form>
+      )}
+      {refusal !== null && (
+        <div
+          role="alert"
+          className="flex flex-col gap-1 text-sm text-red-800"
+          data-testid="merge.refusal"
+          data-code={refusal.code}
+        >
+          <p>{t(refusal.code === 'unavailable' ? 'merge.unavailable' : 'merge.failed')}</p>
+          {refusal.reason !== null && <Reason code={refusal.reason} testId="merge.refusal.reason" />}
+        </div>
+      )}
+      {readFailed !== null && (
+        <p
+          role="status"
+          className="text-sm text-amber-900"
+          data-testid="merge.request.read_failed"
+          data-code={readFailed}
+        >
+          {t('merge.unavailable')}
+        </p>
+      )}
+      {detail === null ? (
+        <p className="text-sm text-gray-700" data-testid="merge.request.none">
+          {t('merge.request.none')}
+        </p>
+      ) : (
+        <Current org={org} detail={detail} mayCancel={mayCancel} onCancel={() => void cancel()} busy={busy} />
+      )}
+    </section>
+  );
+}

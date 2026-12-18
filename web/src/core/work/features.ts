@@ -63,6 +63,14 @@ export const taskHandlingOff = (state: StoreState): boolean => !taskHandlingOn(s
 export const TASK_HANDLING_ROUTE: FeatureHandle = { feature: TASK_HANDLING };
 
 /** Milestones (ADR-1049 section 10): a switch of its own, not part of work management. */
+/** Merge requests to the hub, merge grants and the merge freeze (ADR-1660, contracts/changes/HUB-MERGE-REQUESTS.md):
+ *  the section "Merge through the hub" of a pull request's page and the section "Merge grants" of a workgroup's
+ *  settings; both are hidden while the hub has the switch off, and no new route is behind it. */
+export const MERGE_REQUESTS = 'merge_requests';
+
+/** Whether this hub has merge requests switched on. */
+export const mergeRequestsOn = (state: StoreState): boolean => featureOn(state.config.config, MERGE_REQUESTS);
+
 export const MILESTONES = 'milestones';
 
 /** Whether this hub has milestones switched on. */
