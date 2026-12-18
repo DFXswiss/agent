@@ -57,5 +57,12 @@
   "filter.on_behalf_of": "Im Auftrag von",
   "filter.anybody": "Alle Personen",
   "actor.main_agent": "Hauptagent",
-  "actor.subagent": "Subagent"
+  "actor.subagent": "Subagent",
+  "column.action": "Aktion",
+  "column.result": "Ergebnis",
+  "column.time": "Zeit",
+  "column.actor": "Akteur",
+  "column.target": "Ziel",
+  "column.wg": "Workgroup",
+  "column.detail": "Details"
 }

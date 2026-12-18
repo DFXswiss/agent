@@ -13,6 +13,8 @@ export function WindowMoves(props: {
   readonly below: string;
   readonly paging?: ListPaging;
   readonly testId: string;
+  /** The test id of "Load more" where a page keeps its own (default `<testId>.load-more`). */
+  readonly loadMoreTestId?: string;
 }) {
   const { window, paging, testId } = props;
   const { t } = useI18n();
@@ -36,9 +38,9 @@ export function WindowMoves(props: {
           className={BUTTON}
           disabled={paging.loading}
           onClick={paging.loadMore}
-          data-testid={`${testId}.load-more`}
+          data-testid={props.loadMoreTestId ?? `${testId}.load-more`}
         >
-          {t('lists.load-more')}
+          {paging.loading ? t('lists.loading') : t('lists.load-more')}
         </button>
       )}
     </div>

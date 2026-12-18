@@ -57,5 +57,12 @@
   "filter.on_behalf_of": "On behalf of",
   "filter.anybody": "Any person",
   "actor.main_agent": "Main agent",
-  "actor.subagent": "Subagent"
+  "actor.subagent": "Subagent",
+  "column.action": "Action",
+  "column.result": "Result",
+  "column.time": "Time",
+  "column.actor": "Actor",
+  "column.target": "Target",
+  "column.wg": "Workgroup",
+  "column.detail": "Details"
 }
