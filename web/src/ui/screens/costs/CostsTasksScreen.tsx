@@ -14,6 +14,7 @@ import {
   taskItems,
   taskKey,
   TaskRow,
+  TaskHead,
   useHubSort,
   usePeople,
   useTaskText,
@@ -44,6 +45,7 @@ export function CostsTasksScreen() {
       searchLabel={t('costs.tasks.search')}
       sorts={order.sorts}
       ready={answer !== null}
+      tableHead={<TaskHead />}
       page={50}
       intro={
         <>

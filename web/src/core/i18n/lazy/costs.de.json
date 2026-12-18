@@ -84,6 +84,7 @@
   "col.person": "Person",
   "col.tasks": "Tasks",
   "col.task": "Task",
+  "col.state": "Status",
   "quantity": "{quantity} {unit}",
   "unit.tokens": "Tokens",
   "unit.vcpu_hour": "vCPU-Stunden",

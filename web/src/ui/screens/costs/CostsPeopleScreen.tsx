@@ -8,7 +8,16 @@ import { useParams } from 'react-router-dom';
 import { PEOPLE_SORTS, type PeopleSort } from '../../../core/costs/costs';
 import { FullListPage } from '../../calm/FullListPage';
 import { useI18n } from '../../i18n';
-import { type PersonItem, personAttributes, personKey, PersonRow, personText, useHubSort, usePeople } from './lists';
+import {
+  type PersonItem,
+  personAttributes,
+  personKey,
+  PersonRow,
+  personText,
+  useHubSort,
+  usePeople,
+  PersonHead,
+} from './lists';
 import { costsPath, PeriodBar, ReadState, StaleFailure, Truncated } from './parts';
 import { useCostOverview, useCostPeriod } from './useCosts';
 
@@ -33,6 +42,7 @@ export function CostsPeopleScreen() {
       searchLabel={t('costs.people.search')}
       sorts={order.sorts}
       ready={answer !== null}
+      tableHead={<PersonHead />}
       page={50}
       intro={
         <>

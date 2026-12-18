@@ -43,6 +43,7 @@ import { Disclosure } from '../../calm/Disclosure';
 import { FullListPage } from '../../calm/FullListPage';
 import { NameWithId } from '../../calm/NameWithId';
 import { OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
+import { Meter } from '../../calm/Meter';
 import { StateLabel } from '../../calm/StateLabel';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { useStore } from '../../hooks/useStore';
@@ -64,7 +65,7 @@ import {
   useMilestoneDetail,
   useMilestoneName,
 } from './parts';
-import { PAGE } from '../../calm/Page';
+import { PAGE, PAGE_TITLE } from '../../calm/Page';
 
 const MAIN = PAGE;
 const FIELD = 'min-h-11 min-w-0 rounded border border-gray-300 bg-white px-2';
@@ -627,11 +628,28 @@ function Summary({ detail, directory }: { readonly detail: Detail; readonly dire
       <div className="flex min-w-0 flex-col gap-1">
         <dt className="text-xs text-gray-600">{t('milestone.summary.progress')}</dt>
         <dd className="flex min-w-0 flex-col" data-testid="milestone.progress">
-          <span data-testid="milestone.progress.prs">
-            {t('milestone.progress.prs', { merged: number(figures.prs.merged), total: number(figures.prs.total) })}
+          {/* each part with the design's meter of its count (the hub's figures, as the prototype's "Progress") */}
+          <span className="flex min-w-0 flex-wrap items-center gap-x-2">
+            <span data-testid="milestone.progress.prs">
+              {t('milestone.progress.prs', { merged: number(figures.prs.merged), total: number(figures.prs.total) })}
+            </span>
+            <Meter
+              value={figures.prs.merged}
+              max={figures.prs.total}
+              unit={t('milestone.prs.heading')}
+              testId="milestone.progress.prs.meter"
+            />
           </span>
-          <span data-testid="milestone.progress.items">
-            {t('milestone.progress.items', { done: number(figures.items.done), total: number(figures.items.total) })}
+          <span className="flex min-w-0 flex-wrap items-center gap-x-2">
+            <span data-testid="milestone.progress.items">
+              {t('milestone.progress.items', { done: number(figures.items.done), total: number(figures.items.total) })}
+            </span>
+            <Meter
+              value={figures.items.done}
+              max={figures.items.total}
+              unit={t('milestone.items.heading')}
+              testId="milestone.progress.items.meter"
+            />
           </span>
           <span data-testid="milestone.progress.tasks">
             {t('milestone.progress.tasks', { total: number(figures.tasks.total) })}
@@ -808,10 +826,7 @@ export function MilestoneScreen() {
       <header className="flex min-w-0 flex-col gap-1">
         {back}
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-          <h1
-            className="min-w-0 text-[26px] leading-8 font-bold [overflow-wrap:anywhere] tracking-tight"
-            data-testid="milestone.title"
-          >
+          <h1 className={`${PAGE_TITLE} mr-auto`} data-testid="milestone.title">
             <NameWithId name={name(profile)} id={milestone.id} testId="milestone.name" />
           </h1>
           {page.manage && (

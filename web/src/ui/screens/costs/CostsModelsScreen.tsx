@@ -8,7 +8,7 @@ import { useParams } from 'react-router-dom';
 import { MODEL_SORTS, type ModelRow, type ModelSort } from '../../../core/costs/costs';
 import { FullListPage } from '../../calm/FullListPage';
 import { useI18n } from '../../i18n';
-import { modelAttributes, ModelLine, useHubSort } from './lists';
+import { modelAttributes, ModelLine, useHubSort, ModelHead } from './lists';
 import { costsPath, modelKey, PeriodBar, ReadState, StaleFailure, Truncated } from './parts';
 import { useCostOverview, useCostPeriod } from './useCosts';
 
@@ -33,6 +33,7 @@ export function CostsModelsScreen() {
       searchLabel={t('costs.models.search')}
       sorts={order.sorts}
       ready={answer !== null}
+      tableHead={<ModelHead />}
       page={50}
       intro={
         <>

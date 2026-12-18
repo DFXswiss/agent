@@ -12,7 +12,7 @@ import { TASK_SORTS, type TaskSort } from '../../../core/costs/costs';
 import { Disclosure } from '../../calm/Disclosure';
 import { FullListPage } from '../../calm/FullListPage';
 import { useI18n } from '../../i18n';
-import { taskAttributes, type TaskItem, taskItems, taskKey, TaskRow, useHubSort, useTaskText } from './lists';
+import { taskAttributes, type TaskItem, taskItems, taskKey, TaskRow, useHubSort, useTaskText, TaskHead } from './lists';
 import { ByType, costsPath, Course, Headline, PeriodBar, ReadState, StaleFailure, usePersonName } from './parts';
 import { useCostPerson, useCostPeriod } from './useCosts';
 
@@ -39,6 +39,7 @@ export function CostsPersonScreen() {
       searchLabel={t('costs.person.search')}
       sorts={order.sorts}
       ready={answer !== null}
+      tableHead={<TaskHead state />}
       page={50}
       hasMore={read.hasMore}
       loading={read.loadingMore}

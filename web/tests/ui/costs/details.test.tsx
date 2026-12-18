@@ -223,7 +223,9 @@ describe('the tokens by model', () => {
     expect(within(first).getByTestId('costs.row.computed')).toHaveTextContent('Computed $1.00');
     expect(within(first).getByTestId('costs.row.real')).toHaveTextContent('Real $0.00');
     expect(within(first).getByTestId('costs.model.tokens')).toHaveTextContent('10K tokens');
-    expect(within(first).getByRole('meter')).toHaveAccessibleName('Share of model-0 of the computed token costs');
+    expect(within(first).getByTestId('costs.model.share')).toHaveAccessibleName(
+      /^Share of model-0 of the computed token costs: \d+ %$/,
+    );
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search by model' }), { target: { value: 'not known' } });
     await waitFor(() => expect(screen.getAllByTestId('costs.model.row')).toHaveLength(1));
     expect(screen.getByTestId('costs.model.name')).toHaveTextContent('Model not known');
