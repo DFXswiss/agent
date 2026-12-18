@@ -464,7 +464,8 @@ def _unread(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) -> 
         done = _update(
             connection,
             row,
-            "state = 'queued', reason = %s, lease_until = NULL, claim_id = NULL, updated_at = %s, looked_at = %s",
+            "state = 'queued', reason = %s, lease_until = NULL, claim_id = NULL, updated_at = %s, looked_at = %s,"
+            " attempts = least(attempts + 1, 10)",
             (READ_FAILED, now, now),
         )
         if done is not None:

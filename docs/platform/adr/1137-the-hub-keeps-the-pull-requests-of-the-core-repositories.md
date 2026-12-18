@@ -1,7 +1,8 @@
 # ADR-1137: The hub itself keeps the complete, current pull request state of the core repositories
 
 Status: Proposed (2026-12-14)
-Amended by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (2026-12-15, rule E-88): the reader stays read-only; the hub's state of the pull requests becomes the source of every coordination (work packages P2, P3, P5, P8), and whether the hub writes with a second App only it holds is decision D-1 of ADR-1316, open for the owner.
+Amended by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (2026-12-15, rule E-88): the reader stays read-only; the hub's state of the pull requests becomes the source of every coordination (work packages P2, P3, P5, P8), and the hub's second App that only it holds writes merges,
+decision D-1 of ADR-1316 as the owner took it on 2026-12-18 ([ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md)); open for checks, statuses and actions (P10, P11a).
 The hub keeps every linked pull request of every repository its Apps are installed on (D-2).
 Amended by [ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) (2026-12-17): the reader also reads the repositories of the core organization's overview setting that `core_repos.json` does not list, with `coordinated` false, and only coordinated repositories take part in A38 coordination and in the summary of section 7.
 
@@ -265,9 +266,9 @@ In the clear, every column of section 4:
 - per check suite, check run and commit status of such a head: head SHA, kind, name, workflow, status, conclusion, GitHub's ID, times, whether it is a heavy suite;
 - per A38 review comment: its ID, pull request, run, the head it names, the result and number of defects, its author and its time;
 - every change with its old and new value, time and cause, and the task link of section 6 (task, session, operation, role, source, time).
-Readable by: every member of the organization of `AGENT_HUB_CORE_REPOS_ORG`, also for a private core repository.
-Not stored at all: the texts of section 4.
-Everything else stays as 04-crypto.md section 7 says, also every repository that is not a core repository.
+  Readable by: every member of the organization of `AGENT_HUB_CORE_REPOS_ORG`, also for a private core repository.
+  Not stored at all: the texts of section 4.
+  Everything else stays as 04-crypto.md section 7 says, also every repository that is not a core repository.
 
 ### 9. What happens to ADR-1035's parts
 
@@ -312,7 +313,7 @@ Section 10 (the owner's checklist): retired as a whole; `agent-platform repo wat
   - **CONTRIBUTING.md** (the hub application stays blind), **CUTOVER.md** (zero knowledge in production), the runbook **hub-operation.md** section 1, **spec/02-data-model.md** (`github_delivery`);
   - [ADR-084](084-fix-conflicts-by-merge-commit.md), [ADR-094](094-rights-profiles-and-agent-roles.md), [ADR-107](107-captured-tasks.md), [ADR-387](387-tasks-the-system-books-as-completed.md), [ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md);
   - [ADR-706](706-telegram-channel-of-the-hosted-orchestrator.md), [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md), ADR-1035 (context and rejected alternative) and `runner-logic-inventory/credentials.md`.
-The documents of these rules are changed with this ADR (pull request #1137): `KONZEPT.md` rule [E-83](../KONZEPT.md#e-83) with the decision's text and notes under E-62 and E-67, `04-crypto.md` section 7, the amendment lines of ADR-538 and ADR-798, the runbook `hub-operation.md` section 2.1, `spec/01-requirements.md` and `key-model.md`.
+    The documents of these rules are changed with this ADR (pull request #1137): `KONZEPT.md` rule [E-83](../KONZEPT.md#e-83) with the decision's text and notes under E-62 and E-67, `04-crypto.md` section 7, the amendment lines of ADR-538 and ADR-798, the runbook `hub-operation.md` section 2.1, `spec/01-requirements.md` and `key-model.md`.
 
 ## Coordination with open pull requests
 

@@ -835,8 +835,9 @@ def test_the_job_wires_the_merge_app_once_and_stays_fail_closed_without_it(
 
 
 def test_a_read_of_github_that_keeps_failing_never_holds_a_request_without_end(checkpoints: Checkpoints) -> None:
-    """After an unclear write, the read whether GitHub merged it fails (the App cannot see the repository): the request
-    waits a minute instead of holding its base, a cancel ends it, and after `MAX_ATTEMPTS` it ends `failed`."""
+    """After an unclear write, the read whether GitHub merged it fails (the App cannot see the repository): each failed
+    read counts an attempt and waits a minute instead of holding its base, a cancel ends it, and after `MAX_ATTEMPTS`
+    it ends `failed` - by its own passes."""
     hub, desk = checkpoints.outbox.hub, checkpoints.outbox.desk
     engine, writer = Engine(), Writer(answer="unclear")
     ident = queued(checkpoints, 95, engine)
@@ -848,14 +849,31 @@ def test_a_read_of_github_that_keeps_failing_never_holds_a_request_without_end(c
 
     writer.merged_at = unread  # type: ignore[method-assign]
     run(checkpoints, engine, writer)
-    assert state(checkpoints, ident)[:3] == ("queued", executor.READ_FAILED, 1)
+    assert state(checkpoints, ident)[:3] == ("queued", executor.READ_FAILED, 2)
     assert run(checkpoints, engine, writer) == 0  # not again at once
-    desk.execute("UPDATE hub.merge_request SET attempts = %s WHERE id = %s", executor.MAX_ATTEMPTS, ident)
+    for attempts in range(3, executor.MAX_ATTEMPTS + 1):
+        hub.clock.advance(executor.RECHECK_SECONDS + 1)
+        run(checkpoints, engine, writer)
+        assert state(checkpoints, ident)[:3] == ("queued", executor.READ_FAILED, attempts)
     hub.clock.advance(executor.RECHECK_SECONDS + 1)
     run(checkpoints, engine, writer)
-    assert state(checkpoints, ident)[:2] == ("failed", executor.READ_FAILED)
+    assert state(checkpoints, ident)[:3] == ("failed", executor.READ_FAILED, executor.MAX_ATTEMPTS)
+    assert len(writer.calls) == 1  # never written again blindly
+    # a cancel that came while it ran ends it at its next look
     other = queued(checkpoints, 96, engine)
-    desk.execute("UPDATE hub.merge_request SET attempts = 1, cancel_requested = true WHERE id = %s", other)
+    run(checkpoints, engine, writer)
+    desk.execute("UPDATE hub.merge_request SET cancel_requested = true WHERE id = %s", other)
+    hub.clock.advance(executor.RECHECK_SECONDS + 1)
     run(checkpoints, engine, writer)
     assert state(checkpoints, other)[:2] == ("cancelled", "cancelled")
-    assert len(writer.calls) == 1
+
+
+def test_a_failed_read_whose_claim_was_taken_over_writes_nothing(checkpoints: Checkpoints) -> None:
+    hub, desk = checkpoints.outbox.hub, checkpoints.outbox.desk
+    ident = queued(checkpoints, 97)
+    desk.execute("UPDATE hub.merge_request SET attempts = 1 WHERE id = %s", ident)
+    claimed = executor._claim(hub.pool, hub.clock(), UUID(str(desk.org)), "dfxswiss/agent", "develop")
+    assert claimed is not None
+    desk.execute("UPDATE hub.merge_request SET claim_id = %s WHERE id = %s", uuid7(), ident)
+    assert executor._unread(hub.pool, hub.clock, claimed) == "lost"
+    assert state(checkpoints, ident)[0] == "running"  # the other claim settles it

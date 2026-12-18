@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from agent_hub.merging import policy
+from tests.platform.hub.automerge.support import NUMBER
 from tests.platform.hub.automerge.test_decision import (
     OTHER_FACTS,
     assignment,
@@ -177,3 +178,21 @@ def test_a_handed_attempt_is_stopped_when_the_facts_change_and_a_running_one_onl
     assert (found["state"], found["attempt"]) == ("merging", None)
     [(state, marked)] = desk.rows("SELECT state, cancel_requested FROM hub.merge_request WHERE id = %s", ident)
     assert (state, marked) == ("running", True)
+
+
+def test_a_busy_pull_request_is_not_handed_over_this_round(checkpoints: Checkpoints) -> None:
+    """A person's request (or the executor) holds the pull request's lock: the report waits at most
+    `HAND_OVER_LOCK_TIMEOUT`, orders nothing this round and hands the attempt over at its next report."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    desk, hub = checkpoints.outbox.desk, checkpoints.outbox.hub
+    key = f"{desk.org}:dfxswiss/agent#{NUMBER}"
+    with hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT pg_catalog.pg_advisory_xact_lock(hashtextextended(%s::text, 1660))", (key,))
+        assert decided(checkpoints, merge_item(facts())) == [
+            {"state": "waiting", "reason": "outdated", "attempt": None}
+        ]
+    assert desk.rows("SELECT 1 FROM hub.merge_request") == []
+    assert [name for name, _reason, _code in events(checkpoints)] == ["waiting"]
+    assert decided(checkpoints, merge_item(facts()))[0]["state"] == "merging"
+    assert len(desk.rows("SELECT 1 FROM hub.merge_request")) == 1

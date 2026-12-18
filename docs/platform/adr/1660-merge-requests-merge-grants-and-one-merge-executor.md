@@ -69,8 +69,8 @@ What existed before this decision:
 
 - Auto-merge (ADR-695), a merge order (ADR-1433) and the coordinator (ADR-1417) do not call a merge of their own once the executor is on: they enqueue a merge request with `actor_kind` `hub` and their `origin` (`auto_merge`, `merge_order`, `coordinator`) through `agent_hub.merging.requests.enqueue_automatic`, pinned the same way, and the executor treats it like a person's.
 - The API, the agent tool, the web client and the hosted orchestrator all use the route of section 2 (`origin` `api`); there is no second door.
-- Until the switch of section 7 is on and the hub holds its merge App, the existing device path of ADR-695 section 10 keeps carrying out the automatic merges unchanged, and nothing enqueues automatically.
-- With both, auto-merge hands every attempt it orders for a repository of the mandate to the executor (`automerge.store`, "Executed by the hub"; pull request #1689): the device gets no order, the executor's outcome settles the link at its next report, and a refusal of the hub's queue counts against the head and is never given to the device instead.
+- Until the switches `merge_executor` and `merge_criteria_hub` (sections 5 and 7) are on and the hub holds its merge App, the existing device path of ADR-695 section 10 keeps carrying out the automatic merges unchanged, and nothing enqueues automatically.
+- With all three, auto-merge hands every attempt it orders for a repository of the mandate to the executor (`automerge.store`, "Executed by the hub"; pull request #1689): the device gets no order, the executor's outcome settles the link at its next report, and a refusal of the hub's queue counts against the head and is never given to the device instead.
   The executor merges such an attempt with the hub's one merge writer of section 7; auto-merge has no writer, token or variable of its own.
   Every process of the hub knows from its configuration whether it hands over (`merging.policy.hands_over`), whether or not it runs the executor's job.
 
@@ -111,7 +111,7 @@ What existed before this decision:
 - A refusal of a first write is recorded at once; the read before `refused` is needed only after an earlier write of the same request.
 - A writer that cannot begin (its token does not come) writes nothing: the request returns to `queued` with the reason `writer_unavailable`, without an attempt, and is taken again after `RECHECK_SECONDS` (one minute), so a revoked or broken key never loops every pass.
 - Every transition is audited (`pr.merge_request`) with the request, the origin, the state, the reason and the attempt; a person's own steps name the person as actor, the executor's steps name the hub, and the request's record keeps the person who asked.
-- A writer whose read keeps failing leaves its request cycling through its lease, visible as `lease_expired`; the log line `merging.execute request failed` is the alarm for it.
+- A read that fails in a look at an enqueued request, or before a refusal of a retried request is recorded, leaves the request to its lease (`lease_expired`) or to its next look; the log line `merging.execute request failed` is the alarm for it.
 
 ### 5. The decision engine decides, the executor obeys
 

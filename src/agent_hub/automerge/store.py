@@ -92,7 +92,8 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
   outcome (`_executed`): `merged`; `outdated` after a stop that refuses nothing about the head; counted against the
   head after the executor's attempts ran out; `refused` (`rights_denied`) else. A request the hub's own queue refuses
   (a freeze, a person's live request, facts that moved) counts against the head and is never handed to the device
-  instead; a repository outside the mandate keeps the device's way.
+  instead; a repository outside the mandate keeps the device's way. The report holds the audit lock, so the hand-over
+  waits for no other lock longer than `HAND_OVER_LOCK_TIMEOUT`: a busy pull request is not handed over that round.
 - **Settled** (`settled`, `POST /v1/device/auto-merge-attempts`): the device keeps a task's attempt rows until the hub
   no longer awaits them (the wipe's gate `auto_merge`, `agent_runner.taskwipe.wipe`). A row is marked reported when the
   answer of the report that carried its outcome took it, or when the hub answers that no link is `merging` with its
@@ -1063,6 +1064,18 @@ def _executed(connection: Connection, link: Link, state: State) -> Outcome | Non
     return Outcome(attempt, "outdated", UNCLEAR)
 
 
+HAND_OVER_LOCK_TIMEOUT = "50ms"
+"""The longest a report waits for a lock of the hub's merge queue when it hands an attempt over (`_hand_over`)."""
+
+
+def _not_ordered(decision: Decision, ordered: State, attempt: UUID) -> None:
+    """Take back an attempt the hub could not hand over now (a freeze, a busy pull request): no attempt, no event, and
+    the link is decided again at its next report."""
+    decision.ordered = None
+    decision.events = [event for event in decision.events if event[1] != attempt]
+    decision.state = replace(ordered, state=WAITING, reason="outdated", attempt=None, method=None, facts_key=None)
+
+
 def _hand_over(connection: Connection, link: Link, decision: Decision, found: hubfacts.Kept, now: datetime) -> None:
     """Give the attempt ordered now to the hub's merge executor instead of the device (module docstring, "Executed by
     the hub"): a request of the hub's path (`auto_merge`, or `merge_order` under a person's order) pinned to the head,
@@ -1075,8 +1088,12 @@ def _hand_over(connection: Connection, link: Link, decision: Decision, found: hu
         return
     origin = "merge_order" if link.merge_order is not None else "auto_merge"
     attempt = cast(UUID, ordered.attempt)
+    previous = cast(tuple[Any, ...], connection.execute("SELECT current_setting('lock_timeout')").fetchone())[0]
     try:
         with connection.transaction():
+            # the report holds the audit lock: it waits for no other lock longer than `HAND_OVER_LOCK_TIMEOUT`, so a
+            # person's request or the executor on the same pull request never waits for it crosswise
+            connection.execute("SELECT set_config('lock_timeout', %s, true)", (HAND_OVER_LOCK_TIMEOUT,))
             merge_requests.enqueue_automatic(
                 connection,
                 link.wg_id,
@@ -1089,15 +1106,15 @@ def _hand_over(connection: Connection, link: Link, decision: Decision, found: hu
                 now=now,
                 order=link.merge_order,
             )
+            connection.execute("SELECT set_config('lock_timeout', %s, true)", (previous,))
+    except (psycopg.errors.LockNotAvailable, psycopg.errors.DeadlockDetected):
+        _not_ordered(decision, ordered, attempt)  # the pull request is busy: decided again at the next report
+        return
     except HubError as error:
-        decision.ordered = None
         if (error.detail or {}).get("reason") == "frozen":
-            # an emergency freeze orders nothing: no attempt, no event, decided again once it is lifted
-            decision.events = [event for event in decision.events if event[1] != attempt]
-            decision.state = replace(
-                ordered, state=WAITING, reason="outdated", attempt=None, method=None, facts_key=None
-            )
+            _not_ordered(decision, ordered, attempt)  # an emergency freeze orders nothing
             return
+        decision.ordered = None
         _against_head(decision, ordered, Outcome(attempt, "outdated", UNCLEAR))
         return
     decision.ordered = None  # the device carries nothing out: the answer names no attempt
