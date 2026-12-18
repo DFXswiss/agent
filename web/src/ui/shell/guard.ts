@@ -9,6 +9,8 @@ const PROTECTED = [
   /^\/support(\/|$)/,
   // the hosted orchestrator (ADR-320): the unlocked identity is its approval, an expired sign-in signs in again
   /^\/orchestrator(\/|$)/,
+  // the monitors of the tasks the user reads (ADR-940 P4, right `user`): a locked browser signs in first
+  /^\/monitors(\/|$)/,
   // the GitHub-shaped deep link of a pull request (PR-DEEP-LINK): only the unlocked browser can compute its tags; any
   // spelling of the first segment, as the router matches it without case
   /^\/github\//i,

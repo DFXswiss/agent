@@ -315,15 +315,20 @@ WM16A_AUDIT = "task.watch task.unwatch task.mention"
 # ADR-906 section 9 (contracts/changes/WM-16b.md): work was logged on a task (also an edit, which voids the log it
 # replaces), a work log was voided; the read comes from INDEX.json.
 WM16B_AUDIT = "task.worklog task.worklog_void"
+# ADR-906 section 4 (contracts/changes/WM-07.md): sprints; the reads come from INDEX.json
+WM07_AUDIT = "sprint.put sprint.start sprint.complete sprint.archive sprint.unarchive sprint.pad"
 # ADR-906 section 9 (contracts/changes/WM-09.md): the job dates.due recorded that a task's due day was reached; the read
 # of the timeline comes from INDEX.json.
 WM09_AUDIT = "task.due"
 # ADR-099 section 7 (contracts/changes/KOR-74.md): a session read a mailbox; the reads come from INDEX.json.
 KOR74_AUDIT = "mail.read"
 KOR75_AUDIT = "task.mode_on task.mode_off task.mode_driver"  # ADR-098 sections 3 and 4
+SUPERVISION_AUDIT = "task.supervision"  # ADR-1490 (contracts/changes/PULL-SUPERVISION.md)
 MONITOR_AUDIT = "monitor.update monitor.state monitor.wake monitor.run monitor.delivered"  # ADR-940 section 9
 MONITOR_OPS_AUDIT = "monitor.check_set monitor.mute"  # ADR-940 P2
 MONITOR_NOTICE_AUDIT = "monitor.notice monitor.turn"  # ADR-940 P3
+# ADR-1495 (contracts/changes/ADR-1495.md)
+MONITOR_SELF_HEAL_AUDIT = "monitor.restart monitor.message monitor.orchestrator"
 # ADR-110 section 6 (contracts/changes/DBG-01.md): a session queried the DFX debug endpoint.
 DBG01_AUDIT = "dfx.read"
 # ADR-524 section 6 (contracts/changes/CFP-01.md): a session deployed to Cloudflare Pages or rolled production back.
@@ -412,7 +417,8 @@ SPEC_ATTENTION = {
         " quota_wait"  # 2026-12-01: no agent works while it waits (before: working)
         " skills_unavailable"  # ADR-433 section 5
         " conflict_untold"  # ADR-608 amendment of 2026-12-12
-        " urgency_hold",  # ADR-1148 section 7 (contracts/changes/URGENCY-HOLD.md)
+        " urgency_hold"  # ADR-1148 section 7 (contracts/changes/URGENCY-HOLD.md)
+        " pulls_unfinished",  # ADR-1490 (contracts/changes/PULL-SUPERVISION.md)
     ),
     "working": ("since_desc", "queued starting working operation subagents github_wait model_retry"),  # HOT-52, FIX-02
     "done": ("since_desc", "idle closed unstarted"),  # HOT-53: unstarted
@@ -437,6 +443,8 @@ SPEC_EVENT_MATRIX = [
     ("topic.key", "org", "user", "org_admin"),
     # ADR-906 section 3 (contracts/changes/WM-05.md)
     ("board.profile", "org", "user", "org_admin"),
+    # ADR-906 section 4 (contracts/changes/WM-07.md): planning is every member's (D-906-2)
+    ("sprint.profile", "org", "user", "org_member"),
     # ADR-1049 section 2 (contracts/changes/MILESTONES.md): in the scope of their milestone
     ("milestone.profile", "org", "user", "org_member"),
     ("milestone.profile", "wg", "user", "wg_write"),
@@ -507,6 +515,7 @@ SPEC_EVENT_KINDS = (
     " workflow.profile resolution.profile"  # ADR-906 section 1 (contracts/changes/WM-02.md)
     " type.profile topic.key"  # ADR-906 section 2 (contracts/changes/WM-03.md)
     " board.profile"  # ADR-906 section 3 (contracts/changes/WM-05.md)
+    " sprint.profile"  # ADR-906 section 4 (contracts/changes/WM-07.md)
     " pr.fix_instruction"  # ADR-1088 section 10 (contracts/changes/PR-AUTO-FIX.md)
     " milestone.profile milestone.item"  # ADR-1049 section 2 (contracts/changes/MILESTONES.md)
     " task.worklog"  # ADR-906 section 9 (contracts/changes/WM-16b.md)
@@ -603,6 +612,9 @@ and the action stays so the audit rows stored while it existed keep a known acti
 PULL_IGNORE_AUDIT = "pull_ignore.add pull_ignore.remove"
 """ADR-1035 amendment 1 as ADR-1137 re-keys it (contracts/changes/ADR-1035.md): a member ignores a pull request of a
 core repository in their own reads or no longer does."""
+ADR1516_AUDIT = "org.pull_overview"
+"""ADR-1516 (contracts/changes/ADR-1516.md): an admin changed the organization's list of the open pull request
+overview."""
 PR_AGE_RESPONSIBLE_AUDIT = "pr.assignee"
 """contracts/changes/PR-AGE-RESPONSIBLE.md: a member set the responsible person of a pull-request link."""
 ADR1106_AUDIT = "mac_booking.end mac_booking.book mac_booking.assign"

@@ -276,6 +276,14 @@ class Estate:
                 " VALUES (%s, %s, %s, 'turn_end', %s, %s, %s)",
                 (new_id(), self.task, scene.writer.id, now, now, scene.device.id),
             ),
+            (
+                # a message of the dead-man alert, handed to the owner's orchestrator by the device (ADR-1495,
+                # 20261217171500_monitor_message)
+                "INSERT INTO hub.monitor_message (id, task_id, owner_id, channel, event, text, ordered_at, outcome,"
+                " outcome_at, outcome_by) VALUES (%s, %s, %s, 'orchestrator', 'down', 'Monitor #1 läuft seit 01:15"
+                " nicht mehr: keine Prüfung gemeldet. Neustart läuft.', %s, 'delivered', %s, %s)",
+                (new_id(), self.task, scene.writer.id, now, now, scene.device.id),
+            ),
         ]
 
     def _rows(self) -> None:
@@ -441,6 +449,12 @@ class Estate:
                 (new_id(), board, board_column, org, now),
             ),
             (
+                # a planned sprint of the board (ADR-906 section 4): exported after its board, before the task rows
+                "INSERT INTO hub.sprint (id, org_id, board_id, number, created_by, created_at)"
+                " VALUES (%s, %s, %s, 1, %s, %s)",
+                (new_id(), org, board, writer.id, now),
+            ),
+            (
                 # the writer's pin of the task (ADR-715)
                 "INSERT INTO hub.task_pin (id, user_id, task_id, org_id, pinned_at) VALUES (%s, %s, %s, %s, %s)",
                 (new_id(), writer.id, self.task, org, now),
@@ -554,6 +568,12 @@ class Estate:
                 # a merged link whose review facts the device has not read yet (ADR-1153)
                 "INSERT INTO hub.merge_review (wg_id, epoch, tag, seq, at) VALUES (%s, 1, 'merged-link', 1, %s)",
                 (wg, now),
+            ),
+            (
+                # the hub woke the task's session for its unfinished pull request work (ADR-1490)
+                "INSERT INTO hub.task_supervision (id, org_id, task_id, session_id, event, key, person_at, heads, at)"
+                " VALUES (%s, %s, %s, %s, 'woken', %s, %s, '[]', %s)",
+                (new_id(), org, self.task, self.session, "0" * 64, now, now),
             ),
             (
                 # the writer watches the task and was named as mentioned in one of its events (ADR-906 section 9)
@@ -706,6 +726,13 @@ class Estate:
                 (new_id(), org, wg, self.task, self.session, device.id, device.id, new_id(), now, now),
             ),
             (
+                # a work VM start of the session the device granted and closed, kept as its record (WORK-START,
+                # migration 20261217193407_work_start_queue); the hub numbers it (identity column)
+                "INSERT INTO hub.work_start (session_id, caller, ticket, cpus, memory_mib, kind, created_at,"
+                " expires_at, retry_at, target, closed_at) VALUES (%s, %s, %s, 2, 4096, 'work', %s, %s, %s, NULL, %s)",
+                (self.session, device.id, "0123456789abcdef", now, now + timedelta(minutes=2), now, now),
+            ),
+            (
                 "INSERT INTO hub.dedupe_slot (wg_id, epoch, tag, operation_id, expires_at)"
                 " VALUES (%s, 1, 'tag-1', %s, %s)",
                 (wg, operation, now + timedelta(days=1)),
@@ -799,11 +826,23 @@ class Estate:
                 (wg, org, company, writer.id, now),
             ),
             (
+                # an ended merge order of a person of the workgroup, every column filled (ADR-1433, migration
+                # 20261216200512_auto_merge_orders)
+                "INSERT INTO hub.auto_merge_order (id, org_id, wg_id, person_id, repo, base, until, set_by, set_at,"
+                " ended_by, ended_at) VALUES (%s, %s, %s, %s, 'acme/app', 'develop', %s, %s, %s, %s, %s)",
+                (new_id(), org, wg, writer.id, now + timedelta(days=1), writer.id, now, writer.id, now),
+            ),
+            (
                 # the organization's role models and preselected handling (ADR-1012 section 4)
                 "INSERT INTO hub.org_task_handling (org_id, orchestrator_model, executor_model, session_model,"
                 " default_handling, set_by, set_at) VALUES (%s, 'claude-fable-5-2', 'claude-opus-5-5',"
                 " 'claude-opus-5-5', 'orchestrator', %s, %s)",
                 (org, writer.id, now),
+            ),
+            (
+                # the organization's list of the open pull request overview (ADR-1516 section 1)
+                "INSERT INTO hub.core_pull_overview (org_id, repos, set_by, set_at) VALUES (%s, %s, %s, %s)",
+                (org, ["example-org/app", "example-org/docs"], writer.id, now),
             ),
             (
                 "INSERT INTO hub.log_query (operation_id, attempt, org_id, wg_id, task_id, session_id, owner_id,"

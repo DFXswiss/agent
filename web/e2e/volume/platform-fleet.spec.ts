@@ -1,6 +1,7 @@
 // Volume gate (ADR-086 §4) and calm-page guard (ADR-796): the platform overview of devices and VMs of a user with
 // the platform role inviter (a platform admin), over every device of the volume hub – the landing page with one row
-// per device, every device on its full list, and one device with its VMs in groups.
+// per device, every device on its full list, every device with central work starts, and one device with its VMs in
+// groups.
 import { test } from './fixtures.ts';
 import { measureHere, openView } from './views.ts';
 
@@ -8,9 +9,27 @@ export const COVERS = [
   'route:/platform/fleet',
   'route:/platform/fleet/all',
   'route:/platform/fleet/:device',
+  'route:/platform/fleet/work-starts',
   'list:platform.fleet',
   'list:platform.fleet.vms',
+  'list:platform.fleet.work-starts',
 ];
+
+test('route:/platform/fleet/work-starts', async ({ volume }, info) => {
+  // every device with central work starts (WORK-DISK): its rows, or the sentence that none waits or that the hub does
+  // not report them
+  await openView(volume, info, {
+    id: 'route:/platform/fleet/work-starts',
+    path: '/platform/fleet/work-starts',
+    ready: (page) =>
+      page
+        .getByTestId('platform-fleet.work-starts.row')
+        .first()
+        .or(page.getByTestId('platform-fleet.work-starts.empty')),
+    primary: (page) => page.getByTestId('calm.filter.search'),
+    also: ['list:platform.fleet.work-starts'],
+  });
+});
 
 test('route:/platform/fleet', async ({ volume }, info) => {
   await openView(volume, info, {

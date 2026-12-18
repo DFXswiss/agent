@@ -15,8 +15,9 @@ the host, 00-overview.md section 3 B4: a guest never speaks for another VM's ses
   accepted prompt of a main session is remembered as its running turn with that reason (`sessions.moving`, the cut of
   ADR-631 section 6); the `stopped` report of a main session released or cut for a move carries `device_short` and,
   after a cut, `cut` and `prompt_event_id` (`Moves.ends`), as the device's own end does; a `resuming` session woken
-  for a person's terminal (`resume_reason` `terminal_wake`, KONZEPT E-56) or by the Telegram bridge for a text
-  (`telegram_wake`, ADR-706; `records.WAKE_REASONS`) whose guest reports `prompt_delivering` -
+  for a person's terminal (`resume_reason` `terminal_wake`, KONZEPT E-56), by the Telegram bridge for a text
+  (`telegram_wake`, ADR-706) or by `prompts.wake.wake_vm` for a monitor run or a platform prompt (`platform_wake`,
+  ADR-1495 section 7; `records.WAKE_REASONS`) whose guest reports `prompt_delivering` -
   its resumed agent is ready - becomes `idle`, the step of a resumed agent that comes back without a prompt (the start
   chain is never entered again from `resuming`), so the window finds its pane and the idle suspension takes it again
   once nobody is on it - also when the window closed before the agent was ready;
@@ -325,8 +326,8 @@ async def _apply_state(journal: Any, conn: AsyncConnection[Any], session: LocalS
     else:
         target = "working" if state == "prompt_accepted" else state
         if target == "prompt_delivering" and session.state == "resuming" and session.resume_reason in WAKE_REASONS:
-            # woken for a person's terminal (E-56) or for a Telegram text (ADR-706): no prompt of the runner's queue
-            # follows, its resumed agent is ready and waits
+            # woken for a person's terminal (E-56), a Telegram text (ADR-706), a monitor run or a platform prompt
+            # (`wake_vm`, ADR-1495 section 7): no prompt of the runner's queue follows, its resumed agent is ready
             target = "idle"
         if state == "prompt_accepted":
             # the hub never counts a turn of the platform's own prompt or of typed text as a delivered prompt

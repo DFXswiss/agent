@@ -29,7 +29,7 @@ import { useStore } from '../../src/ui/hooks/useStore';
 import { I18nProvider } from '../../src/ui/i18n';
 import { LINE_MAX, PullLine } from '../../src/ui/screens/home/PullLine';
 import { nav } from '../../src/ui/screens/pulls/nav';
-import { PullsAllScreen } from '../../src/ui/screens/pulls/PullsAllScreen';
+import { PULLS_MAX_ROWS, PullsAllScreen } from '../../src/ui/screens/pulls/PullsAllScreen';
 import { PullsObligationsScreen } from '../../src/ui/screens/pulls/PullsObligationsScreen';
 import { PullsPeopleScreen } from '../../src/ui/screens/pulls/PullsPeopleScreen';
 import { PullsScreen } from '../../src/ui/screens/pulls/PullsScreen';
@@ -309,9 +309,16 @@ describe('Pull requests screen', () => {
     menu(row);
     fireEvent.click(within(row).getByTestId('pulls.recheck'));
     await waitFor(() => expect(screen.getByTestId('pulls.item')).toHaveAttribute('data-state', 'failed'));
+    // in three words on the row; the reason in the row's "Details" (ADR-796 C6)
     expect(within(screen.getByTestId('pulls.item')).getByTestId('pulls.state')).toHaveTextContent(
+      /^State not readable$/,
+    );
+    expect(within(screen.getByTestId('pulls.item')).queryByTestId('pulls.state.reason')).toBeNull();
+    fireEvent.click(within(screen.getByTestId('pulls.item')).getByTestId('pulls.details.toggle'));
+    expect(within(screen.getByTestId('pulls.item')).getByTestId('pulls.state.reason')).toHaveTextContent(
       'The state could not be read',
     );
+    fireEvent.click(within(screen.getByTestId('pulls.item')).getByTestId('pulls.details.toggle'));
     const route = `DELETE /v1/workgroups/${t.wg}/pr-links/1/${person.tag}`;
     t.client.on(route, () => {
       throw new HubError('forbidden', 403);
@@ -625,7 +632,11 @@ describe('row variants', () => {
     ['response_invalid', 'The hub answered the state of this pull request in another form.'],
   ])("says in the hub's words why it cannot show the state: %s (ADR-1316)", async (code, words) => {
     await rows([[A, { status: 'failed', code }]]);
-    expect(within(item(A)).getByTestId('pulls.state')).toHaveTextContent(words);
+    // the row says it in three words, its "Details" in the hub's words
+    expect(within(item(A)).getByTestId('pulls.state')).toHaveTextContent(/^State not readable$/);
+    fireEvent.click(within(item(A)).getByTestId('pulls.details.toggle'));
+    expect(within(item(A)).getByTestId('pulls.state.reason')).toHaveTextContent(words);
+    expect(within(item(A)).getByTestId('pulls.state.reason')).toHaveAttribute('data-code', code);
   });
 
   it("names the hub's reader when it is not ok: the row is its last read (REVIEW.md E-88, ADR-1316)", async () => {
@@ -675,8 +686,13 @@ describe('row variants', () => {
   it('offers "Connect GitHub" when the device has no usable GitHub account', async () => {
     await rows([[A, { status: 'failed', code: 'github_not_connected' }]]);
     const row = item(A);
-    expect(within(row).getByTestId('pulls.state')).toHaveTextContent('No GitHub account you may use is connected.');
+    expect(within(row).getByTestId('pulls.state')).toHaveTextContent(/^State not readable$/);
+    // "Connect GitHub" stays in sight in the row; the reason in its "Details"
     expect(within(row).getByTestId('pulls.connect')).toBeInTheDocument();
+    fireEvent.click(within(row).getByTestId('pulls.details.toggle'));
+    expect(within(row).getByTestId('pulls.state.reason')).toHaveTextContent(
+      'No GitHub account you may use is connected.',
+    );
     expect(await within(row).findByTestId('github.connect')).toBeInTheDocument();
   });
 
@@ -2001,6 +2017,28 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     expect(chips).toHaveTextContent('Responsible');
     expect(chips).not.toHaveTextContent(SOMEONE);
   });
+
+  it('renders at most PULLS_MAX_ROWS rows of the full list, below the window of a table (KOR-35)', async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    const items: Record<string, unknown>[] = [];
+    for (let number = 1; number <= PULLS_MAX_ROWS + 50; number += 1)
+      items.push({ ...(await sealedRow(t, { task: TASK, ref: ref(number) })), watch: kept('clean') });
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: null }));
+    mount(t, SCREEN, `/o/${t.org}/pulls/all`);
+    await waitFor(() => expect(shown().length).toBeGreaterThan(0));
+    // a pull request row is heavy: four pages of 25, not the 200 of a table
+    expect(PULLS_MAX_ROWS).toBe(100);
+    let moves = 0;
+    while (screen.queryByTestId('pulls.all.rows.older') !== null && moves < 10) {
+      fireEvent.click(screen.getByTestId('pulls.all.rows.older'));
+      moves += 1;
+      expect(shown().length).toBeLessThanOrEqual(PULLS_MAX_ROWS);
+    }
+    expect(shown()).toHaveLength(PULLS_MAX_ROWS);
+    expect(screen.getByTestId('pulls.all.rows')).toHaveAttribute('data-shown', String(PULLS_MAX_ROWS));
+    // 150 sealed links and a window of 100 rendered rows per move take longer than the default bound in jsdom
+  }, 30_000);
 
   it('reads every page for "Oldest first"', async () => {
     const t = await taskWorld();

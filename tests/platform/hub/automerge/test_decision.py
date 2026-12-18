@@ -15,9 +15,11 @@ from typing import Any
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_hub.automerge import metrics, store
 from agent_hub.crypto.ids import uuid7
+from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.automerge.support import hub_key, kept_facts, sha_of, translate
 from tests.platform.hub.contexts.support import NO_AUTO_MERGE, NOT_CONTRACT, Checkpoints, error
@@ -890,6 +892,33 @@ def session_agent(checkpoints: Checkpoints, session: str) -> Any:
         agent.agent_id,
     )
     return agent.client(hub)
+
+
+def hosted_agent(checkpoints: Checkpoints, session: str, client: Any) -> Any:
+    """`client` (an agent paired to `session`, `session_agent`) made the user's hosted orchestrator: the session's task
+    gets the built-in profile `orchestrator`, which the resolver marks (`agent_hub.agents.keys.resolve_agent`)."""
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.task SET agent_profile = %s WHERE id = (SELECT task_id FROM hub.session WHERE id = %s)",
+        Jsonb(BUILTIN[ORCHESTRATOR].as_json()),
+        session,
+    )
+    return client
+
+
+def test_the_hosted_orchestrator_sets_a_link_for_its_user(checkpoints: Checkpoints) -> None:
+    """ADR-1528: the user's hosted orchestrator sets a link's auto-merge on, with conditions, as its user does; an
+    ordinary session's agent of the same user stays refused (`test_a_session_may_only_switch_a_link_off`)."""
+    desk = checkpoints.outbox.desk
+    _task, session, _identity = ready(checkpoints)
+    agent = hosted_agent(checkpoints, session, session_agent(checkpoints, session))
+    path = f"/v1/workgroups/{checkpoints.scene.wg}/pr-links/1/{TAG}/auto-merge"
+    conditions = {"github_approvals": 1, "checks": ["e2e"], "quiet_minutes": 5}
+    before = len(audit_rows(desk, store.AUDIT_SETTING))
+    status, body = error(agent.put(path, json={"setting": "on", "conditions": conditions}))
+    assert (status, body["setting"], body["conditions"]) == (200, "on", conditions)
+    assert (shown(checkpoints)["setting"], shown(checkpoints)["conditions"]) == ("on", conditions)
+    rows = audit_rows(desk, store.AUDIT_SETTING)
+    assert (len(rows), rows[-1][3]["setting"]) == (before + 1, "on")
 
 
 def test_a_session_may_only_switch_a_link_off(checkpoints: Checkpoints) -> None:

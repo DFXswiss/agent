@@ -48,7 +48,9 @@ PARENT_MOVED = "parent_moved"
 """`cause` of the audit row of a sub-task that followed its parent to another topic."""
 _ROW = "id, org_id, wg_id, owner_id, state, state_reason"
 STATUS, STATUS_ID, RESOLUTION_ID, KEY_NUMBER = "status", "status_id", "resolution_id", "key_number"
-_FOLLOWED = (STATUS, STATUS_ID, RESOLUTION_ID, KEY_NUMBER)
+SPRINT_ID = "sprint_id"
+"""The sprint a task leaves with a move to another topic (the trigger `task_tree_sprint`, ADR-906 section 4, WM-07)."""
+_FOLLOWED = (STATUS, STATUS_ID, RESOLUTION_ID, KEY_NUMBER, SPRINT_ID)
 _BEFORE: ContextVar[dict[UUID, tuple[Any, ...]]] = ContextVar("workitems_before")
 """What a request that moves a task to another topic found before it is applied, per task (the task and its
 sub-tasks): the values of `_FOLLOWED`, compared afterwards by `audit_detail` and `after_update`, so the audit rows
@@ -56,7 +58,7 @@ name every value the triggers changed (invariant 5: the workflow of the new topi
 `task_key_assign` ends and gives keys). One request runs in one thread from `settle` to `after_update`."""
 _STATE = (
     "SELECT t.id, t.status, t.status_id, t.resolution_id,"
-    " (SELECT k.number FROM hub.task_key k WHERE k.task_id = t.id AND k.ended_at IS NULL)"
+    " (SELECT k.number FROM hub.task_key k WHERE k.task_id = t.id AND k.ended_at IS NULL), t.sprint_id"
     " FROM hub.task t WHERE t.id = ANY(%s::uuid[])"
 )
 

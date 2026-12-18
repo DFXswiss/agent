@@ -270,6 +270,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/repos/:former`
   - Screen: none: an address of before with one segment (the watched repository `/o/:org/repos/:watch`, the retired manage page `/o/:org/repos/manage`; ADR-1137 section 9) is replaced by `/o/:org/repos`
   - Right: org:member
+- Route: `/o/:org/open-pulls` and `/o/:org/open-pulls/all`
+  - Screen: the open pull request overview, a calm page without exception (ADR-1516 section 4, owner decision of 2026-12-18): heading, the hub's two figures, the first ten rows "Repository" / "Open PRs" of the setting with "Show all {n}", and every row on the sub-page; a dash where the hub holds no count
+  - Right: org:member
 - Route: `/o/:org/starts`
   - Screen: who started whom: the start tree of the sessions of the organization, pins (§5.3a, ADR-715)
   - Right: org:member (only readable workgroups)
@@ -369,6 +372,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/settings/task-handling`
   - Screen: the organization's role models and preselected task handling (§8.6, ADR-1012); only while the feature `task_handling` is on
   - Right: org:member (edit: admin)
+- Route: `/o/:org/settings/pull-overview`
+  - Screen: the organization's list of repositories of the open pull request overview, one `owner/name` per line (ADR-1516 section 1)
+  - Right: org:member (edit: admin)
 - Route: `/o/:org/milestones`, `…/all`, `…/new`, `…/:milestone`, `…/:milestone/edit`, `…/:milestone/prs`, `…/:milestone/tasks`, `…/:milestone/items`
   - Screen: milestones: the overview, the full list, the form, one milestone and the full lists of its three sections (ADR-1049 §9; hidden while the feature `milestones` is off)
   - Right: org:member (a workgroup milestone: wg:read)
@@ -380,6 +386,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Right: platform:admin
 - Route: `/platform/fleet/all`
   - Screen: its full list: every platform and org device with search, order and filters (§7.6, ADR-796)
+  - Right: platform:admin
+- Route: `/platform/fleet/work-starts`
+  - Screen: its full list of scheduling: every device with central work starts waiting, with search and order (§7.6, ADR-796)
   - Right: platform:admin
 - Route: `/platform/fleet/:device`
   - Screen: one device with its values, its VMs in groups and the memory inside them (§7.6, ADR-796)
@@ -1667,9 +1676,10 @@ row's link, which covers the other cells: a control never stands inside a link.
 
 **Volume (ADR-086 §1).**
 The rows are a windowed list (`tasks.list`; the home screen's recent tasks use the same list
-with 5 rows and no paging): newest first, 100 rows at first, 50 more per "older" move, at most 200 rows rendered;
+with 5 rows and no paging): newest first, 100 rows at first, 50 more per "older" move, at most 100 rows rendered;
 "Load more" (`next_before`, 50 per page) appears only when the window reaches the loaded end and loads on request only
 – no automatic infinite scroll.
+A task row is a heavy row, so the list and the board render two pages at most (`LIST_MAX_ROWS`, ADR-086 §1 "Weight, not only rows"): 200 rows measured 8 311 elements and 200 board cards 7 259, over the page budget of 6 000 (KOR-35); the grouped list of the dashboard keeps its window of 200 (§5.1a).
 Titles and owners of the rows and the attention map each come from one store selector
 per list; every row receives its own attention record and is memoized on that content; time formats are created once
 per locale.
@@ -3254,6 +3264,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   On the task page while its head is the task at a glance (§5.1e), the row of a pull request the head lists leaves out the state word open, draft, merged or closed and the conflict state, whose one place is then the head; a state of the row's own read (being read, not readable, failed) and everything else of the row stay.
   `github_not_connected` offers "Connect GitHub" in the row
   (§8.1, E-05); other failures show their reason and "Check again".
+  A failed read says "State not readable" in the row and its reason in the row's "Details" (ADR-796 C6), so ten rows of the landing page stay within three phone screens (C2).
   The hub's row names no head repository, so the row takes the pull request's own repository as its head's (`core/pulls/checks.ts` `fromHub`) and offers a conflict of a pull request from a fork as fixable.
   This is a declared limit (ADR-1316 P2): the session of the linked task finds out when it pushes.
   A link the hub knows as merged or closed (its
@@ -3291,6 +3302,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   stopped) or, without one, the setting (on, off, by default), the reason of the closed list
   `enums/auto-merge-reasons.json` in the user's language (for example "release branch, a person merges it",
   "protected path, a person merges it", "A38 is not approved (the guard, or the approval gate where the guard is removed)") and the refused attempts of the head.
+  Below `sm` the row says the state alone and its "Details" the whole line (§5.6 "Calm pages").
   `inherit` is the default since the owner decision of 2026-12-14 (ADR-695, "Owner decision of 2026-12-14: merge by default"): the hub merges the pull request once it is finished, since ADR-1276 only when its head is in a class that changes nothing in production, which the hub decides itself for every setting and mode (ADR-1316 P5, ADR-1276 addendum of 2026-12-16).
   A pull request a person's merge order covers needs no class (ADR-1433): the hub merges it on the mechanical conditions alone, and the link's `auto_merge` names the order (`merge_order`).
   A head in no class shows "Auto-merge: waiting – not eligible: <class_reason>" (`pulls.auto-merge.reason.not_eligible.why` with `pulls.auto-merge.class-reason.<class_reason>`, the hub's `class_reason`; without it the rule itself, `pulls.auto-merge.reason.not_eligible`).
@@ -3400,13 +3412,15 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   While the hub sends `stale_people`, the page reads the hub's figures anew after a change of the person by hand (`refreshCounts`); without them it reads nothing more, because the counts do not change with a person.
   A row is two short lines: the state in words with its tone, the conflict state, `owner/name#n` as the link to GitHub, the title and the actions.
   The second line holds the task, the responsible person, the age, the hub's reader when it is not `ok` (`ReaderLine`: throttled by GitHub until a time, or without the hub's GitHub App, so the row is the hub's last read), the migration check in one sentence, the review verdict, the auto-merge line and "Details".
+  "Details" stands right after the task, so on a phone both share one line of targets, and a phone's row says the auto-merge state alone ("Auto-merge: waiting") with the whole line "Auto-merge: <state> – <reason>" in "Details" (C2, C6); from `sm` on the row says the whole line.
   The age reads "Opened …" for a pull request a session opened and "Linked …" for one a person linked, with "Older than 24 h" in the warning tone where the hub says so.
   The actions are "Fix conflicts" as the one primary button, and "Check again" with "Unlink" apart (danger tone, C13) in the row's menu.
   "Details" holds who opened it, the responsible person by hand, the auto-merge settings and "Who worked on it"; the task tab shows the same rows.
   The responsible person by hand is offered to users who may write in the workgroup: "As the task" or a member (`PUT …/pr-links/{epoch}/{tag}/assignee`, `task:write`).
 - **Volume** (ADR-086 §1): the rows of the full list and of the tab are windowed lists (lists `pulls` and `task.pulls`,
-  rows added per move, at most 200 rendered; only rendered rows read their state) over the hub's cursor pages
+  rows added per move; only rendered rows read their state) over the hub's cursor pages
   ("Load more"); the landing page renders ten.
+  The tab renders at most 200 rows, and the full list at most 100, since a pull request row is heavy (`PULLS_MAX_ROWS`, ADR-086 §1 "Weight, not only rows"): 175 rows measured 6 515 elements, over the page budget of 6 000 (KOR-35).
   A situation-view entry names at most 3 links of its task and counts the rest of the hub's `pr_links`
   with a link to the task's tab; the task choice of "Paste a pull-request address" offers the first page of the workgroup's tasks (50).
 - Test IDs: `pulls.screen`, `pulls.level`, `pulls.item` (`data-pull`, `data-state`, `data-conflict`), `pulls.state`
@@ -3616,6 +3630,7 @@ Both pages are calm pages (ADR-796): a landing page with the newest ten and "Sho
 - Volume (ADR-086 §1): the members, the open invitations and every other list of §7.1–§7.4 are windowed lists
   (§12.4: 100 rows at first, "show" adds 50, at most 200 rendered) in the order stated here (members: admins first,
   then by name).
+  The device cards of §7.3 are heavy rows: their list renders at most one page of 50 (`DEVICE_MAX_ROWS`, ADR-086 §1 "Weight, not only rows"), since 100 cards measured 6 103 elements, over the page budget of 6 000 (KOR-35).
   The rows are built once per change of their inputs (log, names, the hub's list) and re-render only
   when their content changed.
   A row's workgroup chips show the first 8 and "N more – show".
@@ -3715,6 +3730,10 @@ fort."), and the confirmation lists those sessions – the hub's
 lost)": each "from its save of …" (`checkpoint_at`) or "fresh – it reads the messages of its task".
 
 ### 7.3 Devices (`/o/:org/devices`)
+
+The card judges the physical host only ([`08-monitoring.md` §1.2](08-monitoring.md#12-device-monitoring-judges-the-physical-host-only)): its bars, badge, warning and state come from host values, and the VM rows below it keep their guest values and lifecycle events as their own.
+Its measured values open with a sentence naming their source (measured on the host by its runner: load, memory, disk, network and uptime of the physical device; the VMs below have their own values) and end with one line that names the macOS memory pressure and the host's swap as not measured, since no runner reports them.
+The measured values open by themselves only for the warnings of the host beside its name; a VM's memory alarm or a VM set aside never opens them.
 
 - **The one place of a device** (ADR-760, ADR-642): each device of the organization is shown here once, as its card,
   and nowhere else in the organization's pages.
@@ -3857,16 +3876,21 @@ main navigation, next to the platform invitations ([ADR-765](../adr/765-header-w
 Anyone else gets the neutral "not available" page (§12.6); the hub refuses them too and records every read
 (`GET /v1/platform/fleet`, `03-api.md` §4.11, `08-monitoring.md` §6.2).
 
+**Device values are host values** ([`08-monitoring.md` §1.2](08-monitoring.md#12-device-monitoring-judges-the-physical-host-only)): what these pages say about a device - its figures, state, notice, badge, bars, "needs attention", order and filters - comes from its physical host only.
+A VM's guest values (memory light, alarms, pressure, OOM kills, swap) and its lifecycle events (set aside, failed start) belong to that VM; the pages show them only on the page of one device, in its VM groups and VM lines after the drill-down, never as a value of the device.
+The landing page and the full list are device lists: they show no guest memory alarm and no VM attention anywhere - no banner or warning sentence, no figure of VMs that need attention, no red or warning tone for set-aside VMs -, also not labelled as about VMs; their VM inventory, counts and navigation stay, in a neutral tone.
+
 **A calm page with two sub-pages** ([ADR-796](../adr/796-calm-pages.md), §12.3c); what the two points below list is
 all still shown, in these places:
 
-- **The landing page** `/platform/fleet`: six figures – devices, online, active sessions, VMs (the hub's `summary`), VMs that need
-  attention (the hub's count of memory alarms, `summary.memory_alarms`, the count the page always showed; no sum of
-  the page's own, rule E-58) and devices with low capacity (the listed devices the hub flags `capacity_low`) – and at most ten devices as one row each: name with the copy control of its ID (or "Device
+- **The landing page** `/platform/fleet`: five figures – devices, online, active sessions, VMs (the hub's `summary`)
+  and devices with low capacity (the listed devices the hub flags `capacity_low`) – and at most ten devices as one row each: name with the copy control of its ID (or "Device
   without a readable name"), the state in words (online or offline, and a certification state other than active),
   the number of its VMs (the sum of the hub's `group_counts` over its six groups, the counts the device page shows
-  per group; a row value, not a summary figure), a notice (unreachable, the capacity-low badge, "n VMs set aside") and CPU and memory as bars
+  per group; a row value, not a summary figure), a notice of the host (unreachable, the capacity-low badge) and CPU and memory as bars
   of the hub's shares.
+  The hub's `summary.memory_alarms` is no figure, banner or sentence of this page (`08-monitoring.md` §1.2).
+  Set-aside VMs appear in a row only in the neutral words of its groups ("2 set aside"), never as a notice, a warning or in red.
   Below the figure online stands the hub's `summary.paused` as "n paused for new sessions".
   The figure active sessions is the hub's `summary.active_sessions`, with `summary.active_vms` below it as "n active VMs" (agent VMs with a session and running work VMs, which run no session of their own).
   The figure VMs reads "VMs in total" with "with reserve, stopped and set aside" below it: the hub's `summary.vms`, the whole inventory.
@@ -3874,20 +3898,42 @@ all still shown, in these places:
   Each row also shows its active work, the hub's `active` as "n sessions" and "n active VMs", and a dash where the hub sent none.
   Below the number of its VMs a row names the groups that hold any in words, for example "1 agent VM · 4 reserve VMs · 2 stopped".
   A pool, stopped, set-aside or stale VM counts in the inventory only, never as active work: what is active the hub decides (`03-api.md` §4.11).
-  After the name a row shows the hardware in columns of its own: type, model, chip and variant of the hardware name, the CPU cores, the total memory and the total disk.
+  The live values come first, in this order: the name, the state, the active work, and CPU, memory and disk use of the host as bars of the hub's shares (`cpu_share`, `mem_share` and `disk_share` of the newest device sample), each bar of a fixed width.
+  The number of VMs with its groups and the notice follow them.
+  After them a row shows the hardware in columns of its own: type, model, chip and variant of the hardware name, the CPU cores, the total memory and the total disk.
+  The name column shows only the device's own name: a label that also writes hardware (the hardware name, a Mac's hardware name in any case, a chip or a size such as "96 GB" or "28 cores") is shown without it, for example "dfx02" for "dfx02 Mac Studio M3 Ultra" or "dfx256" for "Mac mini M4 Pro (dfx256)" (`shortLabel`).
+  The whole label stays the title of the name's link, a term of the search of the full list and a value "Label" on the device's page.
+  A label that is nothing but hardware, and the hardware name of a device without a label, stay whole, and a name that more than one listed device shows gets its number as before.
   Only a hardware name in the form a Mac reports it (`<type> [<model>] [<chip> [<variant>]]`, for example "Mac Studio M3 Ultra") is split; any other name stands whole in the column of the model where the shown name does not already say it, and is never guessed apart.
   The CPU cores are the logical CPUs the runner reports (`capacity.cpus`), the total memory is `capacity.memory_total_mib`, and the total disk is `disk_limit_bytes` of the newest device sample, the size of the volume that holds the VMs.
   These totals stand apart from the bars of the use, and a value the device did not report is a dash.
   From `md` on the table takes the width of its cells and scrolls sideways inside its frame (`data-scroll-ok`, §12.3c C12); a phone's card shows the hardware columns nowhere, the full list shows them in a line of each row.
+  At the page's full width (the table's frame of about 968 px beside the navigation, for example at 1470 px) the live values stand in sight without scrolling, and only the hardware columns lie beyond the frame's right edge; on a narrower window the frame scrolls sideways with the name first.
+  The last row "Total" holds the hub's `hardware_total` (`03-api.md` §4.11): the listed devices, the sum of their logical CPU cores and the sum of their installed RAM in GiB, never a share or a percentage.
+  Each sum is shown once at every width (§12.3b): from `md` on below the word "Total", in sight without scrolling, while the row's cells of the CPU cores and the total memory stay empty; on a phone as lines of the total's card.
+  A sum no device reported is no line below the word: its dash stays in its column at every width.
+  It stays last in every order, is read again with every refresh of the overview, and on a phone is a card of its own with exactly these three lines.
+  While not every listed device reported a figure, the hub's two counts stand below its sum ("reported by 8 of 9 devices", `cpus_devices` or `memory_devices` of `devices`); a sum no device reported is a dash, and an older hub that sends no `hardware_total` shows no total row.
   A click on a column orders the rows (a number with the most first, a second click turns it).
   "Show all {n}" leads to the full list.
-  The sentence about memory alarms and what the hub cut stand above the rows.
+  Below `md`, where every row is a stacked card, the landing page shows the first five rows of the chosen order (`PHONE_ROWS`; ten cards made the page 2 969 px high, over C2), and "Show all {n}" appears once there are more than five devices, so every device stays reachable.
+  What the hub cut stands above the rows.
+  Above the rows a sentence names their source: each row shows its physical host, CPU and memory measured on the host by its runner, its state and notice; a VM's own values and alarms are on the page of its device (`platform-fleet.devices.source`).
+  The CPU, memory and disk bars and the notice "Unreachable" of a sample past its `stale_at` or of an offline device are greyed with the words "(last report)"; the last reachability the device reported still counts for "needs attention", its order and its filter.
+  No sentence about memory alarms stands on the page.
   The ten rows are the first ten of the hub's order, the newest enrolment first – the page picks none by a rule of
   its own.
+  After the devices stands the section "Scheduling: central work starts waiting" (`08-monitoring.md` §4.3), scheduling and no device monitoring: closed by default, its summary in sight, on how many devices central work starts wait (rows of the hub's `work_starts`, no total of the page's own).
+  Opened, it lists at most ten devices with waits, the oldest first, each with the hub's central waits, oldest wait and reasons in words and the device's own queue in a column of its own, never added to the central waits; no task, session or text.
+  With more devices "Show all {n}" leads to `/platform/fleet/work-starts` (`FullListPage`, list `platform.fleet.work-starts`): every device with waits in the same row, the oldest wait first, with a search by name, hardware name or ID and the orders "most central waits" and name.
+  An older hub without `work_starts` reads "not reported", never zero, and a wait sets no notice, figure, tone, order, filter or "needs attention" of a device.
 - **Every device** `/platform/fleet/all` (`FullListPage`, list `platform.fleet`): the same row per device in the
   hub's order, the newest enrolment first (the default, "newest first"), with a search by name, the further orders
-  "needs attention first", name, most VMs, highest CPU use and highest memory use, and the filters state (visible),
+  "needs attention first", name, most VMs, highest CPU use, highest memory use and highest disk use, and the filters state (visible),
   kind and "needs attention" (behind "More filters").
+  A device needs attention only for its host: offline, a certification state other than active, unreachable, or the capacity-low badge; a VM set aside or a VM's memory alarm does not make its device need attention (`08-monitoring.md` §1.2).
+  The rows of the full list follow the landing page: no guest memory alarm, no VM attention and no warning tone for set-aside VMs.
+  The sentence of the landing page that names the source of the rows stands above the list as well.
   The search also finds the hardware name and the ID of a device (pasted from its copy control); the order "most active sessions" follows the hub's `active`, and the filter state also offers "Paused".
   Each row also shows the hardware of the landing page in one line, each known value with the name of its column, and the list may also be ordered by each hardware column.
 - **One device** `/platform/fleet/:device`: every value of the device listed below (kind, states, reachability, the
@@ -3897,7 +3943,17 @@ all still shown, in these places:
   with its count that is closed unless the group needs attention – it holds a VM set aside, or a VM whose memory
   raised an alarm – or the address names it (`?pool=1`); a search (kind, state, organization, workgroup) and a filter
   by state apply to all groups, and a group with a match opens.
+  A group that opens for a VM's attention is the drill-down of VM monitoring: it changes neither the device's values nor its badge.
+  This page is the place of the platform overview where a VM's memory alarm and a set-aside VM are shown as such: in the group, in the VM's line with its light, and in the note of a set-aside VM.
   Its values also show its active work, the number of all its VMs (without the groups, which its disclosures count), the runner's hardware name ("Hardware") for a device named by its label, and for a paused device since when and the reason the operator wrote (never the operator's ID).
+  The values are those of the host (`08-monitoring.md` §1.2), and a sentence above them says so: values of the physical host, measured by its runner, while the VMs below have their own.
+  Beside CPU, memory and disk they show the macOS memory pressure and the host's swap as "Not measured", since no runner reports them; never a value of a VM in their place.
+  The free disk of the VM volume (`capacity.disk_free_mib`) stands only while the sample names no disk, so the volume shows once (§12.3b), as on the device card.
+  The host values of the sample (reachability, CPU, memory, disk, network, uptime) while the sample is past its `stale_at` or the device is offline, and the free disk of the last heartbeat while the device is offline, are greyed with the words "(last report)", never shown as current (`08-monitoring.md` §1.2); a value the sample does not carry stays a dash without them.
+  Below them the region "Room for VMs" keeps measurement and reservation apart: the memory really free for VMs (`memory_measured_free_mib`, "measured"), the memory promised to VMs of what may be promised and the VMs waiting with their memory ("reserved").
+  A runner before CAPACITY-STATE reports the room for new VMs already less its queue (`memory_free_mib`) instead of the measured free memory; it stands under its own name ("Room for new VMs (less its queue)"), never as measured.
+  Each figure shows only where the runner reports it, the region not at all without any; for an offline device it says that the figures are its last report.
+  After the values of the host, a block "Scheduling: central work starts waiting" of its own shows the device's central waits, the oldest wait and the reasons in words, and its own queue in a sentence apart (`08-monitoring.md` §4.3); "not reported" for an older hub or runner, never zero.
   The VMs of a group are a windowed list (list
   `platform.fleet.vms`, three at first, the rest by its control).
   A VM is one line – what it is in words ("Agent
@@ -3958,8 +4014,9 @@ The data behind these three pages, as the hub delivers it (where each value stan
   footprint only as an extra, labelled "Host (VM process)".
   A VM without these values says "Memory in the VM not
   measured".
-  Above the list a warning gives the hub's count of the VMs whose sample is not stale and has an alarm
-  (below the reserve, memory pressure, a process ended; `summary.memory_alarms`).
+  These values and the light stand only in the VM lines of the page of one device.
+  The hub's count of the VMs whose sample is not stale and has an alarm (below the reserve, memory pressure, a process ended; `summary.memory_alarms`) is served for VM monitoring and is shown on neither the landing page nor the full list.
+  The host values of a device never judge the memory inside its VMs, nor the reverse (`08-monitoring.md` §1.2).
 - Every share is the hub's (`cpu_share`, a VM's `memory_share`, a sample's `mem_share`/`disk_share`/
   `guest_mem_available_share`), given only between values that fit together (`08-monitoring.md` §1): a VM's footprint
   a little above its RAM shows both values without a percentage.
@@ -4557,6 +4614,7 @@ the client shows nothing of this section and sends no `handling`.
   is not stale, also while their device is closed (`summary.memory_alarms` of the overview, refreshed with every read
   of it), one with the hub's count of the devices with low capacity (`summary.capacity_low`; the badge of each device
   on "Devices" names what is short), "No warnings: …" while both are 0, and a link to "Devices".
+  The two warnings stay apart: the first is about VMs and work VMs, the second about the hosts, and neither counts into the other (`08-monitoring.md` §1.2).
   A workgroup VM and a
   work VM show the memory inside them like §7.6 (light with reasons, available memory and share, reserve, pressure,
   OOM kills, swap; `08-monitoring.md` §1.1); their host memory is then labelled "Host (VM process)"; a VM of a device

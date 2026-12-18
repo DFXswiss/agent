@@ -13,7 +13,7 @@ cover); it replaces and weakens no rule of them or of [ADR-863](863-heavy-suites
   It is defined in `docs/a38.md` (section "Test and review protocol"), on top of the existing rules.
   A feature pull request goes into `develop`; after the defect-free Review 1 comment of its head the light checks run as before and cover every light test the change touches, selected fail-closed.
   The release pull request `develop` -> `staging` runs only the light checks.
-  Before every merge of the release pull request `staging` -> `main`, every heavy suite of the repository (full CI, end-to-end, visual and the others), each started by hand or, in `DFXswiss/agent`, by its release gate (section 8), has passed on exactly its head, together with a release review and the Cloudflare security review of the released range.
+  Before every merge of the release pull request `staging` -> `main`, every heavy suite of the repository (full CI, end-to-end, visual and the others), each started by hand or, in `DFXswiss/agent`, by its release suites (section 9) or release gate (section 8), has passed on exactly its head, together with a release review and the Cloudflare security review of the released range.
   A core repository without `staging` needs neither review for its release pull request `develop` -> `main` (owner decision of 2026-12-15).
 
 (Numbered after its pull request, `adr/README.md`.)
@@ -63,7 +63,7 @@ dependency and lock files, test configuration, shared fixtures), a deleted or re
 errors or cannot read the change list select the whole light suite.
 A touched test that is heavy by the repository's
 definition (it needs a service, a database, a browser or a Docker build) stays a heavy suite: it starts only by hand,
-as before, and runs at the latest in stage 3, where in `DFXswiss/agent` the release gate starts it (section 8).
+as before, and runs at the latest in stage 3, where in `DFXswiss/agent` the push run of the release suites starts it (section 9), with the release gate's start as the fallback (section 8).
 
 ### 3. Stage 2: release pull request `develop` -> `staging`
 
@@ -76,8 +76,8 @@ No review comments and no heavy suite: unchanged.
 Before every merge of the release pull request `staging` -> `main`, on exactly its head:
 
 1. the light checks (unchanged);
-2. every heavy suite of the repository, each started on that head by a person or, in `DFXswiss/agent`, by its release
-   gate (section 8), green;
+2. every heavy suite of the repository, each started on that head by a person or, in `DFXswiss/agent`, by the push run
+   of its release suites (section 9) or, as the fallback, its release gate (section 8), green;
 3. the release review: one review run of the diff between `main` and the head, posted on the release pull request
    without the A38 review marker, naming the head and reporting no defect (posting it without the marker is a proposal
    that waits for the owner's confirmation);
@@ -125,7 +125,7 @@ Each conflict in one line, with the reading that keeps both rules:
 - Release review vs "release pull requests get no review comments" (`CONTRIBUTING.md:24`, `docs/platform/adr/902-no-ci-before-review-1.md:32`): the release review carries no A38 review marker, so it is no Review 1 or Review 2 comment, starts no gate and counts for no guard.
 - Stage 3 vs "a heavy suite that did not run is no missing check" (`CONTRIBUTING.md:25`): that sentence keeps holding for every pull request into `develop`; stage 3 is a condition of the merge into `main` only.
 - Stage 3 vs "a release pull request is outside the A38 scope" (`docs/platform/adr/758-three-environments-each-follows-its-branch.md:80`, `docs/a38.md:80`): that scope is the guard's (its report and review-record gates, `a38.exclude`) and stays; stage 3 is a merge condition the person who merges checks, and no guard judges it.
-- Stage 1 "every touched test runs" vs "a test that needs a database is heavy" (`CONTRIBUTING.md:90`): in this repository and the private API repository the unit tests need PostgreSQL, so they stay heavy, start only by hand and run at the latest in stage 3, where in this repository the release gate starts them (section 8).
+- Stage 1 "every touched test runs" vs "a test that needs a database is heavy" (`CONTRIBUTING.md:90`): in this repository and the private API repository the unit tests need PostgreSQL, so they stay heavy, start only by hand and run at the latest in stage 3, where in this repository the push run of the release suites starts them (section 9), the release gate's start the fallback (section 8).
 
 ### 7. The release gate shows each item (owner decision of 2026-12-14)
 
@@ -146,6 +146,7 @@ So, in every core repository with a release gate:
 - Every run of the gate posts only the statuses that changed (section 8 for the required run).
 
 This section changes only what the gate shows, and when; section 8 changes who starts the heavy suites of item 2 of section 4 in `DFXswiss/agent`.
+Section 10 shows the items in the job summary of the gate's run behind the one status `release gate` instead of a status each.
 
 ### 8. Amendment of 2026-12-16: green CI on the newest commit, the suites start by themselves
 
@@ -183,6 +184,67 @@ So, overriding ADR-863 and ADR-902 for the newest staging head and the sentences
 - A record still needs a comment of a GitHub user of type User with write access whom an admin lists in
   `A38_RELEASE_RECORDERS`; an App cannot post one, so the platform posts records only through such a listed user
   account.
+
+### 9. Addendum of 2026-12-17: the heavy suites run live in the release pull request
+
+Observed: on DFXswiss/agent#1434 (staging -> main, head fa7047f) the gate showed seven `pending` statuses after the
+suite `test` had passed and `platform-web` had been cancelled.
+The suites the gate dispatched with the workflow token showed on the commit but in no pull request's Checks, their
+end started no `workflow_run` event, and the schedule ran three times that day, so nothing judged the head again.
+
+So, for the newest staging head and changing how section 8 starts the suites:
+
+- A push to `staging` starts the workflow `release suites` (`.github/workflows/platform-release-suites.yml`) on exactly
+  the pushed commit; it calls each heavy suite as a reusable workflow.
+- GitHub shows the push runs of a pull request's head commit in its Checks, so every job of every heavy suite shows in
+  the release pull request `staging` -> `main` itself: queued, running, its duration, its result with `cancelled`, its
+  log, and GitHub's own re-run.
+- A push by a person starts `workflow_run` events, so the gate judges when that run starts and ends; after each suite
+  the job `report <suite>` dispatches the gate on `main`, so a suite's status follows within seconds of its end.
+- The job `report <suite>` dispatches only when the gate file of `main` names `platform-release-suites.yml`: an
+  older gate of `main` does not count the called suites and would start each suite's own workflow, which cancels
+  the called suite in its group and runs it again.
+- The gate counts that run for each suite next to a run of the suite's own workflow at the same head, and the newest
+  decides; there the suite's jobs of the latest attempt decide once the suite ended, and a job that did not pass links
+  its own log.
+- The gate dispatches `release suites` only when no run of it shows at the staging head within its wait (a push GitHub
+  started no workflow for), and dispatches nothing while every suite has a run at the head, so no suite starts twice.
+- One exception remains on the release that brings `release suites` to `main`: the release pull request's required
+  `pull_request` run of the gate runs the file of `main` under its ruleset, so that older gate can start each suite's
+  own workflow once more for that head; the statuses count the newer run, and the exception ends once the workflow
+  is on `main`.
+- A staging head from before that workflow gets each missing suite dispatched on its own, as in section 8.
+- Only a push to `staging` starts it; an ordinary pull request gets no run and no gate job from it.
+- The statuses, the records, the required status `release gate`, the exact head and its comparison with case stay as
+  in sections 7 and 8.
+
+### 10. Addendum of 2026-12-18: one status, the items in the job summary
+
+A user asked for a concise Checks display on the release pull request DFXswiss/agent#1560: next to the native jobs of
+the release suites, the gate added seven statuses (`release gate` and one per suite and record) that repeated what the
+jobs show.
+
+So, changing only how section 7 shows the items:
+
+- The gate creates one commit status on the head, `release gate`, the one `main`'s ruleset requires.
+  Its description says how many items passed and which are open (`N of M passed; waiting for: ...`) or the first that
+  failed.
+- Its link opens the judging run, whose job summary lists every item - each light check, each heavy suite with its
+  progress, each record - with its kind, state, detail and deciding run, job log or comment, every job that did not
+  pass with a link to its log, and which reviews are still open.
+- The link carries a fragment of the digest of every item (`#gate-<digest>`): a changed detail posts the status again
+  with the link of the run that shows it; another evaluation of the same state posts nothing.
+- No item status (`release gate / <suite>`, `release gate / release review`, `release gate / Cloudflare security
+  review`) is created.
+  A head that already carries one, posted by an older gate file (the file of `main` that the required `pull_request`
+  run uses until this change is released), keeps it updated under the rules of section 7, so it never stands stale;
+  GitHub deletes no status.
+- Every state, rule and link of section 7 stays: a suite not started or running and a record not posted are `pending`,
+  never `failure`; the overall status is `success` only when every item passed, on exactly the head.
+- GitHub limits what stays visible: the check run `release gate run` of the required `pull_request` run, the job
+  `release source branch`, the jobs of each called suite and the four jobs `report <suite>` remain checks of their own.
+  The gate's job cannot carry the name `release gate` (a skipped check run of that name would satisfy the required
+  status, section 7), and the jobs of a called workflow always show one by one.
 
 ## Consequences
 

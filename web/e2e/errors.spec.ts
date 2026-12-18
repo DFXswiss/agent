@@ -31,13 +31,19 @@ test('a screen that cannot load shows the code and loads again on "Try again"', 
     ['tasks', `/o/${user.org}/t/${unknown}`, 'task.error'],
     ['sessions', `/o/${user.org}/s/${unknown}`, 'session.error'],
   ] as const) {
-    await page.route(`**/v1/${kind}/${unknown}`, (route) =>
-      route.fulfill({ status: 503, json: { error: 'unavailable' } }),
-    );
+    // the read of the item by its path, with or without a query: while the hub has work management on (the suite's
+    // hub has) the task's read names the reader's zone, `?tz=<zone>` (WM-09, `core/work/zone.ts`)
+    const read = (url: URL) => url.pathname === `/v1/${kind}/${unknown}`;
+    let refused = 0;
+    await page.route(read, (route) => {
+      refused += 1;
+      return route.fulfill({ status: 503, json: { error: 'unavailable' } });
+    });
     await navigateInApp(page, path);
     const screen = page.getByTestId(testId);
     await expect(screen.getByTestId('load-error.code')).toHaveText('Error code: unavailable');
-    await page.unroute(`**/v1/${kind}/${unknown}`);
+    expect(refused).toBeGreaterThan(0);
+    await page.unroute(read);
     await screen.getByTestId('load-error.retry').click();
     // the hub answers now: the item does not exist, which looks like any page one may not see
     await expect(screen.getByTestId('not-available.title')).toHaveText('Not available');

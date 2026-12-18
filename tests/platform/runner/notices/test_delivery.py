@@ -116,6 +116,18 @@ def test_a_job_of_the_coordinator_is_handed_as_a_mode_s_prompt(hub: Hub, handed:
     assert posts == [{"kind": "coordinator", "outcome": "delivered", "session_id": SESSION, "covers": [KEY]}]
 
 
+def test_a_wake_of_the_supervision_is_handed_as_a_branch_notice(hub: Hub, handed: list[Any]) -> None:
+    """ADR-1490: a notice of the kind `supervision` is handed unchanged with the cause of the branch keeper's notice."""
+    wake = {**ITEM, "kind": "supervision", "covers": [KEY]}
+    hub.listed += [{"notices": [wake]}]
+    hub.posted += [{"state": "delivered"}]
+    RESULTS[:] = [True]
+    assert asyncio.run(delivery.run_once(context())) == 1
+    assert handed == [(SESSION, PROMPT, TEXT, speaker.check(speaker.PLATFORM + LINE), "branch")]
+    posts = [call[2] for call in hub.calls if call[0] == "POST"]
+    assert posts == [{"kind": "supervision", "outcome": "delivered", "session_id": SESSION, "covers": [KEY]}]
+
+
 def test_a_notice_of_the_guard_of_open_pull_requests_is_handed_as_a_mode_s_prompt(hub: Hub, handed: list[Any]) -> None:
     """ADR-1517: a notice of the kind `pull` is handed unchanged with the cause of a mode's prompt and reported
     `delivered` with its covers - what a runner of version 3 dropped."""

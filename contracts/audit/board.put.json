@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/audit/board.put.json",
   "title": "audit detail board.put",
-  "description": "detail of audit rows with action board.put: an admin created a board of a topic or changed its configuration (ADR-906 section 3); the target is the board; topic_id its topic, version the version after the request, mode and swimlane as stored, columns the number of its live columns, created whether the request created it. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "description": "detail of audit rows with action board.put: an admin created a board of a topic or changed its configuration (ADR-906 section 3); the target is the board; topic_id its topic, version the version after the request, mode and swimlane as stored, columns the number of its live columns, created whether the request created it; estimate_unit the unit it counts in (WM-07; absent in rows written before). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
   "type": "object",
   "properties": {
     "topic_id": {
@@ -36,6 +36,9 @@
     },
     "created": {
       "type": "boolean"
+    },
+    "estimate_unit": {
+      "$ref": "../common.json#/$defs/estimate_unit"
     }
   },
   "required": [

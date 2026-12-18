@@ -178,7 +178,7 @@ def test_a_class_the_reviews_do_not_both_confirm_is_no_class(confirmed: tuple[st
         ([Changed("src/agent_hub/a.py")], "bugfix_without_test"),
         ([Changed("tests/platform/hub/test_a.py")], "bugfix_without_test"),  # only a test: no fix
         ([Changed("src/a.py"), Changed("tests/platform/conftest_like.py")], "bugfix_without_test"),  # no test file
-        ([*FIX, Changed("src/agent_hub/features.json")], "class_paths"),
+        ([*FIX, Changed(declared.FEATURES_PATH)], "class_paths"),
         ([*FIX, Changed("contracts/api/objects.json")], "class_paths"),
         ([*FIX, Changed(".github/workflows/x.yml")], "class_paths"),
         ([*FIX, Changed("web/package-lock.json")], "class_paths"),

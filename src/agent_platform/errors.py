@@ -104,11 +104,12 @@ NEXT: dict[str, str] = {
     ),
     "not_in_session": (
         "This agent runs as an orchestrator inside a platform session: it reaches the hub only through the "
-        "session's relay and runs no command that pairs, registers, recovers or logs in here. `guide` names the "
-        "commands it runs; `task list --org <org_id>` and `task show --task <task_id>` read the tasks of every "
-        "organization of the account."
+        "session's relay and runs every command its user may run, for the user, but the steps that stay with the "
+        "person (the passkey, the account's security, the person's approvals) and the commands that act on this "
+        "computer. Tell the user which step is the person's and where the person takes it (the web or the agent "
+        "tool on the person's own computer)."
     ),
-    # `PlatformError.to_json` adds the commands of `relay.SESSION_ALLOWED` and the refused `relay.PATH_OPTIONS`
+    # `PlatformError.to_json` adds the commands of `relay.SESSION_REFUSED` and the refused `relay.PATH_OPTIONS`
     "not_orchestrator": (
         "The hub does not name this session as the running hosted orchestrator of this task (another session or "
         "task, none, or an orchestrator that is ended, stopping or closed): nothing was sent to the hub. A "
@@ -661,6 +662,53 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "That work log was voided or corrected already; nothing was changed. List the live logs with "
         "`agent-platform task worklogs --task <task_id>` and name one of them."
     ),
+    ("hub_refused", "sprint_active"): (
+        "The board has an active sprint: a board has one, and it is neither archived nor changed to Kanban while it "
+        "has one. Complete it first with `agent-platform sprint complete --org <org_id> --sprint <sprint_id>`."
+    ),
+    ("hub_refused", "sprint_tasks"): (
+        "The board's planned sprints hold more tasks together than one change moves; nothing was "
+        "changed. Archive some of them first with `agent-platform sprint archive --org <org_id> --sprint <sprint_id>`, "
+        "then change the board again."
+    ),
+    ("hub_refused", "board_not_scrum"): (
+        "Only a live board of mode Scrum has sprints; nothing was changed. Change the board's mode with "
+        "`agent-platform board save --org <org_id> --board <board_id> --mode scrum` (admins)."
+    ),
+    ("hub_refused", "sprint_state"): (
+        "The sprint is in another state than this takes: a planned sprint is started or archived, the active one "
+        "completed. See its state with `agent-platform sprint show --org <org_id> --sprint <sprint_id>`."
+    ),
+    ("hub_refused", "sprint_closed"): ("A closed sprint is not changed any more; nothing was changed."),
+    ("hub_refused", "sprint_archived"): (
+        "The sprint or its board is archived; nothing was changed. Restore the sprint with "
+        "`agent-platform sprint unarchive --org <org_id> --sprint <sprint_id>`."
+    ),
+    ("hub_refused", "sprint_full"): (
+        "The sprint holds as many tasks as the platform allows (`limit`, every sub-task counted); nothing was changed. "
+        "Plan the task into another sprint, or take tasks out with `agent-platform task plan --task <task_id> "
+        "--backlog`."
+    ),
+    ("invalid_argument", "day_invalid"): (
+        "A day is written `YYYY-MM-DD`, in the years 1900 to 2999; nothing was changed."
+    ),
+    ("invalid_argument", "sprint_needs_board_and_name"): (
+        "A new sprint needs `--board` (a Scrum board) and `--name`; to change one, name it with `--sprint`."
+    ),
+    ("invalid_argument", "sprint_name_required"): (
+        "The sprint has no name this tool can open: give `--name` with `--goal`; nothing was changed."
+    ),
+    ("invalid_argument", "sprint_name"): ("A sprint's name has 1 to 60 characters on one line; nothing was changed."),
+    ("invalid_argument", "sprint_goal"): ("A sprint's goal has 1 to 1000 characters; nothing was changed."),
+    ("invalid_argument", "points_out_of_range"): (
+        "Story points are a whole number from 0 to `maximum`, or `none` to clear them; nothing was changed."
+    ),
+    ("invalid_argument", "plan_sprint_or_backlog"): (
+        "`task plan` takes `--sprint` or `--backlog`, not both; nothing was changed."
+    ),
+    ("invalid_argument", "plan_nothing"): (
+        "`task plan` needs `--sprint`, `--backlog` or `--points`; nothing was changed."
+    ),
     ("hub_refused", "worklog_not_yours"): (
         "You may log, correct and void only your own work on a task you may write; another person's work needs an "
         "admin of the organization. Nothing was changed."
@@ -817,11 +865,6 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("hub_refused", "monitor_off"): (
         "The task's monitor is off, so it takes no change: either the mode `monitor` is off - switch it on again with "
         "`task mode on --task <task_id> --mode monitor` - or the task is closed - reopen the task first."
-    ),
-    ("hub_refused", "paused_only"): (
-        "The hosted orchestrator only pauses and resumes a monitor (`task pause --task <task_id>` / `task resume "
-        "--task <task_id>`); the interval and the bounds are no setting of the orchestrator (ADR-940 section 6). "
-        "Nothing was changed."
     ),
     ("invalid_argument", "interval_invalid"): (
         "The interval of a monitor is seconds, or a number with s, m or h (for example 300, 90s, 5m, 1h), from 60 "

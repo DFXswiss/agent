@@ -5,7 +5,8 @@ name: platform-guest-linux
 
 # A heavy suite (ADR-863): it runs only on an explicit manual start, through the manual run of platform-runner.yml
 # (workflow_call) or by itself (workflow_dispatch); never on a pull request, a label, a push or a comment. On the
-# newest staging head the release gate dispatches platform-runner.yml, which calls it (ADR-1065 section 8).
+# newest staging head the release suites (platform-release-suites.yml) call platform-runner.yml on the push to
+# staging (ADR-1065 section 9), or the release gate dispatches it (ADR-1065 section 8); either calls this one.
 on:
   workflow_call:
   workflow_dispatch:

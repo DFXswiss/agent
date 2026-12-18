@@ -1,11 +1,15 @@
-"""The sections `vm_class`, `sessions`, `pending_prompts`, `delivered_prompt_event_ids`, `prompt_queue` and
-`restore_reports` of `GET /v1/device/state`
+"""The sections `vm_class`, `default_cpus`, `test_rule`, `sessions`, `pending_prompts`, `delivered_prompt_event_ids`,
+`prompt_queue` and `restore_reports` of `GET /v1/device/state`
 (03-api.md section 6.1, ADR-027 section 4: `<area>/device_state.py:SECTION`).
 
 - `vm_class`: the stored class of the requesting device (`agent_hub.vm_size.class_sql`: derived once from its chip,
   set by a platform operator, `agent_hub.platform.vm_class`): the size table of the VMs it creates
   (`contracts/vm/packages.json`); null for a device without a class, which gets no new VM; every session also
   names it next to `vm_cpus`.
+
+- `test_rule` (ADR-1594): the commands that run tests (`agent_hub.sessions.test_rule.rule`), which the runner sends to
+  a test VM of `test.run` instead of running them in the development VM of `workvm_exec`; null while the switch
+  `tests_in_run_vm` is off.
 
 - `sessions`: every session placed on the device that has not ended (`stopped`/`failed` are left out: the runner
   stops local sessions that are not desired) in a workgroup the device is still assigned to, oldest first, with the
@@ -129,7 +133,7 @@ from agent_hub.device.state import Section, StateRequest
 from agent_hub.models import access
 from agent_hub.operations import remote
 from agent_hub.scheduler import load
-from agent_hub.sessions import controls, prompts
+from agent_hub.sessions import controls, prompts, test_rule
 from agent_hub.sessions.derive import STOPPING, ran_no_agent_sql
 
 LOGS_READ_OUTCOME = "ok"
@@ -408,6 +412,8 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         "vm_class": device_class[0],
         # rule E-84 point 2 (owner decision of 2026-12-15): the size of a VM request that names none
         "default_cpus": vm_size.default_cpus(device_class[0]),
+        # ADR-1594: the tests the runner sends to a test VM of `test.run` (null while `tests_in_run_vm` is off)
+        "test_rule": test_rule.rule(request.config.features),
         "sessions": sessions,
         "pending_prompts": pending,
         "delivered_prompt_event_ids": delivered,
@@ -423,6 +429,7 @@ SECTION = Section(
     fields=(
         "vm_class",
         "default_cpus",
+        "test_rule",
         "sessions",
         "pending_prompts",
         "delivered_prompt_event_ids",

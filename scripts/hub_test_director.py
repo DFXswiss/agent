@@ -15,9 +15,18 @@ test hub (`scripts/hub_test_server.py` starts it on `--port` with the hub's writ
   that the browser verifies its certification against the compiled root key. Every device created before is set
   offline and gets no free slot, so the new device is the first candidate (with `free` 0 it has no free slot either:
   `capacity_exhausted`). `online` keeps a fresh presence row (heartbeat every few seconds, as the device socket of
-  HUB-07 stores it); `pool_ready` warm VMs give an estimate of 3 s, none 8 s (03-api.md section 4.6.2).
-- `POST /devices/<id>/online {"online": bool}`: presence on or off; on also re-runs the scheduler for waiting sessions
-  (what the hub does when a device connects).
+  HUB-07 stores it); `pool_ready` warm VMs give an estimate of 3 s, none 8 s (03-api.md section 4.6.2). Every device
+  of the double runs a current runner (KONZEPT E-89, ADR-1299: the hub gives no work to a device whose runner is below
+  the minimum version or unknown): it reports the hub's own `agent_hub.device.runner_version.MINIMUM`, stored through
+  the hub's `runner_version.record` as the live channel stores the header `Agent-Runner-Version` (when the device is
+  created and on every connection). It also gets the device class sold (`agent_hub.vm_size.SOLD`) once, while it has
+  none (ADR-1085 D15: a device without a class takes no work; a real runner's class comes from its first hardware
+  name). The double has no outdated device: its presence rows keep `runner_reported` false, so the hub's sweep of
+  outdated devices (`agent_hub.failover.outdated`) never looks at them.
+- `POST /devices/<id>/online {"online": bool}`: presence on or off; on is a connection - the device reports its
+  runner version again and gets its class if it has none (also a device `create_device` did not make, such as one
+  the suite enrolled through the web) - and also re-runs the scheduler for waiting sessions (what the hub does when a
+  device connects).
 - `GET /health`: `{"ok": true}` once the server listens.
 - `GET /tasks/<task id>/session`: the task's main session `{session_id, device_id, state}`.
 - `POST /sessions/<id>/transitions {"states": [...], "reason": str | null, "interval_ms": int}`: the transitions as
@@ -85,12 +94,13 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from agent_core.signing import request_text
-from agent_hub import signals
+from agent_hub import signals, vm_size
 from agent_hub.crypto import enroll as enroll_text
 from agent_hub.crypto import invite as invite_format
 from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.keys import Identity, ed25519_private, ed25519_sign
+from agent_hub.device import runner_version
 from agent_hub.device.keys import key_id_of
 from agent_hub.log.entries import entry_hash, sign_platform_entry
 from agent_hub.scheduler.core import LOAD_KEYS
@@ -378,8 +388,27 @@ class Director:
         # platform-log entries an older runner could not verify (ADR-060, ADR-079, ADR-096)
         with self.pool.connection() as connection, connection.transaction():
             connection.execute("UPDATE hub.device SET features = %s WHERE id = %s", (list(FEATURES), device_id))
+        # and the version of its runner (`Agent-Runner-Version`, KONZEPT E-89) and its class, also for a device created
+        # offline
+        self.report_runner(device_id)
         self.set_online(device_id, online)
         return device_id
+
+    def report_runner(self, device_id: str) -> None:
+        """The device's runner as a current runner reports it on a connection, for what decides placement:
+
+        - its version, the hub's `MINIMUM`, stored through the hub's `runner_version.record` as
+          `agent_hub.stream.presence.connect` stores the header `Agent-Runner-Version` (KONZEPT E-89: an unknown
+          version is below the minimum); the presence row's `runner_reported` stays false (module docstring);
+        - its device class once, while it has none (ADR-1085 D15: a device without a class takes no work): the class
+          sold (`agent_hub.vm_size.SOLD`), which a real runner gets from the chip of the first hardware name it reports
+          (`agent_hub.device.name_hint.record_name`). The double reports no hardware name, so the web keeps showing its
+          devices without a proposed name."""
+        with self.pool.connection() as connection, connection.transaction():
+            runner_version.record(connection, UUID(device_id), runner_version.Reported(runner_version.MINIMUM))
+            connection.execute(
+                "UPDATE hub.device SET vm_class = %s WHERE id = %s AND vm_class IS NULL", (vm_size.SOLD, device_id)
+            )
 
     def certified_seq(self, device_id: str) -> int:
         """The platform-log `seq` of the device's `device_certify`."""
@@ -422,6 +451,7 @@ class Director:
             else:
                 self.online.discard(device_id)
         if online:
+            self.report_runner(device_id)  # a connection: the runner names its version (before the scheduler runs)
             self.heartbeat(device_id)
             with self.pool.connection() as connection:
                 wgs = [

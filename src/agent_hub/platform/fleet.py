@@ -26,7 +26,10 @@ the only text is the reason a platform operator wrote for the `pause` of a devic
   `stale` (no sample or older than 60 s, `agent_hub.monitoring.read`), `cpu_share` (`cpu_ratio` of that sample over
   the CPUs, null without both or above 100 %), `group_counts` (its listed VMs per group) and `active` (the work its
   listed VMs carry now, `active_of`: `sessions`, the occupying sessions of its active agent VMs, and `vms`, its active
-  agent and work VMs; a pool, stopped, broken or stale VM is inventory, never active work).
+  agent and work VMs; a pool, stopped, broken or stale VM is inventory, never active work) and `work_starts` (the
+  central work starts that wait for it now with the age of the oldest and their reasons,
+  `agent_hub.capacity.starts.waiting`; null when none waits - they never count in `capacity.vms_queued`, the device's
+  own queue, which such a start never joins).
 - `vms`: the VMs of the listed devices, in device order, then by kind (`agent`, `pool`, `work`) and ID; at most
   `VMS_MAX` (`vms_truncated: true` when cut):
   - workgroup and pool VMs (`hub.vm`, not `deleted`): kind `agent` (it belongs to a workgroup) or `pool` (reserve, no
@@ -50,6 +53,11 @@ the only text is the reason a platform operator wrote for the `pause` of a devic
   the VMs whose fresh memory sample raised an alarm (`mem_alarms`, 08-monitoring.md section 1.1; a stale one counts no
   more), and the active work by the rule of `active_of`: the active VMs (`active_vms`) and the occupying sessions of
   the active agent VMs (`active_sessions`).
+- `hardware_total` (function `hardware_total`): the hardware of the listed devices (after the cap, so it sums the rows
+  the answer holds): `devices` the listed devices, `cpus` the sum of their logical CPUs (`capacity.cpus`) over the
+  `cpus_devices` that reported a count above zero, `memory_total_mib` the sum of their installed RAM
+  (`capacity.memory_total_mib`) over the `memory_devices` that reported it; a sum is null while no listed device
+  reported its figure. Never a share or a percentage.
 
 A VM is **active** (`is_active`) when its newest sample is fresh (`STALE_SECONDS`) and it is neither set aside
 (`broken`) nor stopping or stopped, and it carries work: an agent VM with at least one occupying session
@@ -71,6 +79,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub import vm_size
+from agent_hub.capacity import starts
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device import runner_version
 from agent_hub.errors import HubError
@@ -262,6 +271,24 @@ def _summary(connection: Connection, now: datetime, online_seconds: int) -> dict
     }
 
 
+def hardware_total(devices: Iterable[dict[str, Any]]) -> dict[str, int | None]:
+    """`hardware_total` (module docstring) over the listed `devices`, each with its `capacity` object: a figure counts
+    only when the device reported it above zero (`Capacity.of` makes a malformed one 0)."""
+    listed = list(devices)
+
+    def reported(key: str) -> list[int]:
+        return [value for device in listed if (value := int(device["capacity"].get(key) or 0)) > 0]
+
+    cpus, memory = reported("cpus"), reported("memory_total_mib")
+    return {
+        "devices": len(listed),
+        "cpus": sum(cpus) if cpus else None,
+        "cpus_devices": len(cpus),
+        "memory_total_mib": sum(memory) if memory else None,
+        "memory_devices": len(memory),
+    }
+
+
 def _size(cpus: int | None, memory: int | None, disk: int | None) -> dict[str, int | None]:
     return {"cpus": cpus, "memory_bytes": memory, "disk_bytes": disk}
 
@@ -374,8 +401,14 @@ def fleet(connection: Connection, user: UUID, now: datetime, online_seconds: int
         named_by[vm["device_id"]].append(vm["org_id"])
         counts[vm["device_id"]][vm["group"]] += 1
         mine[vm["device_id"]].append(vm)
+    waits = starts.waiting(connection, list(order), now)
     devices = [
-        {**device, "group_counts": counts[device["device_id"]], "active": active_of(mine[device["device_id"]])}
+        {
+            **device,
+            "group_counts": counts[device["device_id"]],
+            "active": active_of(mine[device["device_id"]]),
+            "work_starts": waits.get(device["device_id"]),
+        }
         for device in devices
     ]
     referenced = [
@@ -387,6 +420,7 @@ def fleet(connection: Connection, user: UUID, now: datetime, online_seconds: int
         "vms": vms,
         "orgs": orgs,
         "summary": _summary(connection, now, online_seconds),
+        "hardware_total": hardware_total(devices),
         **({"devices_truncated": True} if devices_cut else {}),
         **({"vms_truncated": True} if vms_cut or len(listed) > VMS_MAX else {}),
         **({"orgs_truncated": True} if orgs_cut else {}),

@@ -79,6 +79,10 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/pulls": "capped:1000",
     "/v1/orgs/{org}/pulls/changes": "capped:1000",
     "/v1/orgs/{org}/pulls/{owner}/{name}/{number}": ONE,
+    # ADR-1516: the organization's one setting of at most `pulls.overview.MAX_REPOS` (50) repositories, and one count
+    # per repository of that setting
+    "/v1/orgs/{org}/pull-overview": "capped:50",
+    "/v1/orgs/{org}/pulls/open-counts": "capped:50",
     # ADR-1035 amendment 1: the caller's own ignored pull requests, `pulls.ignores.IGNORE_MAX` per person and org
     "/v1/orgs/{org}/pulls/ignores": "capped:500",
     # ADR-1088 section 13: one `auto_fix` per named pull request, 1 to 50 named (`agent_hub.autofix.routes.PULLS_MAX`)
@@ -98,6 +102,8 @@ BOUNDS: dict[str, str] = {
     "/v1/device/sessions/{session}/orchestrator": "structural: one session's owner, request and newest pairing",
     "/v1/device/state": "structural: the device's assignments, sessions and VMs, bounded by its capacity",
     "/v1/device/tasks/{task}": "capped:100",
+    # ADR-080 clarification of 2026-12-16: the task's ci.check events, `before` and `limit` of the contract
+    "/v1/device/tasks/{task}/ci": "paged",
     # ADR-940 section 8 (P2): one sealed check version (at most agent_guest.monitor.SCRIPT_MAX, 256 KiB, before
     # sealing) and one run's sealed result and state (agent_hub.monitor.routes.REPORT_BODY_MAX bounds what was stored)
     "/v1/device/tasks/{task}/monitor/check/{version}": ONE,
@@ -121,6 +127,8 @@ BOUNDS: dict[str, str] = {
         "structural: the newest version of each central secret sealed to the asking central executor (administrative"
         " set of the operator)"
     ),
+    # ADR-538 section 4c: the newest version of every build rule, each signed by the platform root one by one
+    "/v1/platform/build-rules": "structural: the operator's build rules, each signed by the root (administrative set)",
     "/v1/github-identities/{id}": ONE,
     "/v1/subscriptions/{id}": ONE,
     # SUB-LIMITS: at most refusals.PAGE limits a page, the older ones with `next_cursor`
@@ -140,6 +148,8 @@ BOUNDS: dict[str, str] = {
     "/v1/health": ONE,
     # 200: at most the 2 reasons space_unknown and space_low; the 503 detail: at most the 9 reasons of its closed list
     "/v1/health/backup": "structural: one object (at most 2 reasons in the 200 body, at most 9 in the 503 detail)",
+    # one line per pair of the hub's fixed words of cause and blocker (`agent_hub.health.subscriptions`)
+    "/v1/health/subscriptions": "structural: one object (one count per cause and blocker of the hub's fixed words)",
     "/v1/me": "structural: the user's memberships and passkeys (administrative actions)",
     "/v1/me/agents": "structural: the user's agents (each one a confirmed pairing)",
     # HOME-TOTALS: one entry per membership, complete like the memberships of `GET /v1/me`
@@ -256,6 +266,14 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/boards/{board}/view": "capped:100",  # LIVE_COLUMNS columns of CARDS cards (the window's LIMIT)
     "/v1/orgs/{org}/boards/{board}/columns/{column}/cards": "paged",
     "/v1/orgs/{org}/boards/{board}/lanes": "paged",
+    # ADR-906 section 4 (WM-07), agent_hub.workplan: the sprints of a board by `before` and `limit` (LIST_MAX 200); one
+    # sprint; its health (three categories); the backlog: LIVE_SPRINTS sprints of SPRINT_ROWS tasks and BACKLOG_ROWS
+    # tasks (the LIMITs of its statements); a part of it by `cursor` and `limit` (PAGE_MAX 200)
+    "/v1/orgs/{org}/boards/{board}/sprints": "paged",
+    "/v1/orgs/{org}/sprints/{sprint}": ONE,
+    "/v1/orgs/{org}/sprints/{sprint}/health": "structural: the figures of one sprint per category (closed list)",
+    "/v1/orgs/{org}/boards/{board}/backlog": "capped:110",
+    "/v1/orgs/{org}/boards/{board}/backlog/tasks": "paged",
     # ADR-1049 section 7, agent_hub.milestones.service: `cursor` and `limit` 1..50 (PAGE_MAX)
     "/v1/orgs/{org}/milestones": "paged",
     # one milestone with its live scope: PRS_MAX 100 pull requests, TASKS_MAX 100 tasks, ITEMS_MAX 50 items
@@ -317,6 +335,9 @@ BOUNDS: dict[str, str] = {
     # ADR-1106: the one live booking (`hub.mac_booking_live`) with its newest HOLDERS_MAX (100) holders and at most 200
     # agents (`agent_hub.macbooking.store.agents`, LIMIT 200)
     "/v1/workgroups/{wg}/mac-booking": "capped:200",
+    # ADR-1433: every open merge order (at most `automerge.orders.MAX_OPEN`, 50) and the newest `ENDED_SHOWN` (100)
+    # ended ones, `cut` when older ended orders exist
+    "/v1/workgroups/{wg}/merge-orders": "capped:150",
     "/v1/workgroups/{wg}/pr-links": "paged",
     "/v1/workgroups/{wg}/pr-links/{epoch}/{tag}": ONE,
     # ADR-650: at most 1000 rows, 100 tasks and 200 sessions per task, each cut said with its `*truncated` flag

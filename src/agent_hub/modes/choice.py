@@ -1,11 +1,13 @@
 """Who switches a working mode on through a person route, and how (ADR-098 section 3; `agent_hub.modes.routes`).
 
 `person_choice`: a browser session chooses for its user (`web`); an agent of a person outside the platform for its
-user (`tool`). An agent whose pairing belongs to a session (`hub.agent.session_id`, the main orchestrator on platform
-hardware, ADR-082 section 6) is a session: `403 mode_needs_instruction` - unless it passes on a mode that its own
-task has, whose catalogue entry has `passes_on`, to a task it created itself (the task's first `task.meta` event in
-the scope of the task's workgroup, in the hub's receipt order `scope_seq`, is the agent's); that is recorded
-`inherited` with the originating task and the chooser of the originating record.
+user (`tool`), and so does the user's hosted orchestrator (`agents.scope.orchestrator_agent`), which acts for its user
+on the user's word (ADR-1528). Any other agent whose pairing belongs to a session (`hub.agent.session_id`, a main
+orchestrator made from a session on platform hardware, ADR-082 section 6) is a session (`session_agent`): `403
+mode_needs_instruction` - unless it passes on a mode that its own task has, whose catalogue entry has `passes_on`, to
+a task it created itself (the task's first `task.meta` event in the scope of the task's workgroup, in the hub's
+receipt order `scope_seq`, is the agent's); that is recorded `inherited` with the originating task and the chooser of
+the originating record.
 
 `choose`: switch on the modes a person route names (task creation with `modes`, `PUT /v1/tasks/{task}/modes/{mode}`)
 in the caller's transaction; modes named together satisfy each other's needs. `announce`: the `task` frame and
@@ -18,6 +20,7 @@ from collections.abc import Collection
 from typing import Any, cast
 from uuid import UUID
 
+from agent_hub.agents.scope import orchestrator_agent
 from agent_hub.auth.keys import Principal
 from agent_hub.errors import HubError
 from agent_hub.http.context import HubContext
@@ -46,6 +49,13 @@ def session_of_agent(connection: Any, principal: Principal) -> UUID | None:
     return None if row is None or row[0] is None else cast(UUID, row[0])
 
 
+def session_agent(connection: Any, principal: Principal) -> bool:
+    """Whether the principal acts as a platform session: an agent whose pairing belongs to a session, other than the
+    user's hosted orchestrator, which acts for its user (ADR-1528). The routes that keep a step from sessions - a
+    working mode, auto-merge, a merge order, auto-fix - ask this."""
+    return not orchestrator_agent(principal) and session_of_agent(connection, principal) is not None
+
+
 def _created_by(connection: Any, task_id: UUID, agent: object) -> bool:
     """The task's first `task.meta` in the scope of the task's own workgroup, in the order the hub received it
     (`scope_seq`), is the agent's."""
@@ -61,7 +71,7 @@ def person_choice(connection: Any, principal: Principal, task_id: UUID, mode: Mo
     """Who switches `mode` on for the task, and how (module docstring)."""
     if principal.kind != "agent":
         return Choice(chosen_by=user, way=store.WEB), Actor("user", user)
-    session = session_of_agent(connection, principal)
+    session = None if orchestrator_agent(principal) else session_of_agent(connection, principal)
     if session is None:
         return Choice(chosen_by=user, way=store.TOOL), Actor("user", user)
     origin = connection.execute("SELECT task_id FROM hub.session WHERE id = %s", (session,)).fetchone()

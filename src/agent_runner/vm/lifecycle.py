@@ -456,6 +456,7 @@ class VmManager:
                 report[name] = value
         for provider in registry.capacity_reports():
             report.update(await provider(env.db))  # the areas' own counters (ADR-325: the dedicated Macs)
+        report.update(await env.figures())  # the work VMs' disk figures (WORK-DISK.md), measured only
         return report
 
     def _golden_awaited(self) -> bool:
@@ -521,8 +522,9 @@ class VmManager:
         logged (`vm.placement`) and counted (`placements`). A resume (`bond.vm_id`: the session has a VM already; it is
         not booked here, `prompts.resume` moves its row once the guest took it) is held on the chosen VM instead
         (`VmEnv.held`) until its guest runs it, so concurrent placements see its room taken (ADR-364 addendum 1).
-        `task_id` is the session's task: a refusal for lack of capacity names it in the device's VM start queue
-        (`admission.requesting`, VM-QUEUE), and a placement that ends with a VM ends the task's hold there
+        `task_id` is the session's task: with it (or `dedicated`) a refusal for lack of capacity goes back to the hub at
+        once and leaves no hold in the device's VM start queue (`admission.requesting` with `central`, WORK-START: the
+        hub keeps the order of the task's starts), and a placement that ends with a VM ends a hold there
         (`admission.placed`)."""
         try:
             await asyncio.wait_for(self._reconciled.wait(), RECONCILE_WAIT_S)

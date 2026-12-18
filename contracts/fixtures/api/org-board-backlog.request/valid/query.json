@@ -1,0 +1,4 @@
+{
+  "query": "{\"where\":{\"field\":\"points\",\"op\":\"IS EMPTY\"}}",
+  "tz": "UTC"
+}

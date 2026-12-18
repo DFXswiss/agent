@@ -182,6 +182,10 @@ async def _no_reclaim(_need_mib: int) -> int:
     return 0
 
 
+async def _no_figures() -> dict[str, int]:
+    return {}
+
+
 async def _room_unmeasured(_row: VmRow) -> Room:
     """Without a measuring collaborator (`vm.room.checker`, set by `vm.tasks`) a running VM has room."""
     return Room(True)
@@ -291,6 +295,9 @@ class VmEnv:
     other_usage: Callable[[], Awaitable[Usage]] = _no_usage
     reclaim: Callable[[int], Awaitable[int]] = _no_reclaim
     """Ask the other areas to give back the MiB a workgroup VM needs (their `RECLAIM`, ADR-059 addendum 4)."""
+    figures: Callable[[], Awaitable[Mapping[str, int]]] = _no_figures
+    """The other areas' measured counters of the heartbeat's capacity that need the daemon's context (their `FIGURES`,
+    `registry.capacity_figures`: the disk figures of a work start, WORK-DISK.md); default: none."""
     session_room: Callable[[VmRow], Awaitable[Room]] = _room_unmeasured
     """The measured room of a running VM for one more session (`vm.room.checker`; default: room)."""
     placements: dict[str, int] = field(default_factory=dict)
@@ -470,14 +477,19 @@ class VmEnv:
             claimed = await records.transition(self.db, row.id, expect, state="deleted")
             if claimed is None:
                 return None
-            await self.emit(claimed)
-            await self.destroy(row.lima_name)
-            deleted = claimed
-        else:
-            await self.destroy(row.lima_name)
-            deleted = await self.set_state(
-                row, "deleted", report=None if replaced_by is None else {"replaced_by": replaced_by}
-            )
+            return await self.finish_delete(row, claimed)
+        await self.destroy(row.lima_name)
+        report = None if replaced_by is None else {"replaced_by": replaced_by}
+        return await self._forget(row, await self.set_state(row, "deleted", report=report))
+
+    async def finish_delete(self, row: VmRow, claimed: VmRow) -> VmRow:
+        """The rest of a deletion whose row was claimed `deleted` already (`delete` with `expect`, `Pool.claim_ready`):
+        report the state, destroy the instance, remove its token file and journal cursor."""
+        await self.emit(claimed)
+        await self.destroy(row.lima_name)
+        return await self._forget(row, claimed)
+
+    async def _forget(self, row: VmRow, deleted: VmRow) -> VmRow:
         self.tokens.remove(row.id)
         self.tokens_read.pop(row.id, None)
         await cursor.delete_cursor(self.db, row.id)
@@ -744,6 +756,30 @@ class Pool:
         rows = await records.disk_promised(self.env.db, allocated)
         other = (await self.env.other_usage()).disk_gib
         return disk_room_gib(total, rows + other + self.disk_in_flight())
+
+    async def ready_disk_gib(self) -> int:
+        """GiB of disk the ready pool VMs hold (state `pool`: unassigned, no workgroup and no session; a VM that boots
+        has no row yet): what `claim_ready` can give back. Only measured and reported (WORK-DISK.md)."""
+        return sum([await records.disk_of(self.env.db, row.id) for row in await records.live(self.env.db, "pool")])
+
+    async def claim_ready(self) -> Callable[[], Awaitable[None]] | None:
+        """Give the disk of the oldest ready pool VM back on the hub's order (the grant of a work start that only the
+        pool's disk lets fit, WORK-DISK.md): its row is claimed `deleted` from the state `pool` alone (a VM a session
+        just took is `assigning` and never claimed), so its disk counts as free at once. The caller holds `slot_lock`
+        and books its own VM in the same hold, so no refill takes the disk meanwhile (`missing` reads the disk room
+        under the same lock and finds none while the work VM holds it). Returns the rest of the deletion, which the
+        caller runs after it left the lock; None when no ready pool VM is left."""
+        for row in await records.live(self.env.db, "pool"):
+            claimed = await records.transition(self.env.db, row.id, ("pool",), state="deleted")
+            if claimed is None:
+                continue
+            self.env.log("vm.pool_yielded", {"vm_id": row.id, "disk_gib": await records.disk_of(self.env.db, row.id)})
+
+            async def finish(row: VmRow = row, claimed: VmRow = claimed) -> None:
+                await self.env.finish_delete(row, claimed)
+
+            return finish
+        return None
 
     async def missing(self, golden: GoldenRef | None) -> int:
         """Clones to start now: up to POOL_SIZE, at most 2 in flight, only into free slots."""

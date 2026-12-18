@@ -139,6 +139,11 @@ describe('the overview of the AI value', () => {
       hub(() => answerOf()),
     );
     await loaded();
+    // a phone's page keeps within the height of a landing page (06-web.md section 12.3c C2): its blocks 12 px apart,
+    // from `md` 16 px, with one gap class per width
+    const page = screen.getByTestId('value.page');
+    expect(page).toHaveClass('gap-3', 'md:gap-4', 'lg:max-w-7xl');
+    expect(page).not.toHaveClass('gap-4');
     fireEvent.click(screen.getByTestId('value.view.api'));
     expect(address()).toBe(`${VALUE}?view=api`);
     await waitFor(() => expect(screen.getByTestId('value.headline')).toHaveAttribute('data-view', 'api'));

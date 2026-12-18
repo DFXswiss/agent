@@ -405,6 +405,13 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'groups of one device and the orgs one platform device serves (administrative assignments); the devices are ' +
       'a ResponsiveTable of at most 10 rows and a WindowedList on their sub-page, the VMs of a group a WindowedList',
   },
+  'src/ui/screens/platform-fleet/WorkStarts.tsx': {
+    count: 1,
+    reason:
+      'the reasons of the central work starts of one device: the closed set of six reasons of the fleet contract ' +
+      '(WORK-DISK), each named once; the devices with waits are a ResponsiveTable of at most 10 rows and a ' +
+      'WindowedList on their sub-page',
+  },
   'src/ui/screens/monitoring/EntityCharts.tsx': {
     count: 1,
     reason: 'the charts of one entity kind (closed list)',
@@ -533,7 +540,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'their rows: every loaded row counted, a sliding window of MAX_ROWS (200) of them rendered at a time ' +
       '(RowWindow.tsx: "Previous 200" and "Next 200", a collapsed group none); "Load more" pages as the windowed list ' +
       'does; the four fixed board columns and the board cards from ' +
-      'the shared WindowedList window (at most MAX_ROWS)',
+      'the shared WindowedList window (at most LIST_MAX_ROWS)',
   },
   'src/ui/screens/audit/AuditView.tsx': {
     count: 4,
@@ -694,10 +701,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'page (at most OVERVIEW_LIMIT = 10; the whole list is a WindowedList on its sub-page, FullListPage)',
   },
   'src/ui/calm/ResponsiveTable.tsx': {
-    count: 3,
+    count: 4,
     reason:
-      'a real table of the first rows of a list on a landing page (at most OVERVIEW_LIMIT = 10): the header cells ' +
-      'and the cells of its columns (a closed list of its caller) and the rows',
+      'a real table of the first rows of a list on a landing page (at most OVERVIEW_LIMIT = 10): the header cells, ' +
+      'the cells of its columns and the cells of its one footer row (each the closed list of columns of its caller) ' +
+      'and the rows',
   },
   'src/ui/calm/FilterBar.tsx': {
     count: 4,

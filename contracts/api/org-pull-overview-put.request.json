@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-pull-overview-put.request.json",
+  "title": "PUT /v1/orgs/{org}/pull-overview request",
+  "description": "Set the organization's ordered list of repositories of the open pull request overview (ADR-1516 section 1; org:admin): the whole list, each owner/name once in any case, at most 50 (more is 400 request_invalid, the request's shape); a malformed or repeated entry is 400 params_invalid at its pointer; an unchanged list writes nothing.",
+  "type": "object",
+  "properties": {
+    "repos": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": ["repos"],
+  "additionalProperties": false
+}

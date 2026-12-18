@@ -1531,7 +1531,7 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   On `grant` the runner makes one physical check with its own admission (below, §3.8); a start that does not fit gives the grant back with `refuse`, and the hub decides again.
   On `moving` the hub has asked to release the task's session to another device (§6.7), and the request waits for that.
   A poll the hub does not answer (transport, 429, 5xx) is asked again with the same ticket and action; a refusal of the hub (an older hub without the route answers 404) ends the request with `workvm_unavailable`, retryable.
-  At `WORKVM_QUEUE_SECONDS` the request answers `timeout` (retryable, `retry_after` `WORKVM_QUEUE_SECONDS` + 61 s); a cancel, a failure or the end of the boot closes the ticket with `close`.
+  At `WORKVM_QUEUE_SECONDS` the request answers `timeout` (retryable, `retry_after` 61 s, `ASK_AGAIN_S`: no place is kept on the runner, and the next request asks the hub again at once); a cancel, a failure or the end of the boot closes the ticket with `close`.
   A request that can start only on this device - the resume of a stopped VM in its own slot, a login VM - gets one physical check without a ticket; without room it answers `timeout`, retryable, and a stopped VM keeps its disk.
   A central image build carries the hub's placement already and reports a refusal through the build protocol.
   Places, the estimate, the `runner.workvm_wait` mirror and the FIFO order below remain only for a runner without a hub (`Deps.start_request` None, the harnesses).
@@ -4304,7 +4304,8 @@ prompt - a main session by the prompt delivery (`prompts.deliver.Deliverer.wake_
 controller with its limits and harness line (`subagents.turns.Turns.wake_child`), both through
 `prompts.resume.Resumer.wake` (a wake to be tried again before its request went to the guest puts the session back to
 `suspended` when that wake moved it out of `suspended`, never a session that was `resuming` already), its `resuming`
-transition with the reason `terminal_wake`, kept as the row's
+transition with the reason `terminal_wake` (a resume by `prompts.wake.wake_vm` for a monitor run or a platform prompt
+carries `platform_wake` and ends the same way, ADR-1495 section 7), kept as the row's
 `resume_reason` - and its pane awaited (180 s): once its guest reports the
 resumed agent ready (`prompt_delivering`, no transition from `resuming`) the journal makes it `idle`
 (`sessions/journal.py`), also when the window closed meanwhile; else `failed no_terminal`.
@@ -6161,7 +6162,7 @@ The guest calls, as
     `orchestrator_starting` in the phases `starting` and `waiting`, whose main session is on its way, `not_orchestrator` in `ended`, `stopping` and `closed`) and sends the text as a `prompt` of that task with `channel: "telegram"` and the event ID `prompt_id` (`tasks.send_prompt`, through the relay;
     ADR-706) with `running_only`, so the hub never starts a main session or reopens the task for it: a main session that ended or a task closed after the check is the hub's `409 orchestrator_unavailable` (`not_running`, decided under the task's locks, nothing stored), answered `not_orchestrator` - a Telegram text never restarts an ended orchestrator by construction;
     the hub's `409 event_conflict` for that ID (the update's prompt was handed over before, by this device after a lost answer or by another device that served the bot) is `prompt_taken`.
-    Not a command of `relay.SESSION_ALLOWED`: the model cannot run it
+    A command of `relay.SESSION_REFUSED` but for the guest's exact command line: the model cannot run it
 - Command: `agent-platform mcp --socket <path>`
   - stdin → result: serves `POST /mcp` (HTTP/1.1, JSON-RPC 2.0, JSON answers, `202` for notifications) on the unix socket `<path>` (mode `0666`; the directory guards it) until `SIGTERM`
 
@@ -6183,8 +6184,9 @@ Claude Code gets the server (`orchestrator`, tools
 claim (the reload once idle, then every launch of the claimed session, also its resume after a pause in the same VM;
 the route answers while the session starts or runs); Claude Code never starts the tool.
 In session mode the tool runs only the guest's own command lines (`pair
---session [--handover]`, `mcp --socket <path>`, `telegram-prompt --session`) and an allow-list of hub commands that print (`relay.SESSION_ALLOWED`:
-no local login, browser, pairing, registration, recovery or installation, no secret printed into the session, no
+--session [--handover]`, `mcp --socket <path>`, `telegram-prompt --session`) and every command its user may run, but
+those of the deny-list `relay.SESSION_REFUSED` (ADR-1528: the person's passkey, account-security and approval steps,
+and the commands that act on this computer - no local login, pairing, registration, recovery, installation, window or
 long-running server), and refuses every option that writes or reads a path (`--output`, `--config`, and since ADR-908
 `--file`; also abbreviated, as the parser takes any unambiguous prefix, `relay.path_option`): the session cannot make the
 account overwrite its own key store, nor attach it to a prompt.
@@ -6815,10 +6817,9 @@ at most 10 minutes are transcribed (`VOICE_TOO_LONG`), the voice message could n
 The runner tables hold IDs, offsets, states and counters, never a token, a text, audio or a
 transcript;
 Telegram texts are ordinary task events with the task's retention.
-The bridge adds no right but one: the profile
-`orchestrator` and `relay.SESSION_ALLOWED` are unchanged (ADR-706 §8), and since ADR-908 `relay_allowed` (with the
-hub's `ORCHESTRATION_WRITES`) admits the upload and the commit of a prompt's attachments, so a Telegram picture or file
-reaches the orchestrator and goes on to the task it creates; `--file` stays refused in session mode.
+The bridge adds no right: the profile `orchestrator` is unchanged (ADR-706 §8), the orchestrator's rights on the
+hub are its user's (ADR-1528), the runner relays its requests unchanged, and a Telegram picture or file reaches the
+orchestrator and goes on to the task it creates with `--attach`; `--file` stays refused in session mode.
 
 ## 18. Local sessions (removed from the runner; ADR-308 second revision; removed entirely by ADR-484)
 

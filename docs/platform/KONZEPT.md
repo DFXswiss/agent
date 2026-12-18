@@ -544,6 +544,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Ubuntu-VM an und kann darin alles (root, installieren, Programme, Tests, Builds, Internet, Browser); die VM ist nach
   außen dicht und enthält keine Zugangsdaten der Plattform (GitHub bleibt bei den kontrollierten
   Plattform-Operationen), und eine Session sagt nie, sie könne etwas nicht ausführen.
+  Geändert durch [E-90](#e-90) (2026-12-18): die Tests eines Agenten für ein privates Repository laufen nicht in der Arbeits-VM, sondern in den kurzlebigen Testläufen von `test.run`; alles andere bleibt erlaubt.
 - **Wortlaut:** „ich will dass meine ki sessions alles tun können, die sollen vollständig produktiv sein! zwingend!
   die Session selbst ist nur eine session, aber wenn ein ki agent sowas wie eine software ausführen will oder so muss
   der ki agent eine ubuntu vm anfordern können, dann bekommt er zugriff auf eine separate isolierte ubuntu vm in einem
@@ -1499,9 +1500,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   ([spec/11-agent-access.md](spec/11-agent-access.md) §6); die Passkey-Zustimmung des Menschen zu einem neuen
   Hauptorchestrator seines Kontos ([Idee 34](#k-idee-34), [A3](#a-3), [E-27](#e-27)); das Lösen einer Prüfung für
   Menschen, das nie ein Agent übernimmt ([E-39](#e-39)).
-- **Umsetzung:** teils – die Funktionsgleichheit ist gebaut ([ADR-056](adr/056-delegated-agent-access.md),
-  `agent_hub/agents/scope.py`, [agent-parity.md](agent-parity.md)); zwei ungeschriebene Ungleichbehandlungen stehen
-  unter [Offene Abweichungen](#d-offen).
+- **Umsetzung:** die Funktionsgleichheit ist gebaut ([ADR-056](adr/056-delegated-agent-access.md),
+  `agent_hub/agents/scope.py`, [agent-parity.md](agent-parity.md)).
+  Seit dem Entscheid des Owners vom 2026-12-17 ([ADR-1528](adr/1528-the-hosted-orchestrator-may-do-what-its-user-may.md)) darf auch der gehostete Orchestrator alles, was sein Nutzer darf.
+  Seine geschriebenen Ausnahmen sind dort abschließend genannt: Passkey, Sicherheit des Kontos, Zustimmungen der Person und Befehle, die auf dem eigenen Rechner des Werkzeugs wirken.
   **Die geschriebenen Ausnahmen sind durch [E-55](#e-55) neu gefasst**
   (2026-12-04, [ADR-563](adr/563-one-account-model.md) §10.5): (a) eine WebAuthn-Zeremonie braucht einen
   Authenticator – eine Eigenschaft der Methode Passkey, nicht einer Art von Konto; (b) einen neuen Hauptorchestrator
@@ -2267,6 +2269,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Für `staging` → `main` ändert sich nichts.
 - **Seit 2026-12-16 [ADR-1065](adr/1065-a38-test-and-review-protocol.md)** (Abschnitt 8, Entscheid des Owners, wörtlich: „das scheint mir ein fehler zu sein“ zu Suiten, die auf einen Start von Hand warten):
   In `DFXswiss/agent` startet das Release-Gate jede aufwendige Suite auf dem neuesten Head von `staging` selbst, einmal pro Head, auf GitHub Actions.
+  Seit 2026-12-17 (Abschnitt 9) führt der Push nach `staging` die aufwendigen Suiten als aufgerufene Workflows eines Laufs von `release suites` aus, dessen Jobs in den Checks des Release-Pull-Requests stehen; der Start durch das Release-Gate bleibt der Rückfall.
   Der Pflichtlauf des Release-Pull-Requests endet grün, und den Merge nach `main` hält allein der Status `release gate`.
 - **Seit 2026-12-17 [ADR-1478](adr/1478-coordinator-light-checks-on-push.md)** (Entscheid des Owners, wörtlich: „macht das alles sinn? falls ja dann go“):
   ADR-902 ist eng gelockert: eine Aufgabe in der Arbeitsweise `coordinator` startet die leichten Prüfungen ihres eigenen Branches (nie eines Forks) beim Push mit `github.workflow_dispatch`, parallel zu Review 1 und ohne das Label `ci`, solange der Schalter `coordinator_light_on_push` an ist.
@@ -2390,6 +2393,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   - **Geltungsbereich:** Solange der Schalter `start_device_capacity` (`src/agent_hub/features.json`) an ist, stehen das Diagramm „Netto frei im Verlauf“ der Geräte und die zwei Stunden-Diagramme auch auf der Startseite `/o/:org`, offen und je unter einer eigenen Überschrift („Abos: netto frei“, „Geräte: netto frei“).
     Sie kommen aus denselben Antworten des Hubs und aus denselben Komponenten wie auf der Monitoring-Seite; nichts wird ein zweites Mal berechnet.
   - **Umsetzung:** [ADR-1291](adr/1291-device-capacity-on-the-start-page.md); die Prüfung `web/tests/ui/one-place.test.tsx` nennt die beiden Module von `CapacityChart` mit diesem Entscheid als Grund.
+- **Keine Ausnahme (2026-12-18) – Offene Pull Requests je Repository:**
+  - **Wortlaut** (Entscheid des Auftraggebers zum Release #1560, Befund B2, wie der Auftrag ihn weitergab): „NO exceptions for open pull request overview“ · „Apply normal C2 C3 C14 E-61 rules to /o/:org/open-pulls“
+  - **Geltungsbereich:** Die Ausnahme vom 2026-12-17 (#1516) ist aufgehoben.
+    Die Seite `/o/:org/open-pulls` ist eine ruhige Seite wie jede andere, ihre ganze Tabelle steht auf der Unterseite `/o/:org/open-pulls/all`.
+    Ihre Zahl der offenen Pull Requests laut GitHub ist eine eigene Kennzahl, nicht die Zahl „Offen“ der Seite „Repositories“ (die nur gezählte Pull Requests der Kern-Repositories nennt); jede steht an genau einem Ort, und keine Seite zeigt die der anderen.
+  - **Umsetzung:** [ADR-1516](adr/1516-open-pull-request-overview-from-an-organization-setting.md) §4.
 
 <a id="e-62"></a>
 
@@ -4042,6 +4051,26 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Ergänzt [E-76](#e-76) (das Gerät entscheidet nichts) und [E-78](#e-78) (gleiche, austauschbare Geräte).
 - **Umsetzung:** gebaut – [ADR-1299](adr/1299-no-work-for-a-device-below-the-minimum-runner-version.md), ohne Feature-Schalter.
 
+<a id="e-90"></a>
+
+### E-90 – Vier getrennte Umgebungen: Steuerung, Entwicklung, kurzlebige Tests, unabhängige CI
+
+- **Datum:** 2026-12-18
+- **Regel:** Die Arbeit eines Agenten läuft in vier getrennten Umgebungen.
+  1. **Steuerung:** die Session des Agenten (KI und Steuerung), ohne eigene Ausführung.
+  2. **Entwicklung:** die Ubuntu-Arbeits-VM von `workvm_exec` zum Bearbeiten, Bauen, Formatieren und Ausprobieren; eine neue Arbeits-VM ohne Grössenangabe hat 1 Kern ([E-84](#e-84) Punkt 2).
+  3. **Tests:** jeder Test, den ein Agent für ein privates Repository startet, läuft in einer frischen, kurzlebigen Test-VM von `test.run` ([ADR-080](adr/080-test-runs-as-operations.md)), nie in der Arbeits-VM; die Plattform weist einen erkennbaren Testbefehl in `workvm_exec` ab und nennt `test.run`.
+  4. **CI:** die Prüfungen der Pull Requests laufen unabhängig davon (GitHub Actions, CI-Läufe des Hubs) und bleiben unverändert.
+  Ausdrückliche Grössen eines Aufrufs oder einer Deklaration bleiben, ebenso die Grössen der Testläufe und der CI; laufende VMs werden nicht verkleinert.
+  Die Erwartung, dass 1 Kern danach für etwa 90 % der Entwicklungsarbeit reicht, ist eine Annahme, keine Grenze.
+- **Wortlaut:** „Owner decision: separate AI/control, Ubuntu development, short-lived test and independent CI environments.
+  Owner expects one core sufficient for ~90% after offloading tests (hypothesis, not a quota).“
+  (Auftrag vom 2026-12-18, über den Agenten erteilt.)
+- **Bezug:** Ändert [E-08](#e-08) für Tests: die Arbeits-VM erlaubt weiter alles ausser Tests, die die Plattform als solche erkennt; ändert die Auslegung [A6](#a-6) entsprechend.
+  Ergänzt [E-84](#e-84) Punkt 2.
+  Die Tests eines öffentlichen Repositories laufen weiter auf GitHub Actions ([ADR-552](adr/552-tests-of-public-repositories-run-on-github-actions.md)); einen gezielten Test eines öffentlichen Repositories darf eine Session weiter in der Arbeits-VM untersuchen.
+- **Umsetzung:** gebaut – [ADR-1594](adr/1594-agent-tests-run-in-test-vms.md), hinter dem Schalter `tests_in_run_vm` (`src/agent_hub/features.json`).
+
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
 **Dies sind Auslegungen, keine Entscheide des Auftraggebers.**
@@ -4083,6 +4112,7 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
   Grenze kommt eine klare Meldung ([E-02](#e-02)).
 <a id="a-6"></a>
 - **A6 – Ausführung:** Die Arbeits-VM bleibt frei ([E-08](#e-08)).
+  Seit [E-90](#e-90) (2026-12-18) laufen die Tests eines Agenten nicht mehr in ihr, sondern in den Testläufen.
   Zusätzlich kommen Testläufe in Wegwerf-VMs und
   Browserwerkzeuge mit Live-Bild als Plattformoperationen ([Idee 27](#k-idee-27), [Idee 28](#k-idee-28)); Ergebnisse,
   Logs und Exit-Codes werden außerhalb der VM gespeichert.
@@ -4488,17 +4518,6 @@ ist eine erfasste Ausnahme mit ihrem Grund.
 - Regel / Stelle: [E-32](#e-32) Arbeitsweisen
   - Gebauter Stand heute: Werkzeug `agent`, alter Hub und die Werkzeuge, mit denen die Plattform gebaut wird, laufen lokal; es gibt keine wählbare Arbeitsweise; A38 kann die Slots nicht auf Programme verschiedener Anbieter legen (nur Claude Code, [§4 Punkt 6](#k-4-b6))
   - Schließt: Pakete nach [ADR-098](adr/098-working-modes.md) §9
-- Regel / Stelle: [E-49](#e-49) Arbeitsweise einschalten im gehosteten Orchestrator
-  - Gebauter Stand heute: Eine Person schaltet eine Arbeitsweise im Web ein.
-    Eine Plattform-Session und ihr Agent tun das nur über die Operation `task.mode` mit dem Zitat der Anweisung ([ADR-098](adr/098-working-modes.md) §3).
-    Der gehostete Orchestrator darf aber nur seine lesenden Nachschlage-Operationen ausführen, nicht `task.mode` ([ADR-320](adr/320-hosted-orchestrator.md) §3, [ADR-912](adr/912-orchestrator-reads-code-and-web-pages.md)) und kann deshalb eine Arbeitsweise auch auf ausdrückliche Anweisung seiner Person nicht einschalten (ausser den Arbeitsweisen, die seine eigene Aufgabe weitergibt).
-    Auflistung, Ausschalten und Weitergeben sind freigegeben.
-    Vorläufig gilt die geschriebene Ausnahme in [ADR-320](adr/320-hosted-orchestrator.md) §3: Der Orchestrator verweist die Person zum Einschalten auf das Web.
-    Varianten: (A) Das Profil `orchestrator` bekommt genau die Operation `task.mode`, nur für andere Aufgaben als die eigene.
-    Die Zitatprüfung des Runners lässt nur die Anweisung der Person einschalten.
-    (B) Die Ausnahme bleibt dauerhaft.
-    Empfehlung: A. Das Einschalten auf ausdrückliche Anweisung gehört zum Verwalten anderer Sessions, die Zitatprüfung schliesst eigenmächtiges Einschalten aus, und nur so ist der Agent der Person gleichgestellt (E-49)
-  - Schließt: Entscheid des Owners offen
 - Regel / Stelle: [E-50](#e-50) Zugangsdaten eines Benutzers auf einem neuen Gerät
   - Gebauter Stand heute: teils – Plattform-Geräte: jeder `CK`, den irgendein Plattform-Gerät hält, wird für den Plattform-Schlüssel eingepackt, und jedes zertifizierte Plattform-Gerät öffnet ihn sofort ([ADR-470](adr/470-platform-key.md), [spec/04-crypto.md](spec/04-crypto.md) §4.15).
     Offen: `CK` einer Person, den noch kein Plattform-Gerät hält, packt erst der Browser bzw. das Agent-Werkzeug der Person ein (ADR-470 §6 b); Geräte einer Organisation bekommen `CK` weiter nur über einen Halter (W2)

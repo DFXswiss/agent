@@ -29,7 +29,9 @@ test('the task tab shows the task rows and links the referenced events @R-7.6', 
     .evaluateAll((items) => items.map((a) => a.getAttribute('href')));
   expect(links.length).toBeGreaterThan(0);
   expect(new Set(links)).toEqual(new Set([`/o/${user.org}/t/${task}`]));
-  await expect(rows.getByTestId('audit.row.task').first()).toHaveText('Audit this task');
+  // the audit's task names carry the handle before the title (work management on in the suite's hub; 06-web.md
+  // section 12.3a)
+  await expect(rows.getByTestId('audit.row.task').first()).toHaveText('#1 Audit this task');
   // a session event of the task links to the session detail
   const sessionEvent = page.locator(`[data-testid="audit.row.event"][href="/o/${user.org}/s/${main.session_id}"]`);
   await expect(sessionEvent.first()).toBeVisible();

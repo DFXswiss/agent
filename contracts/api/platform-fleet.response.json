@@ -192,6 +192,55 @@
               "vms"
             ],
             "additionalProperties": false
+          },
+          "work_starts": {
+            "description": "the central work starts that wait for this device now (agent_hub.capacity.starts.waiting, contracts/changes/WORK-DISK.md): the tickets of the hub's admission without a grant whose lease is live, each counted once for the device that asked; null when none waits. They are never part of capacity.vms_queued, which counts only the device's own queue",
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "waiting": {
+                    "$ref": "../common.json#/$defs/count",
+                    "description": "how many starts wait"
+                  },
+                  "oldest_since": {
+                    "$ref": "../common.json#/$defs/time",
+                    "description": "when the oldest of them was asked first"
+                  },
+                  "oldest_seconds": {
+                    "$ref": "../common.json#/$defs/count",
+                    "description": "its age in seconds by the hub's clock"
+                  },
+                  "reasons": {
+                    "type": "object",
+                    "description": "how many wait for each reason: turn (an older start of the device goes first), busy (the device holds another grant), disk (the disk does not fit now), moving (the task moves to another device), refused (the device refused its grant), new (not judged yet)",
+                    "propertyNames": {
+                      "enum": [
+                        "turn",
+                        "busy",
+                        "disk",
+                        "moving",
+                        "refused",
+                        "new"
+                      ]
+                    },
+                    "additionalProperties": {
+                      "$ref": "../common.json#/$defs/count"
+                    }
+                  }
+                },
+                "required": [
+                  "waiting",
+                  "oldest_since",
+                  "oldest_seconds",
+                  "reasons"
+                ],
+                "additionalProperties": false
+              }
+            ]
           }
         },
         "required": [
@@ -472,6 +521,51 @@
         "memory_alarms",
         "active_vms",
         "active_sessions"
+      ],
+      "additionalProperties": false
+    },
+    "hardware_total": {
+      "type": "object",
+      "description": "the hardware of the listed devices (after the cap: the rows of this answer): devices the listed devices, cpus the sum of their logical CPUs (capacity.cpus) over the cpus_devices that reported a count above zero, memory_total_mib the sum of their installed RAM (capacity.memory_total_mib) over the memory_devices that reported it; a sum is null while no listed device reported its figure. Sums only, never a share. Absent from an older hub",
+      "properties": {
+        "devices": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "cpus": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the sum of the logical CPUs of the listed devices that reported them"
+        },
+        "cpus_devices": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "memory_total_mib": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the sum of the installed RAM in MiB of the listed devices that reported it"
+        },
+        "memory_devices": {
+          "$ref": "../common.json#/$defs/count"
+        }
+      },
+      "required": [
+        "devices",
+        "cpus",
+        "cpus_devices",
+        "memory_total_mib",
+        "memory_devices"
       ],
       "additionalProperties": false
     }

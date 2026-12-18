@@ -4,6 +4,7 @@
 |---|---|
 | `PUT /v1/device/telegram/{owner}` | `device:session` of the newest main session of the user's hosted orchestrator |
 | `GET /v1/me/telegram` | `user`: the status of the caller's bot |
+| `POST /v1/me/telegram/test` | `user`: one test message to the caller's own chats (ADR-1495 section 4, `post_test`) |
 
 The bridge of the runner that runs the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`,
 also when closed) talks to Telegram and reports here what the page "Telegram" shows: the state of the bot (`unchecked`,
@@ -37,8 +38,8 @@ pipeline's windowed `request.write` or `request.refused` is its audit, ADR-063).
 A status the hub takes is answered `{"forwarded_group": {"gap_s", "wait_s"}}` (`FORWARDED_GROUP`, ADR-911): how the
 device groups the user's text with the messages forwarded with it.
 `GET /v1/me/telegram` answers `{"telegram": null}` without a record, else `{"telegram": {bot_id, state, state_at,
-refused, blocked}}` (read audit `read.me.telegram`). The routes add no write of the hosted orchestrator's agent
-(`agent_hub.agents.scope.ORCHESTRATION_WRITES`); its reads stay open as for every agent.
+refused, blocked}}` (read audit `read.me.telegram`). The hosted orchestrator's agent reads it as every agent of its
+user does (ADR-1528); the device's route stays the device's.
 
 The deviation from E-62 / ADR-538 named in ADR-706 (open owner decision): the runner device that serves the hosted
 orchestrator holds the bot token in plaintext, writes new versions of the `telegram_bot` record and handles the
@@ -61,15 +62,19 @@ from pydantic import BaseModel, ConfigDict, Field
 from agent_hub.agents import hosted
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
-from agent_hub.auth.fields import Uuid7
+from agent_hub.auth.fields import Empty, Uuid7
 from agent_hub.credentials.routes import MAX_SAFE_INTEGER, BotId
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal
 from agent_hub.http.routing import HubRouter
+from agent_hub.monitorops import messages, notices, orchestrator
+from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.platform.routes import in_transaction
 from agent_hub.sessions.derive import FINAL
+from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.taskstate import lock_tasks
 from agent_hub.telegram import store
 
 router = HubRouter()
@@ -151,3 +156,40 @@ async def put_status(context: Context, principal: ActiveDevice, owner: str, body
 async def get_status(context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
     user: UUID = user_id(principal)
     return {"telegram": await in_transaction(context, lambda connection: store.status(connection, user))}
+
+
+@router.post("/v1/me/telegram/test", auth="browser", right="user")
+async def post_test(context: Context, principal: CurrentPrincipal, _body: Empty) -> dict[str, Any]:
+    """`{message_id, ordered}`: one test message `Testnachricht: Monitor-Meldungen kommen an.` for the caller's own
+    hosted orchestrator to pass on to the caller's Telegram chats, through the path of the monitors' dead-man alert
+    (ADR-1495 section 4, `agent_hub.monitorops.messages.order_test`): at most one open per owner (a repeat answers the
+    open one with `ordered` false and writes nothing), `409 conflict` (reason `no_orchestrator`) without a hosted
+    orchestrator; audited `monitor.message`. The device of the caller's live orchestrator session is told at once
+    (`notice_now`); while that session has ended, it is placed again as the monitor sweep does
+    (`agent_hub.monitorops.orchestrator.place`).
+
+    Lock order: the orchestrator's task row first (`lock_tasks` of the candidates), then the audit row of the test
+    message (the global audit lock), then `place` under the task's lock it already holds - the order of every other
+    writer of that task (the monitor sweep's `place`, prompts, session changes). An orchestrator whose session ends only
+    after the candidates were read is placed by the next sweep."""
+    user: UUID = user_id(principal)
+    now = context.clock()
+    online = context.config.device_online_seconds
+
+    def work(connection: Any) -> tuple[UUID, bool, Effects]:
+        ended = orchestrator.candidates_of(connection, user)
+        lock_tasks(connection, [task_id for _owner, task_id in ended])  # task -> audit, as every other writer
+        message, ordered = messages.order_test(connection, user, now)
+        effects = Effects()
+        if not ordered:
+            unchanged()
+            return message, ordered, effects
+        for device in notices.owner_devices(connection, user):
+            effects.hint(device, NOTICE_HINT, {})
+        for owner, task_id in ended:
+            orchestrator.place(connection, owner, task_id, now, online_seconds=online, effects=effects)
+        return message, ordered, effects
+
+    message, ordered, effects = await in_transaction(context, work)
+    effects.flush()
+    return {"message_id": str(message), "ordered": ordered}

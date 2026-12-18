@@ -178,7 +178,7 @@ MANDATORY = [
     "this is the platform's controlled interface",
     "`workvm_exec` and `workvm_browse` obtain a work VM automatically when you have none.",
     # ADR-390 and the VM packages (owner rules of 2026-12-14): the size is a number of cores of the catalogue's
-    # `sizes`, from the script's declaration or the request's `cpus`; agents put a declaration into every script
+    # `sizes`, from the script's declaration or the request's `cpus`; a script declares only more than one core
     "A VM comes in packages of 1 CPU core, 2 GiB RAM and 15 GiB disk: its size is the number of CPU cores N, one of",
     "1, 2, 4, 8 or 12;",
     "so a VM of 12 cores has 24 GiB RAM.",
@@ -202,6 +202,13 @@ MANDATORY = [
     "of its output reaches only you; the complete output goes with the run's VM).",
     "bring them into your workspace with `workvm_sync` direction `from_vm` first.",
     "you run in the work VM without asking.",
+    # ADR-1594: every test of a private repository runs in a test VM of `test.run`, never in the development VM, and
+    # the development VM keeps its one core
+    "Every test of a private repository runs there, a single targeted test as well",
+    "may be refused with `params_invalid` naming `test.run`",
+    "The run tests your workspace as it is, uncommitted edits included.",
+    "One core is enough for editing and building in the work VM: name more cores only when the work needs them.",
+    "A test suite's declaration sizes its test run, never the work VM.",
     "Use the browser of the work VM with `mcp__platform__workvm_browse` for automation, tests and apps running in"
     " the work VM",
     "Neither is recorded nor watched by the user",
@@ -437,6 +444,11 @@ FORBIDDEN = [
     "stops moving",
     "when develop",
     "until develop",
+    # ADR-1594: no test of a private repository in the development VM, and no example that sizes a development VM
+    # larger than the default (sessions copy the examples)
+    "services, debugging a single test - you run in the work VM",
+    "Every script you write that runs in a work VM or a test run",
+    '"cpus": 4, "command": "bash scripts/ci.sh"',
 ]
 
 

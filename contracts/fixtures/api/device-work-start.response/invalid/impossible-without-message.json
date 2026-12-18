@@ -1,0 +1,6 @@
+{
+  "state": "impossible",
+  "reason": "disk",
+  "need_mib": 122880,
+  "max_mib": 61440
+}

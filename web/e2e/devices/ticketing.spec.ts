@@ -48,6 +48,9 @@ async function capture(
   await page.getByTestId('tickets.capture.open').click();
   const form = page.getByTestId('tickets.capture');
   await form.getByTestId('tickets.capture.title').fill(title);
+  // a to-do: the form preselects the organization's handling once read, and the default is "One session", which starts
+  // an agent (ADR-1012 section 4, 06-web.md "The dialog New task"); these tasks are captured to-dos, so say so
+  await form.getByTestId('tickets.capture.handling.todo').check();
   if (typeof options.topic === 'string') {
     await form.getByTestId('tickets.capture.topic').selectOption({ label: options.topic });
   } else if (options.topic !== undefined) {
@@ -208,7 +211,9 @@ test('defines fields, labels and links, shows the history and the table of the l
   const backend = page.getByTestId('tasks.filter.label.picker.option').and(page.getByLabel('Backend'));
   await labelFilter.click();
   await backend.check();
-  await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Rotate the keys']);
+  // by its handle before its title (work management on in the suite's hub; the topic "Security" has no keys started,
+  // 06-web.md section 12.3a): the organization's first task
+  await expect(rows.getByTestId('tasks.row.title')).toHaveText(['#1 Rotate the keys']);
   // the chosen label stands in the address by its ID (the list's state, ADR-796 C4), and leaves it with the filter
   await expect(page).toHaveURL(/[?&]labels=[0-9a-f-]{36}(&|$)/);
   await backend.uncheck();

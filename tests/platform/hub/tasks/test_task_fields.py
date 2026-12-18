@@ -30,6 +30,7 @@ DISCOVERED = [
     *("status", "urgency", "assignee_id", "topic_id", "status_id", "resolution_id"),
     *("issue_type", "type_id", "parent_id", "color"),
     *("estimate_seconds", "remaining_seconds"),  # ADR-906 section 9, WM-16b (tests/platform/hub/worklogs)
+    *("sprint_id", "points"),  # ADR-906 section 4, WM-07 (tests/platform/hub/sprints)
 ]
 """The discovered fields in their order (areas sorted): the rank of the boards area (ADR-906 section 3,
 `agent_hub.boards.task_fields`), the two dates of the dates area (ADR-906 section 5, `agent_hub.dates.task_fields`),
@@ -159,8 +160,8 @@ def test_registered_discovers_on_first_use() -> None:
         ({"Status": TEST_FIELD}, "must map column names to TaskField entries"),
         ({"status; DROP": TEST_FIELD}, "must map column names to TaskField entries"),
         ({1: TEST_FIELD}, "must map column names to TaskField entries"),
-        ({"points": _flag}, "must map column names to TaskField entries"),
-        ({"points": TaskField(parse=_flag, feature="unknown")}, "points names no feature of agent_hub.features"),
+        ({"velocity": _flag}, "must map column names to TaskField entries"),
+        ({"velocity": TaskField(parse=_flag, feature="unknown")}, "velocity names no feature of agent_hub.features"),
     ],
 )
 def test_an_entry_out_of_form_is_refused(found: Any, message: str) -> None:
@@ -200,10 +201,10 @@ def test_requested_parses_the_named_fields_in_registered_order() -> None:
     ("body", "pointers"),
     [
         ({}, [""]),
-        ({"points": 3}, [""]),
-        ({"status": "todo", "points": 3}, [""]),
+        ({"velocity": 3}, [""]),
+        ({"status": "todo", "velocity": 3}, [""]),
         ({"status": 5}, ["/status"]),
-        ({"urgency": True, "assignee_id": 7, "points": 3}, ["/urgency", "/assignee_id", ""]),
+        ({"urgency": True, "assignee_id": 7, "velocity": 3}, ["/urgency", "/assignee_id", ""]),
         ({"topic_id": ["x"]}, ["/topic_id"]),
         ({"status": None}, ["/status"]),
         ({"urgency": None}, ["/urgency"]),
@@ -244,9 +245,9 @@ def test_the_route_refuses_what_the_hub_does_not_take(desk: Desk) -> None:
     """The unchanged answers of the route: the pointer of an unknown field is the body (its name is request text)."""
     task = _capture(desk)
     for body, pointers in (
-        ({"points": 3}, [""]),
+        ({"velocity": 3}, [""]),
         ({"status": 5}, ["/status"]),
-        ({"urgency": "high", "points": 3}, [""]),
+        ({"urgency": "high", "velocity": 3}, [""]),
         ({"status": None}, ["/status"]),
         ({"assignee_id": 7, "topic_id": False}, ["/assignee_id", "/topic_id"]),
     ):

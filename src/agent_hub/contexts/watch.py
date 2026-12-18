@@ -563,14 +563,17 @@ def _keep_notice(connection: Connection, item: Item, task_id: UUID, now: datetim
     )
 
 
-def _task_free(connection: Connection, task_id: UUID, mode: str) -> bool:
-    """Lock the task row (`FOR UPDATE` or `FOR KEY SHARE`, the lock a start or a kept notice needs) without waiting:
-    False when another writer holds it. The report holds the audit lock by then, and the hub's writers that lock a task
-    row first and audit afterwards (a session's transition, `POST /v1/device/pr-outcomes`) would otherwise wait for it
-    while the report waits for their row (a deadlock); the device reports the conflict again with its next tick."""
+def _task_free(connection: Connection, task_id: UUID, *, write: bool) -> bool:
+    """Lock the task row without waiting - `write`: a writer's lock (`taskstate.ROW_LOCK`, `FOR NO KEY UPDATE`, the
+    lock a start or another write needs), else `FOR KEY SHARE` (what a kept notice needs) -: False when another
+    transaction holds a lock that conflicts. Never `FOR UPDATE`. The report holds the audit lock by then, and
+    the hub's writers that lock a task row first and audit afterwards (a session's transition,
+    `POST /v1/device/pr-outcomes`) would otherwise wait for it while the report waits for their row (a deadlock); the
+    device reports the conflict again with its next tick. A writer's lock (`taskstate.ROW_LOCK`) and a key share do not
+    conflict, so a kept notice never waits for a writer and a start never waits for an insert that names the task."""
+    strength = "NO KEY UPDATE" if write else "KEY SHARE"  # `ROW_LOCK` or a key share; `test_row_locks` keeps it so
     found = connection.execute(
-        f"SELECT 1 FROM hub.task WHERE id = %s FOR {mode} SKIP LOCKED",  # mode: "UPDATE" or "KEY SHARE"
-        (task_id,),
+        f"SELECT 1 FROM hub.task WHERE id = %s FOR {strength} SKIP LOCKED", (task_id,)
     ).fetchone()
     return found is not None
 
@@ -581,7 +584,7 @@ def _wake(
     """`started` when a new main session of the task was started for the notice, `waits` otherwise (module docstring,
     "A conflict without a live session"); the task row is locked and the newest main session read again under it -
     only when no other writer holds it (`_task_free`), else the notice waits for the next report."""
-    if not _task_free(connection, task_id, "UPDATE"):
+    if not _task_free(connection, task_id, write=True):
         return "waits"
     task = cast(TaskRow, lock_task(connection, task_id))
     newest = connection.execute(NEWEST_MAIN.format(task="%s"), (task_id,)).fetchone()
@@ -732,8 +735,8 @@ def _conflict(
     if told_key == item.conflict_key:
         _drop_notice(connection, item)
         return "told"
-    if not _task_free(connection, scope.task_id, "KEY SHARE"):
-        return "waits"  # a writer holds the task row (a session's transition): the device reports it again next tick
+    if not _task_free(connection, scope.task_id, write=False):
+        return "waits"  # the row is held `FOR UPDATE` (a write of its rank): the device reports it again next tick
     _keep_notice(connection, item, scope.task_id, now)
     return "live" if scope.session_state not in ENDING else cast(str, wake(scope.task_id, scope.session_id))
 

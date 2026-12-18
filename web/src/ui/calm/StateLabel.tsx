@@ -26,9 +26,20 @@ export interface StateLabelProps {
   readonly fill?: Fill;
   /** Words read before the label by a screen reader only (a lozenge: "Status:"), where the place does not say it. */
   readonly spoken?: string;
+  /** A label that may be wider than its place (a sentence, a state in a narrow row): it wraps within its line instead,
+   *  so it never makes a phone's page scroll sideways (06-web.md section 12.3c, C12). */
+  readonly wrap?: boolean;
 }
 
-export function StateLabel({ label, tone = 'neutral', code, testId = 'calm.state', fill, spoken }: StateLabelProps) {
+export function StateLabel({
+  label,
+  tone = 'neutral',
+  code,
+  testId = 'calm.state',
+  fill,
+  spoken,
+  wrap = false,
+}: StateLabelProps) {
   if (fill !== undefined) {
     return (
       <span
@@ -44,13 +55,13 @@ export function StateLabel({ label, tone = 'neutral', code, testId = 'calm.state
   }
   return (
     <span
-      className="inline-flex items-center gap-2 whitespace-nowrap text-sm font-medium text-gray-900"
+      className={`inline-flex items-center gap-2 text-sm font-medium text-gray-900 ${wrap ? 'min-w-0 max-w-full' : 'whitespace-nowrap'}`}
       data-testid={testId}
       data-tone={tone}
       data-state={code}
     >
       <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${TONE_DOT[tone]}`} aria-hidden="true" />
-      {label}
+      {wrap ? <span className="min-w-0 [overflow-wrap:anywhere]">{label}</span> : label}
     </span>
   );
 }

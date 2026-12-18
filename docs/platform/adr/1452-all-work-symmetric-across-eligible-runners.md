@@ -154,4 +154,5 @@ A move refreshes the order under the placement lock, then checks RAM bookings.
 Two moves can therefore spread even when the first destination has enough RAM for both.
 The hub's central admission of a work VM start (WORK-START, 13-work-vm.md §2) orders the devices like a placement: the smallest occupancy first, the load score only between equal devices.
 The caller's own device takes the grant when no other device is better or no release is possible, and its runner frees the room at the start.
+To keep the call within 100 ms (ADR-1191), one admission weighs the bookings of at most four targets of a move, the least occupied first among those with room by their reported RAM; when none of them has room after its bookings, the start stays on the caller's device and the rebalance job or the ticket's next judgement weighs again.
 A session start of a task that a device refuses for capacity goes back to the hub at once instead of waiting on the device (05-runner.md §3.8), so the hub's order decides its next attempt as well.

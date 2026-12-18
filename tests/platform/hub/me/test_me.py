@@ -36,6 +36,7 @@ WORK = {
         "conflict_fixes": True,
         "due": True,
         "mentioned": True,
+        "sprint": True,
         "status": True,
     }
 }

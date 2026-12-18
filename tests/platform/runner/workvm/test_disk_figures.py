@@ -1,0 +1,401 @@
+"""The work VMs' disk figures of the heartbeat and the hub's final answer `impossible` (contracts/changes/WORK-DISK.md).
+
+The runner only measures and reports (rule E-76): the room a new work VM may still be promised, the disk of the ready
+pool entries a start gives back, and the most one work VM can ever get; the hub judges them. When the hub answers a
+start `impossible`, the start ends at once with the hub's message and is not asked again by the runner.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+from collections.abc import Awaitable, Callable, Mapping
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from agent_runner import registry, vm_size
+from agent_runner.operations.extensions import OperationFailed
+from agent_runner.store.migrate import migrate
+from agent_runner.sync.http import HubRefusal, HubTransportError
+from agent_runner.vm import capacity, tasks
+from agent_runner.workvm import capacity as workvm_capacity
+from agent_runner.workvm import manager as manager_module
+from agent_runner.workvm import records, service
+from agent_runner.workvm.manager import WorkVms
+from agent_runner.workvm.records import Pooled
+
+from .kit import START, World, session
+
+GIB = 1024
+
+
+@pytest.fixture
+def world(runner_dsn: str, tmp_path: Path) -> World:
+    assert migrate(runner_dsn).status == "applied"
+    return World(dsn=runner_dsn, tmp=tmp_path)
+
+
+def figures(
+    world: World,
+    room: int | None,
+    most: int | None,
+    *,
+    ready: int = 0,
+    agent_pool: int = 0,
+    booting: bool = True,
+    **settings: Any,
+) -> dict[str, int]:
+    world.settings = manager_module.Settings(**{**world.settings.__dict__, **settings})
+
+    async def disk_room(_pool_gib: int) -> int | None:
+        return room
+
+    async def disk_max() -> int | None:
+        return most
+
+    async def pool_gib() -> int:
+        return agent_pool
+
+    async def body(vms: WorkVms) -> dict[str, int]:
+        vms.deps = dataclasses.replace(
+            vms.deps, disk_room_gib=disk_room, disk_max_gib=disk_max, agent_pool_gib=pool_gib
+        )
+        for index in range(ready):
+            await records.pool_add(vms.deps.db, Pooled(f"wp-t-{index}", index, "img", 8192, "ready", START))
+        if booting:
+            await records.pool_add(vms.deps.db, Pooled("wp-t-boot", 9, "img", 8192, "starting", START))
+        return await vms.disk_figures()
+
+    return world.run(body)
+
+
+def test_the_figures_of_a_device_of_the_class_sold(world: World) -> None:
+    """The M6 of the owner's order, 228 - 40 reserve - 60 pinned agent VM - 60 ready agent pool VM: 68 GiB room and
+    188 GiB at most, the agent pool VM adds its 60 GiB (no quota); one ready work VM pool entry (the pool's 4 cores,
+    60 GiB) is given back by a start, one that boots is not."""
+    found = figures(world, 68, 188, ready=1, agent_pool=60, vm_class=vm_size.M6)
+    assert found == {
+        "workvm_disk_room_mib": 68 * GIB,
+        "workvm_disk_reclaim_mib": 60 * GIB,
+        "workvm_disk_pool_mib": 60 * GIB,
+        "workvm_disk_max_mib": 188 * GIB,
+        "workvm_disk_base_mib": 0,
+    }
+
+
+def test_a_quota_bounds_the_room_the_pool_and_the_most(world: World) -> None:
+    """A new mini with a work VM quota of 100 GiB: the quota less what the work VMs and the pool hold bounds the room
+    and what the agent pool adds, and no VM ever gets more than the quota."""
+    found = figures(world, 68, 188, agent_pool=60, booting=False, vm_class=vm_size.M6, disk_quota_gib=100)
+    # nothing of the quota is used: room 68, with the agent pool 128 but at most the quota's 100
+    assert (found["workvm_disk_room_mib"], found["workvm_disk_pool_mib"]) == (68 * GIB, 32 * GIB)
+    assert found["workvm_disk_max_mib"] == 100 * GIB
+    used = figures(world, 150, 188, ready=1, agent_pool=60, vm_class=vm_size.M6, disk_quota_gib=100)
+    # the two work pool entries hold 2 x 60 GiB of the quota: nothing left, never below 0, and the agent pool adds none
+    assert (used["workvm_disk_room_mib"], used["workvm_disk_pool_mib"]) == (0, 0)
+
+
+def test_a_stopped_work_vm_counts_as_reclaimable_and_the_base_bounds_the_need(world: World) -> None:
+    """Review 1 of 6b97463: a start short of disk drops the oldest stopped work VM, so its disk is reclaimable; the
+    base of the image the device asked last is reported (no clone gets less)."""
+    world.settings = manager_module.Settings(**{**world.settings.__dict__, "vm_class": vm_size.M6})
+    assert world.image is not None
+    world.bases[world.image] = 50
+    world.known_bases[world.image] = 50
+
+    async def disk_room(_pool_gib: int) -> int | None:
+        return 10
+
+    async def disk_max() -> int | None:
+        return 188
+
+    async def body(vms: WorkVms) -> dict[str, int]:
+        await vms.request(session(), {"cpus": 1})
+        [row] = await records.live(vms.deps.db)
+        await vms.stop(row, reason="idle")
+        vms.deps = dataclasses.replace(vms.deps, disk_room_gib=disk_room, disk_max_gib=disk_max)
+        return await vms.disk_figures()
+
+    found = world.run(body)
+    assert (found["workvm_disk_reclaim_mib"], found["workvm_disk_base_mib"]) == (50 * GIB, 50 * GIB)
+
+
+@pytest.mark.parametrize(("room", "most"), [(None, 188), (68, None)])
+def test_an_unknown_volume_reports_nothing(world: World, room: int | None, most: int | None) -> None:
+    assert figures(world, room, most, vm_class=vm_size.M6) == {}
+
+
+def test_a_device_not_held_to_the_sum_reports_nothing(world: World) -> None:
+    """An M5 Studio is handed out several times over: no figure, so the hub leaves its disk to its own check."""
+    assert figures(world, 68, 188, vm_class=vm_size.M5) == {}
+
+
+def yield_world(
+    world: World,
+    answers: list[str | Callable[[], str]],
+    *,
+    freed: int = 200,
+    pool_vms: int = 1,
+    prepare: Callable[[WorkVms], Awaitable[None]] | None = None,
+    failing_finish: bool = False,
+) -> tuple[list[str], list[str], Callable[[], Any], list[str]]:
+    """A work start against a hub that answers `answers` in turn (then `closed`), on a device whose disk room is 0 and
+    becomes `freed` GiB once `pool_vms` ready agent pool VMs are all claimed; `prepare` runs first in the work VMs."""
+    world.settings = manager_module.Settings(**{**world.settings.__dict__, "vm_class": vm_size.M6})
+    claimed: list[str] = []
+    finished: list[str] = []
+    sent: list[str] = []
+
+    async def disk_room(_pool_gib: int) -> int | None:
+        return freed if len(claimed) == pool_vms else 0
+
+    async def claim() -> Any:
+        if len(claimed) == pool_vms:
+            return None
+        name = f"vm-pool-{len(claimed)}"
+        claimed.append(name)
+
+        async def finish() -> None:
+            if failing_finish:
+                raise RuntimeError("limactl delete failed")
+            finished.append(name)
+
+        return finish
+
+    async def start(body: Mapping[str, Any]) -> str:
+        sent.append(str(body["action"]))
+        answer = answers.pop(0) if answers else "closed"
+        return answer() if callable(answer) else answer
+
+    async def body(vms: WorkVms) -> Any:
+        vms.deps = dataclasses.replace(vms.deps, start_request=start, disk_room_gib=disk_room, claim_agent_pool=claim)
+        if prepare is not None:
+            await prepare(vms)
+        return await vms.request(session(), {"cpus": 1})
+
+    return claimed, finished, lambda: world.run(body), sent
+
+
+def test_a_claim_is_deleted_also_when_the_hold_fails(world: World) -> None:
+    """Review 1 of 9a22120: the claimed pool VM's row is deleted at the claim; when the work VM's insert fails in the
+    hold, the instance still goes (no running VM without a row)."""
+
+    async def failing_insert(vms: WorkVms) -> None:
+        async def insert(_row: Any) -> Any:
+            raise OperationFailed("timeout", retryable=True, message="The work VM slot was taken; try again.")
+
+        setattr(vms, "_insert", insert)  # noqa: B010 - the instance's own method, replaced for this scene
+
+    claimed, finished, run, _sent = yield_world(world, [manager_module.GRANT_YIELD], prepare=failing_insert)
+    with pytest.raises(OperationFailed):
+        run()
+    assert claimed == finished == ["vm-pool-0"]
+
+
+def test_a_failed_deletion_is_logged_and_the_start_goes_on(world: World) -> None:
+    claimed, finished, run, _sent = yield_world(world, [manager_module.GRANT_YIELD], failing_finish=True)
+    assert run()["created"] is True
+    assert (claimed, finished) == (["vm-pool-0"], [])
+    assert any("pool_yield_delete_failed" in line for line in world.logs)
+
+
+def test_every_pool_vm_claimed_and_still_short_gives_the_grant_back(world: World) -> None:
+    """The order claims until the disk fits or no pool VM is left; still short, the start refuses its grant."""
+    claimed, finished, run, sent = yield_world(world, [manager_module.GRANT_YIELD], freed=0, pool_vms=2)
+    with pytest.raises(OperationFailed):
+        run()
+    assert claimed == finished == ["vm-pool-0", "vm-pool-1"]
+    assert sent[:2] == ["poll", "refuse"]
+
+
+def test_the_starts_own_reclaimable_disk_goes_before_the_agent_pool(world: World) -> None:
+    """Review 1 of 9a22120: a ready work VM pool entry (or a stopped work VM) is the start's own disk to drop first; no
+    agent pool VM goes while one is there."""
+
+    async def own_pool(vms: WorkVms) -> None:
+        await records.pool_add(vms.deps.db, Pooled("wp-t-own", 0, "img", 8192, "ready", START))
+
+    seen: list[list[str]] = []
+
+    async def drop_first(vms: WorkVms) -> None:
+        await own_pool(vms)
+        claim = vms.deps.claim_agent_pool
+
+        async def counted() -> Any:
+            # the work VM pool entry is gone before the first agent pool VM is claimed
+            seen.append([entry.lima_name for entry in await records.pool(vms.deps.db)])
+            return await claim()
+
+        vms.deps = dataclasses.replace(vms.deps, claim_agent_pool=counted)
+
+    claimed, _finished, run, _sent = yield_world(world, [manager_module.GRANT_YIELD], prepare=drop_first)
+    assert run()["created"] is True
+    assert claimed == ["vm-pool-0"]
+    assert seen[0] == []
+
+
+def test_a_renewed_grant_keeps_the_order_of_its_ticket(world: World) -> None:
+    """Review 1 of 9a22120: a `grant_yield` the runner could not act on (the task's gate was closed for a cut
+    decision) comes back as a plain `grant` from an older hub's renewal; the order still holds for that grant."""
+    gated: list[set[str]] = []
+
+    async def gate(vms: WorkVms) -> None:
+        found = vms.deps.moves.gated
+        found.add(str(session().task_id))
+        gated.append(found)
+
+    def opened() -> str:
+        gated[0].clear()  # the cut decision ended: the gate is open again
+        return "grant"
+
+    claimed, finished, run, sent = yield_world(world, [manager_module.GRANT_YIELD, opened], prepare=gate)
+    assert run()["created"] is True
+    assert claimed == finished == ["vm-pool-0"]
+    assert sent[:2] == ["poll", "poll"]
+
+
+def test_a_yield_grant_claims_the_agent_pool_in_the_hold_and_starts(world: World) -> None:
+    claimed, finished, run, _sent = yield_world(world, [manager_module.GRANT_YIELD])
+    result = run()
+    assert result["created"] is True
+    assert claimed == finished == ["vm-pool-0"]  # the pool VM goes after the work VM's row booked it
+
+
+def test_a_plain_grant_never_touches_the_agent_pool(world: World) -> None:
+    """Without the hub's order the device evicts nothing: its disk refuses the grant, and the start ends when the hub
+    answers what this runner does not know."""
+    claimed, finished, run, sent = yield_world(world, ["grant"])
+    with pytest.raises(OperationFailed):
+        run()
+    assert (claimed, finished) == ([], [])
+    assert sent[:2] == ["poll", "refuse"]
+
+
+def failing_link(error: Exception) -> service.HubLink:
+    class Link(service.HubLink):
+        async def post(self, target: str, body: Mapping[str, Any]) -> Mapping[str, Any]:
+            del target, body
+            raise error
+
+    return Link(SimpleNamespace())
+
+
+@pytest.mark.parametrize(
+    "error",
+    [HubTransportError("unreachable"), HubRefusal(429, "rate_limited"), HubRefusal(503, "unavailable")],
+)
+def test_a_hub_that_does_not_answer_now_is_asked_again(error: Exception) -> None:
+    """Review 2 of 99e1c6a: a transport failure, a 429 or a 5xx is no answer: the same ticket polls again."""
+    assert asyncio.run(failing_link(error).start_request({})) == manager_module.NO_ANSWER
+
+
+@pytest.mark.parametrize(("retry_after", "expected"), [(None, 60), (5, 5)])
+def test_another_refusal_ends_the_start_retryably(retry_after: int | None, expected: int) -> None:
+    """An older hub without the route (404) or any other refusal ends the start, retryable after the hub's
+    `Retry-After` or 60 s."""
+    with pytest.raises(OperationFailed) as caught:
+        asyncio.run(failing_link(HubRefusal(404, "not_found", retry_after=retry_after)).start_request({}))
+    assert (caught.value.code, caught.value.retryable, caught.value.retry_after) == (
+        "workvm_unavailable",
+        True,
+        expected,
+    )
+
+
+def test_the_agent_pool_hooks_reach_the_vm_areas_pool(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`Deps.agent_pool_gib` and `Deps.claim_agent_pool` of the daemon ask the VM area's pool; the defaults of a
+    process without one report nothing and claim nothing."""
+    from agent_runner.vm import tasks as vm_tasks  # noqa: PLC0415 - the module the hooks import at their call
+
+    async def finish() -> None:
+        return None
+
+    class Pool:
+        async def ready_disk_gib(self) -> int:
+            return 60
+
+        async def claim_ready(self) -> Any:
+            return finish
+
+    context = SimpleNamespace()
+    manager = SimpleNamespace(pool=Pool())
+    monkeypatch.setattr(vm_tasks, "manager_for", lambda found: manager if found is context else None)
+    assert asyncio.run(service.agent_pool_gib(context)) == 60
+    assert asyncio.run(service.claim_agent_pool(context)) is finish
+
+    async def defaults() -> tuple[int, Any]:
+        return await manager_module._no_agent_pool_gib(), await manager_module._no_agent_pool_claim()
+
+    assert asyncio.run(defaults()) == (0, None)
+
+
+def test_the_most_one_vm_gets(monkeypatch: pytest.MonkeyPatch) -> None:
+    sizes = iter([228, None])
+    monkeypatch.setattr(service, "disk_total_gib", lambda _home: next(sizes))
+
+    async def read(vm_class: str) -> int | None:
+        return await service.disk_max_of(vm_class, lambda: "/home")()
+
+    async def unknown() -> int | None:
+        return await manager_module._no_disk_max()  # the default of `Deps.disk_max_gib`
+
+    assert asyncio.run(read(vm_size.M6)) == 228 - capacity.HOST_DISK_RESERVE_GIB
+    assert asyncio.run(read(vm_size.M6)) is None
+    assert asyncio.run(read(vm_size.M5)) is None
+    assert asyncio.run(unknown()) is None
+
+
+def test_the_area_reports_its_figures_through_the_registry(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`workvm.capacity.FIGURES` is found by the registry and merged by the VM area into the heartbeat."""
+    assert workvm_capacity.FIGURES in registry.capacity_figures()
+    context = SimpleNamespace()
+    assert asyncio.run(workvm_capacity.figures(context)) == {}  # no work VMs in this process yet
+
+    class Vms:
+        async def disk_figures(self) -> dict[str, int]:
+            return {"workvm_disk_room_mib": 1}
+
+    monkeypatch.setattr(workvm_capacity, "existing", lambda _context: Vms())
+    assert asyncio.run(workvm_capacity.figures(context)) == {"workvm_disk_room_mib": 1}
+
+    async def first(_context: Any) -> dict[str, int]:
+        return {"a": 1, "b": 1}
+
+    async def second(_context: Any) -> dict[str, int]:
+        return {"b": 2}
+
+    assert asyncio.run(tasks.figures_of(context, [first, second])()) == {"a": 1, "b": 2}
+
+
+def test_a_registry_figure_that_is_not_callable_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(workvm_capacity, "FIGURES", 1)
+    with pytest.raises(Exception, match="registry_invalid"):
+        registry.capacity_figures()
+
+
+def link(answer: dict[str, Any]) -> service.HubLink:
+    class Link(service.HubLink):
+        async def post(self, target: str, body: Mapping[str, Any]) -> Mapping[str, Any]:
+            del target, body
+            return answer
+
+    return Link(SimpleNamespace())
+
+
+def test_the_hubs_impossible_ends_the_start_with_its_message() -> None:
+    message = "A work VM of 8 cores needs 120 GiB of disk, which no device this session may use can ever hold."
+    with pytest.raises(OperationFailed) as caught:
+        asyncio.run(link({"state": "impossible", "reason": "disk", "message": message}).start_request({}))
+    assert (caught.value.code, caught.value.retryable, caught.value.message) == ("workvm_unavailable", False, message)
+    with pytest.raises(OperationFailed) as bare:
+        asyncio.run(link({"state": "impossible"}).start_request({}))
+    assert bare.value.message == service.IMPOSSIBLE_TEXT
+    # the backstop ended this ticket's wait: a later request may find the disk free, so it is retryable
+    with pytest.raises(OperationFailed) as waited:
+        asyncio.run(link({"state": "impossible", "reason": "wait", "message": "waited"}).start_request({}))
+    assert (waited.value.retryable, waited.value.retry_after) == (True, manager_module.ASK_AGAIN_S)
+    assert asyncio.run(link({"state": "waiting"}).start_request({})) == "waiting"
+    assert asyncio.run(link({"state": "grant_yield"}).start_request({})) == manager_module.GRANT_YIELD

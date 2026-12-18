@@ -90,7 +90,9 @@ test('one click from Home groups the open tasks by responsible person with the h
   await expect(page.locator('[data-testid="tasks.group.header"][data-group="none"]')).toHaveCount(0);
   await expect(page.getByTestId('tasks.row.title').filter({ hasText: 'Already done' })).toHaveCount(0);
   const bobSection = page.locator(`[data-testid="tasks.group.section"][data-group="${bobUser.userId}"]`);
-  await expect(bobSection.getByTestId('tasks.row.title')).toHaveText(['Handed to Bob']);
+  // by its handle before its title (work management on; 06-web.md section 12.3a): after Ada's prompt (#1) and the
+  // captured ideas (#2 to #53), the 54th task of the organization
+  await expect(bobSection.getByTestId('tasks.row.title')).toHaveText([`#${CAPTURED + 2} Handed to Bob`]);
   // the next page: every open task of Ada is shown, the figure stays the hub's
   await page.getByTestId('tasks.more').click();
   await expect(adas.getByTestId('tasks.group.header.shown')).toHaveCount(0, { timeout: 20_000 });

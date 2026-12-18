@@ -20,6 +20,8 @@ import { afterSignIn, loginTarget, needsUnlock } from '../../src/ui/shell/guard'
 import { idOf } from '../core/log/world';
 import { taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
+import type { Responsible, ResponsibleTask } from '../../src/core/pulls/responsible';
+import { ResponsibleAnswer } from '../../src/ui/pulls/Responsible';
 
 /** The example of the task: `https://github.com/DFXswiss/agent/pull/1526`. */
 const EXAMPLE: PullRef = { repo: 'DFXswiss/agent', number: 1526 };
@@ -126,6 +128,41 @@ function oneRead(t: TaskWorld, links: readonly (readonly [string, Link])[]) {
     unread: [],
   }));
 }
+
+describe('the responsible part without a workgroup of the view', () => {
+  /** A responsible answer with twelve other tasks, ten of them shown. */
+  const answer = (t: TaskWorld, unverified: number): Responsible => {
+    const task = (index: number): ResponsibleTask => ({
+      taskId: `0190f000-0000-7000-8000-0000000001${String(index).padStart(2, '0')}`,
+      orgId: t.org,
+      wgId: t.wg,
+      number: index,
+      title: `Task ${index}`,
+      person: null,
+      personError: 'task_unread',
+    });
+    return { linked: true, task: task(0), others: Array.from({ length: 12 }, (_, i) => task(i + 1)), unverified };
+  };
+
+  it('names the further tasks without "other workgroups" and formats the counts in the locale', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_after: null, head: 0 }));
+    mount(t, [{ path: '/', element: <ResponsibleAnswer org={t.org} wg={null} found={answer(t, 1234)} /> }], '/');
+    expect(screen.getAllByTestId('pulls.responsible.other')).toHaveLength(10);
+    expect(screen.getByText('Other tasks that took part')).toBeInTheDocument();
+    expect(screen.getByTestId('pulls.responsible.others.more')).toHaveTextContent(
+      'Further tasks that took part: 2. The pull requests of their workgroups show them.',
+    );
+    expect(screen.getByTestId('pulls.responsible.unverified')).toHaveTextContent('1,234 entries');
+    cleanup();
+    // a view of a workgroup keeps its words: the tasks of other workgroups (here every task is of the view's, so
+    // another workgroup is named for the view)
+    mount(t, [{ path: '/', element: <ResponsibleAnswer org={t.org} wg="another" found={answer(t, 0)} /> }], '/', 'de');
+    expect(screen.getByTestId('pulls.responsible.others.more')).toHaveTextContent(
+      'Weitere beteiligte Tasks anderer Workgroups: 2.',
+    );
+  });
+});
 
 describe('registration', () => {
   it('adds the route of the address on GitHub', () => {
@@ -319,6 +356,32 @@ describe('the overview of one pull request', () => {
       ).toEqual([OTHER]),
     );
     expect(screen.getByTestId('calm.filter.search')).toHaveValue('payment');
+  });
+
+  it('keeps the search text of every link on its own row whatever character a title holds', async () => {
+    const t = await taskWorld();
+    profile(t);
+    const [one] = await workgroups(t, 1);
+    base(t, [t.wg, one!], [TASK, OTHER]);
+    // the newest link's title holds U+0000 and a quote; the older link's text must stay its own
+    putEvents(t.store, one!, [titled(t, one!, OTHER, 'Pay\u0000ment "fix"', 2)]);
+    putEvents(t.store, t.wg, [titled(t, t.wg, TASK, 'Release notes', 1)]);
+    oneRead(t, [
+      [t.wg, await linkIn(t, t.wg, TASK, EXAMPLE)],
+      [one!, await linkIn(t, one!, OTHER, EXAMPLE, { created_at: '2026-12-03T10:00:00.000Z' })],
+    ]);
+    mount(t, SCREEN, `${PATH}/all`);
+    const page = await screen.findByTestId('deeplink.all');
+    await waitFor(() => expect(within(page).getAllByTestId('deeplink.hit')).toHaveLength(2));
+    const shown = () =>
+      within(page)
+        .getAllByTestId('deeplink.hit')
+        .map((hit) => hit.dataset.task);
+    const search = (value: string) => fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value } });
+    search('release');
+    await waitFor(() => expect(shown()).toEqual([TASK]));
+    search('"fix"');
+    await waitFor(() => expect(shown()).toEqual([OTHER]));
   });
 
   it('searches the sub-page by the task number and by the names of organization and workgroup', async () => {

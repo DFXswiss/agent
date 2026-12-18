@@ -433,11 +433,15 @@ def inputs(
     task: UUID | str | None = None,
     runtime: str | None = None,
     switches: Switches | None = None,
+    read: list[Candidate] | None = None,
 ) -> Inputs:
     """The scheduler's inputs for a new session of the workgroup (module docstring): for a session of `task` only the
     devices that run its program (`runtime_of`; `runtime` names that feature for a task that is not stored yet);
-    `switches` the hub's feature switches (absent: those the app bound, `bind`)."""
-    found = with_owner(connection, candidates(connection, wg_id, now, online_seconds), owner)
+    `switches` the hub's feature switches (absent: those the app bound, `bind`). `read`: the workgroup's
+    `candidates` for the same `now` and `online_seconds` that the caller read already in this transaction and has
+    written nothing since (the work start admission, `agent_hub.capacity.starts`), so they are not read a second time;
+    absent: read here."""
+    found = with_owner(connection, candidates(connection, wg_id, now, online_seconds) if read is None else read, owner)
     needed = runtime if runtime is not None else runtime_of(connection, task)
     kept = with_runtime(connection, found, needed)
     if found and not kept:
@@ -472,6 +476,7 @@ def elsewhere(
     online_seconds: int,
     session: bool = True,
     model: bool = False,
+    read: list[Candidate] | None = None,
 ) -> Inputs:
     """The scheduler's candidates for a task of `owner` without the `source` device (with the task's chosen device as
     the preference while it is not the source), only devices of the same organization when the source is an
@@ -483,7 +488,7 @@ def elsewhere(
     CI checks once handed off the device; none is handed since the ADR-631 addendum of 2026-12-12).
     `model`: a session of the task is placed and the task's model is chosen (`task_model`, `with_model`) - not for the
     test runs and CI checks once handed to another device, which never ran the task's model (no run is handed since
-    the ADR-631 addendum of 2026-12-12)."""
+    the ADR-631 addendum of 2026-12-12). `read`: the workgroup's `candidates` the caller read already (`inputs`)."""
     found = for_model(
         connection,
         inputs(
@@ -494,6 +499,7 @@ def elsewhere(
             pin=task_pin(connection, task_id),
             owner=owner,
             task=task_id if session else None,
+            read=read,
         ),
         model,
     )

@@ -333,6 +333,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "agent_profile": (Kept(ORG, ("scope", "scope_id", "name")),),
         # the org's role models and preselected handling, overwritten by an admin's change (ADR-1012 section 4)
         "org_task_handling": (Kept(ORG, ("org_id",)),),
+        # the org's list of the open pull request overview, overwritten by an admin's change (ADR-1516 section 1)
+        "core_pull_overview": (Kept(ORG, ("org_id",)),),
         # a repeated announcement of an issuer only moves `announced_at` (models/outbox.py `dfx_key_state`)
         "dfx_issuer": (Kept(DEVICE, ("device_id",), bumped=("announced_at",)),),
         "dfx_key": (Kept(ORG, ("request_id",), excluded=("envelope",)),),
@@ -352,6 +354,19 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # no bump column: a repeated `vm_state` moves `state_at` (outbox/handlers_vm.py), and its version keeps the time
         # the VM entered its state, which no other place holds once a later update replaces the row (task 01a2699c)
         "vm": (Kept((("wg", "wg_id"), ("device", "device_id")), ("id",)),),
+        # the work VM starts of a session (WORK-START, 20261218024906_work_start_history): the table is the only record
+        # of a ticket's grant and close (no audit row per poll, audit/generic_routes.py), so an overwritten grant is
+        # kept; the trigger fires only for a change of the grant or the close (`changed`), so a poll that only renews
+        # the lease or moves the retry time calls no trigger function (M44); the hub deletes no row
+        "work_start": (
+            Kept(
+                (("session", "session_id"),),
+                ("seq",),
+                watched=("target", "closed_at"),
+                events="UPDATE",
+                changed=True,
+            ),
+        ),
         # an update fires only for a change of what is watched (`changed`): most updates of a session - its state, its
         # transitions, a stop - change none of these columns; a delete keeps the whole row, as before
         "session": (
@@ -422,6 +437,17 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 changed=True,
                 suffix="history_time",
             ),
+            # the sprint and the story points (ADR-906 section 4): overwritten by the fields route, by an act on a
+            # sprint or a board that moves its tasks, and by the triggers task_tree_sprint and task_reopen_sprint;
+            # every overwrite is kept (20261216091619_sprints)
+            Kept(
+                (("task", "id"),),
+                ("id",),
+                watched=("sprint_id", "points"),
+                events="UPDATE",
+                changed=True,
+                suffix="history_sprint",
+            ),
             # the start and the due date (ADR-906 section 5): overwritten by the fields route, a cleared date included;
             # every overwrite is kept (20261216091853_work_dates)
             Kept(
@@ -448,6 +474,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "board": (Kept(ORG, ("id",)),),
         "board_column": (Kept(ORG, ("id",)),),
         "board_column_status": (Kept(ORG, ("id",)),),
+        # --- the sprints of a board (ADR-906 section 4): a planned sprint is archived, a closed one stays - never
+        # deleted ---
+        "sprint": (Kept(ORG, ("id",)),),
         "task_mode": (Kept(TASK, ("task_id", "mode"), watched=("reason", "driver_state")),),
         # a monitor's state and settings, replaced by a person, a report or the sweep (ADR-940, monitor/store.py)
         "monitor": (
@@ -471,6 +500,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                     "asked_session",
                     "asked_ended_at",
                     "asked_end_reason",
+                    "down_since",
+                    "down_restart",
+                    "down_ok_at",
                 ),
             ),
         ),
@@ -544,7 +576,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the pull requests of the core repositories (ADR-1137 section 4, 20261214110324_core_pulls): the sync job and
         # the reader overwrite the current rows; a re-read that changes nothing but its time and source keeps nothing;
         # `core_pull_change` and `core_pull_task` are append-only
-        "core_repo": (Kept(ORG, ("id",), bumped=("read_at",)),),
+        # `reconciled_at` moves with every completed reconciliation (ADR-1490, 20261217214854_core_repo_reconciled)
+        "core_repo": (Kept(ORG, ("id",), bumped=("read_at", "reconciled_at")),),
         "core_branch": (Kept(ORG, ("id",), bumped=("read_at",)),),
         # `claimed` is derived from the append-only links (migration 20261214231556_core_pull_claimed), `changed_at`
         # from the writes of the row, its checks and its review comments (20261215213012_core_pull_facts)
@@ -914,6 +947,16 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "never deleted or changed: the writer may only insert, a new version of a rule adds a row"
             " (20261216102453_central_build_records, central/build_rules.py)",
         ),
+        "central_build": (
+            "kept",
+            "never deleted or changed: the writer may only insert, every state of a build adds a row"
+            " (20261216134418_central_builds, ADR-538 section 4c)",
+        ),
+        "central_build_read": (
+            "kept",
+            "never deleted or changed: the writer may only insert, a read whose result differs adds a row"
+            " (20261216134418_central_builds, ADR-538 section 4c)",
+        ),
         "relay_key": (
             "kept",
             "never deleted or changed: the writer may only insert, a new boot key adds a row"
@@ -974,6 +1017,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "kept",
             "never deleted; delivered_at and delivered_by are set once by the device that served the owner's hosted"
             " orchestrator, audited (monitor.notice; 20261211195311_monitor_notice, monitorops/notices.py)",
+        ),
+        "monitor_message": (
+            "kept",
+            "never deleted; outcome, outcome_at and outcome_by are set once by the device that handed the message,"
+            " the order and the outcome audited (monitor.message; 20261217171500_monitor_message,"
+            " monitorops/messages.py)",
         ),
         "log_query": (
             "kept",

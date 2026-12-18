@@ -306,6 +306,7 @@
   "responsible.unresolved.opener_unresolved": "Who opened the task could not be determined. Please report this.",
   "responsible.unresolved.task_unread": "The task's details were not part of the answer. Please report this.",
   "responsible.others.all": "Other tasks that took part",
+  "responsible.others.all.more": "Further tasks that took part: {count}. The pull requests of their workgroups show them.",
   "deeplink.title": "Pull request {name}",
   "deeplink.github": "Open on GitHub",
   "deeplink.loading": "Looking for this pull request in the organizations and workgroups you read…",

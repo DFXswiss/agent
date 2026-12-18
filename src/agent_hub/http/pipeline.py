@@ -48,7 +48,7 @@ from starlette.routing import BaseRoute
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from agent_hub.agents.keys import touch
-from agent_hub.agents.scope import agent_allowed, orchestrator_agent
+from agent_hub.agents.scope import agent_allowed, session_paired
 from agent_hub.agents.store import source_key
 from agent_hub.audit.chain import ACTING_AGENT
 from agent_hub.audit.recorder import Recording, recording
@@ -129,7 +129,7 @@ def check_auth(
     ceremonies (`agent_hub.agents.scope`)."""
     if principal.kind == "agent":
         state = principal.attributes.get("state")
-        if not agent_allowed(method, path or "", spec.auth, state, orchestrator=orchestrator_agent(principal)):
+        if not agent_allowed(method, path or "", spec.auth, state, in_session=session_paired(principal)):
             raise HubError("forbidden")
         return
     if spec.auth == "anon" or (spec.auth == "device_enroll" and signed):

@@ -38,6 +38,13 @@ async function visit(page: Page, path: string): Promise<void> {
   await expect(page).toHaveURL(new RegExp(`${path}$`));
 }
 
+// The rows and the task page name a task by its handle before its title: the suite's hub has work management on
+// (06-web.md section 12.3a, "The part that names a task"). The handles count per organization in creation order.
+const INVOICES = '#1 Summarize the open invoices';
+const LAUNCH = '#1 Plan the product launch';
+const MARKET = '#3 Market report for Switzerland';
+const WEEKLY = '#4 Weekly report for the team';
+
 async function showBoardCard(page: Page, title: string, column: 'waiting' | 'working' | 'no_agent' | 'closed') {
   const chooser = page.getByRole('group', { name: 'Board column' });
   const phone = page.viewportSize()!.width < 768;
@@ -62,7 +69,9 @@ test('the overview explains how to create a task, then lists it; Tasks sits dire
 }) => {
   const user = await freshUser(page, baseURL!);
   if (await page.getByTestId('shell.nav').isVisible()) {
-    const entries = page.getByTestId('shell.nav').locator('[data-testid^="shell.nav."]');
+    // the entries are the links of the navigation: `[data-testid^="shell.nav."]` would also match the parts inside a
+    // link (`shell.nav.<id>.anchor`, `.badges`, `.label`)
+    const entries = page.getByTestId('shell.nav').getByRole('link');
     await expect(entries.nth(0)).toHaveAttribute('data-testid', 'shell.nav.home');
     await expect(entries.nth(1)).toHaveAttribute('data-testid', 'shell.nav.work');
     // Home is the current page only on its own path
@@ -77,24 +86,24 @@ test('the overview explains how to create a task, then lists it; Tasks sits dire
   await sendPrompt(page, 'Summarize the open invoices');
   await openTasks(page);
   const rows = page.getByTestId('tasks.row');
-  await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Summarize the open invoices']);
+  await expect(rows.getByTestId('tasks.row.title')).toHaveText([INVOICES]);
   await expect(rows.getByTestId('tasks.row.wg')).toHaveText(['Privat Ada Lovelace']);
   await expect(page.getByTestId('tasks.summary.link.total')).toHaveText('1');
   // the full list shows the same row and leads back to the landing page
   await openAll(page);
   await expect(page.getByTestId('tasks.overview.title')).toHaveText('All tasks');
-  await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Summarize the open invoices']);
+  await expect(rows.getByTestId('tasks.row.title')).toHaveText([INVOICES]);
   await expect(rows.getByTestId('tasks.row.wg')).toHaveText(['Privat Ada Lovelace']);
   await page.getByTestId('tasks.overview.back').click();
   await expect(page.getByTestId('tasks.landing')).toBeVisible();
   // the overview is a link of its own: a reload unlocks again and shows it after the log is verified
   await visit(page, `/o/${user.org}/tasks`);
-  await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Summarize the open invoices']);
+  await expect(rows.getByTestId('tasks.row.title')).toHaveText([INVOICES]);
   // the row's link, as a person taps it: a row below the fold renders its content (`content-visibility: auto`) only
   // once scrolled into view, and a click on the bare row before that follows no link (the controls of ADR-455 put the
   // first row below the fold of a phone)
   await rows.first().getByRole('link').first().click();
-  await expect(page.getByTestId('task.title')).toHaveText('Summarize the open invoices');
+  await expect(page.getByTestId('task.title')).toHaveText(INVOICES);
 });
 
 test('a member sees the tasks of the workgroups they can read, never those of another one @R-8.4', async ({
@@ -142,7 +151,8 @@ test('a member sees the tasks of the workgroups they can read, never those of an
   await sendPrompt(page, 'Weekly report for the team');
   await openTasks(page);
   const rows = page.getByTestId('tasks.row');
-  const titles = ['Weekly report for the team', 'Market report for Switzerland', 'Plan the product launch'];
+  // Ada's prompt #1, the secret task #2 (never listed), the market report #3, Bob's prompt #4
+  const titles = [WEEKLY, MARKET, LAUNCH];
   // the landing page lists the readable tasks only, and so does the full list
   await expect(rows.getByTestId('tasks.row.title')).toHaveText(titles);
   await openAll(page);
@@ -184,7 +194,7 @@ test('a member sees the tasks of the workgroups they can read, never those of an
   });
   await mine.selectOption({ label: 'My tasks' });
   await expect(mine).toHaveValue('1');
-  await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Weekly report for the team']);
+  await expect(rows.getByTestId('tasks.row.title')).toHaveText([WEEKLY]);
   await expect(page).toHaveURL(/\/tasks\/all\?filters=1&mine=1$/);
   expect(listed.length).toBeGreaterThan(0);
   expect(listed.every((query) => new URLSearchParams(query).get('mine') === '1')).toBe(true);
@@ -201,10 +211,7 @@ test('a member sees the tasks of the workgroups they can read, never those of an
   // a task Ada created and assigns to Bob is his as well - in a workgroup he only reads; the list asks the hub again
   // on the task's frame (the change is its latest activity, so it comes first)
   await adaUser.request('PUT', `/v1/tasks/${market}/fields`, { assignee_id: bobUser.userId });
-  await expect(rows.getByTestId('tasks.row.title')).toHaveText([
-    'Market report for Switzerland',
-    'Weekly report for the team',
-  ]);
+  await expect(rows.getByTestId('tasks.row.title')).toHaveText([MARKET, WEEKLY]);
   await expect(own.getByTestId('dashboard.count.status.inProgress')).toHaveAttribute('data-count', '2');
   // one click on a status filters by it; a second one clears it
   await own.getByTestId('dashboard.count.status.todo').click();
@@ -241,13 +248,10 @@ test('a member sees the tasks of the workgroups they can read, never those of an
   await expect(mineChip).toHaveCount(0);
   await expect(rows).toHaveCount(3);
   await page.getByTestId('calm.filter.search').fill('report');
-  await expect(rows.getByTestId('tasks.row.title')).toHaveText([
-    'Market report for Switzerland',
-    'Weekly report for the team',
-  ]);
+  await expect(rows.getByTestId('tasks.row.title')).toHaveText([MARKET, WEEKLY]);
   await openMoreFilters(page);
   await page.getByTestId('tasks.filter.wg').selectOption(research);
-  await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Market report for Switzerland']);
+  await expect(rows.getByTestId('tasks.row.title')).toHaveText([MARKET]);
   await closeMoreFilters(page);
   // the workgroup filter behind "More filters" is counted there and named as a chip of the bar above the list
   const workgroupChip = page.locator('[data-testid="calm.filter.chip"][data-key="workgroup"]');
@@ -275,6 +279,9 @@ test('a member sees the tasks of the workgroups they can read, never those of an
   await expect(page).not.toHaveURL(/[?&]wg=|#q=/);
   await page.getByTestId('tickets.capture.open').click();
   await page.getByTestId('tickets.capture.title').fill(longTitle);
+  // a task without an agent (the board's column "No agent"): the form preselects the organization's handling once
+  // read, by default "One session", which starts one (ADR-1012 section 4); a to-do is the person's choice
+  await page.getByTestId('tickets.capture.handling.todo').check();
   await page.getByTestId('tickets.capture.submit').click();
   await expect(page.getByTestId('tickets.capture.done')).toBeVisible();
   await expect(rows).toHaveCount(4);
@@ -332,7 +339,7 @@ test('a member sees the tasks of the workgroups they can read, never those of an
   await expect(marketCard).toBeVisible();
   await marketCard.click();
   await expect(page).toHaveURL(/\?tab=details$/);
-  await expect(page.getByTestId('task.title')).toHaveText('Market report for Switzerland');
+  await expect(page.getByTestId('task.title')).toHaveText(MARKET);
   expect(requested.filter((path) => path.includes(secret))).toEqual([]);
 });
 
@@ -354,19 +361,19 @@ test('the overview loads the next page across workgroups when the end of the lis
   const rows = page.getByTestId('tasks.row');
   // the landing page shows the ten tasks with the newest activity and the way to all of them, with the hub's number
   await expect(rows).toHaveCount(10);
-  await expect(rows.first().getByTestId('tasks.row.title')).toHaveText('Research 55');
+  await expect(rows.first().getByTestId('tasks.row.title')).toHaveText('#56 Research 55');
   await expect(page.getByTestId('tasks.more')).toHaveCount(0);
   await expect(page.getByTestId('tasks.summary.show-all')).toHaveAttribute('data-total', '56');
   await page.getByTestId('tasks.summary.show-all').click();
   await expect(page).toHaveURL(new RegExp(`/o/${user.org}/tasks/all$`));
   // the first page of Research (50 rows) binds: the older task of Default waits until Research's next page is loaded
   await expect(rows).toHaveCount(50);
-  await expect(rows.first().getByTestId('tasks.row.title')).toHaveText('Research 55');
+  await expect(rows.first().getByTestId('tasks.row.title')).toHaveText('#56 Research 55');
   await expect(rows.first().getByTestId('tasks.row.wg')).toHaveText('Research');
   // no infinite scroll (ADR-086 section 1): the next page loads on "Load more"
   await page.getByTestId('tasks.more').click();
   await expect(rows).toHaveCount(56);
-  await expect(rows.last().getByTestId('tasks.row.title')).toHaveText('Task 0');
+  await expect(rows.last().getByTestId('tasks.row.title')).toHaveText('#1 Task 0');
   await expect(rows.last().getByTestId('tasks.row.wg')).toHaveText('Privat Ada Lovelace');
   await expect(page.getByTestId('tasks.more')).toHaveCount(0);
 });

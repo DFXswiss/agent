@@ -58,7 +58,10 @@ test('shows every base item of the timeline in order', async ({ page, baseURL })
   ]);
   await expect(page.getByTestId('chat.prompt.text')).toHaveText('Explain the repository');
   await expect(page.getByTestId('chat.prompt.author')).toHaveText('You');
-  // Markdown: safe link kept with rel, javascript link and raw HTML dropped, the image only as a link
+  // Markdown: safe link kept with rel, javascript link and raw HTML dropped, the image only as a link. The Markdown is
+  // built once its row comes within one screen of the viewport (ADR-086 section 1, 06-web.md section 12.2), and the
+  // head of the task page and its fields stand above the tabs: the reader scrolls to the message, as a person does
+  await page.getByTestId('chat.output').scrollIntoViewIfNeeded();
   const markdown = page.getByTestId('markdown');
   await expect(markdown.locator('h1')).toHaveText('Overview');
   const docs = markdown.getByRole('link', { name: 'the docs' });
@@ -114,6 +117,8 @@ test('links bare URLs of prompts and outputs and shows tables in a scroll box', 
   await sessionEvents(session.session_id, [
     { kind: 'session.output', body: { message_id: 'm1', role: 'assistant', turn: 1, text: LINKS_OUTPUT } },
   ]);
+  // the Markdown is built once its row comes near the viewport (ADR-086 section 1): scrolled to, as a person does
+  await page.getByTestId('chat.output').scrollIntoViewIfNeeded();
   const markdown = page.getByTestId('markdown');
   const links = markdown.getByRole('link', { name: PR });
   await expect(links).toHaveCount(2);

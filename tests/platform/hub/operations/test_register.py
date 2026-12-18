@@ -467,6 +467,26 @@ CORE_REPO_REFERRERS = (
 )
 """The tables outside `CORE_PULL_TABLES` that reference `hub.core_repo`: no pull request table, but each names a core
 pull request only of a listed core repository of one organization (`org_id`)."""
+CORE_SETTINGS = {
+    # ADR-1516 section 1 (migration `20261217195912_pull_overview`): an organization's setting of the open pull request
+    # overview, at most one row per organization with the ordered `owner/name` of its repositories as an admin wrote
+    # them; its counts are read from `hub.core_pull` (section 3), so it keeps no state of a pull request itself
+    "core_pull_overview": ("org_id", "repos", "set_by", "set_at"),
+}
+"""The `hub.core_*` tables that are no pull request table: an organization's setting, each with exactly these columns
+and no foreign key, so none can come to hold a second copy of the pull request state of `CORE_PULL_TABLES`."""
+HUB_RELATIONS = (
+    "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
+    " WHERE n.nspname = 'hub' AND c.relkind IN ('r', 'p', 'v', 'm', 'f')"
+)
+"""Every table and view of the schema `hub`, from the catalog: `information_schema` lists only the relations the test's
+role holds a privilege on, so a pull request table granted to no role, or to another one, would pass unseen."""
+HUB_COLUMNS = (
+    "SELECT c.relname, a.attname FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid"
+    " JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'hub' AND c.relkind IN ('r', 'p', 'v', 'm', 'f')"
+    " AND a.attnum > 0 AND NOT a.attisdropped"
+)
+"""Every column of `HUB_RELATIONS` as (table, column), from the catalog for the same reason."""
 
 
 def test_no_pull_request_table(ops: Ops) -> None:
@@ -474,13 +494,13 @@ def test_no_pull_request_table(ops: Ops) -> None:
 
     The owner's decision of 2026-12-14 (ADR-1137, amendment of ADR-014) supersedes ADR-014 for the pull requests of the
     core repositories: exactly the `hub.core_*` tables of ADR-1137 and its follow-up are allowed, and each keeps state
-    only of a listed core repository (`repo_id` references `hub.core_repo`) of one organization (`org_id`). Everywhere
-    else ADR-014 still holds: no other pull request table, and the link tables of other repositories hold no plaintext
-    pull request data."""
+    only of a listed core repository (`repo_id` references `hub.core_repo`) of one organization (`org_id`). Beside them
+    only the organization settings of `CORE_SETTINGS` (ADR-1516) carry the prefix, each with exactly its columns and no
+    reference, so no pull request state. Everywhere else ADR-014 still holds: no other pull request table, and the link
+    tables of other repositories hold no plaintext pull request data."""
     tables = ops.desk.rows(
-        "SELECT table_name FROM information_schema.tables WHERE table_schema = 'hub'"
-        " AND (table_name LIKE '%%pull%%' OR table_name LIKE 'pr\\_%%' OR table_name LIKE '%%\\_pr')"
-        " AND table_name NOT LIKE 'core\\_%%'"
+        HUB_RELATIONS + " AND (c.relname LIKE '%%pull%%' OR c.relname LIKE 'pr\\_%%' OR c.relname LIKE '%%\\_pr')"
+        " AND c.relname NOT LIKE 'core\\_%%'"
     )
     # `pr_link` holds only an opaque HMAC tag of a pull request and its task (KOR-33, ADR-072 section 8); its watch
     # state and kept notice (ADR-608) only that tag, an HMAC conflict key and a sealed notice body;
@@ -500,11 +520,22 @@ def test_no_pull_request_table(ops: Ops) -> None:
         ("pr_link_notice",),
         ("pr_link_watch",),
     ]
-    # the core repositories' tables of ADR-1137, and no other `core_*` table
-    core = ops.desk.rows(
-        "SELECT table_name FROM information_schema.tables WHERE table_schema = 'hub' AND table_name LIKE 'core\\_%%'"
-    )
-    assert sorted(name for (name,) in core) == sorted(CORE_PULL_TABLES)
+    # the core repositories' tables of ADR-1137, the settings of `CORE_SETTINGS`, and no other `core_*` table
+    core = ops.desk.rows(HUB_RELATIONS + " AND c.relname LIKE 'core\\_%%'")
+    assert sorted(name for (name,) in core) == sorted((*CORE_PULL_TABLES, *CORE_SETTINGS))
+    # a setting holds exactly its columns and references nothing: no number, title, head, state or check of a pull
+    # request, and no row of `hub.core_repo` or `hub.core_pull`
+    for table, expected in CORE_SETTINGS.items():
+        columns = ops.desk.rows(
+            "SELECT attname FROM pg_attribute WHERE attrelid = %s::regclass AND attnum > 0 AND NOT attisdropped"
+            " ORDER BY attnum",
+            f"hub.{table}",
+        )
+        assert tuple(name for (name,) in columns) == expected, table
+        references = ops.desk.rows(
+            "SELECT conname FROM pg_constraint WHERE contype = 'f' AND conrelid = %s::regclass", f"hub.{table}"
+        )
+        assert references == [], table
     # each keeps state only of a listed core repository and names its organization
     bound = ops.desk.rows(
         "SELECT r.relname FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid"
@@ -518,26 +549,18 @@ def test_no_pull_request_table(ops: Ops) -> None:
         " WHERE c.contype = 'f' AND c.confrelid = 'hub.core_pull'::regclass"
     )
     assert {name for (name,) in by_pull} >= BOUND_BY_PULL
-    owned = ops.desk.rows(
-        "SELECT table_name FROM information_schema.columns WHERE table_schema = 'hub' AND table_name LIKE 'core\\_%%'"
-        " AND column_name = 'org_id' AND is_nullable = 'NO'"
-    )
-    assert sorted(name for (name,) in owned) == sorted(CORE_PULL_TABLES)
+    owned = ops.desk.rows(HUB_COLUMNS + " AND c.relname LIKE 'core\\_%%' AND a.attname = 'org_id' AND a.attnotnull")
+    assert sorted(name for (name, _) in owned) == sorted((*CORE_PULL_TABLES, *CORE_SETTINGS))
     referrers_owned = ops.desk.rows(
-        "SELECT table_name FROM information_schema.columns WHERE table_schema = 'hub' AND table_name = ANY(%s)"
-        " AND column_name = 'org_id' AND is_nullable = 'NO'",
-        list(CORE_REPO_REFERRERS),
+        HUB_COLUMNS + " AND c.relname = ANY(%s) AND a.attname = 'org_id' AND a.attnotnull", list(CORE_REPO_REFERRERS)
     )
-    assert sorted(name for (name,) in referrers_owned) == sorted(CORE_REPO_REFERRERS)
-    watched = ops.desk.rows(
-        "SELECT column_name FROM information_schema.columns WHERE table_schema = 'hub'"
-        " AND table_name IN ('pr_link_watch', 'pr_link_notice', 'pr_link_auto_merge')"
-    )
-    assert not any(word in name for (name,) in watched for word in ("url", "title", "repo", "path", "number"))
-    columns = ops.desk.rows(
-        "SELECT column_name FROM information_schema.columns WHERE table_schema = 'hub' AND table_name = 'operation'"
-    )
-    assert not any("pull" in name or "url" in name or "title" in name for (name,) in columns)
+    assert sorted(name for (name, _) in referrers_owned) == sorted(CORE_REPO_REFERRERS)
+    watched = ops.desk.rows(HUB_COLUMNS + " AND c.relname IN ('pr_link_watch', 'pr_link_notice', 'pr_link_auto_merge')")
+    assert {table for (table, _) in watched} == {"pr_link_watch", "pr_link_notice", "pr_link_auto_merge"}
+    assert not any(word in name for (_, name) in watched for word in ("url", "title", "repo", "path", "number"))
+    operation = ops.desk.rows(HUB_COLUMNS + " AND c.relname = 'operation'")
+    assert operation
+    assert not any("pull" in name or "url" in name or "title" in name for (_, name) in operation)
 
 
 def test_params_event_must_be_of_kind_operation_params(ops: Ops) -> None:

@@ -35,6 +35,12 @@ The CI of a head and the class, `counted`, `merge_ready`, `release` and `on_head
 shared with the webhook routing; the reader adds what only it reads: the one-review waiver of `.github/pr-guard.json`
 and the workflow name of each check run (its check suite's workflow run).
 
+A reconciliation that completed is marked on the repository (`hub.core_repo.reconciled_at`, ADR-1490): its start time,
+written once every page was answered and every pull request it queued was read and written (`Reconciling`); with
+nothing queued at once, else after the last of those reads, also in a later pass. `read_at`, written with the facts
+after the first page, is no such mark. A hold, a failed read of one of them, a repository error or a newer
+reconciliation of the repository drops the waiting mark, so a pass ended by a hold or a failure never sets it.
+
 A repository GitHub does not let the App read keeps its read error (`not_installed`, `forbidden`). A refusal of the
 rate guard (`throttled`) or of GitHub (`rate_limited`) ends the pass and keeps what it was reading in the queue; any
 other failure of a read is logged with its code only and left to the next reconciliation (within 60 seconds). Every
@@ -90,6 +96,15 @@ class Held(Exception):
     """The guard or GitHub holds every query: the pass ends."""
 
 
+@dataclass
+class Reconciling:
+    """A reconciliation whose pages were all answered and whose queued pull requests are not all written yet: its
+    start time and the keys still to write (module docstring)."""
+
+    started: datetime
+    keys: set[Key]
+
+
 def _owner_name(repo: store.Repo) -> tuple[str, str]:
     owner, _, name = str(repo.full_name).partition("/")
     return owner, name
@@ -106,6 +121,7 @@ class Reader:
     guard_read: dict[UUID, float] = field(default_factory=dict)
     waivers: dict[UUID, tuple[str, ...]] = field(default_factory=dict)
     retries: dict[Key, int] = field(default_factory=dict)
+    reconciling: dict[UUID, Reconciling] = field(default_factory=dict)
     was_held: bool = False
     loop: asyncio.AbstractEventLoop = field(default_factory=asyncio.new_event_loop)
 
@@ -144,10 +160,12 @@ class Reader:
             await scope.judge_due(context, self.app)
         except Held:
             self.was_held = True
+            self.reconciling.clear()  # a pass ended by a hold marks no reconciliation complete
         except GitHubAppError as error:  # a read the budget held (`build_due` and `judge_due` raise only those)
             if error.code not in HOLDING:
                 raise
             self.was_held = True
+            self.reconciling.clear()
         return changed
 
     def _set_state(self, connection: Any, repo: store.Repo, now: datetime) -> bool:
@@ -173,21 +191,41 @@ class Reader:
             self.due[repo.id] = max(self.due[repo.id] + period, at)
             await self._guarded(context, self.reconcile(context, repo), repo, changed)
 
-    async def _guarded(self, context: Any, work: Any, repo: store.Repo, changed: set[UUID]) -> None:
+    async def _guarded(self, context: Any, work: Any, repo: store.Repo, changed: set[UUID]) -> bool:
         """Run one read; a hold ends the pass, any other failure is logged with its code. A read GitHub refused or that
-        did not reach it is recorded on the repository with GitHub's words and the budget then (`_failed`)."""
+        did not reach it is recorded on the repository with GitHub's words and the budget then (`_failed`). True when
+        the read ran to its end; a failed one also drops the repository's waiting mark of a reconciliation."""
         try:
             if await work:
                 changed.add(repo.org_id)
+            return True
         except GitHubAppError as error:
+            self.reconciling.pop(repo.id, None)
             if error.code != "throttled":  # the guard refused it before any request: the reader's state names it
                 self._failed(context, repo, error)
             if error.code in HOLDING:
                 raise Held from None
             LOG.warning("pulls.read repo=%s failed: %s", repo.id, error.code)
         except AnswerInvalid:
+            self.reconciling.pop(repo.id, None)
             self._failed(context, repo, GitHubAppError("invalid_answer"))
             LOG.warning("pulls.read repo=%s failed: invalid_answer", repo.id)
+        return False
+
+    def _written(self, context: Any, repo: store.Repo, key: Key) -> None:
+        """A queued pull request was read and written: the reconciliation that queued it is marked complete once it
+        waits for nothing more (module docstring)."""
+        waiting = self.reconciling.get(repo.id)
+        if waiting is None:
+            return
+        waiting.keys.discard(key)
+        if not waiting.keys:
+            self._complete(context, repo, waiting.started)
+
+    def _complete(self, context: Any, repo: store.Repo, started: datetime) -> None:
+        self.reconciling.pop(repo.id, None)
+        with transaction(context.pool) as connection:
+            store.write_reconciled(connection, repo, started)
 
     def _failed(self, context: Any, repo: store.Repo, error: GitHubAppError) -> None:
         """Record the failed read (`store.set_read_failure`, ADR-1316 P5): the code, status and message of GitHub's
@@ -212,10 +250,13 @@ class Reader:
         owner, name = _owner_name(repo)
         now = context.clock()
         guard = now.timestamp() - self.guard_read.get(repo.id, float("-inf")) >= GUARD_SECONDS
+        # a newer reconciliation replaces the one still waiting for its reads (module docstring)
+        self.reconciling.pop(repo.id, None)
         with transaction(context.pool) as connection:
             stored = store.stored_pulls(connection, repo)
         branches = {f"branch{index}": f"refs/heads/{branch}" for index, branch in enumerate(repo.branches)}
         seen: set[int] = set()
+        queued: set[Key] = set()
         cursor: str | None = None
         counting_base: str | None = None
         changed = False
@@ -249,13 +290,20 @@ class Reader:
             for listed in page.pulls:
                 seen.add(listed.number)
                 if _differs(stored.get(listed.number), listed, counting_base, waiver):
+                    queued.add(Key.pull(repo.id, listed.number))
                     self.queue.enqueue(Key.pull(repo.id, listed.number), "reconcile")
             if page.cursor is None:
                 break
             cursor = page.cursor
         for number, row in stored.items():
             if row.state == "open" and number not in seen:
+                queued.add(Key.pull(repo.id, number))
                 self.queue.enqueue(Key.pull(repo.id, number), "reconcile")
+        # every page is answered: complete now, or once every pull request queued here is written (`_written`)
+        if queued:
+            self.reconciling[repo.id] = Reconciling(now, queued)
+        else:
+            self._complete(context, repo, now)
         return changed
 
     def _waiver(self, repo: store.Repo) -> tuple[str, ...]:
@@ -291,7 +339,9 @@ class Reader:
                 item = pending[0]
                 repo = repos.get(item.key.repo_id)
                 if repo is not None:
-                    await self._guarded(context, self._read(context, repo, item), repo, changed)
+                    read = await self._guarded(context, self._read(context, repo, item), repo, changed)
+                    if read and item.key.kind == "pull":
+                        self._written(context, repo, item.key)
                 self.queue.done(pending.pop(0).key)
         finally:
             for item in pending:
@@ -329,11 +379,12 @@ class Reader:
             )
             error = repository_error(answer)
             if error is not None:
+                self.reconciling.pop(repo.id, None)  # nothing was written: no reconciliation completes with it
                 with transaction(context.pool) as connection:
                     return store.set_read_error(connection, repo, error, now)
             node = pull_of(answer)
             if node is None:
-                return False
+                return False  # answered: GitHub has no such pull request, there is nothing to write
             # GitHub leaves out the list this query did not ask (its page ended before the other one's)
             page = parse_pull(node, comments=wanted["comments"], contexts=wanted["contexts"])
             pull = pull or page

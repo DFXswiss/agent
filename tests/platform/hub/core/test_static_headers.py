@@ -292,9 +292,14 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # requests of the default and of a workgroup (PR-STALE-BY-PERSON); the merged pull requests with reviews or fixes
     # pending of the default and of a workgroup (ADR-1153 decision 8); and the task's pull requests on their own
     # sub-page of the task at a glance (#1245: a deep link was answered 404); and the GitHub-shaped deep link of one
-    # pull request and its sub-page of every link (PR-DEEP-LINK, 06-web.md section 5.6b)
-    assert len(SPA_ROUTES) == 97
+    # pull request and its sub-page of every link (PR-DEEP-LINK, 06-web.md section 5.6b); and the open pull request
+    # overview with its setting (ADR-1516) and the sub-page of its full table (owner decision of 2026-12-18); and every
+    # device with central work starts of the platform overview (WORK-DISK, 06-web.md section 7.6); and the full list of
+    # a task's children (WM-08, a route of work management: the web client shows not-found while it is off)
+    assert len(SPA_ROUTES) == 102
+    assert "/o/{org}/t/{task}/children" in SPA_ROUTES
     assert {"/github/{owner}/{repo}/pull/{number}", "/github/{owner}/{repo}/pull/{number}/all"} <= set(SPA_ROUTES)
+    assert {"/o/{org}/open-pulls", "/o/{org}/open-pulls/all", "/o/{org}/settings/pull-overview"} <= set(SPA_ROUTES)
     assert {"/o/{org}/repos/{owner}/{name}", "/o/{org}/repos/{former}", "/o/{org}/t/{task}/pulls"} <= set(SPA_ROUTES)
     assert {"/o/{org}/pulls/obligations", "/o/{org}/w/{wg}/pulls/obligations"} <= set(SPA_ROUTES)
     assert "/subscriptions/limits/{subscription}" in SPA_ROUTES
@@ -450,6 +455,61 @@ def test_the_pages_of_the_deep_link_answer_within_100_ms(web: HubHarness, monkey
         slowest, p99, median = figures(durations)
         print(f"PR-DEEP-LINK {path}: slowest {slowest:.1f} ms, p99 {p99:.1f} ms, median {median:.1f} ms of {CALLS}")
         assert max(durations) < BOUND_SECONDS, path
+
+
+WORK_STARTS_PAGE = "/platform/fleet/work-starts"
+"""The sub-page of the central work starts of the platform overview (WORK-DISK, 06-web.md section 7.6) in
+`SPA_ROUTES`."""
+
+
+@pytest.mark.timing
+def test_the_page_of_the_central_work_starts_answers_within_100_ms(
+    web: HubHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1191 sections 1, 2 and 6: every request of the page, measured at the hub from the hand-over of the request to
+    the app to the hand-over of its last byte, stays below 100 ms; `WARM` requests first, then `CALLS` measured ones;
+    the figures are printed for the inventory (M47)."""
+    timer = Timer(web.app.middleware_stack)
+    monkeypatch.setattr(web.app, "middleware_stack", timer)
+    for _ in range(WARM):
+        web.anon.get(WORK_STARTS_PAGE)
+    gc.collect()
+    before = len(timer.seen)
+    for _ in range(CALLS):
+        response = web.anon.get(WORK_STARTS_PAGE)
+        assert response.status_code == 200
+        assert response.content == INDEX_HTML
+    durations = timer.seen[before:]
+    assert len(durations) == CALLS
+    slowest, p99, median = figures(durations)
+    print(
+        f"WORK-DISK {WORK_STARTS_PAGE}: slowest {slowest:.1f} ms, p99 {p99:.1f} ms, median {median:.1f} ms of {CALLS}"
+    )
+    assert max(durations) < BOUND_SECONDS
+
+
+CHILDREN_PATH = "/o/01930000-0000-7000-8000-000000000001/t/01930000-0000-7000-8000-000000000002/children"
+"""The page of the full list of a task's children (WM-08), a route of `SPA_ROUTES` since #1604."""
+
+
+@pytest.mark.timing
+def test_the_page_of_a_tasks_children_answers_within_100_ms(web: HubHarness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1191 sections 1 and 2, as the pages of the deep link above: `WARM` requests, then `CALLS` measured ones at
+    the hub, each below 100 ms; the figures are printed for the inventory (M48)."""
+    timer = Timer(web.app.middleware_stack)
+    monkeypatch.setattr(web.app, "middleware_stack", timer)
+    for _ in range(WARM):
+        web.anon.get(CHILDREN_PATH)
+    gc.collect()
+    before = len(timer.seen)
+    for _ in range(CALLS):
+        response = web.anon.get(CHILDREN_PATH)
+        assert (response.status_code, response.content) == (200, INDEX_HTML)
+    durations = timer.seen[before:]
+    assert len(durations) == CALLS
+    slowest, p99, median = figures(durations)
+    print(f"WM-08 {CHILDREN_PATH}: slowest {slowest:.1f} ms, p99 {p99:.1f} ms, median {median:.1f} ms of {CALLS}")
+    assert max(durations) < BOUND_SECONDS
 
 
 @pytest.mark.parametrize("path", ["/o", "/unknown", "/o/1/t/2/extra", "/assets", "/favicon.ico"])

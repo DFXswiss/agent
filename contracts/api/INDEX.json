@@ -39,6 +39,23 @@
     },
     {
       "method": "GET",
+      "path": "/v1/health/subscriptions",
+      "name": "health-subscriptions",
+      "section": "4.1",
+      "auth": "anon",
+      "rights": [
+        "anon"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/health-subscriptions.request.json",
+      "response": "api/health-subscriptions.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "HEALTH-SUBSCRIPTIONS"
+    },
+    {
+      "method": "GET",
       "path": "/v1/config",
       "name": "config",
       "section": "4.1",
@@ -1386,6 +1403,23 @@
       "read_resource": "me.telegram",
       "streaming": false,
       "owner": "ADR-706"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/me/telegram/test",
+      "name": "me-telegram-test",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/me-telegram-test.request.json",
+      "response": "api/me-telegram-test.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1495"
     },
     {
       "method": "GET",
@@ -6807,6 +6841,63 @@
     },
     {
       "method": "GET",
+      "path": "/v1/orgs/{org}/pulls/open-counts",
+      "name": "pulls-open-counts",
+      "section": "4.20",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/pulls-open-counts.request.json",
+      "response": "api/pulls-open-counts.response.json",
+      "read_resource": "org.pull_open_counts",
+      "streaming": false,
+      "owner": "ADR-1516"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/pull-overview",
+      "name": "org-pull-overview",
+      "section": "4.20",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-pull-overview.request.json",
+      "response": "api/org-pull-overview.response.json",
+      "read_resource": "org.pull_overview",
+      "streaming": false,
+      "owner": "ADR-1516"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/pull-overview",
+      "name": "org-pull-overview-put",
+      "section": "4.20",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-pull-overview-put.request.json",
+      "response": "api/org-pull-overview-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1516"
+    },
+    {
+      "method": "GET",
       "path": "/v1/orgs/{org}/pulls",
       "name": "pulls",
       "section": "4.20",
@@ -7882,6 +7973,206 @@
       "read_resource": "org.topic.timeline",
       "streaming": false,
       "owner": "WM-09"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/boards/{board}/sprints",
+      "name": "org-board-sprints",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "board": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-board-sprints.request.json",
+      "response": "api/org-board-sprints.response.json",
+      "read_resource": "org.board.sprints",
+      "streaming": false,
+      "owner": "WM-07"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/sprints/{sprint}",
+      "name": "org-sprint",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "sprint": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-sprint.request.json",
+      "response": "api/org-sprint.response.json",
+      "read_resource": "org.sprint",
+      "streaming": false,
+      "owner": "WM-07"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/sprints/{sprint}",
+      "name": "org-sprint-put",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "sprint": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-sprint-put.request.json",
+      "response": "api/org-sprint-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "WM-07"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/sprints/{sprint}/start",
+      "name": "org-sprint-start",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "sprint": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-sprint-start.request.json",
+      "response": "api/org-sprint-start.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "WM-07"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/sprints/{sprint}/complete",
+      "name": "org-sprint-complete",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "sprint": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-sprint-complete.request.json",
+      "response": "api/org-sprint-complete.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "WM-07"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/sprints/{sprint}/archive",
+      "name": "org-sprint-archive",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "sprint": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-sprint-archive.request.json",
+      "response": "api/org-sprint-archive.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "WM-07"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/sprints/{sprint}/unarchive",
+      "name": "org-sprint-unarchive",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "sprint": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-sprint-unarchive.request.json",
+      "response": "api/org-sprint-unarchive.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "WM-07"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/sprints/{sprint}/health",
+      "name": "org-sprint-health",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "sprint": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-sprint-health.request.json",
+      "response": "api/org-sprint-health.response.json",
+      "read_resource": "org.sprint.health",
+      "streaming": false,
+      "owner": "WM-07"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/boards/{board}/backlog",
+      "name": "org-board-backlog",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "board": "board_ref"
+      },
+      "request_kind": "query",
+      "request": "api/org-board-backlog.request.json",
+      "response": "api/org-board-backlog.response.json",
+      "read_resource": "org.board.backlog",
+      "streaming": false,
+      "owner": "WM-07"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/boards/{board}/backlog/tasks",
+      "name": "org-board-backlog-tasks",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "board": "board_ref"
+      },
+      "request_kind": "query",
+      "request": "api/org-board-backlog-tasks.request.json",
+      "response": "api/org-board-backlog-tasks.response.json",
+      "read_resource": "org.board.backlog.tasks",
+      "streaming": false,
+      "owner": "WM-07"
     }
   ]
 }

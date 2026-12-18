@@ -1,0 +1,103 @@
+# ADR-1516: An open pull request overview whose repositories are an organization's setting
+
+Status: Proposed (2026-12-17); amends [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) sections 1 and 7 narrowly.
+Amended 2026-12-18 by the owner's decision on release #1560 (finding B2): section 4 keeps no exception; the page is a calm page under C2, C3, C14 and E-61 like every other.
+
+- [KONZEPT](../KONZEPT.md): [E-58](../KONZEPT.md#e-58), [E-61](../KONZEPT.md#e-61), [E-66](../KONZEPT.md#e-66), [E-70](../KONZEPT.md#e-70), [E-83](../KONZEPT.md#e-83), [E-88](../KONZEPT.md#e-88)
+- Deviates from DESIGN.md: no
+- Summary: A calm page `/o/:org/open-pulls` opens with its heading, two figures of the hub and the first ten rows of a table with the columns "Repository" and "Open PRs"; the sub-page `/o/:org/open-pulls/all` shows every row.
+  Its rows are the repositories of an organization's setting, which admins edit at `/o/:org/settings/pull-overview`; the hub's pull reader of ADR-1137 also reads them.
+  A count is every pull request GitHub lists as open, and a dash where the hub holds no current read.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## The order
+
+The task 01a28589 passed on the order as the owner's request, in these words of the task's instructions:
+
+- "Dedicated page whose entire content is ONLY a table with two columns Repository and Open PRs."
+- "No totals, status widgets, heading, controls, cards, filters or extra copy."
+- "Show unavailable counts inline as a dash instead of false zero."
+- "Repository selection MUST be a persistent editable DFX workspace setting, managed in workspace settings separately, with workspace authorization and isolation."
+- "Both sync and page use that setting exclusively."
+- "No hardcoding, seeds, defaults or fallback repo lists in source or migrations."
+- "Preserve A38 coordination rules and existing views."
+- "apply the narrow C14 and E61 exceptions for this page as needed and document them."
+
+The owner's decision of 2026-12-18 on release #1560 (finding B2) replaces the parts of that order about the page's content and its exceptions, in the words the task passed on:
+
+- "NO exceptions for open pull request overview."
+- "Apply normal C2 C3 C14 E-61 rules to /o/:org/open-pulls."
+- "Preserve distinct count semantics, settings, isolation, access to all rows, accessibility; avoid duplicate views."
+
+## Context
+
+- ADR-1137 keeps the pull requests of the core repositories of `docs/a38.md` in the hub's tables and reads them with the hub's read-only GitHub App, on webhook deliveries and in a reconciliation every 60 seconds.
+- The list of those repositories is the versioned file `core_repos.json`; it also decides A38 coordination: task links, merge obligations, auto-merge facts, stages, automatic conflict resolution and the device's list of core repositories.
+- ADR-1137 rejected a database list for that coordination.
+- The organization's settings of the platform follow one pattern: one row per organization, written by an admin, kept by `hub.keep_row()`, read by every member (`hub.org_task_handling`, ADR-1012).
+
+## Decision
+
+### 1. The setting
+
+- `hub.core_pull_overview` holds at most one row per organization: the ordered list of `owner/name`, at most 50, each once in any case.
+- No migration writes a row and the code holds no list: an organization without a row has an empty list.
+- `GET /v1/orgs/{org}/pull-overview` answers it to every member; `PUT` takes the whole list from an admin (`org:admin`), audited `org.pull_overview` with the number of entries before and after.
+- An unchanged list writes nothing; a change overwrites the row, and `hub.row_history` keeps the old one (E-66).
+- The page `/o/:org/settings/pull-overview` (category "Organization") shows the list as one field; an admin edits and saves it, a member reads it.
+
+### 2. What the reader reads
+
+- The job `pulls.sync_repos` and every change of the setting of the core organization (`AGENT_HUB_CORE_REPOS_ORG`) write the reader's list: the entries of `core_repos.json` and, in addition, every repository of the setting that no entry of the file takes.
+- Such an additional repository is listed in `hub.core_repo` with `coordinated` false and without branches.
+- A change of the setting writes the list in the transaction of the `PUT` and sends the frame `pulls`: the reader reads a new repository in its next reconciliation, within about a minute, without a code change or a deploy.
+- A repository the setting drops is unlisted (`unlisted_at`); nothing is deleted.
+- Only a coordinated repository takes part in A38 coordination: the device's list of core repositories, the task links by operation and by title (written and read), merge obligations, the stages of merged pull requests, automatic conflict resolution, the auto-merge facts the hub builds and their reasons, and the coordinator's facts and carry-over read `coordinated` rows only.
+  So does the open-pull guard of [ADR-1517](1517-no-open-pull-request-without-a-working-session.md).
+- `tests/platform/hub/pulls/test_coordinated_reads.py` fails on every statement of the hub that takes a listed `hub.core_repo` row without reading `coordinated`, except the reader's own modules, so a coordination reader added later reads it too.
+- For coordination a repository with `coordinated` false is what an unlisted one was before: one moved from `core_repos.json` into the setting keeps its rows and task links (E-66), and no coordination acts on them any more.
+- The reads of ADR-1137 section 7 read `coordinated` rows only as well: the summary, the list, one pull request, the change feed and the ignore list; only the counts of section 3 take the other rows.
+- The job reads the setting under the lock of the list, so a change that commits while a pass waits for that lock is the one the pass writes.
+- So `core_repos.json` stays the one list of A38 coordination, and the existing views stay as they are.
+- The setting of any other organization lists nothing: the App reads for the core organization only.
+
+### 3. The counts
+
+- `GET /v1/orgs/{org}/pulls/open-counts` (`org:member`) answers, per repository of the organization's setting in its order, the number of rows of `hub.core_pull` in the state `open` of that organization's listed repository of that name.
+- That number holds drafts, every author, every base, pull requests with or without a task and the ones a person ignores: it is GitHub's count of open pull requests.
+- It is null - a dash on the page, never a zero - while the organization lists no such repository, its read never ran, its newest read failed, or its newest read is older than 600 seconds (twice the reconciliation interval while GitHub's bucket runs low).
+- The same answer holds the two figures of the page's summary (section 4): `total`, the sum of the counts that are not null, null while no repository has one, and `uncounted`, the number of repositories whose count is null.
+- The hub computes both from the rows of the same statement; the page computes nothing (E-58).
+- The answer is one indexed statement; its time is observed in `agent_hub_pulls_read_seconds` under the route `open_counts`.
+- Isolation: the route requires membership of the organization in the path, and the statement reads only that organization's rows, so a setting of another organization that names a core repository answers a dash.
+
+### 4. The page, a calm page without exception
+
+This section as the owner's decision of 2026-12-18 amends it; until then it held exceptions to C2, C3, C14 and E-61, which are withdrawn.
+
+- The landing page `/o/:org/open-pulls` (category "Tasks", after "Repositories") is built from the calm building blocks and keeps every criterion of [06-web.md section 12.3c](../spec/06-web.md#123c-calm-pages).
+- It opens with its heading "Open pull requests", one sentence that says what the count counts, and its summary (C14): the figures "Open pull requests" (`total` of section 3, a dash while it is null) and "Repositories without a current count" (`uncounted`).
+- Below the summary stand the first ten repositories of the setting, in its order, in one `ResponsiveTable` with the columns "Repository" and "Open PRs" (C3).
+- With more than ten, "Show all {n}" leads to the sub-page `/o/:org/open-pulls/all`, the one place of the whole table (C4): every repository of the setting in the shared sub-page shell, with the way back, the heading, the number of rows, a search over the names and the shared windowed list.
+- So every row stays reachable, and the landing page stays within the height of C2 at both sizes; neither page is in `C2_ACCEPTED` of `web/e2e/volume/calm.ts`, and the guard knows no exception to C3 any more.
+- A setting without a repository shows one sentence instead of the table; before the first answer the page says that it reads, and a failed read says so with its reason and "Reload" (role `alert`) and shows no row and no figure, so nothing looks current that is not.
+- Both pages read the counts with every visit and again on every frame `pulls` of the organization, so they follow every write of the reader and every change of the setting without a reload.
+- E-61 holds without an exception: the count of this page is GitHub's count of open pull requests of the setting's repositories, and no other page shows it.
+- The count "Open" of the repositories page of ADR-1137 is another figure (the pull requests from a feature branch into the counting base, without release pull requests and without those the reader ignores) of another list of repositories; neither page shows the other's figure, and the sentence of each page names what it counts.
+- The setting stays the one place of the list of repositories (section 1), and the counts stay the organization's own rows (section 3).
+
+## Rejected alternatives
+
+- The setting as the reader's only list, without `core_repos.json`: it would switch off A38 coordination for every core repository the setting leaves out.
+- A second reader for the setting's repositories: it would read GitHub twice for the same repositories with the same App's budget.
+- The count "Open" of the repositories page: it leaves out release pull requests, pull requests into other bases and the ones a person ignores.
+- The page as only the table of every repository, with exceptions to C2, C3, C14 and E-61 (this ADR until 2026-12-18): the owner decided against any exception.
+- A column of GitHub's count on the repositories page instead of a page of its own: that page lists the core repositories of `core_repos.json`, not the setting's, and a second count of open pull requests beside its "Open" would be two figures of one name on one page.
+- The sum of the counts computed in the web client: the page computes no figure (E-58), so the hub answers it.
+
+## Consequences
+
+- The reader reads every additional repository of the core organization's setting: about 3 GraphQL points per page of 100 open pull requests each minute, beside the budget of ADR-1137 section 3.
+- An additional repository the App is not installed on shows a dash; the read error stays on its row.
+- Setting the DFX organization's list is an admin's step at `/o/:org/settings/pull-overview` after the release that carries this change.
