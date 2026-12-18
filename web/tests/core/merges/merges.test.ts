@@ -197,7 +197,7 @@ describe('calls', () => {
     client.on(`GET /v1/orgs/${ORG}/pulls/DFXswiss/agent/42`, () => row());
     const target = await loadTarget(context(client), ORG, WG, 'DFXswiss/agent', 42);
     for (const other of [request({ head_sha: 'b'.repeat(40) }), request({ base: 'main' }), request({ number: 7 })]) {
-      client.on(`POST /v1/workgroups/${WG}/merge-requests`, () => ({ request: other }));
+      client.on(`POST /v1/workgroups/${WG}/merge-requests`, () => other);
       await expect(requestMerge(context(client), target)).rejects.toThrow('unavailable');
     }
   });

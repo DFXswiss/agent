@@ -181,7 +181,7 @@ def test_request_confirms_the_hubs_row_then_asks_the_hub(tool: Tool, hub: HubFak
     stored = request()
     serve(hub, "GET", pull_path, 200, row())
     # ADR-1660 answers the request itself
-    serve(hub, "POST", f"/v1/workgroups/{wg}/merge-requests", 201, stored)
+    serve(hub, "POST", f"/v1/workgroups/{wg}/merge-requests", 200, stored)
     shown = tool.run("merge", "target", "https://github.com/DFXswiss/agent/pull/42", "--wg", wg)[1]
     assert shown["target"] == {
         "repo": "dfxswiss/agent",
@@ -210,7 +210,7 @@ def test_request_confirms_the_hubs_row_then_asks_the_hub(tool: Tool, hub: HubFak
 def test_a_repetition_with_its_key_sends_the_same_key(tool: Tool, hub: HubFake, wg: str, pull_path: str) -> None:
     stored = request()
     serve(hub, "GET", pull_path, 200, row())
-    serve(hub, "POST", f"/v1/workgroups/{wg}/merge-requests", 200, {"request": stored})
+    serve(hub, "POST", f"/v1/workgroups/{wg}/merge-requests", 200, stored)
     argv = ("merge", "request", PULL, "--wg", wg, "--base", "develop", "--head", HEAD, "--key", "replay-0001")
     assert tool.run(*argv)[1]["request"] == tool.run(*argv)[1]["request"] == stored
     assert [body["idempotency_key"] for body in bodies(hub, "POST", "/merge-requests")] == ["replay-0001"] * 2
@@ -218,7 +218,7 @@ def test_a_repetition_with_its_key_sends_the_same_key(tool: Tool, hub: HubFake, 
         found = tool.run("merge", "request", PULL, "--wg", wg, "--base", "develop", "--head", HEAD, "--key", key)[1]
         assert (found["error"], found["reason"]) == ("invalid_argument", "key")
     # the hub answered another target than the one confirmed: never taken as this request
-    serve(hub, "POST", f"/v1/workgroups/{wg}/merge-requests", 200, {"request": request(head_sha=NEW_HEAD)})
+    serve(hub, "POST", f"/v1/workgroups/{wg}/merge-requests", 200, request(head_sha=NEW_HEAD))
     assert tool.run(*argv)[1]["reason"] == "response_invalid"
 
 
@@ -273,7 +273,8 @@ def test_a_release_base_is_asked_only_when_confirmed(tool: Tool, hub: HubFake, w
     found = tool.run(*argv)[1]
     assert (found["error"], found["reason"]) == ("invalid_argument", "release_unconfirmed")
     stored = request(number=7, base="staging")
-    serve(hub, "POST", f"/v1/workgroups/{wg}/merge-requests", 201, {"request": stored})
+    # a wrapped answer is read as well (the one wrapped case of a request)
+    serve(hub, "POST", f"/v1/workgroups/{wg}/merge-requests", 200, {"request": stored})
     assert tool.run(*argv, "--release")[1]["request"] == stored
     # --release on another base is a mistake, never a silent request
     found = tool.run("merge", "request", PULL, "--wg", wg, "--base", "develop", "--head", HEAD, "--release")[1]
