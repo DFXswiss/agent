@@ -176,6 +176,11 @@ eleven routes of `agent_hub.merging.routes` and the filter `target` of `GET /v1/
 MERGE_EXECUTOR = "merge_executor"
 """The hub's single merge executor (ADR-1660 sections 4 and 7): the job `merging.execute`. Where it is on, it still
 claims nothing until the hub holds its own write credential (ADR-1316 D-1)."""
+HUB_PR_ORCHESTRATION = "hub_pr_orchestration"
+"""The shadow of the hub's pull request orchestration (ADR-1661 step 2, `agent_hub.prflow.jobs`): the job
+`prflow.shadow` plans the intents of every pull request of the coordinated core repositories and records them in
+`hub.core_pull_intent`. It writes nothing on GitHub, tells no device and starts no session. Off, the job reads and
+writes nothing. No route is behind it."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -207,6 +212,7 @@ FEATURES = (
     TESTS_IN_RUN_VM,
     MERGE_REQUESTS,
     MERGE_EXECUTOR,
+    HUB_PR_ORCHESTRATION,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

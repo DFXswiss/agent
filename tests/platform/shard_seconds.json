@@ -760,6 +760,8 @@
   "hub/platformkey/test_platformkey.py": 14.9,
   "hub/prflow/test_events.py": 0.1,
   "hub/prflow/test_plan.py": 0.1,
+  "hub/prflow/test_shadow.py": 3.0,
+  "hub/prflow/test_shadow_timing.py": 8.7,
   "hub/prflow/test_triggers.py": 0.1,
   "hub/prflow/test_writepath.py": 0.1,
   "hub/profiles/test_model.py": 0.2,

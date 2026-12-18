@@ -184,7 +184,7 @@ def test_request_confirms_the_hubs_row_then_asks_the_hub(tool: Tool, hub: HubFak
     stored = request()
     serve(hub, "GET", pull_path, 200, row())
     # ADR-1660 answers the request itself
-    serve(hub, "POST", f"/v1/workgroups/{wg}/merge-requests", 201, stored)
+    serve(hub, "POST", f"/v1/workgroups/{wg}/merge-requests", 200, stored)
     shown = tool.run("merge", "target", "https://github.com/DFXswiss/agent/pull/42", "--wg", wg)[1]
     assert shown["target"] == {
         "repo": "dfxswiss/agent",
@@ -213,7 +213,7 @@ def test_request_confirms_the_hubs_row_then_asks_the_hub(tool: Tool, hub: HubFak
 def test_a_repetition_with_its_key_sends_the_same_key(tool: Tool, hub: HubFake, wg: str, pull_path: str) -> None:
     stored = request()
     serve(hub, "GET", pull_path, 200, row())
-    serve(hub, "POST", f"/v1/workgroups/{wg}/merge-requests", 200, {"request": stored})
+    serve(hub, "POST", f"/v1/workgroups/{wg}/merge-requests", 200, stored)
     argv = ("merge", "request", PULL, "--wg", wg, "--base", "develop", "--head", HEAD, "--key", "replay-0001")
     assert tool.run(*argv)[1]["request"] == tool.run(*argv)[1]["request"] == stored
     assert [body["idempotency_key"] for body in bodies(hub, "POST", "/merge-requests")] == ["replay-0001"] * 2
@@ -221,7 +221,7 @@ def test_a_repetition_with_its_key_sends_the_same_key(tool: Tool, hub: HubFake, 
         found = tool.run("merge", "request", PULL, "--wg", wg, "--base", "develop", "--head", HEAD, "--key", key)[1]
         assert (found["error"], found["reason"]) == ("invalid_argument", "key")
     # the hub answered another target than the one confirmed: never taken as this request
-    serve(hub, "POST", f"/v1/workgroups/{wg}/merge-requests", 200, {"request": request(head_sha=NEW_HEAD)})
+    serve(hub, "POST", f"/v1/workgroups/{wg}/merge-requests", 200, request(head_sha=NEW_HEAD))
     assert tool.run(*argv)[1]["reason"] == "response_invalid"
 
 
@@ -276,7 +276,8 @@ def test_a_release_base_is_asked_only_when_confirmed(tool: Tool, hub: HubFake, w
     found = tool.run(*argv)[1]
     assert (found["error"], found["reason"]) == ("invalid_argument", "release_unconfirmed")
     stored = request(number=7, base="staging")
-    serve(hub, "POST", f"/v1/workgroups/{wg}/merge-requests", 201, {"request": stored})
+    # a wrapped answer is read as well (the one wrapped case of a request)
+    serve(hub, "POST", f"/v1/workgroups/{wg}/merge-requests", 200, {"request": stored})
     assert tool.run(*argv, "--release")[1]["request"] == stored
     # --release on another base is a mistake, never a silent request
     found = tool.run("merge", "request", PULL, "--wg", wg, "--base", "develop", "--head", HEAD, "--release")[1]
@@ -444,7 +445,7 @@ def test_follow_reads_the_hub_until_the_request_ended(
 def test_follow_ends_at_its_timeout_while_the_request_waits(
     tool: Tool, hub: HubFake, account: User, wg: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    waiting = request(reason="executor_unavailable")
+    waiting = request(reason="lease_expired")
     serve(hub, "GET", f"/v1/workgroups/{wg}/merge-requests", 200, {"requests": [waiting], "cut": False})
     serve_audit(hub, account, 403, {"error": "forbidden"})
     now = [0.0]
@@ -454,7 +455,7 @@ def test_follow_ends_at_its_timeout_while_the_request_waits(
     assert (found["ended"], found["followed"], found["request"]["reason"]) == (
         False,
         ["queued"],
-        "executor_unavailable",
+        "lease_expired",
     )
     assert (found["history"], found["history_refused"]) == (None, "forbidden")
     for argv in (("--timeout", "5"), ("--follow", "--timeout", "0"), ("--follow", "--timeout", "3601")):
@@ -532,21 +533,21 @@ def test_grants_are_listed_set_and_revoked(tool: Tool, hub: HubFake, account: Us
     # the hub says whether the caller manages them; the tool passes it on and decides nothing itself
     serve(hub, "GET", path, 200, {"grants": [given], "cut": False, "can_manage": True})
     assert tool.run("merge", "grants", "--wg", wg)[1]["can_manage"] is True
-    serve(hub, "POST", path, 201, {"grant": given})
+    serve(hub, "POST", path, 200, given)  # the hub answers the grant itself
     person = given["person_id"]
     argv = ("merge", "grant-set", "--wg", wg, "--person", person, "--repo", "DFXswiss/agent")
     assert tool.run(*argv, "--base", "develop")[1]["grant"] == given
-    serve(hub, "POST", path, 201, {"grant": grant(base="main", release=True)})
+    serve(hub, "POST", path, 200, {"grant": grant(base="main", release=True)})  # a wrapped answer is read too
     tool.run(*argv, "--base", "main", "--release", "--until", TIME)
     assert bodies(hub, "POST", "/merge-grants") == [
         {"person_id": person, "repo": "dfxswiss/agent", "base": "develop", "release": False},
         {"person_id": person, "repo": "dfxswiss/agent", "base": "main", "release": True, "until": TIME},
     ]
-    serve(hub, "POST", f"{path}/{given['id']}/revoke", 200, {"grant": revoked})
+    serve(hub, "POST", f"{path}/{given['id']}/revoke", 200, revoked)
     assert tool.run("merge", "grant-revoke", given["id"], "--wg", wg)[1]["grant"] == revoked
     # a release base in another case is a release base, as the hub compares it
     cased = grant(base="Main", release=True)
-    serve(hub, "POST", path, 201, {"grant": cased})
+    serve(hub, "POST", path, 200, cased)
     assert tool.run(*argv, "--base", "Main", "--release")[1]["grant"] == cased
     assert bodies(hub, "POST", "/merge-grants")[-1]["release"] is True
     assert tool.run(*argv, "--base", "Main")[1]["reason"] == "release_unconfirmed"

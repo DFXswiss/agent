@@ -1294,6 +1294,19 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("delivered_at", TS),
         ("delivered_by", U),
     ],
+    # the shadow of the hub's pull request orchestration (ADR-1661, migration 20261218175158_pr_flow_intent)
+    "core_pull_intent": [
+        ("id", U),
+        ("org_id", U),
+        ("repo_id", U),
+        ("number", INT),
+        ("head_sha", T),
+        ("kind", T),
+        ("key", T),
+        ("mode", T),
+        ("detail", J),
+        ("recorded_at", TS),
+    ],
     "log_query": [
         ("operation_id", U),
         ("attempt", INT),
@@ -3212,6 +3225,9 @@ PLAINTEXT_ALLOWED = {
     # the orders of the guard of open pull requests (ADR-1517, migration 20261217203000_core_pull_orders): the
     # repository's row ID, never a name
     ("core_pull_order", "repo_id"),
+    # the intents of the shadow of the hub's pull request orchestration (ADR-1661, migration
+    # 20261218175158_pr_flow_intent): the repository's row ID, never a name
+    ("core_pull_intent", "repo_id"),
     # the core repository row of a merge obligation (ADR-1153, migration 20261214132141_merge_obligation), an ID of
     # `core_repo` and never a name
     ("merge_obligation", "repo_id"),
@@ -3591,6 +3607,11 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
             "(repo_id, number, head_sha, kind, COALESCE(session_id, '00000000-0000-0000-0000-000000000000'::uuid))",
         ),
         ("core_pull_order", "(session_id, ordered_at) WHERE (delivered_at IS NULL)"),
+        # ADR-1661, migrations 20261218175158_pr_flow_intent and 20261218175406_core_pull_ended
+        ("core_pull_intent", "(org_id, key)"),
+        ("core_pull_intent", "(repo_id, number, head_sha, recorded_at)"),
+        ("core_pull", "(closed_at, repo_id, number) WHERE (state <> 'open'::text)"),
+        ("core_pull", "(repo_id, number) WHERE (state = 'open'::text)"),
         ("pr_involvement", "(wg_id, epoch, tag, at, id)"),  # ADR-650, migration 0081_pr_involvement
         ("pr_involvement", "(task_id)"),
         ("task", "(org_id, owner_id, last_activity_at DESC, id DESC) WHERE (state <> 'closed'::text)"),  # KOR-52
@@ -4109,7 +4130,9 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         elif table == "job_memory":
             # the timeline of an ended job is inserted once and kept (E-66, JOB-TIMELINE, 20261210090918_cpu_health)
             assert granted == {"SELECT", "INSERT"}, table
-        elif table in ("github_delivery", "task_mention", "task_due_day"):
+        elif table in ("github_delivery", "task_mention", "task_due_day", "core_pull_intent"):
+            # the intents of the shadow of the hub's pull request orchestration, recorded once per key and never
+            # changed (E-66; ADR-1661, migration 20261218175158_pr_flow_intent);
             # a verified GitHub delivery, append-only by its grant (E-66, ADR-798 A1.1, 0100_github_webhooks); a
             # mention is stored once and kept, append-only by its grant (E-66; ADR-906 section 9, migration
             # 20261211180947_work_watchers); a due day the job reached likewise (20261216091853_work_dates)
