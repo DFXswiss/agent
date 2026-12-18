@@ -1,6 +1,6 @@
 // The app shell (registration point `src/ui/shell/layout.tsx`, export `Layout`, see `ui/router.tsx`): skip link,
-// header, navigation, the banners (connection, an orchestrator on another computer, session renewal, recovery
-// reminder), the sub-navigation of the current page's category (`CategoryNav`, ADR-642) and the screen.
+// header (with the state of the live connection), navigation, the banners (an orchestrator on another computer, session
+// renewal, recovery reminder), the sub-navigation of the current page's category (`CategoryNav`, ADR-642) and the screen.
 // Responsive layout of 06-web.md section 12.1: below `md` a bottom navigation (hidden while the on-screen keyboard is
 // open; the page is then padded by the keyboard's height so a composer can stay above it), from `md` a narrow left
 // column with the icon rail, from `lg` the full left sidebar in that column; from `md` the notices and the screen sit
@@ -31,7 +31,6 @@ import { BottomNav } from '../responsive/BottomNav';
 import { useKeyboardInset } from '../responsive/keyboard';
 import { BlockedOrg } from './BlockedOrg';
 import { CategoryNav } from './CategoryNav';
-import { ConnectionBanner } from './ConnectionBanner';
 import { useAppEnv } from './context';
 import { loginTarget, needsUnlock } from './guard';
 import { Header } from './Header';
@@ -135,7 +134,6 @@ export function Layout() {
         <Nav />
       </div>
       <div className="col-span-2 row-start-4 flex min-h-0 min-w-0 flex-col md:col-span-1 md:col-start-2 md:row-start-3">
-        {unlocked && <ConnectionBanner />}
         {unlocked && <RemoteAgentBanner />}
         <RenewalNotice />
         <div id={CONTENT_ID} tabIndex={-1} className="min-w-0 flex-1 focus:outline-none">

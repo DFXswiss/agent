@@ -1,6 +1,6 @@
-// The app header: brand (link into the app, `/app`, while unlocked, else to the landing page `/`), the discovered header
-// items (`shell/header/<area>.tsx`, e.g. org switcher, notification bell) and the account entry while unlocked, else
-// the sign-in link. The header holds no navigation (ADR-765): the account entry is the one way to the category
+// The app header: brand (link into the app, `/app`, while unlocked, else to the landing page `/`), the state of the live
+// connection as a ring with its words (`ConnectionBanner`), the discovered header items (`shell/header/<area>.tsx`,
+// e.g. org switcher, notification bell) and the account entry while unlocked, else the sign-in link. The header holds no navigation (ADR-765): the account entry is the one way to the category
 // "Account" (`/settings` and its pages), an icon named "Account and settings", current on each page of the category.
 // The fixed-height bar is a shell-grid item with the brand and header actions in keyboard order; its notice row is
 // the next shell-grid item, directly below the bar.
@@ -10,6 +10,7 @@ import { APP_START } from '../screens/login/StartRedirect';
 import { headerItems, type HeaderItem } from '../registries/header-items';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
+import { ConnectionBanner } from './ConnectionBanner';
 import { useAppEnv } from './context';
 import { DfxLogo } from './DfxLogo';
 import { HeaderNoticeSlot } from './header/joined';
@@ -70,6 +71,7 @@ export function Header({ items = headerItems() }: { readonly items?: readonly He
               className="flex h-16 min-w-0 flex-1 items-center justify-end gap-0 sm:gap-1"
               data-testid="shell.header.items"
             >
+              {unlocked && <ConnectionBanner />}
               {unlocked && items.map(({ id, Component }) => <Component key={id} />)}
               {unlocked ? (
                 <AccountLink />

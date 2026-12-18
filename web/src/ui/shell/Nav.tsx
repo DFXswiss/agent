@@ -10,11 +10,14 @@
 // every page of it; the pages of a category are its sub-navigation (`CategoryNav.tsx`). An entry is marked as the
 // current page only on its own path (Home is not current on every org page), an entry with `nested` also on the pages
 // below it. Entries may hide themselves or show a badge (`NavEntry.hidden`/`badge`, e.g. the community's unread
-// count); a category shows the sum of its pages' badges.
+// count); a category shows the sum of its pages' badges. At the foot of the column stands the person (the design's
+// profile row, `SidebarPerson`): the initials, from `lg` the own name and the active organization, leading to the account.
 import { type ComponentType, useId } from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import { orgEntry } from '../../core/store/slices/orgs';
 import { badgeText, isCurrent, menuItems, type NavEntry, navEntries, useNavState } from '../nav';
 import { SidebarWorkgroups } from '../responsive/Workgroups';
+import { useDirectory } from '../screens/tasks/hooks';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { useAppEnv } from './context';
@@ -90,7 +93,7 @@ export function Nav({ entries = navEntries() }: { readonly entries?: readonly Na
   return (
     <nav
       aria-label={t('shell.nav.label')}
-      className="hidden border-gray-200 bg-white md:block md:p-2 lg:col-span-1 lg:col-start-1 lg:row-start-2 lg:overflow-y-auto lg:border-r"
+      className="hidden border-gray-200 bg-white md:flex md:h-full md:flex-col md:p-2 lg:col-span-1 lg:col-start-1 lg:row-start-2 lg:overflow-y-auto lg:border-r"
       data-testid="shell.nav"
     >
       <ul className="flex flex-col gap-1 lg:px-2">
@@ -140,8 +143,65 @@ export function Nav({ entries = navEntries() }: { readonly entries?: readonly Na
           );
         })}
       </ul>
-      <div className="hidden lg:mt-4 lg:block">{org !== null && <SidebarWorkgroups org={org} />}</div>
+      <div className="hidden lg:block">{org !== null && <SidebarWorkgroups org={org} />}</div>
+      <SidebarPerson org={org} />
     </nav>
+  );
+}
+
+/** The initials of a name: the first letter of its first two words, upper case ('' without a name). */
+export function initials(name: string): string {
+  return name
+    .trim()
+    .split(/\s+/)
+    .filter((word) => word !== '')
+    .slice(0, 2)
+    .map((word) => [...word][0]!.toUpperCase())
+    .join('');
+}
+
+/** The person at the foot of the sidebar (the design's profile row): the initials in a circle, from `lg` the own name
+ *  and the active organization beside them and a chevron; it leads to the account (`/settings`), current there. On the
+ *  icon rail only the initials stay, the name is the tooltip. */
+function SidebarPerson({ org }: { readonly org: string | null }) {
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  const { pathname } = useLocation();
+  const verified = useStore((state) => org !== null && orgEntry(state.orgs, org).log !== null, app.store);
+  const directory = useDirectory(org ?? '', verified);
+  // the newest verified own name in the active organization (as `selectOwnName`), '' until it is read
+  const name = org === null || app.userId === null ? '' : (directory.ownNames.get(app.userId) ?? '');
+  const shown = name === '' ? t('shell.settings') : name;
+  return (
+    <div
+      className="mt-auto border-t border-gray-200 pt-2 lg:-mx-2 lg:-mb-2 lg:px-4 lg:pb-2"
+      data-testid="shell.sidebar.person"
+    >
+      <Link
+        to="/settings"
+        className="flex min-h-11 min-w-11 items-center justify-center gap-2 rounded p-2 hover:bg-gray-50 aria-[current=page]:bg-blue-50 lg:min-h-14 lg:justify-start"
+        title={shown}
+        aria-current={pathname === '/settings' ? 'page' : undefined}
+        data-testid="shell.sidebar.person.link"
+      >
+        <span
+          className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-gray-100 text-xs font-semibold text-gray-900"
+          aria-hidden="true"
+          data-testid="shell.sidebar.person.initials"
+        >
+          {initials(name)}
+        </span>
+        <span className="sr-only min-w-0 flex-1 lg:not-sr-only lg:grid">
+          <b className="truncate font-semibold text-gray-900">{shown}</b>
+          {org !== null && directory.orgName !== null && (
+            <span className="truncate text-xs text-gray-600" data-testid="shell.sidebar.person.org">
+              {directory.orgName}
+            </span>
+          )}
+        </span>
+        <ShellIcon id="chevron" className="hidden h-4 w-4 shrink-0 text-gray-500 lg:block" />
+      </Link>
+    </div>
   );
 }
 
