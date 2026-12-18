@@ -433,6 +433,133 @@ def test_scan_names_workflows_that_look_like_they_change_a_ref(tmp_path: Path) -
     ]
 
 
+def staged_snapshot() -> dict[str, Any]:
+    """A snapshot of today's state as the stages read it: one owner who is no outage administrator, a write team, a
+    write person, a release ruleset with one approval and a bypass, and a readable outage team of two."""
+    snapshot = snapshot_of(
+        {
+            "repo": ok({"allow_auto_merge": True}),
+            "rulesets": ok(
+                [
+                    {"id": 1, "name": "main", "enforcement": "active", "source_type": "Repository"},
+                    {"id": 3, "name": "org-wide", "enforcement": "active", "source_type": "Organization"},
+                ]
+            ),
+            "collaborators": ok([OWNER, OUTAGE_MEMBER, {"login": "dev-one", "type": "User", "role_name": "write"}]),
+            "teams": ok([OUTAGE_TEAM, {"id": 5, "slug": "devs", "permission": "push"}]),
+        },
+        {
+            "org": ok({"default_repository_permission": "write"}),
+            "workflow_permissions": ok(
+                {"default_workflow_permissions": "write", "can_approve_pull_request_reviews": True}
+            ),
+            "admins": ok([{"login": "owner"}, {"login": "outage-member"}]),
+        },
+    )
+    snapshot["outage_team"] = {
+        "slug": "outage",
+        "team": ok({"id": TEAM}),
+        "members": ok([{"login": "outage-member"}, {"login": "second"}]),
+    }
+    return snapshot
+
+
+MAIN_EXPORT = {
+    "name": "main",
+    "target": "branch",
+    "enforcement": "active",
+    "conditions": {"ref_name": {"include": ["refs/heads/main"], "exclude": []}},
+    "rules": [{"type": "deletion"}, {"type": "pull_request", "parameters": {"required_approving_review_count": 1}}],
+    "bypass_actors": [{"actor_type": "OrganizationAdmin", "actor_id": 1, "bypass_mode": "pull_request"}],
+}
+
+
+def test_the_stages_carry_out_the_target_and_each_has_its_rollback() -> None:
+    scripts = m.stages(staged_snapshot(), {"repo": {"main": MAIN_EXPORT}}, HUB_APP)
+    assert sorted(scripts) == sorted(
+        f"stage-{n}.{kind}sh"
+        for n in ("3-settings", "4-update-rulesets", "5-rulesets", "6-triage")
+        for kind in ("", "rollback.")
+    )
+    assert all(text.startswith("#!/usr/bin/env bash\n") and "set -euo pipefail" in text for text in scripts.values())
+    settings, undo = scripts["stage-3-settings.sh"], scripts["stage-3-settings.rollback.sh"]
+    assert "default_workflow_permissions=read -F can_approve_pull_request_reviews=false" in settings
+    assert "repos/DFXswiss/repo -F allow_auto_merge=false" in settings
+    assert "default_repository_permission=write" in undo
+    assert "allow_auto_merge=true" in undo
+    update = scripts["stage-4-update-rulesets.sh"]
+    created = json.loads(update.split("<<'JSON'\n")[1].split("\nJSON")[0])
+    assert created == m.update_ruleset(["develop", "staging", "main"], HUB_APP, TEAM)
+    assert "enforcement=active" in update
+    assert "enforcement=disabled" in scripts["stage-4-update-rulesets.rollback.sh"]
+    rulesets = scripts["stage-5-rulesets.sh"]
+    assert "rulesets/3" not in rulesets  # an organization ruleset is not changed per repository
+    new = json.loads(rulesets.split("<<'JSON'\n")[1].split("\nJSON")[0])
+    assert new["bypass_actors"] == []
+    assert new["rules"][1]["parameters"]["required_approving_review_count"] == 0
+    old = json.loads(scripts["stage-5-rulesets.rollback.sh"].split("<<'JSON'\n")[1].split("\nJSON")[0])
+    assert (old["rules"], old["bypass_actors"]) == (MAIN_EXPORT["rules"], MAIN_EXPORT["bypass_actors"])
+    triage, back = scripts["stage-6-triage.sh"], scripts["stage-6-triage.rollback.sh"]
+    assert "orgs/DFXswiss/memberships/owner -f role=member" in triage
+    assert "memberships/outage-member" not in triage
+    assert "orgs/DFXswiss/teams/devs/repos/DFXswiss/repo -f permission=triage" in triage
+    assert "teams/outage/" not in triage
+    assert "collaborators/dev-one -f permission=triage" in triage
+    assert "collaborators/owner" not in triage
+    assert "collaborators/outage-member" not in triage
+    assert "teams/devs/repos/DFXswiss/repo -f permission=push" in back
+    assert "collaborators/dev-one -f permission=write" in back
+    assert "memberships/owner -f role=admin" in back
+
+
+def test_a_develop_ruleset_keeps_its_approvals() -> None:
+    develop = {**MAIN_EXPORT, "conditions": {"ref_name": {"include": ["refs/heads/develop"]}}}
+    scripts = m.stages(staged_snapshot(), {"repo": {"1": develop}}, HUB_APP)
+    new = json.loads(scripts["stage-5-rulesets.sh"].split("<<'JSON'\n")[1].split("\nJSON")[0])
+    assert new["rules"][1]["parameters"]["required_approving_review_count"] == 1
+    assert new["bypass_actors"] == []
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (lambda s, e: s.pop("outage_team"), "hub App"),
+        (lambda s, e: s["outage_team"]["members"]["data"].append({"login": "third"}), "outage_team_too_large"),
+        (lambda s, e: e.clear(), "has no export"),
+        (lambda s, e: s["organization"].update(admins={"status": 403, "unreadable": True}), "owners is unreadable"),
+        (
+            lambda s, e: s["repositories"]["repo"]["teams"]["data"].append(
+                {"id": 9, "slug": "x;rm", "permission": "push"}
+            ),
+            "not a GitHub login",
+        ),
+    ],
+)
+def test_the_stages_are_blocked_without_what_they_need(
+    change: Callable[[dict[str, Any], dict[str, Any]], Any], message: str
+) -> None:
+    snapshot, exports = staged_snapshot(), {"repo": {"main": MAIN_EXPORT}}
+    change(snapshot, exports)
+    with pytest.raises(m.Blocked, match=message):
+        m.stages(snapshot, exports, HUB_APP)
+    with pytest.raises(m.Blocked, match="hub App"):
+        m.stages(staged_snapshot(), {"repo": {"main": MAIN_EXPORT}}, None)
+
+
+def test_main_writes_the_stage_scripts_or_says_blocked(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    snap = tmp_path / "snapshot.json"
+    snap.write_text(json.dumps(staged_snapshot()))
+    exports = tmp_path / "exports"
+    (exports / "repo").mkdir(parents=True)
+    (exports / "repo" / "main.json").write_text(json.dumps(MAIN_EXPORT))
+    out = tmp_path / "stages"
+    args = ["stages", str(snap), "--ruleset-export", str(exports), "--out", str(out)]
+    assert m.main([*args, "--hub-app-id", str(HUB_APP)]) == 0
+    assert len(list(out.iterdir())) == 8
+    assert m.main(args) == 1
+    assert "BLOCKED" in capsys.readouterr().out
+
+
 def test_the_script_runs_as_a_program(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(sys, "argv", ["github_enforcement_inventory.py", "scan", str(tmp_path)])
     with pytest.raises(SystemExit) as end:
