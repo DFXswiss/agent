@@ -33,6 +33,9 @@ CREATE TABLE hub.audit_read_wait (
 -- the rows that still wait: the sweeper's check and its batch read (`readwait.chain`); a row the chain refuses (its
 -- form no longer passes `validate_row`) gets `refused_at` once and leaves this index, so it never holds up the others
 CREATE INDEX audit_read_wait_open ON hub.audit_read_wait (id) WHERE chained_seq IS NULL AND refused_at IS NULL;
+-- the rows the chain refused: their count in `GET /v1/orgs/{org}/audit/verify` (`readwait.status`) reads this small
+-- index alone, never the chained rows, which only grow
+CREATE INDEX audit_read_wait_refused ON hub.audit_read_wait (id) WHERE refused_at IS NOT NULL;
 
 REVOKE ALL ON hub.audit_read_wait FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON hub.audit_read_wait TO {writer};

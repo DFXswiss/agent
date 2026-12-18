@@ -166,20 +166,28 @@ def test_a_refused_waiting_row_holds_up_no_other(hub_pool: Pool, caplog: pytest.
     assert readwait.chained(hub_pool, [refused[0]]) == {refused[0]: None}
 
 
-def test_a_window_of_a_refused_first_row_writes_no_repeat(
-    hub_pool: Pool, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
+def test_a_window_of_a_refused_first_row_writes_no_repeat(hub_pool: Pool, caplog: pytest.LogCaptureFixture) -> None:
+    """The whole path: the waiting first row's form no longer passes the chain's check (as after a release that removed
+    its action), the sweep refuses it in the database, and its window ends without a repeat row, logged."""
     log = ReadLog(hub_pool)
     row = make_row()
     with ThreadPoolExecutor(max_workers=1) as worker, audit_lock_held(hub_pool):
         worker.submit(log.admit, row).result(timeout=10)
         worker.submit(log.admit, row).result(timeout=10)
     [(waiting_id, *_rest)] = waiting_rows(hub_pool)
-    monkeypatch.setattr(readwait, "chain", lambda *_args, **_kwargs: {waiting_id: readwait.REFUSED})
+    with hub_pool.connection() as connection:
+        connection.execute(
+            "UPDATE hub.audit_read_wait SET action = 'read.removed_by_a_later_release' WHERE id = %s", (waiting_id,)
+        )
     with caplog.at_level(logging.ERROR, logger="agent_hub.readlog"):
         assert log.flush() == 0
+    assert "is refused by the chain" in caplog.text
     assert "1 repeats of a refused first row are not written" in caplog.text
     assert log.pending() == 0
+    [(found_id, action, chained_seq, refused_at)] = waiting_rows(hub_pool)
+    assert (found_id, action, chained_seq) == (waiting_id, "read.removed_by_a_later_release", None)
+    assert refused_at is not None
+    assert stored(hub_pool) == []
 
 
 def test_a_failed_chain_pass_keeps_the_windows(

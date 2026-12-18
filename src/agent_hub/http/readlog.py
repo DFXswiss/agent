@@ -12,11 +12,12 @@ the request pipeline answers `503 unavailable` when that fails, so no read leave
 first row is appended to the chain at once when the global audit lock is free; while another transaction holds it, the
 row waits in `hub.audit_read_wait` for its place (`agent_hub.audit.readwait`, ADR-063 section 3 amendment of
 2026-12-18), so a read never waits for a writer of the chain (ADR-1191). The sweeper appends the waiting rows first
-(`readwait.chain`, without waiting for the lock) and so learns the `first_seq` of a waiting window; a window ends only
-once its first row has its `seq`. The write log's rows are appended at once as before. Every further read
-of the key inside the window waits until the first row is stored and only counts. When the window ends - the sweeper
-runs every `sweep` seconds, `flush` and `stop` end all windows - a key with repeats gets one row `audit.repeat` with the
-IDs of the first row and the detail `{action, repeats, first_seq, window_s}`. At most `max_keys` windows are open:
+(`readwait.chain`; a sweep takes the lock only when it is free, apart from the two cases below) and so learns the
+`first_seq` of a waiting window; a window ends only once its first row has its `seq`. The write log's rows are
+appended at once as before. Every further read of the key inside the window waits until the first row is stored and
+only counts. When the window ends - the sweeper runs every `sweep` seconds, `flush` and `stop` end all windows - a key
+with repeats gets one row `audit.repeat` with the IDs of the first row and the detail
+`{action, repeats, first_seq, window_s}`. At most `max_keys` windows are open:
 beyond that the oldest are ended early. Nothing is dropped; a process that is killed (not stopped) loses the repeat
 counts of its open windows, never the first row of a key. A stop chains the waiting first rows first: its final flush
 waits for the audit lock (`flush(final=True)`), as its writes of the repeats always did. A sweep while more windows

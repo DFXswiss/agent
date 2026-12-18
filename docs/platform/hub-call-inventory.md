@@ -486,6 +486,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Call: `GET /v1/orgs/{org}/audit/verify`.
 - Slowest single call 16.3 ms at 12 million audit rows, 33.2 ms while the job `audit.verify` catches up (1 million rows); before, the route recomputed the chain per call: 19.4 s at 1 million rows.
 - Measured by #1312 (merged 2026-12-15), through the hub's application in a test process on a work VM with 4 cores.
+- Since #1653 the answer also reads `reads_waiting` (`agent_hub.audit.readwait.status`): one statement of three counts over the partial indexes of the waiting and of the refused rows of `hub.audit_read_wait`, never the chained rows; not measured yet, so the figures above are those of the answer without it.
 
 ### M3
 
