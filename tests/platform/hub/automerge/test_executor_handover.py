@@ -229,7 +229,8 @@ def test_a_live_request_of_another_side_orders_nothing_this_round(
 
 def test_a_stop_of_the_hub_honoured_by_the_executor_is_no_refusal(checkpoints: Checkpoints) -> None:
     """The facts moved while the request ran: the executor ends the marked request `cancelled`, and the link takes it
-    as the hub's own stop (`outdated`), never as a person's cancel that counts against the head."""
+    as the hub's own stop (`outdated`), never as a person's cancel that counts against the head - also when the facts
+    are back to those the attempt was ordered on by then (`State.restarted`)."""
     ready(checkpoints)
     core_repo(checkpoints)
     decided(checkpoints, merge_item(facts()))
@@ -246,7 +247,7 @@ def test_a_stop_of_the_hub_honoured_by_the_executor_is_no_refusal(checkpoints: C
         "UPDATE hub.merge_request SET state = 'cancelled', reason = 'cancelled', ended_at = now(), claim_id = NULL,"
         " lease_until = NULL"
     )
-    [found] = decided(checkpoints, merge_item(facts(facts_key=OTHER_FACTS)))
+    [found] = decided(checkpoints, merge_item(facts()))  # the check that went red is green again
     assert found["reason"] != "refused"
     assert "refused" not in [name for name, _reason, _code in events(checkpoints)]
 

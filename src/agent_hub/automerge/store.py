@@ -91,13 +91,13 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
   neither an attempt nor a pending one (`Link.handed`). At the link's next report the executor's request is its
   outcome (`_executed`): `merged`; `outdated` after a stop that refuses nothing about the head; `refused`
   (`rights_denied`) only for a refusal of exactly the head and a person's cancel; `outdated` counted as unclear for
-  every other end of the hub's side; a cancel while the attempt's ground went is the hub's own stop, `outdated`. A
-  freeze, a live request of a person or another workgroup on the pull request, and a pull request whose lock the
-  report cannot take within `HAND_OVER_LOCK_TIMEOUT` (the report holds the audit lock; once per report, the report's
-  later hand-overs then wait for nothing) order nothing that round and count nothing: the link is decided again at
-  its next report. Any other refusal of the hub's own queue (facts that
-  moved) is counted as unclear; nothing is ever handed to the device instead, and a repository outside the mandate
-  keeps the device's way.
+  every other end of the hub's side; the end of a request the hub stopped is its own stop, `outdated`. A
+  freeze, any other live request on the pull request (a person's, another workgroup's, or one of the hub's own that is
+  still being let go or comes from another path), and a pull request whose lock the report cannot take within
+  `HAND_OVER_LOCK_TIMEOUT` (the report holds the audit lock; once per report, the report's later hand-overs then
+  wait for nothing) order nothing that round and count nothing: the link is decided again at its next report. Any
+  other refusal of the hub's own queue (facts that moved) is counted as unclear; nothing is ever handed to the device
+  instead, and a repository outside the mandate keeps the device's way.
 - **Settled** (`settled`, `POST /v1/device/auto-merge-attempts`): the device keeps a task's attempt rows until the hub
   no longer awaits them (the wipe's gate `auto_merge`, `agent_runner.taskwipe.wipe`). A row is marked reported when the
   answer of the report that carried its outcome took it, or when the hub answers that no link is `merging` with its
@@ -1078,8 +1078,8 @@ once per report (`Prefetched.waited`): ADR-1191's bound of the report route keep
 
 
 def _not_ordered(decision: Decision, before: State | None, ordered: State, attempt: UUID) -> None:
-    """Take back an attempt the hub could not hand over now (a freeze, a busy pull request, a live request of another
-    side on it): no attempt, no event, and the link is decided again at its next report. A link this took back at its
+    """Take back an attempt the hub could not hand over now (a freeze, a busy pull request, any other live request on
+    it): no attempt, no event, and the link is decided again at its next report. A link this took back at its
     last report already keeps its row as it was (`before`), so repeated rounds write nothing; the attempt the hub last
     ordered (`State.ordered`) stays either way."""
     decision.ordered = None
@@ -1113,8 +1113,8 @@ def _hand_over(
 ) -> None:
     """Give the attempt ordered now to the hub's merge executor instead of the device (module docstring, "Executed by
     the hub"): a request of the hub's path (`auto_merge`, or `merge_order` under a person's order) pinned to the head,
-    keyed by the attempt. A repository outside the executor's mandate keeps the device's way. A freeze, a live request
-    of another side on the pull request or a busy pull request orders nothing this round (`_not_ordered`); any other
+    keyed by the attempt. A repository outside the executor's mandate keeps the device's way. A freeze, any other live
+    request on the pull request or a busy pull request orders nothing this round (`_not_ordered`); any other
     refusal of the hub's own queue (facts that moved) is counted as unclear. Nothing is ever handed to the device
     instead."""
     ordered = cast(State, decision.ordered)
@@ -1152,8 +1152,8 @@ def _hand_over(
         return
     except HubError as error:
         if (error.detail or {}).get("reason") in ("frozen", "duplicate"):
-            # an emergency freeze orders nothing, and a live request of a person or of another workgroup holds the
-            # pull request: decided again at the next report
+            # an emergency freeze orders nothing, and any other live request (a person's, another workgroup's, or the
+            # hub's own still being let go) holds the pull request: decided again at the next report
             _not_ordered(decision, link.state, ordered, attempt)
             return
         decision.ordered = None
@@ -1191,7 +1191,8 @@ def _stopped(connection: Connection, link: Link, state: State, gone: bool, now: 
     executor stopped, its App is gone, D-7 is off), the link is no candidate any more (a person's `off`, a closed task,
     the workgroup's switch), a person's setting restarted it, or the hub's fresh facts of the link are other ones than
     those the attempt was ordered on (an approval dismissed, a named check red, the quiet time not over). The outcome
-    `outdated` when the request ended now; None while the executor still has to let it go."""
+    `outdated` when the request ended now; None while the executor still has to let it go, and `decide` then keeps the
+    attempt for its outcome only (`State.restarted`), so the executor's end of it never counts against the head."""
     if not gone:
         return None
     values = {"wg": link.wg_id, "key": _key_of(cast(UUID, state.attempt)), "now": now}
@@ -1229,6 +1230,10 @@ def decide(
         reported = _executed(connection, link, before, gone=gone)
         if reported is None:
             reported = _stopped(connection, link, before, gone, now)
+            if reported is None and gone and not before.restarted:
+                # the hub asked the executor to let the request go: the link keeps the attempt for its outcome only
+                # (`restarted`), so its end is the hub's own stop at every later report, also once the ground is back
+                decision.state = replace(before, restarted=True)
     known = reported is not None and reported.outcome == MERGED and ordered_here(before, reported.id)
     ended = reported is not None and _outcome(decision, reported, ordered=known)
     # the head of a reported outcome, by its key and in the clear
