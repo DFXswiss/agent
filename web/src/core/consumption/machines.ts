@@ -17,6 +17,7 @@
 //   name they are the hub's (`sizes` of its answer, history): the web keeps no table of sizes. A reservation is never
 //   use.
 import { parseTime } from '../encoding/time';
+import { memoize } from '../store/selectors';
 import type { Sizes } from './consumption';
 import type { WorkvmRun, WorkvmState } from '../chat/workvm';
 import type { TestRun } from '../chat/testrun';
@@ -90,7 +91,8 @@ function latest<T>(items: readonly Timed<T>[], key: (body: T) => string): Map<st
   return found;
 }
 
-const parsedTimes = new WeakMap<object, Map<string, number>>();
+/** The parsed times of an event object, by field. */
+const parsedTimes = memoize((_owner: object) => new Map<string, number>());
 
 /**
  * `parseTime(text)` of the field `field` of an event (its body or its timed item), once per event object: the tab keeps
@@ -98,11 +100,7 @@ const parsedTimes = new WeakMap<object, Map<string, number>>();
  * every change of the scope's events (KOR-35).
  */
 function timeOf(owner: object, field: string, text: unknown): number {
-  let times = parsedTimes.get(owner);
-  if (times === undefined) {
-    times = new Map();
-    parsedTimes.set(owner, times);
-  }
+  const times = parsedTimes(owner);
   let found = times.get(field);
   if (found === undefined) {
     found = parseTime(text);

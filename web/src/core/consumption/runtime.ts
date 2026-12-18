@@ -13,6 +13,7 @@ import {
 } from '../chat/workvm';
 import { MAC_STATE_KIND, macRuntimeMs, type MacState, parseMacState } from '../mac/state';
 import type { Timed } from './machines';
+import { memoize } from '../store/selectors';
 import type { EventEntry, ScopeEvents } from '../store/slices/events';
 import type { StoreState } from '../store/store';
 
@@ -40,19 +41,12 @@ const PARSERS: Readonly<Record<string, (body: unknown) => unknown>> = {
   [WORKVM_RUN_KIND]: parseWorkvmRun,
 };
 
-/** The parsed machine event of each verified entry (entries are immutable: a new state is a new entry), null for a
- * body its kind's parser refuses. */
-const parsed = new WeakMap<EventEntry, Timed<unknown> | null>();
-
-function machineOf(entry: EventEntry, parse: (body: unknown) => unknown): Timed<unknown> | null {
-  let found = parsed.get(entry);
-  if (found === undefined) {
-    const body = parse(entry.body);
-    found = body === null ? null : { ts: String(entry.header!.ts), body };
-    parsed.set(entry, found);
-  }
-  return found;
-}
+/** The parsed machine event of a verified entry of a machine kind, once per entry (entries are immutable: a new state
+ * is a new entry), null for a body its kind's parser refuses. */
+const machineOf = memoize((entry: EventEntry): Timed<unknown> | null => {
+  const body = PARSERS[String(entry.header!.kind)]!(entry.body);
+  return body === null ? null : { ts: String(entry.header!.ts), body };
+});
 
 /**
  * The machine states of `task` in scope order. It runs at every change of the scope's events - while the tab pulls its
@@ -66,9 +60,8 @@ function collect(scope: ScopeEvents | undefined, task: string): MachineStates {
       entry.status === 'verified' && entry.header!.task === task && Object.hasOwn(PARSERS, String(entry.header!.kind)),
   );
   for (const entry of mine.sort((a, b) => a.scopeSeq - b.scopeSeq)) {
-    const kind = String(entry.header!.kind);
-    const timed = machineOf(entry, PARSERS[kind]!);
-    if (timed !== null) found.get(kind)!.push(timed);
+    const timed = machineOf(entry);
+    if (timed !== null) found.get(String(entry.header!.kind))!.push(timed);
   }
   const of = <T>(kind: string) => found.get(kind)! as Timed<T>[];
   const timedWorkvms = of<WorkvmState>(WORKVM_STATE_KIND);

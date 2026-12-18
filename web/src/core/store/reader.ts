@@ -32,6 +32,7 @@ import type { StoredEvent, Timers } from '../net/sse';
 import { noteSkipped, skips } from './focus';
 import { type EventEntry, findEvents, putEvents } from './slices/events';
 import { orgEntry } from './slices/orgs';
+import { memoize } from './selectors';
 import type { Store } from './store';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -52,40 +53,28 @@ function headerOf(event: unknown): { org: unknown; scopeId: unknown; id: unknown
   };
 }
 
-/** The key of "no verified platform log" in `excludedMemo`. */
+/** The key of "no verified platform log" in `excludedByPlatform`. */
 const NO_PLATFORM = {};
-const excludedMemo = new WeakMap<object, WeakMap<OrgState, readonly string[]>>();
-const hasPlatformDevice = new WeakMap<OrgState, boolean>();
+/** Per platform state (or `NO_PLATFORM`) the excluded devices per org state. */
+const excludedByPlatform = memoize((platform: object) =>
+  memoize((state: OrgState): readonly string[] =>
+    Object.freeze(excludedFor(platform === NO_PLATFORM ? null : (platform as PlatformState), state)),
+  ),
+);
 
 /**
  * The excluded platform devices of an org (`excludedFor`), once per platform state and org state - both are immutable
  * snapshots - instead of once per event: each answer walks every principal of the org, and a tab that pulls ten pages
- * of events read them ten thousand times (KOR-35, the tab "Consumption" of the volume task).
+ * of events read them ten thousand times (KOR-35, the tab "Consumption" of the volume task). A refusal is not kept.
  */
 export function excludedOnce(platform: PlatformState | null, state: OrgState): readonly string[] {
-  const key = platform ?? NO_PLATFORM;
-  let byOrg = excludedMemo.get(key);
-  if (byOrg === undefined) {
-    byOrg = new WeakMap();
-    excludedMemo.set(key, byOrg);
-  }
-  let found = byOrg.get(state);
-  if (found === undefined) {
-    found = Object.freeze(excludedFor(platform, state));
-    byOrg.set(state, found);
-  }
-  return found;
+  return excludedByPlatform(platform ?? NO_PLATFORM)(state);
 }
 
 /** Whether an org has a platform device, once per org state (see `excludedOnce`). */
-export function withPlatformDevice(state: OrgState): boolean {
-  let found = hasPlatformDevice.get(state);
-  if (found === undefined) {
-    found = [...state.principals.values()].some((principal) => principal.platformSeq !== null);
-    hasPlatformDevice.set(state, found);
-  }
-  return found;
-}
+export const withPlatformDevice: (state: OrgState) => boolean = memoize((state: OrgState) =>
+  [...state.principals.values()].some((principal) => principal.platformSeq !== null),
+);
 
 const unverifiable = (entry: EventEntry, code: string): EventEntry => ({
   ...entry,
