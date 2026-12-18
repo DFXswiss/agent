@@ -153,7 +153,12 @@ describe('the history tab', () => {
     expect(who()[13]).toBe('Name not known yet');
     expect(screen.getAllByTestId('task.history.by-agent')).toHaveLength(2);
     expect(screen.getAllByTestId('task.history.entry')[0]).toHaveAttribute('data-source', 'audit');
-    expect(screen.getAllByTestId('task.history.time')[0]).toHaveAttribute('dateTime', '2026-11-21T12:00:01.000Z');
+    // the kit's relative time, the exact time on demand; the change in bold as the design's title column
+    expect(screen.getAllByTestId('task.history.time')[0]!.querySelector('time')).toHaveAttribute(
+      'dateTime',
+      '2026-11-21T12:00:01.000Z',
+    );
+    expect(screen.getAllByTestId('task.history.what')[0]).toHaveClass('font-semibold');
     // an event of another task changes nothing shown: the same entries, rendered as they were
     const before = what();
     act(() => putEvents(t.store, t.wg, [entry(t, t.wg, 40, { kind: 'task.meta', task: OTHER }, { title: 'Other' })]));

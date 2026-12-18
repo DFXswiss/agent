@@ -214,9 +214,9 @@ describe('analysis tasks', () => {
     }));
     mount(t, [{ path: '/o/:org/w/:wg', element: <TaskListScreen /> }], `/o/${t.org}/w/${t.wg}`, 'de');
     await waitFor(() => expect(screen.getAllByTestId('tasks.row')).toHaveLength(2));
-    expect(screen.getAllByTestId('tasks.row.analysis')).toHaveLength(1);
-    const marked = screen.getAllByTestId('tasks.row').find((item) => item.getAttribute('data-task') === TASK)!;
-    expect(within(marked).getByTestId('tasks.row.analysis')).toHaveTextContent('Analyse');
+    // the design's one-line rows carry no chip (the DFX Work design): the task page names the analysis (below)
+    expect(screen.getAllByTestId('tasks.row').map((item) => item.getAttribute('data-task'))).toContain(TASK);
+    expect(screen.queryByTestId('tasks.row.analysis')).toBeNull();
     document.body.innerHTML = '';
     t.client.on(`GET /v1/tasks/${TASK}`, () => ({ task: row, sessions: [] }));
     t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null, head: 0 }));

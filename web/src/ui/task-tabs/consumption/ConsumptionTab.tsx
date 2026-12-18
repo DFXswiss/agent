@@ -2,7 +2,11 @@
 // three levels - the summary of the whole task (AI tokens and requests, the comparison value with its bases - never
 // money spent -, the runtime of the sessions, work VMs and dedicated Macs, the CPU core time with
 // mean and peak, the memory with mean, peak and GiB-hours, the time of the last measurement), the split per model and
-// the breakdown, one row per session and per work VM (a `WindowedList`, newest first). Read from
+// the sessions. As the design's card "What this task has consumed" (the prototype's `pages/task.js`): "Reload" in its
+// head, the figures as its facts list (the label beside the value), then the sessions as its table - Session (the role
+// and the short ID), Model, State (ring and word), Tokens, Runtime - whose row menu opens the sheet with every figure of
+// the session in words and the subscriptions that served it; below the card the breakdown of the work VMs, test runs
+// and jobs, one row each (a `WindowedList`, newest first). Read from
 // `GET /v1/tasks/{task}/consumption` when the tab opens, when the task changes its state, every minute while it works
 // (the figures grow), after a reconnect and with "Reload"; the work VM and Mac runtime comes from their sealed state
 // events, which the tab pulls itself (`core/consumption/runtime.ts`; "loading" until they are read, never 0) and,
@@ -18,8 +22,15 @@
 // `ui/subscriptions/served.ts`). The real charges of the task (its total and per session) are on the tab "Costs" only
 // (rule E-61, ADR-642: until then this tab repeated them).
 import { Card } from '../../calm/Card';
-import { BUTTON, CARD_BODY, FACT_LABEL, FACT_VALUE, FACTS } from '../../screens/task/look';
-import { useEffect, useId, useMemo, useState } from 'react';
+import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
+import { RowMenu } from '../../calm/RowMenu';
+import { ShortId } from '../../calm/ShortId';
+import { TimeLabel } from '../../calm/TimeLabel';
+import { Sheet } from '../../responsive/Sheet';
+import { SessionState } from '../sessions/SessionsTab';
+import { BUTTON, CARD_BODY, FACT_VALUE } from '../../screens/task/look';
+import { type ReactNode, useEffect, useId, useMemo, useState } from 'react';
+import { logTime } from '../../../core/calm/time';
 import { formatRuntime, formatUsd } from '../../../core/billing/billing';
 import {
   type Cpu,
@@ -53,7 +64,7 @@ import { show } from '../../../core/store/focus';
 import { boundaryOf, setPage } from '../../../core/store/slices/pages';
 import { pullPages } from '../../../core/tasks/pull';
 import { parseTime } from '../../../core/encoding/time';
-import { formatEventTime, formatNumber, localTimeZone } from '../../../core/i18n';
+import { formatNumber, localTimeZone } from '../../../core/i18n';
 import '../../../core/i18n/lazy/consumption';
 import { formatBytes, formatCores, formatDuration } from '../../../core/monitoring/units';
 import { sendErrorCode } from '../../../core/tasks/send';
@@ -137,7 +148,8 @@ function MachineRow({ item }: { readonly item: Extract<Item, { kind: 'test' | 'j
   const { t, locale } = useI18n();
   const row = item.row;
   const figures = {
-    requested: formatEventTime(row.requestedAt, { locale, timeZone: localTimeZone(), now: item.now }),
+    // a line of the record: the log time without milliseconds (calm pages C7)
+    requested: logTime(row.requestedAt, { locale, timeZone: localTimeZone(), now: item.now }),
     waiting: formatRuntime(row.waitingMs),
     run: formatRuntime(row.runMs),
     result: t(`consumption.result.${row.result}`),
@@ -202,28 +214,17 @@ export function memoryText(t: Translate, locale: Locale, memory: Memory | null):
     : t('consumption.memory.short', { peak: formatBytes(memory.peakBytes, locale) });
 }
 
-function BreakdownRow({ item }: RowProps<Item>) {
+/** A row of the session table: a session with what the sheet of its row shows (module comment). */
+type SessionItem = Extract<Item, { kind: 'session' }>;
+
+/** All figures of a session in words with the subscriptions that served it: the sheet of its row ("Details"). */
+function SessionText({ item }: { readonly item: SessionItem }) {
   const { t, locale } = useI18n();
-  if (item.kind === 'test' || item.kind === 'job') return <MachineRow item={item} />;
-  if (item.kind === 'workvm') {
-    const vm = item.row;
-    return (
-      <span data-testid="consumption.workvm" data-workvm={vm.workvmId}>
-        {t('consumption.workvm.row', {
-          workvm: vm.workvmId,
-          session: vm.sessionId.slice(0, 8),
-          runtime: formatRuntime(vm.measuredMs),
-          cpu: cpuText(t, locale, vm.cpu),
-          memory: memoryText(t, locale, vm.memory),
-        })}
-      </span>
-    );
-  }
   const row = item.row;
   return (
     <span data-testid="consumption.session" data-session={row.sessionId} data-role={row.role}>
       {t('consumption.session.row', {
-        role: row.role === 'main' ? t('consumption.role.main') : t('consumption.role.subagent', { depth: row.depth }),
+        role: roleName(t, row),
         session: row.sessionId.slice(0, 8),
         model: row.modelId ?? t('consumption.model.none'),
         state: t(`task.state.${row.state}`),
@@ -241,6 +242,147 @@ function BreakdownRow({ item }: RowProps<Item>) {
   );
 }
 
+/** "Main session", "Subagent (level 2)". */
+function roleName(t: Translate, row: SessionRow): string {
+  return row.role === 'main' ? t('consumption.role.main') : t('consumption.role.subagent', { depth: row.depth });
+}
+
+/** The columns of the session table, as the prototype's: Session, Model, State, Tokens, Runtime and the row menu. */
+function sessionColumns(t: Translate, locale: Locale, open: (id: string) => void): readonly Column<SessionItem>[] {
+  return [
+    {
+      id: 'session',
+      header: t('consumption.col.session'),
+      kind: 'title',
+      cell: (item) => (
+        <span className="flex min-w-0 flex-wrap items-center gap-2" data-testid="consumption.session.name">
+          {roleName(t, item.row)}
+          <ShortId id={item.row.sessionId} testId="consumption.session.id" />
+        </span>
+      ),
+    },
+    {
+      id: 'model',
+      header: t('consumption.col.model'),
+      kind: 'extra',
+      cell: (item) => <span className="font-normal">{item.row.modelId ?? t('consumption.model.none')}</span>,
+    },
+    {
+      id: 'state',
+      header: t('consumption.col.state'),
+      kind: 'status',
+      cell: (item) => <SessionState state={item.row.state} />,
+    },
+    {
+      id: 'tokens',
+      header: t('consumption.col.tokens'),
+      kind: 'num',
+      cell: (item) => <span data-testid="consumption.session.tokens">{formatNumber(item.row.tokens, locale)}</span>,
+    },
+    {
+      id: 'runtime',
+      header: t('consumption.col.runtime'),
+      kind: 'num',
+      cell: (item) => <span data-testid="consumption.session.runtime">{formatRuntime(item.row.runtimeMs)}</span>,
+    },
+    {
+      id: 'menu',
+      header: t('consumption.col.menu'),
+      kind: 'menu',
+      cell: (item) => (
+        <RowMenu
+          name={roleName(t, item.row)}
+          items={[
+            {
+              id: 'details',
+              label: t('consumption.session.details'),
+              onSelect: () => open(item.row.sessionId),
+              testId: 'consumption.session.details',
+            },
+          ]}
+          testId="consumption.session.menu"
+        />
+      ),
+    },
+  ];
+}
+
+/** The rows of the window are the cells of `ResponsiveTable` (`renderWindow`): no row component of its own. */
+function Unused(): null {
+  return null;
+}
+
+/** The sessions of the task as the design's table below the figures, every figure of a session in its sheet. */
+function SessionTable({ items }: { readonly items: readonly SessionItem[] }) {
+  const { t, locale } = useI18n();
+  const [open, setOpen] = useState<string | null>(null);
+  const shown = open === null ? undefined : items.find((item) => item.row.sessionId === open);
+  return (
+    <div className="-mx-4 -mb-4 min-w-0 border-t border-gray-200" data-testid="consumption.sessions">
+      <WindowedList
+        listId="task.sessions"
+        items={items}
+        getKey={itemKey}
+        Row={Unused}
+        newest="start"
+        page={PAGE}
+        maxRows={MAX_ROWS}
+        testId="consumption.sessions.window"
+        renderWindow={(rows) => (
+          <ResponsiveTable
+            label={t('consumption.sessions')}
+            columns={sessionColumns(t, locale, setOpen)}
+            rows={rows}
+            getKey={itemKey}
+            limit={rows.length}
+            capped
+            rowAttributes={(item) => ({
+              'data-testid': 'consumption.session.row',
+              'data-session': item.row.sessionId,
+              'data-role': item.row.role,
+            })}
+            testId="consumption.sessions.table"
+          />
+        )}
+      />
+      {shown !== undefined && (
+        <Sheet
+          title={roleName(t, shown.row)}
+          testId="consumption.session.sheet"
+          onClose={() => setOpen(null)}
+          dismiss={t('consumption.session.close')}
+        >
+          <p className="text-sm text-gray-900">
+            <SessionText item={shown} />
+          </p>
+        </Sheet>
+      )}
+    </div>
+  );
+}
+
+/** A row of the breakdown below the sessions: a work VM, a test run or a job. */
+type MachineItem = Exclude<Item, { kind: 'session' }>;
+
+function BreakdownRow({ item }: RowProps<MachineItem>) {
+  const { t, locale } = useI18n();
+  if (item.kind === 'test' || item.kind === 'job') return <MachineRow item={item} />;
+  const vm = item.row;
+  return (
+    <span data-testid="consumption.workvm" data-workvm={vm.workvmId}>
+      {t('consumption.workvm.row', {
+        workvm: vm.workvmId,
+        session: vm.sessionId.slice(0, 8),
+        runtime: formatRuntime(vm.measuredMs),
+        cpu: cpuText(t, locale, vm.cpu),
+        memory: memoryText(t, locale, vm.memory),
+      })}
+    </span>
+  );
+}
+
+/** A fact of the design's facts list (`PROTO.facts`): the label beside its value from a small screen, a hairline
+ *  between the facts. */
 function Figure({
   label,
   testId,
@@ -248,11 +390,11 @@ function Figure({
 }: {
   readonly label: string;
   readonly testId: string;
-  readonly children: string;
+  readonly children: ReactNode;
 }) {
   return (
-    <div className="flex min-w-0 flex-col gap-2">
-      <dt className={FACT_LABEL}>{label}</dt>
+    <div className="grid min-w-0 grid-cols-1 gap-1 border-b border-gray-200 py-2 last:border-b-0 sm:grid-cols-[160px_minmax(0,1fr)] sm:gap-4">
+      <dt className="text-sm text-gray-600">{label}</dt>
       <dd className={FACT_VALUE} data-testid={testId}>
         {children}
       </dd>
@@ -380,7 +522,17 @@ function machineText(
 }
 
 /** The summary and the split per model (module comment). */
-function Summary({ found, machines }: { readonly found: TaskConsumption; readonly machines: MachineView }) {
+function Summary({
+  found,
+  machines,
+  sessions,
+  reload,
+}: {
+  readonly found: TaskConsumption;
+  readonly machines: MachineView;
+  readonly sessions: readonly SessionItem[];
+  readonly reload: ReactNode;
+}) {
   const { t, locale } = useI18n();
   const id = useId();
   const machinesKnown = machines.known;
@@ -390,11 +542,11 @@ function Summary({ found, machines }: { readonly found: TaskConsumption; readonl
   const total = found.total;
   const bases = total.valueBases.map((basis) => t(`consumption.basis.${basis}`)).join(', ');
   return (
-    <Card title={t('consumption.heading')} titleId={id} headBelow={16}>
+    <Card title={t('consumption.heading')} titleId={id} headBelow={8} tools={reload}>
       <div className={CARD_BODY}>
         {/* the design has no sentence under a heading: the explanation is for a screen reader */}
         <p className="sr-only">{t('consumption.intro')}</p>
-        <dl className={FACTS} data-testid="consumption.summary">
+        <dl className="flex min-w-0 flex-col" data-testid="consumption.summary">
           <Figure label={t('consumption.equivalent')} testId="consumption.equivalent">
             {equivalentText(t, locale, total.equivalent)}
           </Figure>
@@ -476,9 +628,11 @@ function Summary({ found, machines }: { readonly found: TaskConsumption; readonl
                 })}
           </Figure>
           <Figure label={t('consumption.measured-at')} testId="consumption.measured-at">
-            {found.measuredAt === null
-              ? t('consumption.measured-at.none')
-              : formatEventTime(parseTime(found.measuredAt), { locale, timeZone: localTimeZone(), now })}
+            {found.measuredAt === null ? (
+              t('consumption.measured-at.none')
+            ) : (
+              <TimeLabel at={parseTime(found.measuredAt)} now={now} testId="consumption.measured-at.time" />
+            )}
           </Figure>
         </dl>
         {machinesKnown === true && machines.cut && (
@@ -496,7 +650,7 @@ function Summary({ found, machines }: { readonly found: TaskConsumption; readonl
             <h3 className="border-t border-gray-200 pt-4 text-sm font-semibold text-gray-900">
               {t('consumption.models')}
             </h3>
-            <dl className={FACTS} data-testid="consumption.models">
+            <dl className="flex min-w-0 flex-col" data-testid="consumption.models">
               {found.models.map((model) => (
                 <Figure
                   key={model.modelId ?? ''}
@@ -513,6 +667,7 @@ function Summary({ found, machines }: { readonly found: TaskConsumption; readonl
             </dl>
           </>
         )}
+        {sessions.length > 0 && <SessionTable items={sessions} />}
       </div>
     </Card>
   );
@@ -577,17 +732,30 @@ export function ConsumptionTab({ orgId, taskId }: TaskTabProps) {
     again();
     setRetry((n) => n + 1);
   };
-  const items = useMemo<readonly Item[]>(
+  const sessionItems = useMemo<readonly SessionItem[]>(
+    () =>
+      read.status === 'ready'
+        ? read.found.sessions
+            .map((session): SessionItem => ({ kind: 'session', row: session, name, now: machines.now }))
+            .sort(newestFirst)
+        : [],
+    [read, machines.now, name],
+  );
+  const items = useMemo<readonly MachineItem[]>(
     () =>
       read.status === 'ready'
         ? [
-            ...read.found.sessions.map((session): Item => ({ kind: 'session', row: session, name, now: machines.now })),
-            ...read.found.workvms.map((vm): Item => ({ kind: 'workvm', row: vm })),
-            ...machines.figures.testRuns.map((run): Item => ({ kind: 'test', row: run, now: machines.now })),
-            ...machines.figures.jobs.map((job): Item => ({ kind: 'job', row: job, now: machines.now })),
+            ...read.found.workvms.map((vm): MachineItem => ({ kind: 'workvm', row: vm })),
+            ...machines.figures.testRuns.map((run): MachineItem => ({ kind: 'test', row: run, now: machines.now })),
+            ...machines.figures.jobs.map((job): MachineItem => ({ kind: 'job', row: job, now: machines.now })),
           ].sort(newestFirst)
         : [],
-    [read, machines, name],
+    [read, machines],
+  );
+  const button = (
+    <button type="button" className={`${BUTTON} min-h-11 md:min-h-8`} onClick={reload} data-testid="consumption.reload">
+      {t('consumption.reload')}
+    </button>
   );
   return (
     <div className="flex min-w-0 flex-col gap-6" data-testid="consumption.tab" data-state={read.status}>
@@ -597,19 +765,32 @@ export function ConsumptionTab({ orgId, taskId }: TaskTabProps) {
           {t('consumption.load-failed', { reason: reason(read.code) })}
         </p>
       )}
-      {read.status === 'ready' && row !== undefined && <Summary found={read.found} machines={machines} />}
+      {read.status === 'ready' && row !== undefined ? (
+        // the design's card: "Reload" in its head, the figures as its facts list, the sessions as its table
+        <Summary found={read.found} machines={machines} sessions={sessionItems} reload={button} />
+      ) : (
+        <span className="self-start">{button}</span>
+      )}
+      {/* the task row not known yet: no figures of its machines, its sessions already */}
+      {read.status === 'ready' && row === undefined && sessionItems.length > 0 && (
+        <Card title={t('consumption.sessions')} titleId={breakdownId} headBelow={8}>
+          <div className={CARD_BODY}>
+            <SessionTable items={sessionItems} />
+          </div>
+        </Card>
+      )}
+      {read.status === 'ready' && read.found.truncated && (
+        <p className="text-sm text-gray-600" data-testid="consumption.truncated">
+          {t('consumption.breakdown.truncated')}
+        </p>
+      )}
       {items.length > 0 && (
         <Card
-          title={t('consumption.breakdown')}
+          title={t('consumption.machines-breakdown')}
           titleId={breakdownId}
           count={formatNumber(items.length, locale)}
           headBelow={16}
         >
-          {read.status === 'ready' && read.found.truncated && (
-            <p className="px-4 pb-4 text-sm text-gray-600" data-testid="consumption.truncated">
-              {t('consumption.breakdown.truncated')}
-            </p>
-          )}
           <WindowedList
             listId="task.consumption"
             items={items}
@@ -625,9 +806,6 @@ export function ConsumptionTab({ orgId, taskId }: TaskTabProps) {
           />
         </Card>
       )}
-      <button type="button" className={`${BUTTON} self-start`} onClick={reload} data-testid="consumption.reload">
-        {t('consumption.reload')}
-      </button>
     </div>
   );
 }

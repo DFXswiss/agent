@@ -146,15 +146,15 @@ const VIEWS: Readonly<Record<string, string>> = {
   Tiers: 'src/ui/screens/costs/value/ValueAssumptionsScreen.tsx',
   PeriodAssumptions: 'src/ui/screens/costs/value/ValueAssumptionsScreen.tsx',
   // TASK-GLANCE: the task at a glance, each part in its place of the DFX Work design: the decision it waits for right
-  // below the head of the task page (`GlanceWaiting`); its pull requests (`GlancePulls`, each a `PullCard`, `SHARED`
-  // with their full list) as cards on the tab "Pull requests", the hub's facts of the core pull requests that no other
+  // below the head of the task page (`GlanceWaiting`); its pull requests as cards (`PullCard`) on the sub-page of the
+  // tab "Pull requests" (`/o/:org/t/:task/pulls`, which the tab's table links as the way to the cards), the hub's facts of the core pull requests that no other
   // view shows (branches, the A38 review comments on the head, CI, ready to merge, stages on the release branches,
   // revert), around the identity of the pull request that its row renders (`PullName`, `KEPT`); the cards are the one
   // place of the state word and the conflict state of the pull requests they list - their rows leave both out
   // (`GlanceListed`) - and the tab stays the one place of the task's review verdict, the actions, the migration check
   // and the responsible person
   GlanceWaiting: 'src/ui/screens/task/TaskScreen.tsx',
-  GlancePulls: 'src/ui/task-tabs/pulls/PullsTab.tsx',
+  PullCard: 'src/ui/screens/task/glance/GlancePullsScreen.tsx',
 };
 
 /** Row components that a list renders through its `Row` prop, with the one module that passes them. */
@@ -289,14 +289,6 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'continue): on an entry of the situation view of the start page, and right below the head of the task page where the ' +
       'task at a glance shows the waiting decision (TASK-GLANCE) - the same component and the same record, the ' +
       'next step at the two places where a person decides it',
-  },
-  // TASK-GLANCE: one pull request of the task at a glance (`screens/task/glance/GlancePulls.tsx`)
-  PullCard: {
-    modules: ['src/ui/screens/task/glance/GlancePulls.tsx', 'src/ui/screens/task/glance/GlancePullsScreen.tsx'],
-    reason:
-      'the tab "Pull requests" shows the first ten pull requests of the task at a glance, its sub-page ' +
-      '`/o/:org/t/:task/pulls` all of them (ADR-796: the overview is the beginning of the list, not a second form ' +
-      'of it)',
   },
   // the building blocks of calm pages (ADR-796, `ui/calm`): each shows what its caller gives it
   Overview: { modules: [], reason: 'the summary figures and the first rows of a landing page (ADR-796)' },

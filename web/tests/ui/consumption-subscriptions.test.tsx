@@ -4,7 +4,7 @@
 // another person's own one as "Subscription of <person>" - with its tokens, its
 // share of the session's tokens, its first and last use and the one in use now; a session on no subscription says so
 // with its access; the tokens no subscription holds; an older hub's answer says "not reported".
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sessionSubscriptions, taskConsumption } from '../../src/core/consumption/consumption';
 import { setPhase } from '../../src/core/store/slices/session';
@@ -73,11 +73,18 @@ async function world(answer: (t: CredWorld) => unknown): Promise<CredWorld> {
   return t;
 }
 
-const line = (session: string) =>
-  screen
-    .getAllByTestId('consumption.session')
-    .find((node) => node.dataset.session === session)!
-    .querySelector('[data-testid="consumption.session.subscriptions"]') as HTMLElement;
+/** The subscriptions of a session: in the sheet of its row in the session table ("Details" of the row menu). */
+function line(session: string): HTMLElement {
+  let open = screen.queryByTestId('consumption.session');
+  if (open?.dataset.session !== session) {
+    if (open !== null) fireEvent.click(screen.getByTestId('consumption.session.sheet.dismiss'));
+    const row = screen.getAllByTestId('consumption.session.row').find((node) => node.dataset.session === session)!;
+    fireEvent.click(within(row).getByTestId('consumption.session.menu.more'));
+    fireEvent.click(within(row).getByTestId('consumption.session.details'));
+    open = screen.getByTestId('consumption.session');
+  }
+  return open.querySelector('[data-testid="consumption.session.subscriptions"]') as HTMLElement;
+}
 
 beforeEach(() => vi.useFakeTimers({ now: NOW, toFake: ['Date'] }));
 afterEach(() => vi.useRealTimers());
@@ -227,7 +234,7 @@ describe('the subscriptions of every session', () => {
     cleanup();
     release();
     await held;
-    expect(screen.queryByTestId('consumption.session')).toBeNull();
+    expect(screen.queryByTestId('consumption.session.row')).toBeNull();
   });
 });
 

@@ -3,7 +3,7 @@
 // and memory or "not measured", the
 // time of the last measurement, the split per model and the breakdown per session and work VM; reloads, failures and
 // the cut list - and the consumption figures of a task list row ordered by one of them.
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { exactTime } from '../../src/core/calm/time';
 import { localTimeZone } from '../../src/core/i18n';
@@ -23,6 +23,17 @@ import { mount, TASK, verified } from './chat-world';
 afterEach(() => vi.useRealTimers());
 
 const NO_EVENTS = () => ({ events: [], next_after: null, head: 0 });
+
+/** Every figure of a session in words: the sheet of its row in the session table ("Details" of the row menu). */
+function sessionText(session: string): HTMLElement {
+  const open = screen.queryByTestId('consumption.session');
+  if (open?.dataset.session === session) return open;
+  if (open !== null) fireEvent.click(screen.getByTestId('consumption.session.sheet.dismiss'));
+  const row = screen.getAllByTestId('consumption.session.row').find((node) => node.dataset.session === session)!;
+  fireEvent.click(within(row).getByTestId('consumption.session.menu.more'));
+  fireEvent.click(within(row).getByTestId('consumption.session.details'));
+  return screen.getByTestId('consumption.session');
+}
 
 async function consumptionTab(
   answer: () => unknown,
@@ -90,14 +101,22 @@ describe('the tab Consumption', () => {
       'tokens: 6,500 · requests: 4 · comparison value $0.50',
     ]);
     expect(screen.getByText('Model not reported')).toBeVisible();
-    const sessions = screen.getAllByTestId('consumption.session');
+    // the session table: Session, Model, State, Tokens, Runtime; every figure in words in the sheet of its row
+    const sessions = screen.getAllByTestId('consumption.session.row');
     expect(sessions.map((node) => node.dataset.role)).toEqual(['subagent', 'main']);
-    expect(sessions[0]).toHaveTextContent('Subagent (level 1) 0190f000 · no model · Ended');
-    expect(sessions[0]).toHaveTextContent('CPU not measured · memory not measured');
-    expect(sessions[1]).toHaveTextContent('Main session 0190f000 · claude-opus-5-5 · Working · 1 h');
-    expect(sessions[1]).toHaveTextContent('USD equivalent $2.12 · tokens: 6,500');
-    expect(sessions[1]).toHaveTextContent('CPU 1 min 30 s (peak 2.00 cores) · memory peak 4.0 KiB');
-    expect(sessions[1]).not.toHaveTextContent('charged');
+    expect(within(sessions[1]!).getByTestId('consumption.session.name')).toHaveTextContent('Main session');
+    expect(within(sessions[1]!).getByTestId('consumption.session.tokens')).toHaveTextContent('6,500');
+    expect(within(sessions[1]!).getByTestId('consumption.session.runtime')).toHaveTextContent('1 h');
+    expect(within(sessions[1]!).getByTestId('session.state')).toHaveTextContent('Working');
+    const sub = sessionText(sessions[0]!.dataset.session!);
+    expect(sub).toHaveTextContent('Subagent (level 1) 0190f000 · no model · Ended');
+    expect(sub).toHaveTextContent('CPU not measured · memory not measured');
+    const main = sessionText(sessions[1]!.dataset.session!);
+    expect(main).toHaveTextContent('Main session 0190f000 · claude-opus-5-5 · Working · 1 h');
+    expect(main).toHaveTextContent('USD equivalent $2.12 · tokens: 6,500');
+    expect(main).toHaveTextContent('CPU 1 min 30 s (peak 2.00 cores) · memory peak 4.0 KiB');
+    expect(main).not.toHaveTextContent('charged');
+    fireEvent.click(screen.getByTestId('consumption.session.sheet.dismiss'));
     expect(screen.getByTestId('consumption.workvm')).toHaveTextContent(
       'Work VM wvm-0a1b2c3d of session 0190f000 · measured 1 min · CPU 1 min 30 s (peak 2.00 cores)',
     );
@@ -300,21 +319,24 @@ describe('the tab Consumption', () => {
     expect(jobs[0]).toHaveTextContent('waited 0 s · ran 1 min · exited · dedicated Mac');
     expect(jobs[1]).toHaveTextContent('waited 2 min · ran 30 s · lost · standard (4 cores, 8.0 GiB)');
     // one order, newest first: the Mac job (11:50), the lost job (requested 11:41), the test run (11:17), the work VM
-    // (measured last 11:05), the subagent (created 11:00), the main session (10:00)
+    // (measured last 11:05); the sessions are the table of the card above: the subagent (created 11:00), the main
+    // session (10:00)
     const kinds = [
       ...screen
         .getByTestId('consumption.breakdown')
         .querySelectorAll<HTMLElement>(
-          '[data-testid="consumption.session"], [data-testid="consumption.workvm"], [data-testid="consumption.test-run"], [data-testid="consumption.job"]',
+          '[data-testid="consumption.workvm"], [data-testid="consumption.test-run"], [data-testid="consumption.job"]',
         ),
-    ].map((node) => `${node.dataset.testid} ${node.dataset.job ?? node.dataset.role ?? ''}`.trim());
+    ].map((node) => `${node.dataset.testid} ${node.dataset.job ?? ''}`.trim());
     expect(kinds).toEqual([
       'consumption.job j-000000000002',
       'consumption.job j-000000000001',
       'consumption.test-run',
       'consumption.workvm',
-      'consumption.session subagent',
-      'consumption.session main',
+    ]);
+    expect(screen.getAllByTestId('consumption.session.row').map((node) => node.dataset.role)).toEqual([
+      'subagent',
+      'main',
     ]);
   });
 
@@ -365,7 +387,7 @@ describe('the tab Consumption', () => {
     t.client.on(`GET /v1/tasks/${TASK}/consumption`, () => consumptionBody(TASK));
     t.client.on(`GET /v1/scopes/${t.wg}/events`, NO_EVENTS);
     mount(t, [{ path: '/', element: <ConsumptionTab orgId={t.org} taskId={TASK} /> }], '/');
-    expect(await screen.findAllByTestId('consumption.session')).toHaveLength(2);
+    expect(await screen.findAllByTestId('consumption.session.row')).toHaveLength(2);
     expect(screen.queryByTestId('consumption.summary')).toBeNull();
     expect(t.client.of(`GET /v1/scopes/${t.wg}/events`)).toHaveLength(0);
   });

@@ -1,8 +1,8 @@
 // Tab "History" of a task (ADR-455 section 1): who changed which field when, old → new, oldest first – the join of the
 // task's audit rows and its verified `task.meta` / `task.fields` events (`core/tasks/history.ts`). Each entry names the
 // actor (a person by the member directory – for an agent account the person behind it, marked "by agent" –, an agent
-// session, a device, the platform), the time, the field and
-// both values; created, captured or imported, closed, reopened, linked and unlinked read as sentences. A sealed value
+// session, a device, the platform), the time (the kit's relative time with the exact local time on demand), the field
+// and both values, the change in bold as the design's title column; created, captured or imported, closed, reopened, linked and unlinked read as sentences. A sealed value
 // the browser holds no key for shows as "locked", an initial value an older hub did not record as "not recorded". When
 // a source had more pages than are read, the tab names it and how far it read: the audit rows, the task's sealed field
 // events, or both. The entries are a `WindowedList` (oldest first, the newest at the end) in the design's capped card
@@ -10,7 +10,8 @@
 import { Card } from '../../calm/Card';
 import { CAPPED, CARD_BODY } from '../../screens/task/look';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { formatEventTime, formatNumber, localTimeZone } from '../../../core/i18n';
+import { formatNumber } from '../../../core/i18n';
+import { TimeLabel } from '../../calm/TimeLabel';
 import { AGENT, DEVICE } from '../../../core/log/state';
 import type { FieldDef } from '../../../core/tasks/fields';
 import {
@@ -220,7 +221,6 @@ export function HistoryTab({ orgId, taskId }: TaskTabProps) {
       }
     }
   };
-  const time = (at: number) => formatEventTime(at, { locale, timeZone: localTimeZone(), now });
   return (
     // the design's card "History": its title, the entries as its rows
     <Card
@@ -291,7 +291,7 @@ export function HistoryTab({ orgId, taskId }: TaskTabProps) {
             listId="task.history"
             items={entries.map((entry): Shown => ({
               entry,
-              time: time(entry.at),
+              now,
               who: who(entry),
               byAgent: t('ticketing.history.by-agent'),
               what: EVENTS.has(entry.field)
@@ -327,7 +327,8 @@ const MAX_ROWS = 200;
 /** One entry of the list with its texts. */
 interface Shown {
   readonly entry: HistoryEntry;
-  readonly time: string;
+  /** The clock of the list's relative times. */
+  readonly now: number;
   readonly who: string;
   readonly byAgent: string;
   readonly what: string;
@@ -335,7 +336,11 @@ interface Shown {
 
 const shownKey = (item: Shown): string => item.entry.key;
 const sameShown = (a: Shown, b: Shown): boolean =>
-  a.time === b.time && a.who === b.who && a.what === b.what && a.entry.byAgent === b.entry.byAgent;
+  a.entry.at === b.entry.at &&
+  a.now === b.now &&
+  a.who === b.who &&
+  a.what === b.what &&
+  a.entry.byAgent === b.entry.byAgent;
 const entryAttributes = (item: Shown) => ({
   'data-testid': 'task.history.entry',
   'data-field': item.entry.field,
@@ -346,13 +351,8 @@ function EntryRow({ item }: RowProps<Shown>) {
   const { entry } = item;
   return (
     <>
-      <time
-        className="font-mono text-xs text-gray-500"
-        dateTime={new Date(entry.at).toISOString()}
-        data-testid="task.history.time"
-      >
-        {item.time}
-      </time>
+      {/* the kit's relative time with the exact local time on demand (the design's time) */}
+      <TimeLabel at={entry.at} now={item.now} testId="task.history.time" />
       <span className="flex min-w-0 flex-wrap items-center gap-x-2 text-xs text-gray-500 md:text-sm md:text-gray-900">
         <span data-testid="task.history.who">{item.who}</span>
         {entry.byAgent && (
@@ -362,7 +362,7 @@ function EntryRow({ item }: RowProps<Shown>) {
         )}
       </span>
       <p
-        className="col-span-2 whitespace-pre-wrap text-gray-900 [overflow-wrap:anywhere] md:col-span-1"
+        className="col-span-2 whitespace-pre-wrap font-semibold text-gray-900 [overflow-wrap:anywhere] md:col-span-1"
         data-testid="task.history.what"
       >
         {item.what}

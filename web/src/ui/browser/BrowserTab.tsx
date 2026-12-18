@@ -13,6 +13,7 @@
 //
 // The live picture is shown as a `data:` URL of the decrypted JPEG bytes (the hub's CSP allows `img-src 'self'
 // data:`, not `blob:`). The record's position text is announced (`aria-live`) only after the user moved the window.
+import { logTime } from '../../core/calm/time';
 import './texts';
 import { type ChangeEvent, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { type Bandwidth, BANDWIDTH_IDS, bandwidthOf, kbpsOf } from '../../core/browser/bandwidth';
@@ -21,7 +22,7 @@ import { rangeKey, type RecordEntry } from '../../core/browser/record';
 import { newestOpen, selectBrowserStates } from '../../core/browser/sessions';
 import { BrowserWatch } from '../../core/browser/watch';
 import { formatRuntime } from '../../core/chat/workvm';
-import { formatEventTime, localTimeZone } from '../../core/i18n';
+import { localTimeZone } from '../../core/i18n';
 import { useSeconds } from '../countdown/parts';
 import { useNow } from '../countdown/useNow';
 import { useStore } from '../hooks/useStore';
@@ -56,7 +57,7 @@ export function useJpegUrl(bytes: Uint8Array | null): string | null {
 function useTime(): (at: number) => string {
   const { locale } = useI18n();
   const now = useNow(false);
-  return (at) => formatEventTime(at, { locale, timeZone: localTimeZone(), now });
+  return (at) => logTime(at, { locale, timeZone: localTimeZone(), now });
 }
 
 /** The live picture of the newest open browser session. */
