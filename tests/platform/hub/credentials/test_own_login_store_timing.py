@@ -115,8 +115,9 @@ def test_the_rotation_of_the_owners_records_answers_within_100_ms_at_production_
     desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, bound: None
 ) -> None:
     """`POST /v1/me/credentials/rotate` of every record of the writer, over the volume of the route above, with the
-    naming of each record made since its last version: since #1496 the rotation keeps those namings current
-    (`records._NAMED_SINCE`), which this case also measures on its own. Each call rotates to the next epoch."""
+    naming of each record made since its last version: since #1496 the rotation keeps the upload naming of the primary
+    record current and leaves the namings of further records as they are (`records._NAMED_SINCE`), which this case
+    also measures on its own. Each call rotates to the next epoch."""
     writer = desk.scene.writer
     placed(desk, owner)
     with desk.hub.pool.connection() as connection, connection.transaction():
