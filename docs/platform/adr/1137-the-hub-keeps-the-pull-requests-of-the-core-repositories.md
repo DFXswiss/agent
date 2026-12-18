@@ -266,9 +266,9 @@ In the clear, every column of section 4:
 - per check suite, check run and commit status of such a head: head SHA, kind, name, workflow, status, conclusion, GitHub's ID, times, whether it is a heavy suite;
 - per A38 review comment: its ID, pull request, run, the head it names, the result and number of defects, its author and its time;
 - every change with its old and new value, time and cause, and the task link of section 6 (task, session, operation, role, source, time).
-  Readable by: every member of the organization of `AGENT_HUB_CORE_REPOS_ORG`, also for a private core repository.
-  Not stored at all: the texts of section 4.
-  Everything else stays as 04-crypto.md section 7 says, also every repository that is not a core repository.
+Readable by: every member of the organization of `AGENT_HUB_CORE_REPOS_ORG`, also for a private core repository.
+Not stored at all: the texts of section 4.
+Everything else stays as 04-crypto.md section 7 says, also every repository that is not a core repository.
 
 ### 9. What happens to ADR-1035's parts
 
@@ -313,7 +313,7 @@ Section 10 (the owner's checklist): retired as a whole; `agent-platform repo wat
   - **CONTRIBUTING.md** (the hub application stays blind), **CUTOVER.md** (zero knowledge in production), the runbook **hub-operation.md** section 1, **spec/02-data-model.md** (`github_delivery`);
   - [ADR-084](084-fix-conflicts-by-merge-commit.md), [ADR-094](094-rights-profiles-and-agent-roles.md), [ADR-107](107-captured-tasks.md), [ADR-387](387-tasks-the-system-books-as-completed.md), [ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md);
   - [ADR-706](706-telegram-channel-of-the-hosted-orchestrator.md), [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md), ADR-1035 (context and rejected alternative) and `runner-logic-inventory/credentials.md`.
-    The documents of these rules are changed with this ADR (pull request #1137): `KONZEPT.md` rule [E-83](../KONZEPT.md#e-83) with the decision's text and notes under E-62 and E-67, `04-crypto.md` section 7, the amendment lines of ADR-538 and ADR-798, the runbook `hub-operation.md` section 2.1, `spec/01-requirements.md` and `key-model.md`.
+The documents of these rules are changed with this ADR (pull request #1137): `KONZEPT.md` rule [E-83](../KONZEPT.md#e-83) with the decision's text and notes under E-62 and E-67, `04-crypto.md` section 7, the amendment lines of ADR-538 and ADR-798, the runbook `hub-operation.md` section 2.1, `spec/01-requirements.md` and `key-model.md`.
 
 ## Coordination with open pull requests
 
