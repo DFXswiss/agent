@@ -179,10 +179,8 @@
   "work-starts.source": "Work starts that the hub's central admission has not granted yet, each counted once for the device that asked. This is scheduling, not a value of the host: the device's own queue, reported by its runner, stands apart and is never added.",
   "work-starts.unreported": "Not reported: this hub does not report central work-start waits yet.",
   "work-starts.none": "No central work start waits.",
-  "work-starts.summary.one": "1 central work start waits, on {devices}; the oldest for {oldest}.",
-  "work-starts.summary.many": "{count} central work starts wait, on {devices}; the oldest for {oldest}.",
-  "work-starts.devices.one": "1 device",
-  "work-starts.devices.many": "{count} devices",
+  "work-starts.summary.one": "Central work starts wait on 1 device.",
+  "work-starts.summary.many": "Central work starts wait on {count} devices.",
   "work-starts.partial.one": "1 listed device does not report its central waits; it is not counted.",
   "work-starts.partial.many": "{count} listed devices do not report their central waits; they are not counted.",
   "work-starts.col.device": "Device",
@@ -190,8 +188,6 @@
   "work-starts.col.oldest": "Oldest wait",
   "work-starts.col.reasons": "Why they wait",
   "work-starts.col.local": "Device's own queue",
-  "work-starts.more.one": "1 more device with central waits is not listed here.",
-  "work-starts.more.many": "{count} more devices with central waits are not listed here.",
   "work-starts.device.none": "No central work start waits for this device.",
   "work-starts.device.local": "Device's own queue (reported by its runner, counted apart): {count}",
   "work-starts.device.local-unreported": "Device's own queue: not reported by its runner.",
@@ -207,6 +203,9 @@
   "work-starts.reason.refused.many": "{count} wait after the device refused their grants",
   "work-starts.reason.new.one": "1 not judged yet",
   "work-starts.reason.new.many": "{count} not judged yet",
-  "work-starts.reason.other.one": "1 waits for a reason this page does not know yet",
-  "work-starts.reason.other.many": "{count} wait for reasons this page does not know yet"
+  "work-starts.reason.other.one": "1 waits for a reason this page does not know yet ({code})",
+  "work-starts.reason.other.many": "{count} wait for a reason this page does not know yet ({code})",
+  "work-starts.sort.oldest": "Oldest wait first",
+  "work-starts.sort.waiting": "Most central waits",
+  "work-starts.sort.name": "Name"
 }

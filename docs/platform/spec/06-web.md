@@ -387,6 +387,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/platform/fleet/all`
   - Screen: its full list: every platform and org device with search, order and filters (§7.6, ADR-796)
   - Right: platform:admin
+- Route: `/platform/fleet/work-starts`
+  - Screen: its full list of scheduling: every device with central work starts waiting, with search and order (§7.6, ADR-796)
+  - Right: platform:admin
 - Route: `/platform/fleet/:device`
   - Screen: one device with its values, its VMs in groups and the memory inside them (§7.6, ADR-796)
   - Right: platform:admin
@@ -3913,8 +3916,9 @@ all still shown, in these places:
   No sentence about memory alarms stands on the page.
   The ten rows are the first ten of the hub's order, the newest enrolment first – the page picks none by a rule of
   its own.
-  After the devices stands the section "Scheduling: central work starts waiting" (`08-monitoring.md` §4.3), scheduling and no device monitoring: closed by default, its summary in sight, the hub's `work_starts` summed over the listed devices with the oldest wait.
-  Opened, it lists at most ten devices with waits, the oldest first, each with its central waits, the oldest wait, the reasons in words and the device's own queue in a column of its own, never added to the central waits; no task, session or text.
+  After the devices stands the section "Scheduling: central work starts waiting" (`08-monitoring.md` §4.3), scheduling and no device monitoring: closed by default, its summary in sight, on how many devices central work starts wait (rows of the hub's `work_starts`, no total of the page's own).
+  Opened, it lists at most ten devices with waits, the oldest first, each with the hub's central waits, oldest wait and reasons in words and the device's own queue in a column of its own, never added to the central waits; no task, session or text.
+  With more devices "Show all {n}" leads to `/platform/fleet/work-starts` (`FullListPage`, list `platform.fleet.work-starts`): every device with waits in the same row, the oldest wait first, with a search by name, hardware name or ID and the orders "most central waits" and name.
   An older hub without `work_starts` reads "not reported", never zero, and a wait sets no notice, figure, tone, order, filter or "needs attention" of a device.
 - **Every device** `/platform/fleet/all` (`FullListPage`, list `platform.fleet`): the same row per device in the
   hub's order, the newest enrolment first (the default, "newest first"), with a search by name, the further orders

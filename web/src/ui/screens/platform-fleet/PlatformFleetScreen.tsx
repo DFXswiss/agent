@@ -123,7 +123,15 @@ import { useSecond } from '../monitoring/clock';
 import { Age, Metric, orNone } from '../monitoring/parts';
 import { type Units, useUnits } from '../monitoring/units';
 import { usePlatformAdmin, usePlatformOperator } from './usePlatformAdmin';
-import { DeviceWorkStarts, WorkStartsSection } from './WorkStarts';
+import {
+  DeviceWorkStarts,
+  Unreported,
+  WorkStartsLine,
+  type WorkStartsRow,
+  workStartsRows,
+  WorkStartsSection,
+  WorkStartsSource,
+} from './WorkStarts';
 
 /** The overview is read again this often while the page is visible (the runners sample every 15 s). */
 export const POLL_MS = 15_000;
@@ -1264,6 +1272,79 @@ export function PlatformFleetAllScreen() {
         )
       }
       testId="platform-fleet.all"
+    />
+  );
+}
+
+// --- every device with central work starts (WORK-DISK, `WorkStarts.tsx`) ---
+
+const workStartsKey = (row: WorkStartsRow): string => row.device.device_id;
+const workStartsAttributes = (row: WorkStartsRow) => ({
+  'data-testid': 'platform-fleet.work-starts.row',
+  'data-device': row.device.device_id,
+});
+const workStartsText = (row: WorkStartsRow): string =>
+  [row.named.name, row.device.name_hint ?? '', row.device.device_id].join(' ');
+
+/** Every device with central waits (the sub-page of the section "Scheduling", ADR-796): scheduling, not a list of
+ *  hosts - its rows are the hub's figures of each device, apart from its host values. */
+export function PlatformFleetWorkStartsScreen() {
+  const { t, locale } = useI18n();
+  const page = useFleetPage();
+  const { fleet } = page;
+  const items = useDeviceItems(fleet, page.names);
+  const { view, rows } = useMemo(
+    () =>
+      workStartsRows(items.map((item) => ({ device: item.device, name: item.name, path: devicePath(item.device) }))),
+    [items],
+  );
+  const sorts = useMemo<readonly SortDef<WorkStartsRow>[]>(
+    () => [
+      // the default: the oldest wait first, as the section of the landing page
+      { id: 'oldest', label: t('platform-fleet.work-starts.sort.oldest'), compare: () => 0 },
+      {
+        id: 'waiting',
+        label: t('platform-fleet.work-starts.sort.waiting'),
+        compare: (a, b) => b.starts.waiting - a.starts.waiting,
+      },
+      {
+        id: 'name',
+        label: t('platform-fleet.work-starts.sort.name'),
+        compare: (a, b) => a.named.name.localeCompare(b.named.name, locale),
+      },
+    ],
+    [t, locale],
+  );
+  if (page.admin !== true) return <Gate admin={page.admin} />;
+  return (
+    <FullListPage<WorkStartsRow>
+      title={t('platform-fleet.work-starts.title')}
+      back={{ to: FLEET, label: t('platform-fleet.title') }}
+      listId="platform.fleet.work-starts"
+      items={rows}
+      getKey={workStartsKey}
+      Row={WorkStartsLine}
+      rowAttributes={workStartsAttributes}
+      text={workStartsText}
+      searchLabel={t('platform-fleet.all.search')}
+      sorts={sorts}
+      ready={fleet !== null}
+      intro={
+        <>
+          <Status page={page} />
+          {fleet !== null && <Truncated fleet={fleet} />}
+          {fleet !== null && <WorkStartsSource />}
+          {fleet !== null && <Unreported view={view} />}
+        </>
+      }
+      empty={
+        fleet === null ? null : (
+          <p className="text-gray-600" data-testid="platform-fleet.work-starts.empty">
+            {t(view.reported === 0 ? 'platform-fleet.work-starts.unreported' : 'platform-fleet.work-starts.none')}
+          </p>
+        )
+      }
+      testId="platform-fleet.work-starts.all"
     />
   );
 }

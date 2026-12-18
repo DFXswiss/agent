@@ -1,7 +1,8 @@
 // U-WEB-core-platform-work-starts: the central work starts that wait for a device (WORK-DISK, 08-monitoring.md section
 // 4.3) - the parsing of each device's `work_starts` of `GET /v1/platform/fleet` (an older hub's missing field is "not
-// reported", never zero; the hub's null is "none waits"), the reasons in a fixed order with an unknown reason kept as
-// `other`, and the view of the section: the hub's per-device counts summed once, the device's own queue apart.
+// reported", never zero; the hub's null is "none waits"), the reasons in a fixed order with each unknown reason kept
+// on its own by its word, and the rows of the section: the hub's figures of each device, the device's own queue apart,
+// and no total or oldest the client makes up.
 import { describe, expect, it } from 'vitest';
 import figures from '../../../../contracts/fixtures/api/platform-fleet.response/valid/figures.json';
 import { parseFleet } from '../../../src/core/platform/fleet';
@@ -26,8 +27,8 @@ describe('the central work starts of a device', () => {
       oldest_since: SINCE,
       oldest_seconds: 240,
       reasons: [
-        { reason: 'disk', count: 2 },
-        { reason: 'turn', count: 1 },
+        { reason: 'disk', code: 'disk', count: 2 },
+        { reason: 'turn', code: 'turn', count: 1 },
       ],
     });
     expect(parseWorkStarts(null)).toBe('none');
@@ -51,16 +52,19 @@ describe('the central work starts of a device', () => {
     }
   });
 
-  it('orders the reasons by their count, then in the page’s order, and keeps a reason it does not know as other', () => {
-    const parsed = parseWorkStarts(waits(9, 600, { new: 1, refused: 1, quota: 2, moving: 1, busy: 1, turn: 3, disk: 0 }));
-    expect(parsed).not.toBeNull();
-    expect(parsed !== 'none' && parsed?.reasons).toEqual([
-      { reason: 'turn', count: 3 },
-      { reason: 'busy', count: 1 },
-      { reason: 'moving', count: 1 },
-      { reason: 'refused', count: 1 },
-      { reason: 'new', count: 1 },
-      { reason: 'other', count: 2 },
+  it('orders the reasons by their count, then in the page’s order, and keeps each unknown reason by its word', () => {
+    const parsed = parseWorkStarts(
+      waits(11, 600, { new: 1, refused: 1, quota: 2, moving: 1, busy: 1, turn: 3, disk: 0, cache: 1, zone: 1 }),
+    );
+    expect(parsed !== null && parsed !== 'none' && parsed.reasons).toEqual([
+      { reason: 'turn', code: 'turn', count: 3 },
+      { reason: 'other', code: 'quota', count: 2 },
+      { reason: 'busy', code: 'busy', count: 1 },
+      { reason: 'moving', code: 'moving', count: 1 },
+      { reason: 'refused', code: 'refused', count: 1 },
+      { reason: 'new', code: 'new', count: 1 },
+      { reason: 'other', code: 'cache', count: 1 },
+      { reason: 'other', code: 'zone', count: 1 },
     ]);
   });
 
@@ -84,7 +88,7 @@ describe('the central work starts of a device', () => {
       summary: FLEET_SUMMARY,
     });
     expect(fleet.devices.map((device) => device.work_starts)).toEqual([
-      { waiting: 2, oldest_since: SINCE, oldest_seconds: 30, reasons: [{ reason: 'busy', count: 2 }] },
+      { waiting: 2, oldest_since: SINCE, oldest_seconds: 30, reasons: [{ reason: 'busy', code: 'busy', count: 2 }] },
       'none',
       null,
     ]);
@@ -105,7 +109,7 @@ describe('the central work starts of a device', () => {
   });
 });
 
-describe('the view of the central waits', () => {
+describe('the rows of the central waits', () => {
   const device = (id: string, starts: unknown, queued?: number) =>
     parseFleet({
       devices: [
@@ -127,7 +131,7 @@ describe('the view of the central waits', () => {
       summary: FLEET_SUMMARY,
     }).devices[0]!;
 
-  it('sums the hub’s counts of the devices once each, the oldest first, the device’s own queue apart', () => {
+  it('keeps the hub’s figures of each device, the oldest first, the device’s own queue apart and nothing summed', () => {
     const view = workStartsView([
       device(DEVICE, waits(3, 240, { disk: 2, turn: 1 }), 0),
       device(OTHER, waits(2, 900, { busy: 2 }), 5),
@@ -135,21 +139,27 @@ describe('the view of the central waits', () => {
     ]);
     expect(view.reported).toBe(3);
     expect(view.unreported).toBe(0);
-    // 3 + 2: the local queues (0, 5, 7) are never added to the central waits
-    expect(view.waiting).toBe(5);
-    expect(view.oldestSeconds).toBe(900);
+    // the rows as the hub sent them; the local queues (0, 5, 7) are never added to the central waits
     expect(view.devices.map((item) => [item.device.device_id, item.starts.waiting, item.local])).toEqual([
       [OTHER, 2, 5],
       [DEVICE, 3, 0],
     ]);
+    // no figure of the client's own over the devices
+    expect(Object.keys(view).sort()).toEqual(['devices', 'reported', 'unreported']);
   });
 
-  it('says zero only for devices that reported, and nothing for an older hub', () => {
-    const none = workStartsView([device(DEVICE, null), device(OTHER, undefined)]);
-    expect(none).toMatchObject({ reported: 1, unreported: 1, waiting: 0, oldestSeconds: null, devices: [] });
-    const older = workStartsView([device(DEVICE, undefined, 0), device(OTHER, undefined)]);
-    expect(older).toMatchObject({ reported: 0, unreported: 2, waiting: null, oldestSeconds: null, devices: [] });
-    expect(workStartsView([])).toMatchObject({ reported: 0, waiting: null });
+  it('tells "none" from "not reported", for an older hub too', () => {
+    expect(workStartsView([device(DEVICE, null), device(OTHER, undefined)])).toMatchObject({
+      reported: 1,
+      unreported: 1,
+      devices: [],
+    });
+    expect(workStartsView([device(DEVICE, undefined, 0), device(OTHER, undefined)])).toMatchObject({
+      reported: 0,
+      unreported: 2,
+      devices: [],
+    });
+    expect(workStartsView([])).toMatchObject({ reported: 0, unreported: 0, devices: [] });
     // a device without its own queue reported keeps null, never 0
     expect(workStartsView([device(DEVICE, waits(1, 5, { new: 1 }))]).devices[0]!.local).toBeNull();
   });

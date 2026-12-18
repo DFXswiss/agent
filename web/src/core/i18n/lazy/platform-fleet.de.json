@@ -179,10 +179,8 @@
   "work-starts.source": "Arbeitsstarts, die die zentrale Zulassung des Hubs noch nicht gewährt hat, je einmal gezählt für das Gerät, das gefragt hat. Das ist Planung, kein Wert des Hosts: Die eigene Warteschlange des Geräts, von seinem Runner gemeldet, steht getrennt und wird nie dazugezählt.",
   "work-starts.unreported": "Nicht gemeldet: Dieser Hub meldet zentral wartende Arbeitsstarts noch nicht.",
   "work-starts.none": "Kein Arbeitsstart wartet zentral.",
-  "work-starts.summary.one": "1 Arbeitsstart wartet zentral, auf {devices}; der älteste seit {oldest}.",
-  "work-starts.summary.many": "{count} Arbeitsstarts warten zentral, auf {devices}; der älteste seit {oldest}.",
-  "work-starts.devices.one": "1 Gerät",
-  "work-starts.devices.many": "{count} Geräten",
+  "work-starts.summary.one": "Arbeitsstarts warten zentral auf 1 Gerät.",
+  "work-starts.summary.many": "Arbeitsstarts warten zentral auf {count} Geräten.",
   "work-starts.partial.one": "1 aufgeführtes Gerät meldet seine zentralen Wartezeiten nicht; es ist nicht mitgezählt.",
   "work-starts.partial.many": "{count} aufgeführte Geräte melden ihre zentralen Wartezeiten nicht; sie sind nicht mitgezählt.",
   "work-starts.col.device": "Gerät",
@@ -190,8 +188,6 @@
   "work-starts.col.oldest": "Älteste Wartezeit",
   "work-starts.col.reasons": "Warum sie warten",
   "work-starts.col.local": "Eigene Warteschlange des Geräts",
-  "work-starts.more.one": "1 weiteres Gerät mit zentral wartenden Starts ist hier nicht aufgeführt.",
-  "work-starts.more.many": "{count} weitere Geräte mit zentral wartenden Starts sind hier nicht aufgeführt.",
   "work-starts.device.none": "Für dieses Gerät wartet kein Arbeitsstart zentral.",
   "work-starts.device.local": "Eigene Warteschlange des Geräts (von seinem Runner gemeldet, getrennt gezählt): {count}",
   "work-starts.device.local-unreported": "Eigene Warteschlange des Geräts: von seinem Runner nicht gemeldet.",
@@ -207,6 +203,9 @@
   "work-starts.reason.refused.many": "{count} warten, nachdem das Gerät die Zusagen abgelehnt hat",
   "work-starts.reason.new.one": "1 noch nicht beurteilt",
   "work-starts.reason.new.many": "{count} noch nicht beurteilt",
-  "work-starts.reason.other.one": "1 wartet aus einem Grund, den diese Seite noch nicht kennt",
-  "work-starts.reason.other.many": "{count} warten aus Gründen, die diese Seite noch nicht kennt"
+  "work-starts.reason.other.one": "1 wartet aus einem Grund, den diese Seite noch nicht kennt ({code})",
+  "work-starts.reason.other.many": "{count} warten aus einem Grund, den diese Seite noch nicht kennt ({code})",
+  "work-starts.sort.oldest": "Älteste Wartezeit zuerst",
+  "work-starts.sort.waiting": "Meiste zentral wartende",
+  "work-starts.sort.name": "Name"
 }

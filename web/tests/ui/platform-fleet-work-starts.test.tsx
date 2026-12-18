@@ -1,9 +1,10 @@
 // U-WEB-ui-platform-fleet-work-starts (WORK-DISK, 08-monitoring.md section 4.3; companion of the hub's `work_starts`):
-// the central work starts that wait for a device, in a scheduling section of their own on the platform overview and on
-// the page of one device, apart from the device's host values - central waits beside a device queue of zero, a wait
-// that ends with the next read, several reasons in words over several devices summed once, an older hub that reports
-// none ("not reported", never 0), German, and no device notice, figure, order or "needs attention" from a wait.
-import { act, screen, waitFor, within } from '@testing-library/react';
+// the central work starts that wait for a device, in a scheduling section of their own on the platform overview, on
+// its sub-page and on the page of one device, apart from the device's host values - central waits beside a device
+// queue of zero, a wait that ends with the next read, several reasons in words over several devices with every figure
+// the hub's (no total of the page's own), an older hub that reports none ("not reported", never 0), the sub-page
+// behind "Show all {n}", German, and no device notice, figure, order or "needs attention" from a wait.
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { formatDuration } from '../../src/core/monitoring/units';
 import { VerifiedPlatformLog } from '../../src/core/log/platform';
@@ -14,6 +15,7 @@ import {
   PlatformFleetAllScreen,
   PlatformFleetDeviceScreen,
   PlatformFleetScreen,
+  PlatformFleetWorkStartsScreen,
   POLL_MS,
 } from '../../src/ui/screens/platform-fleet/PlatformFleetScreen';
 import { WORK_STARTS_MAX } from '../../src/ui/screens/platform-fleet/WorkStarts';
@@ -24,6 +26,7 @@ import { mount } from './org-world';
 const at = [
   { path: '/platform/fleet', element: <PlatformFleetScreen /> },
   { path: '/platform/fleet/all', element: <PlatformFleetAllScreen /> },
+  { path: '/platform/fleet/work-starts', element: <PlatformFleetWorkStartsScreen /> },
   { path: '/platform/fleet/:device', element: <PlatformFleetDeviceScreen /> },
 ];
 
@@ -41,10 +44,10 @@ const waits = (waiting: number, oldest: number, reasons: Record<string, number>)
 
 /** A calm, online host with a fresh sample, its own queue as given (absent: not reported) and its central waits as
  *  given (absent: the field is left out, as by an older hub). */
-function host(id: string, starts: unknown, queued?: number, name = id === DEVICE ? 'Mac Studio M5 Ultra' : 'Mac mini M4') {
+function host(id: string, starts: unknown, queued?: number) {
   return deviceJson({
     device_id: id,
-    name_hint: name,
+    name_hint: id === DEVICE ? 'Mac Studio M5 Ultra' : 'Mac mini M4',
     latest: sample(new Date().toISOString()),
     capacity: { ...BASE, cpus: 24, ...(queued !== undefined && { vms_queued: queued }) },
     ...(starts !== undefined && { work_starts: starts }),
@@ -60,6 +63,12 @@ function body(devices: readonly Record<string, unknown>[]) {
   };
 }
 
+/** `count` hosts with one central wait each, the later ones waiting longer. */
+const many = (count: number, starts = (index: number) => waits(1, 100 + index, { disk: 1 })) =>
+  Array.from({ length: count }, (_, index) =>
+    host(`01930014-0000-7000-8000-0000000001${String(index).padStart(2, '0')}`, starts(index), 0),
+  );
+
 async function adminWorld(answer: () => unknown, locale: 'en' | 'de' = 'en', path = '/platform/fleet') {
   const w: OrgWorld = await orgWorld();
   const current = w.store.getState().orgs.platform!;
@@ -67,8 +76,7 @@ async function adminWorld(answer: () => unknown, locale: 'en' | 'de' = 'en', pat
   setPlatform(w.store, new VerifiedPlatformLog(current.entries, [...current.states, current.state.with({ roles })]));
   setProfile(w.store, { orgs: [{ org_id: w.org, default_wg: w.org, private: false }] });
   w.client.on(GET, answer);
-  mount(w, at, path, {}, locale);
-  return w;
+  return mount(w, at, path, {}, locale);
 }
 
 const section = () => screen.getByTestId('platform-fleet.work-starts');
@@ -76,7 +84,7 @@ const summary = () => screen.getByTestId('platform-fleet.work-starts.summary');
 const toggle = () => screen.getByTestId('platform-fleet.work-starts.section.toggle');
 const rows = () => screen.queryAllByTestId('platform-fleet.work-starts.row');
 const open = () => {
-  if (toggle().getAttribute('aria-expanded') === 'false') act(() => toggle().click());
+  if (toggle().getAttribute('aria-expanded') === 'false') fireEvent.click(toggle());
 };
 const reasonsOf = (row: HTMLElement) =>
   within(row)
@@ -91,11 +99,12 @@ describe('central work starts on the platform overview (WORK-DISK)', () => {
   it('shows central waits of a device whose own queue is zero, apart from its host values', async () => {
     await adminWorld(() => body([host(DEVICE, waits(3, 240, { disk: 2, turn: 1 }), 0), host(OTHER, null, 0)]));
     await waitFor(() => expect(section()).toHaveAttribute('data-state', 'waiting'));
-    // in sight while the section is closed: the sum, the devices and the oldest wait
+    // in sight while the section is closed: on how many devices starts wait (rows of the hub, no total of the page)
     expect(toggle()).toHaveAttribute('aria-expanded', 'false');
-    expect(summary()).toHaveTextContent(
-      `3 central work starts wait, on 1 device; the oldest for ${formatDuration(240)}.`,
-    );
+    expect(summary()).toHaveTextContent(/^Central work starts wait on 1 device\.$/);
+    // no live region: a refresh is not read out every 15 s
+    expect(summary()).not.toHaveAttribute('role');
+    expect(section().querySelector('[role="status"], [aria-live]')).toBeNull();
     expect(within(section()).getByRole('heading', { level: 2 })).toHaveTextContent(
       'Scheduling: central work starts waiting',
     );
@@ -115,10 +124,11 @@ describe('central work starts on the platform overview (WORK-DISK)', () => {
     // the device's own queue of zero stands apart, and is not added to the central waits
     expect(within(row).getByTestId('platform-fleet.work-starts.local')).toHaveTextContent(/^0$/);
     expect(reasonsOf(row)).toEqual(['2 wait until the disk fits', '1 waits for an older start of the device']);
+    expect(screen.queryByTestId('platform-fleet.work-starts.show-all')).toBeNull();
     // the device list stays a list of hosts: a wait opens nothing there, sets no notice, the five figures unchanged
     const devicesToggle = screen.getByTestId('platform-fleet.devices.section.toggle');
     expect(devicesToggle).toHaveAttribute('aria-expanded', 'false');
-    act(() => devicesToggle.click());
+    fireEvent.click(devicesToggle);
     const listed = screen.getAllByTestId('platform-fleet.device').find((item) => item.dataset.device === DEVICE)!;
     expect(within(listed).queryByTestId('platform-fleet.device.warnings')).toBeNull();
     expect(listed).not.toHaveTextContent(/wait/i);
@@ -136,7 +146,7 @@ describe('central work starts on the platform overview (WORK-DISK)', () => {
       return body([host(DEVICE, reads === 1 ? waits(1, 20, { new: 1 }) : null, 0)]);
     });
     await waitFor(() => expect(section()).toHaveAttribute('data-state', 'waiting'));
-    expect(summary()).toHaveTextContent(`1 central work start waits, on 1 device; the oldest for ${formatDuration(20)}.`);
+    expect(toggle()).toHaveTextContent('1');
     open();
     expect(rows()).toHaveLength(1);
     expect(reasonsOf(rows()[0]!)).toEqual(['1 not judged yet']);
@@ -146,10 +156,10 @@ describe('central work starts on the platform overview (WORK-DISK)', () => {
     await waitFor(() => expect(section()).toHaveAttribute('data-state', 'none'));
     expect(summary()).toHaveTextContent(/^No central work start waits\.$/);
     expect(rows()).toHaveLength(0);
-    expect(screen.getByTestId('platform-fleet.work-starts.section.toggle')).toHaveTextContent('0');
+    expect(toggle()).toHaveTextContent('0');
   });
 
-  it('names every reason in words over several devices, sums each start once and orders by the oldest', async () => {
+  it('names every reason in words over several devices, each figure the hub’s, the oldest wait first', async () => {
     await adminWorld(() =>
       body([
         host(DEVICE, waits(2, 60, { busy: 1, refused: 1 }), 3),
@@ -157,17 +167,18 @@ describe('central work starts on the platform overview (WORK-DISK)', () => {
       ]),
     );
     await waitFor(() => expect(section()).toHaveAttribute('data-state', 'waiting'));
-    expect(summary()).toHaveTextContent(
-      `7 central work starts wait, on 2 devices; the oldest for ${formatDuration(1800)}.`,
-    );
-    expect(toggle()).toHaveTextContent('7');
+    expect(summary()).toHaveTextContent(/^Central work starts wait on 2 devices\.$/);
+    // the hint counts the rows (devices), never a sum of their waits
+    expect(toggle()).toHaveTextContent('2');
+    expect(toggle()).not.toHaveTextContent('7');
     open();
     expect(rows().map((row) => row.dataset.device)).toEqual([OTHER, DEVICE]);
     const [first, second] = rows();
+    expect(within(first!).getByTestId('platform-fleet.work-starts.waiting')).toHaveTextContent(/^5$/);
     expect(reasonsOf(first!)).toEqual([
       '2 wait for older starts of the device',
+      '2 wait for a reason this page does not know yet (quota)',
       '1 waits while its task moves to another device',
-      '2 wait for reasons this page does not know yet',
     ]);
     // a runner that reports no own queue: a dash, never 0
     expect(within(first!).getByTestId('platform-fleet.work-starts.local')).toHaveTextContent(/^–$/);
@@ -178,7 +189,7 @@ describe('central work starts on the platform overview (WORK-DISK)', () => {
     expect(within(second!).getByTestId('platform-fleet.work-starts.local')).toHaveTextContent(/^3$/);
   });
 
-  it('says "not reported" for an older hub, never 0, on the landing page and on the device', async () => {
+  it('says "not reported" for an older hub, never 0', async () => {
     await adminWorld(() => body([host(DEVICE, undefined, 0)]));
     await waitFor(() => expect(section()).toHaveAttribute('data-state', 'unreported'));
     expect(summary()).toHaveTextContent('Not reported: this hub does not report central work-start waits yet.');
@@ -189,30 +200,104 @@ describe('central work starts on the platform overview (WORK-DISK)', () => {
     expect(screen.queryByTestId('platform-fleet.work-starts.partial')).toBeNull();
   });
 
-  it('says how many listed devices did not report, and lists ten devices at most', async () => {
-    const many = Array.from({ length: WORK_STARTS_MAX + 2 }, (_, index) =>
-      host(`01930014-0000-7000-8000-0000000001${String(index).padStart(2, '0')}`, waits(1, 100 + index, { disk: 1 }), 0),
+  it('says how many listed devices did not report', async () => {
+    await adminWorld(() => body([host(DEVICE, waits(1, 5, { disk: 1 })), host(OTHER, { waiting: 'x' })]));
+    await waitFor(() => expect(section()).toHaveAttribute('data-state', 'waiting'));
+    open();
+    expect(screen.getByTestId('platform-fleet.work-starts.partial')).toHaveTextContent(
+      '1 listed device does not report its central waits; it is not counted.',
     );
-    await adminWorld(() => body([...many, host(DEVICE, { waiting: 'x' })]));
+    cleanup();
+    await adminWorld(() => body([...many(1), host(DEVICE, undefined), host(OTHER, { waiting: -1 })]));
+    await waitFor(() => expect(section()).toHaveAttribute('data-state', 'waiting'));
+    open();
+    expect(screen.getByTestId('platform-fleet.work-starts.partial')).toHaveTextContent(
+      '2 listed devices do not report their central waits; they are not counted.',
+    );
+  });
+
+  it('shows ten devices at most and leads to all of them on the sub-page', async () => {
+    const { router } = await adminWorld(() => body(many(WORK_STARTS_MAX + 1)));
     await waitFor(() => expect(section()).toHaveAttribute('data-state', 'waiting'));
     open();
     expect(rows()).toHaveLength(WORK_STARTS_MAX);
-    expect(screen.getByTestId('platform-fleet.work-starts.more')).toHaveTextContent(
-      '2 more devices with central waits are not listed here.',
+    const all = screen.getByTestId('platform-fleet.work-starts.show-all');
+    expect(all).toHaveTextContent(`Show all ${WORK_STARTS_MAX + 1}`);
+    expect(all).toHaveAttribute('href', '/platform/fleet/work-starts');
+    fireEvent.click(all);
+    await waitFor(() => expect(router.state.location.pathname).toBe('/platform/fleet/work-starts'));
+    await waitFor(() => expect(rows()).toHaveLength(WORK_STARTS_MAX + 1));
+    // the oldest wait first, as on the landing page
+    expect(rows()[0]!.dataset.device).toBe('01930014-0000-7000-8000-000000000110');
+  });
+});
+
+describe('central work starts on their sub-page (WORK-DISK)', () => {
+  it('lists every device with waits, finds one by its name and orders by the most waits or the name', async () => {
+    const { router } = await adminWorld(
+      () => body([host(DEVICE, waits(4, 60, { disk: 4 }), 1), host(OTHER, waits(1, 600, { busy: 1 }))]),
+      'en',
+      '/platform/fleet/work-starts',
+    );
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Scheduling: central work starts waiting');
+    expect(screen.getByTestId('platform-fleet.work-starts.source')).toBeVisible();
+    expect(rows().map((row) => row.dataset.device)).toEqual([OTHER, DEVICE]);
+    const first = rows()[1]!;
+    expect(within(first).getByTestId('platform-fleet.work-starts.waiting')).toHaveTextContent(/^4$/);
+    expect(within(first).getByTestId('platform-fleet.work-starts.oldest')).toHaveTextContent(formatDuration(60));
+    expect(within(first).getByTestId('platform-fleet.work-starts.local')).toHaveTextContent(/^1$/);
+    await act(async () => {
+      await router.navigate('/platform/fleet/work-starts?sort=waiting');
+    });
+    await waitFor(() => expect(rows().map((row) => row.dataset.device)).toEqual([DEVICE, OTHER]));
+    await act(async () => {
+      await router.navigate('/platform/fleet/work-starts?sort=name');
+    });
+    // "Mac mini M4" before "Mac Studio M5 Ultra"
+    await waitFor(() => expect(rows().map((row) => row.dataset.device)).toEqual([OTHER, DEVICE]));
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search devices' }), { target: { value: 'Studio' } });
+    await waitFor(() => expect(rows().map((row) => row.dataset.device)).toEqual([DEVICE]));
+  });
+
+  it('finds a device without a hardware name by its ID, and is not available without the platform role', async () => {
+    const bare = { ...host(OTHER, waits(1, 30, { turn: 1 })), name_hint: undefined };
+    await adminWorld(() => body([host(DEVICE, waits(2, 60, { disk: 2 })), bare]), 'en', '/platform/fleet/work-starts');
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search devices' }), { target: { value: OTHER } });
+    await waitFor(() => expect(rows().map((row) => row.dataset.device)).toEqual([OTHER]));
+    cleanup();
+    const w = await orgWorld();
+    w.client.on(GET, () => body([host(DEVICE, waits(2, 60, { disk: 2 }))]));
+    mount(w, at, '/platform/fleet/work-starts');
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId('platform-fleet.forbidden') ?? screen.queryByTestId('platform-fleet.loading'),
+      ).not.toBeNull(),
+    );
+    expect(rows()).toHaveLength(0);
+    expect(w.client.of(GET)).toHaveLength(0);
+  });
+
+  it('says none waits, or not reported for an older hub, never 0', async () => {
+    await adminWorld(() => body([host(DEVICE, null), host(OTHER, undefined)]), 'en', '/platform/fleet/work-starts');
+    expect(await screen.findByTestId('platform-fleet.work-starts.empty')).toHaveTextContent(
+      'No central work start waits.',
     );
     expect(screen.getByTestId('platform-fleet.work-starts.partial')).toHaveTextContent(
       '1 listed device does not report its central waits; it is not counted.',
+    );
+    cleanup();
+    await adminWorld(() => body([host(DEVICE, undefined)]), 'en', '/platform/fleet/work-starts');
+    expect(await screen.findByTestId('platform-fleet.work-starts.empty')).toHaveTextContent(
+      'Not reported: this hub does not report central work-start waits yet.',
     );
   });
 });
 
 describe('central work starts on the page of one device (WORK-DISK)', () => {
   it('shows the device’s central waits apart from its host values and from its own queue', async () => {
-    await adminWorld(
-      () => body([host(DEVICE, waits(4, 3700, { disk: 4 }), 0)]),
-      'en',
-      `/platform/fleet/${DEVICE}`,
-    );
+    await adminWorld(() => body([host(DEVICE, waits(4, 3700, { disk: 4 }), 0)]), 'en', `/platform/fleet/${DEVICE}`);
     const block = await screen.findByTestId('platform-fleet.device.work-starts');
     expect(block).toHaveAttribute('data-state', 'waiting');
     expect(within(block).getByTestId('platform-fleet.work-starts.waiting')).toHaveTextContent(/^4$/);
@@ -226,7 +311,7 @@ describe('central work starts on the page of one device (WORK-DISK)', () => {
     expect(screen.queryByTestId('platform-fleet.device.capacity-low')).toBeNull();
   });
 
-  it('says none and not reported on the device page, never 0 for what an older hub or runner did not send', async () => {
+  it('says none, and not reported for an older hub or runner, never 0', async () => {
     await adminWorld(() => body([host(DEVICE, null)]), 'en', `/platform/fleet/${DEVICE}`);
     const none = await screen.findByTestId('platform-fleet.device.work-starts');
     expect(none).toHaveAttribute('data-state', 'none');
@@ -236,17 +321,26 @@ describe('central work starts on the page of one device (WORK-DISK)', () => {
     expect(within(none).getByTestId('platform-fleet.device.work-starts.local')).toHaveTextContent(
       "Device's own queue: not reported by its runner.",
     );
+    cleanup();
+    await adminWorld(() => body([host(DEVICE, undefined, 2)]), 'en', `/platform/fleet/${DEVICE}`);
+    const older = await screen.findByTestId('platform-fleet.device.work-starts');
+    expect(older).toHaveAttribute('data-state', 'unreported');
+    expect(within(older).getByTestId('platform-fleet.work-starts.summary')).toHaveTextContent(
+      'Not reported: this hub does not report central work-start waits yet.',
+    );
+    expect(older).not.toHaveTextContent(/waits: 0|^0$/);
+    expect(within(older).getByTestId('platform-fleet.device.work-starts.local')).toHaveTextContent(
+      "Device's own queue (reported by its runner, counted apart): 2",
+    );
   });
 
   it('speaks German', async () => {
-    await adminWorld(() => body([host(DEVICE, waits(2, 90, { disk: 1, busy: 1 }), 0)]), 'de');
+    await adminWorld(() => body([host(DEVICE, waits(2, 90, { disk: 1, busy: 1 }), 0), host(OTHER, null)]), 'de');
     await waitFor(() => expect(section()).toHaveAttribute('data-state', 'waiting'));
     expect(within(section()).getByRole('heading', { level: 2 })).toHaveTextContent(
       'Planung: zentral wartende Arbeitsstarts',
     );
-    expect(summary()).toHaveTextContent(
-      `2 Arbeitsstarts warten zentral, auf 1 Gerät; der älteste seit ${formatDuration(90)}.`,
-    );
+    expect(summary()).toHaveTextContent(/^Arbeitsstarts warten zentral auf 1 Gerät\.$/);
     open();
     expect(reasonsOf(rows()[0]!)).toEqual([
       '1 wartet, bis der Speicherplatz reicht',
