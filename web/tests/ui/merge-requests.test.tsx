@@ -26,6 +26,18 @@ import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
 import { emptyBrowser, mount } from './chat-world';
 
+// a person whose name the browser knows: `named.on` makes every person "Olga" for one test (the directory comes from
+// signed profile events, which these tests do not write)
+const named = vi.hoisted(() => ({ on: false }));
+vi.mock('../../src/ui/names/names', async (original) => {
+  const real = await original<typeof import('../../src/ui/names/names')>();
+  return {
+    ...real,
+    knownPersonName: (...args: Parameters<typeof real.knownPersonName>) =>
+      named.on ? 'Olga' : real.knownPersonName(...args),
+  };
+});
+
 const HEAD = 'a'.repeat(40);
 const NEW_HEAD = 'b'.repeat(40);
 const TIME = '2026-12-18T17:00:00.000Z';
@@ -849,6 +861,17 @@ describe('merge grants', () => {
     expect(screen.queryByLabelText('Reason (shown to the members)')).toBeNull();
     fireEvent.click(screen.getByTestId('merge.freeze.toggle'));
     await waitFor(() => expect(screen.getByTestId('merge.freeze')).toHaveAttribute('data-frozen', 'false'));
+    // an answer that says the right ended meanwhile takes the switch away
+    t.client.on(`PUT /v1/orgs/${t.org}/merge-freeze`, () => ({
+      frozen: true,
+      set_by: t.me.id,
+      set_at: TIME,
+      can_manage: false,
+    }));
+    fireEvent.click(screen.getByTestId('merge.freeze.toggle'));
+    await waitFor(() => expect(screen.getByTestId('merge.freeze')).toHaveAttribute('data-frozen', 'true'));
+    expect(screen.queryByTestId('merge.freeze.toggle')).toBeNull();
+    expect(screen.getByTestId('merge.freeze.read_only')).toBeVisible();
   });
 
   it('says a failed read of the grants and of the freeze, and reads the freeze again', async () => {
@@ -918,6 +941,19 @@ describe('merge managers', () => {
     expect(screen.getByTestId('merge.managers').textContent).not.toContain(OTHER);
   });
 
+  it('names a known person by name in the list and in the form', async () => {
+    const t = await taskWorld();
+    named.on = true;
+    try {
+      serveManagers(t, [manager(t)]);
+      renderManagers(t, true, [OTHER]);
+      expect(await screen.findByTestId('merge.managers.person.name')).toHaveTextContent('Olga');
+      expect(within(screen.getByTestId('merge.managers.person')).getByRole('option')).toHaveTextContent('Olga');
+    } finally {
+      named.on = false;
+    }
+  });
+
   it('lets an admin appoint a person who is none yet, and end a right only after the confirmation', async () => {
     const t = await taskWorld();
     let managers = [manager(t)];
@@ -936,6 +972,7 @@ describe('merge managers', () => {
     // the form offers only persons who are no merge manager yet
     const options = within(screen.getByTestId('merge.managers.person')).getAllByRole('option');
     expect(options.map((option) => option.getAttribute('value'))).toEqual([OTHER]);
+    fireEvent.change(screen.getByTestId('merge.managers.person'), { target: { value: OTHER } });
     fireEvent.click(screen.getByTestId('merge.managers.save'));
     await waitFor(() => expect(screen.getAllByTestId('merge.managers.row')).toHaveLength(2));
     expect(t.client.of(`POST /v1/orgs/${t.org}/merge-managers`)[0]!.body).toEqual({ person_id: OTHER });

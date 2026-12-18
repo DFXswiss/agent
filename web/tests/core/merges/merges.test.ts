@@ -354,6 +354,7 @@ describe('calls', () => {
       { managers: [manager({ ended_by: PERSON })], cut: false },
       { managers: [manager({ set_by: 'x' })], cut: false },
       { managers: [], cut: false, can_manage: 'x' },
+      { managers: ['x'], cut: false },
       { managers: [] },
     ]) {
       client.on(`GET /v1/orgs/${ORG}/merge-managers`, () => bad);

@@ -18,12 +18,11 @@ import { knownPersonName } from '../names/names';
 import { useDirectory } from '../screens/tasks/hooks';
 import { useAppEnv } from '../shell/context';
 import { ConfirmDanger } from './ConfirmDanger';
-import { type ChangeFailure, ChangeFailed, changeFailure, PersonName } from './parts';
+import { type ChangeFailure, ChangeFailed, changeFailure, PersonName, PersonSelect } from './parts';
 import '../../core/i18n/lazy/merge';
 
 const BUTTON =
   'min-h-11 self-start rounded border border-gray-400 px-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 disabled:opacity-60';
-const FIELD = 'min-h-11 rounded border border-gray-400 px-2';
 
 type Load<T> =
   | { readonly kind: 'loading' }
@@ -109,6 +108,7 @@ function ManagerRows({ items }: { readonly items: readonly ManagerItem[] }) {
   );
 }
 
+/** The form to appoint a merge manager: shown only with at least one candidate, and keyed on them. */
 function ManagerForm({
   candidates,
   org,
@@ -121,39 +121,26 @@ function ManagerForm({
   readonly onSet: (person: string) => void;
 }) {
   const { t } = useI18n();
-  const directory = useDirectory(org, true);
-  const id = useId();
-  const [person, setPerson] = useState(candidates[0] ?? '');
-  const valid = candidates.includes(person);
+  const [person, setPerson] = useState(candidates[0]!);
   return (
     <form
       className="flex flex-col gap-2"
       data-testid="merge.managers.form"
       onSubmit={(event) => {
         event.preventDefault();
-        if (valid && !busy) onSet(person);
+        onSet(person);
       }}
     >
       <h4 className="text-sm font-semibold">{t('merge.managers.add')}</h4>
-      <label className="flex flex-col gap-1 text-sm" htmlFor={`${id}-person`}>
-        {t('merge.managers.person')}
-        <select
-          id={`${id}-person`}
-          className={FIELD}
-          value={person}
-          onChange={(event) => setPerson(event.target.value)}
-          data-testid="merge.managers.person"
-        >
-          {candidates.map((candidate) => (
-            <option key={candidate} value={candidate}>
-              {/* an option holds text only: a person without a known name is told apart by the ID beside the words */}
-              {knownPersonName(t, directory, candidate) ??
-                `${t('names.person.unknown')} · ${t('names.id.value', { id: candidate })}`}
-            </option>
-          ))}
-        </select>
-      </label>
-      <button type="submit" className={BUTTON} disabled={!valid || busy} data-testid="merge.managers.save">
+      <PersonSelect
+        org={org}
+        candidates={candidates}
+        value={person}
+        onChange={setPerson}
+        label={t('merge.managers.person')}
+        testId="merge.managers.person"
+      />
+      <button type="submit" className={BUTTON} disabled={busy} data-testid="merge.managers.save">
         {t('merge.managers.save')}
       </button>
     </form>

@@ -17,7 +17,7 @@ import { Disclosure } from '../calm/Disclosure';
 import { TimeLabel } from '../calm/TimeLabel';
 import { ConfirmDanger } from './ConfirmDanger';
 import { MergeManagersSection } from './MergeManagersSection';
-import { type ChangeFailure, ChangeFailed, changeFailure, PersonName } from './parts';
+import { type ChangeFailure, ChangeFailed, changeFailure, PersonName, PersonSelect } from './parts';
 import type { RowProps } from '../lists/WindowedList';
 import { useI18n } from '../i18n';
 import { knownPersonName } from '../names/names';
@@ -131,7 +131,6 @@ function GrantForm({
   readonly onGrant: (person: string, repo: string, base: string, until: string | null) => void;
 }) {
   const { t } = useI18n();
-  const directory = useDirectory(org, true);
   const id = useId();
   const [person, setPerson] = useState(candidates[0] ?? '');
   const [repo, setRepo] = useState('');
@@ -151,25 +150,14 @@ function GrantForm({
       }}
     >
       <h4 className="text-sm font-semibold">{t('merge.grants.add')}</h4>
-      <label className="flex flex-col gap-1 text-sm" htmlFor={`${id}-person`}>
-        {t('merge.grants.person')}
-        <select
-          id={`${id}-person`}
-          className={FIELD}
-          value={person}
-          onChange={(event) => setPerson(event.target.value)}
-          data-testid="merge.grants.person"
-        >
-          {candidates.map((candidate) => (
-            <option key={candidate} value={candidate}>
-              {/* an option holds text only: a person without a known name is told apart by the ID beside the words
-                  (as `NoName` with `showId` does in a list), so a grant never goes to the wrong one of two */}
-              {knownPersonName(t, directory, candidate) ??
-                `${t('names.person.unknown')} · ${t('names.id.value', { id: candidate })}`}
-            </option>
-          ))}
-        </select>
-      </label>
+      <PersonSelect
+        org={org}
+        candidates={candidates}
+        value={person}
+        onChange={setPerson}
+        label={t('merge.grants.person')}
+        testId="merge.grants.person"
+      />
       <label className="flex flex-col gap-1 text-sm" htmlFor={`${id}-repo`}>
         {t('merge.grants.repo')}
         <input
@@ -238,12 +226,8 @@ function Freeze({ org }: { readonly org: string }) {
     setFailed(null);
     try {
       const value = await setFreeze(app.tasks, org, frozen);
-      // an answer without `can_manage` keeps the reader's right as it was read
-      setFreezeState((before) => {
-        const known = before.kind === 'ready' ? before.value.can_manage : undefined;
-        const kept = value.can_manage === undefined && known !== undefined ? { can_manage: known } : {};
-        return { kind: 'ready', value: { ...value, ...kept } };
-      });
+      // the switch is shown only to a merge manager: an answer without `can_manage` keeps that right
+      setFreezeState({ kind: 'ready', value: { ...value, can_manage: value.can_manage ?? true } });
     } catch (caught) {
       setFailed(changeFailure(caught));
     } finally {
