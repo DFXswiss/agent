@@ -75,7 +75,8 @@ What existed before this decision:
 
 - The executor runs on the hub only (E-88), outside every request, in passes.
 - It serializes per base: at most one request of an organization's repository and base is `running` (a partial unique index), and a pass claims the oldest queued request of a base under a transaction-scoped advisory lock with `FOR UPDATE SKIP LOCKED`, so two hub processes never run two merges into one base.
-- A pass takes the bases with the oldest queued request first, so no base starves.
+- A pass takes the bases with the oldest queued request first and leaves out the bases of a frozen organization and the bases with a running request, so no base starves and no tenant blocks another.
+- An error of one request never stops the pass: the request stays `running` until its lease returns it to the queue.
 - A claim holds a lease (`lease_until`, 120 s) and a fencing token (`claim_id`); every later write of the claim matches the token, so a worker whose lease ran out and whose request another worker claimed again writes nothing.
 - A running request whose lease ran out returns to `queued` with one more attempt.
 - The executor checks everything once before the assessment and once after it, right before the write; the second check also needs the lease to still hold and renews it, and the assessor and the writer each answer within 30 s (`policy.ANSWER_SECONDS`).

@@ -3,7 +3,9 @@
 - **Serialized per base**: a pass claims, per organization, repository and base, the oldest queued request under a
   transaction-scoped advisory lock of that base with `FOR UPDATE SKIP LOCKED`, and only while no request of that base is
   `running` (the partial unique index `merge_request_running` holds it in the database as well), so two hub processes
-  never run two merges into one base. The bases are taken oldest request first (`_BASES`), so none starves.
+  never run two merges into one base. The bases are taken oldest request first, without the bases of a frozen
+  organization or with a running request (`_BASES`), so none starves and no tenant blocks another; an error of one
+  request is logged and never stops the pass (its lease returns it to the queue).
 - **Leased and fenced**: a claim holds `lease_until` (`LEASE_SECONDS`) and a fresh `claim_id`; every later write of the
   claim matches that `claim_id`, so a worker whose lease ran out and whose request another worker claimed again changes
   nothing and writes nothing. A running request whose lease ran out returns to `queued` with one more attempt.
@@ -26,6 +28,7 @@ index (`20261218170000_merge_requests`).
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -41,6 +44,7 @@ from agent_hub.orgs import rights
 
 Connection = psycopg.Connection[Any]
 Pool = ConnectionPool[Connection]
+LOG = logging.getLogger("agent_hub.merging")
 LEASE_SECONDS = 120
 """The lease of a claim: well above `policy.ANSWER_SECONDS` for the assessment and again for the write."""
 MAX_ATTEMPTS = 3
@@ -55,9 +59,14 @@ _EXPIRED = (
     f" WHERE state = 'running' AND lease_until < %(now)s RETURNING {C}"
 )
 _BASES = (
-    "SELECT org_id, repo, base FROM hub.merge_request WHERE state = 'queued' GROUP BY org_id, repo, base"
-    " ORDER BY min(created_at), org_id, repo, base LIMIT %s"
+    "SELECT q.org_id, q.repo, q.base FROM hub.merge_request q WHERE q.state = 'queued'"
+    " AND NOT EXISTS (SELECT 1 FROM hub.merge_freeze f WHERE f.org_id = q.org_id AND f.frozen)"
+    " AND NOT EXISTS (SELECT 1 FROM hub.merge_request r WHERE r.org_id = q.org_id AND r.repo = q.repo"
+    " AND r.base = q.base AND r.state = 'running')"
+    " GROUP BY q.org_id, q.repo, q.base ORDER BY min(q.created_at), q.org_id, q.repo, q.base LIMIT %s"
 )
+"""The bases a pass may claim, oldest queued request first: a frozen organization's bases and a base with a running
+request take no place, so neither starves the others of the pass."""
 _OLDEST = (
     f"SELECT {C} FROM hub.merge_request WHERE org_id = %s AND repo = %s AND base = %s AND state = 'queued'"
     " ORDER BY created_at, id LIMIT 1 FOR UPDATE SKIP LOCKED"
@@ -320,6 +329,9 @@ def run_pass(
         claimed = _claim(pool, clock(), org, repo, base)
         if claimed is None:
             continue
-        _run(pool, clock, claimed, found_assessor, found_writer)
+        try:
+            _run(pool, clock, claimed, found_assessor, found_writer)
+        except Exception:  # one request's failure never stops the pass; its lease returns it to the queue
+            LOG.exception("merging.execute request failed")
         moved += 1
     return moved

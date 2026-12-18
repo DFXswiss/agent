@@ -273,6 +273,85 @@ def test_a_merge_answered_for_a_taken_over_claim_records_nothing_of_it(checkpoin
     assert state(checkpoints, ident)[0] == "running"  # the other claim settles it
 
 
+@pytest.mark.parametrize("answer", ["refused", "unclear"])
+def test_a_refusal_or_unclear_answer_for_a_taken_over_claim_records_nothing(
+    checkpoints: Checkpoints, answer: str
+) -> None:
+    hub, desk = checkpoints.outbox.hub, checkpoints.outbox.desk
+    ident = queued(checkpoints, 60)
+    other = uuid7()
+    writer = Writer(
+        answer=answer,
+        during=lambda: desk.execute("UPDATE hub.merge_request SET claim_id = %s WHERE id = %s", other, ident),
+    )
+    engine = Engine()
+    policy.configure(assessor=engine)
+    claimed = executor._claim(hub.pool, hub.clock(), UUID(str(desk.org)), "dfxswiss/agent", "develop")
+    assert claimed is not None
+    assert executor._run(hub.pool, hub.clock, claimed, engine, writer) == "lost"
+    assert state(checkpoints, ident) == ("running", None, 0, None)
+
+
+def test_a_lease_that_ran_out_during_the_assessment_writes_nothing(checkpoints: Checkpoints) -> None:
+    """The lease ran out while the engine assessed and nobody claimed the request again: the claim still holds the row,
+    but its lease no longer does, so it writes nothing and leaves the request to the next pass's expiry."""
+    hub, desk = checkpoints.outbox.hub, checkpoints.outbox.desk
+    engine, writer = Engine(during=lambda: hub.clock.advance(executor.LEASE_SECONDS + 1)), Writer()
+    ident = queued(checkpoints, 61, engine)
+    claimed = executor._claim(hub.pool, hub.clock(), UUID(str(desk.org)), "dfxswiss/agent", "develop")
+    assert claimed is not None
+    assert executor._run(hub.pool, hub.clock, claimed, engine, writer) == "lost"
+    assert writer.calls == []
+    assert state(checkpoints, ident)[0] == "running"
+    engine.during = None
+    run(checkpoints, engine, writer)  # the expiry returns it, the retry reads, assesses and merges once
+    assert state(checkpoints, ident) == ("merged", None, 1, "c" * 40)
+    assert len(writer.calls) == 1
+
+
+def test_a_frozen_or_busy_base_takes_no_place_of_the_pass(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One base per pass: an older queued request of a frozen other organization is left out, so this organization's
+    request still merges in the pass (a base with a running request is left out the same way, `_BASES`)."""
+    desk = checkpoints.outbox.desk
+    frozen_org = uuid7()
+    desk.execute(
+        "INSERT INTO hub.merge_freeze (org_id, frozen, set_by, set_at) VALUES (%s, true, %s, now())",
+        frozen_org,
+        checkpoints.scene.admin.id,
+    )
+    desk.execute(
+        "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, origin,"
+        " grant_id, idempotency_key, state, created_at, updated_at) VALUES (%s, %s, %s, 'dfxswiss/agent', 1, 'develop',"
+        " %s, 'user', %s, 'api', %s, 'frozen-key-1', 'queued', now() - interval '1 hour', now() - interval '1 hour')",
+        uuid7(),
+        frozen_org,
+        uuid7(),
+        HEAD,
+        uuid7(),
+        uuid7(),
+    )
+    monkeypatch.setattr(executor, "BASES_PER_PASS", 1)
+    engine, writer = Engine(), Writer()
+    ident = queued(checkpoints, 62, engine)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[0] == "merged"
+
+
+def test_an_error_of_one_request_never_stops_the_pass(checkpoints: Checkpoints) -> None:
+    engine, writer = Engine(), Writer()
+    ident = queued(checkpoints, 63, engine)
+
+    def broken() -> None:
+        raise RuntimeError("assessor down")
+
+    engine.during = broken
+    assert run(checkpoints, engine, writer) == 1
+    assert state(checkpoints, ident)[0] == "running"  # left to its lease, never written
+    assert writer.calls == []
+
+
 def test_an_unclear_answer_is_never_written_twice(checkpoints: Checkpoints) -> None:
     engine, writer = Engine(), Writer(answer="unclear")
     ident = queued(checkpoints, 45, engine)
@@ -310,9 +389,10 @@ def test_github_refusing_the_write_ends_the_request(checkpoints: Checkpoints) ->
 
 def test_one_base_runs_one_merge_at_a_time_and_a_lost_lease_is_retried(checkpoints: Checkpoints) -> None:
     engine, writer = Engine(), Writer()
-    first = queued(checkpoints, 49, engine)
-    second = queued(checkpoints, 50, engine)
     hub, org = checkpoints.outbox.hub, UUID(str(checkpoints.outbox.desk.org))
+    first = queued(checkpoints, 49, engine)
+    hub.clock.advance(1)  # the first is the older one: the queue's order is its creation time
+    second = queued(checkpoints, 50, engine)
     # the first request runs under a lease of another hub process: the base takes no second claim
     running(checkpoints, first, timedelta(seconds=60))
     assert executor._claim(hub.pool, hub.clock(), org, "dfxswiss/agent", "develop") is None
