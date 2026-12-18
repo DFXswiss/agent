@@ -8,7 +8,8 @@ repository's guard (`agent_hub.automerge.rules.policy.Policy.guard_removed`).
 - `three_stage`: the file excludes both `staging` and `main` from A38 (`a38.exclude`): the path is
   `<default>` -> `staging` -> `main`, the release pull requests of `auto-release-pr.yaml`.
 - `two_stage`: the file excludes `main` but not `staging`: the path is `<default>` -> `main` (a repository without
-  staging, whose `main-from-develop` workflow opens the release pull request).
+  staging: `auto-release-pr.yaml` opens the release pull request `develop` -> `main`, and its check
+  `main-from-develop.yml` refuses every other head into `main`).
 - `main_direct`: no file and the default branch is `main`: a repository whose rules let its changes go to `main`
   itself, with no CI and no A38 guard. Its pull requests are assessed (the mandate allows no direct write any more),
   but no CI is required and every merge needs a person's order.

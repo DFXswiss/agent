@@ -267,6 +267,10 @@ def _special_cases(repo: Repo) -> Iterator[Case]:
         _inputs(repo, "feature/x", repo.default_branch, None, config=None, unread="read_failed"),
     )
     yield Case(
+        "config_unreadable_fresh_facts",
+        _inputs(repo, "feature/x", repo.default_branch, feature_facts(repo, review2="missing"), config=None),
+    )
+    yield Case(
         "policy_unloaded_release",
         _inputs(repo, "staging", "main", release_facts(repo), policy=None),
     )

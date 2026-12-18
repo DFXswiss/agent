@@ -32,8 +32,8 @@ def test_each_repository_gives_its_golden_file(repo: corpus.Repo) -> None:
 
 @pytest.mark.parametrize("repo", corpus.REPOS, ids=[repo.name for repo in corpus.REPOS])
 def test_each_repository_covers_every_stage_of_its_profile(repo: corpus.Repo) -> None:
-    # the one case whose trusted file does not read is `undeclared` by design (`corpus._special_cases`)
-    found = [corpus.run(case)[0] for case in corpus.cases(repo) if case.name != "config_unreadable"]
+    # the cases whose trusted file does not read are `undeclared` by design (`corpus._special_cases`)
+    found = [corpus.run(case)[0] for case in corpus.cases(repo) if not case.name.startswith("config_unreadable")]
     profiles = {assessment.profile for assessment in found}
     assert len(profiles) == 1
     (profile,) = profiles

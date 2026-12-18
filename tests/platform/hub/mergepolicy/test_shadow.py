@@ -39,7 +39,7 @@ def _assessment(**changes: object) -> Assessment:
 
 def test_the_kinds_and_the_catalogue() -> None:
     assert KINDS == ("agree", "explained", "unexplained")
-    assert set(EXPLAINED) == {"release_flow", "main_direct_profile", "stage_outside_path"}
+    assert set(EXPLAINED) == {"release_flow", "main_direct_profile", "stage_outside_path", "config_unreadable"}
     for record, sentence in EXPLAINED.values():
         assert record.startswith("ADR-1658 decision ")
         assert sentence.endswith(".")
@@ -111,6 +111,32 @@ def test_never_explained(stage: str, verdict: str, legacy: Legacy) -> None:
     found = compare(_assessment(stage=stage, verdict=verdict), legacy)
     assert (found.kind, found.code) == ("unexplained", "mismatch")
     assert found.to_json()["record"] is None
+
+
+def test_an_unreadable_config_is_never_explained_as_off_path() -> None:
+    """Review 1 of head bd2460a: a configuration that did not read waits (`config_unreadable`), never `blocked` and
+    never `stage_outside_path`; a `blocked` head whose configuration did not read stays unexplained."""
+    unreadable = {"config": "unreadable"}
+    waiting = _assessment(stage="unknown", verdict="wait", provenance=unreadable)
+    assert compare(waiting, Legacy("review2", False, False)).code == "config_unreadable"
+    blocked = _assessment(stage="unknown", verdict="blocked", provenance=unreadable)
+    assert compare(blocked, Legacy("review2", False, False)).kind == "unexplained"
+
+
+def test_an_unreadable_config_with_fresh_facts_waits() -> None:
+    waiting = feature_facts(APP, review2="missing")
+    found = assess(Inputs(APP.name, 1, "feature/x", "develop", "develop", None, POLICY, waiting, NOW))
+    assert (found.profile, found.stage, found.verdict, found.first_failing) == (
+        "undeclared",
+        "unknown",
+        "wait",
+        "stage",
+    )
+    assert found.rules[0].outcome == "unknown"
+    assert compare(found, legacy_of(waiting, Conditions(), NOW)).code == "config_unreadable"
+    # where auto-merge would merge on the same facts, the difference stays unexplained (one side would merge)
+    clean = assess(Inputs(APP.name, 1, "feature/x", "develop", "develop", None, POLICY, feature_facts(APP), NOW))
+    assert compare(clean, legacy_of(feature_facts(APP), Conditions(), NOW)).kind == "unexplained"
 
 
 def test_summary_and_enforceable() -> None:

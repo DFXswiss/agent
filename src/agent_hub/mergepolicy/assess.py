@@ -21,7 +21,8 @@ The rules of a stage, in their order:
 - `main_direct`: `closed`, `draft`, `fork`, `checks_without_ci` (no CI is declared: a head on which nothing ran
   passes, a check that ran must pass), `not_mergeable`, `changes_requested`, `pr_text`, `merge_method`; always
   `person_order`.
-- `unknown`: the one rule `stage` fails: the pair of branches is not on the profile's path.
+- `unknown`: the one rule `stage` fails: the pair of branches is not on the profile's path (`blocked`); it is
+  `unknown` when the trusted configuration did not read, so the head waits instead.
 
 Outcomes: a rule whose fact the hub did not report (None) is `unknown`, a rule whose condition is missing `fail`, else
 `pass`; `not_applicable` only where the stage asks no such rule. The verdict (contract, "Verdict"): `unknown` without
@@ -328,8 +329,12 @@ def assess(inputs: Inputs) -> Assessment:
         rules = _main_direct_rules(inputs, facts)
         verdict = _verdict(rules, authorization)
     else:
-        rules = (_rule("stage", "fail", explanation=f"{inputs.head_ref} into {inputs.base_ref}: {profile.reason}."),)
-        verdict = "blocked"
+        # a trusted configuration that did not read is a fact that did not read: `unknown`, the head waits; every other
+        # pair off the profile's path can never merge as it is
+        outcome = "unknown" if inputs.config is None else "fail"
+        text = f"{inputs.head_ref} into {inputs.base_ref}: {profile.reason}."
+        rules = (_rule("stage", outcome, explanation=text),)
+        verdict = _verdict(rules, authorization)
     first = _first(rules)
     # `merge` and `person` have no failing rule; every other verdict has one (`_verdict`, the facts and stage rules);
     # a `blocked` head is explained by the first rule it can never meet, which may come after a rule it still can

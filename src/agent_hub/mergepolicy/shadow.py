@@ -43,6 +43,11 @@ EXPLAINED: Mapping[str, tuple[str, str]] = {
         f"{ADR} decision 2",
         "The pair of branches is on no release path of the profile: auto-merge does not merge it either.",
     ),
+    "config_unreadable": (
+        f"{ADR} decision 2",
+        "The trusted .github/pr-guard.json did not read: the assessment waits until it reads; auto-merge does not merge"
+        " either, since the hub builds no facts without it.",
+    ),
 }
 """The differences that are explained, each with the record that decides it and one sentence (module docstring)."""
 
@@ -101,8 +106,11 @@ def _explained(assessment: Assessment, legacy: Legacy) -> str | None:
         return "release_flow"
     if assessment.stage == "main_direct":
         return "main_direct_profile"
-    if assessment.stage == "unknown" and assessment.verdict == "blocked":
+    unreadable = assessment.provenance.get("config") == "unreadable"
+    if assessment.stage == "unknown" and assessment.verdict == "blocked" and not unreadable:
         return "stage_outside_path"
+    if assessment.stage == "unknown" and assessment.verdict == "wait" and unreadable:
+        return "config_unreadable"
     return None
 
 

@@ -45,7 +45,8 @@ The default branches of the eight repositories of the mandate, read on 2026-12-1
 The differences that matter for one decision:
 
 - The guards run four revisions, and every one is older than the hub's copy of the guard (`agent_hub.automerge.rules.guard`, which follows `develop`).
-- `3528240c` (2026-11-16) and `36c802dd` (2026-11-17) lack 14 and 12 later changes of the guard; `4893350b` (2026-12-11) lacks four: the approval gate judging A38 (#932), auto-merge (#936), the reduced review of merge-only heads (#1193) and the visual baseline carry (#1525).
+- Counted as commits of `develop` after the pin that change `src/agent_cli/a38_guard.py`, `a38_review.py`, `pr_guard_config.py`, `readme_only.py` or `.github/actions/a38-guard/`: `3528240c` (2026-11-16) lacks 14 and `36c802dd` (2026-11-17) 12.
+- `4893350b` (2026-12-11) lacks four by the same count: the approval gate judging A38 (#932), auto-merge (#936), the reduced review of merge-only heads (#1193) and the visual baseline carry (#1525).
 - `0cfe1158` is a release merge of `main` (2026-12-12) that `develop` does not contain.
 - So the guard's commit status and the hub's own count of the reviews of a head can disagree; the assessment shows such a head (`guard_divergence`) and decides on both, as auto-merge does.
 - One repository's guard uses an App of its own; the others use the workflow's token, and agent has no guard at all (ADR-871 phase 3).
@@ -70,6 +71,7 @@ The differences that matter for one decision:
 - `agent_hub.mergepolicy.profile` derives the profile from the normalized `.github/pr-guard.json` of the default branch, the default branch and the approval policy.
 - `three_stage`: `a38.exclude` names `staging` and `main`; `two_stage`: it names `main` only; `main_direct`: no file and the default branch `main`; everything else is `undeclared` and fails closed.
 - The stage of a pull request is `feature`, `release_staging`, `release_main`, `main_direct` or `unknown`; a release pair from a fork and every pair off the path is `unknown`.
+- A pair off the path is `blocked`; a trusted configuration that did not read is a fact that did not read, so its rule `stage` is `unknown` and the head waits.
 
 ### 3. The rules are the existing ones
 
@@ -92,7 +94,7 @@ The differences that matter for one decision:
 - `agent_hub.mergepolicy.shadow.legacy_of` gives auto-merge's decision on the same facts, with the workgroup's switch and merge account given, which decide whether the hub acts, never what a head is.
 - `compare` gives `agree`, `explained` or `unexplained`.
 - On `feature` agreement is exact: the legacy reason is `not_eligible` exactly for `person_order`, else the first failing rule, and both wishes are equal.
-- `explained` covers only differences in which the assessment is the stricter or the same in effect: `release_flow` (decision 4), `main_direct_profile` (decision 5) and `stage_outside_path` (decision 2).
+- `explained` covers only differences in which the assessment is the stricter or the same in effect: `release_flow` (decision 4), `main_direct_profile` (decision 5), `stage_outside_path` and `config_unreadable` (decision 2).
 - A case in which one side would merge and the other not is never explained.
 
 ### 7. The golden differential corpus
@@ -100,7 +102,7 @@ The differences that matter for one decision:
 - `tests/platform/hub/mergepolicy/corpus.py` builds the cases of every repository and every stage of its profile: success, a person's order, a merge order, review and check failures, forks, protected paths, conflicts, a merge queue, held drafts, a guard that disagrees with the hub's count, releases, off-path pairs, stale facts, outages and an unreadable configuration.
 - The private repositories are stand-ins `example/...` of the same shape (CONTRIBUTING.md names no private repository).
 - The golden files hold the assessment in short, the legacy decision and the comparison of each case; `tests/platform/hub/mergepolicy/test_golden.py` fails on any change of a case and on any `unexplained` comparison.
-- On 2026-12-18 the corpus has 248 cases: 158 agree, 90 explained (53 `release_flow`, 32 `stage_outside_path`, 5 `main_direct_profile`), 0 unexplained.
+- On 2026-12-18 the corpus has 253 cases: 158 agree, 95 explained (53 `release_flow`, 32 `stage_outside_path`, 5 `main_direct_profile`, 5 `config_unreadable`), 0 unexplained.
 
 ### 8. Safe defaults and the way to enforcement
 
