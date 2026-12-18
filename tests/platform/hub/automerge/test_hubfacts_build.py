@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.automerge import hubfacts
+from agent_hub.automerge import declared, hubfacts
 from agent_hub.pulls.github_app import GitHubAppError
 
 REPO = "o/r"
@@ -428,7 +428,7 @@ def declared_world(body: str, files: list[dict[str, Any]], switches: dict[str, A
     read.answers[f"/repos/{REPO}/pulls/{NUMBER}/files"] = files
     read.pulls = [pull(changed_files=len(files), body=body)]
     read.files[".github/auto-merge.json"] = TESTS_CLASS
-    read.files["src/agent_hub/features.json"] = json.dumps(
+    read.files[declared.FEATURES_PATH] = json.dumps(
         {"schema": "features/v1", "features": SWITCHES if switches is None else switches}
     )
     return read
