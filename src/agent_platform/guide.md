@@ -1272,7 +1272,7 @@ refuses those commands there.
 
 ```
 agent-platform merge target <owner>/<name>#<n> --wg <wg_id>          # base, head, state, draft as the hub keeps them: what you confirm
-agent-platform merge request <owner>/<name>#<n> --wg <wg_id> --base develop --head <full sha>   # --release for staging or main; --key <key> repeats a request
+agent-platform merge request <owner>/<name>#<n> --wg <wg_id> --base develop --head <sha>   # the full SHA; --release for staging or main; --key <key> repeats a request
 agent-platform merge list --wg <wg_id>                              # the live requests and the newest ended ones
 agent-platform merge show <request_id> --wg <wg_id> --follow        # state, reason, decision history (from the audit); --follow until it ended, --timeout S
 agent-platform merge cancel <request_id> --wg <wg_id>               # the requester or an admin; a running one stops before its write
