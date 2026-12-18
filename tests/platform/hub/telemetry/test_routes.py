@@ -103,10 +103,21 @@ def unlimited(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(limits.PER_MINUTE, "anonymous", 10_000_000)
 
 
+def stored_today(hub: HubHarness) -> list[tuple[Any, ...]]:
+    """The rows of the hub's day only, in the form of `stored`: a test at a volume of many days reads no other day."""
+    with hub.pool.connection() as connection:
+        return list(
+            connection.execute(
+                "SELECT day::text, version, view, reports, blocks, blocked_ms, max_bucket FROM hub.ui_health_daily"
+                " WHERE day = %s ORDER BY version, view",
+                (hub.clock().date(),),
+            ).fetchall()
+        )
+
+
 def homes(hub: HubHarness) -> int:
     """The reports of the view `home` counted on the hub's day."""
-    day = hub.clock().date().isoformat()
-    return sum(row[3] for row in stored(hub) if row[0] == day and row[2] == "home")
+    return sum(row[3] for row in stored_today(hub) if row[2] == "home")
 
 
 def beside_the_former_lock(hub: HubHarness) -> None:
@@ -133,8 +144,7 @@ def at_once(hub: HubHarness) -> list[tuple[Any, ...]]:
     """`REPORTERS` clients report the same views of one day at once, half of them naming the views in the reverse
     order: no report fails (no deadlock: the upsert takes the rows in the sorted order of the views) and every count
     is added; the rows of that day."""
-    day = hub.clock().date().isoformat()
-    before = {row[2]: row for row in stored(hub) if row[0] == day}
+    before = {row[2]: row for row in stored_today(hub)}
     views = {"home": (1, 300, 1), "task.chat": (2, 500, 2), "monitoring": (1, 250, 0)}
     backwards = dict(reversed(views.items()))
     statuses: list[int] = []
@@ -152,7 +162,7 @@ def at_once(hub: HubHarness) -> list[tuple[Any, ...]]:
         thread.join(60)
     total = REPORTERS * EACH
     assert statuses == [200] * total
-    after = {row[2]: row for row in stored(hub) if row[0] == day}
+    after = {row[2]: row for row in stored_today(hub)}
 
     def added(view: str) -> tuple[int, int, int]:
         old = before.get(view, (None, None, None, 0, 0, 0, 0))
