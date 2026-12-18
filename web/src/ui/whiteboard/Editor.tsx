@@ -39,7 +39,8 @@ export function Editor({ initial, withNotify, onSave, onCancel, label, labelTest
   };
   return (
     <form
-      className="flex flex-col gap-2"
+      // the design's entry field: at most 560 px wide
+      className="flex w-full max-w-[560px] flex-col gap-2"
       onSubmit={(event) => {
         event.preventDefault();
         void save();

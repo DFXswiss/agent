@@ -22,7 +22,9 @@ import { shallowSame } from '../audit/select';
 import { NotificationMessage, namesSelector, useNames } from './text';
 import { useOpen } from './useOpen';
 import { PAGE as PAGE_FRAME, PageHead } from '../../calm/Page';
-import { BUTTON, CARD, QUIET } from '../task/look';
+import { BUTTON, CARD, CARD_HEAD, CARD_TITLE, COUNT, QUIET } from '../task/look';
+import { selectUnread } from '../../../core/store/slices/notifications';
+import { formatNumber } from '../../../core/i18n';
 
 /** Rows rendered at first, rows added by a move or a loaded page, the cap. */
 export const WINDOW = 100;
@@ -84,7 +86,7 @@ function Row({ item }: RowProps<Item>) {
 
 export function NotificationsScreen() {
   const { app } = useAppEnv();
-  const { t, error } = useI18n();
+  const { t, error, locale } = useI18n();
   const all = useStore((state) => state.notifications.rows, app.store);
   const list = useStore((state) => state.notifications.list, app.store);
   const rows = useMemo(() => sortedRows(all), [all]);
@@ -111,6 +113,8 @@ export function NotificationsScreen() {
     }
   };
   const unread = rows.some((row) => row.read_at === null);
+  // the hub's unread count, as the bell shows it
+  const unreadCount = useStore(selectUnread, app.store);
   return (
     <main className={PAGE_FRAME} data-testid="notifications.screen">
       <PageHead
@@ -147,8 +151,19 @@ export function NotificationsScreen() {
           {t('notifications.empty')}
         </p>
       )}
-      {/* the rows in one card, the design's card table without a second heading of the page's name */}
-      <div className={`${CARD} overflow-hidden ${rows.length === 0 && list.nextBefore === null ? 'hidden' : ''}`}>
+      {/* the rows in one card, the design's card table "Notifications" with the hub's unread count in its head */}
+      <section
+        className={`${CARD} overflow-hidden ${rows.length === 0 && list.nextBefore === null ? 'hidden' : ''}`}
+        aria-labelledby="notifications-card-title"
+      >
+        <div className={CARD_HEAD}>
+          <h2 id="notifications-card-title" className={CARD_TITLE}>
+            {t('notifications.title')}
+          </h2>
+          <span className={COUNT} data-testid="notifications.count">
+            {formatNumber(unreadCount, locale)}
+          </span>
+        </div>
         {/* the head of the card table: the columns Notification and When (from `md`; a phone shows two lines) */}
         <div
           className="hidden border-b border-gray-200 px-4 py-2 text-xs font-medium text-gray-600 md:flex md:gap-4"
@@ -175,7 +190,7 @@ export function NotificationsScreen() {
           loading={list.status === 'loading'}
           onLoadMore={() => void loadNotifications(app.tasks, true)}
         />
-      </div>
+      </section>
     </main>
   );
 }

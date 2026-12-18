@@ -88,8 +88,7 @@ function choose(id: string, action: string) {
 
 /** Opens the "Details" of the item `ITEM` unless they are open. */
 function openDetails() {
-  const details = screen.getByTestId(`vault.details.${ITEM}`);
-  if (details.dataset.open !== 'true') fireEvent.click(screen.getByTestId(`vault.details.${ITEM}.toggle`));
+  if (screen.queryByTestId(`vault.details.${ITEM}`) === null) choose(ITEM, 'details');
 }
 
 /** A clipboard that keeps what the copy controls write to it (the browser's own is not in the test DOM). */
@@ -139,7 +138,8 @@ describe('VaultSection', () => {
     const card = await screen.findByTestId(`vault.item.${id}`);
     expect(card).toHaveAttribute('data-status', 'verified');
     expect(within(card).getByRole('heading')).toHaveTextContent(LOGIN.name);
-    expect(within(card).getByTestId('vault.item.facts')).toHaveTextContent('Login · version 1');
+    expect(within(card).getByTestId('vault.item.kind')).toHaveTextContent('Login');
+    expect(within(card).getByTestId('vault.item.facts')).toHaveTextContent('version 1');
     expect(within(card).getByTestId('vault.item.purpose')).toHaveTextContent(LOGIN.purpose);
     expect(within(card).getByTestId('vault.item.tags')).toHaveTextContent('Tags: tracker');
     expect(within(card).getByTestId('vault.item.expires')).toHaveTextContent('Expires');
@@ -168,6 +168,7 @@ describe('VaultSection', () => {
   it('changes an item as a new version: the fields stay empty and keep their stored values', async () => {
     const { t, hub } = await page({ seed: (h) => h.add(ITEM, { row: { expiresAt: '2026-12-31T00:00:00.000Z' } }) });
     const card = await screen.findByTestId(`vault.item.${ITEM}`);
+    fireEvent.click(within(card).getByTestId(/^vault\.actions\..*\.more$/));
     fireEvent.click(within(card).getByTestId('vault.item.edit'));
     expect(within(card).getByTestId('vault.form.field.password')).toHaveValue('');
     expect(within(card).getByTestId('vault.form.expires')).toHaveValue('2026-12-31');
@@ -183,6 +184,7 @@ describe('VaultSection', () => {
     expect(document.body.innerHTML).not.toContain('rotated-not-real');
     noSecret();
     // an emptied date keeps the stored expiry (as the tool, which cannot remove it); a new date replaces it
+    fireEvent.click(within(card).getByTestId(/^vault\.actions\..*\.more$/));
     fireEvent.click(within(card).getByTestId('vault.item.edit'));
     expect(within(card).getByTestId('vault.form.expires.keep')).toHaveTextContent('An empty date keeps');
     fireEvent.change(within(card).getByTestId('vault.form.expires'), { target: { value: '' } });
@@ -191,6 +193,7 @@ describe('VaultSection', () => {
     expect(hub.rows.get(ITEM)!.expiresAt).toBe('2026-12-31T00:00:00.000Z');
     expect(hub.puts.at(-1)!.body.expires_at).toBe('2026-12-31T00:00:00.000Z');
     await ready();
+    fireEvent.click(within(card).getByTestId(/^vault\.actions\..*\.more$/));
     fireEvent.click(within(card).getByTestId('vault.item.edit'));
     fireEvent.change(within(card).getByTestId('vault.form.expires'), { target: { value: '2027-02-01' } });
     fireEvent.click(within(card).getByTestId('vault.form.save'));
@@ -263,7 +266,7 @@ describe('VaultSection', () => {
     };
     const { hub } = await page({ seed: (h) => h.add(ITEM, { kind: 'telegram_account', body: telegram }) });
     const card = await screen.findByTestId(`vault.item.${ITEM}`);
-    expect(within(card).getByTestId('vault.item.facts')).toHaveTextContent('Telegram account');
+    expect(within(card).getByTestId('vault.item.kind')).toHaveTextContent('Telegram account');
     expect(within(card).queryByTestId('vault.item.edit')).toBeNull();
     const kinds = [...screen.getByTestId('vault.form.kind').querySelectorAll('option')].map((option) => option.value);
     expect(kinds).not.toContain('telegram_account');
@@ -311,7 +314,7 @@ describe('VaultSection', () => {
       },
     });
     await screen.findByTestId(`vault.item.${ITEM}`);
-    fireEvent.click(screen.getByTestId(`vault.details.${ITEM}.toggle`));
+    choose(ITEM, 'details');
     expect(screen.getByTestId('vault.policy.summary')).toHaveTextContent('No workgroup may use it.');
     expect(screen.getByTestId('vault.policy.summary')).toHaveTextContent('Every task of these workgroups');
     expect(screen.getByTestId('vault.vm.summary')).toHaveTextContent('Not released into any VM.');
@@ -348,8 +351,7 @@ describe('VaultSection', () => {
     await waitFor(() => expect(screen.queryByTestId('vault.policy')).toBeNull());
     expect(hub.rows.get(ITEM)!.policy).toEqual({ wgs: [t.wg], tasks: [TASK], tools: ['web_request'] });
     await ready();
-    const details = screen.getByTestId(`vault.details.${ITEM}`);
-    if (details.dataset.open !== 'true') fireEvent.click(screen.getByTestId(`vault.details.${ITEM}.toggle`));
+    if (screen.queryByTestId(`vault.details.${ITEM}`) === null) choose(ITEM, 'details');
     const summary = await screen.findByTestId('vault.policy.summary');
     expect(summary).toHaveTextContent('Main (Acme)');
     // the named tasks: no count of the client, their IDs only on demand by the copy control (ADR-796 C9)
@@ -478,7 +480,7 @@ describe('VaultSection', () => {
     });
     // a personal item's workgroup outside the user's release choices: no organization to name it from, words only
     await screen.findByTestId(`vault.item.${PERSONAL}`);
-    fireEvent.click(screen.getByTestId(`vault.details.${PERSONAL}.toggle`));
+    choose(PERSONAL, 'details');
     expect(screen.getByTestId('vault.policy.summary')).toHaveTextContent('a workgroup (an organization)');
     const select = screen.getByTestId('vault.collection');
     fireEvent.change(select, { target: { value: `org:${t.org}` } });
@@ -552,7 +554,7 @@ describe('VaultSection', () => {
           .then(() => undefined),
     });
     await screen.findByTestId(`vault.item.${ITEM}`);
-    fireEvent.click(screen.getByTestId(`vault.details.${ITEM}.toggle`));
+    choose(ITEM, 'details');
     expect(screen.getByTestId('vault.vm.summary')).toHaveTextContent('Without a confirmation per session');
     choose(ITEM, 'vm');
     expect(screen.queryByTestId('vault.vm.confirm')).toBeNull();
@@ -582,7 +584,7 @@ describe('VaultSection', () => {
     const card = await screen.findByTestId(`vault.item.${ITEM}`);
     expect(screen.getByTestId('vault.section')).toHaveAttribute('data-collection', 'wg');
     expect(screen.getByTestId('vault.collection.about')).toHaveTextContent('Everyone who reads this collection');
-    expect(within(card).getByTestId('vault.item.facts')).toHaveTextContent('Secure note');
+    expect(within(card).getByTestId('vault.item.kind')).toHaveTextContent('Secure note');
     fireEvent.click(screen.getByTestId(`vault.actions.${ITEM}.more`));
     expect(within(screen.getByTestId(`vault.actions.${ITEM}.menu`)).queryByTestId('vault.item.reveal')).toBeNull();
     fireEvent.change(select, { target: { value: `org:${t.org}` } });
@@ -608,8 +610,10 @@ describe('VaultSection', () => {
     const card = await screen.findByTestId(`vault.item.${ITEM}`);
     expect(screen.getByTestId('vault.collection.about')).toHaveTextContent('only its writers');
     expect(screen.queryByTestId('vault.form')).toBeNull();
-    expect(within(card).queryByTestId(`vault.actions.${ITEM}.more`)).toBeNull();
-    expect(within(card).queryByTestId('vault.item.edit')).toBeNull();
+    // the row menu holds only "Details" for a reader: nothing to change, nothing to revoke
+    fireEvent.click(within(card).getByTestId(`vault.actions.${ITEM}.more`));
+    const menu = within(card).getByTestId(`vault.actions.${ITEM}.menu`);
+    expect(within(menu).getAllByRole('menuitem').map((item) => item.dataset.action)).toEqual(['details']);
   });
 
   it('names an item that does not open with its code and offers only to revoke it', async () => {
@@ -644,12 +648,12 @@ describe('VaultSection', () => {
     // the calm landing page (ADR-796): the hub's figures of the collection (`counts` of the list answer, counted by the
     // hub, never by the browser) and the first three items, "Show all 12" to the sub-page
     const list = await screen.findByTestId('vault.items');
-    expect(list.children).toHaveLength(3);
-    expect(screen.getByTestId('vault.overview.figure.items')).toHaveTextContent('12');
-    expect(screen.getByTestId('vault.overview.figure.revoked')).toHaveTextContent('1');
+    expect(list.children).toHaveLength(10);
+    expect(screen.getByTestId('vault.count')).toHaveTextContent('12');
+    expect(screen.getByTestId('vault.revoked-count')).toHaveTextContent('1 revoked');
     // no figure the browser computes from its clock: a VM release stays in the item's details
     expect(screen.queryByTestId('vault.overview.figure.vm')).toBeNull();
-    expect(screen.getByTestId('vault.overview.figures').children).toHaveLength(2);
+    expect(screen.queryByTestId('vault.overview.figures')).toBeNull();
     const all = screen.getByTestId('vault.overview.show-all');
     expect(all).toHaveTextContent('Show all 12');
     expect(all).toHaveAttribute('href', `/settings/connections/vault?collection=cred%3A${t.me.id}`);
@@ -678,8 +682,8 @@ describe('VaultSection', () => {
       },
     });
     await screen.findByTestId('vault.items');
-    expect(screen.getByTestId('vault.overview.figure.items')).toHaveTextContent('4,321');
-    expect(screen.getByTestId('vault.overview.figure.revoked')).toHaveTextContent('17');
+    expect(screen.getByTestId('vault.count')).toHaveTextContent('4,321');
+    expect(screen.getByTestId('vault.revoked-count')).toHaveTextContent('17 revoked');
     expect(screen.getByTestId('vault.overview.show-all')).toHaveTextContent('Show all 4,321');
   });
 
@@ -906,7 +910,8 @@ describe('VaultSection', () => {
   it('speaks German', async () => {
     await page({ locale: 'de', seed: (h) => h.add(ITEM).then(() => undefined) });
     const card = await screen.findByTestId(`vault.item.${ITEM}`);
-    expect(within(card).getByTestId('vault.item.facts')).toHaveTextContent('Anmeldung · Version 1');
+    expect(within(card).getByTestId('vault.item.kind')).toHaveTextContent('Anmeldung');
+    expect(within(card).getByTestId('vault.item.facts')).toHaveTextContent('Version 1');
     expect(screen.getByTestId('vault.add')).toHaveTextContent('Eintrag hinzufügen');
     await act(async () => undefined);
   });

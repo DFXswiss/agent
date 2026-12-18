@@ -81,7 +81,7 @@ function Message({ item }: RowProps<Item>) {
           {initials(message.name)}
         </span>
         <article
-          className={`flex min-w-0 max-w-[760px] flex-col gap-2 rounded-xl border border-gray-200 p-4 ${own ? 'bg-gray-50' : 'bg-white'}`}
+          className={`flex min-w-0 flex-col gap-2 rounded-xl border border-gray-200 p-4 ${own ? 'bg-gray-50' : 'bg-white'}`}
         >
           <header className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-gray-600">
             {message.name !== null && (

@@ -14,7 +14,7 @@ import { PAGE, PageHead } from '../../calm/Page';
 import { CopyButton } from '../../calm/CopyButton';
 import { useStore } from '../../hooks/useStore';
 import { fleetHidden } from '../platform-fleet/nav';
-import { BUTTON, CARD, CARD_BODY, CARD_HEAD, CARD_TITLE, QUIET } from '../task/look';
+import { CARD, LINK, CARD_BODY, CARD_HEAD, CARD_TITLE, QUIET } from '../task/look';
 
 const SEES = ['ids', 'logs', 'passkeys', 'headers', 'states', 'operations', 'metrics', 'notifications', 'audit'];
 const HIDDEN = ['content', 'names', 'codes', 'keys', 'credentials'];
@@ -165,13 +165,13 @@ export function SecurityScreen() {
       <Explained id="javascript" />
       <Explained id="devices">
         {fleet && (
-          <Link className={`${BUTTON} self-start`} to="/platform/fleet" data-testid="security.devices.fleet">
+          <Link className={`${LINK} self-start`} to="/platform/fleet" data-testid="security.devices.fleet">
             {t('security.devices.fleet')}
           </Link>
         )}
       </Explained>
       <Explained id="community">
-        <Link className={`${BUTTON} self-start`} to="/community" data-testid="security.community.open">
+        <Link className={`${LINK} self-start`} to="/community" data-testid="security.community.open">
           {t('security.community.open')}
         </Link>
       </Explained>

@@ -128,7 +128,11 @@ function Entry({ entry, actions }: { readonly entry: BoardEntry; readonly action
             />
           )}
           {!entry.deleted && !editing && (
-            <div className="text-sm [overflow-wrap:anywhere]" data-testid="whiteboard.item.text">
+            // the design's note has no title: a Markdown heading of the entry reads as its first line, in the note's text size
+            <div
+              className="text-sm [overflow-wrap:anywhere] [&_:is(h1,h2,h3,h4,h5,h6)]:m-0 [&_:is(h1,h2,h3,h4,h5,h6)]:text-sm [&_:is(h1,h2,h3,h4,h5,h6)]:font-semibold"
+              data-testid="whiteboard.item.text"
+            >
               <Near text={entry.text}>
                 <ChunkBoundary fallback={<PlainText text={entry.text} />}>
                   <Suspense fallback={<PlainText text={entry.text} keys={false} />}>

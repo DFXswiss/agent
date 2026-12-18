@@ -38,9 +38,9 @@ import { useReason } from '../github/reason';
 import { VaultForm } from './VaultForm';
 import { VaultItem } from './VaultItem';
 
-/** The items the landing page shows (ADR-796 C2/C3: the section shares its page with three others, and an item is a
- *  card with its actions); every item is on the sub-page. */
-export const LANDING = 3;
+/** The items the landing page shows: the first rows of the design's vault table (ADR-796 C2/C3, the calm overview's
+ *  ten); every item is on the sub-page. */
+export const LANDING = 10;
 /** The sub-page of the full list (ADR-642: below its landing page `/settings/connections`). */
 export const ALL_PATH = '/settings/connections/vault';
 /** The address key of the collection on the sub-page. */
@@ -189,14 +189,6 @@ export function VaultSection() {
   if (current === undefined) return <p data-testid="vault.signed-out">{t('vault-view.signed-out')}</p>;
   const key = collectionKey(current);
   const byOrg = [...new Set(found.flatMap((item) => (item.org === null ? [] : [item.org])))];
-  // the hub's figures of the collection (`counts` of the list answer): the client counts nothing
-  const figures =
-    counts === null
-      ? []
-      : [
-          { id: 'items', label: t('vault-view.figure.items'), value: formatNumber(counts.items, locale) },
-          { id: 'revoked', label: t('vault-view.figure.revoked'), value: formatNumber(counts.revoked, locale) },
-        ];
   return (
     // the design's vault page: the card "Add an item" with the form inline (writers of the collection), then the card
     // "Agent vault" with the collection to show in its head and its items
@@ -232,7 +224,17 @@ export function VaultSection() {
           <h2 id="vault-items" className={CARD_TITLE}>
             {t('vault.title')}
           </h2>
-          {counts !== null && <span className={COUNT}>{formatNumber(counts.items, locale)}</span>}
+          {/* the hub's figures of the collection (`counts` of the list answer): the client counts nothing */}
+          {counts !== null && (
+            <span className={COUNT} data-testid="vault.count">
+              {formatNumber(counts.items, locale)}
+            </span>
+          )}
+          {counts !== null && counts.revoked > 0 && (
+            <span className={COUNT} data-testid="vault.revoked-count">
+              {t('vault-view.revoked-count', { count: formatNumber(counts.revoked, locale) })}
+            </span>
+          )}
           <div className={TOOLS}>
             <label className="flex items-center gap-2">
               <span className="text-xs text-gray-500">{t('vault-view.collection')}</span>
@@ -268,20 +270,32 @@ export function VaultSection() {
           )}
           {counts !== null && rows.length > 0 && (
             <Overview
-              figures={figures}
               total={counts.items}
               limit={LANDING}
               allTo={`${ALL_PATH}?${COLLECTION_KEY}=${encodeURIComponent(key)}`}
               testId="vault.overview"
             >
-              <OverviewList
-                items={rows}
-                getKey={rowKey}
-                Row={ItemRow}
-                label={t('vault-view.list')}
-                limit={LANDING}
-                testId="vault.items"
-              />
+              {/* the design's card table: the head of its columns from `md`, the rows across the card's width */}
+              <div className="-mx-4 min-w-0 border-t border-gray-200" data-testid="vault.table">
+                <div
+                  className="hidden min-w-0 gap-x-4 border-b border-gray-200 px-4 py-2 text-xs text-gray-500 md:grid md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,2fr)_auto]"
+                  aria-hidden="true"
+                >
+                  <span>{t('vault-view.col.item')}</span>
+                  <span>{t('vault-view.col.kind')}</span>
+                  <span>{t('vault-view.col.purpose')}</span>
+                  <span className="w-8" />
+                </div>
+                <OverviewList
+                  items={rows}
+                  getKey={rowKey}
+                  Row={ItemRow}
+                  label={t('vault-view.list')}
+                  limit={LANDING}
+                  framed={false}
+                  testId="vault.items"
+                />
+              </div>
             </Overview>
           )}
         </div>
