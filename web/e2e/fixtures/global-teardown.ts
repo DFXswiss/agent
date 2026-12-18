@@ -8,13 +8,21 @@ import { e2eCoverage } from './coverage-options.ts';
 import { WEB_DIR } from './env.ts';
 import { runGates } from './gates.ts';
 
-export default async function globalTeardown() {
-  process.chdir(WEB_DIR);
-  await new CoverageReport(e2eCoverage).generate();
-  const shard = process.env[SHARD_VARIABLE];
+/** Writes the run's browser coverage (`write`), then runs the gates unless the run is the shard `shard`. */
+export async function finishRun(
+  shard: string | undefined,
+  write: () => Promise<unknown> = () => new CoverageReport(e2eCoverage).generate(),
+  gates: (webDir: string) => Promise<void> = runGates,
+): Promise<void> {
+  await write();
   if (shard) {
     console.log(`shard ${shard}: coverage and volume files kept; the gates run in the job merge over every shard`);
     return;
   }
-  await runGates(WEB_DIR);
+  await gates(WEB_DIR);
+}
+
+export default async function globalTeardown() {
+  process.chdir(WEB_DIR);
+  await finishRun(process.env[SHARD_VARIABLE]);
 }

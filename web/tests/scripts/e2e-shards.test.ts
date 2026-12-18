@@ -1,23 +1,36 @@
 // The CI shards of the Playwright suite (`e2e/shards/plan.ts`, `platform-web-e2e.yml`): the matrix names every shard
 // of the plan, and the job `merge` finds a missing shard, a test that no shard or two shards ran, a failed test and a
 // volume shard without its seed file.
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { E2E_RAW, mergedCoverage, VITEST_RAW } from '../../e2e/fixtures/coverage-options.ts';
+import { mergedGate } from '../../e2e/fixtures/coverage.ts';
+import { WEB_DIR as FIXTURE_WEB_DIR } from '../../e2e/fixtures/env.ts';
+import { runGates } from '../../e2e/fixtures/gates.ts';
+import { finishRun } from '../../e2e/fixtures/global-teardown.ts';
+import { mergeShards, wholeSuite } from '../../e2e/shards/merge.ts';
 import {
+  COVERAGE_OUT,
   inventoryGaps,
   mergeVolume,
   missingCoverage,
   missingShards,
+  REPORT_FILE,
   type Report,
+  SHARD_OUT,
   seedsData,
   shardFailures,
   shardOf,
   SHARDS,
   testsOf,
+  VOLUME_OUT,
+  WITHOUT_COVERAGE,
 } from '../../e2e/shards/plan.ts';
+import { runShard } from '../../e2e/shards/run.ts';
 import { readCalm } from '../../e2e/volume/calm-allow.ts';
-import { readMeasured, unseedable } from '../../e2e/volume/completeness.ts';
+import { readMeasured, runDir, unseedable } from '../../e2e/volume/completeness.ts';
 import { WEB_DIR } from '../helpers';
 
 function scratch(): string {
@@ -119,9 +132,10 @@ describe('the plan', () => {
     expect(missingCoverage(names, (name) => name !== 'main-2' && name !== 'performance')).toEqual([
       'shard main-2: no browser coverage',
     ]);
-    // performance.spec.ts opens its pages without the coverage fixture
+    // performance.spec.ts opens its pages with Playwright's own `test`, without the coverage fixture
     const spec = readFileSync(join(WEB_DIR, 'e2e', 'performance.spec.ts'), 'utf8');
-    expect(spec).not.toMatch(/from '\.\/fixtures\/test(\.ts)?'/);
+    expect(spec).toMatch(/import \{[^}]*\btest\b[^}]*\} from '@playwright\/test'/);
+    expect(spec).toContain('This spec does not use the coverage fixture');
   });
 });
 
@@ -254,5 +268,250 @@ describe('the merged volume files', () => {
       'shard volume-2: no seed file of its volume data set',
       'shard volume-mobile-3: no seed file of its volume data set',
     ]);
+  });
+});
+
+/** A stand-in for the Playwright binary: a Node script that runs `body` (CommonJS, `fs` and `path` loaded). */
+function fakePlaywright(root: string, body: string): string {
+  const file = join(root, 'fake-playwright.cjs');
+  writeFileSync(
+    file,
+    `#!${process.execPath}\nconst fs = require('node:fs');\nconst path = require('node:path');\n${body}\n`,
+    {
+      mode: 0o755,
+    },
+  );
+  return file;
+}
+
+describe('one shard of CI (run.ts)', () => {
+  it('runs Playwright with the shard arguments and keeps its report, coverage and volume files, also on failure', () => {
+    const root = scratch();
+    const web = join(root, 'web');
+    mkdirSync(join(web, SHARD_OUT, 'old'), { recursive: true });
+    const playwright = fakePlaywright(
+      root,
+      [
+        "fs.writeFileSync('seen.json', JSON.stringify({ args: process.argv.slice(2), shard: process.env.WEB_E2E_SHARD }));",
+        'fs.writeFileSync(process.env.PLAYWRIGHT_JSON_OUTPUT_FILE, \'{"suites":[]}\');',
+        `fs.mkdirSync(${JSON.stringify(E2E_RAW)}, { recursive: true });`,
+        `fs.writeFileSync(path.join(${JSON.stringify(E2E_RAW)}, 'c.json'), '{}');`,
+        "fs.mkdirSync('test-results/.volume', { recursive: true });",
+        "fs.writeFileSync('test-results/.volume/seed-volume.json', '{}');",
+        'process.exit(3);',
+      ].join('\n'),
+    );
+    expect(runShard('volume-2', web, playwright)).toBe(3);
+    expect(JSON.parse(readFileSync(join(web, 'seen.json'), 'utf8'))).toEqual({
+      args: ['test', '--project=volume', '--shard=2/3', '--reporter=list,json'],
+      shard: 'volume-2',
+    });
+    expect(readdirSync(join(web, SHARD_OUT)).sort()).toEqual([COVERAGE_OUT, REPORT_FILE, VOLUME_OUT]);
+    expect(readdirSync(join(web, SHARD_OUT, COVERAGE_OUT))).toEqual(['c.json']);
+    expect(readdirSync(join(web, SHARD_OUT, VOLUME_OUT))).toEqual(['seed-volume.json']);
+  });
+
+  it('leaves an empty output when Playwright wrote nothing, and fails when it did not start', () => {
+    const root = scratch();
+    const web = join(root, 'web');
+    mkdirSync(join(web, SHARD_OUT, 'old'), { recursive: true });
+    expect(runShard('main-1', web, fakePlaywright(root, 'process.exit(0);'))).toBe(0);
+    expect(readdirSync(join(web, SHARD_OUT))).toEqual([]);
+    expect(runShard('main-1', web, join(root, 'no-such-binary'))).toBe(1);
+    expect(() => runShard('nope', web)).toThrow(/unknown shard nope/);
+  });
+
+  it('runs as a command and refuses an unknown shard', () => {
+    const run = spawnSync(process.execPath, ['e2e/shards/run.ts', 'nope'], { cwd: WEB_DIR, encoding: 'utf8' });
+    expect(run.status).not.toBe(0);
+    expect(run.stderr).toMatch(/unknown shard nope/);
+  });
+});
+
+describe('the job merge (merge.ts)', () => {
+  /** A report of one passed (or `status`) test of the shard `name`, in a file of its own. */
+  const shardReport = (name: string, results: number, status?: string): Report => ({
+    suites: [
+      {
+        title: `${name}.spec.ts`,
+        specs: [
+          {
+            title: 't',
+            file: `${name}.spec.ts`,
+            line: 1,
+            column: 1,
+            tests: [
+              {
+                projectName: 'p',
+                ...(status !== undefined && { status }),
+                results: Array.from({ length: results }, () => ({})),
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+  const whole: Report = { suites: SHARDS.flatMap((shard) => shardReport(shard.name, 0).suites!) };
+
+  interface Leave {
+    dir?: string;
+    report?: string;
+    coverage?: string;
+    seed?: string;
+    failed?: string;
+    stray?: boolean;
+  }
+
+  /** The shard outputs of a whole run below a scratch directory, without what `leave` names. */
+  function outputs(leave: Leave = {}): { out: string; web: string } {
+    const root = scratch();
+    const out = join(root, 'out');
+    for (const shard of SHARDS) {
+      if (shard.name === leave.dir) continue;
+      const dir = join(out, shard.name);
+      mkdirSync(dir, { recursive: true });
+      if (shard.name !== leave.report) {
+        const status = shard.name === leave.failed ? 'unexpected' : 'expected';
+        writeFileSync(join(dir, REPORT_FILE), JSON.stringify(shardReport(shard.name, 1, status)));
+      }
+      if (!WITHOUT_COVERAGE.includes(shard.name) && shard.name !== leave.coverage) mkdirSync(join(dir, COVERAGE_OUT));
+      if (seedsData(shard) && shard.name !== leave.seed) {
+        mkdirSync(join(dir, VOLUME_OUT));
+        writeFileSync(join(dir, VOLUME_OUT, 'seed-volume.json'), '{}');
+      }
+    }
+    if (leave.stray) mkdirSync(join(out, 'stray'));
+    return { out, web: join(root, 'web') };
+  }
+
+  function merge(leave: Leave = {}, list: Report = whole, gate?: () => Promise<void>) {
+    const { out, web } = outputs(leave);
+    const calls: [string, readonly string[]][] = [];
+    const gates = async (dir: string, raw: readonly string[]) => {
+      calls.push([dir, raw]);
+      await gate?.();
+    };
+    return { run: mergeShards(out, { webDir: web, list: () => list, gates }), calls, web };
+  }
+
+  it('passes the outputs of every shard on to the gates of a whole run', async () => {
+    const { run, calls, web } = merge();
+    await expect(run).resolves.toBeUndefined();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]![0]).toBe(web);
+    expect(calls[0]![1]).toHaveLength(SHARDS.length - WITHOUT_COVERAGE.length);
+    expect(calls[0]![1].every((dir) => dir.endsWith(`/${COVERAGE_OUT}`))).toBe(true);
+    expect(readdirSync(runDir(web)).filter((file) => file.startsWith('seed-'))).toHaveLength(6);
+  });
+
+  it('fails for a missing shard, a directory outside the plan and a shard without its report', async () => {
+    await expect(merge({ dir: 'devices-2' }).run).rejects.toThrow('shard outputs: 1 problems');
+    await expect(merge({ stray: true }).run).rejects.toThrow('shard outputs: 1 problems');
+    await expect(merge({ report: 'main-1' }).run).rejects.toThrow('shard outputs: 1 problems');
+  });
+
+  it('fails for a test of the whole suite that no shard ran, before any gate', async () => {
+    const extra: Report = { suites: [...whole.suites!, ...shardReport('lost', 0).suites!] };
+    const { run, calls } = merge({}, extra);
+    await expect(run).rejects.toThrow('test inventory: 1 problems');
+    expect(calls).toEqual([]);
+  });
+
+  it('fails for a volume shard without its seed and a shard without browser coverage, before any gate', async () => {
+    await expect(merge({ seed: 'volume-mobile-1' }).run).rejects.toThrow('volume files: 1 problems');
+    const { run, calls } = merge({ coverage: 'main-2' });
+    await expect(run).rejects.toThrow('browser coverage: 1 problems');
+    expect(calls).toEqual([]);
+  });
+
+  it('fails with the gates, and after them for a failed test', async () => {
+    const refused = merge({}, whole, () => Promise.reject(new Error('merged web coverage below 100 %')));
+    await expect(refused.run).rejects.toThrow('merged web coverage below 100 %');
+    const red = merge({ failed: 'performance' });
+    await expect(red.run).rejects.toThrow('failed tests: 1 problems');
+    expect(red.calls).toHaveLength(1);
+  });
+
+  it('lists the whole suite with Playwright and fails when the list fails', () => {
+    const root = scratch();
+    const listed = fakePlaywright(
+      root,
+      `fs.writeFileSync(process.env.PLAYWRIGHT_JSON_OUTPUT_FILE, JSON.stringify({ suites: [], args: process.argv.slice(2) }));`,
+    );
+    expect(wholeSuite(root, listed)).toEqual({ suites: [], args: ['test', '--list', '--reporter=json'] });
+    expect(() => wholeSuite(root, fakePlaywright(root, 'process.exit(2);'))).toThrow(
+      /--list of the whole suite failed/,
+    );
+    expect(() => wholeSuite(root, fakePlaywright(root, 'process.exit(0);'))).toThrow(
+      /--list of the whole suite failed/,
+    );
+  });
+
+  it('runs as a command and fails for a directory without shard outputs', () => {
+    const empty = scratch();
+    const run = spawnSync(process.execPath, ['e2e/shards/merge.ts', empty], { cwd: WEB_DIR, encoding: 'utf8' });
+    expect(run.status).not.toBe(0);
+    expect(run.stdout).toContain('shard volume-1: no output');
+  });
+});
+
+describe('the gates of a whole run (gates.ts, global teardown)', () => {
+  const passed = { lines: 100, branches: 100, missing: [], passed: true };
+  const figures = { height: 600, rows: 0, list: null, overflow: [], findings: [] };
+
+  /** A web directory with an empty volume suite and the given run files. */
+  function web(files: Record<string, string> = {}): string {
+    const dir = join(scratch(), 'web');
+    mkdirSync(join(dir, 'e2e', 'volume'), { recursive: true });
+    mkdirSync(runDir(dir), { recursive: true });
+    for (const [file, text] of Object.entries(files)) writeFileSync(join(runDir(dir), file), text);
+    return dir;
+  }
+
+  it('hands Vitest and every browser directory to the merged coverage gate and passes', async () => {
+    const seen: unknown[] = [];
+    const gate = async (options?: { inputDir?: unknown }) => {
+      seen.push(options?.inputDir);
+      return passed;
+    };
+    await expect(runGates(web(), ['a', 'b'], gate)).resolves.toBeUndefined();
+    expect(seen).toEqual([[VITEST_RAW, 'a', 'b']]);
+  });
+
+  it('fails for the volume gate, a stale calm page and the coverage gate', async () => {
+    const shrunk = web({ 'seed-volume.json': JSON.stringify({ override: { tasks: 1 } }) });
+    await expect(runGates(shrunk, [], async () => passed)).rejects.toThrow(/^volume gate: \d+ covered ids/);
+    const record = {
+      project: 'volume',
+      id: 'route:/',
+      kind: 'landing',
+      desktop: figures,
+      phone: figures,
+      allowed: 'WP-7',
+    };
+    const calm = web({ 'calm.jsonl': `${JSON.stringify(record)}\n` });
+    await expect(runGates(calm, [], async () => passed)).rejects.toThrow('calm pages: 1 allow-listed routes pass now');
+    const low = { lines: 99, branches: 100, missing: ['src/x.ts'], passed: false };
+    await expect(runGates(web(), [], async () => low)).rejects.toThrow('merged web coverage below 100 %');
+  });
+
+  it('refuses a browser coverage directory that does not exist', async () => {
+    const dir = 'node_modules/.tmp/no-such-shard/coverage-raw';
+    await expect(mergedGate({ ...mergedCoverage, inputDir: [VITEST_RAW, dir] })).rejects.toThrow(
+      `${dir} missing: no browser coverage was collected`,
+    );
+  });
+
+  it('writes the browser coverage, and runs the gates only outside a shard', async () => {
+    const steps: string[] = [];
+    const write = async () => steps.push('write');
+    const gates = async (dir: string) => {
+      steps.push(`gates ${dir}`);
+    };
+    await finishRun('main-1', write, gates);
+    expect(steps).toEqual(['write']);
+    await finishRun(undefined, write, gates);
+    expect(steps).toEqual(['write', 'write', `gates ${FIXTURE_WEB_DIR}`]);
   });
 });

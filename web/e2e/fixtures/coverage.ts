@@ -88,10 +88,10 @@ export async function mergedGate(
   core: CoverageReportOptions = coreCoverage,
   ui: CoverageReportOptions = uiUnitCoverage,
 ): Promise<GateResult> {
-  if (!existsSync(join(WEB_DIR, VITEST_RAW))) throw new Error(`${VITEST_RAW} missing: run npm run test:coverage first`);
   for (const dir of [options.inputDir ?? E2E_RAW].flat().filter((entry) => entry !== VITEST_RAW)) {
     if (!existsSync(resolve(WEB_DIR, dir))) throw new Error(`${dir} missing: no browser coverage was collected`);
   }
+  if (!existsSync(join(WEB_DIR, VITEST_RAW))) throw new Error(`${VITEST_RAW} missing: run npm run test:coverage first`);
   const results = await new CoverageReport(options).generate();
   const summary = results!.summary;
   // Exact ratios from the counts (the reported percentages are rounded).

@@ -11,9 +11,14 @@ import { mergedGate } from './coverage.ts';
 
 /**
  * Prints the findings and throws on the first failed gate. `webDir` holds the run's volume files
- * (`test-results/.volume`); `browserRaw` names the raw browser coverage (this run's, or one directory per shard).
+ * (`test-results/.volume`); `browserRaw` names the raw browser coverage (this run's, or one directory per shard);
+ * `gate` is the merged coverage gate.
  */
-export async function runGates(webDir: string, browserRaw: readonly string[] = [E2E_RAW]): Promise<void> {
+export async function runGates(
+  webDir: string,
+  browserRaw: readonly string[] = [E2E_RAW],
+  gate: typeof mergedGate = mergedGate,
+): Promise<void> {
   const unmeasured = runtimeGaps(webDir, UNSEEDABLE);
   for (const [id, reason] of Object.entries(unseedable(webDir)))
     console.log(`volume gate: known gap ${id} – the data set cannot contain it: ${reason}`);
@@ -22,7 +27,7 @@ export async function runGates(webDir: string, browserRaw: readonly string[] = [
   const stale = stalePasses(calm);
   if (calm.length) console.log(`calm pages (ADR-796):\n  ${calmTable(calm).join('\n  ')}`);
   if (stale.length) console.log(`calm pages: allow-listed but passing:\n  ${stale.join('\n  ')}`);
-  const { lines, branches, missing, passed } = await mergedGate({
+  const { lines, branches, missing, passed } = await gate({
     ...mergedCoverage,
     inputDir: [VITEST_RAW, ...browserRaw],
   });
