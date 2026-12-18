@@ -135,6 +135,11 @@ def bind(switches: Switches) -> None:
 
 OCCUPYING = occupancy.OCCUPYING
 """Session states that take a place on a VM (the runner's `ACTIVE_SESSION_STATES`; not `suspended`)."""
+_PENDING_STATES = ", ".join(f"'{state}'" for state in OCCUPYING)
+"""`OCCUPYING` as the SQL literal list of the partial index `session_device_pending` (migration
+`20261218125813_admission_pending_and_release_marks`): written into `_rows` as literals, so the planner proves the
+index's predicate; `test_the_pending_count_of_the_candidates_names_the_states_of_its_index`
+(`tests/platform/hub/scheduler/test_symmetric.py`) keeps the two equal."""
 _SOLD_CLASSES = ", ".join(f"'{name}'" for name, found in vm_size.CLASSES.items() if found.sold)
 SIZE_ALLOWS = vm_size.offered_sql("d", "w.session_vm_cpus")
 """SQL over a device `d` and the workgroup `w` of the work, whatever the switch `vm_classes`: the stored class of the
@@ -255,8 +260,9 @@ def _rows(connection: Connection, wg_id: UUID | str, now: datetime, online_secon
         " EXISTS (SELECT 1 FROM hub.session r WHERE r.device_id = d.id AND r.wg_id = a.wg_id AND r.state = 'failed'"
         " AND r.state_reason = 'capacity_exhausted' AND r.ended_at >= CASE WHEN p.last_heartbeat_at > p.connected_at"
         " THEN p.last_heartbeat_at ELSE p.connected_at - make_interval(secs => %s) END),"
+        # the pending sessions: an index probe of `session_device_pending`, whose predicate these literals match
         " (SELECT count(*) FROM hub.session s WHERE s.device_id = d.id AND s.wg_id = a.wg_id AND s.vm_id IS NULL"
-        " AND s.state = ANY(%s)),"
+        f" AND s.state IN ({_PENDING_STATES})),"
         " EXISTS (SELECT 1 FROM hub.org_device o WHERE o.org_id = w.org_id AND o.device_id = d.id"
         " AND o.unassigned_seq IS NULL),"
         " EXISTS (SELECT 1 FROM hub.key_wrap k WHERE k.scope = 'wg' AND k.scope_id = a.wg_id"
@@ -282,7 +288,7 @@ def _rows(connection: Connection, wg_id: UUID | str, now: datetime, online_secon
         # class offers the session VM's size, a device without a class takes nothing
         f" AND {class_allows()}"
         " ORDER BY d.id",
-        (online_after(now, online_seconds), online_seconds, online_seconds, list(OCCUPYING), wg_id),
+        (online_after(now, online_seconds), online_seconds, online_seconds, wg_id),
     ).fetchall()
 
 
