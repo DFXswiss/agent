@@ -14,6 +14,7 @@ from types import ModuleType
 from typing import Any
 
 import pytest
+from fastapi.testclient import TestClient
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
@@ -139,6 +140,17 @@ def test_a_device_the_double_creates_runs_a_current_runner_offline_and_online(
     online = presence(hub.pool, here)
     assert online is not None
     assert (online[0], online[1]) == (None, False)
+
+
+def test_a_refused_enrollment_creates_no_device(director_module: ModuleType, hub: HubHarness) -> None:
+    director = director_module.Director(TEST_PUBLIC_URL, hub.pool)
+    # a client without the harness's own contract check, so that the hub itself refuses the invalid capacity
+    director.http = TestClient(hub.app, base_url=TEST_PUBLIC_URL)
+    with pytest.raises(RuntimeError, match="enrollment refused"):
+        director.create_device(False, -1)  # a negative count of warm VMs breaks the enrollment's contract
+    assert director.devices == []
+    with hub.pool.connection() as connection:
+        assert connection.execute("SELECT count(*) FROM hub.device").fetchone() == (0,)
 
 
 def test_a_class_the_device_has_stays(director_module: ModuleType, pool: Any) -> None:
