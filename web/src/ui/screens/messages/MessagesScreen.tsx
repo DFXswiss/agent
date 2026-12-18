@@ -1,6 +1,8 @@
-// The direct messages of an organization (ADR-1050), a calm page (ADR-796): the landing page `/o/:org/messages` opens
-// with its two figures (unread messages and conversations, both the hub's counts), the newest ten conversations and
-// "Show all {n}" (the hub's `total`), then the control to write to another member; the full list of conversations is
+// The direct messages of an organization (ADR-1050), a calm page (ADR-796) in the DFX Work design's two-pane layout
+// (`MessagesFrame`): the landing page `/o/:org/messages` opens the newest conversation (the first of the hub's list) in
+// the main pane, as a conversation's own page does with its person; beside it the card "Conversations" with the hub's
+// counts (conversations, unread messages), "Show all {n}" to the full list and the control to write to another member
+// (the design's People column is a later step). The full list of conversations is
 // the sub-page `/o/:org/messages/all`, read page by page from the hub ("Load more"), with its search by name and its
 // order. A row is a link to the conversation (its name, the hub's unread count, the number of messages and the time of
 // the newest one).
@@ -12,7 +14,6 @@ import type { Conversation } from '../../../core/direct/messages';
 import { formatNumber } from '../../../core/i18n';
 import { memberRows } from '../../../core/org/members';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
-import { Overview, OverviewList } from '../../calm/Overview';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
@@ -23,7 +24,10 @@ import { useDirectory, useOrgView } from '../tasks/hooks';
 import { type Load, useConversations } from './data';
 import { conversationPath, messagesPath } from './paths';
 import { PAGE, PageHead } from '../../calm/Page';
-import { PRIMARY } from '../task/look';
+import { OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
+import { CARD, CARD_BODY, CARD_HEAD, CARD_TITLE, COUNT, LINK, PRIMARY } from '../task/look';
+import { ConversationPane } from './ConversationScreen';
+import '../../../core/i18n/lazy/calm';
 
 interface Item {
   readonly org: string;
@@ -165,46 +169,88 @@ function StartConversation({ org }: { readonly org: string }) {
   );
 }
 
-export function MessagesScreen() {
-  const { org } = useParams() as { readonly org: string };
+/** The design's two-pane page of the messages: `member`'s conversation (none: the empty card) beside the card
+ *  "Conversations" (module comment). */
+export function MessagesFrame({ org, member }: { readonly org: string; readonly member?: string }) {
   const { t, locale } = useI18n();
+  // one read of the conversations: the landing page's newest one is the first of the same answer
   const { load, retry, items } = useItems(org);
-  // both figures and "Show all {n}" are the hub's counts (`unread`, `total`), never the length of the loaded page
-  const figures =
-    load.status === 'ready'
-      ? [
-          { id: 'unread', label: t('direct.figure.unread'), value: formatNumber(load.data.unread, locale) },
-          {
-            id: 'conversations',
-            label: t('direct.figure.conversations'),
-            value: formatNumber(load.data.total, locale),
-          },
-        ]
-      : [];
+  const shown = member ?? (load.status === 'ready' ? (load.data.conversations[0]?.with ?? null) : null);
   return (
     <main className={PAGE} data-testid="direct.screen">
       <PageHead title={t('direct.title')} testId="direct.head" />
-      <LoadState load={load} retry={retry} />
-      {load.status === 'ready' && (
-        <Overview figures={figures} total={load.data.total} allTo={`${messagesPath(org)}/all`} testId="direct.overview">
-          {items.length === 0 ? (
-            <p className="text-sm text-gray-600" data-testid="direct.empty">
-              {t('direct.empty')}
-            </p>
-          ) : (
-            <OverviewList
-              items={items}
-              getKey={keyOf}
-              Row={ConversationRow}
-              label={t('direct.list.label')}
-              testId="direct.list"
-            />
-          )}
-        </Overview>
-      )}
-      <StartConversation org={org} />
+      <div className="flex min-w-0 flex-col gap-6 lg:grid lg:grid-cols-[minmax(0,1fr)_18rem] lg:items-start">
+        {shown !== null ? (
+          <ConversationPane key={`${org}/${shown}`} org={org} member={shown} />
+        ) : (
+          load.status === 'ready' && (
+            <section className={CARD} aria-label={t('direct.title')}>
+              <p className={`${CARD_BODY} pt-4 text-sm text-gray-600`} data-testid="direct.empty">
+                {t('direct.empty')}
+              </p>
+            </section>
+          )
+        )}
+        <section className={CARD} aria-labelledby="direct-conversations-title" data-testid="direct.side">
+          <div className={CARD_HEAD}>
+            <h2 id="direct-conversations-title" className={CARD_TITLE}>
+              {t('direct.list.label')}
+            </h2>
+            {load.status === 'ready' && (
+              <span className={COUNT} data-testid="direct.overview.figure.conversations">
+                {formatNumber(load.data.total, locale)}
+              </span>
+            )}
+          </div>
+          <div className={CARD_BODY}>
+            <LoadState load={load} retry={retry} />
+            {load.status === 'ready' && (
+              // both figures and "Show all {n}" are the hub's counts (`unread`, `total`), never the length of a page
+              <div className="flex min-w-0 flex-col gap-2" data-testid="direct.overview">
+                {load.data.unread > 0 && (
+                  <p className="text-sm text-gray-700" data-testid="direct.overview.figure.unread">
+                    {t('direct.row.unread', { count: formatNumber(load.data.unread, locale) })}
+                  </p>
+                )}
+                {items.length === 0 ? null : (
+                  // the newest ten conversations, each a link to its page; the one shown is marked
+                  <OverviewList
+                    items={items}
+                    getKey={keyOf}
+                    Row={ConversationRow}
+                    label={t('direct.list.label')}
+                    framed={false}
+                    rowAttributes={(item) => ({
+                      className: `-mx-4 ${item.conversation.with === shown ? 'bg-gray-50' : ''}`,
+                      'data-current': item.conversation.with === shown,
+                    })}
+                    testId="direct.list"
+                  />
+                )}
+                {load.data.total > OVERVIEW_LIMIT && (
+                  <Link
+                    className={LINK}
+                    to={`${messagesPath(org)}/all`}
+                    data-testid="direct.overview.show-all"
+                    data-total={load.data.total}
+                  >
+                    {t('calm.overview.show-all', { count: formatNumber(load.data.total, locale) })}
+                  </Link>
+                )}
+              </div>
+            )}
+            <StartConversation org={org} />
+          </div>
+        </section>
+      </div>
     </main>
   );
+}
+
+/** The landing page `/o/:org/messages`: the newest conversation in the two-pane page (none yet: the empty card). */
+export function MessagesScreen() {
+  const { org } = useParams() as { readonly org: string };
+  return <MessagesFrame org={org} />;
 }
 
 const byNewest = (a: Item, b: Item): number =>

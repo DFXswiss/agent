@@ -17,7 +17,7 @@
 import '../../../core/i18n/lazy/direct';
 import '../../../core/i18n/lazy/names';
 import { type ReactElement, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
 import { exactTime } from '../../../core/calm/time';
 import { MAX_TEXT_CHARS } from '../../../core/crypto/community';
 import { formatNumber, localTimeZone } from '../../../core/i18n';
@@ -38,9 +38,8 @@ import { usePageVisible } from '../community/CommunityScreen';
 import { MessageText } from '../community/parts';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { useThread } from './data';
-import { LoadState, MoreError } from './MessagesScreen';
-import { conversationPath, messagesPath } from './paths';
-import { PAGE, PageHead } from '../../calm/Page';
+import { LoadState, MessagesFrame, MoreError } from './MessagesScreen';
+import { conversationPath } from './paths';
 import { initials } from '../../work/Avatar';
 import { CARD, CARD_BODY, CARD_HEAD, CARD_TITLE, COUNT, QUIET } from '../task/look';
 
@@ -184,8 +183,9 @@ function MessageRow({ item }: RowProps<Item>) {
 }
 
 /** The route's organization and other person, the names, and the loaded conversation. */
-function useConversation() {
-  const { org, member } = useParams() as { readonly org: string; readonly member: string };
+function useConversation(of?: { readonly org: string; readonly member: string }) {
+  const params = useParams() as { readonly org: string; readonly member: string };
+  const { org, member } = of ?? params;
   const { t } = useI18n();
   const { state, userId } = useOrgView(org);
   const directory = useDirectory(org, state !== null);
@@ -314,8 +314,20 @@ function perConversation(Page: () => ReactElement) {
   };
 }
 
-function Conversation() {
-  const { org, member, me, name, ownName, writable, known, thread } = useConversation();
+/** The card "Conversation with <name>" of the design's two-pane page: the composer on top, the newest ten messages,
+ *  newest first, and "Show all {n}". The landing page shows it for the newest conversation, a conversation's page for
+ *  its person; mounted anew per conversation (its key), so nothing of one reaches another. */
+export function ConversationPane({
+  org: shownOrg,
+  member: shownMember,
+}: {
+  readonly org: string;
+  readonly member: string;
+}) {
+  const { org, member, me, name, ownName, writable, known, thread } = useConversation({
+    org: shownOrg,
+    member: shownMember,
+  });
   const { t, locale } = useI18n();
   const [replyTo, setReplyTo] = useState<DirectMessage | null>(null);
   const { load, reload } = thread;
@@ -339,70 +351,70 @@ function Conversation() {
   );
   const unread = load.status === 'ready' ? load.data.unread : 0;
   return (
-    <main className={PAGE} data-testid="direct.conversation.screen">
-      <PageHead
-        title={t('direct.title')}
-        tools={
-          <Link className={QUIET} to={messagesPath(org)} data-testid="direct.back">
-            {t('direct.conversation.others')}
-          </Link>
-        }
-        testId="direct.conversation.head"
-      />
-      <section className={CARD} aria-labelledby="direct-conversation-title">
-        <div className={CARD_HEAD}>
-          <h2 id="direct-conversation-title" className={CARD_TITLE}>
-            {t('direct.conversation.title', { name })}
-          </h2>
-          {unread > 0 && (
-            <span className={COUNT} data-testid="direct.thread.figure.unread">
-              {t('direct.row.unread', { count: formatNumber(unread, locale) })}
-            </span>
-          )}
-        </div>
-        <div className={CARD_BODY}>
-          {known && !writable && (
-            <p className="text-sm text-gray-700" data-testid="direct.not-member">
-              {t('direct.conversation.not-member')}
-            </p>
-          )}
-          {writable && (
-            <Composer
-              org={org}
-              to={member}
-              name={name}
-              replyTo={replyTo}
-              onCancelReply={() => setReplyTo(null)}
-              onSent={() => {
-                setReplyTo(null);
-                reload();
-              }}
-            />
-          )}
-          <LoadState load={load} retry={reload} />
-          {load.status === 'ready' && (
-            // the number of messages of the whole conversation is the hub's (`total`)
-            <Overview total={load.data.total} allTo={`${conversationPath(org, member)}/all`} testId="direct.thread">
-              {items.length === 0 ? (
-                <p className="text-sm text-gray-600" data-testid="direct.conversation.empty">
-                  {t('direct.conversation.empty')}
-                </p>
-              ) : (
-                <OverviewList
-                  items={items}
-                  getKey={keyOf}
-                  Row={MessageRow}
-                  label={t('direct.messages.label')}
-                  rowAttributes={rowAttributes}
-                  testId="direct.messages"
-                />
-              )}
-            </Overview>
-          )}
-        </div>
-      </section>
-    </main>
+    <section
+      className={CARD}
+      aria-labelledby="direct-conversation-title"
+      data-testid="direct.conversation.screen"
+      data-member={member}
+    >
+      <div className={CARD_HEAD}>
+        <h2 id="direct-conversation-title" className={CARD_TITLE}>
+          {t('direct.conversation.title', { name })}
+        </h2>
+        {unread > 0 && (
+          <span className={COUNT} data-testid="direct.thread.figure.unread">
+            {t('direct.row.unread', { count: formatNumber(unread, locale) })}
+          </span>
+        )}
+      </div>
+      <div className={CARD_BODY}>
+        {known && !writable && (
+          <p className="text-sm text-gray-700" data-testid="direct.not-member">
+            {t('direct.conversation.not-member')}
+          </p>
+        )}
+        {writable && (
+          <Composer
+            org={org}
+            to={member}
+            name={name}
+            replyTo={replyTo}
+            onCancelReply={() => setReplyTo(null)}
+            onSent={() => {
+              setReplyTo(null);
+              reload();
+            }}
+          />
+        )}
+        <LoadState load={load} retry={reload} />
+        {load.status === 'ready' && (
+          // the number of messages of the whole conversation is the hub's (`total`)
+          <Overview total={load.data.total} allTo={`${conversationPath(org, member)}/all`} testId="direct.thread">
+            {items.length === 0 ? (
+              <p className="text-sm text-gray-600" data-testid="direct.conversation.empty">
+                {t('direct.conversation.empty')}
+              </p>
+            ) : (
+              <OverviewList
+                items={items}
+                getKey={keyOf}
+                Row={MessageRow}
+                label={t('direct.messages.label')}
+                rowAttributes={rowAttributes}
+                testId="direct.messages"
+              />
+            )}
+          </Overview>
+        )}
+      </div>
+    </section>
   );
+}
+
+/** The page of one conversation (`/o/:org/messages/:member`): the design's two-pane page with this conversation. */
+function Conversation() {
+  const { org, member } = useParams() as { readonly org: string; readonly member: string };
+  return <MessagesFrame org={org} member={member} />;
 }
 
 export const ConversationScreen = perConversation(Conversation);

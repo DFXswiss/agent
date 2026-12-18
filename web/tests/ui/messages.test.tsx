@@ -137,6 +137,9 @@ describe('the landing page of the conversations', () => {
     expect(screen.getByTestId('direct.loading')).toBeInTheDocument();
     const rows = await screen.findAllByTestId('direct.conversation');
     expect(rows).toHaveLength(10);
+    // the design's two-pane page: the newest conversation opens beside the list, marked in it
+    expect(await screen.findByTestId('direct.conversation.screen')).toHaveAttribute('data-member', w.bob.id);
+    expect(screen.getAllByTestId('direct.list.item')[0]).toHaveAttribute('data-current', 'true');
     expect(w.client.of('GET /v1/direct-messages/conversations')[0]!.target).toBe(
       `/v1/direct-messages/conversations?org=${w.org}&limit=10`,
     );
@@ -365,7 +368,9 @@ describe('a conversation', () => {
     open(w, `/o/${w.org}/messages/${w.bob.id}`);
     // the design's layout: the page "Messages", the card "Conversation with Bob" with the composer on top
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Messages');
-    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('Conversation with Bob');
+    expect(screen.getByRole('heading', { level: 2, name: /^Conversation with/ })).toHaveTextContent(
+      'Conversation with Bob',
+    );
     // newest first on the page; read oldest first below, in the order of a chat
     const messages = (await screen.findAllByTestId('direct.message')).reverse();
     expect(messages.map((m) => within(m).getByTestId('direct.message.from').textContent)).toEqual([
@@ -391,7 +396,8 @@ describe('a conversation', () => {
     expect(screen.getByTestId('direct.thread.figure.unread')).toHaveTextContent('3');
     expect(screen.queryByTestId('direct.thread.figure.last')).toBeNull();
     expect(screen.getByTestId('direct.thread.show-all')).toHaveTextContent('Show all 14');
-    expect(screen.getByTestId('direct.back')).toHaveAttribute('href', `/o/${w.org}/messages`);
+    // beside the conversation the card of the conversations, with the shown one marked
+    expect(screen.getByTestId('direct.side')).toBeInTheDocument();
     // a hidden page marks nothing read
     expect(w.client.of('PUT /v1/direct-messages/read')).toHaveLength(0);
     expect(first.id).toBeTruthy();
@@ -529,7 +535,9 @@ describe('a conversation', () => {
     w.client.on('GET /v1/direct-messages', () => textInClear);
     open(w, `/o/${w.org}/messages/${textInClear.with}`);
     // a page with a text in the clear is out of form: the failure, never the text
-    expect(await screen.findByTestId('direct.error')).toBeInTheDocument();
+    expect(
+      await within(await screen.findByTestId('direct.conversation.screen')).findByTestId('direct.error'),
+    ).toBeInTheDocument();
     expect(screen.getByTestId('direct.conversation.screen')).not.toHaveTextContent(/\bhi\b/);
     cleanup();
     const reply = await setup();
@@ -700,7 +708,11 @@ describe('a conversation', () => {
     expect(posts[0]!.header).toMatchObject({ to: w.bob.id, reply_to: first.id });
     // the same route, another person: a new page without the text, the answer or the refusal of bob's
     await act(() => router.navigate(`/o/${w.org}/messages/${w.carol.id}`));
-    await waitFor(() => expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('Conversation with Carol'));
+    await waitFor(() =>
+      expect(screen.getByRole('heading', { level: 2, name: /^Conversation with/ })).toHaveTextContent(
+        'Conversation with Carol',
+      ),
+    );
     expect(screen.getByTestId('direct.composer.text')).toHaveValue('');
     expect(screen.queryByTestId('direct.composer.replying')).toBeNull();
     expect(screen.queryByTestId('direct.composer.error')).toBeNull();
