@@ -62,7 +62,7 @@ from agent_hub.http.writelog import UNAUDITED
 from agent_hub.models import access
 from agent_hub.registry import KEY_RESOLVERS, merge_mappings
 from tests.platform.contracts.harness import CONTRACTS, Contracts
-from tests.platform.hub import io_figures
+from tests.platform.hub import io_figures, statement_budget
 
 with warnings.catch_warnings():
     # Starlette asks for `httpx2`; the platform extras pin httpx (00-overview.md section 4).
@@ -212,6 +212,28 @@ def every_write_audited() -> Iterator[None]:
     added = unaudited_since(before)
     if added:
         pytest.fail(f"successful writes left no audit row of their own (ADR-063 section 1): {sorted(added)}")
+
+
+@pytest.fixture(autouse=True)
+def every_statement_within_budget() -> Iterator[statement_budget.SlowStatements]:
+    """Priority 1 (CONTRIBUTING.md, ADR-1191): a hub statement over 100 ms in a test - in the setup of its function
+    fixtures, its call or their teardown, in any thread - fails it, naming each statement, owner and duration
+    (`tests/platform/hub/statement_budget.py`). No tolerance and no retry."""
+    collector = statement_budget.attach()
+    try:
+        yield collector
+    finally:
+        statement_budget.detach(collector)
+    statement_budget.fail_on(collector)
+
+
+@pytest.fixture
+def slow_statements(
+    every_statement_within_budget: statement_budget.SlowStatements,
+) -> statement_budget.SlowStatements:
+    """The collector of `every_statement_within_budget`, for a test of the timing machinery that makes a statement slow
+    on purpose and takes exactly that record (`SlowStatements.take`)."""
+    return every_statement_within_budget
 
 
 @pytest.fixture

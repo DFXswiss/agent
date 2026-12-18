@@ -35,6 +35,7 @@ from agent_hub.config import load_config
 from agent_hub.crypto import event as event_format
 from agent_hub.crypto.encoding import b64u_decode, body_json, canonical, format_time, parse_time
 from agent_hub.db.migrate import OWNER_VARIABLE
+from tests.platform.hub import statement_budget
 from tests.platform.hub.backup.support import Estate
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase, hub_environ
 from tests.platform.hub.orgs.support import new_id
@@ -81,7 +82,8 @@ def child(database: HubDatabase, *args: str, extra: Mapping[str, str] | None = N
 
 
 def peak_bytes(stderr: bytes) -> int:
-    """The peak resident memory the child reported, in bytes."""
+    """The peak resident memory the child reported, in bytes; every slow statement of the child fails the test."""
+    statement_budget.fail_on_slow_statements(stderr)
     found = [line for line in stderr.decode().splitlines() if line.startswith("peak ")]
     assert len(found) == 1, stderr
     return int(found[0].split()[1])
