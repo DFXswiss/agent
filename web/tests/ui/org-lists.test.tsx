@@ -143,10 +143,13 @@ describe('organization lists at volume', () => {
       devices: [],
     }));
     show(<WorkgroupList org="o" rows={rows} admin writable={() => false} version={0} onOpen={() => undefined} />);
-    expect(shown('workgroups.list').rows).toBe(2 * PAGE);
-    showAll('workgroups.list');
-    expect(shown('workgroups.list').rows).toBe(MAX_ROWS);
-    expect(screen.getByTestId('workgroups.list.newest')).toHaveTextContent('Back to the top');
+    expect(screen.getAllByTestId('workgroups.item')).toHaveLength(MAX_ROWS);
+    for (let i = 0; i < 20 && screen.queryByTestId('workgroups.list.below') !== null; i += 1)
+      fireEvent.click(screen.getByTestId('workgroups.list.below'));
+    expect(screen.getAllByTestId('workgroups.item')).toHaveLength(MAX_ROWS);
+    expect(screen.getByTestId('workgroups.list.above')).toHaveTextContent(
+      `${COUNT - MAX_ROWS} workgroups above – show`,
+    );
     // only rendered rows read their default device (never one read per workgroup of the org)
     expect(placementReads.count).toBeGreaterThan(0);
     expect(new Set(screen.getAllByTestId('workgroups.item').map((row) => row.dataset.wg)).size).toBe(MAX_ROWS);

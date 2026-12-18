@@ -67,5 +67,11 @@
   "vm-switch.requested": "Switch requested at {time}.",
   "list.more": "{count} more workgroups – show",
   "list.above": "{count} workgroups above – show",
-  "list.top": "Back to the top"
+  "list.top": "Back to the top",
+  "column.name": "Name",
+  "column.access": "Access",
+  "column.devices": "Devices",
+  "column.place": "Where tasks run",
+  "column.actions": "Actions",
+  "empty": "No workgroups yet."
 }

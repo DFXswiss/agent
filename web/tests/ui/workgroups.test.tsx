@@ -52,6 +52,22 @@ async function wgWorld(options: { as?: 'ada' | 'bob'; private?: boolean } = {}) 
 
 const at = [{ path: '/o/:org/workgroups', element: <WorkgroupsScreen /> }];
 
+/** Opens the row menu of a workgroup (its actions stand there), unless it is open or the row has none. */
+function opened(row: HTMLElement): HTMLElement {
+  const more = within(row).queryByTestId('workgroups.item.menu.more');
+  if (more !== null && more.getAttribute('aria-expanded') !== 'true') fireEvent.click(more);
+  return row;
+}
+
+/** The action `id` in the first row menu that offers it. */
+function menuItem(id: string): HTMLElement {
+  for (const row of screen.getAllByTestId('workgroups.item')) {
+    const found = within(opened(row)).queryByTestId(id);
+    if (found !== null) return found;
+  }
+  throw new Error(`no row offers ${id}`);
+}
+
 describe('workgroup screen', () => {
   it('lists workgroups with access, devices and flags; readers get no controls', async () => {
     const { w, one, old } = await wgWorld({ as: 'bob' });
@@ -61,15 +77,17 @@ describe('workgroup screen', () => {
     expect(items.map((item) => item.dataset.wg)).toEqual([w.world.defaultWg, one, old]);
     expect(within(items[1]!).getByTestId('workgroups.item.name')).toHaveTextContent('One');
     expect(within(items[1]!).getByTestId('workgroups.item.access')).toHaveTextContent('Read');
-    expect(within(items[1]!).getByTestId('workgroups.item.devices')).toHaveTextContent('Devices: 1');
+    expect(within(items[1]!).getByTestId('workgroups.item.devices')).toHaveTextContent(/^1\b/);
     expect(within(items[2]!).getByTestId('workgroups.item.archived')).toBeInTheDocument();
     expect(within(items[2]!).getByTestId('workgroups.item.name').tagName).toBe('SPAN');
     expect(screen.queryByTestId('workgroups.create.open')).toBeNull();
     expect(screen.queryByTestId('workgroups.item.rename')).toBeNull();
     // bob writes only the default workgroup, so only there he opens its placement
-    expect(screen.getAllByTestId('workgroups.placement.open').map((node) => node.dataset.wg)).toEqual([
-      w.world.defaultWg,
-    ]);
+    expect(
+      items
+        .filter((item) => within(opened(item)).queryByTestId('workgroups.placement.open') !== null)
+        .map((item) => item.dataset.wg),
+    ).toEqual([w.world.defaultWg]);
   });
 
   it('shows "Automatic" for a workgroup and saves no device (E-78, ADR-075)', async () => {
@@ -95,8 +113,8 @@ describe('workgroup screen', () => {
     names(w, {}, { [one]: 'One' });
     mount(w, at, `/o/${w.org}/workgroups`);
     const row = () => screen.getAllByTestId('workgroups.item').find((item) => item.dataset.wg === one)!;
-    const opener = within(row()).getByTestId('workgroups.placement.open');
-    expect(opener).toHaveAttribute('data-wg', one);
+    const opener = within(opened(row())).getByTestId('workgroups.placement.open');
+    expect(opener).toHaveTextContent('Where tasks run');
     act(() => release());
     await waitFor(() =>
       expect(within(row()).getByTestId('workgroups.item.placement')).toHaveTextContent('Device: Automatic'),
@@ -186,7 +204,7 @@ describe('workgroup screen', () => {
     const row = () => screen.getAllByTestId('workgroups.item').find((item) => item.dataset.wg === one)!;
     await waitFor(() => expect(within(row()).getByTestId('workgroups.item.placement')).toBeVisible());
     expect(within(row()).queryByTestId('workgroups.item.vm_per_task')).toBeNull();
-    fireEvent.click(within(row()).getByTestId('workgroups.placement.open'));
+    fireEvent.click(within(opened(row())).getByTestId('workgroups.placement.open'));
     const box = await screen.findByTestId('workgroups.placement.vm_per_task');
     expect(box).not.toBeChecked();
     expect(screen.getByText('Test workgroup: a VM of its own per task')).toBeVisible();
@@ -200,7 +218,7 @@ describe('workgroup screen', () => {
         'Test workgroup: a VM of its own per task',
       ),
     );
-    fireEvent.click(within(row()).getByTestId('workgroups.placement.open'));
+    fireEvent.click(within(opened(row())).getByTestId('workgroups.placement.open'));
     expect(await screen.findByTestId('workgroups.placement.vm_per_task')).toBeChecked();
   });
 
@@ -213,7 +231,7 @@ describe('workgroup screen', () => {
     mount(w, at, `/o/${w.org}/workgroups`);
     const row = () => screen.getAllByTestId('workgroups.item').find((item) => item.dataset.wg === one)!;
     await waitFor(() => expect(within(row()).getByTestId('workgroups.item.placement')).toBeVisible());
-    fireEvent.click(within(row()).getByTestId('workgroups.placement.open'));
+    fireEvent.click(within(opened(row())).getByTestId('workgroups.placement.open'));
     const select = await screen.findByTestId<HTMLSelectElement>('workgroups.placement.session-vm-cpus');
     expect(select.value).toBe('4');
     // chosen and chosen back: the size the hub has, so nothing of it is sent
@@ -226,7 +244,7 @@ describe('workgroup screen', () => {
       vm_id: null,
       vm_per_task: false,
     });
-    fireEvent.click(within(row()).getByTestId('workgroups.placement.open'));
+    fireEvent.click(within(opened(row())).getByTestId('workgroups.placement.open'));
     const again = await screen.findByTestId<HTMLSelectElement>('workgroups.placement.session-vm-cpus');
     fireEvent.change(again, { target: { value: '8' } });
     expect(again.value).toBe('8');
@@ -248,7 +266,7 @@ describe('workgroup screen', () => {
       session_vm_cpus: 2,
     }));
     mount(w, at, `/o/${w.org}/workgroups`);
-    fireEvent.click(screen.getByTestId('workgroups.placement.open'));
+    fireEvent.click(menuItem('workgroups.placement.open'));
     expect(await screen.findByTestId('workgroups.placement.session-vm-cpus.shown')).toHaveTextContent(/2/);
     expect(screen.queryByTestId('workgroups.placement.session-vm-cpus')).toBeNull();
   });
@@ -260,7 +278,7 @@ describe('workgroup screen', () => {
     names(w, {}, { [one]: 'One' });
     mount(w, at, `/o/${w.org}/workgroups`);
     const row = () => screen.getAllByTestId('workgroups.item').find((item) => item.dataset.wg === one)!;
-    fireEvent.click(within(row()).getByTestId('workgroups.placement.open'));
+    fireEvent.click(within(opened(row())).getByTestId('workgroups.placement.open'));
     await screen.findByTestId('workgroups.placement.vm_per_task');
     expect(screen.queryByTestId('workgroups.placement.session-vm-cpus')).toBeNull();
     expect(screen.queryByTestId('workgroups.placement.session-vm-cpus.shown')).toBeNull();
@@ -444,14 +462,14 @@ describe('workgroup screen', () => {
     // the new row (no name read yet) – rename
     const row = () => screen.getAllByTestId('workgroups.item').find((item) => item.dataset.wg === created)!;
     expect(within(row()).getByTestId('workgroups.item.name')).toHaveTextContent('Workgroup');
-    fireEvent.click(within(row()).getByTestId('workgroups.item.rename'));
+    fireEvent.click(within(opened(row())).getByTestId('workgroups.item.rename'));
     expect(screen.getByTestId('workgroups.rename.name')).toHaveValue('');
     fireEvent.change(screen.getByTestId('workgroups.rename.name'), { target: { value: 'Renamed' } });
     fireEvent.click(screen.getByTestId('workgroups.rename.confirm'));
     await waitFor(() => expect(screen.queryByTestId('workgroups.rename')).toBeNull());
     expect(w.ingested.at(-1)!.items).toHaveLength(1);
     // archive
-    fireEvent.click(within(row()).getByTestId('workgroups.item.archive'));
+    fireEvent.click(within(opened(row())).getByTestId('workgroups.item.archive'));
     fireEvent.click(screen.getByTestId('workgroups.archive.confirm'));
     await waitFor(() => expect(within(row()).getByTestId('workgroups.item.archived')).toBeInTheDocument());
     expect(w.world.state.writable(created)).toBe(false);
@@ -482,10 +500,8 @@ describe('workgroup screen', () => {
     }));
     mount(w, at, `/o/${w.org}/workgroups`);
     const row = (wg: string) => screen.getAllByTestId('workgroups.item').find((item) => item.dataset.wg === wg)!;
-    await waitFor(() =>
-      expect(within(row(one)).getByTestId('workgroups.item.devices')).toHaveTextContent('Devices: 0'),
-    );
-    expect(within(row(w.world.defaultWg)).getByTestId('workgroups.item.devices')).toHaveTextContent('Devices: 1');
+    await waitFor(() => expect(within(row(one)).getByTestId('workgroups.item.devices')).toHaveTextContent(/^0\b/));
+    expect(within(row(w.world.defaultWg)).getByTestId('workgroups.item.devices')).toHaveTextContent(/^1\b/);
     fireEvent.click(screen.getByTestId('workgroups.create.open'));
     expect(screen.queryByTestId(`workgroups.create.device.${dev1.id}`)).toBeNull();
     expect(screen.getByTestId(`workgroups.create.device.${pdev.id}`)).toBeInTheDocument();
@@ -498,7 +514,7 @@ describe('workgroup screen', () => {
     act(() => setLog(w.store, w.org, w.world.log!));
     await waitFor(() => expect(w.client.of(`GET /v1/orgs/${w.org}/devices`)).toHaveLength(2));
     await act(async () => undefined);
-    expect(within(row(one)).getByTestId('workgroups.item.devices')).toHaveTextContent('Devices: 0');
+    expect(within(row(one)).getByTestId('workgroups.item.devices')).toHaveTextContent(/^0\b/);
   });
 
   it('hides nothing while the device list cannot be read', async () => {
@@ -509,7 +525,7 @@ describe('workgroup screen', () => {
     mount(w, at, `/o/${w.org}/workgroups`);
     await waitFor(() => expect(w.client.of(`GET /v1/orgs/${w.org}/devices`)).toHaveLength(1));
     const row = screen.getAllByTestId('workgroups.item').find((item) => item.dataset.wg === one)!;
-    expect(within(row).getByTestId('workgroups.item.devices')).toHaveTextContent('Devices: 1');
+    expect(within(row).getByTestId('workgroups.item.devices')).toHaveTextContent(/^1\b/);
     fireEvent.click(screen.getByTestId('workgroups.create.open'));
     expect(screen.getByTestId(`workgroups.create.device.${w.others.dev1.id}`)).toBeInTheDocument();
   });
@@ -544,12 +560,12 @@ describe('workgroup screen', () => {
     names(w, {}, { [w.world.defaultWg]: 'Standard' });
     mount(w, at, `/o/${w.org}/workgroups`);
     expect(screen.queryByTestId('workgroups.item.archive')).toBeNull();
-    fireEvent.click(screen.getByTestId('workgroups.item.rename'));
+    fireEvent.click(menuItem('workgroups.item.rename'));
     expect(screen.getByTestId('workgroups.rename.name')).toHaveValue('Standard');
     fireEvent.click(screen.getByTestId('workgroups.rename.cancel'));
     fireEvent.click(screen.getByTestId('workgroups.create.open'));
-    expect(screen.queryByText('Members')).toBeNull();
-    expect(screen.queryByText('Devices')).toBeNull();
+    expect(within(screen.getByTestId('workgroups.create')).queryByText('Members')).toBeNull();
+    expect(within(screen.getByTestId('workgroups.create')).queryByText('Devices')).toBeNull();
   });
 
   it('renames the organization and takes a default workgroup still called Default along', async () => {
