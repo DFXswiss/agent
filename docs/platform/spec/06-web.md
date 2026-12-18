@@ -185,12 +185,11 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: recovery (§3.5)
   - Right: anon
 - Route: `/o/:org`
-  - Screen: home: the summary of all tasks, "New task" (the first-task composer, §4) and the first ten tasks of the shown situation (§4.0, ADR-796)
-  - Screen while the feature `start_net_free` is on: the start page of net free: the figure "Net free (DFX Workspace)" and the chart "Net free over time" (§4.0 "Start page of net free", ADR-1189)
-  - Also on that start page: the overview of the tasks as the hub's numbers per situation, without a single task (`home.netfree.tasks`, §4.0)
+  - Screen: home: "New task with agent" (the first-task composer, §4), the organization card with its five task states, "Model availability", "Waiting for you", "My tasks" and the link "Situations" (§4.0, ADR-796)
+  - Screen while the feature `start_net_free` is on: the start page of net free, the same page without the composer (§4.0 "Start page of net free", ADR-1189)
   - Right: org:member
 - Route: `/o/:org/situation`
-  - Screen: its full list: every task of one situation (`?show=`) with search and order (§4.0, ADR-796)
+  - Screen: the situations of the open tasks: the overview of all tasks and every task of one situation (`?show=`) with search and order (§4.0, ADR-796)
   - Way back while the feature `start_net_free` is on: "Home" to `/o/:org`, whose numbers link this sub-page (§4.0, ADR-1189 §9)
   - Right: org:member
 - Route: `/o/:org/people`
@@ -745,45 +744,38 @@ Steps and endpoints: `04-crypto.md` §5.14, `03-api.md` §4.1a.
 
 ### 4.0 Situation view (home of an organization, `/o/:org`, KOR-39, ADR-076)
 
-The home of an organization shows ONE overview of all tasks, across every organization of the user and every
-workgroup they read (2026-12-01: "ich brauche eine grosse übersicht aller tasks, nicht zwei").
-In this order: the
-overview with the link to the subscriptions in its head, "New task" (the composer), the list of the chosen tile.
+Home (`/o/:org`, `HomeScreen.tsx`, `home.screen`) is a calm landing page in the form of the DFX Work prototype's Home (rule [E-70](../KONZEPT.md#e-70), [ADR-796](../adr/796-calm-pages.md), §12.3c).
+It shows, in this order, and nothing else:
+
+1. the head `home.head`: the heading "Home", "Capture task" (`home.capture`, the capture form of "Tasks", `/o/:org/tasks?capture=1`, while the user may write a workgroup) and "New task with agent" (`home.new.toggle`);
+2. the composer of §4.1 (`home.new`, `home.new.panel`) with its context line, the suggestions and "Optimize processes", open while the organization has no task yet or the address names `?new=1`, closed with `?new=0`;
+3. the organization card (`home.org-card`, `OrgCard.tsx`): the name of the organization, the hub's number of its open tasks (`home.org-card.open`), "Members" and the five task states as tiles (`home.org-card.tiles`): "Waiting for merge", "Waiting", "Running", "No agent" and "Finished today";
+4. the card "Model availability" (`home.availability`, `ModelAvailability.tsx`): the figure of net free of "DFX Workspace", the usable subscriptions, the next release and the trend of the last 24 hours with its preview;
+5. the cards "Waiting for you" (`home.card.waiting`) and "My tasks" (`home.card.mine`, `HomeCards.tsx`), each a table of the first tasks with "Show all";
+6. one quiet line (`home.links`): the link "Situations" (`home.situations`) to the sub-page `/o/:org/situation`, and the line of the milestones (`home.milestones`) while one is open.
+
+The page's opening summary is the five tiles of the organization card, five figures (C14).
+A tile is the switch of its list in the card (`home.org-card.result`): the hub's filter `work_state` of the state, for "Finished today" its filter `done_today`, the rows of the card table of the task list.
+"Model availability" is a card of its own, not part of the summary.
+The situations of the open tasks (below) are not shown on Home: their one place is the sub-page `/o/:org/situation?show=<tile>`, which Home links once ("Situations"; rule E-61, §12.3b).
+An address of the situation view of before leads there: `/o/:org?show=<tile>` to `/o/:org/situation?show=<tile>`, `/o/:org?by=person` to `/o/:org/people` (§4.0a), and `?by=person` wins where an address holds both.
 This is the start page while the feature `start_net_free` (`src/agent_hub/features.json`) is off.
 While it is on, `/o/:org` shows the start page of net free instead ("Start page of net free" at the end of this section, [ADR-1189](../adr/1189-start-page-net-free.md)); the sub-pages `/o/:org/situation` and `/o/:org/people` stay in both states.
 
-- **A calm page** (rule [E-70](../KONZEPT.md#e-70), [ADR-796](../adr/796-calm-pages.md), §12.3c; work package WP-1 of
-  [calm-pages-work-packages.md](../calm-pages-work-packages.md)).
-  The summary shows six figures, the situations that
-  need a person (`answer`, `person`, `merge`, `decision`, `stuck`, `result`); the number is the switch of its list,
-  and the hint of the chosen situation stands below the heading of that list.
-  The other situations (`paused`, `todo`, `working`) and "Finished today" stand behind the quiet
-  control "More situations" (`overview.more`, open while one of them is shown), each a line with its number, name and
-  hint; none is removed.
-  The other organizations a number counts stand behind "In other organizations"
-  (`overview.elsewhere`).
-  "New task" (`home.new`, `?new=1`) is one control right below the summary, reachable without
-  scrolling, that opens the composer of §4.1 with its context line, the suggestions and "Optimize processes" (the
-  composer with its model, device and attachment controls is a third of a screen); it stands open while the
-  organization has no task yet.
-  The list shows the first ten entries of the chosen tile and
-  the link "Show all {n}" with the hub's number of this organization to the sub-page
-  `/o/:org/situation?show=<tile>`: every task of the tile in the sub-page shell (`FullListPage`) with the way back, a
-  search over the titles of the loaded entries (sealed, so the browser searches them; `#q=`), the order (the hub's or
-  by title, `?sort=title`) and the shared windowed list (`attention.list`, §12.4) that loads the hub's next page on
-  request ("Load more").
-  An entry is one line: the
-  title once, as the link to the task, the card's one state, and since when as a relative time or a duration (never
-  milliseconds, C7).
-  Its detail, closed until it is asked for (its control reads "Next step" when the entry has one,
-  else "Details"): the other columns of a task row (the agent's handle – its name only when a person gave it one, the
-  automatic name is the title again –, the working modes, the ticket fields, workgroup, owner, last activity), the
-  exact time, the pull requests with "Fix conflicts", the next step and the agent tree.
-  `?by=person` stays a view of
-  the same page: the first ten people, and "Show all {n}" to the sub-page `/o/:org/people` (§4.0a); an agent of a
-  person is the same kind of line.
+- **The sub-page of the situations** (`/o/:org/situation?show=<tile>`, `HomeSituationScreen`, `home.situation`; work package WP-1 of [calm-pages-work-packages.md](../calm-pages-work-packages.md)) shows ONE overview of all tasks, across every organization of the user and every workgroup they read (2026-12-01: "ich brauche eine grosse übersicht aller tasks, nicht zwei").
+  It stands in the sub-page shell (`FullListPage`) with the way back "Home" to `/o/:org`.
+  Its introduction holds, in this order, the overview (`overview`), what the shown situation means (`home.situation.hint`) and its numbers (`home.situation.scope`).
+  The overview shows six figures, the situations that need a person (`answer`, `person`, `merge`, `decision`, `stuck`, `result`); the number is the switch of the list below.
+  The other situations (`paused`, `todo`, `working`) and "Finished today" stand in the open below "More situations" (`overview.more`), each a line with its number, name and hint; none is removed.
+  The other organizations with tasks of the shown situation stand in "In other organizations" (`overview.elsewhere`), each a link to the same sub-page there.
+  The switch "By person" leads to `/o/:org/people` (§4.0a).
+  For "Needs a decision" the introduction also holds the link "Show all {n} subscriptions that need you" (`home.situation.subscriptions`) to "My subscriptions" with the hub's number.
+  The list is every task of the situation in this organization: a search over the titles of the loaded entries (sealed, so the browser searches them; `#q=`), the order (the hub's or by title, `?sort=title`) and the shared windowed list (`attention.list`, §12.4) that loads the hub's next page on request ("Load more").
+  An entry is one line: the title once, as the link to the task, the card's one state, and since when as a relative time or a duration (never milliseconds, C7).
+  Its detail is closed until it is asked for; its control reads "Next step" when the entry has one, else "Details".
+  The detail holds the other columns of a task row (the agent's handle – its name only when a person gave it one, the automatic name is the title again –, the working modes, the ticket fields, workgroup, owner, last activity), the exact time, the pull requests with "Fix conflicts", the next step and the agent tree.
 
-- **One overview of all tasks** first, at the very top (`core/attention/tiles.ts`; the counting of
+- **One overview of all tasks** at the top of the sub-page of the situations (`core/attention/tiles.ts`; the counting of
   contracts/changes/HOME-COUNTS.md): one set of tiles with one way of counting, over every organization of the user
   as the hub sums them (`GET /v1/me/attention/summary`, HOME-TOTALS, rule E-58: the page shows the hub's `total`,
   `open_total` and each org's counters and adds nothing up but the subscriptions of "Needs a decision") – one tile per
@@ -1141,9 +1133,9 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      notification `subscription.attention`, §6.2); every login starts a new check when the provider's one ran out.
      The
      subscriptions that ask for a login or a check stand at the top of the list of the tile "Needs a decision" on the
-     home page (§4.0; the longest waiting first, counted in the number of that tile but not in the sum of the open tasks,
-     they are no task; at most three of them there, then the link "Show all {n} subscriptions that need you" to this
-     page with the hub's number, `attention.subscriptions.all`) as long as the hub names the need; a `subscription.attention`
+     sub-page of the situations (§4.0; the longest waiting first, counted in the number of that tile but not in the sum of the open tasks,
+     they are no task; at most three of them there, and above the list the link "Show all {n} subscriptions that need you" to this
+     page with the hub's number, `home.situation.subscriptions`) as long as the hub names the need; a `subscription.attention`
      notification arriving live (the stream is opened with `account=1`) loads them again at once.
      The list holds the rows whose key the hub names in `owner_requests` of its summary (`ownerAsks`); only while the hub names none (an older hub, or its summary not read) the rows whose status asks.
      The tile's number beside it is the hub's `subscription_requests`, counted by the hub's same rule without the names.
@@ -1266,11 +1258,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   - Below the landing page's list, what the usage through DFX access is, with the link to the page "Credit and usage"
     of the active organization (`/o/:org/billing`), its one place, where it is shown per person (ADR-083 §2, ADR-642).
 - **The list of a tile**: "Needs a decision" longest waiting first, the others newest first.
-  The start page shows its
-  first ten entries in the calm overview list (`OverviewList` of §12.3c, as the first people of "By person" and the
-  first rows of the task lists) and, where the hub counts more than ten tasks of the list in this organization, "Show all {n}"
-  with that number: the tasks alone, which is what the sub-page lists (the subscriptions above the tasks of "Needs a
-  decision" are no entries of the list and lead to "My subscriptions"); the full list on the sub-page is the shared windowed list of §12.4 (`attention.list`), paged by
+  The sub-page of the situations shows every entry of it (the subscriptions above the tasks of "Needs a
+  decision" are no entries of the list and lead to "My subscriptions") in the shared windowed list of §12.4 (`attention.list`), paged by
   the hub (50 per page, "Load more" on request; at most 50 entries in the DOM, moved by 25);
   an empty list shows one short line.
   It carries no number of its own: the tile does.
@@ -1345,7 +1334,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   (the hub's `since_kind`), never the tile the card stands in: "Running for 5 min" (`working`), "Starting for …", "Waiting for …" (`question`,
   `assigned`), "Failed for …" (`failed`), "Paused for …", "Finished 14:05" (`result`, `closed`), "Captured 14:05"
   (`none`); the subagents only while the agent works.
-  Each tile of the start page holds the tasks of one situation
+  Each tile of the sub-page of the situations holds the tasks of one situation
   (HOT-53, the table above), and its words are those of its cards: "Stuck" holds the cards "Failed", "Paused" the cards
   "Paused", "No agent started" the cards "No agent started", "Waiting for the merge" the cards "Waiting for the merge",
   "Result ready" the cards "Result ready – waiting for you"; "Running" holds "Agent is working" and "Starting",
@@ -1387,8 +1376,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   Its second sentence, as conditional as the task's line (§5.1c): "A higher urgency on the task lifts the pause at once when the quota reaches its threshold, and “Urgent” always does." / "Eine höhere Dringlichkeit in der Aufgabe hebt die Pause sofort auf, wenn das Kontingent ihre Schwelle erreicht, „Dringend“ immer."
   The urgency is raised in the task's fields (§5.2b), which the entry's title opens; a raise whose new threshold the figure reaches at that moment, and always a raise to `urgent`, releases the task at once; a figure that reaches the threshold only later releases it after the minimum hold (ADR-1148 §3).
   Users without write access see the entry without controls.
-- **New task**: right below the overview stands the one control "New task" (`home.new`, `?new=1`), which opens the
-  composer of §4.1 in a compact form (context line with the workgroup selector and the prompt field); it stands open
+- **New task**: "New task with agent" in the head of Home (`home.new.toggle`) is the one control of the composer
+  of §4.1 (`home.new`, `?new=1`), right below the head (context line with the workgroup selector and the prompt field); it stands open
   while the organization has no task yet, so a new task is always one step away.
   Its suggestion chips are shown while the
   organization's counters count no open task and none finished today, otherwise behind "Suggestions".
@@ -1398,39 +1387,34 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   second); works fully on a phone (single column, controls
   ≥ 44 px).
 - **Start page of net free** ([ADR-1189](../adr/1189-start-page-net-free.md); the owner, 2026-12-14: „Netto frei (DFX Workspace) 8,1 % diese zahl gehört auf die startseite.“).
-  While the feature `start_net_free` is on, `/o/:org` shows the page `home.netfree` instead of the situation view above.
-  Of the situation view only its summary stands there, as numbers without a single task (item 4).
+  While the feature `start_net_free` is on, `/o/:org` shows the page `home.netfree` (`NetFreeScreen.tsx`) instead of Home above: the same Home in the form of the DFX Work prototype, without the composer.
   The page shows, in this order, and nothing else:
-  1. the heading "Home" for screen readers only (`sr-only`), the page's one heading of level 1;
-  2. the summary `home.netfree.overview` with one figure, "Net free (DFX Workspace)" (`home.netfree.overview.figure.free`): the hub's headline of the category "DFX Workspace" in the percentage of the locale ("8,1 %"), "–" while the hub names none;
-  3. the chart "Net free over time" (`home.netfree.chart`) with the range, "Preview", the legend and the (i), in the general variant (no switch "Fable" and no chart "Token use per hour") and in the compact form below;
-  4. the overview of the tasks (`home.netfree.tasks`): the heading "All tasks" with the hub's open total in its line, the first five situations that need a person as figures, "Result ready" first and the others with "Finished today" behind "More situations", each number a link to `/o/:org/situation?show=<tile>`; no task and no list.
+  1. the head `home.head`: the heading "Home", "Capture task" (`home.capture`) and "New task with agent" (`home.new.toggle`), a link to `/o/:org?new=1`, both while the user may write a workgroup;
+  2. the organization card (`home.org-card`) with the five task states as tiles, as on Home;
+  3. the card "Model availability" (`home.availability`), as on Home: the figure of net free of "DFX Workspace" in the percentage of the locale, the usable subscriptions, the next release, the trend of the last 24 hours and the link "AI subscriptions" to "My subscriptions" (`home.availability.subscriptions`);
+  4. the cards "Waiting for you" (`home.card.waiting`) and "My tasks" (`home.card.mine`), as on Home;
+  5. one quiet line (`home.links`) with the link "Situations" (`home.situations`) to the sub-page `/o/:org/situation`;
+  6. the part `home.devices`, while the feature `start_device_capacity` is on as well (below).
 
-  No link to "My subscriptions" stands on the page.
-  The summary stands in its inline form in one compact row with the range and "Preview" of the chart (`home.netfree.chart.head`, wrapping where the width ends), whose controls keep their 44 px.
-  The chart stands in its compact form: no milestones "When free again – without further use", and the control "Data table" out of sight (`sr-only`) until it has the keyboard focus or the table is open.
-  So the page opens with six figures (C14): the figure of net free and five situations; the open total is the sentence beside the heading, as on the situation view, not a figure of the summary.
+  The page opens with five figures (C14): the five tiles of the organization card; "Model availability" is a card of its own, not part of the summary.
+  The situations of the open tasks stand only on their sub-page, which "Situations" opens.
 
-  While the feature `start_device_capacity` is on as well (and `device_capacity_charts`, [ADR-1291](../adr/1291-device-capacity-on-the-start-page.md); the owner, 2026-12-15: „das sind die 2 wichtigsten Kernmarken“), the page names its two parts by headings of level 2 and shows the devices between the chart and the overview of the tasks.
-  The heading "Subscriptions: net free" (`home.netfree.heading`) stands above item 2.
-  After item 3 stands the part `home.devices`: the heading "Devices: net free" (`home.devices.heading`) with the link "Open monitoring" to `/o/:org/monitoring` (`home.devices.link`), the chart "Net free over time" of the devices and below it the two hourly charts of the used device capacity.
+  While the feature `start_device_capacity` is on as well (and `device_capacity_charts`, [ADR-1291](../adr/1291-device-capacity-on-the-start-page.md); the owner, 2026-12-15: „das sind die 2 wichtigsten Kernmarken“), the part `home.devices` stands last.
+  It holds the heading "Devices: net free" (`home.devices.heading`, level 2) with the link "Open monitoring" to `/o/:org/monitoring` (`home.devices.link`), the chart "Net free over time" of the devices and below it the two hourly charts of the used device capacity.
   Each is the component of the monitoring page (§9.1) with its read, its range switch and its range in the address, open.
   The part belongs to the lazily loaded chunk of the screens like the start page (§12.2), and its chart code loads on first use; it reads `GET /v1/monitoring/capacity` and `GET /v1/monitoring/runner-hours` with the rights of the monitoring page, and shows nothing while the organization's log is not verified for the user.
 
-  The page reads what "My subscriptions" reads, with the same rights (`GET /v1/me/subscriptions`, `GET /v1/me/subscriptions/summary` with the window of the range), and the counters of the situation view (`GET /v1/me/attention/summary`), and nothing more.
-  The components `useSubscriptionsRead`, `useFreeFigure` and `NetFreeChart` of `web/src/ui/subscriptions/NetFree.tsx` are those of "My subscriptions", and nothing is computed in the browser.
-  The numbers of the tasks are those of the tiles of the situation view (`useAcross`, `tileCount`).
-  "My subscriptions" keeps the full form of the chart: the milestones and the control "Data table" in sight.
-  Until the list and its figures are there it says "Loading the subscriptions…"; a failed read shows its reason and "Reload"; a user without a subscription sees the empty text of "My subscriptions" (`home.netfree.empty`), and no figure and no chart; a locked session signs in again.
-  The overview of the tasks stands in each of these states but the sign-in, with "–" for each number while the counters are not there.
+  "Model availability" reads what "My subscriptions" reads, with the same rights (`GET /v1/me/subscriptions`, `GET /v1/me/subscriptions/summary` with the course of 24 hours, `useSubscriptionsRead`), and nothing is computed in the browser.
+  Until its figures are there the card says "Loading the subscriptions…"; a failed read shows its reason and "Reload"; a user without a subscription sees the empty text of "My subscriptions" (`home.availability.empty`); a locked session signs in again.
+  The tiles and the cards read the counters and lists of the task list (`GET /v1/orgs/{org}/tasks/counts`, the hub's filters `work_state`, `done_today`, `mine` and `overview`).
   An address of the situation view leads to the sub-page of its list: `/o/:org?show=<tile>` to `/o/:org/situation?show=<tile>`, `/o/:org?by=person` to `/o/:org/people`.
   An address with both, `/o/:org?show=<tile>&by=person`, leads to `/o/:org/people`, as "By person" won on the situation view.
-  `/o/:org?new=1` leads to "New task" of the workgroup the composer of the situation view preselected, `/o/:org/w/<wg>?new=1` (§5.1): the default workgroup, else the first one the user may write; a user who may write none stays on the page.
+  `/o/:org?new=1` leads to "New task" of the workgroup the composer of Home preselects, `/o/:org/w/<wg>?new=1` (§5.1): the default workgroup, else the first one the user may write; a user who may write none stays on the page.
   What the situation view offered stays reachable (ADR-1189 §5):
-  - the situations with their numbers on the start page itself (above), their one place, each linking its sub-page, whose way back "Home" leads to `/o/:org`;
+  - the situations with their numbers on their sub-page `/o/:org/situation?show=<tile>`, their one place, linked by "Situations", whose way back "Home" leads to `/o/:org`;
   - "By person" on "Tasks" (§5.1a), its sub-page with the way back "All tasks" to `/o/:org/tasks`;
   - the link to "My subscriptions": its navigation entry;
-  - what each situation means (`attention.overview.hint.<tile>`), beside each situation behind "More situations" of the start page and below the heading of the sub-page `/o/:org/situation?show=<tile>` (`home.situation.hint`), through the component of the situation view (`TileHint`);
+  - what each situation means (`attention.overview.hint.<tile>`), beside each situation below "More situations" of the sub-page and below the heading of the sub-page `/o/:org/situation?show=<tile>` (`home.situation.hint`), through the component of the situation view (`TileHint`);
   - the link to the task dashboard (`home.dashboard`): the navigation entry "Tasks" (`shell.nav.work`, `shell.bottom.tasks`), which opens the same page `/o/:org/tasks`;
   - the link to the open tasks by responsible person (`home.dashboard.people`, `/o/:org/tasks/all?group=person`): the full list `/o/:org/tasks/all` from the figure of all tasks on "Tasks" (`tasks.summary.link.total`), with the grouping by responsible person of its control "Group by" (`tasks.group.by`) while work management is on;
   - the name of the organization of the composer's context line (`home.org`): the organization switcher of the header (`org-switcher.current`);
