@@ -1330,6 +1330,14 @@
       "group": "read"
     },
     {
+      "action": "workgroup.release_approval",
+      "group": "pr"
+    },
+    {
+      "action": "read.workgroup.release_approvals",
+      "group": "read"
+    },
+    {
       "action": "mac_booking.book",
       "group": "settings"
     },

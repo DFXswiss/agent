@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/workgroup.release_approval.json",
+  "title": "audit detail workgroup.release_approval",
+  "description": "detail of audit rows with action workgroup.release_approval: a person approved exactly one head of a pull request into a release base with an approval passkey (ADR-1684); passkey_id names the passkey as auth.passkey_add names it (its b64u credential ID, or sha256:<32 hex> of a long one); the approval is target_id (target_kind release_approval), whose record names the repository, the number, the base and the head - no repository or branch name in the audit. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "passkey_id": {
+      "type": "string",
+      "pattern": "^(?:[A-Za-z0-9_-]{1,128}|sha256:[0-9a-f]{32})$"
+    }
+  },
+  "required": [
+    "passkey_id"
+  ],
+  "additionalProperties": false
+}

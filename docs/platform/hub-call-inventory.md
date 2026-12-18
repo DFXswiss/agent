@@ -952,6 +952,17 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Volume: the core pull requests' timing scene (50 repositories with 1,000 pull requests each, about 303,000 task links), 1,000 pull requests of `dfxswiss/agent` linked to the measured task, 100,401 merge requests (98,000 of other workgroups, 500 live of the measured one) and 10,298 merge grants (10,000 of other workgroups).
 - Measured: 2026-12-18 by #1660 at the hub, from the request handed to the application to the last byte, in the test `tests/platform/hub/merging/test_merging_timing.py` on a work VM with 4 cores and PostgreSQL 16.
 
+### M50
+
+- Calls: the two routes of release approvals (ADR-1684), 200 requests each after 20 warm ones, slowest / p99 / median in ms over three runs; 0 of 1,800 over 100 ms.
+- `GET /v1/workgroups/{wg}/release-approvals` (the newest 100 of 198 approvals of the current head, `cut`, and the count over all of them): 7.1 / 6.1 / 4.4, 5.7 / 5.7 / 4.4 and 5.6 / 5.6 / 4.4.
+- `POST /v1/workgroups/{wg}/release-approvals`: a new approval of a fresh head with its signature check and audit row 8.1 / 7.6 / 5.3, 9.0 / 8.3 / 5.1 and 7.5 / 7.3 / 5.1; the same approval again (unchanged) 7.3 / 7.3 / 5.2, 6.7 / 6.6 / 4.7 and 11.5 / 9.2 / 4.4.
+- Statements, each one as the hub records it (`agent_hub.http.timing`), every one below 100 ms: the slowest of the GET 2.52 ms (the signed request's key lookup), of a new approval 1.70 ms (the reader's facts of the pull request), of the repetition 0.83 ms.
+- The statements of `hub.release_approval` itself: the count of the approvals that count at most 0.88 ms, the list of the head at most 0.95 ms, the insert at most 0.42 ms.
+- Volume: the core pull requests' timing scene (50 repositories with 1,000 pull requests each, about 303,000 task links) and 1,000 pull requests of `dfxswiss/agent` into `main` linked to the measured task.
+- Beside them 10,199 release grants, 20,199 approval passkeys and 101,699 release approvals (100,000 of other organizations, 1,000 of other pull requests, 500 of older heads of the measured pull request, 198 of its current head).
+- Measured: 2026-12-18 by #1684 at the hub, from the request handed to the application to the last byte, in the test `tests/platform/hub/merging/test_release_approvals_timing.py` on a work VM with 4 cores (aarch64) and PostgreSQL 16.
+
 ## Partly measured
 
 A call measured per request only on an older version of its code, only before its repair, only on a small scene, or only as a percentile: neither a violation of the current code nor held at a volume like production's.
@@ -1749,6 +1760,8 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/workgroups/{wg}/pr-links/{epoch}/{tag}` | browser | plain | not measured |
 | PUT | `/v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee` | browser | plain | not measured |
 | PUT | `/v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge` | browser | plain | partly measured [P8](#p8) |
+| GET | `/v1/workgroups/{wg}/release-approvals` | browser | plain | holds [M50](#m50) |
+| POST | `/v1/workgroups/{wg}/release-approvals` | browser | plain | holds [M50](#m50) |
 | GET | `/v1/workgroups/{wg}/tasks` | browser | plain | violation [V16](#v16) |
 | POST | `/v1/workgroups/{wg}/vms/{vm}/switch` | browser | plain | not measured |
 | GET | `/v1/wraps` | browser | plain | not measured |

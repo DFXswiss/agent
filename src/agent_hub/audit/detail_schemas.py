@@ -3343,6 +3343,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.workgroup.pr_involvement": {"properties": {}, "required": []},
     "read.workgroup.pr_link": {"properties": {}, "required": []},
     "read.workgroup.pr_links": {"properties": {}, "required": []},
+    "read.workgroup.release_approvals": {"properties": {}, "required": []},
     "read.workgroup.tasks": {"properties": {}, "required": []},
     "read.wraps": {"properties": {}, "required": []},
     "relay_grant.put": {
@@ -4847,6 +4848,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ],
         },
         "required": ["person_id", "until"],
+    },
+    "workgroup.release_approval": {
+        "properties": {"passkey_id": [{"type": "string", "pattern": "^(?:[A-Za-z0-9_-]{1,128}|sha256:[0-9a-f]{32})$"}]},
+        "required": ["passkey_id"],
     },
     "wrap.put": {
         "properties": {

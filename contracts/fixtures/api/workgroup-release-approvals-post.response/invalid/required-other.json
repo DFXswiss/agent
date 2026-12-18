@@ -1,0 +1,14 @@
+{
+  "approval": {
+    "id": "0193002d-0000-7000-8000-000000000091",
+    "repo": "dfxswiss/agent",
+    "number": 1684,
+    "base": "main",
+    "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "credential_id": "AQIDBA",
+    "approved_by": "0193002d-0000-7000-8000-000000000030",
+    "created_at": "2026-12-18T19:00:00.000Z"
+  },
+  "valid": 2,
+  "required": 1
+}

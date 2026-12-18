@@ -1,0 +1,121 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-release-approvals.response.json",
+  "title": "GET /v1/workgroups/{wg}/release-approvals response",
+  "description": "Body of a successful response to GET /v1/workgroups/{wg}/release-approvals (ADR-1684): the pull request as the hub's reader keeps it (base, head_sha, state; release true for a release base), the SSHSIG namespace and the message an approval of its current head signs (the browser builds the WebAuthn challenge from them as the SSHSIG signed-data blob), the newest 100 approvals of that head, newest first, each with counts (it counts for a merge of this workgroup now), cut when older approvals were left out, valid the approvals of distinct passkeys that count (as the merge executor counts them) and required the number a merge into a release base needs (2).",
+  "type": "object",
+  "properties": {
+    "repo": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}$"
+    },
+    "number": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "base": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._/-]{1,255}$"
+    },
+    "head_sha": {
+      "type": "string",
+      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+    },
+    "state": {
+      "type": "string",
+      "pattern": "^[a-z_]{1,40}$"
+    },
+    "release": {
+      "type": "boolean"
+    },
+    "namespace": {
+      "type": "string",
+      "const": "dfx-release"
+    },
+    "message": {
+      "type": "string",
+      "maxLength": 512
+    },
+    "approvals": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "repo": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}$"
+          },
+          "number": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "base": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._/-]{1,255}$"
+          },
+          "head_sha": {
+            "type": "string",
+            "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+          },
+          "credential_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{2,1364}$"
+          },
+          "approved_by": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "created_at": {
+            "$ref": "../common.json#/$defs/time"
+          },
+          "counts": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "repo",
+          "number",
+          "base",
+          "head_sha",
+          "credential_id",
+          "approved_by",
+          "created_at",
+          "counts"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 100
+    },
+    "cut": {
+      "type": "boolean"
+    },
+    "valid": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "required": {
+      "type": "integer",
+      "const": 2
+    }
+  },
+  "required": [
+    "repo",
+    "number",
+    "base",
+    "head_sha",
+    "state",
+    "release",
+    "namespace",
+    "message",
+    "approvals",
+    "cut",
+    "valid",
+    "required"
+  ],
+  "additionalProperties": false
+}

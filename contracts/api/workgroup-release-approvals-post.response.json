@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-release-approvals-post.response.json",
+  "title": "POST /v1/workgroups/{wg}/release-approvals response",
+  "description": "Body of a successful response to POST /v1/workgroups/{wg}/release-approvals (ADR-1684): the approval, new or the same passkey's earlier one of the same head, valid the approvals of distinct passkeys of that head that count for a merge of this workgroup now (as the merge executor counts them), and required the number a merge into a release base needs (2).",
+  "type": "object",
+  "properties": {
+    "approval": {
+      "$ref": "objects.json#/$defs/release_approval"
+    },
+    "valid": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "required": {
+      "type": "integer",
+      "const": 2
+    }
+  },
+  "required": [
+    "approval",
+    "valid",
+    "required"
+  ],
+  "additionalProperties": false
+}

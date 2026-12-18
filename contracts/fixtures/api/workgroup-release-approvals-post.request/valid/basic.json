@@ -1,0 +1,8 @@
+{
+  "repo": "DFXswiss/agent",
+  "number": 1684,
+  "base": "main",
+  "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "credential_id": "AQIDBA",
+  "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lH\n-----END SSH SIGNATURE-----\n"
+}

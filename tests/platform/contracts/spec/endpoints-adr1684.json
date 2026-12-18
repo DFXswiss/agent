@@ -1,0 +1,28 @@
+{
+  "description": "Endpoints added by ADR-1684 (contracts/changes/ADR-1684.md): the two-key release approvals a merge into a release base needs (03-api.md section 4.5).",
+  "rights": [
+    "wg:read",
+    "wg:write"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/workgroups/{wg}/release-approvals",
+      "rights": [
+        "wg:read"
+      ],
+      "section": "4.5"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workgroups/{wg}/release-approvals",
+      "rights": [
+        "wg:write"
+      ],
+      "section": "4.5"
+    }
+  ]
+}

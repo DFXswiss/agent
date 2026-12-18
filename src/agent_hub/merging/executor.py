@@ -11,10 +11,12 @@
   nothing and writes nothing. A running request whose lease ran out returns to `queued` with one more attempt.
 - **Revalidated right before the write** (`revalidate`, in this order): a requested cancellation ends it `cancelled`;
   a freeze puts it back to `queued` without an attempt; else it ends `refused` with `rights_lost`, `grant_revoked`,
-  `order_ended`, `switch_off`, `pull_unknown`, `not_open`, `base_mismatch`, `stale_head`, `assessment_unavailable`,
-  `policy_changed`, or `assessment_failed` when the decision engine does not pass exactly this head with the pinned
-  policy version. The checks run once before the assessment and once after it; the second time also renews the lease,
-  which must still hold, so the write starts with a full lease (the writer answers within `policy.ANSWER_SECONDS`).
+  `order_ended`, `switch_off`, `pull_unknown`, `not_open`, `base_mismatch`, `stale_head`, `release_approvals_missing`
+  (a release base without `release_approvals.REQUIRED` valid approvals of distinct passkeys of exactly the pinned head,
+  ADR-1684), `assessment_unavailable`, `policy_changed`, or `assessment_failed` when the decision engine does not pass
+  exactly this head with the pinned policy version. The checks run once before the assessment and once after it; the
+  second time also renews the lease, which must still hold, so the write starts with a full lease (the writer answers
+  within `policy.ANSWER_SECONDS`).
 - **One write**: the writer gets the pinned head as GitHub's expected head SHA, so GitHub itself refuses a moved head.
   An unclear answer or a lost lease is never written again blindly: the request returns to `queued`, and every later
   attempt first asks the writer whether the pull request is already merged at the pinned head and then ends `merged`
@@ -24,7 +26,7 @@
 
 What stays open between the second check and the write (a cancel, a revoke or a freeze in that moment) is not honoured;
 GitHub's expected head still refuses a moved head. Nothing here runs inside a request; every statement is keyed by an
-index (`20261218170000_merge_requests`).
+index (`20261218170000_merge_requests`, `20261218190614_release_approvals`).
 """
 
 from __future__ import annotations
@@ -39,7 +41,7 @@ import psycopg
 from psycopg_pool import ConnectionPool
 
 from agent_hub.crypto.ids import uuid7
-from agent_hub.merging import freeze, grants, policy, requests
+from agent_hub.merging import freeze, grants, is_release, policy, release_approvals, requests
 from agent_hub.merging.policy import Assessment, Assessor, Pinned, Writer, Written
 from agent_hub.orgs import rights
 
@@ -155,13 +157,23 @@ def _facts(connection: Connection, row: tuple[Any, ...]) -> str | None:
     return None
 
 
+def _approvals(connection: Connection, row: tuple[Any, ...], now: datetime) -> str | None:
+    """`release_approvals_missing` for a release base whose pinned head lacks the valid approvals of ADR-1684 (one
+    indexed statement), None for any other base or with enough of them."""
+    if not is_release(str(row[BASE])):
+        return None
+    org, wg, repo, number, base, head = row[ORG], row[WG], row[REPO], row[NUMBER], row[BASE], row[HEAD]
+    count = release_approvals.valid(connection, org=org, wg=wg, repo=repo, number=number, base=base, head=head, now=now)
+    return None if count >= release_approvals.REQUIRED else "release_approvals_missing"
+
+
 def revalidate(connection: Connection, row: tuple[Any, ...], now: datetime, assessor: Assessor) -> str | None:
     """The first reason the claimed request may not be written now (module docstring), None when every check holds."""
     if row[CANCEL]:
         return "cancelled"
     if freeze.frozen(connection, row[ORG]):
         return REQUEUED
-    reason = _authority(connection, row, now) or _facts(connection, row)
+    reason = _authority(connection, row, now) or _facts(connection, row) or _approvals(connection, row, now)
     if reason is not None:
         return reason
     current = assessor.version(connection, row[REPO], row[BASE])

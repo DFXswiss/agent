@@ -3670,6 +3670,44 @@
     },
     {
       "method": "GET",
+      "path": "/v1/workgroups/{wg}/release-approvals",
+      "name": "workgroup-release-approvals",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "wg:read"
+      ],
+      "path_params": {
+        "wg": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/workgroup-release-approvals.request.json",
+      "response": "api/workgroup-release-approvals.response.json",
+      "read_resource": "workgroup.release_approvals",
+      "streaming": false,
+      "owner": "ADR-1684"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workgroups/{wg}/release-approvals",
+      "name": "workgroup-release-approvals-post",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "wg:write"
+      ],
+      "path_params": {
+        "wg": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/workgroup-release-approvals-post.request.json",
+      "response": "api/workgroup-release-approvals-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1684"
+    },
+    {
+      "method": "GET",
       "path": "/v1/workgroups/{wg}/merge-requests",
       "name": "workgroup-merge-requests",
       "section": "4.5",

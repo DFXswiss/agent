@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-release-approvals-post.request.json",
+  "title": "POST /v1/workgroups/{wg}/release-approvals request",
+  "description": "Body of POST /v1/workgroups/{wg}/release-approvals (ADR-1684): the caller approves exactly head_sha of pull request number of repo (one of the eight repositories of the mandate, any case) into the release base base (staging, main) with the approval passkey credential_id (base64url without padding, an active approval passkey of the caller). signature is the armored SSHSIG of type webauthn-sk-ecdsa-sha2-nistp256@openssh.com in the namespace dfx-release over the message the GET of the same path answers (dfx-release-approval/v1, repo in lower case, pull, base, head, each on its own line). The same passkey's approval of the same head again changes nothing.",
+  "type": "object",
+  "properties": {
+    "repo": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"
+    },
+    "number": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "base": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._/-]{1,255}$"
+    },
+    "head_sha": {
+      "type": "string",
+      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+    },
+    "credential_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{2,1364}$"
+    },
+    "signature": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 16384
+    }
+  },
+  "required": [
+    "repo",
+    "number",
+    "base",
+    "head_sha",
+    "credential_id",
+    "signature"
+  ],
+  "additionalProperties": false
+}

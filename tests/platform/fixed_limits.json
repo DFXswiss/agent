@@ -3146,7 +3146,8 @@
    "/$defs/sprint_health/properties/tasks/properties/total/maximum": "integer",
    "/$defs/task_reader/properties/points_children/anyOf/0/maximum": "integer",
    "/$defs/task_reader/properties/points_total/anyOf/0/maximum": "integer",
-   "/$defs/merge_request/properties/attempts/maximum": "retry"
+   "/$defs/merge_request/properties/attempts/maximum": "retry",
+   "/$defs/release_approval/properties/number/maximum": "integer"
   },
   "contracts/api/operation-get.response.json": {
    "/properties/transitions/maxItems": "answer"
@@ -4720,6 +4721,14 @@
   },
   "contracts/audit/pr.merge_request.json": {
    "/properties/attempts/maximum": "retry"
+  },
+  "contracts/api/workgroup-release-approvals-post.request.json": {
+   "/properties/number/maximum": "integer"
+  },
+  "contracts/api/workgroup-release-approvals.response.json": {
+   "/properties/approvals/items/properties/number/maximum": "integer",
+   "/properties/approvals/maxItems": "page",
+   "/properties/number/maximum": "integer"
   }
  }
 }

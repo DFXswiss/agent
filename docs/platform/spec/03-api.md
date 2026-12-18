@@ -647,6 +647,14 @@ The platform never writes an allowed-signers list: a retired key's line is remov
 - Endpoint: `GET /v1/orgs/{org}/merge-freeze` / `PUT /v1/orgs/{org}/merge-freeze` **(ADR-1660, only while the switch `merge_requests` is on)**
   - Right: org:member / org:admin
   - Request → Response: → `merge_freeze` / `{frozen}` → `merge_freeze`: the emergency stop of every merge of the organization (`hub.merge_freeze`), never set by a session; it holds no text; audit `org.merge_freeze {frozen}`; read audit `read.org.merge_freeze`
+- Endpoint: `GET /v1/workgroups/{wg}/release-approvals?repo=&number=` / `POST …/release-approvals` **(ADR-1684, only while the switch `merge_requests` is on)**
+  - Right: wg:read / wg:write
+  - Request → Response: → `{repo, number, base, head_sha, state, release, namespace, message, approvals:[release_approval + counts], cut, valid, required}` / `{repo, number, base, head_sha, credential_id, signature}` → `{approval: release_approval, valid, required}`: the two approvals with passkeys a merge into a release base needs (`hub.release_approval`).
+    The GET answers the pull request as the hub's reader keeps it, the namespace `dfx-release` and the message an approval of its current head signs, the newest 100 approvals of that head (`cut` beyond) and `valid`, the approvals of distinct passkeys that count for a merge of the workgroup now.
+    An approval counts while its approval passkey is not retired, its person holds an open release grant of the workgroup for the repository and base and is an active member; `required` is 2.
+    The POST takes an armored `webauthn-sk` SSHSIG of an active approval passkey of the caller over that message.
+    Refusals: `400 request_invalid` at `/base` (no release base) or `/signature` (does not verify), `403 forbidden` (no active approval passkey of the caller) or reason `no_grant`, `404 not_found`, `409 conflict` reason `not_open`, `base_mismatch` or `stale_head`, a session `403 mode_needs_instruction`.
+    The same passkey's approval of the same head again changes nothing; audit `workgroup.release_approval {passkey_id}`; read audit `read.workgroup.release_approvals`
 - Endpoint: `GET /v1/workgroups/{wg}/mac-booking` / `POST …/mac-booking` / `PUT …/mac-booking/holder` / `POST …/mac-booking/end` **(ADR-1106, only while the switch `mac_booking` is on)**
   - Right: wg:read / wg:write / wg:write / wg:write
   - Request → Response: → `{booking, can_end, agents, hours, mac_hour_micro_usd, minimum_charge_micro_usd}` / `{session_id, hours}` → the same / `{booking_id, session_id}` → the same / `{booking_id}` → `{booking}`.

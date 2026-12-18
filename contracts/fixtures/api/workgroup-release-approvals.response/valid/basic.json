@@ -1,0 +1,26 @@
+{
+  "repo": "dfxswiss/agent",
+  "number": 1684,
+  "base": "main",
+  "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "state": "open",
+  "release": true,
+  "namespace": "dfx-release",
+  "message": "dfx-release-approval/v1\nrepo dfxswiss/agent\npull 1684\nbase main\nhead bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n",
+  "approvals": [
+    {
+      "id": "0193002d-0000-7000-8000-000000000091",
+      "repo": "dfxswiss/agent",
+      "number": 1684,
+      "base": "main",
+      "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "credential_id": "AQIDBA",
+      "approved_by": "0193002d-0000-7000-8000-000000000030",
+      "created_at": "2026-12-18T19:00:00.000Z",
+      "counts": true
+    }
+  ],
+  "cut": false,
+  "valid": 1,
+  "required": 2
+}

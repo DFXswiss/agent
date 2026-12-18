@@ -625,6 +625,9 @@ ADR1433_AUDIT = "workgroup.merge_order workgroup.merge_order_end"
 ADR1660_AUDIT = "workgroup.merge_grant workgroup.merge_grant_revoke org.merge_freeze pr.merge_request"
 """An admin sets or revokes a merge grant or freezes the organization's merges, and a merge request changes its state
 (ADR-1660, contracts/changes/ADR-1660.md)."""
+ADR1684_AUDIT = "workgroup.release_approval"
+"""A person approves one head of a pull request into a release base with an approval passkey (ADR-1684,
+contracts/changes/ADR-1684.md)."""
 URGENCY_HOLD_AUDIT = "session.urgency_held session.urgency_released"
 """ADR-1148 section 8 (contracts/changes/URGENCY-HOLD.md): the hub held a main session by its task's urgency while
 the free subscription quota of its organization was low, and released it."""

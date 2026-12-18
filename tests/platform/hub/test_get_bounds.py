@@ -343,6 +343,8 @@ BOUNDS: dict[str, str] = {
     "/v1/workgroups/{wg}/merge-grants": "capped:300",
     "/v1/workgroups/{wg}/merge-requests": "capped:600",
     "/v1/orgs/{org}/merge-freeze": ONE,
+    # ADR-1684: the newest `release_approvals.SHOWN` (100) approvals of the current head of one pull request, `cut`
+    "/v1/workgroups/{wg}/release-approvals": "capped:100",
     "/v1/workgroups/{wg}/pr-links": "paged",
     "/v1/workgroups/{wg}/pr-links/{epoch}/{tag}": ONE,
     # ADR-650: at most 1000 rows, 100 tasks and 200 sessions per task, each cut said with its `*truncated` flag
