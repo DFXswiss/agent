@@ -531,7 +531,7 @@ The runbook `docs/platform/runbooks/ci-controller.md` describes it.
   - What it is: The web client's release checks, lint, types, Vitest with its coverage thresholds and the build (4 to 7 minutes, so heavy).
   - Start by hand: `gh workflow run platform-web.yml --ref <branch>` (Actions -> platform-web -> Run workflow)
 - Suite: `platform-web-e2e`
-  - What it is: The Playwright suite of the web client against the real hub with the merged browser coverage gate (up to 90 minutes).
+  - What it is: The Playwright suite of the web client against the real hub in parallel shard jobs (up to 60 minutes each), then one job that checks the complete test inventory and runs the merged browser coverage gate and the volume gate.
   - Start by hand: `gh workflow run platform-web-e2e.yml --ref <branch>` (Actions -> platform-web-e2e -> Run workflow)
 
 ### Default CI budget

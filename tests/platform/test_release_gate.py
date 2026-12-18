@@ -62,7 +62,28 @@ JOBS = {
     "test.yml": ["pytest 1/4", "pytest 2/4", "pytest 3/4", "pytest 4/4", "timing", "pytest"],
     "platform-runner.yml": ["plan", "platform tests 1/39", "guest-linux / guest-linux", "combine"],
     "platform-web.yml": ["web", "vitest"],
-    "platform-web-e2e.yml": ["e2e"],
+    "platform-web-e2e.yml": [
+        "e2e unit coverage",
+        *(
+            f"e2e {shard}"
+            for shard in (
+                "volume-1",
+                "volume-2",
+                "volume-3",
+                "volume-mobile-1",
+                "volume-mobile-2",
+                "volume-mobile-3",
+                "devices-1",
+                "devices-2",
+                "mobile-devices",
+                "mobile-iphone-devices",
+                "main-1",
+                "main-2",
+                "performance",
+            )
+        ),
+        "e2e merge",
+    ],
 }
 """The jobs a green run of each workflow has (names as the jobs API gives them)."""
 NOT_STARTED_TEXT = "not started - the release gate starts it on the next event"
@@ -718,6 +739,57 @@ def test_the_required_run_is_green_on_a_failure_and_the_status_holds_the_merge(t
     assert run.cancels == []
     assert run.final() == "failure"
     assert run.description() == "platform-web-e2e: failed: failure; start a new run by hand"
+
+
+def _e2e_jobs(workflow: dict[str, Any]) -> list[str]:
+    """The job names of a run of platform-web-e2e.yml as GitHub gives them: each matrix entry of `shard` expanded."""
+    names = []
+    for job in workflow["jobs"].values():
+        shards = (job.get("strategy") or {}).get("matrix", {}).get("shard")
+        names += [job["name"].replace("${{ matrix.shard }}", shard) for shard in shards] if shards else [job["name"]]
+    return names
+
+
+def test_the_gate_requires_every_job_of_the_sharded_end_to_end_suite() -> None:
+    """REQUIRED_JOBS of the gate names exactly the jobs of platform-web-e2e.yml: the Vitest job, every shard of its matrix
+    and the job `merge` (and the fake runs of these tests have the same jobs)."""
+    workflow = yaml.safe_load((WORKFLOWS / "platform-web-e2e.yml").read_text(encoding="utf-8"))
+    script = yaml.safe_load(GATE.read_text(encoding="utf-8"))["jobs"]["gate"]["steps"][0]["run"]
+    required = re.search(r'REQUIRED_JOBS = \{\s*"platform-web-e2e": \(([^)]*)\)', script)
+    assert required is not None
+    names = re.findall(r'"([^"]+)"', required.group(1))
+    assert sorted(names) == sorted(_e2e_jobs(workflow)) == sorted(JOBS["platform-web-e2e.yml"])
+
+
+@pytest.mark.parametrize("dropped", ["e2e volume-2", "e2e merge", "e2e unit coverage"])
+def test_a_run_of_the_end_to_end_suite_without_a_shard_fails(tmp_path: Path, dropped: str) -> None:
+    """A green run that lacks a shard or the job `merge` (taken out of the matrix, never created) is no passed suite."""
+    runs, jobs = green_runs()
+    run_id = str(runs["platform-web-e2e.yml"][0]["id"])
+    jobs[run_id] = [job for job in jobs[run_id] if job["name"] != dropped]
+    run = run_release_gate(tmp_path, runs=runs, jobs=jobs)
+    assert run.final() == "failure"
+    assert run.description() == f"platform-web-e2e: failed: no job {dropped}; start a new run by hand"
+
+
+@pytest.mark.parametrize("conclusion", ["skipped", "cancelled", "failure"])
+def test_a_shard_that_did_not_pass_fails_the_end_to_end_suite(tmp_path: Path, conclusion: str) -> None:
+    runs, jobs = green_runs()
+    run_id = str(runs["platform-web-e2e.yml"][0]["id"])
+    jobs[run_id] = [{**job, "conclusion": conclusion} if job["name"] == "e2e main-2" else job for job in jobs[run_id]]
+    run = run_release_gate(tmp_path, runs=runs, jobs=jobs)
+    assert run.final() == "failure"
+    assert run.description() == f"platform-web-e2e: failed: {conclusion}; start a new run by hand"
+
+
+def test_the_release_suites_run_without_a_shard_fails_the_end_to_end_suite(tmp_path: Path) -> None:
+    jobs = [job for job in suites_jobs() if job["name"] != "platform-web-e2e / e2e devices-1"]
+    runs, all_jobs = with_suites(suites_run("success"), jobs)
+    run = run_release_gate(tmp_path, runs=runs, jobs=all_jobs, suites_file=[HEAD])
+    context = SUITE_CONTEXTS["platform-web-e2e.yml"]
+    assert run.final(context) == "failure"
+    assert run.description(context) == "failed: no job e2e devices-1; start a new run by hand"
+    assert run.final(SUITE_CONTEXTS["platform-web.yml"]) == "success"
 
 
 @pytest.mark.parametrize("case", ["running", "no-record"])
