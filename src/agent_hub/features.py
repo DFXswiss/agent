@@ -164,6 +164,11 @@ PULL_SUPERVISION = "pull_supervision"
 newest input of a person lacks a clean review of its head, and shows the task as `blocked/pulls_unfinished` when that
 does not help. Off, the job reads and writes nothing; a wake ordered before is still listed and an escalation still
 shows until its task's next input of a person."""
+TESTS_IN_RUN_VM = "tests_in_run_vm"
+"""Agent tests run in a test VM of `test.run`, not in the development VM (ADR-1594, `agent_hub.sessions.test_rule`):
+the device state names the rule `test_rule`, and the runner refuses a `workvm_exec` of a command the rule names with
+`params_invalid` and a pointer to `test.run`. Off, the device state names `test_rule` null and the runner checks
+nothing. No route is behind it."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -192,6 +197,7 @@ FEATURES = (
     COORDINATOR_LIGHT_ON_PUSH,
     OPEN_PULL_GUARD,
     PULL_SUPERVISION,
+    TESTS_IN_RUN_VM,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

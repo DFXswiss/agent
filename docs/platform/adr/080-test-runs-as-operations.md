@@ -8,6 +8,7 @@ Until then this decision holds as written.
 Clarified 2026-12-16 (owner decision): a red CI check keeps the masked last 8 KiB of its output in its sealed `ci.check` event (clarification at the end).
 Amended by [ADR-1085](1085-vm-sizes-are-cpu-packages.md) (2026-12-14, rule E-84): `test.run` takes `cpus` (a size of the class table) instead of `size`, capped by `WORKVM_MAX_CPUS`; the only size input is the number of cores, from `cpus` or the command's declaration.
 Amended 2026-12-15 (owner decision, [KONZEPT E-84](../KONZEPT.md#e-84) point 2, ADR-1085 addendum): without one, 1 core, the default the hub names; an invalid size is still refused at once.
+Amended by [ADR-1594](1594-agent-tests-run-in-test-vms.md) (2026-12-18, [KONZEPT E-90](../KONZEPT.md#e-90)): an agent's test of a private repository runs only in a test run; `workvm_exec` of a test program the hub names is refused.
 
 - [KONZEPT](../KONZEPT.md): [Idee 27](../KONZEPT.md#k-idee-27), [Idee 39](../KONZEPT.md#k-idee-39), [Idee 46](../KONZEPT.md#k-idee-46), [Idee 47](../KONZEPT.md#k-idee-47), [A6](../KONZEPT.md#a-6), [A8](../KONZEPT.md#a-8), [A9](../KONZEPT.md#a-9)
 - Deviates from DESIGN.md: no

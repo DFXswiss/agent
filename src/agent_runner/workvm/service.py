@@ -67,7 +67,7 @@ from agent_runner.vm.capacity import (
     physical_memory_mib,
 )
 from agent_runner.vm.lima import LimaError, blocking
-from agent_runner.workvm import accounts, firewall, image, records, volume
+from agent_runner.workvm import accounts, firewall, image, records, test_rule, volume
 from agent_runner.workvm.browser import Browsers, BrowserSettings
 from agent_runner.workvm.browser_live import Link, LiveStreams, spawn_process
 from agent_runner.workvm.image import base_suffix
@@ -901,6 +901,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         report_memory=report_memory,
         hub_lease=lambda: lease.held(runtime_client(context), service.env.desired),
         default_cpus=lambda: vm_size.default_cpus(service.env.desired),
+        test_rule=lambda: test_rule.of(service.env.desired),
         volume_ok=volume_check,
         volume_look=volume_check.fresh,
         volume_away_at=volume_check.last_away,

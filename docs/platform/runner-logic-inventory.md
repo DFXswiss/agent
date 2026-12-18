@@ -6407,6 +6407,8 @@ covers that.
   - Items: WV-34, WV-42
 - Module: `src/agent_runner/workvm/tasks.py`
   - Items: WV-45
+- Module: `src/agent_runner/workvm/test_rule.py`
+  - Items: none - applies the hub's rule of the tests that run in a test VM (`test_rule` of the device state, ADR-1594) and has no rule of its own
 - Module: `src/agent_runner/workvm/testrun.py`
   - Items: WV-01, WV-03, WV-17, WV-23, WV-27, WV-47
 - Module: `src/agent_runner/workvm/volume.py`

@@ -1224,7 +1224,8 @@ business (addendum 1).
 Concept idea 27, interpretations A6, A8, A9: every test run is its own operation in its own throw-away VM; result, exit
 code and the log reference (the output's size, `kept: "nowhere"`) are kept outside the VM, the complete output goes with
 the VM (ADR-080 addendum of 2026-12-12).
-The work VM stays unrestricted (E-08).
+The work VM stays unrestricted (E-08), except for tests: an agent's test of a private repository runs in a test run,
+never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
 
 ### 12.1 Operation `test.run`
 - Params: `kind` (`lint`, `format`, `unit`, `integration`, `security`, `custom`), `command` (1–65536 characters, run
@@ -1280,6 +1281,29 @@ The work VM stays unrestricted (E-08).
   [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of P7): the
   session's guest hands the runner a digest over these fields next to the sealed parameters, and the runner joins by
   that digest.
+
+### 12.1a Agent tests run in a test VM (E-90, ADR-1594)
+- The hub names the test programs in the device state (`test_rule`, `agent_hub.sessions.test_rule`) while the switch
+  `tests_in_run_vm` is on; the runner applies it and has no rule of its own (`workvm/test_rule.py`).
+- A `workvm_exec` whose command runs a program the rule names (`pytest`, `python -m pytest`, `npm test`,
+  `npm run test:*`, `go test`, `cargo test`, `make test`, `vitest`, `jest`, `tox` and the others of the rule) is the
+  tool error `params_invalid` with the sentence `test_rule.MESSAGE` before any VM is used or started: the development
+  VM is neither started nor enlarged for it, and nothing runs anywhere else in its place.
+  The session requests `test.run` with the command.
+- The command is read with the tokenizer of the resource declarations (§2.1): quotes, operators, sub-shells,
+  redirections, comments, here-documents, `bash -c` and substitutions; prefixes such as `VAR=value`, `sudo`, `env`,
+  `timeout`, `npx` and `uv run` are dropped.
+  A quoted argument of another command is no command.
+  Words of the rule's `exempt` (`--version`, `--help`, `--collect-only` and the like) make a command no test run.
+- A command of a public repository stays allowed (the rule of §12.1 "Public repositories" answers a refusal for it):
+  `test.run` refuses that repository, and a targeted test of it may still be debugged in the work VM (ADR-552).
+- Fidelity: `test.run` exports the session workspace as it is, uncommitted edits included, and names its digest (the
+  duplicate key, §12.1); a file changed only inside the work VM is not in it until `workvm_sync` `from_vm` brought it
+  back.
+  An export that fails ends the operation `upstream_error` (§12.1): no run starts, and none runs on another tree.
+- Limits: a test inside a script file (`./run_tests.sh`), a `make` target of another name, a test runner inside a
+  container or inline code is no test the rule names and still runs in the work VM; the session rules forbid it.
+  The tool `workvm_exec` with `target` `mac` (the dedicated Mac) and the CI checks are not touched.
 
 ### 12.2 The run VM
 - A `runner.workvm` row of scope `run` (`session_id` = the requesting session): warm pool, queue, slot, RAM, disk,
