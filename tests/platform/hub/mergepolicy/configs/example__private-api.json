@@ -1,0 +1,44 @@
+{
+  "schema": "pr-guard/v1",
+  "a38": {
+    "enforce": [
+      "develop"
+    ],
+    "exclude": [
+      "staging",
+      "main"
+    ],
+    "default": "enforce"
+  },
+  "workflow_approval": {
+    "enabled": true,
+    "workflows": [
+      ".github/workflows/pr.yaml",
+      ".github/workflows/migration-check.yaml",
+      ".github/workflows/schema-notice.yaml"
+    ]
+  },
+  "held_run_drain": {
+    "enabled": true
+  },
+  "lifecycle": {
+    "enabled": true,
+    "auto_ready": true,
+    "required_workflows": [
+      ".github/workflows/pr.yaml",
+      ".github/workflows/schema-notice.yaml"
+    ],
+    "ignored_workflows": [
+      ".github/workflows/guard.yml"
+    ],
+    "required_checks": {
+      ".github/workflows/pr.yaml": [
+        "Build and checks",
+        "Format"
+      ],
+      ".github/workflows/schema-notice.yaml": [
+        "Schema change notice"
+      ]
+    }
+  }
+}

@@ -2362,6 +2362,26 @@
   },
   "src/agent_hub/pulls/overview.py": {
    "MAX_REPOS": "setting"
+  },
+  "src/agent_hub/merging/executor.py": {
+   "MAX_ATTEMPTS": "retry"
+  },
+  "src/agent_hub/merging/grants.py": {
+   "MAX_OPEN": "open"
+  },
+  "src/agent_hub/prflow/events.py": {
+   "MAX_LABELS": "external",
+   "MAX_LABEL_CHARS": "external",
+   "MAX_SKEW": "time",
+   "SEEN_LIMIT": "answer"
+  },
+  "src/agent_hub/prflow/triggers.py": {
+   "MAX_SCAN_CHARS": "external"
+  },
+  "src/agent_hub/prflow/writepath.py": {
+   "MAX_AGE": "time",
+   "MAX_REF_CHARS": "size",
+   "MAX_SKEW": "time"
   }
  },
  "slices": {
@@ -3125,7 +3145,8 @@
    "/$defs/sprint_health/properties/tasks/properties/todo/maximum": "integer",
    "/$defs/sprint_health/properties/tasks/properties/total/maximum": "integer",
    "/$defs/task_reader/properties/points_children/anyOf/0/maximum": "integer",
-   "/$defs/task_reader/properties/points_total/anyOf/0/maximum": "integer"
+   "/$defs/task_reader/properties/points_total/anyOf/0/maximum": "integer",
+   "/$defs/merge_request/properties/attempts/maximum": "retry"
   },
   "contracts/api/operation-get.response.json": {
    "/properties/transitions/maxItems": "answer"
@@ -4687,6 +4708,18 @@
   "contracts/audit/org.pull_overview.json": {
    "/properties/before_count/maximum": "setting",
    "/properties/count/maximum": "setting"
+  },
+  "contracts/api/workgroup-merge-grants.response.json": {
+   "/properties/grants/maxItems": "page"
+  },
+  "contracts/api/workgroup-merge-requests-post.request.json": {
+   "/properties/number/maximum": "integer"
+  },
+  "contracts/api/workgroup-merge-requests.response.json": {
+   "/properties/requests/maxItems": "page"
+  },
+  "contracts/audit/pr.merge_request.json": {
+   "/properties/attempts/maximum": "retry"
   }
  }
 }

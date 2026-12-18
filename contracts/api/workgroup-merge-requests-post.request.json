@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-merge-requests-post.request.json",
+  "title": "POST /v1/workgroups/{wg}/merge-requests request",
+  "description": "Body of POST /v1/workgroups/{wg}/merge-requests (ADR-1660 section 2): the person asks the hub to merge pull request number of repo into base at exactly head_sha; idempotency_key makes a repetition safe. Refused 403 forbidden (reason no_grant) without a covering grant, 404 not_found for a pull request the workgroup's organization does not hold or no task of the workgroup is linked to, 409 conflict with the reason not_open, base_mismatch, stale_head, frozen, duplicate or idempotency_mismatch, and 403 mode_needs_instruction for a session.",
+  "type": "object",
+  "properties": {
+    "repo": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"
+    },
+    "number": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "base": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._/-]{1,255}$"
+    },
+    "head_sha": {
+      "type": "string",
+      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+    },
+    "idempotency_key": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{8,64}$"
+    }
+  },
+  "required": [
+    "repo",
+    "number",
+    "base",
+    "head_sha",
+    "idempotency_key"
+  ],
+  "additionalProperties": false
+}

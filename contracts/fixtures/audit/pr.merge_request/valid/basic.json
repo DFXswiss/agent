@@ -1,0 +1,7 @@
+{
+  "event": "refused",
+  "origin": "api",
+  "state": "refused",
+  "reason": "rights_lost",
+  "attempts": 0
+}
