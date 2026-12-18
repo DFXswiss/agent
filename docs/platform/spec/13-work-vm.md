@@ -106,6 +106,12 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   While an older request of the same device is due, a younger one leaves the device's local grant to it but is still judged for a move, and it is judged again after every retry interval; requests that wait on another device never hold it back.
   A move weighs the bookings of at most four targets (`starts.WEIGHED`), the least occupied first among those with room by their reported RAM; when none of them has room after its bookings, the start stays on the caller's device.
   Polls keep waiting tickets alive for thirty seconds, and every answer renews the lease.
+  The disk decides like the RAM (WORK-DISK): a start whose disk does not fit the caller's device now gets no grant there, holds neither its grant nor its turn, and is weighed for a move to a device where it fits now.
+  A start that no device the session may use can ever hold ends at once with `impossible` and a message that names the disk; a wait for the disk or for a move ends after 300 s with `impossible` and the reason `wait` (`starts.BACKSTOP`).
+  After a `busy` answer to the session's release the hub asks no new release for 60 s (`starts.BUSY_HOLD`).
+  Where only the disk of the device's ready agent pool VMs lets the start fit and no device with headroom takes it, the hub grants it with the order to give that disk back (`grant_yield`); the runner claims only unassigned pool VMs, inside its admission lock together with the work VM's row.
+  A device whose disk holds not even the smallest work VM is strained for a new session, so a new session goes to a device with work storage while there is one (`STRAIN_DISK`).
+  The device monitoring (`GET /v1/platform/fleet`, `work_starts`) counts the live waiting tickets of each device with the age of the oldest and their reasons.
   The eligible devices are ordered as ADR-1452 orders a placement: the smallest occupancy first, the fresh load score only between equal devices.
   A remote choice requires a safe session release (ADR-631).
   When no other device is better or no release is possible, the caller's own device gets the grant even while it reports no free slot or RAM, because the runner can free room at the start (idle VMs give way, ADR-364).
@@ -1224,7 +1230,8 @@ business (addendum 1).
 Concept idea 27, interpretations A6, A8, A9: every test run is its own operation in its own throw-away VM; result, exit
 code and the log reference (the output's size, `kept: "nowhere"`) are kept outside the VM, the complete output goes with
 the VM (ADR-080 addendum of 2026-12-12).
-The work VM stays unrestricted (E-08).
+The work VM stays unrestricted (E-08), except for tests: an agent's test of a private repository runs in a test run,
+never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
 
 ### 12.1 Operation `test.run`
 - Params: `kind` (`lint`, `format`, `unit`, `integration`, `security`, `custom`), `command` (1–65536 characters, run
@@ -1280,6 +1287,35 @@ The work VM stays unrestricted (E-08).
   [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of P7): the
   session's guest hands the runner a digest over these fields next to the sealed parameters, and the runner joins by
   that digest.
+
+### 12.1a Agent tests run in a test VM (E-90, ADR-1594)
+- The hub names the test programs in the device state (`test_rule`, `agent_hub.sessions.test_rule`) while the switch
+  `tests_in_run_vm` is on; the runner applies it and has no rule of its own (`workvm/test_rule.py`).
+  Null or absent (an older hub): nothing is checked.
+  A value in another form: every `workvm_exec` is the tool error `unavailable` with `decision_missing test_rule`, and
+  nothing runs (ADR-820 §4 and §5).
+- A `workvm_exec` whose command runs a program the rule names (`pytest`, `python -m pytest`, `npm test`,
+  `npm run test:*`, `go test`, `cargo test`, `make test`, `vitest`, `jest`, `tox` and the others of the rule) is the
+  tool error `params_invalid` with the sentence `test_rule.MESSAGE` before any VM is used or started: the development
+  VM is neither started nor enlarged for it, and nothing runs anywhere else in its place.
+  The session requests `test.run` with the command.
+- The command is read with the tokenizer of the resource declarations (§2.1): quotes, operators, sub-shells,
+  redirections, comments, here-documents, `bash -c` (also `bash -o pipefail -c`) and substitutions; prefixes such as
+  `VAR=value`, `sudo`, `env`, `timeout`, `npx`, `uv run` and `xargs` are dropped.
+  A backtick substitution and a `$(...)` inside double quotes, which the tokenizer keeps as text, are found by
+  `test_rule.hidden`, outside single quotes, escapes, comments and here-documents.
+  A quoted argument of another command is no command, and nothing inside single quotes or after a backslash counts.
+  Words of the rule's `exempt` (`--version`, `--help`, `--collect-only` and the like) make a command no test run.
+- A command of a public repository stays allowed (the rule of §12.1 "Public repositories" answers a refusal for it):
+  `test.run` refuses that repository, and a targeted test of it may still be debugged in the work VM (ADR-552).
+  This is the device's existing decision WV-38 (runner-logic-inventory.md), which moves with that item.
+- Fidelity: `test.run` exports the session workspace as it is, uncommitted edits included, and names its digest (the
+  duplicate key, §12.1); a file changed only inside the work VM is not in it until `workvm_sync` `from_vm` brought it
+  back.
+  An export that fails ends the operation `upstream_error` (§12.1): no run starts, and none runs on another tree.
+- Limits: a test inside a script file (`./run_tests.sh`), a `make` target of another name, a test runner inside a
+  container or inline code is no test the rule names and still runs in the work VM; the session rules forbid it.
+  The tool `workvm_exec` with `target` `mac` (the dedicated Mac) and the CI checks are not touched.
 
 ### 12.2 The run VM
 - A `runner.workvm` row of scope `run` (`session_id` = the requesting session): warm pool, queue, slot, RAM, disk,

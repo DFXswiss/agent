@@ -1813,6 +1813,11 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Rule (short): A device whose running runner is below the runner version the hub release expects, or names none, gets no new work from the hub (sessions, moves, subagents, handed operations); running work goes on, other work waits `device_outdated` and is never placed on the old device, and the device lists show `below_minimum_version` with both versions.
   - Status: gebaut
   - Where: [ADR-1299](../adr/1299-no-work-for-a-device-below-the-minimum-runner-version.md): `agent_hub.device.runner_version`, `agent_hub.scheduler.core` (point 1a), `agent_hub.scheduler.load`, `agent_hub.operations.placement`, `agent_hub.central.store.route_operation`, `agent_runner.sync.ws.RUNNER_VERSION`, hub migration `20261215141500_device_runner_version`; no feature switch
+- ID: E-90
+  - Ref: [E-90](../KONZEPT.md#e-90)
+  - Rule (short): Four separate environments: the session (control), the Ubuntu development VM of `workvm_exec` (1 core without a size), short-lived test VMs of `test.run` for every agent test of a private repository, and independent CI; a `workvm_exec` of a test program the hub names is refused and names `test.run`.
+  - Status: gebaut
+  - Where: [ADR-1594](../adr/1594-agent-tests-run-in-test-vms.md): `agent_hub.sessions.test_rule`, device-state field `test_rule`, `agent_runner.workvm.test_rule`, `WorkVms._test_vm_only`, `images/harness/RULES.md`; switch `tests_in_run_vm` (`src/agent_hub/features.json`)
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 

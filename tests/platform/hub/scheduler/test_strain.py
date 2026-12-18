@@ -20,6 +20,7 @@ from agent_hub.capacity.room import eligible, has_room
 from agent_hub.scheduler.core import (
     NOT_STRAINED,
     RUNNING,
+    STRAIN_DISK,
     STRAIN_MEMORY,
     STRAIN_QUEUE,
     STRAIN_SLOTS,
@@ -100,7 +101,7 @@ def placed(*candidates: Candidate) -> Placement:
 
 
 def test_the_small_device_of_the_finding_is_strained_by_its_queue_and_its_slots() -> None:
-    assert STRAINS == (STRAIN_QUEUE, STRAIN_SLOTS, STRAIN_MEMORY)
+    assert STRAINS == (STRAIN_QUEUE, STRAIN_SLOTS, STRAIN_MEMORY, STRAIN_DISK)
     assert mini().strain() == (STRAIN_QUEUE, STRAIN_SLOTS)
     assert studio().strain() == ()
 

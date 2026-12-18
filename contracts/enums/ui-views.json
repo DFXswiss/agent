@@ -134,6 +134,7 @@
     "platform-fleet": [
       "/platform/fleet",
       "/platform/fleet/all",
+      "/platform/fleet/work-starts",
       "/platform/fleet/:device"
     ],
     "security": ["/security"],

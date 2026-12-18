@@ -409,6 +409,13 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'groups of one device and the orgs one platform device serves (administrative assignments); the devices are ' +
       'a ResponsiveTable of at most 10 rows and a WindowedList on their sub-page, the VMs of a group a WindowedList',
   },
+  'src/ui/screens/platform-fleet/WorkStarts.tsx': {
+    count: 1,
+    reason:
+      'the reasons of the central work starts of one device: the closed set of six reasons of the fleet contract ' +
+      '(WORK-DISK), each named once; the devices with waits are a ResponsiveTable of at most 10 rows and a ' +
+      'WindowedList on their sub-page',
+  },
   'src/ui/screens/monitoring/EntityCharts.tsx': {
     count: 1,
     reason: 'the charts of one entity kind (closed list)',

@@ -7,7 +7,10 @@ import uuid
 from datetime import timedelta
 from typing import Any
 
-from agent_hub.monitorops import orchestrator
+import psycopg
+import pytest
+
+from agent_hub.monitorops import messages, orchestrator
 from agent_hub.sessions.effects import Effects
 from tests.platform.hub.monitor.test_monitor import _now, _on, _sweep
 from tests.platform.hub.monitorops.test_notices import _insert, _orchestrator
@@ -106,3 +109,30 @@ def test_the_test_message_places_an_ended_orchestrator_at_once(ops: Ops) -> None
     again = ops.scene.writer.browser.post("/v1/me/telegram/test", json={})
     assert again.json()["ordered"] is False  # the open one: nothing written, no second placement
     assert len(_main_sessions(ops, task)) == 2
+
+
+def test_the_test_message_locks_the_orchestrator_s_task_before_its_audit_row(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The lock order task -> audit of every other writer of the task (the sweep's `place`): while the test message
+    takes the audit lock, the orchestrator's task row is already held, and no other transaction can take it."""
+    session = _orchestrator(ops)
+    task = _task_of(ops, session)
+    ops.desk.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", session)
+    held: list[bool] = []
+    order_test = messages.order_test
+
+    def checked(connection: Any, user: uuid.UUID, now: Any) -> tuple[uuid.UUID, bool]:
+        try:  # another transaction, as the sweep's `place` would take the row
+            with ops.hub.pool.connection() as other, other.transaction():
+                other.execute("SELECT id FROM hub.task WHERE id = %s FOR NO KEY UPDATE NOWAIT", (task,))
+            held.append(False)
+        except psycopg.errors.LockNotAvailable:
+            held.append(True)
+        return order_test(connection, user, now)
+
+    monkeypatch.setattr(messages, "order_test", checked)
+    answer = ops.scene.writer.browser.post("/v1/me/telegram/test", json={})
+    assert answer.status_code == 200, answer.text
+    assert held == [True]  # the task row was locked before the audit row of the test message
+    assert len(_main_sessions(ops, task)) == 2  # and `place` placed the session under that lock

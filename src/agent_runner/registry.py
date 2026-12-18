@@ -206,6 +206,24 @@ def capacity_reports(package: str = ROOT_PACKAGE) -> list[Callable[[Any], Awaita
     return found
 
 
+def capacity_figures(package: str = ROOT_PACKAGE) -> list[Callable[[Any], Awaitable[Mapping[str, int]]]]:
+    """The optional `FIGURES` providers of the areas' capacity modules (`async FIGURES(context)`: measured counters of
+    the heartbeat's `capacity` that need the daemon's context, e.g. the work VMs' disk figures of WORK-DISK.md), in
+    area order; a module without one adds nothing."""
+    found: list[Callable[[Any], Awaitable[Mapping[str, int]]]] = []
+    for area in areas(package):
+        qualified = f"{package}.{area}.capacity"
+        if importlib.util.find_spec(qualified) is None:
+            continue
+        value = getattr(importlib.import_module(qualified), "FIGURES", None)
+        if value is None:
+            continue
+        if not callable(value):
+            raise RunnerError("registry_invalid", f"{area}.capacity")
+        found.append(value)
+    return found
+
+
 def cli_registrars(package: str = ROOT_PACKAGE) -> list[tuple[str, Callable[[Any], None]]]:
     found: list[tuple[str, Callable[[Any], None]]] = []
     for area, value in discover("cli", "register", package):

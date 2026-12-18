@@ -449,6 +449,20 @@ def test_a_request_nonce_goes_with_the_owner_of_its_key(estate: Estate) -> None:
     assert {row["owner_kind"] for row in rows_of(estate.export(), "request_nonce_removed")} == {"hub"}
 
 
+def test_a_work_start_goes_with_the_org_of_its_session(estate: Estate) -> None:
+    """WORK-START (migration 20261217193407_work_start_queue): the work VM starts of the org's sessions are the org's
+    rows, numbered and with their lease, grant and close as stored; another org's export holds none of them. Before the
+    table had its rule every export of a hub with that migration was refused `failed value_unwritable`."""
+    own = rows_of(estate.export(), "work_start")
+    assert [(row["session_id"], row["ticket"], row["kind"], row["cpus"], row["memory_mib"]) for row in own] == [
+        (estate.session, "0123456789abcdef", "work", 2, 4096)
+    ]
+    assert isinstance(own[0]["seq"], int)
+    assert own[0]["closed_at"] is not None
+    assert own[0]["target"] is None
+    assert rows_of(estate.export(estate.other_org), "work_start") == []
+
+
 def test_an_unknown_org_is_refused(hub: HubHarness) -> None:
     out = io.BytesIO()
     with hub.pool.connection() as connection:
