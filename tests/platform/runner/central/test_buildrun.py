@@ -186,7 +186,12 @@ def test_an_external_rule_takes_its_credentials_from_the_socket_only(
     """`socket_access` builds the step's calls from the socket's values; the central records refuse an external rule,
     so nothing falls back to them, also while the executor holds records of the same App and registry."""
     asked: list[str] = []
-    monkeypatch.setattr(buildseams, "record", lambda *args: asked.append(args[1]) or {})
+
+    def record(context: Any, kind: str, name: str, build: str) -> dict[str, Any]:
+        asked.append(kind)
+        return {}
+
+    monkeypatch.setattr(buildseams, "record", record)
     with test_credsocket.served(test_credsocket.answer()) as path:
         context = SimpleNamespace(config=SimpleNamespace(home=tmp_path, build_credentials_socket=path))
         steps = buildrun.steps_of(context, buildrun.state_of(context), "b1")

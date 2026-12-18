@@ -34,10 +34,11 @@ SIGNING = ec.generate_private_key(ec.SECP256R1())
 APP = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 
 
-def pem(key: Any) -> str:
-    return key.private_bytes(
+def pem(key: ec.EllipticCurvePrivateKey | rsa.RSAPrivateKey) -> str:
+    found: bytes = key.private_bytes(
         serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
-    ).decode()
+    )
+    return found.decode()
 
 
 def line(value: str) -> str:

@@ -476,7 +476,15 @@ def test_the_steps_the_placement_and_the_reports(
             )
             assert alone == {"state": "publish"}
             store.step_report(
-                connection, me, build, step="publish", outcome="published", reason=None, now=now, **tagged
+                connection,
+                me,
+                build,
+                step="publish",
+                outcome="published",
+                reason=None,
+                now=now,
+                digest=tagged["digest"],
+                tag=tagged["tag"],
             )
             [image] = store.published(connection)["published"]
             assert (image["label"], image["digest"], image["tag"], image["head"]) == (
