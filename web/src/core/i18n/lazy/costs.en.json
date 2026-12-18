@@ -35,7 +35,7 @@
   "formula.real.tokens": "Tokens × the price list's US dollars per million tokens of the model × the factor of the access kind.",
   "formula.real.runtime": "VM hours × the price list's US dollars per hour of the VM's size.",
   "rates.bases": "Bases of the token values in this period: {bases}.",
-  "rates.market": "Market prices with their sources (Credit and usage)",
+  "rates.market": "Market prices with their sources (Billing)",
   "rates.none": "No market price was in force in this period.",
   "rates.versions": "Price list versions of the charges: {versions}.",
   "egress.through": "Network egress after {time} is not in the figures yet.",

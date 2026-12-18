@@ -255,7 +255,7 @@ function BillingPeople({ org, rows }: { readonly org: string; readonly rows: rea
 }
 
 /** The ways the usage is grouped (`?by=`): by day (the default), by workgroup and, from a hub that sends it, by person. */
-const BY = ['day', 'workgroup', 'person'] as const;
+const BY = ['workgroup', 'person', 'day'] as const;
 type By = (typeof BY)[number];
 
 function Usage({ billing, org }: { readonly billing: OrgBilling; readonly org: string }) {
@@ -347,11 +347,7 @@ function Prices({ billing }: { readonly billing: OrgBilling }) {
   );
   const sorted = useTableSort(columns, lines, { locale });
   return (
-    <Card
-      title={t('billing.prices')}
-      count={t('billing.prices.version', { version: billing.version ?? '' })}
-      testId="billing.prices"
-    >
+    <Card title={t('billing.prices')} count={String(billing.version ?? '')} testId="billing.prices">
       <ResponsiveTable
         label={t('billing.prices')}
         columns={columns}
@@ -408,8 +404,8 @@ function Credits({ billing }: { readonly billing: OrgBilling }) {
       },
       {
         id: 'balance',
-        header: t('billing.balance'),
-        kind: 'num',
+        header: t('billing.credits.balance'),
+        kind: 'extra',
         sortable: true,
         cell: (row) => formatUsd(row.balanceMicroUsd, locale),
         sortValue: (row) => row.balanceMicroUsd,
@@ -445,39 +441,50 @@ function Credits({ billing }: { readonly billing: OrgBilling }) {
   );
 }
 
-/** The summary the page opens with: the balance, the used-up credit as a ring with its word, an inactive billing. */
+/** The card "This month" the page opens with (the prototype's billing): the credit left and the way the account is paid
+ *  (account credit that DFX adds, no payment in the interface), the used-up credit as a ring with its words, an inactive
+ *  billing. "Spent so far" of the prototype is no figure of the hub: the client sums nothing (E-58). */
 function Summary({ billing }: { readonly billing: OrgBilling }) {
   const { t, locale } = useI18n();
   return (
-    <>
-      <Overview
-        figures={[
-          {
-            id: 'balance',
-            label: t('billing.balance'),
-            value: (
-              <span data-testid="billing.balance" data-exhausted={billing.exhausted ? 'yes' : 'no'}>
-                {formatUsd(billing.balanceMicroUsd, locale)}
-              </span>
-            ),
-            hint: t('billing.no-topup'),
-            ...(billing.exhausted && { tone: 'bad' as const }),
-          },
-        ]}
-        testId="billing.summary"
-      />
-      {billing.exhausted && (
-        <div className="flex min-w-0 flex-col gap-2" role="alert" data-testid="billing.exhausted">
-          <StateLabel label={t('billing.exhausted.header')} tone="bad" testId="billing.exhausted.state" />
-          <p className="text-sm text-gray-700">{t('billing.exhausted')}</p>
-        </div>
-      )}
-      {!billing.active && (
-        <p className="text-sm text-gray-700" data-testid="billing.inactive">
-          {t('billing.inactive')}
-        </p>
-      )}
-    </>
+    <Card title={t('billing.month')} testId="billing.month">
+      <div className="flex min-w-0 flex-col gap-4 px-4 pb-4">
+        <Overview
+          figures={[
+            {
+              id: 'balance',
+              label: t('billing.balance'),
+              value: (
+                <span data-testid="billing.balance" data-exhausted={billing.exhausted ? 'yes' : 'no'}>
+                  {formatUsd(billing.balanceMicroUsd, locale)}
+                </span>
+              ),
+              hint: t('billing.balance.hint'),
+              ...(billing.exhausted && { tone: 'bad' as const }),
+            },
+            {
+              id: 'payment',
+              label: t('billing.payment'),
+              value: t('billing.payment.value'),
+              hint: t('billing.no-topup'),
+            },
+          ]}
+          inline
+          testId="billing.summary"
+        />
+        {billing.exhausted && (
+          <div className="flex min-w-0 flex-col gap-2" role="alert" data-testid="billing.exhausted">
+            <StateLabel label={t('billing.exhausted.header')} tone="bad" testId="billing.exhausted.state" />
+            <p className="text-sm text-gray-700">{t('billing.exhausted')}</p>
+          </div>
+        )}
+        {!billing.active && (
+          <p className="text-sm text-gray-700" data-testid="billing.inactive">
+            {t('billing.inactive')}
+          </p>
+        )}
+      </div>
+    </Card>
   );
 }
 
@@ -490,6 +497,14 @@ function BillingMarket({ prices, inForce }: MarketPrices) {
     [locale, now],
   );
   const resource = useCallback((price: MarketPrice) => t(`billing.market.resource.${price.resource}`), [t]);
+  // the name of the row: a price not in force names itself as the previous rate (the prototype's words)
+  const named = useCallback(
+    (price: MarketPrice) =>
+      inForce[price.resource] === price.priceId
+        ? resource(price)
+        : t('billing.market.previous', { resource: resource(price) }),
+    [t, inForce, resource],
+  );
   const columns = useMemo<Column<MarketPrice>[]>(
     () => [
       {
@@ -497,17 +512,10 @@ function BillingMarket({ prices, inForce }: MarketPrices) {
         header: t('billing.market.resource'),
         kind: 'title',
         sortable: true,
-        cell: resource,
-        sortValue: resource,
-      },
-      {
-        id: 'state',
-        header: t('billing.market.state'),
-        kind: 'status',
-        cell: (price) =>
-          inForce[price.resource] === price.priceId ? (
-            <StateLabel label={t('billing.market.in-force')} tone="good" testId="billing.market.in-force" />
-          ) : null,
+        cell: (price) => (
+          <span data-in-force={inForce[price.resource] === price.priceId ? 'yes' : 'no'}>{named(price)}</span>
+        ),
+        sortValue: named,
       },
       {
         id: 'price',
@@ -555,7 +563,7 @@ function BillingMarket({ prices, inForce }: MarketPrices) {
         sortValue: (price) => price.validFrom,
       },
     ],
-    [t, inForce, resource, since],
+    [t, inForce, resource, named, since],
   );
   const sorted = useTableSort(columns, prices, { locale });
   return (
@@ -608,7 +616,7 @@ function MarketPriceList({ org, round }: { readonly org: string; readonly round:
   const { prices, inForce } = read.value;
   const missing = Object.entries(inForce)
     .filter(([, id]) => id === null)
-    .map(([resource]) => t(`billing.market.resource.${resource}`));
+    .map(([resource]) => t(`billing.market.missing.${resource}`));
   return (
     // the anchor the info sheets of the cost monitoring link to: the one place of the market price list
     <div id={MARKET_ANCHOR} className="min-w-0" data-testid="billing.market">

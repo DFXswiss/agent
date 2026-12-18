@@ -35,7 +35,7 @@
   "formula.real.tokens": "Tokens × die US-Dollar der Preisliste pro Million Tokens des Modells × der Faktor der Zugangsart.",
   "formula.real.runtime": "VM-Stunden × die US-Dollar der Preisliste pro Stunde der VM-Grösse.",
   "rates.bases": "Grundlagen der Token-Werte in diesem Zeitraum: {bases}.",
-  "rates.market": "Marktpreise mit ihren Quellen (Guthaben und Verbrauch)",
+  "rates.market": "Marktpreise mit ihren Quellen (Abrechnung)",
   "rates.none": "In diesem Zeitraum galt kein Marktpreis.",
   "rates.versions": "Preislisten-Versionen der Buchungen: {versions}.",
   "egress.through": "Netzwerk-Egress nach {time} ist noch nicht in den Zahlen.",

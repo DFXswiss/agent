@@ -136,5 +136,6 @@
   "devices.col.seen": "Last seen",
   "devices.capacity": "Memory budget of {name} in use",
   "devices.cpu": "CPU of {name} busy",
-  "devices.gib": "{value} GiB"
+  "devices.gib": "{value} GiB",
+  "reload": "Read again"
 }

@@ -38,17 +38,22 @@ describe('credit and usage', () => {
     expect(t.client.of(`GET /v1/orgs/${t.org}/billing`)).toHaveLength(0);
     act(() => setActiveOrg(t.store, t.org));
     expect(await screen.findByTestId('billing.balance')).toHaveTextContent(/^\$4\.55$/);
-    expect(screen.getByTestId('billing.summary')).toHaveTextContent('Balance');
+    // the card "This month": the credit left and the payment method (account credit DFX adds)
+    expect(screen.getByTestId('billing.month')).toHaveTextContent('This month');
+    expect(screen.getByTestId('billing.summary')).toHaveTextContent('Credit left');
+    expect(screen.getByTestId('billing.summary')).toHaveTextContent(
+      'Payment methodAccount creditDFX adds credit to this account',
+    );
     const price = (id: string) => screen.getByTestId('billing.prices').querySelector(`[data-price="${id}"]`);
     expect(price('tokens-deepseek/flash')).toHaveTextContent('deepseek/flash$0.60 per million input tokens');
-    expect(price('hour-large')).toHaveTextContent('VM large$0.72 per hour');
+    expect(price('hour-large')).toHaveTextContent('Virtual computer (large)$0.72 per hour');
     const grant = screen
       .getAllByTestId('billing.credits.row')
-      .find((row) => row.textContent!.includes('Credit by DFX'));
+      .find((row) => row.textContent!.includes('Credit added by DFX'));
     expect(grant).toHaveTextContent('hi');
     expect(grant).toHaveTextContent('$2.00');
     expect(grant).toHaveTextContent('$7.00');
-    expect(screen.getByTestId('billing.credits')).toHaveTextContent('Start credit');
+    expect(screen.getByTestId('billing.credits')).toHaveTextContent('Starting credit');
     expect(screen.getByTestId('billing.credits')).toHaveTextContent('$5.00');
     // the days as the line chart of the two costs, their exact figures behind a closed line
     expect(screen.getByTestId('billing.days.chart')).toBeVisible();
@@ -129,10 +134,10 @@ describe('credit and usage', () => {
       `/o/${t.org}/billing`,
     );
     expect(await screen.findByTestId('settings.page')).toHaveAttribute('data-page', 'billing');
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Credit and usage');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Billing');
     expect(await screen.findByTestId('billing.balance')).toHaveTextContent('$4.55');
-    // the page's heading names its one section: "Credit and usage" is headed once
-    expect(screen.getAllByRole('heading', { name: 'Credit and usage' })).toHaveLength(1);
+    // the page's heading names its one section: "Billing" (the prototype's name) is headed once
+    expect(screen.getAllByRole('heading', { name: 'Billing' })).toHaveLength(1);
     expect(screen.queryByRole('heading', { level: 3 })).toBeNull();
     expect(screen.queryByTestId('settings.sign-out')).toBeNull();
   });
@@ -149,7 +154,7 @@ describe('the figures of the shared fixture', () => {
       'claude-opus-5-5$4.24 per million input tokens · $21.20 per million output tokens',
     );
     expect(prices).toHaveTextContent('deepseek/deepseek-v4.1-flash-1017$0.32 per million input tokens');
-    expect(prices).toHaveTextContent('VM xlarge$1.44 per hour');
+    expect(prices).toHaveTextContent('Virtual computer (xlarge)$1.44 per hour');
     expect(within(prices).getAllByTestId('billing.prices.table.row')).toHaveLength(10);
     fireEvent.click(screen.getByTestId('billing.days.figures.toggle'));
     expect(screen.getAllByTestId('billing.days.row')[0]).toHaveTextContent('2026-11-21$0.45$0.0030$0.45');
@@ -193,20 +198,20 @@ describe('the market prices of the USD equivalent (ADR-477 section 7)', () => {
     const list = await screen.findByTestId('billing.market.prices');
     // the anchor the info sheets of the cost monitoring link to (`MARKET_ANCHOR`): the one place of the list
     expect(screen.getByTestId('billing.market')).toHaveAttribute('id', MARKET_ANCHOR);
-    expect(list).toHaveTextContent('0.02290217 USD per vCPU-hour');
+    expect(list).toHaveTextContent('$0.02290217 per virtual processor hour');
     expect(list).toHaveTextContent(
       'Google Cloud, Compute Engine E2 custom machine type, on-demand, Iowa (us-central1), read on 2026-12-02 price list',
     );
     const rows = within(list).getAllByTestId('billing.market.prices.row');
     expect(rows.map((row) => row.dataset.price)).toEqual(['6', '1']);
-    expect(rows[0]).toHaveTextContent('vCPU0.03 USD per vCPU-hour');
-    expect(rows[0]).not.toHaveTextContent('In force');
-    expect(within(rows[1]!).getByTestId('billing.market.in-force')).toHaveTextContent('In force');
+    // the price in force named as it is, the other one as the previous rate (the prototype's words)
+    expect(rows[0]).toHaveTextContent('Processing power (previous rate)$0.03 per virtual processor hour');
+    expect(rows[1]).toHaveTextContent(/^Processing power\$0\.02290217/);
     const link = within(list).getAllByRole('link')[1]!;
     expect(link).toHaveAttribute('href', 'https://cloud.google.com/compute/vm-instance-pricing');
-    expect(link).toHaveAccessibleName(/^vCPU price list of Google Cloud, valid from /);
+    expect(link).toHaveAccessibleName(/^Processing power price list of Google Cloud, valid from /);
     expect(screen.getByTestId('billing.market.missing')).toHaveTextContent(
-      'Without a price (shown as "without a price", not in the total): Memory, Disk, Network egress, Dedicated Mac',
+      'No price available for memory, disk, outgoing network traffic, a dedicated Mac.',
     );
     const again = async () => {
       cleanup();
@@ -261,7 +266,7 @@ describe('the market prices of the USD equivalent (ADR-477 section 7)', () => {
     // the failure passed and a price was added: "Reload" shows it
     answer = () => ({ currency: 'USD', prices: [entry], in_force: inForce });
     fireEvent.click(screen.getByTestId('billing.reload'));
-    expect(await screen.findByTestId('billing.market.prices')).toHaveTextContent('vCPUIn force0.02290217 USD');
+    expect(await screen.findByTestId('billing.market.prices')).toHaveTextContent('Processing power$0.02290217');
     expect(screen.queryByTestId('billing.market.load-failed')).toBeNull();
     // a re-read that fails says so: the earlier list is no longer what the database holds (owner rule 2026-12-10)
     answer = () => {

@@ -120,7 +120,7 @@ describe('the overview of the costs', () => {
     // an admin (the hub sent the market prices): the link to the one place of the list with its sources, no list here
     expect(within(computed).queryByTestId('costs.rates.price')).toBeNull();
     const link = within(computed).getByTestId('costs.rates.link');
-    expect(link).toHaveTextContent('Market prices with their sources (Credit and usage)');
+    expect(link).toHaveTextContent('Market prices with their sources (Billing)');
     expect(link).toHaveAttribute('href', `/o/${ORG}/billing#billing-market`);
     expect(within(computed).getByTestId('costs.egress-through')).toHaveTextContent(
       'Network egress after 12/11/2026, 18:00 is not in the figures yet.',
@@ -231,8 +231,8 @@ describe('the overview of the costs', () => {
       .map((cell) => cell.textContent);
     expect(labels).toEqual([
       'Tokens (computed)',
-      'vCPU (computed)',
-      'Network egress (computed)',
+      'Processing power (computed)',
+      'Outgoing network traffic (computed)',
       'Tokens (real)',
       'Runtime (real)',
     ]);
@@ -271,7 +271,7 @@ describe('the overview of the costs', () => {
     expect(within(charts[0]!).getByRole('heading')).toHaveTextContent('Computed costs per day');
     // one series per type in the order of the page, the value axis in short dollars
     expect(await within(charts[0]!).findByTestId('uplot')).toHaveTextContent(
-      'Computed costs per day: Tokens, vCPU, Memory, Disk, Dedicated Mac, Network egress; axis 1.2',
+      'Computed costs per day: Tokens, Processing power, Memory, Disk, Dedicated Mac, Outgoing network traffic; axis 1.2',
     );
     expect(await within(charts[1]!).findByTestId('uplot')).toHaveTextContent('Real costs per day: Tokens, Runtime');
     // a stacked chart tells every type apart: a token of its own per series
@@ -282,7 +282,7 @@ describe('the overview of the costs', () => {
     fireEvent.click(within(charts[0]!).getByTestId('monitoring.chart.table-toggle'));
     const table = within(charts[0]!).getByRole('table');
     expect(table).toHaveTextContent('Tokens');
-    expect(table).toHaveTextContent('Network egress');
+    expect(table).toHaveTextContent('Outgoing network traffic');
     expect(table).toHaveTextContent('$20.00');
     fireEvent.click(within(charts[1]!).getByTestId('costs.course.real.info'));
     expect(screen.getByTestId('costs.course.real.info.text')).toHaveTextContent(
