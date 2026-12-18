@@ -3867,13 +3867,14 @@ The landing page and the full list are device lists: they show no guest memory a
 **A calm page with two sub-pages** ([ADR-796](../adr/796-calm-pages.md), §12.3c); what the two points below list is
 all still shown, in these places:
 
-- **The landing page** `/platform/fleet`: the tiles of the hub's `summary` – devices (`devices`), online (`online`), "Paused" (`paused`, absent while an older hub sends none) and VMs (`vms`) – and at most ten devices as one row each: name with the copy control of its ID (or "Device
+- **The landing page** `/platform/fleet`: the tiles of the hub's `summary` – devices (`devices`), online (`online`), "Paused" (`paused`), active sessions (`active_sessions`) and VMs (`vms`), at most five figures (C14), a figure an older hub does not send absent – and at most ten devices as one row each: name with the copy control of its ID (or "Device
   without a readable name"), the state in words (online or offline, and a certification state other than active),
   a notice of the host (unreachable, the capacity-low badge) and CPU and memory as bars of the hub's shares.
   The hub's `summary.memory_alarms` is no figure, banner or sentence of this page (`08-monitoring.md` §1.2).
   Set-aside VMs appear in a row only in the neutral words of its groups ("2 set aside"), never as a notice, a warning or in red.
   The page counts no listed device itself (rule E-58): no tile counts the rows by presence, since the hub sends no such figure and the list may be cut.
   The select "State" of the filter card shows only the listed devices online, limited or offline, without a number.
+  The figure active sessions is the hub's `summary.active_sessions`, with `summary.active_vms` below it as "n active VMs" (agent VMs with a session and running work VMs, which run no session of their own).
   Beside online or offline a row says "Paused" for a device with a `pause`.
   Each row also shows its active work, the hub's `active` as "n sessions" and "n active VMs", and a dash where the hub sent none.
   A row of the full list names its VMs as the hub counts them per group (`group_counts`), the groups that hold any in words, for example "1 agent VM · 4 reserve VMs · 2 stopped", and "No VMs" while none does.

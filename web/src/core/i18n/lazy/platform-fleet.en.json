@@ -7,6 +7,7 @@
   "empty": "No devices yet.",
   "live": "Live: updated every {seconds} s",
   "figure.devices": "Devices",
+  "figure.active": "Active sessions",
   "figure.vms.hint": "with reserve, stopped and set aside",
   "devices": "Devices of the platform",
   "col.device": "Device",

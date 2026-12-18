@@ -245,7 +245,22 @@ describe('platform overview: the landing page', () => {
     expect(tile('devices')).toHaveTextContent('Devices2');
     expect(tile('online')).toHaveTextContent('Online1');
     expect(tile('paused')).toHaveTextContent('Paused1');
+    // the work the devices carry now: the hub's active sessions with its active VMs below them, apart from the VMs
+    expect(tile('active')).toHaveTextContent(/^Active sessions32 active VMs$/);
+    expect(screen.getByTestId('platform-fleet.tile.active.hint')).toHaveTextContent(/^2 active VMs$/);
     expect(tile('vms')).toHaveTextContent('VMs5');
+    // at most five figures (C14), each the hub's
+    expect(
+      within(screen.getByTestId('platform-fleet.tiles'))
+        .getAllByTestId(/^platform-fleet\.tile\.[a-z]+$/)
+        .map((item) => item.dataset.testid),
+    ).toEqual([
+      'platform-fleet.tile.devices',
+      'platform-fleet.tile.online',
+      'platform-fleet.tile.paused',
+      'platform-fleet.tile.active',
+      'platform-fleet.tile.vms',
+    ]);
     expect(screen.queryByTestId('platform-fleet.tile.limited')).toBeNull();
     expect(screen.queryByTestId('platform-fleet.tile.offline')).toBeNull();
     // a healthy host with an alarming guest: no banner, no sentence about VM alarms on the device list
@@ -396,6 +411,8 @@ describe('platform overview: the landing page', () => {
     expect(tile('online')).toHaveTextContent('Online11,000');
     expect(tile('vms')).toHaveTextContent('VMs30,000');
     expect(screen.queryByTestId('platform-fleet.tile.paused')).toBeNull();
+    // no active work from an older hub: no tile, never a zero it did not count
+    expect(screen.queryByTestId('platform-fleet.tile.active')).toBeNull();
     expect(screen.queryByTestId('platform-fleet.tile.offline')).toBeNull();
     // the hub counts 2 VMs with a memory alarm: VM monitoring, not said on the device list
     expect(screen.queryByTestId('platform-fleet.memory-warning')).toBeNull();

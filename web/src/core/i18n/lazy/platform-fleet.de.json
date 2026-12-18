@@ -7,6 +7,7 @@
   "empty": "Noch keine Geräte.",
   "live": "Live: alle {seconds} s aktualisiert",
   "figure.devices": "Geräte",
+  "figure.active": "Aktive Sessions",
   "figure.vms.hint": "mit Reserve, gestoppten und beiseitegestellten",
   "devices": "Geräte der Plattform",
   "col.device": "Gerät",

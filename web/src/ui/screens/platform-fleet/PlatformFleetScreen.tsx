@@ -696,14 +696,22 @@ const TILE =
 const FIELD = 'min-h-11 w-full min-w-0 rounded-[10px] border border-gray-300 px-3 text-sm md:min-h-10';
 const FIELD_LABEL = 'flex min-w-0 flex-col gap-1 text-xs font-medium text-gray-600';
 
-/** A tile of the fleet card: its word and a figure of the hub's `summary` (rule E-58: no count of the listed rows). */
-function Tile(props: { readonly id: string; readonly label: string; readonly value: number }) {
+/** A tile of the fleet card: its word, a figure of the hub's `summary` (rule E-58: no count of the listed rows) and,
+ *  where given, a quiet line below it with a second figure of the hub. */
+function Tile(props: { readonly id: string; readonly label: string; readonly value: number; readonly hint?: string }) {
   const units = useUnits();
   return (
     <div className={TILE} data-testid={`platform-fleet.tile.${props.id}`}>
       <span className="min-w-0 text-xs leading-4 text-gray-600">{props.label}</span>
-      <span className="text-xl font-bold tabular-nums tracking-tight md:self-end md:text-[32px] md:leading-none">
-        {units.number(props.value)}
+      <span className="flex min-w-0 flex-col items-end md:items-start md:self-end">
+        <span className="text-xl font-bold tabular-nums tracking-tight md:text-[32px] md:leading-none">
+          {units.number(props.value)}
+        </span>
+        {props.hint !== undefined && (
+          <span className="text-xs text-gray-600 md:mt-1" data-testid={`platform-fleet.tile.${props.id}.hint`}>
+            {props.hint}
+          </span>
+        )}
       </span>
     </div>
   );
@@ -743,7 +751,7 @@ function useTotalFooter(total: HardwareTotal | null): TableFooter | undefined {
 }
 
 /** The landing page in the prototype's layout: the card of tiles with the hub's figures of the whole platform (devices,
- *  online, paused while the hub sends it, VMs), the filter card (search, sort, state, kind, needs attention - each
+ *  online, paused and active sessions while the hub sends them, VMs), the filter card (search, sort, state, kind, needs attention - each
  *  applies on change to the rows the page has, without a count of them), the card table of the devices (name, state,
  *  capacity, CPU, last seen) with the hub's total, "Show all" with the hub's number of devices, and the work starts. */
 function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: KnownNames }) {
@@ -892,6 +900,21 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
           <Tile id="online" label={t('platform-fleet.presence.online')} value={counts.online} />
           {/* a paused device may well be online, it only takes no new sessions; an older hub sends no figure */}
           {counts.paused !== null && <Tile id="paused" label={t('platform-fleet.paused')} value={counts.paused} />}
+          {/* the work the devices carry now, apart from the inventory of VMs beside it (pool, stopped and set aside
+              included): the hub's occupying sessions with its active VMs below them; an older hub sends neither */}
+          {counts.activeSessions !== null && (
+            <Tile
+              id="active"
+              label={t('platform-fleet.figure.active')}
+              value={counts.activeSessions}
+              {...(counts.activeVms !== null && {
+                hint:
+                  counts.activeVms === 1
+                    ? t('platform-fleet.active.vms.one')
+                    : t('platform-fleet.active.vms.many', { count: units.number(counts.activeVms) }),
+              })}
+            />
+          )}
           <Tile id="vms" label={t('platform-fleet.col.vms.short')} value={counts.vms} />
         </div>
       </Card>
