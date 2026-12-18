@@ -914,8 +914,9 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Call: the anonymous UI health report `POST /v1/telemetry/ui` (`agent_hub.telemetry.store.record`).
 - Before #1668 (`develop` ae979f4): every report of a day took the advisory lock of that day before its upserts, so it waited for every other holder until its commit; #1656 measured `pg_advisory_xact_lock` of the route at 502.8 ms behind a lock held for 0.5 s, and a report beside a lock held for 5 s still waited when the test gave up (`test_a_report_waits_for_no_lock_of_its_day` fails on `develop`, three of three runs).
 - Since #1668: one upsert of all views of the report in their sorted order, no lock of the day; a report waits only for the row locks of another report's single statement until its commit.
-- Beside a held lock of the former key: 5.4 ms (`test_a_report_waits_for_no_lock_of_its_day`).
-- 8 clients at once, 10 reports each of the same three views, half in the reverse order: slowest 19.8, 16.0 and 17.2 ms in three runs, median 10.4 to 11.3 ms, 0 of 240 over 100 ms and no `hub.statement` line (`test_reports_of_a_day_at_once_lose_nothing_within_100_ms`); `develop` ae979f4 in the same test: slowest 18.9, 20.2 and 32.4 ms.
+- Volume: `hub.ui_health_daily` with 1,095 days before the measured day of every view type in both kept versions (the rows the hub keeps after three years, rule E-66), quieted before the timed calls (`tests/platform/hub/telemetry/test_ui_report_timing.py`).
+- Beside a held lock of the former key, the day's first report (insert) and the next (update): slowest 3.7, 3.9 and 4.3 ms in three runs; `develop` ae979f4 waits for the whole hold (the test fails, two of two runs).
+- 8 clients at once, 10 reports each of the same three views, half in the reverse order: slowest 15.4, 17.2 and 17.9 ms in three runs, median 10.6 to 11.2 ms, 0 of 240 over 100 ms and no `hub.statement` line; `develop` ae979f4 in the same test: slowest 18.5 and 18.7 ms.
 - Measured: 2026-12-18 by #1668 at the hub with the timer of the auto-fix timing test around the app's whole ASGI stack (ADR-1191 section 2), PostgreSQL 16 on 127.0.0.1:55432, on a work VM with 4 cores.
 
 ## Partly measured
