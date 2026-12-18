@@ -1188,6 +1188,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/orchestrator` | anon | plain | open, section 5 |
 | GET | `/platform/fleet` | anon | plain | open, section 5 |
 | GET | `/platform/fleet/all` | anon | plain | open, section 5 |
+| GET | `/platform/fleet/work-starts` | anon | plain | not measured |
 | GET | `/platform/fleet/{device}` | anon | plain | open, section 5 |
 | GET | `/platform/invites` | anon | plain | open, section 5 |
 | GET | `/recover` | anon | plain | open, section 5 |
