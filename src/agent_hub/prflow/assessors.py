@@ -5,7 +5,8 @@ assessment of another head and treats an exception as no assessment, so an asses
 never act on a guess.
 
 `Unassessed` is the assessor of step 2: it knows nothing and answers None for every head, so the planner records only
-the cancellation of a head the pull request left and the status `assessment_pending`. Step 3 replaces it with the
+the cancellation of a head the pull request left or of a closed one and the explaining status (`assessment_pending`, or
+the route's explanation for a pull request off its chain; none for a closed one). Step 3 replaces it with the
 adapter of the decision engine of ADR-1658 (`agent_hub.mergepolicy`, already on `develop`) in a pull request of its
 own, once the hub can build the engine's input of a head from its own tables.
 """

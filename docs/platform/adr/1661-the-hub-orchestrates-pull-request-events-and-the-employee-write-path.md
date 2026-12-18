@@ -156,7 +156,7 @@ The job of step 2 runs outside every request, each pull request in a statement o
 - `conflict` is GitHub's conflict for exactly the current head; `fork` comes from the hub's own facts of exactly that head, and without them it counts as a fork, so nothing is dispatched or cancelled on a guess.
 - The release chain comes from `core_repos.json` by name or alias; a repository it does not name is skipped, never planned on a guessed chain.
 - The assessor is asked for exactly the view's head; an assessment of another head is dropped, and an assessor that fails counts as none, so the plan only shrinks.
-- Until step 3 the assessor is `Unassessed`: the job records only the cancellation of a head a pull request left or of a closed one, and the status `assessment_pending`.
+- Until step 3 the assessor is `Unassessed`: the job records only the cancellation of a head a pull request left or of a closed one, and the explaining status (`assessment_pending`, or the route's explanation for a pull request off its chain; none for a closed one).
 - The planned intents are recorded once per organization and key in `hub.core_pull_intent` (mode `shadow`); a recorded intent counts as carried out when it was recorded, since nothing carries it out, so the planner never records a second transition before the reader's row catches up.
 - The job writes nothing on GitHub, tells no device and starts no session; the writer may only read and insert the table.
 - Each statement is measured within 100 ms on every call at a volume above the real one (`tests/platform/hub/prflow/test_shadow_timing.py`).

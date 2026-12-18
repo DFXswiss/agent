@@ -95,7 +95,7 @@ def candidates(
 ) -> tuple[list[tuple[UUID, int]], list[tuple[UUID, int]]]:
     """At most `limit` open pull requests after `after` (the pass's position follows them), and - when the pass starts
     a cycle (`after` is `FIRST`) - at most `limit` closed or merged within `ENDED_WINDOW` (module docstring). Two
-    statements, each on an index of its own (`core_pull`'s unique key and `core_pull_ended`)."""
+    statements, each on a partial index of its own (`core_pull_open_number` and `core_pull_ended`)."""
     rows = connection.execute(_OPEN, (after[0], after[1], limit)).fetchall()
     found = [(cast(UUID, row[0]), int(row[1])) for row in rows]
     ended: list[tuple[UUID, int]] = []

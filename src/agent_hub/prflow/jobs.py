@@ -12,7 +12,8 @@ longer than one decision (ADR-1191 section 3). A pass:
 3. asks the assessor for exactly the view's head (`assessors.Assessor`); an assessment of another head is dropped, and
    an assessor that fails - also on a statement of its own, which a savepoint rolls back - counts as no assessment
    (`assessor_failed`), so the planner plans only what needs none -
-   the cancellation of a head the pull request left, and the explaining status `assessment_pending`;
+   the cancellation of a head the pull request left or of a closed one, and the explaining status
+   (`assessment_pending`, or the route's explanation for a pull request off its chain; none for a closed one);
 4. reads what the hub recorded (`store.read_done`), plans (`plan.plan`) with the pass's write budget `WRITE_BUDGET`, and
    records the planned intents; deferred intents are planned again by a later pass.
 

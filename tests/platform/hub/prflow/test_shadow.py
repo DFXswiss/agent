@@ -347,6 +347,58 @@ def test_a_full_pass_goes_on_where_it_stopped_and_a_short_one_starts_a_new_cycle
     assert planned == [[1, 3], [2], [], [1, 3]]
 
 
+def test_what_was_recorded_reads_back_as_done(owner: psycopg.Connection[Any], clock: FixedClock) -> None:
+    """Every field of `plan.Done` from the recorded rows of the head, and the head it left: a recorded intent counts as
+    carried out when it was recorded (the shadow carries nothing out)."""
+    repo = _repo(owner)
+    _pull(owner, repo, 7, head=NEXT)
+    owner.execute("UPDATE hub.core_pull SET ci = 'pending' WHERE repo_id = %s", (repo,))
+    rows = [
+        (HEAD, "status", {"description": "older head"}, 0),
+        (NEXT, "ci_dispatch", {}, 1),
+        (NEXT, "ci_recover", {}, 2),
+        (NEXT, "ci_rerun", {}, 3),
+        (NEXT, "ready", {}, 4),
+        (NEXT, "draft_hold", {"reason": "hard_fail"}, 5),
+        (NEXT, "status", {"description": "light_missing"}, 6),
+        (NEXT, "status", {"description": "held:hard_fail"}, 7),
+    ]
+    for index, (head, kind, detail, minutes) in enumerate(rows):
+        owner.execute(
+            "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail,"
+            " recorded_at) VALUES (%s, %s, %s, 7, %s, %s, %s, 'shadow', %s, %s)",
+            (uuid7(), ORG, repo, head, kind, f"{index:064x}", json.dumps(detail), FIXED + timedelta(minutes=minutes)),
+        )
+    pull = store.read_pull(owner, repo, 7)
+    assert pull is not None
+    assert pull.view.previous_head == HEAD
+    done = store.read_done(owner, pull)
+    assert done.keys == frozenset(f"{index:064x}" for index in range(len(rows)))
+    assert (done.dispatched_at, done.recovered, done.rerun_at) == (
+        FIXED + timedelta(minutes=2),
+        True,
+        FIXED + timedelta(minutes=3),
+    )
+    assert (done.transitions, done.last_transition) == (2, "draft_hold")
+    assert (done.status, done.status_writes, done.light_seen) == ("held:hard_fail", 2, True)
+
+
+def test_a_head_without_records_reads_back_as_nothing_done(owner: psycopg.Connection[Any]) -> None:
+    repo = _repo(owner)
+    _pull(owner, repo, 7)
+    pull = store.read_pull(owner, repo, 7)
+    assert pull is not None
+    done = store.read_done(owner, pull)
+    assert (done.keys, done.dispatched_at, done.recovered, done.rerun_at) == (frozenset(), None, False, None)
+    assert (done.transitions, done.last_transition, done.status, done.status_writes, done.light_seen) == (
+        0,
+        None,
+        None,
+        0,
+        False,
+    )
+
+
 def test_the_writer_may_only_read_and_insert(writer: psycopg.Connection[Any], owner: psycopg.Connection[Any]) -> None:
     repo = _repo(owner)
     owner.execute(
