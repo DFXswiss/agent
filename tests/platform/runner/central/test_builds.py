@@ -52,6 +52,21 @@ class Reads:
             raise builds.Refused("unreachable")
         return 4
 
+    changes: dict[tuple[str, str], tuple[str, list[str]] | None] = field(default_factory=dict)
+    """The comparisons with their changed files (`Reads.changed`), for a rule's `paths`."""
+    files: dict[str, bytes] = field(default_factory=dict)
+    """The files at the head (`Reads.file`), for a rule's version file."""
+    read: list[tuple[str, str]] = field(default_factory=list)
+
+    async def changed(self, repo: str, base: str, head: str) -> tuple[str, list[str]] | None:
+        self.read.append(("changed", base))
+        return self.changes.get((base, head))
+
+    async def file(self, repo: str, sha: str, path: str, limit: int) -> bytes | None:
+        self.read.append(("file", path))
+        found = self.files.get(path)
+        return None if found is None or len(found) > limit else found
+
 
 @dataclass
 class Registry:
@@ -59,11 +74,13 @@ class Registry:
     tagged: str | None = None
     calls: list[tuple[Any, ...]] = field(default_factory=list)
     failure: publish.PublishError | None = None
+    states: dict[str, str] = field(default_factory=dict)
+    """The state of a tag other than the channel tag (a version tag); absent: `found`."""
 
     def state(self, image: str, sha: str, tag: str) -> str:
         if self.failure is not None:
             raise self.failure
-        return self.found
+        return self.states.get(tag, self.found)
 
     def retag(self, image: str, sha: str, tag: str) -> None:
         self.calls.append(("retag", sha, tag))
@@ -314,6 +331,148 @@ def test_the_channel_tag_moves_only_forward(
 ) -> None:
     found = steps(tmp_path, Reads(current=current, statuses=statuses), Registry(tagged=tagged))
     assert asyncio.run(found.may_move(RULE, HEAD)) is moves
+
+
+PATHS_RULE = {**RULE, "context": "deploy/server", "paths": ["deploy/server", "shared"]}
+VERSION_RULE = {**RULE, "context": "deploy/server", "version_file": "build.conf", "version_key": "IMAGE"}
+CONF = b"TAG=1.2.3\nIMAGE=example/server:1.2.3-a2732768\n"
+VERSION = "1.2.3-a2732768"
+
+
+def with_rule(rule: Mapping[str, Any], label: str = "api-beta", version: int = 1) -> dict[str, Any]:
+    return {**item(version, label=label), "rule": dict(rule)}
+
+
+def test_a_rule_without_the_optional_fields_reads_nothing_more(tmp_path: Path) -> None:
+    """ADR-865 section 7: judge and publish of a rule without `paths` or a version file make exactly the calls of
+    before - no comparison of changed files, no file read, no tag but the commit and channel tags."""
+    reads, registry = Reads(), Registry(found=publish.RETAG)
+    found = steps(tmp_path, reads, registry)
+    assert run(found, order("judge")) == ("retagged", None)
+    size, sha = _image(tmp_path)
+    assert run(found, order("publish", state="publish", size=size, sha256=sha)) == ("published", None)
+    assert registry.calls == [("retag", HEAD, "beta"), ("publish", HEAD, "beta", True)]
+    assert reads.read == []
+
+
+@pytest.mark.parametrize(
+    ("tagged", "changes", "outcome"),
+    [
+        (OLDER, {(OLDER, HEAD): ("ahead", ["README.md", "web/app.ts"])}, ("unchanged", builds.PATHS_UNCHANGED)),
+        (OLDER, {(OLDER, HEAD): ("ahead", ["deploy/server-old/x"])}, ("unchanged", builds.PATHS_UNCHANGED)),  # a prefix
+        (OLDER, {(OLDER, HEAD): ("ahead", [])}, ("unchanged", builds.PATHS_UNCHANGED)),
+        (OLDER, {(OLDER, HEAD): ("ahead", ["deploy/server/Dockerfile"])}, ("build", None)),  # below a path
+        (OLDER, {(OLDER, HEAD): ("ahead", ["shared"])}, ("build", None)),  # the path itself
+        (OLDER, {(OLDER, HEAD): ("ahead", ["docs/a.md", "shared/lib/b.py"])}, ("build", None)),
+        (OLDER, {(OLDER, HEAD): ("diverged", ["README.md"])}, ("build", None)),  # not ahead of the tagged commit
+        (OLDER, {(OLDER, HEAD): ("behind", [])}, ("build", None)),
+        (OLDER, {(OLDER, HEAD): None}, ("build", None)),  # a list that may be cut, or no commit of the repository
+        (OLDER, {}, ("build", None)),
+        (None, {}, ("build", None)),  # no image under the channel tag yet
+    ],
+)
+def test_the_path_filter_of_judge(
+    tmp_path: Path,
+    tagged: str | None,
+    changes: dict[tuple[str, str], tuple[str, list[str]] | None],
+    outcome: tuple[str, str | None],
+) -> None:
+    """ADR-865 section 7: a head that changed no file at or below the rule's paths since the commit the channel tag
+    names is not built; every case the filter cannot decide is built as without it."""
+    reads, registry = Reads(changes=changes), Registry(tagged=tagged)
+    found = steps(tmp_path, reads, registry)
+    assert run(found, order("judge", rule=with_rule(PATHS_RULE))) == outcome
+    assert registry.calls == []  # the channel tag stays where it is
+
+
+def test_the_path_filter_leaves_the_tagged_head_to_the_registry(tmp_path: Path) -> None:
+    """The channel tag names the head already: the filter compares nothing and the registry judges as before."""
+    reads, registry = Reads(), Registry(found=publish.UNCHANGED, tagged=HEAD)
+    found = steps(tmp_path, reads, registry)
+    assert run(found, order("judge", rule=with_rule(PATHS_RULE))) == ("unchanged", None)
+    assert reads.read == []
+
+
+def test_judge_writes_the_version_tag_with_the_channel_tag(tmp_path: Path) -> None:
+    """ADR-865 section 7: the version tag is read at the head in the context and written after the channel tag, and
+    where the channel tag names the head already but the version tag does not."""
+    reads = Reads(files={"deploy/server/build.conf": CONF})
+    registry = Registry(found=publish.RETAG)
+    found = steps(tmp_path, reads, registry)
+    assert run(found, order("judge", rule=with_rule(VERSION_RULE))) == ("retagged", None)
+    assert registry.calls == [("retag", HEAD, "beta"), ("retag", HEAD, VERSION)]
+    assert ("file", "deploy/server/build.conf") in reads.read
+    registry.calls.clear()
+    registry.found = publish.UNCHANGED  # the channel tag names the head
+    registry.states = {VERSION: publish.RETAG}  # the version tag does not
+    assert run(found, order("judge", rule=with_rule(VERSION_RULE))) == ("retagged", None)
+    assert registry.calls == [("retag", HEAD, VERSION)]
+    registry.calls.clear()
+    registry.states = {}  # both name it
+    assert run(found, order("judge", rule=with_rule(VERSION_RULE))) == ("unchanged", None)
+    assert registry.calls == []
+    registry.found = publish.BUILD
+    assert run(found, order("judge", rule=with_rule(VERSION_RULE))) == ("build", None)
+    assert registry.calls == []
+
+
+def test_the_version_file_without_a_context_is_read_at_the_root(tmp_path: Path) -> None:
+    rule = {key: value for key, value in VERSION_RULE.items() if key != "context"}
+    reads, registry = Reads(files={"build.conf": CONF}), Registry(found=publish.RETAG)
+    assert run(steps(tmp_path, reads, registry), order("judge", rule=with_rule(rule))) == ("retagged", None)
+    assert registry.calls[-1] == ("retag", HEAD, VERSION)
+
+
+def test_publish_writes_the_version_tag_only_with_the_channel_tag(tmp_path: Path) -> None:
+    reads, registry = Reads(files={"deploy/server/build.conf": CONF}), Registry()
+    found = steps(tmp_path, reads, registry)
+    size, sha = _image(tmp_path)
+    done = order("publish", state="publish", size=size, sha256=sha, rule=with_rule(VERSION_RULE))
+    assert run(found, done) == ("published", None)
+    assert registry.calls == [("publish", HEAD, "beta", True), ("retag", HEAD, VERSION)]
+    registry.calls.clear()
+    reads.current = NEWER  # force-pushed away: only the commit tag, no version tag either
+    assert run(found, done) == (builds.HEAD_MOVED, None)
+    assert registry.calls == [("publish", HEAD, "beta", False)]
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        {},  # no such file
+        {"deploy/server/build.conf": b"TAG=1.2.3\n"},  # no such key
+        {"deploy/server/build.conf": b"IMAGE=example/server:latest\n"},
+        {"deploy/server/build.conf": b"IMAGE=" + b"a" * 40 + b"\n"},
+        {"deploy/server/build.conf": b"IMAGE=1\nIMAGE=2\n"},
+        {"deploy/server/build.conf": b"IMAGE=\xff\xfe\n"},  # no UTF-8
+        {"deploy/server/build.conf": b"IMAGE=1.2.3\n" + b"#" * builds.VERSION_BYTES},  # above the bound
+        {"build.conf": CONF},  # outside the context
+    ],
+)
+def test_a_version_file_that_names_no_tag_pushes_nothing(tmp_path: Path, files: dict[str, bytes]) -> None:
+    reads, registry = Reads(files=files), Registry(found=publish.RETAG)
+    found = steps(tmp_path, reads, registry)
+    assert run(found, order("judge", rule=with_rule(VERSION_RULE))) == ("error", builds.VERSION_INVALID)
+    size, sha = _image(tmp_path)
+    done = order("publish", state="publish", size=size, sha256=sha, rule=with_rule(VERSION_RULE))
+    assert run(found, done) == ("error", builds.VERSION_INVALID)
+    assert registry.calls == []
+
+
+def test_a_version_tag_that_is_another_rules_channel_tag_is_refused(tmp_path: Path) -> None:
+    """The version tag may not move the channel of another rule in force of the same image; a rule of another image or
+    one no longer listed does not count."""
+    reads = Reads(files={"deploy/server/build.conf": b"IMAGE=example/server:stg\n"})
+    registry = Registry(found=publish.RETAG)
+    found = steps(tmp_path, reads, registry)
+    staging = {**RULE, "branch": "staging", "tag": "stg"}
+    found.rules.listing([with_rule(VERSION_RULE), with_rule(staging, label="api-stg")])
+    assert run(found, order("judge", rule=with_rule(VERSION_RULE))) == ("error", builds.VERSION_TAKEN)
+    assert registry.calls == []
+    web = with_rule({**staging, "image": "example-org/web"}, label="api-stg", version=2)  # moved to another image
+    found.rules.listing([with_rule(VERSION_RULE), web])
+    assert run(found, order("judge", rule=with_rule(VERSION_RULE))) == ("retagged", None)
+    assert found.rules.channel_tags("example-org/api", "api-beta") == set()
 
 
 DEVICE = "01a27e33-0000-7000-8000-0000000000f2"

@@ -14,6 +14,12 @@
   ],
   "additionalProperties": false,
   "$defs": {
+    "rule_path": {
+      "type": "string",
+      "description": "a relative path inside the repository: segments of letters, digits, '.', '_' and '-' joined by '/', no absolute path and no empty segment; the hub, the operator CLI and the central executor also refuse a '.' or '..' segment (agent_hub.central.buildrule.path_fits)",
+      "maxLength": 255,
+      "pattern": "^[A-Za-z0-9._-]{1,100}(/[A-Za-z0-9._-]{1,100}){0,15}$"
+    },
     "rule": {
       "type": "object",
       "properties": {
@@ -58,6 +64,33 @@
           "type": "integer",
           "minimum": 1048576,
           "maximum": 68719476736
+        },
+        "context": {
+          "$ref": "#/$defs/rule_path",
+          "description": "optional (ADR-865 amendment of 2026-12-18): the build context directory in the repository; absent: the repository's root"
+        },
+        "dockerfile": {
+          "$ref": "#/$defs/rule_path",
+          "description": "optional: the Dockerfile's path in the context; absent: Dockerfile"
+        },
+        "version_file": {
+          "$ref": "#/$defs/rule_path",
+          "description": "optional, only with version_key: a KEY=value file in the context whose key names the version tag (the value, or the tag of a value <repository>:<tag>)"
+        },
+        "version_key": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$",
+          "description": "optional, only with version_file: the key of the version tag"
+        },
+        "paths": {
+          "type": "array",
+          "description": "optional: a head is built only when it changed a file at or below one of these repository paths since the commit the channel tag names",
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/rule_path"
+          }
         }
       },
       "required": [

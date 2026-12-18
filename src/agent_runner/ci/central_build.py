@@ -27,9 +27,11 @@ The device's spool is `<home>/central-device-builds` (`SPOOL`), never the centra
 its sweep touches only its own directory.
 
 The order names the task with its organization, workgroup and main session, the cores and the limits, never the
-repository, branch, image or tag. The build itself is the CI area's build without a repository (`build`,
-`agent_runner.ci.area.Area.build_head`): its VM belongs to that task and is billed to that session, the organization's
-credit is checked when the VM is asked for and ends the build when it is used up, and the VM gets no credential.
+repository, branch, image or tag; when the rule names them, also the build context directory and the Dockerfile path
+(`context`, `dockerfile`, ADR-865 amendment of 2026-12-18), which the device passes to the build command unchanged.
+The build itself is the CI area's build without a repository (`build`, `agent_runner.ci.area.Area.build_head`): its
+VM belongs to that task and is billed to that session, the organization's credit is checked when the VM is asked for
+and ends the build when it is used up, and the VM gets no credential.
 The seams are wired (`agent_runner.central.buildseams`) and the build is built; only the archive channel's reads and
 writes (`fetch_head`, `upload_image`) are missing: they come with the archive channel's transport, the executor's TLS
 front of D-538-6 (task #1589 on agent.dfx.swiss), which is not built; until then the device announces no
@@ -123,6 +125,8 @@ async def build(context: Any, order: Mapping[str, Any], head: Path) -> Built:
             max_bytes=int(order["max_bytes"]),
             head=head,
             image=head.parent / f"{order['build_id']}.image",
+            context=order.get("context"),
+            dockerfile=order.get("dockerfile"),
         )
     except asyncio.CancelledError as cancelled:  # the VM is deleted (`Area.build_head`); `carry` writes its row
         raise Withdrawn(next((check.workvm_id for check in area.checks.values()), None)) from cancelled

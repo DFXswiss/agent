@@ -13,7 +13,8 @@
   ordered, and `seams.keep` forgets the others.
 - **The reads at GitHub** (`AppReads`): an installation token of the rule's App (`github_app` record), narrowed at
   GitHub to the rule's repository and the permission Contents read (`agent_runner.github.app.mint`), kept in memory for
-  one step only; the branch's head, GitHub's comparison and the head's tarball.
+  one step only; the branch's head, GitHub's comparison (with its changed files for a rule's `paths`), a rule's
+  version file at the head and the head's tarball.
 - **The registry** (`registry_of`): `agent_runner.ci.publish.Publisher` with the rule's `registry_token` record.
 
 The verification of a rule against the platform root, its content check and the `registry_token` and `github_app`
@@ -23,6 +24,8 @@ records come through `seams` (`agent_runner.central.buildseams`).
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import functools
 import os
 import time
@@ -48,6 +51,8 @@ SPOOL = "central-builds"
 """The executor's spool below its home; the building device's is another one (`agent_runner.ci.central_build.SPOOL`)."""
 API_URL, WEB_URL = "https://api.github.com", "https://github.com"
 CONTENTS_READ = {"contents": "read"}
+COMPARE_FILES_CUT = 300
+"""The most files GitHub's comparison names: a list of that length may be cut (`AppReads.changed`)."""
 
 
 def configured(context: Any) -> bool:
@@ -88,10 +93,10 @@ class AppReads:
                 self.token, _until = await mint(client, found, repositories=[name], permissions=CONTENTS_READ)
         return self.token
 
-    async def _get(self, repo: str, path: str) -> Any:
+    async def _get(self, repo: str, path: str, params: Mapping[str, str] | None = None) -> Any:
         try:
             async with self._client(await self._token(repo)) as client:
-                return (await client.request("GET", path)).data
+                return (await client.request("GET", path, params=params)).data
         except GitHubError as error:
             if error.kind == "not_found":
                 return None
@@ -106,6 +111,34 @@ class AppReads:
         data = await self._get(repo, f"/repos/{repo}/compare/{base}...{head}")
         status = data.get("status") if isinstance(data, dict) else None
         return status if isinstance(status, str) else None
+
+    async def changed(self, repo: str, base: str, head: str) -> tuple[str, list[str]] | None:
+        data = await self._get(repo, f"/repos/{repo}/compare/{base}...{head}")
+        if not isinstance(data, dict) or not isinstance(data.get("status"), str):
+            return None
+        files = data.get("files")
+        if not isinstance(files, list) or len(files) >= COMPARE_FILES_CUT:
+            return None  # GitHub names at most that many files: the list may be cut
+        names: list[str] = []
+        for entry in files:
+            found = [entry.get(key) for key in ("filename", "previous_filename")] if isinstance(entry, dict) else []
+            if not found or not isinstance(found[0], str):
+                return None
+            names.extend(name for name in found if isinstance(name, str))
+        return str(data["status"]), names
+
+    async def file(self, repo: str, sha: str, path: str, limit: int) -> bytes | None:
+        data = await self._get(repo, f"/repos/{repo}/contents/{quote(path)}", {"ref": sha})
+        if not isinstance(data, dict) or data.get("type") != "file" or data.get("encoding") != "base64":
+            return None
+        size, content = data.get("size"), data.get("content")
+        if not isinstance(size, int) or size > limit or not isinstance(content, str):
+            return None
+        try:
+            found = base64.b64decode(content.replace("\n", ""), validate=True)
+        except binascii.Error:
+            return None
+        return found if len(found) == size else None
 
     async def tarball(self, repo: str, sha: str, target: Path, limit: int) -> int:
         descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)

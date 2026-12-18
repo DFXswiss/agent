@@ -4,6 +4,7 @@ and the feature, the GitHub reads with the narrowed installation token, the regi
 from __future__ import annotations
 
 import asyncio
+import base64
 import functools
 import json
 from collections.abc import Mapping
@@ -187,6 +188,49 @@ def test_the_reads_take_a_token_narrowed_to_the_repository(tmp_path: Path) -> No
     assert (tmp_path / "head").read_bytes() == b"tarball"
     minted = [body for method, path, body in github.requests if path.endswith("/access_tokens")]
     assert minted == [{"repositories": ["api"], "permissions": {"contents": "read"}}]  # once, narrowed
+
+
+def test_the_changed_files_and_the_version_file_of_a_rule() -> None:
+    """ADR-865 section 7: the comparison's changed files (renamed ones with their former path) for a rule's `paths`, and
+    the version file at the head for its version tag, both with the same narrowed token."""
+    github = GitHub()
+    newer, cut = "b" * 40, "c" * 40
+    files = [{"filename": "deploy/server/Dockerfile"}, {"filename": "web/b.ts", "previous_filename": "shared/b.ts"}]
+    github.answers[f"/repos/{REPO}/compare/{HEAD}...{newer}"] = httpx.Response(
+        200, json={"status": "ahead", "files": files}
+    )
+    many = [{"filename": f"f{index}"} for index in range(buildrun.COMPARE_FILES_CUT)]
+    github.answers[f"/repos/{REPO}/compare/{HEAD}...{cut}"] = httpx.Response(
+        200, json={"status": "ahead", "files": many}
+    )
+    conf = b"IMAGE=example/server:1.2.3\n"
+    content = {"type": "file", "encoding": "base64", "size": len(conf), "content": base64.b64encode(conf).decode()}
+    github.answers[f"/repos/{REPO}/contents/deploy/server/build.conf"] = httpx.Response(200, json=content)
+    github.answers[f"/repos/{REPO}/contents/link.conf"] = httpx.Response(200, json={**content, "type": "symlink"})
+    reads = buildrun.AppReads(app_id=12345, key=KEY, transport=httpx.MockTransport(github.handle))
+
+    async def every() -> tuple[Any, ...]:
+        return (
+            await reads.changed(REPO, HEAD, newer),
+            await reads.changed(REPO, HEAD, cut),  # GitHub's list may be cut
+            await reads.changed(REPO, HEAD, "d" * 40),  # no commit of the repository
+            await reads.file(REPO, HEAD, "deploy/server/build.conf", 1024),
+            await reads.file(REPO, HEAD, "deploy/server/build.conf", 4),  # above the bound
+            await reads.file(REPO, HEAD, "link.conf", 1024),  # no regular file
+            await reads.file(REPO, HEAD, "missing.conf", 1024),
+        )
+
+    assert asyncio.run(every()) == (
+        ("ahead", ["deploy/server/Dockerfile", "web/b.ts", "shared/b.ts"]),
+        None,
+        None,
+        conf,
+        None,
+        None,
+        None,
+    )
+    minted = [body for method, path, body in github.requests if path.endswith("/access_tokens")]
+    assert minted == [{"repositories": ["api"], "permissions": {"contents": "read"}}]
 
 
 def test_the_failures_of_the_reads(tmp_path: Path) -> None:

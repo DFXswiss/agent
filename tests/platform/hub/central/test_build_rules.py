@@ -42,6 +42,24 @@ RULE = {
     "timeout_seconds": 3600,
     "max_bytes": 8 * 1024**3,
 }
+OPTIONS = {
+    **RULE,
+    "image": "example-org/example-server",
+    "context": "deploy/server",
+    "dockerfile": "Dockerfile",
+    "version_file": "build.conf",
+    "version_key": "IMAGE",
+    "paths": ["deploy/server"],
+}
+"""A rule with every optional field (ADR-865 section 7)."""
+BUILD_CONF = (
+    "# The source of the image (comment lines are skipped).\n"
+    "REPO=https://github.com/example/server.git\n"
+    "TAG=0.28.3\n"
+    "COMMIT=a273276885f94cdc52366b9c85993648cd1d7445\n"
+    "IMAGE=example/server:0.28.3-a2732768\n"
+)
+"""A version file of the form the rule's `version_file` reads: one `KEY=value` per line."""
 
 
 def fields(rule: dict[str, Any] | None = RULE, **over: Any) -> dict[str, Any]:
@@ -103,6 +121,45 @@ def signed(rule: dict[str, Any] | None = RULE, **over: Any) -> dict[str, Any]:
         ({"cpus": "4"}, buildrule.SIZE_INVALID),
         ({"task": "not-a-task"}, buildrule.RULE_INVALID),
         ({"task": None}, buildrule.RULE_INVALID),
+        # the optional fields (ADR-865 section 7)
+        (OPTIONS, None),
+        ({"context": "deploy/server"}, None),
+        ({"dockerfile": "images/Dockerfile.arm"}, None),
+        ({"context": ".github", "dockerfile": ".docker/Dockerfile"}, None),  # a dot may lead a segment
+        ({"version_file": "build.conf", "version_key": "IMAGE"}, None),
+        ({"paths": ["deploy/server", "shared"]}, None),
+        ({"paths": [f"p{index}" for index in range(buildrule.MAX_PATHS)]}, None),
+        ({"context": "/" + "/".join(["a"] * 3)}, buildrule.RULE_INVALID),  # absolute
+        ({"context": "/srv/server"}, buildrule.RULE_INVALID),
+        ({"context": ".."}, buildrule.RULE_INVALID),
+        ({"context": "."}, buildrule.RULE_INVALID),  # the root is the absent field
+        ({"context": "deploy/../.."}, buildrule.RULE_INVALID),
+        ({"context": "deploy/./server"}, buildrule.RULE_INVALID),
+        ({"context": "deploy//server"}, buildrule.RULE_INVALID),
+        ({"context": "deploy/server/"}, buildrule.RULE_INVALID),
+        ({"context": "deploy\\..\\.."}, buildrule.RULE_INVALID),
+        ({"context": "deploy server"}, buildrule.RULE_INVALID),
+        ({"context": "deploy/$(id)"}, buildrule.RULE_INVALID),
+        ({"context": ""}, buildrule.RULE_INVALID),
+        ({"context": "/".join(["a"] * (buildrule.MAX_SEGMENTS + 1))}, buildrule.RULE_INVALID),
+        ({"context": "a" * 100 + "/" + "b" * 100 + "/" + "c" * 60}, buildrule.RULE_INVALID),  # above MAX_PATH
+        ({"context": 5}, buildrule.RULE_INVALID),
+        ({"context": None}, buildrule.RULE_INVALID),
+        ({"dockerfile": "../Dockerfile"}, buildrule.RULE_INVALID),
+        ({"dockerfile": "/etc/passwd"}, buildrule.RULE_INVALID),
+        ({"version_file": "build.conf"}, buildrule.RULE_INVALID),  # both or neither
+        ({"version_key": "IMAGE"}, buildrule.RULE_INVALID),
+        ({"version_file": "../build.conf", "version_key": "IMAGE"}, buildrule.RULE_INVALID),
+        ({"version_file": "build.conf", "version_key": "IMAGE TAG"}, buildrule.RULE_INVALID),
+        ({"version_file": "build.conf", "version_key": "1IMAGE"}, buildrule.RULE_INVALID),
+        ({"paths": []}, buildrule.RULE_INVALID),
+        ({"paths": "deploy"}, buildrule.RULE_INVALID),
+        ({"paths": ["deploy", "deploy"]}, buildrule.RULE_INVALID),
+        ({"paths": ["deploy/../.."]}, buildrule.RULE_INVALID),
+        ({"paths": ["/deploy"]}, buildrule.RULE_INVALID),
+        ({"paths": [5]}, buildrule.RULE_INVALID),
+        ({"paths": [f"p{index}" for index in range(buildrule.MAX_PATHS + 1)]}, buildrule.RULE_INVALID),
+        ({**OPTIONS, "branch": "main"}, buildrule.BRANCH_PRODUCTION),  # the other checks stay
     ],
 )
 def test_a_rule_is_checked_by_one_rule_on_both_sides(change: dict[str, Any], code: str | None) -> None:
@@ -113,6 +170,49 @@ def test_a_rule_is_checked_by_one_rule_on_both_sides(change: dict[str, Any], cod
 def test_a_rule_of_another_form_is_invalid() -> None:
     assert buildrule.rule_refusal("x", SIZES) == buildrule.RULE_INVALID
     assert buildrule.rule_refusal({**RULE, "extra": 1}, SIZES) == buildrule.RULE_INVALID
+    assert buildrule.rule_refusal({**OPTIONS, "extra": 1}, SIZES) == buildrule.RULE_INVALID
+    missing = {name: value for name, value in RULE.items() if name != "tag"}
+    assert buildrule.rule_refusal({**missing, **OPTIONS}, SIZES) == buildrule.RULE_INVALID  # no field may go
+
+
+def test_a_rule_without_the_optional_fields_is_the_rule_of_today() -> None:
+    """ADR-865 section 7: the optional fields are absent, never defaulted into a rule, so a rule of today keeps its
+    fields, its signature and its check, and the vector's rule of today still verifies."""
+    assert set(RULE) == buildrule.RULE_NAMES
+    assert not set(RULE) & buildrule.OPTIONAL_NAMES
+    item = signed()
+    assert set(item["rule"]) == buildrule.RULE_NAMES
+    assert buildrule.verify(root_public(), item) == executor_rule.verify(root_public(), item) == item
+
+
+@pytest.mark.parametrize(
+    ("text", "key", "tag"),
+    [
+        (BUILD_CONF, "IMAGE", "0.28.3-a2732768"),  # the tag of an image reference
+        (BUILD_CONF, "TAG", "0.28.3"),
+        ("VERSION=1.2.3\n", "VERSION", "1.2.3"),
+        ("VERSION=1.2.3\r\n", "VERSION", "1.2.3"),  # a file written on Windows
+        ("# VERSION=0.0.1\nVERSION=1.2.3\n", "VERSION", "1.2.3"),  # a comment is no line of the key
+        ("IMAGE=registry.example:5000/example/server:1.2.3\n", "IMAGE", "1.2.3"),  # the last colon
+        (BUILD_CONF, "COMMIT", None),  # a value of the form of a commit SHA is no tag
+        (BUILD_CONF, "REPO", None),  # the tag of `https://...` is no tag
+        (BUILD_CONF, "MISSING", None),
+        ("VERSION=1\nVERSION=2\n", "VERSION", None),  # exactly one line
+        ("VERSION=\n", "VERSION", None),
+        ("VERSION=latest\n", "VERSION", None),
+        ("VERSION=Latest\n", "VERSION", None),
+        ('VERSION="1.2.3"\n', "VERSION", None),  # taken as written, no quotes
+        ("VERSION=1.2.3 # note\n", "VERSION", None),
+        ("VERSION=$(id)\n", "VERSION", None),
+        ("IMAGE=example/server@sha256:" + "a" * 64 + "\n", "IMAGE", None),  # a digest is no tag
+        (" VERSION=1.2.3\n", "VERSION", None),  # the key starts the line
+        ("VERSION=.1\n", "VERSION", None),
+        ("VERSION=" + "1" * 129 + "\n", "VERSION", None),
+    ],
+)
+def test_the_version_tag_of_a_version_file(text: str, key: str, tag: str | None) -> None:
+    assert buildrule.version_tag(text, key) == tag
+    assert executor_rule.version_tag(text, key) == tag  # the executor reads it with its copy
 
 
 def test_the_conflicts_across_the_rules() -> None:
@@ -236,6 +336,24 @@ def test_the_hub_stores_rules_and_refuses_what_does_not_fit(desk: Desk) -> None:
     assert rows[0] == 5  # every version kept (E-66)
 
 
+def test_the_hub_stores_a_rule_with_the_optional_fields_and_refuses_an_unsafe_path(desk: Desk) -> None:
+    """ADR-865 section 7: the hub stores the optional fields as the root signed them and lists them unchanged; a path
+    that leaves the repository is refused like every field out of form."""
+    for rule in (
+        {**OPTIONS, "context": "/srv/server"},
+        {**OPTIONS, "dockerfile": "../../Dockerfile"},
+        {**OPTIONS, "paths": ["deploy/.."]},
+        {**OPTIONS, "version_key": None},
+    ):
+        answer = _store(desk, signed(rule))
+        assert (answer["result"], answer.get("reason")) == ("refused", buildrule.RULE_INVALID)
+    assert _store(desk, signed(OPTIONS))["result"] == "stored"
+    with desk.hub.pool.connection() as connection:
+        [item] = build_rules.listing(connection)["rules"]
+    assert item["rule"] == OPTIONS
+    assert buildrule.verify(root_public(), item) == item
+
+
 def test_a_version_below_the_newest_is_stale(desk: Desk) -> None:
     assert _store(desk, signed(version=2))["result"] == "stored"
     assert _store(desk, signed(version=1))["result"] == "stale"
@@ -356,6 +474,67 @@ def test_the_operator_command_refuses_what_does_not_fit(desk: Desk) -> None:
         with pytest.raises(cli.UsageError):
             cli.put_build_rule(operator, given, io.StringIO())  # type: ignore[arg-type]
     assert operator.posted == []
+
+
+def test_the_operator_signs_the_optional_fields_only_when_given(desk: Desk) -> None:
+    """ADR-865 section 7: `--context`, `--dockerfile`, `--version-file`, `--version-key` and `--path` (repeated) sign
+    the optional fields; a rule without them carries none of them, so it is the rule of today."""
+    operator = Operator(desk)
+    cli.put_build_rule(operator, rule_args(), io.StringIO())  # type: ignore[arg-type]
+    assert set(operator.posted[0]["item"]["rule"]) == buildrule.RULE_NAMES
+    given = {name: OPTIONS[name] for name in ("context", "dockerfile", "version_file", "version_key")}
+    args = rule_args(label="server-beta", image=OPTIONS["image"], branch="server", path=["deploy/server"], **given)
+    cli.put_build_rule(operator, args, io.StringIO())  # type: ignore[arg-type]
+    rule = buildrule.verify(root_public(), operator.posted[1]["item"])["rule"]
+    assert rule == {**OPTIONS, "branch": "server"}
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"context": "/srv/server"},
+        {"context": "deploy/../.."},
+        {"dockerfile": "../Dockerfile"},
+        {"version_file": "build.conf"},  # without --version-key
+        {"version_key": "IMAGE"},  # without --version-file
+        {"path": ["../outside"]},
+        {"path": ["deploy", "deploy"]},
+    ],
+)
+def test_the_operator_refuses_an_unsafe_optional_field_before_it_signs(desk: Desk, change: dict[str, Any]) -> None:
+    operator = Operator(desk)
+    with pytest.raises(cli.Refused) as refused:
+        cli.put_build_rule(operator, rule_args(**change), io.StringIO())  # type: ignore[arg-type]
+    assert refused.value.code == buildrule.RULE_INVALID
+    assert operator.posted == []
+
+
+def test_a_removal_takes_no_optional_field(desk: Desk) -> None:
+    operator = Operator(desk)
+    for change in ({"context": "deploy"}, {"path": ["deploy"]}):
+        with pytest.raises(cli.UsageError):
+            cli.put_build_rule(operator, rule_args(remove=True, **dict.fromkeys(RULE), **change), io.StringIO())  # type: ignore[arg-type]
+    assert operator.posted == []
+
+
+def test_the_command_line_takes_the_optional_fields() -> None:
+    parser = argparse.ArgumentParser()
+    commands = parser.add_subparsers(dest="command")
+    cli.register(commands)
+    base = ["platform", "build-rule", "--key-file", "k", "--hub", "h", "--label", "x"]
+    options = ["--context", "deploy/server", "--dockerfile", "Dockerfile", "--version-file", "build.conf"]
+    parsed = parser.parse_args(
+        [*base, *options, "--version-key", "IMAGE", "--path", "deploy/server", "--path", "shared"]
+    )
+    assert (parsed.context, parsed.dockerfile, parsed.version_file, parsed.version_key) == (
+        "deploy/server",
+        "Dockerfile",
+        "build.conf",
+        "IMAGE",
+    )
+    assert parsed.path == ["deploy/server", "shared"]
+    parsed = parser.parse_args(base)
+    assert (parsed.context, parsed.dockerfile, parsed.version_file, parsed.version_key, parsed.path) == (None,) * 5
 
 
 def test_the_command_line_takes_the_options() -> None:

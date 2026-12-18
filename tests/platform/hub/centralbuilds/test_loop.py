@@ -84,6 +84,22 @@ def test_the_steps_of_the_executor(state: str, step: str, outcome: str, after: s
     assert found.retries == 2
 
 
+def test_unchanged_keeps_the_executors_reason_and_the_other_outcomes_do_not() -> None:
+    """ADR-865 section 7: `unchanged` keeps `paths_unchanged` (the path filter left the head unbuilt); without a
+    reason it is the `unchanged` of before, and the outcomes that go on drop a reason as before."""
+    judged = build(loop.JUDGE, executor=EXECUTOR)
+    found = loop.on_step(judged, "judge", "unchanged", "paths_unchanged")
+    assert found is not None
+    assert (found.state, found.reason) == (loop.UNCHANGED, "paths_unchanged")
+    plain = loop.on_step(judged, "judge", "unchanged")
+    assert plain is not None
+    assert (plain.state, plain.reason) == (loop.UNCHANGED, None)
+    for outcome in ("build", "retagged"):
+        going = loop.on_step(judged, "judge", outcome, "a_reason")
+        assert going is not None
+        assert going.reason is None
+
+
 def test_a_report_that_does_not_fit_changes_nothing() -> None:
     assert loop.on_step(build(loop.JUDGE), "fetch", "fetched") is None  # another step
     assert loop.on_step(build(loop.JUDGE), "judge", "fetched") is None  # an outcome of another step

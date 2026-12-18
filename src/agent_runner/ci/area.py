@@ -750,21 +750,33 @@ class Area:
         return {"check_id": found.check_id, "cpus": spec.cpus}
 
     async def build_head(
-        self, owner: Owner, sha: str, *, cpus: int, timeout_seconds: int, max_bytes: int, head: Path, image: Path
+        self,
+        owner: Owner,
+        sha: str,
+        *,
+        cpus: int,
+        timeout_seconds: int,
+        max_bytes: int,
+        head: Path,
+        image: Path,
+        context: str | None = None,
+        dockerfile: str | None = None,
     ) -> Check:
         """A central image build without a repository (module docstring, **central build**; ADR-538 section 4c point
         3): the head archive `head` (a file of the device's spool) unpacked into a fresh CI VM of scope `ci` billed to
-        `owner`, the platform's fixed command for `sha` with the order's cores and time limit, the OCI archive copied to
+        `owner`, the platform's fixed command for `sha` with the order's cores and time limit (and the order's build
+        context directory and Dockerfile path, `build.command`), the OCI archive copied to
         `image` with at most `max_bytes` bytes. Runs to its end and answers the ended check. The VM is deleted on every
         path: at the build's end, and when the caller is cancelled (the hub no longer orders the build, the daemon
         stops) the build's task is cancelled and awaited, so its `_finish` deletes the VM before the cancel goes on; a
         build without its archive leaves no file at `image`."""
+        script = build_command(sha, context=context, dockerfile=dockerfile)  # `ValueError` before anything starts
         await bulkio.run(image.unlink, missing_ok=True)  # a former attempt's archive: the copy creates it anew
         found = Check(
             "ck-" + secrets.token_hex(6),
             "central-" + secrets.token_hex(6),
             owner,
-            Spec(BUILD_NAME, build_command(sha), ".", cpus, timeout_seconds),
+            Spec(BUILD_NAME, script, ".", cpus, timeout_seconds),
             head,
             hub_placed=True,
             image_max=max_bytes,

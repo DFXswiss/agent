@@ -10,14 +10,21 @@ or where it is pushed. A **build rule item** is one version of one rule:
   04-crypto.md section 1; `removed` is true exactly for the version that ends the rule (ADR-538 section 4c point 1),
   whose `rule` is null, and false for every other version, whose `rule` is
   `{task, repo, branch, app, registry, image, tag, cpus, timeout_seconds, max_bytes}` (`RULE_NAMES`; `task` the
-  repository's fixed task, a UUIDv7, which the build VM belongs to and is billed to);
+  repository's fixed task, a UUIDv7, which the build VM belongs to and is billed to), optionally with the fields of
+  `OPTIONAL_NAMES` (ADR-865 amendment of 2026-12-18): `context`, the build context directory in the repository
+  (absent: the repository's root); `dockerfile`, the Dockerfile's path in the context (absent: `Dockerfile`);
+  `version_file` with `version_key`, both or neither, a `KEY=value` file in the context whose key names a version tag
+  (`version_tag`); `paths`, the repository paths a head must change to be built. A rule without them builds exactly
+  as before;
 - `sig` = Ed25519 of the platform root over `P‖"build-rule-sig\0"‖canonical(fields)`.
 
 `rule_refusal` is the one check of a rule's content: the operator CLI applies it before it signs, the hub before it
 stores, and the central executor (the copy of this module) before it carries out a build the hub ordered for it. It
 refuses a rule on a production branch or a name that may resolve to one (`BRANCH_PRODUCTION`), a channel tag `latest` or
 of the form of a commit SHA (`TAG_RESERVED`), cores that are no size of the package catalogue (`SIZE_INVALID`; the
-caller passes the sizes, `vm_size.ALL_SIZES` of its side) and every other field out of form (`RULE_INVALID`).
+caller passes the sizes, `vm_size.ALL_SIZES` of its side) and every other field out of form (`RULE_INVALID`), also a
+path of an optional field that is absolute, has an empty, `.` or `..` segment or another character than letters,
+digits, `.`, `_` and `-` (`path_fits`), so no path leaves the repository.
 `conflict` is the check across the rules: one image and tag once, one image built from one repository only, and one
 branch of a repository named once.
 """
@@ -44,6 +51,16 @@ MAX_VERSION = 2**31 - 1
 RULE_NAMES = frozenset(
     {"task", "repo", "branch", "app", "registry", "image", "tag", "cpus", "timeout_seconds", "max_bytes"}
 )
+OPTIONAL_NAMES = frozenset({"context", "dockerfile", "version_file", "version_key", "paths"})
+"""The optional fields of a rule (module docstring); a rule without them builds as before."""
+SEGMENT_RE = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
+"""One segment of a path of an optional field; `.` and `..` are refused apart (`path_fits`)."""
+MAX_SEGMENTS = 16
+MAX_PATH = 255
+KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
+"""The key of a rule's `version_key`."""
+MAX_PATHS = 32
+"""The most entries of a rule's `paths`."""
 TIMEOUT_DEFAULT = 3600
 TIMEOUT_RANGE = (60, 21600)
 """The time limit of a build in seconds, within the bounds of a check's `timeout_seconds`."""
@@ -126,14 +143,63 @@ def _fields_fit(data: Mapping[str, Any]) -> bool:
     )
 
 
+def path_fits(value: object) -> bool:
+    """A relative path inside the repository: at most `MAX_SEGMENTS` segments of `SEGMENT_RE` joined by `/`, none of
+    them `.` or `..`, at most `MAX_PATH` characters; so no absolute path, no empty segment (a leading, trailing or
+    double `/`), no backslash and no escape from the repository."""
+    if not isinstance(value, str) or not 0 < len(value) <= MAX_PATH:
+        return False
+    segments = value.split("/")
+    return len(segments) <= MAX_SEGMENTS and all(
+        SEGMENT_RE.fullmatch(segment) is not None and segment not in (".", "..") for segment in segments
+    )
+
+
+def _options_fit(data: Mapping[str, Any]) -> bool:
+    """The optional fields a rule names have their form (module docstring)."""
+    for name in ("context", "dockerfile", "version_file"):
+        if name in data and not path_fits(data[name]):
+            return False
+    if ("version_file" in data) != ("version_key" in data):
+        return False
+    if "version_key" in data and not _matches(data["version_key"], KEY_RE):
+        return False
+    if "paths" in data:
+        paths = data["paths"]
+        if not isinstance(paths, list) or not 0 < len(paths) <= MAX_PATHS or len(set(map(str, paths))) != len(paths):
+            return False
+        if not all(path_fits(path) for path in paths):
+            return False
+    return True
+
+
+def version_tag(text: str, key: str) -> str | None:
+    """The version tag a rule's `version_file` names under `version_key` (module docstring): the file holds lines
+    `KEY=value` (blank lines and lines starting with `#` are skipped); the key must stand on exactly one line with a
+    value, which is taken as written (no quotes, no expansion), and of a value of the form of an image reference
+    `<repository>:<tag>` (for example `IMAGE=example/server:1.2.3-a2732768`) only its tag. The tag must have the form of
+    a tag and be no reserved tag and none of the form of a commit SHA; None otherwise."""
+    values = [
+        line.split("=", 1)[1]
+        for line in text.splitlines()
+        if line.strip() and not line.lstrip().startswith("#") and line.split("=", 1)[0] == key and "=" in line
+    ]
+    if len(values) != 1:
+        return None
+    value = values[0].rstrip("\r")
+    if "@" not in value and ":" in value:
+        value = value.rsplit(":", 1)[1]
+    return value if _tag_refusal(value) is None else None
+
+
 def rule_refusal(rule: object, sizes: Collection[int]) -> str | None:
     """The code a rule is refused with (module docstring), None for a rule that may be built; `sizes` are the cores of
     the package catalogue."""
-    if not isinstance(rule, Mapping) or set(rule) != RULE_NAMES:
+    if not isinstance(rule, Mapping) or not RULE_NAMES <= set(rule) <= RULE_NAMES | OPTIONAL_NAMES:
         return RULE_INVALID
     data = cast(Mapping[str, Any], rule)
     found = _branch_refusal(data["branch"]) or _tag_refusal(data["tag"])
-    if found is None and not _fields_fit(data):
+    if found is None and not (_fields_fit(data) and _options_fit(data)):
         found = RULE_INVALID
     cpus = data["cpus"]
     if found is None and (isinstance(cpus, bool) or not isinstance(cpus, int) or cpus not in sizes):

@@ -147,9 +147,116 @@
       "rule": null,
       "sig": "9qAhj_4aN9CoD2vgw2llxyKQxFvKx0xIsUWry43KSAB8nDZKly5Z3PyrdqG5gQhM08XhXqM6gPZjxzfy8eWoAA",
       "version": 2
+    },
+    {
+      "created_at": "2026-12-18T10:00:00.000Z",
+      "id": "01a27e33-0000-7000-8000-0000000000c4",
+      "label": "example-server-beta",
+      "removed": false,
+      "rule": {
+        "app": "example-builds",
+        "branch": "develop",
+        "context": "deploy/server",
+        "cpus": 4,
+        "dockerfile": "Dockerfile",
+        "image": "example-org/example-server",
+        "max_bytes": 8589934592,
+        "paths": [
+          "deploy/server"
+        ],
+        "registry": "registry-1.docker.io",
+        "repo": "example-org/example-api",
+        "tag": "beta",
+        "task": "01a27e33-0000-7000-8000-0000000000e1",
+        "timeout_seconds": 3600,
+        "version_file": "build.conf",
+        "version_key": "IMAGE"
+      },
+      "sig": "OFIdreNU0Ej6L1rVTbe3VvKuUE_fLqmB60NRqNHSI78CrYfQIr-_a_gWZXqSKJ39F2EfQe6JPmqdlz1EVg75Dw",
+      "version": 1
     }
   ],
   "refused_rules": [
+    {
+      "code": "build_rule_invalid",
+      "rule": {
+        "app": "example-builds",
+        "branch": "develop",
+        "context": "/srv/server",
+        "cpus": 4,
+        "image": "example-org/example-api",
+        "max_bytes": 8589934592,
+        "registry": "registry-1.docker.io",
+        "repo": "example-org/example-api",
+        "tag": "beta",
+        "task": "01a27e33-0000-7000-8000-0000000000e1",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "code": "build_rule_invalid",
+      "rule": {
+        "app": "example-builds",
+        "branch": "develop",
+        "context": "deploy/../..",
+        "cpus": 4,
+        "image": "example-org/example-api",
+        "max_bytes": 8589934592,
+        "registry": "registry-1.docker.io",
+        "repo": "example-org/example-api",
+        "tag": "beta",
+        "task": "01a27e33-0000-7000-8000-0000000000e1",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "code": "build_rule_invalid",
+      "rule": {
+        "app": "example-builds",
+        "branch": "develop",
+        "cpus": 4,
+        "dockerfile": "../Dockerfile",
+        "image": "example-org/example-api",
+        "max_bytes": 8589934592,
+        "registry": "registry-1.docker.io",
+        "repo": "example-org/example-api",
+        "tag": "beta",
+        "task": "01a27e33-0000-7000-8000-0000000000e1",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "code": "build_rule_invalid",
+      "rule": {
+        "app": "example-builds",
+        "branch": "develop",
+        "cpus": 4,
+        "image": "example-org/example-api",
+        "max_bytes": 8589934592,
+        "registry": "registry-1.docker.io",
+        "repo": "example-org/example-api",
+        "tag": "beta",
+        "task": "01a27e33-0000-7000-8000-0000000000e1",
+        "timeout_seconds": 3600,
+        "version_file": "build.conf"
+      }
+    },
+    {
+      "code": "build_rule_invalid",
+      "rule": {
+        "app": "example-builds",
+        "branch": "develop",
+        "cpus": 4,
+        "image": "example-org/example-api",
+        "max_bytes": 8589934592,
+        "paths": [],
+        "registry": "registry-1.docker.io",
+        "repo": "example-org/example-api",
+        "tag": "beta",
+        "task": "01a27e33-0000-7000-8000-0000000000e1",
+        "timeout_seconds": 3600
+      }
+    },
     {
       "code": "build_branch_production",
       "rule": {

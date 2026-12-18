@@ -346,6 +346,59 @@ def test_a_placed_build_whose_fixed_task_lost_its_main_sessions_ends_no_owner(
         assert _last_audit(connection)["reason"] == "no_owner"
 
 
+def test_the_order_names_the_context_and_dockerfile_of_a_rule_that_names_them(
+    desk: Desk,
+    executor: Actor,
+    *,
+    runner: Actor,
+    wired: list[dict[str, Any]],
+    records: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ADR-865 section 7: the device's order carries the rule's build context directory and Dockerfile path, and none
+    of the other optional fields (the executor reads the version file and judges the paths); an order of a rule
+    without them is the order of before (`test_the_steps_the_placement_and_the_reports`)."""
+    optional = {
+        "context": "deploy/server",
+        "dockerfile": "images/Dockerfile",
+        "version_file": "build.conf",
+        "version_key": "IMAGE",
+        "paths": ["deploy/server"],
+    }
+    wired[0] = {**item(), "rule": {**RULE, **optional}}
+    room = Capacity(vm_memory_budget_mib=16384, vm_memory_used_mib=0, vm_slots_total=4, vm_slots_free=2)
+    found = [Candidate(device_id=runner.id, online=True, capacity=room)]
+    monkeypatch.setattr(load, "candidates", lambda connection, wg, now, seconds: found)
+    with records(executor, *BOTH) as connection:
+        _fixed_task(connection)
+        _decide(desk, connection, {RULE_ID: store.Read(HEAD)})
+        [build] = [order["build_id"] for order in store.executor_orders(connection, UUID(executor.id))]
+        now, me = desk.hub.clock(), UUID(executor.id)
+        store.step_report(connection, me, build, step="judge", outcome="build", reason=None, now=now)
+        store.step_report(connection, me, build, step="fetch", outcome="fetched", reason=None, now=now)
+        _decide(desk, connection, {})
+        [order] = store.device_orders(connection, UUID(runner.id))
+    assert (order["context"], order["dockerfile"]) == ("deploy/server", "images/Dockerfile")
+    assert not {"version_file", "version_key", "paths", "repo", "branch", "image", "tag"} & set(order)
+
+
+def test_a_head_the_path_filter_leaves_unbuilt_ends_unchanged_with_its_reason(
+    desk: Desk, executor: Actor, *, wired: list[dict[str, Any]], records: Any
+) -> None:
+    """ADR-865 section 7: `judge` may end `unchanged` with the reason `paths_unchanged`, which the hub keeps."""
+    with records(executor, *BOTH) as connection:
+        _fixed_task(connection)
+        _decide(desk, connection, {RULE_ID: store.Read(HEAD)})
+        [build] = [order["build_id"] for order in store.executor_orders(connection, UUID(executor.id))]
+        me = UUID(executor.id)
+        answer = store.step_report(
+            connection, me, build, step="judge", outcome="unchanged", reason="paths_unchanged", now=desk.hub.clock()
+        )
+        assert answer == {"state": "unchanged"}
+        assert _rows(connection)[-1][:2] == ("unchanged", "paths_unchanged")
+        assert _last_audit(connection)["reason"] == "paths_unchanged"
+
+
 def test_the_steps_the_placement_and_the_reports(
     desk: Desk,
     executor: Actor,

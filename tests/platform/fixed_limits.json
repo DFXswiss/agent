@@ -2123,12 +2123,18 @@
    "MAX_BYTES_DEFAULT": "setting",
    "MAX_BYTES_RANGE": "setting",
    "MAX_IMAGE": "external",
+   "MAX_PATH": "size",
+   "MAX_PATHS": "answer",
+   "MAX_SEGMENTS": "structure",
    "MAX_VERSION": "integer"
   },
   "src/agent_runner/crypto/centralsecrets/buildrule.py": {
    "MAX_BYTES_DEFAULT": "setting",
    "MAX_BYTES_RANGE": "setting",
    "MAX_IMAGE": "external",
+   "MAX_PATH": "size",
+   "MAX_PATHS": "answer",
+   "MAX_SEGMENTS": "structure",
    "MAX_VERSION": "integer"
   },
   "src/agent_runner/relay/book.py": {
@@ -2709,12 +2715,14 @@
   },
   "contracts/api/device-state.response.json": {
    "/oneOf/1/properties/central/properties/build_rules/items/properties/rule/anyOf/0/properties/max_bytes/maximum": "setting",
+   "/oneOf/1/properties/central/properties/build_rules/items/properties/rule/anyOf/0/properties/paths/maxItems": "answer",
    "/oneOf/1/properties/central/properties/build_rules/items/properties/rule/anyOf/0/properties/timeout_seconds/maximum": "setting",
    "/oneOf/1/properties/central/properties/build_rules/items/properties/version/maximum": "integer",
    "/oneOf/1/properties/central/properties/build_rules/maxItems": "answer",
    "/oneOf/1/properties/central/properties/builds/items/properties/attempt/maximum": "retry",
    "/oneOf/1/properties/central/properties/builds/items/properties/placement/maximum": "retry",
    "/oneOf/1/properties/central/properties/builds/items/properties/rule/properties/rule/anyOf/0/properties/max_bytes/maximum": "setting",
+   "/oneOf/1/properties/central/properties/builds/items/properties/rule/properties/rule/anyOf/0/properties/paths/maxItems": "answer",
    "/oneOf/1/properties/central/properties/builds/items/properties/rule/properties/rule/anyOf/0/properties/timeout_seconds/maximum": "setting",
    "/oneOf/1/properties/central/properties/builds/items/properties/rule/properties/version/maximum": "integer",
    "/oneOf/1/properties/central/properties/builds/items/properties/size/anyOf/0/maximum": "size",
@@ -4383,6 +4391,7 @@
    "/$defs/build_rule/properties/version/maximum": "integer",
    "/$defs/rule/properties/cpus/maximum": "integer",
    "/$defs/rule/properties/max_bytes/maximum": "setting",
+   "/$defs/rule/properties/paths/maxItems": "answer",
    "/$defs/rule/properties/timeout_seconds/maximum": "time"
   },
   "contracts/api/platform-build-rules-post.response.json": {

@@ -39,7 +39,8 @@ executor verifies them and judges a rule's conflict with the other rules against
 version it was never ordered for still reaches it. The device reads its
 builds in `central_builds` (`device_orders`): the build, the executor and its archive channel, the rule's fixed task
 with its organization, workgroup and main session (`with_owners`), the cores, the time limit, the size limit, the
-head and the placement - no repository, branch, image or tag.
+head and the placement - no repository, branch, image or tag -, and the rule's build context directory and
+Dockerfile path when it names them (`PLACE_NAMES`).
 
 **Reports** (`step_report`, `device_report`): only from the build's executor (a step) or the build's device; a report
 that does not fit the build's state changes nothing. Every row the hub appends writes the audit row
@@ -119,6 +120,9 @@ TASK_OWNERS = (
 )
 """The organization, workgroup and newest main session of the fixed tasks of a device's orders (`with_owners`; the
 primary key of `hub.task`, the sessions of each task)."""
+PLACE_NAMES = ("context", "dockerfile")
+"""The optional fields of a rule the device's order carries when the rule names them (ADR-865 amendment of
+2026-12-18): where in the head the build command builds; an order of a rule without them is as before."""
 ANNOUNCED = "SELECT id FROM hub.device WHERE id = ANY(%s::uuid[]) AND kind = 'platform' AND %s = ANY(features)"
 
 
@@ -599,20 +603,20 @@ def device_orders(connection: Connection, device: UUID) -> list[dict[str, Any]]:
         if executor not in channels:  # one read per executor, however many builds it serves
             channels[executor] = seams.channel(connection, UUID(executor))
         rule = cast(Mapping[str, Any], item["rule"])
-        out.append(
-            {
-                "build_id": build.id,
-                "executor": executor,
-                "channel": channels[executor],
-                "task_id": str(rule["task"]),
-                "cpus": int(rule["cpus"]),
-                "timeout_seconds": int(rule["timeout_seconds"]),
-                "max_bytes": int(rule["max_bytes"]),
-                "head": build.head,
-                "placement": build.placements,
-                "state": build.state,
-            }
-        )
+        order = {
+            "build_id": build.id,
+            "executor": executor,
+            "channel": channels[executor],
+            "task_id": str(rule["task"]),
+            "cpus": int(rule["cpus"]),
+            "timeout_seconds": int(rule["timeout_seconds"]),
+            "max_bytes": int(rule["max_bytes"]),
+            "head": build.head,
+            "placement": build.placements,
+            "state": build.state,
+        }
+        order.update({name: str(rule[name]) for name in PLACE_NAMES if name in rule})
+        out.append(order)
     return with_owners(connection, out)
 
 

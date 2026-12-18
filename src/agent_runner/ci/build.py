@@ -11,6 +11,12 @@ the branch:
    .` in `/workspace`: an OCI archive and nothing else - no push, no credential, base images pulled anonymously; the
    label names the built commit (`REVISION_LABEL`).
 
+A central build whose rule names a build context directory or a Dockerfile path (ADR-865 amendment of 2026-12-18,
+the hub's order `central_builds[].context` and `.dockerfile`) builds `--file <context>/<dockerfile>` from
+`<context>` instead; both are relative paths inside the head that the rule's check admitted
+(`buildrule.path_fits`), checked here again (`ValueError`), so the command never reads outside `/workspace`. Without
+them the command is exactly the one above.
+
 The area then copies `IMAGE_PATH` out of the VM, bounded by the repository's `build_max_bytes` (`COPY_SCRIPT`).
 """
 
@@ -18,6 +24,8 @@ from __future__ import annotations
 
 import re
 import shlex
+
+from agent_runner.crypto.centralsecrets.buildrule import path_fits
 
 BUILDKIT_IMAGE = "moby/buildkit:v0.29.0@sha256:0039c1d47e8748b5afea56f4e85f14febaf34452bd99d9552d2daa82262b5cc5"
 """The BuildKit image of the builder, pinned by digest (`images/versions.json`, `buildkit_image`)."""
@@ -34,10 +42,28 @@ REVISION_LABEL = "org.opencontainers.image.revision"
 before it moves the tag, so the tag only moves forward along the branch (ADR-538 section 4c point 2)."""
 
 
-def command(sha: str) -> str:
-    """The fixed build command of the head `sha` (module docstring); `ValueError` for anything but a commit SHA."""
+DOCKERFILE = "Dockerfile"
+"""The Dockerfile in the context when the rule names none."""
+
+
+def _place(context: str | None, dockerfile: str | None) -> tuple[str, str]:
+    """`(--file, context)` of the build: `Dockerfile` and `.` without a context directory or Dockerfile path, else
+    the checked relative paths (module docstring); `ValueError` for a path that `path_fits` refuses."""
+    if context is None and dockerfile is None:
+        return DOCKERFILE, "."
+    for name, value in (("context", context), ("dockerfile", dockerfile)):
+        if value is not None and not path_fits(value):
+            raise ValueError(name)
+    root = context if context is not None else "."
+    return shlex.quote(f"{root}/{dockerfile or DOCKERFILE}"), shlex.quote(root)
+
+
+def command(sha: str, *, context: str | None = None, dockerfile: str | None = None) -> str:
+    """The fixed build command of the head `sha` (module docstring); `ValueError` for anything but a commit SHA or for
+    a context directory or Dockerfile path out of form."""
     if SHA.fullmatch(sha) is None:
         raise ValueError("sha")
+    file, root = _place(context, dockerfile)
     image = shlex.quote(f"image={BUILDKIT_IMAGE}")
     return "\n".join(
         [
@@ -49,7 +75,7 @@ def command(sha: str) -> str:
             f"docker buildx rm {BUILDER} >/dev/null 2>&1 || true",
             f"docker buildx create --name {BUILDER} --driver docker-container --driver-opt {image} --use",
             f"rm -rf {IMAGE_DIR} && mkdir -p {IMAGE_DIR}",
-            f"docker buildx build --platform {PLATFORM} --file Dockerfile --build-arg GIT_COMMIT={sha}"
-            f" --label {REVISION_LABEL}={sha} --provenance=false --output type=oci,dest={IMAGE_PATH} .",
+            f"docker buildx build --platform {PLATFORM} --file {file} --build-arg GIT_COMMIT={sha}"
+            f" --label {REVISION_LABEL}={sha} --provenance=false --output type=oci,dest={IMAGE_PATH} {root}",
         ]
     )

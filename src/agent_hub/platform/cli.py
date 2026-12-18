@@ -596,6 +596,14 @@ RULE_OPTIONS: tuple[tuple[str, Callable[[str], Any], str], ...] = (
 )
 """The options of `build-rule` (ADR-538 section 4c point 1); all but the last two are required unless `--remove`."""
 RULE_DEFAULTS = {"timeout_seconds": buildrule.TIMEOUT_DEFAULT, "max_bytes": buildrule.MAX_BYTES_DEFAULT}
+RULE_OPTIONAL: tuple[tuple[str, str], ...] = (
+    ("--context", "the build context directory in the repository (default: the repository's root)"),
+    ("--dockerfile", "the Dockerfile's path in the context (default: Dockerfile)"),
+    ("--version-file", "a KEY=value file in the context whose --version-key names a version tag"),
+    ("--version-key", "the key of --version-file that names the version tag"),
+)
+"""The optional fields of `build-rule` (`buildrule.OPTIONAL_NAMES`, ADR-865 amendment of 2026-12-18): a rule leaves
+out every one not given, so a rule without them builds as before; `--path` (repeated) gives `paths`."""
 STDIN = "-"
 """`--file -`: the secret is read from standard input."""
 MAX_SECRET_BYTES = 4096
@@ -756,15 +764,21 @@ def put_secret(operator: Operator, args: argparse.Namespace, out: TextIO) -> Non
 def rule_of(args: argparse.Namespace) -> dict[str, Any] | None:
     """The rule of `build-rule` (`RULE_OPTIONS`), None with `--remove`."""
     names = [flag[2:].replace("-", "_") for flag, _type, _text in RULE_OPTIONS]
+    optional = [flag[2:].replace("-", "_") for flag, _text in RULE_OPTIONAL]
     given = [name for name in names if getattr(args, name) is not None]
+    chosen = {name: getattr(args, name) for name in optional if getattr(args, name, None) is not None}
+    paths = getattr(args, "path", None)
+    if paths:
+        chosen["paths"] = list(paths)
     if args.remove:
-        if given:
+        if given or chosen:
             raise UsageError("--remove takes only --label")
         return None
     missing = [name for name in names if name not in RULE_DEFAULTS and name not in given]
     if missing:
         raise UsageError("build-rule needs " + ", ".join("--" + name.replace("_", "-") for name in missing))
-    return {name: getattr(args, name) if getattr(args, name) is not None else RULE_DEFAULTS[name] for name in names}
+    rule = {name: getattr(args, name) if getattr(args, name) is not None else RULE_DEFAULTS[name] for name in names}
+    return {**rule, **chosen}
 
 
 def put_build_rule(operator: Operator, args: argparse.Namespace, out: TextIO) -> None:
@@ -980,6 +994,14 @@ def _rule_command(rules: argparse.ArgumentParser) -> None:
     rules.add_argument("--remove", action="store_true", help="end the rule")
     for flag, value_type, text in RULE_OPTIONS:
         rules.add_argument(flag, type=value_type, default=None, help=text)
+    for flag, text in RULE_OPTIONAL:
+        rules.add_argument(flag, default=None, help=text)
+    rules.add_argument(
+        "--path",
+        action="append",
+        default=None,
+        help="build a head only when it changed a file under this path (repeat)",
+    )
 
 
 def register(subparsers: argparse._SubParsersAction[Any]) -> None:

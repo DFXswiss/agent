@@ -17,6 +17,7 @@ No new build is set up until the CI controller and the publishing have left the 
 (package P4 of ADR-538); sections 4 and 5 describe what is built until then.
 **Amended 2026-12-16 by [ADR-538](538-a-runner-is-only-hardware.md) section 4c** (pull request #1396): the hub runs the loop of the build rules, which the root signs, and orders the build VM on any runner device; the registry token and the registry calls are a central record and calls of the central executor, and the archives travel over the archive channel.
 The build command and the checks of the archive of this decision stay, the command with the label `org.opencontainers.image.revision` added; the commit status `agent/image` of section 4 is not written until the hub takes the statuses ([ADR-1316](1316-hub-work-runs-only-on-the-hub.md) P11a).
+**Amended 2026-12-18 by section 7** ([amendment of 2026-12-18](#7-amendment-of-2026-12-18-optional-fields-of-a-build-rule)): a build rule may name a build context directory with a Dockerfile path, a version tag taken from a file at the head, and a path filter; a rule without them builds exactly as before.
 
 - [KONZEPT](../KONZEPT.md): [E-34](../KONZEPT.md#e-34), [E-36](../KONZEPT.md#e-36), [E-62](../KONZEPT.md#e-62)
 - Deviates from DESIGN.md: no
@@ -269,6 +270,33 @@ What follows describes what is built; it is no permission.
   the residual of the strip); the token's registry scope limits the damage to the named images.
 - **Production** is untouched: no rule on `main` (section 1), no tag of production is ever written, and the hosts of
   production do not follow a channel this feature moves.
+
+### 7. Amendment of 2026-12-18: optional fields of a build rule
+
+Context: a rule of section 1, as amended by [ADR-538](538-a-runner-is-only-hardware.md) §4c, builds `Dockerfile` at the repository's root, tags the image only with the commit and the channel, and builds every new head.
+So it cannot build an image whose Dockerfile lies in a subdirectory, whose tag should name the version it was built from, and whose repository changes far more often than the image.
+
+Decision: a build rule (`agent_hub.central.buildrule`, 04-crypto.md §4.15i) may name these optional fields; the operator signs them with the rule (`agent-hub platform build-rule --context ... --dockerfile ... --version-file ... --version-key ... --path ...`).
+
+- `context`: the build context directory in the repository; absent, the repository's root.
+- `dockerfile`: the Dockerfile's path in the context; absent, `Dockerfile`.
+- The command of section 3 then builds `--file <context>/<dockerfile>` from `<context>` (`agent_runner.ci.build.command`); the hub names both in the device's order (`central_builds[].context`, `.dockerfile`) only when the rule names them.
+- `version_file` with `version_key`, both or neither: a file of `KEY=value` lines in the context; the central executor reads it at the head with the rule's App (Contents read) and takes the value of the key, which must stand on exactly one line, as the **version tag** (`buildrule.version_tag`).
+- A value of the form of an image reference `<repository>:<tag>` gives its tag, so a file that names its image with the version, for example `IMAGE=example/server:1.2.3-a2732768`, gives `1.2.3-a2732768`.
+- The version tag has the form of a tag, is not `latest`, has not the form of a commit SHA, and is no channel tag of another rule in force of the same image; otherwise the build ends `error` with `version_invalid` or `version_taken` before anything is pushed.
+- The image is still tagged with the full commit SHA and the channel tag as before; the version tag is written wherever the channel tag names the head (after the channel tag of a publish or a retag, and in `judge` when the channel tag names the head already), so it moves only with the channel tag, forward along the branch.
+- `paths`: repository paths; in `judge` the executor compares the commit the channel tag names (its revision label) with the head, and when the head is ahead of it and GitHub's list of the changed files names no file at or below one of the paths, the head is not built: it ends `unchanged` with the reason `paths_unchanged`, and the channel tag stays.
+- Without such a commit, with any other comparison, or with a list GitHub may have cut (300 files), the head is built as without the filter, so the filter never hides a change.
+- Every path of these fields is relative: segments of letters, digits, `.`, `_` and `-`, none of them `.` or `..`, no empty segment, at most 16 segments and 255 characters (`buildrule.path_fits`).
+- An absolute path or one that leaves the repository is refused `build_rule_invalid` by the operator CLI, the hub and the executor, and the device's command checks the context and the Dockerfile path once more.
+- A rule without the optional fields is judged, built and published exactly as before, and its device order and build command are unchanged.
+
+Consequences:
+
+- The contract of the rule (`contracts/api/platform-build-rules-post.request.json`) and of the device's desired state (`contracts/api/device-state.response.json`) gain the optional fields; every message that was valid stays valid (`contracts/changes/ADR-865-build-rule-options.md`).
+- No released runner carries out a central build yet: the device announces `ci.central_build` only once the archive channel's transport is built (ADR-538 §4c point 9).
+- So the minimum runner version ([ADR-1299](1299-no-work-for-a-device-below-the-minimum-runner-version.md)) does not rise with this change; an older central executor refuses a rule with the new fields as `build_rule_invalid`, so it never builds one wrongly.
+- The digest of a published image is not written as a commit status: that waits for the hub's statuses (ADR-1316 P11a), and a consumer reads the digest from the registry.
 
 ## Consequences
 
