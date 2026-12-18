@@ -183,7 +183,9 @@ OPTIONAL_KEYS = (
     "vms_queued",
     "workvm_disk_room_mib",
     "workvm_disk_reclaim_mib",
+    "workvm_disk_pool_mib",
     "workvm_disk_max_mib",
+    "workvm_disk_base_mib",
 )
 """The optional counters the hub reads from a stored capacity (the three disk figures of a work start:
 `agent_hub.capacity.disk`). The load measurement of a heartbeat (`LOAD_KEYS`) is
@@ -381,7 +383,9 @@ class Capacity:
             found.append(STRAIN_MEMORY)
         figures = self.optional
         room = figures.get("workvm_disk_room_mib")
-        if room is not None and room + figures.get("workvm_disk_reclaim_mib", 0) < WORK_DISK_MIN_MIB:
+        # the ready agent pool's disk is no headroom here: a new session goes where its work fits without evicting it
+        smallest = max(WORK_DISK_MIN_MIB, figures.get("workvm_disk_base_mib", 0))
+        if room is not None and room + figures.get("workvm_disk_reclaim_mib", 0) < smallest:
             found.append(STRAIN_DISK)
         return tuple(found)
 

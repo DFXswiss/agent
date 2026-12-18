@@ -74,7 +74,9 @@ OPTIONAL_CAPACITY_KEYS = frozenset(
         "vms_queued",
         "workvm_disk_room_mib",
         "workvm_disk_reclaim_mib",
+        "workvm_disk_pool_mib",
         "workvm_disk_max_mib",
+        "workvm_disk_base_mib",
         *LOAD_KEYS,
     }
 )

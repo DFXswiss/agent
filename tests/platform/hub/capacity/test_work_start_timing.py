@@ -58,9 +58,19 @@ GRANT = frozenset({"grant"})
 BOUND = 0.1
 """ADR-1191 section 1: every call within 100 ms, each single one."""
 TRIES = 20
-MAINS = 3 * TRIES + 1
-"""The idle main sessions on the caller: one for the renewal and the waiting poll, one per admission of the three
+MAINS = 6 * TRIES + 1
+"""The idle main sessions on the caller: one for the renewal and the waiting poll, one per admission of the six
 admission paths."""
+_DISK = (
+    "UPDATE hub.device SET capacity = capacity || jsonb_build_object('workvm_disk_room_mib', 8192,"
+    " 'workvm_disk_pool_mib', %s, 'workvm_disk_max_mib', CASE WHEN id = %%(caller)s THEN %s ELSE %s END)"
+)
+_DISK_LATER = _DISK % (0, 61440, 192512)
+"""WORK-DISK: the caller gives one VM at most 60 GiB, every other device 188 GiB but has 8 GiB now."""
+_DISK_NEVER = _DISK % (0, 61440, 61440)
+"""Every device gives one VM at most 60 GiB: no device can ever hold 8 cores."""
+_DISK_YIELD = _DISK % (184320, 192512, 192512)
+"""The caller's ready agent pool adds 180 GiB: 8 cores fit with it."""
 CLOSED = 1_000_000
 """Closed tickets: the hub keeps every ticket (E-66); a million is months of starts of the whole fleet."""
 WAITING = 200
@@ -161,7 +171,7 @@ def _seeded(desk: Desk, migrated_db: HubDatabase) -> list[str]:
 
 @pytest.mark.timing
 @pytest.mark.timeout(1200)
-def test_the_central_admission_answers_within_100_ms_at_production_volume(
+def test_the_central_admission_answers_within_100_ms_at_production_volume(  # noqa: PLR0915 - one path per block
     world: World, fleet: Fleet, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     desk = Desk(org_device_scene(world))
@@ -198,8 +208,8 @@ def test_the_central_admission_answers_within_100_ms_at_production_volume(
             figures[name].append(hub_time.seconds[-1])
             answers[name].append(state)
 
-    def post(session: str, ticket: int, action: str = "poll") -> str:
-        response = caller.post(PATH, json=body(session, ticket, action))
+    def post(session: str, ticket: int, action: str = "poll", cpus: int = 2) -> str:
+        response = caller.post(PATH, json={**body(session, ticket, action), "cpus": cpus})
         assert response.status_code == 200, response.text
         return str(response.json()["state"])
 
@@ -213,7 +223,7 @@ def test_the_central_admission_answers_within_100_ms_at_production_volume(
     for ticket in (1, 2):
         post(first, ticket, "close")
 
-    def admissions(name: str, path: int, expected: frozenset[str], before: str | None = None) -> None:
+    def admissions(name: str, path: int, expected: frozenset[str], before: str | None = None, cpus: int = 2) -> None:
         """`TRIES` new tickets judged in full, each of its own idle main session, after the unmeasured statement
         `before`; the previous ticket is closed unmeasured before the next one, as its boot would close it."""
         if before is not None:
@@ -222,11 +232,11 @@ def test_the_central_admission_answers_within_100_ms_at_production_volume(
         sessions, base = mains[1 + path * TRIES :], 100 * (path + 1)
         at_hub(
             name,
-            lambda index: post(sessions[index], base + index),
+            lambda index: post(sessions[index], base + index, cpus=cpus),
             expected,
-            lambda index: post(sessions[index - 1], base + index - 1, "close") if index else None,
+            lambda index: post(sessions[index - 1], base + index - 1, "close", cpus) if index else None,
         )
-        post(sessions[TRIES - 1], base + TRIES - 1, "close")
+        post(sessions[TRIES - 1], base + TRIES - 1, "close", cpus)
 
     admissions("admission, grant", 0, GRANT)
     admissions(
@@ -244,6 +254,21 @@ def test_the_central_admission_answers_within_100_ms_at_production_volume(
     # the unmeasured closes read no bookings, so every read belongs to a measured admission: each one weighed exactly
     # the bound, all in vain
     assert len(reads) == TRIES * starts.WEIGHED, len(reads)
+    monkeypatch.undo()
+    monkeypatch.setattr(hub.app, "middleware_stack", hub_time)
+    # WORK-DISK: every device reports its disk figures; the caller can never hold 8 cores, the others can later only
+    # (their room is short now): the admission judges the disk first, weighs no target and asks `_ever_elsewhere`
+    admissions("admission, disk never here, later elsewhere", 3, frozenset({"waiting"}), _DISK_LATER, cpus=8)
+    # nothing anywhere can ever hold it: the start ends at once and its ticket is closed
+    admissions("admission, disk impossible", 4, frozenset({"impossible"}), _DISK_NEVER, cpus=8)
+    # the caller's ready agent pool VM closes the gap: a grant with the order to give its disk back
+    admissions("admission, grant with the pool's disk", 5, frozenset({"grant"}), _DISK_YIELD, cpus=8)
+    with hub.pool.connection() as connection:
+        started = time.perf_counter()
+        waits = starts.waiting(connection, [scene.device.id], hub.clock())
+        figures_ms = (time.perf_counter() - started) * 1000
+    print(f"WORK-START waiting (the fleet's work_starts): {figures_ms:.1f} ms for {waits}")
+    assert figures_ms < BOUND * 1000
     _report(figures, client, answers)
     assert all(max(found) < BOUND for found in figures.values()), figures
 

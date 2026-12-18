@@ -48,6 +48,8 @@ def candidate(device: str, capacity: dict[str, int], score: int) -> Candidate:
         ({disk.ROOM: WORK_DISK_MIN_MIB - 1}, True),
         ({disk.ROOM: 8 * 1024, disk.RECLAIM: 15 * 1024}, False),  # the ready work VM pool gives its disk back
         ({disk.ROOM: 68 * 1024}, False),  # dfx26001: a VM of up to 4 cores still fits
+        # a warm agent pool is no headroom for a new session: a device that would have to evict it is strained
+        ({disk.ROOM: 8 * 1024, disk.POOL: 60 * 1024}, True),
     ],
 )
 def test_the_disk_strain(figures: dict[str, int], strained: bool) -> None:

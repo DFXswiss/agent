@@ -91,6 +91,14 @@ def child(scene: Moves, task: str, parent: str) -> str:
         ({disk.MAX: 60 * GIB}, 120 * GIB, disk.NEVER),  # the bound alone already says never
         ({disk.MAX: 60 * GIB}, 60 * GIB, disk.FITS),
         ({disk.ROOM: 60 * GIB, disk.MAX: 60 * GIB}, 60 * GIB, disk.FITS),
+        ({disk.ROOM: 68 * GIB, disk.POOL: 60 * GIB, disk.MAX: 188 * GIB}, 120 * GIB, disk.YIELD),
+        ({disk.ROOM: 68 * GIB, disk.POOL: 60 * GIB, disk.MAX: 188 * GIB}, 60 * GIB, disk.FITS),  # no yield needed
+        ({disk.ROOM: 8 * GIB, disk.POOL: 60 * GIB, disk.MAX: 188 * GIB}, 120 * GIB, disk.LATER),
+        ({disk.ROOM: 68 * GIB, disk.POOL: 32 * GIB, disk.MAX: 100 * GIB}, 120 * GIB, disk.NEVER),
+        # Review 1 of 6b97463: a clone of a 50 GiB base holds 50 GiB, also for 1 core (15 GiB by the class row)
+        ({disk.ROOM: 20 * GIB, disk.BASE: 50 * GIB, disk.MAX: 188 * GIB}, 15 * GIB, disk.LATER),
+        ({disk.ROOM: 20 * GIB, disk.BASE: 50 * GIB, disk.MAX: 40 * GIB}, 15 * GIB, disk.NEVER),
+        ({disk.ROOM: 20 * GIB, disk.RECLAIM: 30 * GIB, disk.BASE: 50 * GIB, disk.MAX: 188 * GIB}, 15 * GIB, disk.FITS),
     ],
 )
 def test_judge(figures: dict[str, int], need: int, expected: str) -> None:
@@ -383,6 +391,75 @@ def test_the_queue_of_a_device_with_room_keeps_the_runner_deadline(scene: Moves)
         assert client.post(PATH, json=sized(first, 1, 2)).json() == {"state": "grant"}
         assert client.post(PATH, json=sized(second, 2, 2)).json() == {"state": "waiting"}
     assert ticket(scene, second)[0][1:] == ("busy", 30 * GIB, False)
+
+
+M6_WITH_POOL = {**ROOM, disk.ROOM: 68 * GIB, disk.RECLAIM: 0, disk.POOL: 60 * GIB, disk.MAX: 188 * GIB}
+"""The M6 of the owner's order as the runner reports it: 228 GiB less 40 reserve less the pinned agent VM (60) and
+the ready agent pool VM (60) leaves 68 GiB; the pool VM's 60 GiB come back on the hub's order (no quota)."""
+MINI_QUOTA = {**ROOM, disk.ROOM: 68 * GIB, disk.RECLAIM: 0, disk.POOL: 32 * GIB, disk.MAX: 100 * GIB}
+"""The same device with a work VM quota of 100 GiB: the quota bounds what the pool adds (68 + 60 = 128, but at most
+100) and the most one VM ever gets (100)."""
+
+
+def test_a_120_gib_run_takes_the_disk_of_the_unused_agent_pool(scene: Moves) -> None:
+    """The owner's case: 8 cores (120 GiB) on the M6 of 228 - 40 - 60 - 60. Room 68 alone does not fit, room and the
+    ready agent pool VM's 60 do, and the other device has no disk for it: the reserve alone blocks the start, so the hub
+    grants on the device with the order to give that disk back."""
+    _, session = scene.task(state="working")
+    scene.desk.online(scene.short, M6_WITH_POOL, load=(5, 10))
+    scene.desk.online(scene.room, MINI_FULL, load=(5, 10))
+    client = scene.fleet.client(scene.short)
+    assert client.post(PATH, json=sized(session, 1, 8)).json() == {"state": "grant_yield"}
+    assert ticket(scene, session) == [(UUID(scene.short.id), None, 120 * GIB, False)]
+    assert scene.mark(session).requested_at is None
+
+
+def test_headroom_elsewhere_comes_before_the_warm_reserve(scene: Moves) -> None:
+    """With a device that has the disk free, the start goes there (the move of ADR-631); the pool stays."""
+    _, session = scene.task(state="working")
+    scene.desk.online(scene.short, M6_WITH_POOL, load=(5, 10))
+    scene.desk.online(scene.room, ROOMY, load=(55, 30))
+    client = scene.fleet.client(scene.short)
+    assert client.post(PATH, json=sized(session, 1, 8)).json() == {"state": "moving"}
+    assert scene.mark(session).target == scene.room.id
+
+
+def test_a_subagent_takes_the_pool_disk_on_its_parents_device(scene: Moves) -> None:
+    """Parent affinity: the subagent's work VM starts on its session's device, with the pool's disk."""
+    task, session = scene.task(state="working")
+    sub = child(scene, task, session)
+    scene.desk.online(scene.short, M6_WITH_POOL)
+    client = scene.fleet.client(scene.short)
+    assert client.post(PATH, json=sized(sub, 1, 8)).json() == {"state": "grant_yield"}
+
+
+def test_the_pool_alone_is_not_enough_while_work_vms_hold_the_rest(scene: Moves) -> None:
+    """With the work VMs' 60 GiB as well only 8 GiB are left: 8 + 60 < 120, so no pool VM goes for nothing; the start
+    waits for the disk (and ends at the backstop)."""
+    _, session = scene.task(state="working")
+    scene.desk.offline(scene.room)
+    scene.desk.online(scene.short, {**M6_WITH_POOL, disk.ROOM: 8 * GIB})
+    client = scene.fleet.client(scene.short)
+    assert client.post(PATH, json=sized(session, 1, 8)).json() == {"state": "waiting"}
+    assert ticket(scene, session)[0][1] == "disk"
+
+
+def test_a_quota_of_100_never_holds_120_and_bounds_the_pool(scene: Moves) -> None:
+    """Quota 100: a 120 GiB VM never fits (ends at once for a subagent); a 4-core VM (60 GiB) fits the room as it is,
+    without the pool; once the quota is used up the pool's disk no longer helps (the runner reports what it adds
+    within the quota, here nothing), so the start waits instead of evicting the pool."""
+    task, session = scene.task(state="working")
+    sub = child(scene, task, session)
+    scene.desk.online(scene.short, MINI_QUOTA)
+    client = scene.fleet.client(scene.short)
+    answer = client.post(PATH, json=sized(sub, 1, 8)).json()
+    assert (answer["state"], answer["reason"], answer["max_mib"]) == ("impossible", "disk", 100 * GIB)
+    assert client.post(PATH, json=sized(sub, 2, 4)).json() == {"state": "grant"}
+    assert client.post(PATH, json=sized(sub, 2, 4, action="close")).json() == {"state": "closed"}
+    scene.desk.hub.clock.advance(4)
+    scene.desk.online(scene.short, {**MINI_QUOTA, disk.ROOM: 40 * GIB, disk.POOL: 0})  # the parent holds 60 of it
+    assert client.post(PATH, json=sized(sub, 3, 4)).json() == {"state": "waiting"}
+    assert ticket(scene, sub)[-1][1] == "disk"
 
 
 def test_monitoring_counts_each_live_wait_once(scene: Moves) -> None:

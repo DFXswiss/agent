@@ -73,7 +73,15 @@ from agent_runner.workvm.browser import Browsers, BrowserSettings
 from agent_runner.workvm.browser_live import Link, LiveStreams, spawn_process
 from agent_runner.workvm.image import base_suffix
 from agent_runner.workvm.jobs import WorkVmError
-from agent_runner.workvm.manager import NO_ANSWER, VOLUME_POLL, Deps, Identity, Settings, WorkVms
+from agent_runner.workvm.manager import (
+    ASK_AGAIN_S,
+    NO_ANSWER,
+    VOLUME_POLL,
+    Deps,
+    Identity,
+    Settings,
+    WorkVms,
+)
 from agent_runner.workvm.manager import port_free as manager_port_free
 from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.shell import SlotCommand, VmShell
@@ -187,9 +195,11 @@ class HubLink:
     async def start_request(self, body: Mapping[str, Any]) -> str:
         """Only a verified answer from the hub can grant a work VM start. A hub that does not answer now (transport,
         429, 5xx) gives `NO_ANSWER`: the caller polls the same ticket again until its deadline. Any other refusal ends
-        the start, retryable (an older hub without the route answers 404). The hub's final answer `impossible` (no
-        device the session may use can ever hold the VM's disk, contracts/changes/WORK-DISK.md) ends it at once and for
-        good, with the hub's message: asking again would not help."""
+        the start, retryable (an older hub without the route answers 404). The hub's final answer `impossible`
+        (contracts/changes/WORK-DISK.md) ends the start at once with the hub's message: for good with the reason `disk`
+        (no device the session may use can ever hold the VM's disk), retryable with `wait` (the hub's backstop ended
+        this ticket's wait). The state `grant_yield` (`manager.GRANT_YIELD`) is a grant with the hub's order to give the
+        ready agent pool's disk to the start."""
         try:
             result = await self.post("/v1/device/work-start", body)
         except HubTransportError:
@@ -205,7 +215,15 @@ class HubLink:
             ) from exc
         state = str(result.get("state"))
         if state == IMPOSSIBLE:
-            raise OperationFailed("workvm_unavailable", message=str(result.get("message") or IMPOSSIBLE_TEXT)[:400])
+            # `disk`: no device of the session can ever hold the size, asking again does not help; `wait`: the hub's
+            # backstop ended this ticket's wait, a later request may find the disk free
+            waited = result.get("reason") == "wait"
+            raise OperationFailed(
+                "workvm_unavailable",
+                retryable=waited,
+                retry_after=ASK_AGAIN_S if waited else None,
+                message=str(result.get("message") or IMPOSSIBLE_TEXT)[:400],
+            )
         return state
 
     async def key(self, wg_id: str) -> tuple[int, bytes] | None:
@@ -757,6 +775,21 @@ def disk_room_of(
     return disk_room_gib_now
 
 
+async def agent_pool_gib(context: Any) -> int:
+    """`Deps.agent_pool_gib`: the disk of the ready agent pool VMs of this daemon (`vm.pool.Pool.ready_disk_gib`)."""
+    from agent_runner.vm.tasks import manager_for  # noqa: PLC0415 - the VM area builds its manager on first use
+
+    return await manager_for(context).pool.ready_disk_gib()
+
+
+async def claim_agent_pool(context: Any) -> Callable[[], Awaitable[None]] | None:
+    """`Deps.claim_agent_pool`: claim one ready agent pool VM of this daemon on the hub's order
+    (`vm.pool.Pool.claim_ready`; the caller holds the slot lock, the device's one admission lock)."""
+    from agent_runner.vm.tasks import manager_for  # noqa: PLC0415 - the VM area builds its manager on first use
+
+    return await manager_for(context).pool.claim_ready()
+
+
 def disk_max_of(vm_class: str, home: Callable[[], str]) -> Callable[[], Awaitable[int | None]]:
     """`Deps.disk_max_gib` of the device: the most disk one VM can ever be promised there - the volume of `home()` less
     the host reserve (`vm.capacity.HOST_DISK_RESERVE_GIB`, ADR-1085 D3), measured, never judged here; None on a device
@@ -917,6 +950,8 @@ def workvms_for(context: Any) -> WorkVms | None:
         real_free_memory_mib=real_free_memory_mib,
         disk_room_gib=device_disk_room_gib,
         disk_max_gib=disk_max_of(config.vm_class, lambda: str(lima_home(context.host.env))),
+        agent_pool_gib=functools.partial(agent_pool_gib, context),
+        claim_agent_pool=functools.partial(claim_agent_pool, context),
         admission=device_admission,
         log=_logger(context),
         emit=emit,

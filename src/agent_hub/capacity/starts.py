@@ -14,6 +14,12 @@ move of `capacity.move`) is impossible as soon as its device can never hold the 
 impossible only while no other candidate of its task could ever hold it. Each ticket without a grant keeps the reason
 of its latest judgement (`REASONS`), which the device monitoring counts (`waiting`).
 
+Where only the disk of the caller's ready agent pool VMs (unassigned warm VMs of the sessions) closes the gap
+(`disk.YIELD`), a target of a move with headroom comes first; only when the start stays on the caller (no target, a
+subagent, a CI check, a cooldown, a `busy` release) does the hub grant it with the order to give that disk back
+(`GRANT_YIELD`): the reserve yields only when it alone blocks the start, nothing assigned is touched, the work VM quota
+still bounds the start, and the pool refills by itself once the disk is free again.
+
 Every wait for the disk or for a move has an end (`BACKSTOP`): a ticket that waited that long for either ends with
 `impossible` and the reason `wait`, also while another device could hold it later or while its task's release is
 answered `busy` again and again; after a `busy` the hub asks no new release for `BUSY_HOLD`. The answer is final for
@@ -43,6 +49,10 @@ LEASE = timedelta(seconds=30)
 RETRY = timedelta(seconds=3)
 IMPOSSIBLE = "impossible"
 """The final answer to a start that no device of its session can ever hold (module docstring)."""
+GRANT_YIELD = "grant_yield"
+"""The judgement of a grant on the caller's device whose disk fits only with its ready agent pool VMs' disk
+(`disk.YIELD`): the answer `{state: grant_yield}`, the hub's order to give that disk to the start (the runner claims
+only unassigned pool VMs, `agent_runner.vm.pool.Pool.claim_ready`)."""
 TURN, BUSY, DISK, MOVING, REFUSED = "turn", "busy", "disk", "moving", "refused"
 REASONS = (TURN, BUSY, DISK, MOVING, REFUSED)
 """Why a ticket has no grant (`hub.work_start.reason`, migration `20261218034512_work_start_reason`): an older due
@@ -110,14 +120,17 @@ def _admit(
     free = caller in _offering(db, [caller], req.cpus, now)
 
     def stay() -> Verdict:
-        """The judgement on the caller's own device (the reason with the most to say first)."""
-        if local_disk != disk.FITS:
+        """The judgement on the caller's own device (the reason with the most to say first): a grant with the order to
+        give the ready agent pool's disk back (`GRANT_YIELD`) where only that disk lets the start fit."""
+        if local_disk not in (disk.FITS, disk.YIELD):
             return "waiting", DISK
         if not free:
             return "waiting", BUSY
         if refused:
             return "waiting", REFUSED
-        return ("waiting", TURN) if turn else ("grant", None)
+        if turn:
+            return "waiting", TURN
+        return (GRANT_YIELD if local_disk == disk.YIELD else "grant"), None
 
     if pinned:
         # A CI check runs on its controller and a subagent's work VM starts on its session's device: only the caller's
@@ -148,6 +161,8 @@ def _admit(
         now=now,
         source=source,
         eligible=ranked.eligible,
+        # the caller keeps its place only where its disk fits now: where it would need its warm agent pool, a target
+        # with headroom is weighed first, and the pool gives its disk only when no move is to be had (`stay`)
         stays=local_disk == disk.FITS,
         need=need,
         online=online,
@@ -368,11 +383,12 @@ def dispatch(  # noqa: PLR0911, PLR0912 - terminal, leased, waiting and ended ti
     )
     if result == IMPOSSIBLE:
         return _end(db, seq, reason, impossible(source_max(db, device), disk_need, req.cpus), now)
-    if result != "grant" and reason in BOUNDED and now - created >= BACKSTOP:
+    granted = result in ("grant", GRANT_YIELD)
+    if not granted and reason in BOUNDED and now - created >= BACKSTOP:
         return _end(db, seq, reason, waited(source_max(db, device), disk_need, req.cpus, now - created, reason), now)
     db.execute(
         "UPDATE hub.work_start SET target=%s,retry_at=%s,reason=%s WHERE seq=%s",
-        (device if result == "grant" else None, now + RETRY, reason, seq),
+        (device if granted else None, now + RETRY, reason, seq),
     )
     return {"state": result}
 

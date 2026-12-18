@@ -13,8 +13,10 @@
             "waiting",
             "moving",
             "grant",
+            "grant_yield",
             "closed"
-          ]
+          ],
+          "description": "grant_yield: a grant whose disk fits only once the device's ready agent pool VMs (unassigned, state pool) give their disk back - the hub's order to give it (WORK-DISK.md)"
         }
       },
       "required": [
