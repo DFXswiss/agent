@@ -6,7 +6,8 @@
 // at most `MAX_ROWS` rendered), memoized; the agent names of all rows come from one selector of the list.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { loadAccountAudit } from '../../../../core/agents/activity';
-import { formatClock, localTimeZone } from '../../../../core/i18n';
+import { exactTime, relativeTime } from '../../../../core/calm/time';
+import { localTimeZone } from '../../../../core/i18n';
 import { agentMarker, type AuditRow } from '../../../../core/monitoring/audit';
 import { requestErrorCode } from '../../../../core/requests/client';
 import { useStore } from '../../../hooks/useStore';
@@ -47,8 +48,12 @@ function Row({ item }: RowProps<Item>) {
         : t('agents.activity.by-agent', { name: agent });
   return (
     <>
-      <time className="font-mono text-xs text-gray-500" dateTime={row.at}>
-        {formatClock(Date.parse(row.at), { locale, timeZone: localTimeZone(), now: app.tasks.now() })}
+      <time
+        className="font-mono text-xs text-gray-500"
+        dateTime={row.at}
+        title={exactTime(Date.parse(row.at), { locale, timeZone: localTimeZone() })}
+      >
+        {relativeTime(Date.parse(row.at), { locale, timeZone: localTimeZone(), now: app.tasks.now() })}
       </time>
       <code className="font-mono text-xs text-gray-700">{row.action}</code>
       <span data-testid="agents.activity.row.result">{t(`audit.result.${row.result}`)}</span>

@@ -7,6 +7,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { type CredentialKind, deleteCredential, type Summary } from '../../../../core/credentials/records';
+import { relativeTime } from '../../../../core/calm/time';
 import { formatClock } from '../../../../core/i18n';
 import { requestErrorCode } from '../../../../core/requests/client';
 import type { CredentialEntry } from '../../../../core/store/slices/credentials';
@@ -210,7 +211,7 @@ export function CredentialList({
                 <span className="text-sm text-gray-600" data-testid={`credentials.item.${entry.kind}.version`}>
                   {t('credentials.list.version', {
                     version: entry.version,
-                    time: formatClock(Date.parse(entry.updatedAt), { locale, timeZone, now }),
+                    time: relativeTime(Date.parse(entry.updatedAt), { locale, timeZone, now }),
                   })}
                 </span>
               </div>

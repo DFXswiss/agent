@@ -362,7 +362,10 @@ function Node({ item }: { readonly item: Item }) {
 const attributes = (item: Item) => ({
   className: `min-w-0 border-x border-gray-200 bg-white px-4 ${
     item.first ? 'rounded-t-xl border-t pt-2 [&:not(:first-child)]:mt-4' : ''
-  } ${item.last ? 'rounded-b-xl border-b pb-2' : ''}`,
+  } ${item.last ? 'rounded-b-xl border-b pb-2' : ''} ${
+    // a task's row has the row menu, which opens beyond the row: no paint containment of the list's rows there
+    item.row.node.kind === 'session' && item.row.node.task !== null ? '![content-visibility:visible]' : ''
+  }`,
   'data-testid': 'starts.node',
   'data-key': item.row.node.key,
   'data-depth': item.row.depth,

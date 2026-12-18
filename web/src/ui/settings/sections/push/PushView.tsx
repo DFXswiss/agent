@@ -6,7 +6,8 @@
 // off here as well. Loaded on demand by `index.tsx`, so neither this view nor the push code is part of the first load.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import '../../../../core/i18n/lazy/pushview';
-import { formatClock, localTimeZone } from '../../../../core/i18n';
+import { exactTime, relativeTime } from '../../../../core/calm/time';
+import { localTimeZone } from '../../../../core/i18n';
 import { deleteSubscription, endpointSha256, listSubscriptions, type PushDevice } from '../../../../core/push/api';
 import {
   browserPush,
@@ -119,7 +120,9 @@ export function PushView({ env: given }: { readonly env?: PushEnv | undefined })
     reload();
   };
 
-  const when = (ms: number) => formatClock(ms, { locale, timeZone: localTimeZone(), now });
+  // the table's times relative to now (the design's lists), the exact time in titles and sentences
+  const when = (ms: number) => relativeTime(ms, { locale, timeZone: localTimeZone(), now });
+  const exact = (ms: number) => exactTime(ms, { locale, timeZone: localTimeZone() });
   const service = (name: string) =>
     SERVICES.includes(name) ? t(`pushview.service.${name}`) : t('pushview.service.other', { service: name });
   const offerOn = support === 'ready' || on === true;
@@ -227,7 +230,7 @@ export function PushView({ env: given }: { readonly env?: PushEnv | undefined })
                   cell: (device) => (
                     <span
                       className="font-mono text-xs text-gray-500"
-                      title={t('pushview.created', { time: when(device.createdAt) })}
+                      title={t('pushview.created', { time: exact(device.createdAt) })}
                     >
                       {when(device.createdAt)}
                     </span>
@@ -247,7 +250,7 @@ export function PushView({ env: given }: { readonly env?: PushEnv | undefined })
                     <RowMenu
                       name={t('pushview.remove.name', {
                         device: service(device.service),
-                        time: when(device.createdAt),
+                        time: exact(device.createdAt),
                       })}
                       testId="push.devices.menu"
                       items={[

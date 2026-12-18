@@ -6,7 +6,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { type PasskeyRow, passkeysOf, removePasskey } from '../../../../core/account/passkeys';
-import { formatClock } from '../../../../core/i18n';
+import { exactTime, relativeTime } from '../../../../core/calm/time';
 import { useStore } from '../../../hooks/useStore';
 import { useNow } from '../../../countdown/useNow';
 import { useI18n } from '../../../i18n';
@@ -28,8 +28,10 @@ export function PasskeyList() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const now = useNow(false);
-  const when = (ms: number) =>
-    formatClock(ms, { locale, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, now });
+  // the table's times relative to now (the design's lists), the exact time in their titles
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const when = (ms: number) => relativeTime(ms, { locale, timeZone, now });
+  const exact = (ms: number) => exactTime(ms, { locale, timeZone });
 
   const remove = async (row: PasskeyRow) => {
     setBusy(true);
@@ -91,7 +93,7 @@ export function PasskeyList() {
         row.lastUsedAt === null ? (
           <span title={t('passkeys.item.never-used')}>–</span>
         ) : (
-          <span title={t('passkeys.item.last-used', { time: when(row.lastUsedAt) })}>{when(row.lastUsedAt)}</span>
+          <span title={t('passkeys.item.last-used', { time: exact(row.lastUsedAt) })}>{when(row.lastUsedAt)}</span>
         ),
     },
     {
@@ -99,7 +101,7 @@ export function PasskeyList() {
       header: t('passkeys.col.created'),
       kind: 'time',
       cell: (row) => (
-        <span title={t('passkeys.item.created', { time: when(row.createdAt) })}>{when(row.createdAt)}</span>
+        <span title={t('passkeys.item.created', { time: exact(row.createdAt) })}>{when(row.createdAt)}</span>
       ),
     },
     {

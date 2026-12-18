@@ -16,7 +16,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { loadAgents } from '../../../../core/agents/list';
 import { revokeAgent, revokeAllAgents } from '../../../../core/agents/revoke';
-import { formatClock } from '../../../../core/i18n';
+import { exactTime, relativeTime } from '../../../../core/calm/time';
 import { requestErrorCode } from '../../../../core/requests/client';
 import { activeOrchestrators, type AgentEntry, LIVE_STATES } from '../../../../core/store/slices/agents';
 import { useNow } from '../../../countdown/useNow';
@@ -42,11 +42,14 @@ const DANGER = 'min-h-11 rounded-lg bg-red-700 px-4 text-sm font-semibold text-w
 const QUIET_DANGER =
   'ml-auto inline-flex min-h-11 items-center justify-center rounded-lg px-2 text-xs font-medium text-red-800 hover:bg-gray-100 md:min-h-8';
 
-function useTime(): (at: string) => string {
+/** A time of the table relative to now (the design's lists); `exact` the local date and time for its title. */
+function useTime(): ((at: string) => string) & { readonly exact: (at: string) => string } {
   const { locale } = useI18n();
   const now = useNow(false);
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  return (at) => formatClock(Date.parse(at), { locale, timeZone, now });
+  return Object.assign((at: string) => relativeTime(Date.parse(at), { locale, timeZone, now }), {
+    exact: (at: string) => exactTime(Date.parse(at), { locale, timeZone }),
+  });
 }
 
 /** Where an agent runs: `platform` for an orchestrator in a session on DFX hardware, else `local`. */
@@ -140,7 +143,7 @@ function AgentTable(props: {
       kind: 'time',
       cell: (entry) => (
         <span
-          title={entry.lastUsedAt === null ? undefined : t('agents.last-used', { time: time(entry.lastUsedAt) })}
+          title={entry.lastUsedAt === null ? undefined : t('agents.last-used', { time: time.exact(entry.lastUsedAt) })}
           data-testid="agents.item.last-used"
         >
           {entry.lastUsedAt === null ? t('agents.never-used') : time(entry.lastUsedAt)}
@@ -152,7 +155,7 @@ function AgentTable(props: {
       header: t('agents.col.created'),
       kind: 'time',
       cell: (entry) => (
-        <span title={t('agents.created', { time: time(entry.createdAt) })} data-testid="agents.item.created">
+        <span title={t('agents.created', { time: time.exact(entry.createdAt) })} data-testid="agents.item.created">
           {time(entry.createdAt)}
         </span>
       ),

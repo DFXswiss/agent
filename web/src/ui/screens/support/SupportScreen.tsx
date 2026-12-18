@@ -13,7 +13,8 @@ import '../../../core/i18n/lazy/support';
 import { type ReactNode, useEffect, useId, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { CHAT_KINDS, selectTimeline } from '../../../core/chat/timeline';
-import { formatClock, localTimeZone } from '../../../core/i18n';
+import { exactTime, relativeTime } from '../../../core/calm/time';
+import { localTimeZone } from '../../../core/i18n';
 import { actionErrorCode, refuse } from '../../../core/org/batch';
 import {
   accessOf,
@@ -136,7 +137,9 @@ function ReleaseRow({ item: release }: RowProps<SupportRelease>) {
   useEffect(() => {
     pullSupport(app.tasks, org, wg, { kinds: [INFO_KIND] }).catch(() => 0);
   }, [app, org, wg]);
-  const since = formatClock(Date.parse(release.granted_at), {
+  // the release time relative to now ("Released 3 days ago"), the exact time as its title
+  const sinceExact = exactTime(Date.parse(release.granted_at), { locale, timeZone: localTimeZone() });
+  const since = relativeTime(Date.parse(release.granted_at), {
     locale,
     timeZone: localTimeZone(),
     now: app.tasks.now(),
@@ -152,7 +155,9 @@ function ReleaseRow({ item: release }: RowProps<SupportRelease>) {
       </Link>
       <span className="flex flex-wrap gap-x-4 text-sm text-gray-600">
         <span data-testid="support.release.access">{t(`support.area.access.${release.access}`)}</span>
-        <span data-testid="support.release.since">{t('support.area.since', { since })}</span>
+        <span title={sinceExact} data-testid="support.release.since">
+          {t('support.area.since', { since })}
+        </span>
       </span>
     </>
   );
