@@ -345,8 +345,13 @@ def marks(
 ) -> dict[str, str]:
     """The reasons that exclude `keys` for one session only: `runner_refused` on its device, else `refuses_model` for
     its model."""
+    return marks_in(active(connection, keys, now), model=model, device=device)
+
+
+def marks_in(held: dict[str, list[Limit]], *, model: str | None, device: UUID) -> dict[str, str]:
+    """`marks` over the limits that hold, as `active` reads them (one read serves `marks` and `refusals`)."""
     found: dict[str, str] = {}
-    for key, limits in active(connection, keys, now).items():
+    for key, limits in held.items():
         if any(limit.kind == RUNNER_REFUSED and limit.device == device for limit in limits):
             found[key] = RUNNER_REFUSED
         elif any(limit.kind == REFUSED_MODEL and limit.model == model for limit in limits):
@@ -357,8 +362,13 @@ def marks(
 def refusals(connection: Connection, keys: Iterable[str], now: datetime, *, model: str | None) -> dict[str, datetime]:
     """Until when each of `keys` refuses `model` (the latest end of its `refused_model` limits that hold; such a
     limit always has one): the time a session that has no other access waits for (ADR-081 section 4 point 8)."""
+    return refusals_in(active(connection, keys, now), model=model)
+
+
+def refusals_in(held: dict[str, list[Limit]], *, model: str | None) -> dict[str, datetime]:
+    """`refusals` over the limits that hold, as `active` reads them."""
     found: dict[str, datetime] = {}
-    for key, limits in active(connection, keys, now).items():
+    for key, limits in held.items():
         ends = [
             limit.until
             for limit in limits

@@ -285,9 +285,11 @@ def test_unlisted_and_unchained_repositories_are_skipped(
     opened, _ = store.candidates(owner, 10, clock())
     owner.execute("UPDATE hub.core_repo SET unlisted_at = now() WHERE id = %s", (gone,))
     with hub_pool.connection() as connection:
-        assert jobs.decide(
-            connection, gone, 9, now=clock(), known=CHAINS, budget=10, assessor=jobs.ASSESSOR[0]
-        ) == ("gone", 0, 0)
+        assert jobs.decide(connection, gone, 9, now=clock(), known=CHAINS, budget=10, assessor=jobs.ASSESSOR[0]) == (
+            "gone",
+            0,
+            0,
+        )
     assert (gone, 9) in opened
 
 
