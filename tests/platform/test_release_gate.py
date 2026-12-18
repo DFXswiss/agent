@@ -79,6 +79,10 @@ def fail(path):
         if part in path:
             sys.stderr.write("gh: Server Error (HTTP 500)\n")
             sys.exit(1)
+    for part, times, message in state.get("flaky", []):
+        if part in path and seen(part) <= times:
+            sys.stderr.write(message + "\n")
+            sys.exit(1)
 def posted():
     log = os.environ["FAKE_LOG"]
     return [json.loads(line) for line in open(log).read().splitlines()] if os.path.exists(log) else []
@@ -179,7 +183,7 @@ elif "/actions/workflows/" in path:
         runs = [run for run in runs if run["head_sha"] == params["head_sha"]]
     print(json.dumps({"total_count": len(runs), "workflow_runs": runs}))
 elif "/actions/runs/" in path and "/jobs?" in path:
-    assert paginate and "filter=latest" in path, args
+    assert paginate and "filter=latest" in path and path.endswith("&per_page=30"), args
     run_id = path.split("/actions/runs/", 1)[1].split("/", 1)[0]
     done = [run for run in state["gate_runs"] if str(run["id"]) == run_id and listings() > run.get("done_after", 10**9)]
     for job in state["jobs"].get(run_id, []):
@@ -409,6 +413,7 @@ def run_release_gate(
     recorders: str | None = LISTED,
     existing: list[dict[str, str]] | None = None,
     fail: list[str] | None = None,
+    flaky: list[tuple[str, int, str]] | None = None,
     unfiltered: bool = False,
     unfiltered_pulls: bool = False,
     event: str = "issue_comment",
@@ -451,6 +456,7 @@ def run_release_gate(
         "permissions": PERMISSIONS if permissions is None else permissions,
         "existing": existing or [],
         "fail": fail or [],
+        "flaky": [list(entry) for entry in flaky or []],
         "unfiltered": unfiltered,
         "unfiltered_pulls": unfiltered_pulls,
         "staging": staging,
@@ -480,6 +486,7 @@ def run_release_gate(
         "ORDER_WAIT_SECONDS": order_wait,
         "APPEAR_SECONDS": appear_wait,
         "POLL_SECONDS": "0",
+        "RETRY_SECONDS": "0",
     }
     if summary_path is not None:
         env["GITHUB_STEP_SUMMARY"] = summary_path or str(tmp_path / "summary.md")
@@ -1539,6 +1546,72 @@ def test_a_read_error_of_the_lookup_or_the_required_run_posts_nothing(tmp_path: 
     assert run.description() == "could not judge this head; it is judged again on the next event"
 
 
+# --- the jobs listing and transient errors of GitHub ----------------------------------------------------------------
+
+JOBS_OF_TEST = "/actions/runs/1003/jobs"
+"""The jobs listing of the green run of `test.yml` in `green_runs()`."""
+
+
+def _reads(run: Run, fragment: str) -> list[list[str]]:
+    return [call for call in run.calls if "-X" not in call and any(fragment in arg for arg in call)]
+
+
+def _job_reads(run: Run) -> list[str]:
+    return [arg for call in _reads(run, "/jobs?") for arg in call if "/jobs?" in arg]
+
+
+def test_the_page_size_and_the_retry_bound_are_fixed() -> None:
+    """Release gate runs 50279301549 and 50280406735: GitHub answered HTTP 502 for a page of 100 jobs of the release
+    suites run (about 97 jobs), while a page of 30 answers. A transient 5xx of a read is retried at most three times."""
+    script = committed_script()
+    assert "\nJOBS_PAGE = 30\n" in script
+    assert "\nRETRIES = 3\n" in script
+    assert "\nRETRY_SECONDS = 5\n" in script
+    assert not [line for line in script.splitlines() if "/jobs?" in line and "per_page=100" in line]
+
+
+def test_the_jobs_of_a_run_are_read_30_per_page_with_every_page(tmp_path: Path) -> None:
+    run = run_release_gate(tmp_path)
+    reads = _reads(run, "/jobs?")
+    assert reads
+    assert all("--paginate" in call for call in reads)
+    assert all(arg.endswith("/jobs?filter=latest&per_page=30") for arg in _job_reads(run))
+    assert run.final() == "success"
+
+
+@pytest.mark.parametrize("message", ["gh: HTTP 502", "gh: Server Error (HTTP 503)", "gh: HTTP 504"])
+def test_a_transient_5xx_of_a_read_is_read_again_up_to_the_bound(tmp_path: Path, message: str) -> None:
+    run = run_release_gate(tmp_path, flaky=[(JOBS_OF_TEST, 3, message)])
+    assert run.final() == "success"
+    assert len(_reads(run, JOBS_OF_TEST)) == 4
+    assert "read again (3 of 3)" in run.output
+
+
+def test_a_transient_5xx_past_the_bound_fails_closed(tmp_path: Path) -> None:
+    """Never a failed read as success: after three retries the run breaks, sets the overall status pending and ends
+    red, as for any other read error."""
+    run = run_release_gate(tmp_path, flaky=[(JOBS_OF_TEST, 4, "gh: HTTP 502")], expect="red")
+    assert len(_reads(run, JOBS_OF_TEST)) == 4
+    assert run.final() == "pending"
+    assert run.description() == "could not judge this head; it is judged again on the next event"
+
+
+@pytest.mark.parametrize("message", ["gh: Server Error (HTTP 500)", "gh: Not Found (HTTP 404)", "gh: HTTP 5020"])
+def test_another_error_is_not_read_again(tmp_path: Path, message: str) -> None:
+    run = run_release_gate(tmp_path, flaky=[(JOBS_OF_TEST, 1, message)], expect="red")
+    assert len(_reads(run, JOBS_OF_TEST)) == 1
+    assert run.final() == "pending"
+
+
+def test_a_post_is_never_sent_twice(tmp_path: Path) -> None:
+    """A POST that GitHub answers with a 5xx may have taken effect (a dispatch would start a suite twice): it fails at
+    once; the broken run's pending status is its own, second POST."""
+    run = run_release_gate(tmp_path, flaky=[("/statuses/", 1, "gh: HTTP 502")], expect="red")
+    posts = [call for call in run.calls if "-X" in call and any("/statuses/" in arg for arg in call)]
+    assert len(posts) == 2
+    assert run.final() == "pending"
+
+
 # --- the records ----------------------------------------------------------------------------------------------------
 
 
@@ -1977,6 +2050,11 @@ def test_the_release_source_check_blocks_what_the_gate_skips() -> None:
 # --- mutation proof: each change of one rule of the script makes a scenario fail ------------------------------------
 
 MUTATIONS = (
+    ("jobs-page-100", "\nJOBS_PAGE = 30\n", "\nJOBS_PAGE = 100\n"),
+    ("no-retry", 'if "-X" in args or attempt == RETRIES or', "if True or"),
+    ("more-retries", "\nRETRIES = 3\n", "\nRETRIES = 4\n"),
+    ("retry-any-error", 'TRANSIENT = re.compile(r"\\bHTTP 50[234]\\b")', 'TRANSIENT = re.compile(r"HTTP")'),
+    ("post-retried", 'if "-X" in args or attempt == RETRIES', "if attempt == RETRIES"),
     ("drop-e2e", '    "platform-web-e2e.yml": "platform-web-e2e",\n', ""),
     ("drop-light", '"platform-pr-check.yml": "platform-pr-check"}', "}"),
     ("drop-cloudflare", ', "cloudflare-security-review": "Cloudflare security review"}', "}"),
@@ -2607,7 +2685,43 @@ def push_run_is_waited_for(tmp_path: Path, script: str) -> bool:
     return run.dispatches == []
 
 
+@scenario
+def jobs_read_30_per_page(tmp_path: Path, script: str) -> bool:
+    run = _gate(tmp_path, script)
+    return run.final() == "success" and all(arg.endswith("&per_page=30") for arg in _job_reads(run))
+
+
+@scenario
+def transient_jobs_read_is_retried(tmp_path: Path, script: str) -> bool:
+    run = _gate(tmp_path, script, flaky=[(JOBS_OF_TEST, 3, "gh: HTTP 502")])
+    return run.final() == "success" and len(_reads(run, JOBS_OF_TEST)) == 4
+
+
+@scenario
+def transient_past_the_bound_fails_closed(tmp_path: Path, script: str) -> bool:
+    run = _gate(tmp_path, script, flaky=[(JOBS_OF_TEST, 4, "gh: HTTP 502")], expect="red")
+    return run.final() == "pending" and len(_reads(run, JOBS_OF_TEST)) == 4
+
+
+@scenario
+def server_error_read_once(tmp_path: Path, script: str) -> bool:
+    run = _gate(tmp_path, script, fail=[JOBS_OF_TEST], expect="red")
+    return run.final() == "pending" and len(_reads(run, JOBS_OF_TEST)) == 1
+
+
+@scenario
+def post_never_retried(tmp_path: Path, script: str) -> bool:
+    run = _gate(tmp_path, script, flaky=[("/statuses/", 1, "gh: HTTP 502")], expect="red")
+    posts = [call for call in run.calls if "-X" in call and any("/statuses/" in arg for arg in call)]
+    return run.final() == "pending" and len(posts) == 2
+
+
 MUTATION_SCENARIO = {
+    "jobs-page-100": "jobs_read_30_per_page",
+    "no-retry": "transient_jobs_read_is_retried",
+    "more-retries": "transient_past_the_bound_fails_closed",
+    "retry-any-error": "server_error_read_once",
+    "post-retried": "post_never_retried",
     "release-suites-not-counted": "release_suites_pass",
     "release-suites-any-branch": "release_suites_of_a_case_variant_do_not_count",
     "called-ends-at-once": "running_called_suite_is_pending",

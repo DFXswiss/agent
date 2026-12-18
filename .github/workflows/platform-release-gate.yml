@@ -95,7 +95,10 @@
 # A run that breaks anywhere - an API error, or a wait longer than ORDER_WAIT_SECONDS for an older run - sets the
 # overall status of every open release pull request it can read to pending before it ends red (fail closed), so an
 # older run it superseded never leaves an older `success` standing. Runs that GitHub skipped or cancelled are passed
-# over by their run conclusion without reading their jobs, which keeps the workflow token's request budget.
+# over by their run conclusion without reading their jobs, which keeps the workflow token's request budget. A read that
+# GitHub answers with HTTP 502, 503 or 504 is read again a bounded number of times (RETRIES) before it counts as an API
+# error; a POST is never repeated. The jobs of a run are read 30 per page (JOBS_PAGE): GitHub answers HTTP 502 for a
+# page of 100 jobs of the release suites run.
 #
 # Statuses are posted only when they change (state, the description as posted - at most 140 characters - and the link
 # compared with the newest status of the context on the head; the link of an item is its deciding run, its comment or
@@ -239,14 +242,38 @@ jobs:
           LIGHT_KIND = "light check"
           RECORD_KIND = "review record"
           ICONS = {"success": "✅", "pending": "⏳", "failure": "❌"}
+          # the page size of a run's jobs listing: GitHub answers HTTP 502 for a page of 100 jobs of the release suites
+          # run (about 97 jobs: release gate runs 50279301549 and 50280406735), while a page of 30 answers; --paginate
+          # still reads every job
+          JOBS_PAGE = 30
+          # a read that GitHub answers with 502, 503 or 504 (a gateway that timed out, a short outage) is read again at
+          # most RETRIES times, RETRY_SECONDS times the retry's number apart; after that it fails as before (the run
+          # breaks and sets the overall status pending). Only reads are retried: a POST (a status, a dispatch) is
+          # never sent twice, and every other error (404, 500, ...) fails at once.
+          TRANSIENT = re.compile(r"\bHTTP 50[234]\b")
+          RETRIES = 3
+          RETRY_SECONDS = 5
 
 
           class Superseded(Exception):
               """A newer judging run of this workflow exists: this run stops and ends green."""
 
 
+          def retry_seconds():
+              return float(os.environ.get("RETRY_SECONDS", str(RETRY_SECONDS)))
+
+
           def gh(*args):
-              return subprocess.run(["gh", *args], check=True, capture_output=True, text=True).stdout
+              for attempt in range(RETRIES + 1):
+                  try:
+                      return subprocess.run(["gh", *args], check=True, capture_output=True, text=True).stdout
+                  except subprocess.CalledProcessError as error:
+                      if "-X" in args or attempt == RETRIES or not TRANSIENT.search(error.stderr or ""):
+                          raise
+                      print(f"release gate: GitHub answered {TRANSIENT.search(error.stderr).group(0)}; read again "
+                            f"({attempt + 1} of {RETRIES})")
+                      sys.stdout.flush()
+                      time.sleep(retry_seconds() * (attempt + 1))
 
 
           def api(path):
@@ -255,6 +282,13 @@ jobs:
 
           def lines(path, jq):
               return [json.loads(line) for line in gh("api", "--paginate", path, "--jq", jq).splitlines() if line]
+
+
+          def run_jobs(repo, run):
+              """Every job of the latest attempt of a run, read JOBS_PAGE per page."""
+              return lines(
+                  f"repos/{repo}/actions/runs/{run['id']}/jobs?filter=latest&per_page={JOBS_PAGE}", ".jobs[] | tojson"
+              )
 
 
           def item(name, context, state, description, url, kind="heavy suite", failed=()):
@@ -441,7 +475,7 @@ jobs:
 
           def gate_job(repo, run):
               """The job `release gate run` of a gate run, or None while GitHub has not created it."""
-              jobs = lines(f"repos/{repo}/actions/runs/{run['id']}/jobs?filter=latest&per_page=100", ".jobs[] | tojson")
+              jobs = run_jobs(repo, run)
               found = [job for job in jobs if job.get("name") == JOB]
               return found[0] if found else None
 
@@ -548,7 +582,7 @@ jobs:
               """The jobs of the latest attempt of a run, read once per run and evaluation."""
               key = (run["id"], run.get("run_attempt"))
               if key not in cache:
-                  cache[key] = lines(f"repos/{repo}/actions/runs/{run['id']}/jobs?filter=latest&per_page=100", ".jobs[] | tojson")
+                  cache[key] = run_jobs(repo, run)
               return cache[key]
 
 
