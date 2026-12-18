@@ -8,7 +8,6 @@
 // ("Load more"); a capped answer of an old hub says so.
 import '../../../core/i18n/lazy/platform-invites';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { formatEventTime, localTimeZone } from '../../../core/i18n';
 import type { ListPaging } from '../../../core/lists/window';
 import { actionErrorCode } from '../../../core/org/batch';
 import {
@@ -20,7 +19,8 @@ import {
   revokePlatformInvite,
   USER_EXPIRY_HOURS,
 } from '../../../core/platform/invites';
-import { Card } from '../../calm/Card';
+import { Card, CARD_FORM } from '../../calm/Card';
+import { TimeLabel } from '../../calm/TimeLabel';
 import { CopyButton } from '../../calm/CopyButton';
 import { Page, PageHead } from '../../calm/Page';
 import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
@@ -32,7 +32,6 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { NotAvailable } from '../errors/pages';
-import { useNow } from '../../countdown/useNow';
 import { PRIMARY } from '../members/ActionDialog';
 import { useRowWindow } from '../members/lists';
 import { usePagedList } from '../members/usePagedList';
@@ -67,7 +66,7 @@ function CreateForm(props: { readonly onCreated: (created: PreparedPlatformInvit
   return (
     <Card title={t('platform-invites.create.open')} testId="platform-invites.create">
       <form
-        className="flex min-w-0 flex-wrap items-end gap-4 px-4 pb-4"
+        className={`${CARD_FORM} px-4 pb-4`}
         onSubmit={(event) => {
           event.preventDefault();
           void submit();
@@ -116,7 +115,7 @@ function Result(props: { readonly created: PreparedPlatformInvite; readonly onDo
           {created.link}
         </p>
         <p
-          className="break-all rounded-[10px] border border-gray-200 bg-gray-50 px-3 py-2 font-mono text-sm"
+          className="break-all rounded-[10px] border border-gray-200 bg-gray-50 px-3 py-2 font-mono text-sm font-bold"
           data-testid="platform-invites.code"
         >
           {created.code}
@@ -168,60 +167,46 @@ export function PlatformInviteRows(props: {
   readonly paging?: ListPaging;
 }) {
   const { rows, busy, onRevoke, paging } = props;
-  const { t, locale } = useI18n();
-  const now = useNow(false);
+  const { t } = useI18n();
+  // the prototype's columns: the invitation (its short ID in bold, the code is never stored), its state as the ring
+  // (with "Passkey registered" of an open one beside it), and when that state began, relative; Revoke in the menu
   const columns = useMemo((): readonly Column<PlatformInviteRow>[] => {
-    const time = (text: string) => (
-      <time dateTime={text}>{formatEventTime(Date.parse(text), { locale, timeZone: localTimeZone(), now })}</time>
-    );
+    const when = (row: PlatformInviteRow): string =>
+      row.used_at ?? row.revoked_at ?? (row.state === 'expired' ? row.expires_at : row.created_at);
     return [
       {
         id: 'invite',
         header: t('platform-invites.column.invite'),
         kind: 'title',
-        cell: (row) => <ShortId id={row.invite_id} testId="platform-invites.item.id" />,
+        cell: (row) => (
+          <span className="font-bold">
+            <ShortId id={row.invite_id} testId="platform-invites.item.id" />
+          </span>
+        ),
       },
       {
         id: 'state',
         header: t('platform-invites.column.state'),
         kind: 'status',
         cell: (row) => (
-          <StateLabel
-            label={t(`platform-invites.state.${row.state}`)}
-            tone={STATE_TONE[row.state]}
-            code={row.state}
-            testId="platform-invites.item.state"
-          />
+          <span className="inline-flex flex-wrap items-center gap-x-2">
+            <StateLabel
+              label={t(`platform-invites.state.${row.state}`)}
+              tone={STATE_TONE[row.state]}
+              code={row.state}
+              testId="platform-invites.item.state"
+            />
+            {row.registered && row.used_at === null && (
+              <span className="text-xs text-gray-600">{t('platform-invites.list.registered')}</span>
+            )}
+          </span>
         ),
       },
       {
-        id: 'created',
-        header: t('platform-invites.column.created'),
+        id: 'when',
+        header: t('platform-invites.column.when'),
         kind: 'time',
-        cell: (row) => time(row.created_at),
-      },
-      {
-        id: 'expires',
-        header: t('platform-invites.column.expires'),
-        kind: 'extra',
-        cell: (row) => time(row.expires_at),
-      },
-      {
-        id: 'note',
-        header: t('platform-invites.column.note'),
-        kind: 'extra',
-        cell: (row) =>
-          row.used_at !== null
-            ? t('platform-invites.list.used', {
-                time: formatEventTime(Date.parse(row.used_at), { locale, timeZone: localTimeZone(), now }),
-              })
-            : row.revoked_at !== null
-              ? t('platform-invites.list.revoked', {
-                  time: formatEventTime(Date.parse(row.revoked_at), { locale, timeZone: localTimeZone(), now }),
-                })
-              : row.registered
-                ? t('platform-invites.list.registered')
-                : null,
+        cell: (row) => <TimeLabel at={Date.parse(when(row))} testId="platform-invites.item.when" />,
       },
       {
         id: 'menu',
@@ -246,7 +231,7 @@ export function PlatformInviteRows(props: {
           ) : null,
       },
     ];
-  }, [t, locale, now, busy, onRevoke]);
+  }, [t, busy, onRevoke]);
   const window = useRowWindow(rows);
   return (
     <>
