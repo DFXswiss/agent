@@ -9,7 +9,10 @@ import errno
 import fcntl
 import hashlib
 import io
+import json
+import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -20,6 +23,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, BinaryIO, cast
+from unittest.mock import patch
 from uuid import UUID
 
 import psycopg
@@ -47,6 +51,7 @@ from agent_hub.backup.tables import ALL_ROWS, HUB_WIDE, OWN_ORG_ROWS, RULES, Tab
 from agent_hub.config import load_config
 from agent_hub.db import migrate as migrate_module
 from agent_hub.db.migrate import OWNER_VARIABLE
+from agent_hub.http import timing
 from tests.platform.hub.backup.support import Estate, Json, fresh_database, lines, resign, rows_of, table_rows
 from tests.platform.hub.conftest import HubDatabase, copy_template, hub_environ, migrated_template
 from tests.platform.hub.orgs.support import new_id
@@ -890,19 +895,57 @@ def test_a_running_backup_is_neither_removed_nor_called_a_leftover(
             holder.rollback()
         stdout, stderr = first.communicate(timeout=120)
     assert first.returncode == 0
-    # A's `LOCK` waited behind the holder on purpose: once that wait passes the statement budget the hub writes its one
-    # `hub.statement` warning for it (`agent_hub.http.timing`, 100 ms), whose length depends on the runner's load;
-    # that line of that statement is the only thing A may write to stderr
-    waited = [line for line in stderr.decode().splitlines() if not _the_waited_lock(line)]
-    assert waited == [], stderr
-    assert len(stderr.splitlines()) <= 1, stderr
+    assert _own_lines(stderr) == [], stderr
     assert len(stdout.splitlines()) == len(split_backup(estate)[0])
     assert [path.name for path in tmp_path.iterdir()] == ["exports"]
 
 
-def _the_waited_lock(line: str) -> bool:
-    """The `hub.statement` line of the `LOCK` of a backup run that waited behind another session's lock."""
-    return line.startswith('hub.statement owner="(unattributed)" ms=') and ' sql="LOCK TABLE hub.' in line
+_JSON_TEXT = r'("(?:[^"\\]|\\.)*")'
+SLOW_STATEMENT = re.compile(rf"hub\.statement owner={_JSON_TEXT} ms=\d+\.\d statement=[0-9a-f]{{12}} sql={_JSON_TEXT}")
+"""The line of a statement over the budget (`agent_hub.http.timing.statement_done`: logger `agent_hub.timing`,
+100 ms), as logging's last resort writes it to the stderr of an `agent-hub` process: its statements have no owner
+(`(unattributed)`) but the setup of a pool connection (`thread pool`)."""
+
+
+def _slow_statement(line: str) -> bool:
+    """`line` is exactly one `SLOW_STATEMENT` line: its `owner` and `sql` each one JSON text."""
+    found = SLOW_STATEMENT.fullmatch(line)
+    if found is None:
+        return False
+    try:
+        return all(isinstance(json.loads(text), str) for text in found.groups())
+    except ValueError:
+        return False
+
+
+def _own_lines(stderr: bytes) -> list[str]:
+    """The lines of an export process's stderr but the `hub.statement` lines of its slow statements: a backup run that
+    waits in its `LOCK` behind another session's lock, or reads on a slow disk, passes the budget by a length that
+    depends on the runner's load, and only those lines of the timing logger may stand beside the run's own."""
+    return [line for line in stderr.decode().splitlines() if not _slow_statement(line)]
+
+
+def test_only_the_slow_statement_lines_of_the_timing_logger_are_left_out() -> None:
+    """The line `statement_done` writes is left out; every line of the run itself, and every other form, stays."""
+    record = logging.LogRecord(timing.LOGGER, logging.WARNING, __file__, 0, "", None, None)
+    with (
+        patch.object(timing, "TIMINGS"),  # the figures of this process stay as they are
+        patch.object(timing.LOG, "handle", lambda found: setattr(record, "msg", found.getMessage())),
+    ):
+        timing.statement_done('LOCK TABLE hub.principal IN SHARE MODE -- "quoted\\"', timing.BUDGET_SECONDS + 0.2)
+    written = str(record.msg)
+    assert written.startswith('hub.statement owner="(unattributed)" ms=')
+    kept = [
+        "failed running /tmp/x",
+        "Traceback (most recent call last):",
+        "hub.slow route=x",
+        f"{written} more",
+        written.replace(" ms=", " ms=x"),
+        written.replace('sql="', "sql="),
+        written.replace("hub.statement", "hub.statements"),
+        'hub.statement owner="(unattributed)" ms=1.0 statement=0123456789ab sql="a" b"',
+    ]
+    assert _own_lines("\n".join([written, *kept, written]).encode()) == kept
 
 
 @pytest.mark.usefixtures("source_env")
@@ -928,7 +971,8 @@ def test_a_run_refused_for_a_running_backup_removes_no_leftover(
         finally:
             holder.rollback()
         _stdout, stderr = first.communicate(timeout=120)
-    assert (first.returncode, stderr) == (0, b"")
+    assert first.returncode == 0
+    assert _own_lines(stderr) == [], stderr
     assert sorted(path.name for path in tmp_path.iterdir()) == sorted([dead.name, "exports"])
 
 

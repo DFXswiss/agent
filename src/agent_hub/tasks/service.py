@@ -1032,8 +1032,8 @@ def stop_sessions_all(
     (`record_all`), which refreshes every closed task once after the stop (`completion._close_all`)."""
     ids = [task.id for task in tasks]
     found = connection.execute(
-        "SELECT id, task_id, device_id, state FROM hub.session WHERE task_id = ANY(%s::uuid[])"
-        " ORDER BY array_position(%s::uuid[], task_id), id FOR NO KEY UPDATE",
+        "SELECT id, task_id, device_id, state FROM hub.session WHERE task_id = ANY(%b::uuid[])"
+        " ORDER BY array_position(%b::uuid[], task_id), id FOR NO KEY UPDATE",
         (ids, ids),
     ).fetchall()
     live: dict[UUID, list[SessionRow]] = {task_id: [] for task_id in ids}

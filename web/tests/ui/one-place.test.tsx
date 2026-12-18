@@ -84,6 +84,10 @@ const VIEWS: Readonly<Record<string, string>> = {
   PullOverviewScreen: 'src/ui/screens/pull-overview/routes.tsx',
   // ADR-775: the release of a workgroup for production logs and the record of its log queries
   ProductionLogsSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
+  // ADR-1660: asking the hub to merge one pull request, on that pull request's page only, and the merge grants and the
+  // merge freeze in the settings of a workgroup only
+  MergeRequestSection: 'src/ui/screens/github-pull/PullDeepLinkScreen.tsx',
+  MergeGrantsSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
   // ADR-695: the auto-merge switch and merge account of a workgroup, and the auto-merge of one linked pull request
   // (its line and settings, a part of the one row of a link)
   AutoMergeSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',

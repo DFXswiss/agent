@@ -203,6 +203,14 @@ test('connects the main orchestrator with one gesture; a second one is added nex
   expect(after.activeAgents(user.userId).map((found) => found.id)).toEqual([agent.id]);
 });
 
+test('agents on computers of their own pair while the pairings of others are still open', async ({ baseURL }) => {
+  // more open pairings than the hub's limit per source address (3): each test agent is an agent on a computer of its
+  // own (`helpers/agent.ts`), so the pairings this or another spec of the lane leaves open refuse no further one
+  const agents: TestAgent[] = [];
+  for (let count = 0; count < 4; count += 1) agents.push(await TestAgent.pair(baseURL!));
+  expect(new Set(agents.map((agent) => agent.id)).size).toBe(4);
+});
+
 test('a forged fingerprint, an unknown pairing and a malformed link are refused', async ({ page, baseURL }) => {
   const agent = await TestAgent.pair(baseURL!);
   await page.goto(`/connect#${await agent.fragment({ forged: true })}`);

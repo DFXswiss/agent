@@ -169,6 +169,13 @@ TESTS_IN_RUN_VM = "tests_in_run_vm"
 the device state names the rule `test_rule`, and the runner refuses a `workvm_exec` of a command the rule names with
 `params_invalid` and a pointer to `test.run`. Off, the device state names `test_rule` null and the runner checks
 nothing. No route is behind it."""
+MERGE_REQUESTS = "merge_requests"
+"""Merge grants, merge requests and the merge freeze of the hub (ADR-1660, `agent_hub.merging`): the eight routes of
+`agent_hub.merging.routes`. Off, none of them exists; the tables stay. Nothing merges through them while
+`merge_executor` is off."""
+MERGE_EXECUTOR = "merge_executor"
+"""The hub's single merge executor (ADR-1660 sections 4 and 7): the job `merging.execute`. Where it is on, it still
+claims nothing until the hub holds its own write credential (ADR-1316 D-1)."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -198,6 +205,8 @@ FEATURES = (
     OPEN_PULL_GUARD,
     PULL_SUPERVISION,
     TESTS_IN_RUN_VM,
+    MERGE_REQUESTS,
+    MERGE_EXECUTOR,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

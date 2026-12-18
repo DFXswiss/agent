@@ -916,6 +916,30 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: screens/wg-settings (the workgroup's auto-merge switch and merge account, set by the admins of the organization, ADR-695 §10)
   - Command: `wg auto-merge --wg --on|--off --identity|--no-identity`
   - State: done
+- Action: merge-target
+  - Screen: screens/github-pull (the section "Merge through the hub": the pull request as the hub keeps it - base, head, state, draft - which a person confirms, ADR-1660)
+  - Command: `merge target --wg`
+  - State: done
+- Action: merge-request
+  - Screen: screens/github-pull (ask the hub to merge exactly the confirmed head into the confirmed base, a release base confirmed once more, ADR-1660 section 2)
+  - Command: `merge request --wg --base --head --release --key`
+  - State: done
+- Action: merge-request-view
+  - Screen: screens/github-pull (the request of the pull request: its state, reason, origin, live progress and decision history from the audit `pr.merge_request`, ADR-1660 sections 2 and 4)
+  - Command: `merge list --wg`, `merge show --wg --follow --timeout`
+  - State: done
+- Action: merge-cancel
+  - Screen: screens/github-pull (cancel a queued or running request, its requester or an admin, ADR-1660 section 2)
+  - Command: `merge cancel --wg`
+  - State: done
+- Action: merge-grants
+  - Screen: screens/wg-settings (the section "Merge grants": who may ask merges of which repository into which base; set and revoked as the hub allows, ADR-1660 section 1)
+  - Command: `merge grants --wg`, `merge grant-set --wg --person --repo --base --release --until`, `merge grant-revoke --wg`
+  - State: done
+- Action: merge-freeze
+  - Screen: screens/wg-settings (the merge freeze of the organization, shown to every reader, set as the hub allows, ADR-1660 section 6)
+  - Command: `merge freeze --org --on|--off`
+  - State: done
 - Action: whiteboard-list
   - Screen: screens/whiteboard
   - Command: `whiteboard list`, `whiteboard history`
@@ -1815,6 +1839,22 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: wg-auto-merge
 - Route: `PUT /v1/workgroups/{wg}/auto-merge`
   - Actions: wg-auto-merge
+- Route: `GET /v1/workgroups/{wg}/merge-requests`
+  - Actions: merge-request-view
+- Route: `POST /v1/workgroups/{wg}/merge-requests`
+  - Actions: merge-request
+- Route: `POST /v1/workgroups/{wg}/merge-requests/{request}/cancel`
+  - Actions: merge-cancel
+- Route: `GET /v1/workgroups/{wg}/merge-grants`
+  - Actions: merge-grants
+- Route: `POST /v1/workgroups/{wg}/merge-grants`
+  - Actions: merge-grants
+- Route: `POST /v1/workgroups/{wg}/merge-grants/{grant}/revoke`
+  - Actions: merge-grants
+- Route: `GET /v1/orgs/{org}/merge-freeze`
+  - Actions: merge-freeze
+- Route: `PUT /v1/orgs/{org}/merge-freeze`
+  - Actions: merge-freeze
 - Route: `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}`
   - Actions: pr-involved
 - Route: `GET /v1/me/pr-involvement`

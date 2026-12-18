@@ -16,8 +16,9 @@ import psycopg
 import pytest
 
 from agent_hub.pulls import read, tasks
-from tests.platform.hub.conftest import FIXED_NOW
+from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
 from tests.platform.hub.pulls.timing_links import LINKS, NO_TASK_EVERY, job_summary
+from tests.platform.hub.quiet import quiet
 
 REPOS, PULLS, CALLS = 50, 1000, 200
 CHANGES, IGNORED = 10, 10
@@ -62,6 +63,18 @@ SELECT {V7}, %(org)s, %(user)s, p.id, %(now)s FROM hub.core_pull p WHERE p.org_i
 ANALYZE hub.core_repo, hub.core_branch, hub.core_pull, hub.core_check, hub.core_pull_change, hub.core_pull_task,
   hub.core_pull_ignore;
 """
+SEEDED = (
+    "hub.core_repo",
+    "hub.core_branch",
+    "hub.core_pull",
+    "hub.core_check",
+    "hub.core_pull_change",
+    "hub.core_pull_task",
+    "hub.core_pull_ignore",
+    "hub.task",
+)
+"""The tables `SEED` fills (with the tasks of `LINKS`), quieted before the first timed read
+(`tests/platform/hub/quiet.py`, CONTRIBUTING)."""
 
 
 def p95(
@@ -82,10 +95,13 @@ def p95(
 
 
 @pytest.mark.timing
-def test_every_read_stays_below_100_ms_at_the_95th_percentile(owner: psycopg.Connection[Any]) -> None:
+def test_every_read_stays_below_100_ms_at_the_95th_percentile(
+    owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
     for statement in SEED.split(";"):
         if statement.strip():
             owner.execute(statement, {"org": ORG, "user": USER, "now": FIXED_NOW} if "%(" in statement else None)
+    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     owner.execute("SET search_path = pg_catalog, hub, pg_temp")
     # the reader ignores ten pull requests of every repository (ADR-1035 amendment 1): each read filters by them; the
     # feed without them read from where only their changes follow walks those 5,000 and finds none
