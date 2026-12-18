@@ -86,12 +86,15 @@ class Load:
     """Of `threads_busy`, the threads of the device lane (`agent_hub.http.timing.TimedExecutor`)."""
     device_queued: int = 0
     """Of `threads_queued`, the work that waits for the device lane."""
+    general_pool: dict[str, int] | None = None
+    """The general pool of the served hub (`agent_hub.db.pool.HubPool.general`); `pool` is then the device calls' pool.
+    None when the pool has no general pool."""
 
 
 def reasons(load: Load, slow_seconds: float) -> list[str]:
     """Why the load is high; empty when it is not."""
     found = []
-    if load.pool is not None and load.pool.get("requests_waiting", 0) > 0:
+    if any(pool is not None and pool.get("requests_waiting", 0) > 0 for pool in (load.pool, load.general_pool)):
         found.append("pool_waiting")
     if load.threads_queued > 0:
         found.append("threads_queued")
@@ -122,6 +125,13 @@ def line(load: Load) -> str:
             f"pool_available={load.pool.get('pool_available', 0)}",
             f"pool_waiting={load.pool.get('requests_waiting', 0)}",
             f"pool_max={load.pool.get('pool_max', 0)}",
+        ]
+    if load.general_pool is not None:
+        parts += [
+            f"general_pool_size={load.general_pool.get('pool_size', 0)}",
+            f"general_pool_available={load.general_pool.get('pool_available', 0)}",
+            f"general_pool_waiting={load.general_pool.get('requests_waiting', 0)}",
+            f"general_pool_max={load.general_pool.get('pool_max', 0)}",
         ]
     parts.append("http_connections=" + ("none" if load.connections is None else str(load.connections)))
     parts.append(f"loop_lag_ms={load.lag_seconds * 1000:.1f}")
@@ -268,6 +278,7 @@ class LoadWatch:
         """The load at `now` (module docstring)."""
         executor = self._executor
         pool = self._pool()
+        general = getattr(pool, "general", None)
         with self._lock:
             lag = self._lag if self._asked is None else max(self._lag, now - self._asked)
         return Load(
@@ -278,6 +289,7 @@ class LoadWatch:
             pool=None if pool is None else dict(pool.get_stats()),
             device_busy=executor.device_busy if executor is not None else 0,
             device_queued=executor.device_queued if executor is not None else 0,
+            general_pool=None if general is None else dict(general.get_stats()),
             connections=self._connections(),
             lag_seconds=lag,
         )

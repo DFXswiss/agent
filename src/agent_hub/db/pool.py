@@ -17,7 +17,7 @@ from psycopg import pq
 from psycopg_pool import ConnectionPool
 
 from agent_core.record.connection import ConnectionString
-from agent_hub.http.timing import TimedConnection, TimedCursor, attributed, pool_waited
+from agent_hub.http.timing import CURRENT, TimedConnection, TimedCursor, attributed, device_work, pool_waited
 
 SESSION: LiteralString = "SET ROLE NONE; SET search_path = pg_catalog, hub, pg_temp; SET TIME ZONE 'UTC'"
 """The session settings as one simple query: one round trip instead of one per statement and the transaction around
@@ -32,19 +32,53 @@ and the `ROLLBACK` and `reset` of a returned one. The pool's check of a connecti
 the borrower's thread and counts under the borrower's owner, not under this one."""
 
 
+GENERAL_POOL_MAX = 10
+"""The connections of the served hub's general pool (`open_pool` with `general_size`): the connections the hub process
+opens beyond its device pool, at most 10 per hub deployment (owner decision of 2026-12-18 on #1697; the database allows
+100 connections, 3 of them reserved, and the hub used 12)."""
+
+
 class HubPool(ConnectionPool[psycopg.Connection[Any]]):
     """The hub's pool: psycopg_pool's own, with the return of a connection counted under `thread pool`. The return has
     no public hook: `_return_connection` is psycopg_pool's private one, and
     `test_timing.test_the_pool_owns_the_return_of_a_connection` fails when it is no longer called. The time a borrower
     waits for a connection - the pool's check of the lent connection included - counts as its pool wait
-    (`agent_hub.http.timing.pool_waited`, `pool_wait_ms` of a slow request's line), also when the wait fails."""
+    (`agent_hub.http.timing.pool_waited`, `pool_wait_ms` of a slow request's line), also when the wait fails.
+
+    The served hub's pool has two lanes, like its worker threads (`agent_hub.http.timing.TimedExecutor`): this pool
+    lends to the work of the device calls (`agent_hub.http.timing.device_work`), and its `general` pool, when it has
+    one, to every other borrower - the browser's calls, the jobs and the threads of the process. So the device calls
+    keep their connections, and no other call waits for a connection a device call holds. `putconn` gives a connection
+    back to the pool that lent it (psycopg_pool's own field `_pool` of the connection;
+    `test_pool.test_a_general_connection_goes_back_to_the_general_pool` fails when it moves). `close` closes both."""
+
+    general: HubPool | None = None
 
     def getconn(self, timeout: float | None = None) -> psycopg.Connection[Any]:
+        general = self.general
+        if general is not None and not device_work(CURRENT.get()):
+            return general.getconn(timeout)
         begun = time.perf_counter()
         try:
             return super().getconn(timeout)
         finally:
             pool_waited(time.perf_counter() - begun)
+
+    def putconn(self, conn: psycopg.Connection[Any]) -> None:
+        general = self.general
+        lender: object = getattr(conn, "_pool", None)
+        if general is not None and lender is general:
+            general.putconn(conn)
+            return
+        super().putconn(conn)
+
+    def close(self, timeout: float = 5.0) -> None:
+        general, self.general = self.general, None
+        try:
+            if general is not None:
+                general.close(timeout)
+        finally:
+            super().close(timeout)
 
     def _return_connection(self, conn: psycopg.Connection[Any], *args: Any, **kwargs: Any) -> None:
         with attributed(POOL_OWNER, "thread"):
@@ -109,10 +143,24 @@ def open_pool(
     max_size: int = 10,
     timeout: float = 30.0,
     name: str = "agent-hub",
+    general_size: int = 0,
 ) -> ConnectionPool[psycopg.Connection[Any]]:
     """An open pool for `dsn` (the writer's connection string); waits until `min_size` connections exist. Its
-    connections time the commands they send themselves (`TimedConnection`) and their cursors every statement."""
-    pool: ConnectionPool[psycopg.Connection[Any]] = HubPool(
+    connections time the commands they send themselves (`TimedConnection`) and their cursors every statement. With
+    `general_size` it lends only to the device calls and gets a general pool of at most that many connections for every
+    other borrower (`HubPool`): the served hub (`agent_hub.app`, `GENERAL_POOL_MAX`)."""
+    pool = _open(dsn, min_size=min_size, max_size=max_size, timeout=timeout, name=name)
+    if general_size > 0:
+        try:
+            pool.general = _open(dsn, min_size=min_size, max_size=general_size, timeout=timeout, name=f"{name}-general")
+        except BaseException:
+            pool.close()
+            raise
+    return pool
+
+
+def _open(dsn: ConnectionString, *, min_size: int, max_size: int, timeout: float, name: str) -> HubPool:
+    pool = HubPool(
         "",
         connection_class=TimedConnection,
         kwargs=dsn.connect_kwargs(),

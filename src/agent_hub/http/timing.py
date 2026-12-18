@@ -581,9 +581,9 @@ device lane of `TimedExecutor`."""
 
 
 def device_work(owner: Owner | None) -> bool:
-    """Whether work handed over in the context of `owner` belongs to the device lane: a request (not yet answered or
-    still open) of a route under `DEVICE_ROUTES`. Jobs, threads and tasks of the process and every other request run on
-    the general lane."""
+    """Whether work handed over in the context of `owner` belongs to the device lane: a request of a route under
+    `DEVICE_ROUTES`, also after its answer (a stream still open, a plain request's late work). Jobs, threads and tasks
+    of the process and every other request run on the general lane."""
     return owner is not None and bool(owner.method) and owner.route.startswith(DEVICE_ROUTES)
 
 
@@ -593,14 +593,13 @@ class TimedExecutor(ThreadPoolExecutor):
     (under the owner of the context that handed it over: a request's `thread_wait_ms`), how many wait now (`queued`)
     and how many threads work now (`busy`).
 
-    Two lanes (ADR-1191 section 3: a call never waits for work that is not its own): the work of the device calls
-    (`device_work`) runs on a lane of `device_workers` threads of its own (`agent-hub-device`), everything else on the
-    `max_workers` threads of this executor (`agent-hub-worker`). In production on 2026-12-18 the polls and pushes of
-    the devices (`/v1/device/outbox`, `/v1/device/pull`, `/v1/device/github-events`) held every worker thread, and a
-    browser read whose own statements took 34 ms waited 500 ms for threads; with the lanes it waits only for the work
-    of its own lane. The device lane has as many threads as the one lane had before (`device_workers` defaults to
-    `max_workers`), so the device calls get no fewer threads than before. `queued` and `busy` count both lanes;
-    `device_queued` and `device_busy` the device lane alone; `threads` is the threads of both."""
+    Two lanes (ADR-1191: every call answers within 100 ms, also while device calls are busy): the work of the device
+    calls (`device_work`) runs on a lane of `device_workers` threads of its own (`agent-hub-device`), everything else on
+    the `max_workers` threads of this executor (`agent-hub-worker`), so no other call waits for a thread a device call
+    holds. The connections follow the same lanes (`agent_hub.db.pool.HubPool`). The device lane has as many threads as
+    the one lane had before (`device_workers` defaults to `max_workers`), so the device calls get no fewer threads.
+    `queued` and `busy` count both lanes; `device_queued` and `device_busy` the device lane alone; `threads` is the
+    threads of both."""
 
     def __init__(self, max_workers: int, device_workers: int | None = None) -> None:
         super().__init__(max_workers=max_workers, thread_name_prefix="agent-hub-worker")

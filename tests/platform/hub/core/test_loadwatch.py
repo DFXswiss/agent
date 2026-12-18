@@ -232,6 +232,23 @@ def test_a_high_load_names_the_pool_the_threads_and_the_databases_activity(
     )
 
 
+def test_a_high_load_names_the_general_pool(figures: timing.Timings, lines: pytest.LogCaptureFixture) -> None:
+    """The served hub's general pool (`agent_hub.db.pool.HubPool.general`) is named apart; a borrower waiting for it is
+    a high load as well."""
+    loop, clock = Loop(), Clock()
+    pool = FakePool({"pool_size": 10, "pool_available": 4, "requests_waiting": 0, "pool_max": 10}, row=(1, 0, 0, 0.0))
+    pool.general = FakePool({"pool_size": 3, "pool_available": 0, "requests_waiting": 2, "pool_max": 10})  # type: ignore[attr-defined]
+    watched = watch(loop, clock, pool=lambda: pool, connections=lambda: 5)
+    watched.tick()
+    [(level, line)] = written(lines, "hub.load")
+    assert level == logging.WARNING
+    assert line.startswith("hub.load reason=pool_waiting ")
+    assert (
+        " pool_size=10 pool_available=4 pool_waiting=0 pool_max=10"
+        " general_pool_size=3 general_pool_available=0 general_pool_waiting=2 general_pool_max=10 "
+    ) in line
+
+
 def test_the_databases_activity_in_every_state(
     figures: timing.Timings, migrated_db: HubDatabase, hub_pool: ConnectionPool[Any]
 ) -> None:

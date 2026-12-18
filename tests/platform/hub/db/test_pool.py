@@ -9,7 +9,9 @@ import pytest
 from psycopg_pool import PoolTimeout
 
 from agent_core.record.connection import parse_connection_string
-from agent_hub.db.pool import open_pool, transaction
+from agent_hub.db import pool as pool_module
+from agent_hub.db.pool import GENERAL_POOL_MAX, HubPool, open_pool, transaction
+from agent_hub.http import timing
 from tests.platform.hub.conftest import HubDatabase
 
 PRINCIPAL = "0190f0f0-0000-7000-8000-000000000001"
@@ -81,3 +83,77 @@ def test_a_returned_connection_is_reset(migrated_db: HubDatabase) -> None:
         assert row == ("pg_catalog, hub, pg_temp", "UTC")
     finally:
         pool.close()
+
+
+def test_a_general_connection_goes_back_to_the_general_pool(migrated_db: HubDatabase) -> None:
+    """The served hub's pool has two lanes (`HubPool.general`): the device calls borrow from the pool itself, every
+    other borrower from its general pool. While device work holds every device connection, other work gets a
+    connection at once, and each connection goes back to the pool that lent it; `close` closes both."""
+    pool = open_pool(parse_connection_string(migrated_db.writer_url), max_size=1, general_size=1, timeout=0.5)
+    assert isinstance(pool, HubPool)
+    found = pool.general
+    assert found is not None
+    general: HubPool = found
+    device = timing.Owner("POST", "/v1/device/outbox")
+    browser = timing.Owner("GET", "/v1/orgs/{org}/pulls/open-counts")
+    try:
+        token = timing.CURRENT.set(device)
+        try:
+            held = pool.getconn()
+            assert getattr(held, "_pool", None) is pool
+            with pytest.raises(PoolTimeout):  # the device lane is full: device work waits, as before
+                pool.getconn(timeout=0.05)
+        finally:
+            timing.CURRENT.reset(token)
+        token = timing.CURRENT.set(browser)
+        try:
+            with pool.connection(timeout=0.5) as connection:  # not behind the device work
+                assert getattr(connection, "_pool", None) is general
+                assert connection.execute("SELECT 1").fetchone() == (1,)
+        finally:
+            timing.CURRENT.reset(token)
+        with timing.attributed("test.job"), transaction(pool) as connection:  # a job borrows from the general pool
+            assert getattr(connection, "_pool", None) is general
+        assert general.get_stats().get("pool_available") == 1  # given back to the general pool
+        pool.putconn(held)
+        assert pool.get_stats().get("pool_available") == 1
+    finally:
+        pool.close()
+    assert pool.closed
+    assert general.closed
+    assert pool.general is None
+
+
+def test_a_pool_without_a_general_pool_lends_to_everyone(migrated_db: HubDatabase) -> None:
+    pool = open_pool(parse_connection_string(migrated_db.writer_url), max_size=1)
+    try:
+        assert isinstance(pool, HubPool)
+        assert pool.general is None
+        with timing.attributed("test.job"), pool.connection() as connection:
+            assert getattr(connection, "_pool", None) is pool
+    finally:
+        pool.close()
+
+
+def test_a_general_pool_that_does_not_open_closes_the_device_pool(
+    migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    opened: list[HubPool] = []
+    real = pool_module._open
+
+    def first_only(*args: Any, **kwargs: Any) -> HubPool:
+        if opened:
+            raise PoolTimeout("no connection")
+        opened.append(real(*args, **kwargs))
+        return opened[0]
+
+    monkeypatch.setattr(pool_module, "_open", first_only)
+    with pytest.raises(PoolTimeout):
+        open_pool(parse_connection_string(migrated_db.writer_url), max_size=1, general_size=1)
+    assert opened[0].closed
+
+
+def test_the_general_pool_of_the_served_hub_is_bounded() -> None:
+    """At most 10 connections beyond the device pool per hub deployment (owner decision of 2026-12-18): one hub
+    process, its pool of 10 and its general pool of `GENERAL_POOL_MAX`."""
+    assert GENERAL_POOL_MAX == 10
