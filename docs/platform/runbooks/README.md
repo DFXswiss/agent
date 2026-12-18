@@ -56,5 +56,7 @@ The cutover to production is a separate plan: [CUTOVER.md](../CUTOVER.md).
   - Covers: Work VMs on a runner device: rehearsal on a test device, installation (`install --plan`), operation, faults (hook, order, egress), removal (ADR-059)
 - Runbook: [auto-merge.md](auto-merge.md)
   - Covers: Setting up auto-merge for a workgroup (on by default since the owner decision of 2026-12-14): the separate merge account, its registration, the rulesets, `.github/pr-guard.json`, the workgroup switch as the emergency stop, the opt-out `off` of a pull request, what a person still merges, faults (ADR-695)
+- Runbook: [hub-only-merge-github-enforcement.md](hub-only-merge-github-enforcement.md)
+  - Covers: Hub-only merges on GitHub, dry run only: the read-only inventory tool, the separate update ruleset for the isolated hub App and the outage administrators, the staged Triage migration, probes, rollback and the blockers per repository
 - Runbook: [ci-controller.md](ci-controller.md)
   - Covers: The CI controller `agent-ci` on a pool device: `install` with its own program environment (`--source`) and the update to the next release, the GitHub App by the operator (`setup manifest`, `convert`, `finish`), start, verification by log lines, metrics and audit rows, uninstall (spec 16 §18.6, §18.7)

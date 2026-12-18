@@ -1687,6 +1687,7 @@
   "test_feature_switch_pins.py": 43.7,
   "test_fix_instruction_twins.py": 0.0,
   "test_fixed_limits.py": 8.3,
+  "test_github_enforcement_inventory.py": 0.1,
   "test_guide_source.py": 4.8,
   "test_hub_call_inventory.py": 0.0,
   "test_hygiene.py": 22.0,
