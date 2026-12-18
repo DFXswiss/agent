@@ -59,14 +59,18 @@ that does not fit the build's state changes nothing. Every row the hub appends w
 decided from the one before. A report takes the lock of its own build (`lock_build`, from before it reads the build to
 its commit) and nothing else of the builds, so it never waits for a pass or for a report of another build. A pass takes
 `LOCK` when it is free (one pass at a time; a pass of a second hub process that finds it held writes nothing and never
-waits) and changes a build it read only while it gets that build's lock at once and the build is
-still the row it read (`Changes.claim`, a try that never waits); a build a report holds or changed meanwhile is left to
-the next pass, which decides it from its newest row. A pass keeps its audit rows and appends them together last
-(`agent_hub.audit.chain.held`), so it takes the audit lock only at its end; the one lock it may take earlier is the
-placement's, which is the audit lock (`agent_hub.scheduler.occupancy.LOCK`). A report takes a build's lock and then the
-audit lock; the pass takes `LOCK`, then the audit lock, and never waits for a build's lock - so no two writers wait for
-each other in a circle. A pass claims a build only where it changes it (`Changes.put`): a build it leaves as it is costs
-no statement.
+waits) and first decides every row of points 1 to 3 and 5 without a build's lock, keeping them per rule
+(`Changes.put`). At its end it claims and appends them rule by rule (`Changes.commit`): it changes a build it read only
+while it gets that build's lock at once and the build is still the row it read (`Changes.claim`, a try that never
+waits, then the build's newest `seq` read again under READ COMMITTED); a rule one of whose builds a report holds or
+changed meanwhile keeps none of the pass's rows, and the next pass decides it from its newest row. The placements of
+point 4 run last (`_place`): the first one takes the placement's lock, which is the audit lock
+(`agent_hub.scheduler.occupancy.LOCK`), and each placed build is claimed the same way. The pass keeps its audit rows and
+appends them together last (`agent_hub.audit.chain.held`). So a report of a build the pass changes waits for the pass
+only from that build's claim, at the pass's end, to its commit, and a writer of the audit chain only from the first
+placement or the audit rows on. A report takes a build's lock and then the audit lock; the pass takes `LOCK`, then the
+audit lock, and never waits for a build's lock - so no two writers wait for each other in a circle. A pass claims a
+build only where it changes it: a build it leaves as it is costs no statement.
 """
 
 from __future__ import annotations
@@ -419,7 +423,7 @@ def device_for(
         return bool(candidate.capacity.vm_slots_free - builds >= 1 and free >= cores * MIB_PER_CORE)
 
     # ADR-1452: the occupancy of now, after the placement lock (the pass holds its own lock `LOCK` first, then this one,
-    # in the order every pass takes them)
+    # in the order every pass takes them; the placements run last in a pass, `_place`)
     found = [
         candidate
         for candidate in load.refreshed(connection, load.candidates(connection, row[0], now, online_seconds))
@@ -460,13 +464,16 @@ def device_for(
 class Changes:
     """What one pass wrote: the rows, and the executors and devices whose orders changed (they are told `reconcile`).
     `read` is the `seq` of every build the pass read, by build ID; `claimed` the builds whose lock the pass holds;
-    `busy` the builds it leaves to its next pass (`claim`)."""
+    `busy` the builds it leaves to its next pass (`claim`). `first` is every rule's newest row as the pass read it, by
+    rule ID; `kept` the rows the pass decided per rule and appends at its end (`put`, `commit`)."""
 
     rows: int = 0
     told: set[str] = field(default_factory=set)
     read: dict[str, int] = field(default_factory=dict)
     claimed: set[str] = field(default_factory=set)
     busy: set[str] = field(default_factory=set)
+    first: dict[str, loop.Build] = field(default_factory=dict)
+    kept: dict[str, list[loop.Build]] = field(default_factory=dict)
 
     def claim(self, connection: Connection, build_id: str) -> bool:
         """Whether the pass may change the build: a build it read only while it gets the build's lock at once
@@ -486,17 +493,39 @@ class Changes:
         self.claimed.add(build_id)
         return True
 
-    def put(
+    def put(self, builds: dict[str, loop.Build], rule_id: str, build: loop.Build) -> None:
+        """Keep `build` as the next row of the rule's build, the pass's newest row of that rule: decided now without a
+        statement, appended at the pass's end (`commit`) or not at all."""
+        self.kept.setdefault(rule_id, []).append(build)
+        builds[rule_id] = build
+
+    def commit(self, connection: Connection, builds: dict[str, loop.Build], now: datetime) -> None:
+        """Append the kept rows rule by rule, each rule's only while the pass may change every build of its rows
+        (`claim`); a rule with a build the pass may not change keeps none of its rows, and its newest row is again the
+        one the pass read (module docstring, **Locks**)."""
+        for rule_id, rows in sorted(self.kept.items()):
+            if all(self.claim(connection, build_id) for build_id in dict.fromkeys(row.id for row in rows)):
+                for row in rows:
+                    self._append(connection, row, now)
+            else:
+                builds[rule_id] = self.first[rule_id]  # only a build the pass read can be busy: the rule had one
+        self.kept.clear()
+
+    def place(
         self, connection: Connection, builds: dict[str, loop.Build], rule_id: str, build: loop.Build, now: datetime
-    ) -> None:
-        """Append `build` as the next row of the rule's build, the pass's newest row of that rule, when the pass may
-        change the build (`claim`); a build it may not keep its row."""
+    ) -> bool:
+        """Append a placement at once when the pass may change the build (`claim`): the placements run last
+        (`_place`), each one counting the ones before it as rows of the transaction (ADR-1452)."""
         if not self.claim(connection, build.id):
-            return
+            return False
+        self._append(connection, build, now)
+        builds[rule_id] = build
+        return True
+
+    def _append(self, connection: Connection, build: loop.Build, now: datetime) -> None:
         append(connection, build, now)
         self.rows += 1
         self.told |= {who for who in (build.executor, build.device) if who is not None}
-        builds[rule_id] = build
 
 
 def _losses(
@@ -527,7 +556,7 @@ def _losses(
         elif build.state in loop.ON_DEVICE and build.device is not None:
             changed = None if build.device in here else loop.on_device_lost(build)
         if changed is not None:
-            changes.put(connection, builds, rule_id, changed, now)
+            changes.put(builds, rule_id, changed)
 
 
 def decide(
@@ -553,7 +582,7 @@ def _pass(
     rules = views(connection)
     found_builds = _newest(connection, rules)
     builds = {rule_id: build for rule_id, (build, _seq) in found_builds.items()}
-    changes = Changes(read={build.id: seq for build, seq in found_builds.values()})
+    changes = Changes(read={build.id: seq for build, seq in found_builds.values()}, first=dict(builds))
     executors = serving(connection, root_key, now, online_seconds)
     _losses(connection, builds, root_key, now=now, online_seconds=online_seconds, changes=changes)
     lasts = last_reads(connection, (rule.id for rule in rules.values() if not rule.removed and rule.id in heads))
@@ -567,16 +596,15 @@ def _pass(
         current = builds.get(rule.id)
         active = current if current is not None and current.state not in loop.ENDED else None
         last = current if current is not None and current.state in loop.ENDED else None
-        rows = loop.on_head(rule.loop_rule(), found.head, active, last, str(uuid7()))
-        if rows and active is not None and not changes.claim(connection, active.id):
-            continue  # a report holds or changed the active build: the next pass judges the head
-        for row in rows:
-            changes.put(connection, builds, rule.id, row, now)
-    _advance(connection, rules, builds, executors, now=now, online_seconds=online_seconds, changes=changes)
+        for row in loop.on_head(rule.loop_rule(), found.head, active, last, str(uuid7())):
+            changes.put(builds, rule.id, row)  # a report that holds or changed the active build: the next pass judges
+    own = _advance(connection, rules, builds, executors, changes=changes)
     for rule_id, build in sorted(builds.items()):
         again = loop.retry(build)
         if again is not None:  # step 5: the step reported `unreachable` is ordered again now, not at the report
-            changes.put(connection, builds, rule_id, again, now)
+            changes.put(builds, rule_id, again)
+    changes.commit(connection, builds, now)  # the builds' locks from here to the commit only (module docstring)
+    _place(connection, builds, own, now=now, online_seconds=online_seconds, changes=changes)
     return changes
 
 
@@ -586,11 +614,11 @@ def _advance(
     builds: dict[str, loop.Build],
     executors: list[UUID],
     *,
-    now: datetime,
-    online_seconds: int,
     changes: Changes,
-) -> None:
-    """Steps 3 and 4 of the module docstring: a waiting build to its executor, a placing one to a device with room."""
+) -> dict[str, RuleView | None]:
+    """Step 3 of the module docstring and the ends before step 4: a waiting build to its executor, a build of a removed
+    rule or of a task without owners ended - kept (`Changes.put`), without a lock. Answers the own rule version of every
+    placing and placed build, which the placements at the pass's end use (`_place`)."""
     own = _versions_of(  # the build's own rule version, as its device order names it (`device_orders`), not the newest
         connection,
         rules,
@@ -600,41 +628,61 @@ def _advance(
             if build.state == loop.PLACING or build.state in loop.ON_DEVICE
         ],
     )
+    owned = {rule_id: None if version is None else str(version.field("task")) for rule_id, version in own.items()}
+    held = owners(connection, (task for task in owned.values() if task is not None))
+    for rule_id, task in sorted(owned.items()):
+        build = builds[rule_id]
+        if build.state in loop.ON_DEVICE and task not in held:  # its task lost its owners after the placement
+            changes.put(builds, rule_id, loop.ended(build, loop.ERROR, NO_OWNER))
+    for rule_id, build in sorted(builds.items()):
+        view = rules.get(rule_id)
+        if build.state not in (loop.WAITING, loop.PLACING):
+            continue
+        if view is None or view.removed:
+            changes.put(builds, rule_id, loop.ended(build, loop.SUPERSEDED, RULE_REMOVED))
+        elif build.state == loop.PLACING:
+            if owned[rule_id] not in held:  # nobody would bear its VM: never placed (`with_owners`)
+                changes.put(builds, rule_id, loop.ended(build, loop.ERROR, NO_OWNER))
+        else:
+            # a build the pass read running counts too, as the pass may keep none of its rows (`Changes.commit`)
+            others = [other for key, other in (*builds.items(), *changes.first.items()) if key != rule_id]
+            started = _started(connection, build, view, executors, others)
+            if started is not None:
+                changes.put(builds, rule_id, started)
+    return own
+
+
+def _place(
+    connection: Connection,
+    builds: dict[str, loop.Build],
+    own: Mapping[str, RuleView | None],
+    *,
+    now: datetime,
+    online_seconds: int,
+    changes: Changes,
+) -> None:
+    """Step 4 of the module docstring, last in the pass: a placing build to a device with room. The first placement
+    takes the placement's lock, the audit lock (`device_for`), so it is held only for the pass's end (module docstring,
+    **Locks**); each placed build is claimed and appended at once (`Changes.place`)."""
     placed: dict[str, tuple[int, int]] = {}
     for rule_id, build in builds.items():
         version = own.get(rule_id)
         if build.state in loop.ON_DEVICE and build.device is not None:
             count, cores = placed.get(build.device, (0, 0))
             placed[build.device] = (count + 1, cores + (0 if version is None else int(version.field("cpus"))))
-    owned = {rule_id: None if version is None else str(version.field("task")) for rule_id, version in own.items()}
-    held = owners(connection, (task for task in owned.values() if task is not None))
-    for rule_id, task in sorted(owned.items()):
-        build = builds[rule_id]
-        if build.state in loop.ON_DEVICE and task not in held:  # its task lost its owners after the placement
-            changes.put(connection, builds, rule_id, loop.ended(build, loop.ERROR, NO_OWNER), now)
     for rule_id, build in sorted(builds.items()):
-        view = rules.get(rule_id)
-        if build.state not in (loop.WAITING, loop.PLACING) or build.id in changes.busy:
+        if build.state != loop.PLACING or build.id in changes.busy:
             continue
-        if view is None or view.removed:
-            changes.put(connection, builds, rule_id, loop.ended(build, loop.SUPERSEDED, RULE_REMOVED), now)
+        version = own[rule_id]  # a placing build without a held version or owners ended in `_advance`
+        assert version is not None
+        device = device_for(connection, version, now, online_seconds, placed)  # its workgroup and cores
+        if device is None:
             continue
-        if build.state == loop.WAITING:
-            others = [other for key, other in builds.items() if key != rule_id]
-            started = _started(connection, build, view, executors, others)
-        elif owned[rule_id] not in held:  # nobody would bear its VM: never placed (`with_owners`)
-            changes.put(connection, builds, rule_id, loop.ended(build, loop.ERROR, NO_OWNER), now)
-            continue
-        else:
-            version = own[rule_id]
-            assert version is not None  # a version without a task is not held
-            device = device_for(connection, version, now, online_seconds, placed)  # its workgroup and cores
-            started = None if device is None else loop.place(build, device)
-            if device is not None:
-                count, cores = placed.get(device, (0, 0))
-                placed[device] = (count + 1, cores + int(version.field("cpus")))
-        if started is not None:
-            changes.put(connection, builds, rule_id, started, now)
+        started = loop.place(build, device)
+        assert started is not None  # the build is placing
+        if changes.place(connection, builds, rule_id, started, now):  # a report took the build: no placement
+            count, cores = placed.get(device, (0, 0))
+            placed[device] = (count + 1, cores + int(version.field("cpus")))
 
 
 # -- the orders ------------------------------------------------------------------------------------------------------

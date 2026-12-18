@@ -739,6 +739,76 @@ def test_a_pass_leaves_a_build_a_report_holds_to_its_next_pass(
         assert _rows(connection)[-1] == ("superseded", "rule_removed", 2)
 
 
+BUILT = {"outcome": "built", "size": 9, "sha256": "c" * 64}
+
+
+def test_a_report_of_a_build_the_pass_changes_runs_while_the_pass_is_open(
+    desk: Desk, executor: Actor, wired: list[dict[str, Any]], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The defect of Review 1 at bc6e3942 (module docstring of the store, **Locks**): a pass decides without a build's
+    lock and claims a build only at its end, so a report of a build the pass changes - here a device that went offline
+    reports its build `built` while the pass already decided it `lost` - runs while the pass is open and never waits for
+    it; the pass then keeps none of that build's rows, and its next pass decides from the report's row."""
+    monkeypatch.setattr(load, "candidates", lambda connection, wg, now, seconds: [])
+    lost: Actor = desk.fleet.platform_device()[0]  # never online: its build is lost at every pass
+    build = "01a27e33-0000-7000-8000-00000000b00b"
+    with migrated_db.admin(autocommit=False) as connection:  # committed: the report's own transaction reads it
+        _fixed_task(connection)
+        building = loop.Build(
+            build, RULE_ID, 1, "api-beta", "example-org/api", HEAD, loop.BUILDING, executor=executor.id, device=lost.id
+        )
+        store.append(connection, replace(building, placements=1), desk.hub.clock())
+        connection.commit()
+    answers: list[dict[str, Any]] = []
+    decided = store.last_reads
+
+    def report_meanwhile(connection: psycopg.Connection[Any], rule_ids: Any) -> dict[str, tuple[Any, ...]]:
+        # here the pass has decided its losses: the build is `placing` in its rows
+        with migrated_db.admin(autocommit=False) as other:
+            other.execute("SET LOCAL lock_timeout = '1s'")  # a wait for a lock the pass holds fails the report
+            answers.append(store.device_report(other, UUID(lost.id), build, BUILT, desk.hub.clock()))
+            other.commit()
+        return decided(connection, rule_ids)
+
+    monkeypatch.setattr(store, "last_reads", report_meanwhile)
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        changes = _decide(desk, connection, {})
+    assert answers == [{"state": "upload"}]  # the report did not wait for the open pass
+    assert (changes.rows, changes.busy, changes.told) == (0, {build}, set())  # the pass keeps none of its rows
+    monkeypatch.setattr(store, "last_reads", decided)
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        assert _decide(desk, connection, {}).rows == 1  # the next pass, from the report's row
+    with migrated_db.admin() as connection:
+        assert _rows(connection) == [("building", None, 1), ("upload", None, 2), ("placing", "lost", 3)]
+
+
+def test_a_pass_places_no_build_a_report_holds(
+    desk: Desk,
+    executor: Actor,
+    *,
+    runner: Actor,
+    wired: list[dict[str, Any]],
+    records: Any,
+    migrated_db: HubDatabase,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The placements run last in a pass and claim each build like every other row (`store._place`): a placing build
+    whose lock a report holds stays placing, and the next pass places it."""
+    monkeypatch.setattr(store, "device_for", lambda connection, rule, now, seconds, placed: runner.id)
+    with records(executor, *BOTH) as connection:
+        _fixed_task(connection)
+        build = "01a27e33-0000-7000-8000-00000000b00c"
+        placing = loop.Build(build, RULE_ID, 1, "api-beta", "example-org/api", HEAD, loop.PLACING, executor=executor.id)
+        store.append(connection, placing, desk.hub.clock())
+        with migrated_db.admin(autocommit=False) as other:
+            other.execute(store.BUILD_LOCK, (store.LOCK, build))  # a report of the build runs
+            changes = _decide(desk, connection, {})
+            assert (changes.rows, changes.busy) == (0, {build})
+            other.rollback()
+        assert _decide(desk, connection, {}).rows == 1
+        assert _rows(connection)[-1] == ("building", None, 2)
+
+
 def test_a_pass_leaves_a_build_changed_since_it_read_it(
     desk: Desk, executor: Actor, wired: list[dict[str, Any]], records: Any
 ) -> None:
@@ -750,11 +820,19 @@ def test_a_pass_leaves_a_build_changed_since_it_read_it(
         stale = store.Changes(read={build: 0})  # the pass read the build before its row 1
         assert not stale.claim(connection, build)
         assert not stale.claim(connection, build)  # busy for the rest of the pass
-        builds: dict[str, loop.Build] = {}
         found = store.build_of(connection, build)
         assert found is not None
-        stale.put(connection, builds, RULE_ID, loop.ended(found, loop.SUPERSEDED, store.RULE_REMOVED), desk.hub.clock())
-        assert (builds, stale.rows, _rows(connection)) == ({}, 0, [("waiting", None, 1)])  # nothing appended
+        stale.first[RULE_ID] = found
+        builds: dict[str, loop.Build] = {RULE_ID: found}
+        fresh_build = replace(found, id=BUILD_OF_VERSION)
+        stale.put(builds, RULE_ID, loop.ended(found, loop.SUPERSEDED, store.RULE_REMOVED))
+        stale.put(builds, RULE_ID, fresh_build)  # the new build of the rule's rows goes with them
+        assert builds == {RULE_ID: fresh_build}  # decided, not yet appended
+        stale.commit(connection, builds, desk.hub.clock())
+        assert (builds, stale.rows, stale.kept, _rows(connection)) == ({RULE_ID: found}, 0, {}, [("waiting", None, 1)])
+        placed = replace(found, state=loop.BUILDING, device=executor.id)
+        assert not stale.place(connection, builds, RULE_ID, placed, desk.hub.clock())  # busy: no placement
+        assert (builds, stale.rows) == ({RULE_ID: found}, 0)
         fresh = store.Changes(read={build: 1})
         assert fresh.claim(connection, build)
         assert fresh.claim(connection, build)  # its own once claimed
