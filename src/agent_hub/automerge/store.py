@@ -186,6 +186,7 @@ PROTECTED_PATHS = (
     "src/agent_cli/pr_lifecycle.py",
     "src/agent_cli/readme_only.py",
     "src/agent_hub/automerge/**",
+    "src/agent_hub/mergepolicy/**",
     "src/agent_hub/contexts/watch.py",
     "src/agent_hub/db/migrations/*_auto_merge*.sql",
     "src/agent_hub/operations/releases.py",
@@ -205,9 +206,11 @@ PROTECTED_PATHS = (
     "src/agent_platform/automerge.py",
     "docs/platform/adr/695-auto-merge-per-task-and-pull-request.md",
     "docs/platform/adr/1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md",
+    "docs/platform/adr/1658-one-merge-assessment-of-the-hub-compared-in-shadow.md",
     "docs/pull-request-lifecycle.md",
     "contracts/changes/ADR-695.md",
     "contracts/changes/ADR-1276.md",
+    "contracts/changes/ADR-1658.md",
     "contracts/changes/MERGE-RELEASE-BASE.md",
     "contracts/modes/auto_merge.json",
     "contracts/api/workgroup-*auto-merge*.json",
@@ -216,9 +219,9 @@ PROTECTED_PATHS = (
 )
 """The built-in protected paths of ADR-695 section 4: the gate itself always stays with a person - the guard and its
 trusted configuration, the hub's decision and the device's facts and merge with what they read (the watch, the keys,
-the approval policy, the merge's checks, the merge criteria), their records, contracts, documents and the agent's
-command. Globs as the device matches them (`agent_runner.github.automerge.matches`; at most 64, the contract's
-`protected_paths`)."""
+the approval policy, the merge's checks, the merge criteria), the hub's merge assessment of ADR-1658
+(`agent_hub.mergepolicy`), their records, contracts, documents and the agent's command. Globs as the device matches
+them (`agent_runner.github.automerge.matches`; at most 64, the contract's `protected_paths`)."""
 DISPATCH_WORKFLOW = "ci-after-review-1.yml"
 """The CI gate of ADR-902 the device starts for a head without light checks (`dispatch`): it checks the Review 1
 comment of the current head itself and dispatches the light workflows for exactly that head."""
