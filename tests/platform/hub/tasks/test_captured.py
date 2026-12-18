@@ -6,7 +6,9 @@ agent" of the overview of the open tasks) and the overview filter and counters o
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
 import pytest
 
@@ -15,6 +17,7 @@ from agent_hub.attention.derive import CATEGORIES, WORK_STATES, work_state_of
 from agent_hub.attention.read import work_state_clause
 from agent_hub.crypto.encoding import b64u_encode, canonical
 from agent_hub.stream.publish import MemoryPublisher
+from agent_hub.tasks import read
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.orgs.support import Actor, new_id
@@ -536,6 +539,36 @@ def test_finished_today_is_a_parameter_also_without_work_management(desk: Desk) 
     response = desk.scene.reader.browser.get(f"/v1/workgroups/{desk.wg}/tasks?done_today=UTC")
     assert response.status_code == 200, response.text
     assert [row["task_id"] for row in response.json()["tasks"]] == [found["done"]]
+
+
+def _relations(node: dict[str, Any], init: bool = False) -> list[tuple[str, bool]]:
+    """Every relation a plan node and its children scan, with whether an `InitPlan` above it computes it once."""
+    inside = init or node.get("Parent Relationship") == "InitPlan"
+    found = [(str(node["Relation Name"]), inside)] if "Relation Name" in node else []
+    return found + [item for child in node.get("Plans", []) for item in _relations(child, inside)]
+
+
+def test_finished_today_reads_the_ids_once_also_in_the_generic_plan(desk: Desk) -> None:
+    """ADR-1191 (inventory M49): from the sixth request on a connection psycopg prepares the list's statement and
+    PostgreSQL may run its generic plan, which knows no instant. `done_today` reads the IDs of the workgroup's closed
+    tasks once, as one value of the statement (an `InitPlan`), so that plan never probes the record of each task of the
+    workgroup; the same statement holds the same tasks."""
+    found = _dashboard(desk)
+    wg = UUID(desk.wg)
+    since = desk.hub.clock() - timedelta(days=1)
+    more, values = read.TicketFilter(closed_since=since).clauses(wg)
+    statement = f"SELECT t.id FROM hub.task t WHERE t.wg_id = %s AND {' AND '.join(more)} ORDER BY t.created_at DESC"
+    numbered = statement
+    for number in range(1, statement.count("%s") + 1):
+        numbered = numbered.replace("%s", f"${number}", 1)
+    with desk.hub.pool.connection() as connection:
+        ((explained,),) = connection.execute(f"EXPLAIN (GENERIC_PLAN, FORMAT JSON) {numbered}").fetchall()
+        plan = json.loads(explained) if isinstance(explained, str) else explained
+        rows = [str(row[0]) for row in connection.execute(statement, [wg, *values]).fetchall()]
+    scanned = _relations(plan[0]["Plan"])
+    assert ("task_attention", True) in scanned, scanned
+    assert ("task_attention", False) not in scanned, scanned
+    assert rows == [found["done"]]
 
 
 def test_the_filter_of_a_task_state_holds_the_records_the_state_names(desk: Desk) -> None:

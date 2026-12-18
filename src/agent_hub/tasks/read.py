@@ -103,12 +103,15 @@ OVERVIEW_SQL = (
 its attention record has a category of the overview and is not `done/closed`."""
 
 DONE_SINCE_SQL = (
-    "EXISTS (SELECT 1 FROM hub.task_attention a WHERE a.task_id = t.id AND a.category = %s AND a.reason = %s"
-    " AND a.since >= %s)"
+    "t.id = ANY(ARRAY(SELECT a.task_id FROM hub.task_attention a WHERE a.wg_id = %s AND a.category = %s"
+    " AND a.reason = %s AND a.since >= %s))"
 )
-"""A closed task closed at or after an instant (contracts/changes/DFX-WORK-STATES.md, "Finished today"): its record is
-`done/closed` and entered it then (a closed task's `since` is its close) - the tasks `done_today` of `count_tasks`
-counts (`work_state_of` `done` and `fresh`)."""
+"""A task of the listed workgroup closed at or after an instant (contracts/changes/DFX-WORK-STATES.md, "Finished
+today"): its record is `done/closed` and entered it then (a closed task's `since` is its close) - the tasks
+`done_today` of `count_tasks` counts (`work_state_of` `done` and `fresh`). The IDs are read first, on the index
+`task_attention_wg` (a record carries its task's workgroup, which never changes), as one value of the statement: a
+reused connection runs the prepared statement with its generic plan, and an `EXISTS` per task there walked every
+task of the workgroup (19.6 ms at 40,000 tasks against 0.3 ms this way; inventory M49, ADR-1191)."""
 
 
 _AGENTS_SQL = "ARRAY(SELECT id FROM hub.agent WHERE user_id = %s)"
@@ -141,8 +144,9 @@ class TicketFilter:
     work_state: str | None = None
     closed_since: datetime | None = None
 
-    def clauses(self) -> tuple[list[str], list[Any]]:
-        """The SQL conditions over `hub.task t` and their parameters."""
+    def clauses(self, wg: UUID | None = None) -> tuple[list[str], list[Any]]:
+        """The SQL conditions over `hub.task t` and their parameters; `wg` is the listed workgroup, which
+        `closed_since` reads its tasks of (`DONE_SINCE_SQL`; only the list of one workgroup sets it)."""
         clauses: list[str] = []
         params: list[Any] = []
         if self.mine is not None:
@@ -161,7 +165,7 @@ class TicketFilter:
             params.extend(values)
         if self.closed_since is not None:
             clauses.append(DONE_SINCE_SQL)
-            params.extend([DONE, CLOSED, self.closed_since])
+            params.extend([wg, DONE, CLOSED, self.closed_since])
         given: tuple[tuple[str, UUID | str | None], ...] = (
             ("status", self.status),
             ("urgency", self.urgency),
@@ -296,7 +300,7 @@ def list_tasks(
     if state is not None:
         clauses.append("t.state = %s")
         params.append(state)
-    more, values = (ticket or TicketFilter()).clauses()
+    more, values = (ticket or TicketFilter()).clauses(wg)
     clauses += [*more, *where[0]]
     params += [*values, *where[1]]
     if sort:

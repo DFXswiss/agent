@@ -45,6 +45,21 @@ PEOPLE_MAX = 200
 _SUBJECT = "coalesce(t.assignee_id, t.owner_id)"
 PERSON_SQL = f"coalesce((SELECT g.user_id FROM hub.agent g WHERE g.id = {_SUBJECT}), {_SUBJECT})"
 """The responsible person of the task `t` (module docstring): its person, else its owner, an agent read as its user."""
+_STATES = [work_state_clause(state, "w") for state in WORK_STATES]
+_PER_STATE = "".join(f", count(*) FILTER (WHERE {condition}) AS c{i}" for i, (condition, _) in enumerate(_STATES))
+_SUMS = "".join(f", sum(s.c{i})::bigint" for i in range(len(_STATES)))
+PEOPLE_SQL = (
+    "SELECT coalesce((SELECT g.user_id FROM hub.agent g WHERE g.id = s.subject), s.subject) AS person,"
+    f" sum(s.n)::bigint AS n, sum(s.active)::bigint{_SUMS} FROM (SELECT {_SUBJECT} AS subject, count(*) AS n,"
+    f" count(*) FILTER (WHERE t.state = ANY(%s)) AS active{_PER_STATE}"
+    " FROM hub.task t LEFT JOIN hub.task_attention w ON w.task_id = t.id WHERE {conditions} GROUP BY subject) s"
+    " GROUP BY person ORDER BY n DESC, person ASC LIMIT %s"
+)
+"""The statement of `count_people` (`{conditions}`: its conditions over `hub.task t`): the open tasks counted per
+subject - the task's person, else its owner - with their attention record (alias `w`) per task state, then the
+subjects summed per responsible person (`PERSON_SQL`'s rule: an agent read as its user). The agent is looked up once
+per subject, not once per task: a lookup per task made the planner's estimate pass `jit_above_cost`, and the JIT
+compilation and the per-task lookups doubled the statement's time at 100,000 tasks (inventory M49, ADR-1191)."""
 
 
 def count_people(
@@ -63,13 +78,9 @@ def count_people(
     if state is not None:
         conditions.append("t.state = %s")
         params.append(state)
-    states = [work_state_clause(state, "w") for state in WORK_STATES]
-    per_state = "".join(f", count(*) FILTER (WHERE {condition})" for condition, _ in states)
     found = connection.execute(
-        f"SELECT {PERSON_SQL} AS person, count(*) AS n, count(*) FILTER (WHERE t.state = ANY(%s)){per_state}"
-        " FROM hub.task t LEFT JOIN hub.task_attention w ON w.task_id = t.id"
-        f" WHERE {' AND '.join(conditions)} GROUP BY person ORDER BY n DESC, person ASC LIMIT %s",
-        [list(ACTIVE_STATES), *(value for _, values in states for value in values), *params, PEOPLE_MAX + 1],
+        PEOPLE_SQL.replace("{conditions}", " AND ".join(conditions)),
+        [list(ACTIVE_STATES), *(value for _, values in _STATES for value in values), *params, PEOPLE_MAX + 1],
     ).fetchall()
     return {
         "items": [
