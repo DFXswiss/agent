@@ -145,8 +145,9 @@ def test_a_subagent_whose_parent_vm_has_room_stays_there(harness: Harness) -> No
 def test_with_no_other_vm_a_subagent_is_refused_and_never_packed_onto_its_full_parent_vm(harness: Harness) -> None:
     """ADR-364 addendum 1 over HOT-48: no further VM fits on the host and the parent's VM is below its reserve - the new
     subagent is refused with the code (its parent learns the failed start) instead of being packed onto the full VM
-    (2026-12-02: session VMs packed down to 340-520 MiB available, then `guest_unreachable`). The refusal names the
-    task in the start queue."""
+    (2026-12-02: session VMs packed down to 340-520 MiB available, then `guest_unreachable`). Since WORK-START the
+    refusal goes back to the hub at once: the hub keeps the order of the task's starts and places the next attempt, so
+    the device keeps no hold of the task in its own start queue (05-runner.md section 3.8)."""
     harness.add_golden()
     harness.settings = settings(pool_size=0)
     parent, child, task = family(harness)
@@ -160,11 +161,13 @@ def test_with_no_other_vm_a_subagent_is_refused_and_never_packed_onto_its_full_p
         harness.physical_mib = ONE_SLOT
         with pytest.raises(RunnerError) as caught:
             await start_child(manager, child, task, vm.id)
-        return vm, caught.value, held(manager, task)
+        admission = manager.env.admission
+        return vm, caught.value, held(manager, task), admission.report()["entries"], dict(await admission.waiting())
 
-    vm, error, hold = harness.run(body)
+    vm, error, hold, entries, waiting = harness.run(body)
     assert (error.code, error.name) == ("capacity_exhausted", "memory")
-    assert hold is not None  # refused: the hub's next attempt comes, the start queue keeps the task's hold
+    # refused: the hub's next attempt comes by its central order; no hold, entry or reservation stays on the device
+    assert (hold, entries, waiting) == (None, [], {})
     assert sessions(harness)[child][0] != vm.id
     line = placements(harness)[-1]
     assert (line["reason"], line["code"], line["passed_over"]) == ("refused", "capacity_exhausted", f"{vm.id}:full")

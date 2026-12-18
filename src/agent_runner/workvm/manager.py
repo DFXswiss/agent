@@ -43,6 +43,12 @@
 - **full suite before Review 1** (ADR-655, `full_suite`): a `workvm_exec` of `agent a38 run` or `agent a38 job` is the
   tool error `params_invalid` with `full_suite.HELD` (or `NO_HEAD`) before any VM is used or started, while no
   defect-free Review 1 comment of the head the task fetched with `github.bundle` was posted through the platform.
+- **tests in a test VM** (ADR-1594, `test_rule`): a `workvm_exec` of a command the hub's rule names a test
+  (`test_rule` of the device state, `Deps.test_rule`) is the tool error `params_invalid` with `test_rule.MESSAGE`
+  before any VM is used or started, so the development VM is neither started nor enlarged for it: the test runs in a
+  fresh test VM of `test.run`. A command of a public repository stays allowed (`public_ci`, ADR-552), and without the
+  hub's rule (null or absent) nothing is checked; a rule in another form is the tool error `unavailable`
+  (`decision_missing test_rule`).
 - **vault items** (ADR-904 decision 3, stage S1c, `agent_runner.vaultuse.vm`): a `workvm_exec` with `vault` is checked
   formally before any VM is used (`vm.check`); right before its job starts, the VM's helper must place items
   (`jobs.VAULT_HELPER`, else `unavailable` with `OLD_HELPER`), and each item is asked from the hub and opened
@@ -185,6 +191,7 @@ from agent_runner.workvm import (
     sshagent,
     sync,
 )
+from agent_runner.workvm import test_rule as tests_rule
 from agent_runner.workvm.jobs import JobView, Shell, WorkVmError
 from agent_runner.workvm.records import Pooled, WorkVm
 from agent_runner.workvm.resources import Choice, Need
@@ -684,6 +691,9 @@ class Deps:
     default_cpus: Callable[[], int | None] = field(default_factory=lambda: _no_default_cpus)
     """The cores the hub names in the device state for a VM request that names no size (`vm_size.default_cpus` of the
     desired state, KONZEPT E-84 point 2); None: the hub names none."""
+    test_rule: Callable[[], tests_rule.Rule | None] = field(default_factory=lambda: _no_test_rule)
+    """The rule of the tests that run in a test VM of `test.run` (`test_rule.of` of the desired state, ADR-1594); None:
+    the hub names none and nothing is checked; `test_rule.RuleMissing` for a value in another form."""
     base_disk_gib: Callable[[str], Awaitable[int]] = field(default_factory=lambda: _no_base_disk)
     """The disk in GiB of a slot's clone base of the image (`service.Bases.disk_gib`: read off the event loop, once per
     image), which a clone of fewer cores keeps (`_clone_gib`); 0: unknown (self mode), the clone's disk is then read
@@ -691,6 +701,10 @@ class Deps:
 
 
 def _no_default_cpus() -> int | None:
+    return None
+
+
+def _no_test_rule() -> tests_rule.Rule | None:
     return None
 
 
@@ -4149,6 +4163,7 @@ class WorkVms:
         if tool == "workvm_exec":
             command, cwd = str(arguments["command"]), str(arguments.get("cwd", WORKSPACE))
             await self._public_a38(session, command, cwd)
+            await self._test_vm_only(session, command, cwd)
             _vault_checks(arguments)
             try:
                 need = await self._declared(env, session, command, cwd)
@@ -4182,6 +4197,27 @@ class WorkVms:
         if held is not None:
             self.deps.log(f"runner.workvm full_suite_held session_id={session.id} tool=workvm_exec")
             raise CallFailed("params_invalid", held)
+
+    async def _test_vm_only(self, session: LocalSession, command: str, cwd: str) -> None:
+        """A test the hub's rule names runs in a test VM of `test.run`, never in the development VM (`test_rule`,
+        ADR-1594): refused before any VM is used or started - except a command of a public repository, which `test.run`
+        refuses (`public_ci`, ADR-552, the existing decision WV-38) and whose targeted test stays in the development VM.
+        A rule the hub names in a form the runner cannot apply is the tool error `unavailable` with
+        `test_rule.MISSING` (`decision_missing test_rule`, ADR-820 §4 and §5): nothing runs, never without the check."""
+        try:
+            rule = self.deps.test_rule()
+        except tests_rule.RuleMissing as missing:
+            self.deps.log(f"runner.workvm decision_missing field=test_rule session_id={session.id} cause={missing}")
+            raise CallFailed("unavailable", tests_rule.MISSING) from None
+        refused = tests_rule.refusal(command, rule)
+        if refused is None:
+            return
+        async with self.deps.db.connection() as conn:
+            # WV-38 (runner-logic-inventory.md): the visibility the pre-check of `test.run` refuses by
+            if await public_ci.refusal(conn, session.task_id, command, cwd) is not None:
+                return
+        self.deps.log(f"runner.workvm test_vm_only session_id={session.id} tool=workvm_exec")
+        raise CallFailed("params_invalid", refused)
 
     def _claim(self, workvm_id: str) -> int | None:
         """The `enlarged` mark of the VM for the job of this call, unless another call's job claimed it (`claimed`)."""

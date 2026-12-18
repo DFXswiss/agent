@@ -216,6 +216,14 @@
         "prd": false,
         "local": true
       }
+    },
+    "tests_in_run_vm": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
     }
   }
 }

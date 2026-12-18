@@ -544,6 +544,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Ubuntu-VM an und kann darin alles (root, installieren, Programme, Tests, Builds, Internet, Browser); die VM ist nach
   außen dicht und enthält keine Zugangsdaten der Plattform (GitHub bleibt bei den kontrollierten
   Plattform-Operationen), und eine Session sagt nie, sie könne etwas nicht ausführen.
+  Geändert durch [E-90](#e-90) (2026-12-18): die Tests eines Agenten für ein privates Repository laufen nicht in der Arbeits-VM, sondern in den kurzlebigen Testläufen von `test.run`; alles andere bleibt erlaubt.
 - **Wortlaut:** „ich will dass meine ki sessions alles tun können, die sollen vollständig produktiv sein! zwingend!
   die Session selbst ist nur eine session, aber wenn ein ki agent sowas wie eine software ausführen will oder so muss
   der ki agent eine ubuntu vm anfordern können, dann bekommt er zugriff auf eine separate isolierte ubuntu vm in einem
@@ -4050,6 +4051,26 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Ergänzt [E-76](#e-76) (das Gerät entscheidet nichts) und [E-78](#e-78) (gleiche, austauschbare Geräte).
 - **Umsetzung:** gebaut – [ADR-1299](adr/1299-no-work-for-a-device-below-the-minimum-runner-version.md), ohne Feature-Schalter.
 
+<a id="e-90"></a>
+
+### E-90 – Vier getrennte Umgebungen: Steuerung, Entwicklung, kurzlebige Tests, unabhängige CI
+
+- **Datum:** 2026-12-18
+- **Regel:** Die Arbeit eines Agenten läuft in vier getrennten Umgebungen.
+  1. **Steuerung:** die Session des Agenten (KI und Steuerung), ohne eigene Ausführung.
+  2. **Entwicklung:** die Ubuntu-Arbeits-VM von `workvm_exec` zum Bearbeiten, Bauen, Formatieren und Ausprobieren; eine neue Arbeits-VM ohne Grössenangabe hat 1 Kern ([E-84](#e-84) Punkt 2).
+  3. **Tests:** jeder Test, den ein Agent für ein privates Repository startet, läuft in einer frischen, kurzlebigen Test-VM von `test.run` ([ADR-080](adr/080-test-runs-as-operations.md)), nie in der Arbeits-VM; die Plattform weist einen erkennbaren Testbefehl in `workvm_exec` ab und nennt `test.run`.
+  4. **CI:** die Prüfungen der Pull Requests laufen unabhängig davon (GitHub Actions, CI-Läufe des Hubs) und bleiben unverändert.
+  Ausdrückliche Grössen eines Aufrufs oder einer Deklaration bleiben, ebenso die Grössen der Testläufe und der CI; laufende VMs werden nicht verkleinert.
+  Die Erwartung, dass 1 Kern danach für etwa 90 % der Entwicklungsarbeit reicht, ist eine Annahme, keine Grenze.
+- **Wortlaut:** „Owner decision: separate AI/control, Ubuntu development, short-lived test and independent CI environments.
+  Owner expects one core sufficient for ~90% after offloading tests (hypothesis, not a quota).“
+  (Auftrag vom 2026-12-18, über den Agenten erteilt.)
+- **Bezug:** Ändert [E-08](#e-08) für Tests: die Arbeits-VM erlaubt weiter alles ausser Tests, die die Plattform als solche erkennt; ändert die Auslegung [A6](#a-6) entsprechend.
+  Ergänzt [E-84](#e-84) Punkt 2.
+  Die Tests eines öffentlichen Repositories laufen weiter auf GitHub Actions ([ADR-552](adr/552-tests-of-public-repositories-run-on-github-actions.md)); einen gezielten Test eines öffentlichen Repositories darf eine Session weiter in der Arbeits-VM untersuchen.
+- **Umsetzung:** gebaut – [ADR-1594](adr/1594-agent-tests-run-in-test-vms.md), hinter dem Schalter `tests_in_run_vm` (`src/agent_hub/features.json`).
+
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
 **Dies sind Auslegungen, keine Entscheide des Auftraggebers.**
@@ -4091,6 +4112,7 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
   Grenze kommt eine klare Meldung ([E-02](#e-02)).
 <a id="a-6"></a>
 - **A6 – Ausführung:** Die Arbeits-VM bleibt frei ([E-08](#e-08)).
+  Seit [E-90](#e-90) (2026-12-18) laufen die Tests eines Agenten nicht mehr in ihr, sondern in den Testläufen.
   Zusätzlich kommen Testläufe in Wegwerf-VMs und
   Browserwerkzeuge mit Live-Bild als Plattformoperationen ([Idee 27](#k-idee-27), [Idee 28](#k-idee-28)); Ergebnisse,
   Logs und Exit-Codes werden außerhalb der VM gespeichert.

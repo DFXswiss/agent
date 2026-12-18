@@ -1326,8 +1326,9 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: policy-check, admit
-  - Where: `src/agent_runner/workvm/public_ci.py` `decide` (231), `visibility` (217), `is_a38_run` (183), `concerned` (168); `op_prechecks.py` `run_check` (19); `manager.py` `WorkVms._public_a38` (3441)
+  - Where: `src/agent_runner/workvm/public_ci.py` `decide` (231), `visibility` (217), `is_a38_run` (183), `concerned` (168); `op_prechecks.py` `run_check` (19); `manager.py` `WorkVms._public_a38` (3441), `WorkVms._test_vm_only` (4200)
   - Decides: refuses `test.run` (`repo_not_allowed`) and `workvm_exec` of `agent a38 run` for a public repository.
+    Since ADR-1594 the same answer also lets a `workvm_exec` of a test program the hub's `test_rule` names run in the development VM for a public repository, which `test.run` refuses (one decision, two uses; it moves with this item).
   - Package: WP-19
 - ID: WV-39
   - Risk: high
@@ -6407,6 +6408,8 @@ covers that.
   - Items: WV-34, WV-42
 - Module: `src/agent_runner/workvm/tasks.py`
   - Items: WV-45
+- Module: `src/agent_runner/workvm/test_rule.py`
+  - Items: none - applies the hub's rule of the tests that run in a test VM (`test_rule` of the device state, ADR-1594) and has no rule of its own
 - Module: `src/agent_runner/workvm/testrun.py`
   - Items: WV-01, WV-03, WV-17, WV-23, WV-27, WV-47
 - Module: `src/agent_runner/workvm/volume.py`

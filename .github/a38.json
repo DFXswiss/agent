@@ -163,7 +163,7 @@
     {
       "workflow": ".github/workflows/platform-release-gate.yml",
       "job": "gate",
-      "reason": "Release gate of stage 3 (ADR-1065): on the release pull request into main, a record comment, a run of a judged workflow on staging, a dispatch on main or its schedule, it starts each heavy suite missing at the newest staging head (section 8), reads the release pull request, its runs and records through the API and posts the statuses release gate / <item> and release gate; checks out nothing, tests nothing of the change."
+      "reason": "Release gate of stage 3 (ADR-1065): on the release pull request into main, a record comment, a run of a judged workflow on staging, a dispatch on main or its schedule, it starts each heavy suite missing at the newest staging head (section 8), reads the release pull request, its runs and records through the API and posts the one status release gate with every item in its job summary (ADR-1065 section 10); checks out nothing, tests nothing of the change."
     },
     {
       "workflow": ".github/workflows/platform-release-suites.yml",

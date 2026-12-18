@@ -54,6 +54,14 @@ async function counts(
 const titles = (page: Page, list: string) =>
   page.getByTestId(`attention.group.${list}`).getByTestId('attention.item').getByTestId('tasks.row.title');
 
+// The entries' titles of the first test: the suite's hub has work management on, so each names its task by the handle
+// before the title (06-web.md section 12.3a, "The part that names a task"), in the order the test creates them.
+const ASK = '#1 Ask about the release';
+const CRASH = '#2 Crash on start';
+const REST = '#3 Rest after the work';
+const CLOSE = '#4 Close the finished task';
+const NIGHTLY = '#5 Run the nightly build';
+
 /** The test IDs of the page's sections in the order they appear. */
 const sections = (page: Page) =>
   page
@@ -96,7 +104,7 @@ test('the start page shows one overview of all tasks, each counted once, a tile 
   // the summary with the link to the subscriptions in its head, then "New task" (closed: the organization has
   // tasks), then what waits for an answer, shown first
   await expect(tile(page, 'answer')).toHaveAttribute('aria-pressed', 'true');
-  await expect(titles(page, 'situation:answer')).toHaveText(['Ask about the release']);
+  await expect(titles(page, 'situation:answer')).toHaveText([ASK]);
   const order = (await sections(page)).filter((id) =>
     ['overview', 'home.new', 'attention.group.situation:answer', 'attention.compose', 'home.subscriptions'].includes(
       id,
@@ -133,18 +141,18 @@ test('the start page shows one overview of all tasks, each counted once, a tile 
   // a tile shows exactly its tasks
   await showTile(page, 'stuck');
   await expect(page).toHaveURL(/\?show=stuck$/);
-  await expect(titles(page, 'situation:stuck')).toHaveText(['Crash on start']);
+  await expect(titles(page, 'situation:stuck')).toHaveText([CRASH]);
   await expect(page.getByTestId('attention.group.scope')).toHaveText('Failed – somebody has to give it a push');
   await expect(page.getByTestId('attention.group.situation:answer')).toHaveCount(0);
   expect(await layoutProblems(page)).toEqual([]);
   await showTile(page, 'result');
-  await expect(titles(page, 'situation:result')).toHaveText(['Rest after the work']);
+  await expect(titles(page, 'situation:result')).toHaveText([REST]);
   await showTile(page, 'working');
-  await expect(titles(page, 'situation:working')).toHaveText(['Run the nightly build']);
+  await expect(titles(page, 'situation:working')).toHaveText([NIGHTLY]);
   // a situation behind "More situations" is shown: that control stays open
   await expect(page.getByTestId('overview.more')).toHaveAttribute('data-open', 'true');
   await showTile(page, 'done');
-  await expect(titles(page, 'closed')).toHaveText(['Close the finished task']);
+  await expect(titles(page, 'closed')).toHaveText([CLOSE]);
 
   // live: the running task ends its turn and lies idle – it moves from "Running" to "Result ready" without a reload
   await showTile(page, 'working');
@@ -152,7 +160,7 @@ test('the start page shows one overview of all tasks, each counted once, a tile 
   await counts(page, { answer: 1, stuck: 1, result: 2, working: 0 }, 1);
   await expect(titles(page, 'situation:working')).toHaveCount(0);
   await showTile(page, 'result');
-  await expect(titles(page, 'situation:result')).toHaveText(['Run the nightly build', 'Rest after the work']);
+  await expect(titles(page, 'situation:result')).toHaveText([NIGHTLY, REST]);
   // two entries: nothing more to show, so no link to the sub-page of the situation
   await expect(page.getByTestId('attention.overview.show-all')).toHaveCount(0);
   await expect(page.getByTestId('attention.list.load-more')).toHaveCount(0);
@@ -162,15 +170,15 @@ test('the start page shows one overview of all tasks, each counted once, a tile 
   await navigateInApp(page, `/o/${user.org}/situation?show=result`);
   const all = page.getByTestId('home.situation');
   await expect(all.getByTestId('home.situation.title')).toHaveText('Result ready');
-  await expect(titles(page, 'situation:result')).toHaveText(['Run the nightly build', 'Rest after the work']);
+  await expect(titles(page, 'situation:result')).toHaveText([NIGHTLY, REST]);
   await all.getByTestId('calm.filter.search').fill('nightly');
-  await expect(titles(page, 'situation:result')).toHaveText(['Run the nightly build']);
+  await expect(titles(page, 'situation:result')).toHaveText([NIGHTLY]);
   await all.getByTestId('calm.filter.search').fill('no such title');
   await expect(all.getByTestId('attention.none')).toBeVisible();
   await all.getByTestId('calm.filter.search').fill('');
   await all.getByTestId('home.situation.sort').selectOption('title');
   await expect(page).toHaveURL(/[?&]sort=title(&|$)/);
-  await expect(titles(page, 'situation:result')).toHaveText(['Rest after the work', 'Run the nightly build']);
+  await expect(titles(page, 'situation:result')).toHaveText([REST, NIGHTLY]);
   expect(await layoutProblems(page)).toEqual([]);
   await all.getByTestId('home.situation.back').click();
   await expect(page).toHaveURL(new RegExp(`/o/${user.org}\\?show=result$`));
@@ -178,7 +186,7 @@ test('the start page shows one overview of all tasks, each counted once, a tile 
   // back to the first tile: the address names none
   await showTile(page, 'answer');
   await expect(page).toHaveURL(new RegExp(`/o/${user.org}$`));
-  await expect(titles(page, 'situation:answer')).toHaveText(['Ask about the release']);
+  await expect(titles(page, 'situation:answer')).toHaveText([ASK]);
 });
 
 /** The card of `title` in the list `list`. */
