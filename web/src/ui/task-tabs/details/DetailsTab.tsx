@@ -55,7 +55,8 @@ import { chargesLink, HIDDEN, useTaskCharges } from './charges';
 import { WorkDetails } from '../../screens/task/work/WorkDetails';
 import { useWorkOn } from '../../work/hooks';
 import '../../../core/i18n/lazy/tickets';
-import { BUTTON, CARD, CARD_HEAD, CARD_TITLE, COLUMNS, FACT_LABEL, FACT_VALUE, FACTS } from '../../screens/task/look';
+import { Card } from '../../calm/Card';
+import { BUTTON, COLUMNS, FACT_LABEL, FACT_VALUE, FACTS } from '../../screens/task/look';
 
 /** One field of the summary: its label and value. */
 function Item({
@@ -186,12 +187,7 @@ function Summary({
   const runtime = useTaskRuntime(row);
   const glance = useGlanceNow();
   return (
-    <section className={CARD} aria-labelledby={id} data-testid="task.details.summary">
-      <div className={CARD_HEAD}>
-        <h2 id={id} className={CARD_TITLE}>
-          {t('task.details.activity')}
-        </h2>
-      </div>
+    <Card title={t('task.details.activity')} titleId={id} headBelow={16} testId="task.details.summary">
       {/* one value below the other on a phone, two side by side from `sm`, three in the wide left column */}
       <dl className={`${FACTS} px-4 pb-4 [@container_(min-width:1100px)]:grid-cols-3`}>
         {!work && (
@@ -223,7 +219,7 @@ function Summary({
         <ChargesTotal row={row} />
         <ConsumptionGlance row={row} />
       </dl>
-    </section>
+    </Card>
   );
 }
 

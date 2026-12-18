@@ -5,8 +5,9 @@
 // both values; created, captured or imported, closed, reopened, linked and unlinked read as sentences. A sealed value
 // the browser holds no key for shows as "locked", an initial value an older hub did not record as "not recorded". When
 // a source had more pages than are read, the tab names it and how far it read: the audit rows, the task's sealed field
-// events, or both. The entries are a `WindowedList` (oldest first, the newest at the end).
-import { CARD, CARD_BODY, CARD_HEAD, CARD_TITLE, COUNT } from '../../screens/task/look';
+// events, or both. The entries are a `WindowedList` (oldest first, the newest at the end) in the design's capped card
+// table (`CAPPED` of `look.ts`: at most 480 px from `md`, the head of the columns sticky at its top).
+import { CAPPED, CARD, CARD_BODY, CARD_HEAD, CARD_TITLE, COUNT } from '../../screens/task/look';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { formatEventTime, formatNumber, localTimeZone } from '../../../core/i18n';
 import { AGENT, DEVICE } from '../../../core/log/state';
@@ -267,44 +268,55 @@ export function HistoryTab({ orgId, taskId }: TaskTabProps) {
             {t('ticketing.history.empty')}
           </p>
         )}
-        {/* the card table's head: quiet column names on the card's surface with a line below them */}
-        {entries.length > 0 && (
-          <div
-            className={`${COLUMNS} -mx-4 hidden border-b border-gray-200 px-4 pb-2 text-xs font-medium text-gray-500 md:grid`}
-            aria-hidden="true"
-          >
-            <span>{t('task.history.col.when')}</span>
-            <span>{t('task.history.col.who')}</span>
-            <span>{t('task.history.col.change')}</span>
-          </div>
-        )}
-        <WindowedList
-          listId="task.history"
-          items={entries.map((entry): Shown => ({
-            entry,
-            time: time(entry.at),
-            who: who(entry),
-            byAgent: t('ticketing.history.by-agent'),
-            what: EVENTS.has(entry.field)
-              ? t(`ticketing.history.event.${entry.field}`, { old: value(entry.old), new: value(entry.new) })
-              : t('ticketing.history.change', {
-                  field: fieldName(entry.field),
-                  old: value(entry.old),
-                  new: value(entry.new),
-                }),
-          }))}
-          getKey={shownKey}
-          Row={EntryRow}
-          same={sameShown}
-          newest="end"
-          page={PAGE}
-          maxRows={MAX_ROWS}
-          as="ol"
-          className="-mx-4 -mb-4 flex flex-col"
-          rowClassName={`${COLUMNS} items-baseline gap-y-1 border-b border-gray-100 px-4 py-2 text-sm last:border-b-0`}
-          rowAttributes={entryAttributes}
-          testId="task.history.list"
-        />
+        {/* the design's capped card table (`CAPPED`): from `md` the rows scroll in a frame of at most 480 px under a
+            head that stays in view; below `md` the page scrolls as a whole */}
+        <div
+          className={CAPPED}
+          tabIndex={0}
+          role="region"
+          aria-label={t('ticketing.history.heading')}
+          data-capped=""
+          data-testid="task.history.frame"
+        >
+          {/* the card table's head: quiet column names on the card's surface with a line below them */}
+          {entries.length > 0 && (
+            <div
+              className={`${COLUMNS} hidden border-b border-gray-200 px-4 pb-2 pt-2 text-xs font-medium text-gray-500 md:sticky md:top-0 md:z-[2] md:grid md:bg-white`}
+              aria-hidden="true"
+            >
+              <span>{t('task.history.col.when')}</span>
+              <span>{t('task.history.col.who')}</span>
+              <span>{t('task.history.col.change')}</span>
+            </div>
+          )}
+          <WindowedList
+            listId="task.history"
+            items={entries.map((entry): Shown => ({
+              entry,
+              time: time(entry.at),
+              who: who(entry),
+              byAgent: t('ticketing.history.by-agent'),
+              what: EVENTS.has(entry.field)
+                ? t(`ticketing.history.event.${entry.field}`, { old: value(entry.old), new: value(entry.new) })
+                : t('ticketing.history.change', {
+                    field: fieldName(entry.field),
+                    old: value(entry.old),
+                    new: value(entry.new),
+                  }),
+            }))}
+            getKey={shownKey}
+            Row={EntryRow}
+            same={sameShown}
+            newest="end"
+            page={PAGE}
+            maxRows={MAX_ROWS}
+            as="ol"
+            className="flex flex-col"
+            rowClassName={`${COLUMNS} items-baseline gap-y-1 border-b border-gray-100 px-4 py-2 text-sm last:border-b-0`}
+            rowAttributes={entryAttributes}
+            testId="task.history.list"
+          />
+        </div>
       </div>
     </section>
   );

@@ -5,7 +5,7 @@
   "back": "Back to the task",
   "tabs.label": "Session views",
   "tab.chat": "Chat",
-  "tab.children": "Children",
+  "tab.children": "Subagents",
   "chat.empty": "This session has no output yet.",
   "children.empty": "This session has no subagents.",
   "tab.browser": "Browser",
@@ -41,5 +41,14 @@
   "overview.tokens.split": "{input} in · {output} out",
   "overview.cost": "Cost",
   "overview.runtime": "Runtime",
-  "subscriptions.title": "Subscriptions"
+  "subscriptions.title": "Subscriptions",
+  "tab.details": "Details",
+  "facts.id": "Session ID",
+  "facts.vm": "Work VM",
+  "facts.none": "None",
+  "facts.started": "Started",
+  "started.main": "started by the main session",
+  "started.by": "started by subagent {path}",
+  "overview.reachable": "reachable",
+  "overview.unreachable": "not reachable"
 }

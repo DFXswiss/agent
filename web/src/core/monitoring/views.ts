@@ -24,6 +24,7 @@ export const VIEW_PATTERNS = {
   'session.chat': ['/o/:org/s/:session#chat'],
   'session.children': ['/o/:org/s/:session#children'],
   'session.browser': ['/o/:org/s/:session#browser'],
+  'session.details': ['/o/:org/s/:session#details'],
   whiteboard: ['/o/:org/whiteboard', '/o/:org/w/:wg/whiteboard'],
   notifications: ['/notifications'],
   community: ['/community'],

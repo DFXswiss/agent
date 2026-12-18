@@ -25,6 +25,7 @@ VIEWS = (
     "session.chat",
     "session.children",
     "session.browser",
+    "session.details",
     "whiteboard",
     "notifications",
     "community",

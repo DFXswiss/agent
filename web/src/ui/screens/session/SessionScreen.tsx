@@ -1,9 +1,12 @@
 // The session detail (06-web.md section 5.5): tabs **Chat** (default: the text protocol of this session only, with its
-// work VM jobs; the header adds the work VM runtime; KONZEPT E-46 – there is no terminal recording, and an old link to
-// the former tab `terminal` opens the chat, the first tab), **Children** (its subagent sessions,
-// `children/ChildrenTab.tsx`) and **Browser** (the session's platform browser: live picture and action record,
-// `browser/BrowserTab.tsx`, section 5.4b). The header offers the task owner "Make this
-// session an orchestrator" where the hub allows it (`OrchestratorAction`, ADR-082 section 6). The session row comes from
+// work VM jobs, the agent's messages and the prompts as the design's messages; KONZEPT E-46 – there is no terminal
+// recording, and an old link to the former tab `terminal` opens the chat, the first tab), **Subagents** (its subagent
+// sessions, `children/ChildrenTab.tsx`, address `?tab=children`), **Browser** (the session's platform browser: live
+// picture and action record, `browser/BrowserTab.tsx`, section 5.4b) and **Details** (the session's IDs and its start,
+// `SessionFacts`), as the prototype names them. The head is the design's head: the task's title, below it the session's
+// name as its sub-line ("Main session", "Subagent 1.2 · started by subagent 1"), on its right the session's state ring
+// and "Make this session an orchestrator" for the task owner where the hub allows it (`OrchestratorAction`, ADR-082
+// section 6). The session page has no composer: a prompt goes to the task (its tab "Chat"). The session row comes from
 // `GET /v1/sessions/{id}`, the task (title, sibling and child rows) from `GET /v1/tasks/{task}`; the chat events of the
 // session are read newest page first, older pages on "Load more" (`useChatPaging`). In the DFX Work design the page is
 // a stack of cards below its head: "Sessions" (`SessionGraph`), "Overview" (the session's facts as tiles,
@@ -16,9 +19,15 @@ import { CHAT_KINDS } from '../../../core/chat/actions';
 import type { SessionSubscriptions } from '../../../core/consumption/consumption';
 import { servedText, useServedName } from '../../subscriptions/served';
 import { selectTimeline } from '../../../core/chat/timeline';
-import { selectSessionIndex } from '../../../core/sessions/tree';
+import { selectSessionIndex, type SessionNode } from '../../../core/sessions/tree';
 import { loadSession } from '../../../core/store/slices/sessions';
-import type { SessionEntry } from '../../../core/store/slices/tasks';
+import type { SessionEntry, TaskRow } from '../../../core/store/slices/tasks';
+import { parseTime } from '../../../core/encoding/time';
+import { sessionVm } from '../../../core/tasks/placement';
+import { Card } from '../../calm/Card';
+import { TimeLabel } from '../../calm/TimeLabel';
+import { useTitle } from '../tasks/hooks';
+import '../../../core/i18n/lazy/tasks';
 import { pullOnce } from '../../../core/tasks/pull';
 import { useNow } from '../../countdown/useNow';
 import { useLiveReload } from '../../hooks/useLiveReload';
@@ -34,7 +43,7 @@ import { SessionGraph } from './SessionGraph';
 import { SessionAccess } from './SessionAccess';
 import { SessionOverview } from './SessionOverview';
 import { WorkvmPanel } from './WorkvmPanel';
-import { CARD, CARD_BODY, CARD_HEAD, CARD_TITLE, PAGE } from '../task/look';
+import { CARD_BODY, FACT_LABEL, FACT_VALUE, FACTS, PAGE } from '../task/look';
 import { PAGE_TITLE } from '../../calm/Page';
 import { Timeline } from '../../task-tabs/chat/Timeline';
 import { useChatPaging } from '../../task-tabs/chat/useChatPaging';
@@ -42,7 +51,74 @@ import { activeTab, Tabs } from '../task/Tabs';
 
 const BrowserTab = lazy(() => import('../../browser/BrowserTab'));
 
-const TAB_IDS = ['chat', 'children', 'browser'] as const;
+const TAB_IDS = ['chat', 'children', 'browser', 'details'] as const;
+
+/** The tab "Details": the session's IDs and when it started, as the prototype's facts (full IDs in the monospace). */
+function SessionFacts({ entry }: { readonly entry: SessionEntry }) {
+  const { t } = useI18n();
+  const row = entry.row;
+  const vm = sessionVm(row);
+  return (
+    <dl className={FACTS} data-testid="session.facts">
+      <div className="flex min-w-0 flex-col gap-2">
+        <dt className={FACT_LABEL}>{t('session.facts.id')}</dt>
+        <dd className={`${FACT_VALUE} font-mono text-xs`} data-testid="session.facts.id">
+          {row.session_id}
+        </dd>
+      </div>
+      <div className="flex min-w-0 flex-col gap-2">
+        <dt className={FACT_LABEL}>{t('session.facts.vm')}</dt>
+        <dd className={`${FACT_VALUE} ${vm === null ? '' : 'font-mono text-xs'}`} data-testid="session.facts.vm">
+          {vm ?? t('session.facts.none')}
+        </dd>
+      </div>
+      <div className="flex min-w-0 flex-col gap-2">
+        <dt className={FACT_LABEL}>{t('session.facts.started')}</dt>
+        <dd className={FACT_VALUE} data-testid="session.facts.started">
+          <TimeLabel at={parseTime(row.created_at)} testId="session.facts.started.time" />
+        </dd>
+      </div>
+    </dl>
+  );
+}
+
+/** The title of the session's task (its verified title, as the task page names it). */
+function TaskTitle({ task }: { readonly task: string }) {
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  const row = useStore((state) => state.tasks.tasks[task] ?? null, app.store);
+  if (row === null) return <>{t('tasks.title.loading')}</>;
+  return <KnownTitle row={row} />;
+}
+
+function KnownTitle({ row }: { readonly row: TaskRow }) {
+  const { t } = useI18n();
+  const title = useTitle(row);
+  if (title.status === 'verified') return <>{title.text}</>;
+  if (title.status === 'unverifiable') return <>{t('tasks.title.unverifiable', { code: title.code })}</>;
+  return <>{t('tasks.title.loading')}</>;
+}
+
+/** The sub-line of the head: the session's name, for a subagent who started it. */
+function SessionSubLine({ node }: { readonly node: SessionNode | undefined }) {
+  const { t } = useI18n();
+  const path = node === undefined ? [] : node.path;
+  const sub = node !== undefined && node.depth > 0;
+  const parent = path.slice(0, -1).join('.');
+  return (
+    <p className="flex min-w-0 flex-wrap items-center gap-x-2 text-sm text-gray-600" data-testid="session.subline">
+      <span data-testid="session.title">
+        {sub ? t('task.chat.subagent', { path: path.join('.') }) : t('task.sessions.main')}
+      </span>
+      {sub && <span aria-hidden="true">·</span>}
+      {sub && (
+        <span data-testid="session.started-by">
+          {parent === '' ? t('session.started.main') : t('session.started.by', { path: parent })}
+        </span>
+      )}
+    </p>
+  );
+}
 
 function SessionChat({ entry }: { readonly entry: SessionEntry }) {
   const { app } = useAppEnv();
@@ -78,17 +154,12 @@ function SubscriptionsCard({ org, session }: { readonly org: string; readonly se
   const { t } = useI18n();
   const id = useId();
   return (
-    <section className={CARD} aria-labelledby={id} data-testid="session.subscriptions.card">
-      <div className={CARD_HEAD}>
-        <h2 id={id} className={CARD_TITLE}>
-          {t('session.subscriptions.title')}
-        </h2>
-      </div>
+    <Card title={t('session.subscriptions.title')} titleId={id} headBelow={16} testId="session.subscriptions.card">
       <div className={CARD_BODY}>
         <SessionServed org={org} session={session} />
         <SessionAccess session={session} />
       </div>
-    </section>
+    </Card>
   );
 }
 
@@ -111,13 +182,15 @@ function SessionView({ entry }: { readonly entry: SessionEntry }) {
       className={PAGE}
       data-testid="session.screen"
     >
-      {/* the design's page head: the session's name, on its right its state ring and the orchestrator action */}
+      {/* the design's page head: the task's title with the session's name below it, on its right the session's state
+          ring and the orchestrator action */}
       <header className="grid min-w-0 grid-cols-1 items-start gap-4 md:grid-cols-[minmax(0,1fr)_auto]">
-        <h1 className={`${PAGE_TITLE} text-gray-900`} data-testid="session.title">
-          {node !== undefined && node.depth > 0
-            ? t('task.chat.subagent', { path: node.path.join('.') })
-            : t('session.title')}
-        </h1>
+        <div className="flex min-w-0 flex-col gap-2">
+          <h1 className={`${PAGE_TITLE} text-gray-900`} data-testid="session.task-title">
+            <TaskTitle task={task} />
+          </h1>
+          <SessionSubLine node={node} />
+        </div>
         <div className="flex min-w-0 flex-wrap items-center gap-4 md:justify-end">
           <span className="inline-flex min-h-11 items-center">
             <SessionState state={entry.row.state} />
@@ -138,6 +211,7 @@ function SessionView({ entry }: { readonly entry: SessionEntry }) {
         <div className="flex min-w-0 flex-col gap-4 px-4">
           {active === 'chat' && <SessionChat entry={entry} />}
           {active === 'children' && <ChildrenTab entry={entry} />}
+          {active === 'details' && <SessionFacts entry={entry} />}
           {active === 'browser' && (
             <ChunkBoundary
               fallback={

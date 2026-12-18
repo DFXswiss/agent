@@ -1,4 +1,5 @@
-// Chat item `prompt` (06-web.md section 5.2): a right-aligned bubble with the author's name (the verified author of the
+// Chat item `prompt` (06-web.md section 5.2): the design's message (`MessageBubble`: the round mark "You", "Su" or the
+// person's initials and the bubble in the quiet tint) with the author's name (the verified author of the
 // event, named from the org's verified `member.profile`; a person of DFX support as "Support <Name>", ADR-096), plain
 // text with its bare URLs as links (`LinkedText`, never Markdown), `CLIP_CHARS` characters at a time (HOT-05). A prompt the queue of the task names as withdrawn is marked
 // "Withdrawn", "Being withdrawn" or "Could not be withdrawn" (it had already reached the AI; ADR-083 section 3). The
@@ -23,9 +24,11 @@ import { knownPersonName } from '../names/names';
 import { useAuthorOverride, useSupportLabel } from '../names/support';
 import { PromptAttachments } from '../attachments/PromptAttachments';
 import { useTaskOrg } from '../task-org';
+import { initials, MessageBubble } from '../task-tabs/chat/MessageBubble';
 
-/** The name of a prompt's verified author: "You", the member's name, "Support <Name>" (ADR-096) or "Member". */
-export function useAuthorName(author: string | null): string {
+/** A prompt's verified author: its name ("You", the member's name, "Support <Name>" (ADR-096) or "Member"), whether it
+ *  is the reader and whether the name is the one of a person of DFX support. */
+function useAuthor(author: string | null): { readonly name: string; readonly me: boolean; readonly support: boolean } {
   const { app } = useAppEnv();
   const { t } = useI18n();
   // the org of the shown task (its page, also at `/orchestrator`), else the active one
@@ -35,9 +38,16 @@ export function useAuthorName(author: string | null): string {
   // the support area names authors from `support.info`; a member sees a support person as "Support <Name>" (ADR-096)
   const override = useAuthorOverride(author);
   const support = useSupportLabel(org, author);
-  return author === me
-    ? t('task.chat.author.you')
-    : (override ?? knownPersonName(t, directory, author!) ?? support ?? t('task.chat.author.unknown'));
+  if (author === me) return { name: t('task.chat.author.you'), me: true, support: false };
+  const known = override ?? knownPersonName(t, directory, author!);
+  if (known !== null && known !== undefined) return { name: known, me: false, support: false };
+  if (support !== null && support !== undefined) return { name: support, me: false, support: true };
+  return { name: t('task.chat.author.unknown'), me: false, support: false };
+}
+
+/** The name of a prompt's verified author: "You", the member's name, "Support <Name>" (ADR-096) or "Member". */
+export function useAuthorName(author: string | null): string {
+  return useAuthor(author).name;
 }
 
 export function Prompt({ item }: ChatItemProps) {
@@ -45,30 +55,30 @@ export function Prompt({ item }: ChatItemProps) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const withdrawal = useStore(selectWithdrawal(eventId!), app.store);
-  const name = useAuthorName(author);
+  const { name, me, support } = useAuthor(author);
   const channel = promptChannel(body, authorKind);
   const { shown, more } = useClipped(isRecord(body) && typeof body.text === 'string' ? body.text : '', {
     controls: 'chat',
   });
+  // the round mark of the design: "You" for the reader, "Su" for support, else the person's initials
+  const sign = me ? t('task.chat.mark.you') : support ? t('task.chat.mark.support') : initials(name);
   return (
-    <div
-      className="ml-auto flex max-w-[85%] flex-col items-end gap-1"
-      data-testid="chat.prompt"
-      data-withdrawal={withdrawal ?? undefined}
+    <MessageBubble
+      sender={me ? 'me' : 'person'}
+      sign={sign}
+      name={<span data-testid="chat.prompt.author">{name}</span>}
+      time={<EventTime at={at} />}
+      extra={
+        channel !== null && (
+          <span className="text-gray-600" data-testid="chat.prompt.channel" data-channel={channel}>
+            {t(`channel.via.${channel}`)}
+          </span>
+        )
+      }
+      testId="chat.prompt"
+      attributes={{ 'data-withdrawal': withdrawal ?? undefined }}
     >
-      <span className="text-xs text-gray-600">
-        <span data-testid="chat.prompt.author">{name}</span>
-        {channel !== null && (
-          <>
-            {' '}
-            <span className="rounded bg-gray-100 px-1" data-testid="chat.prompt.channel" data-channel={channel}>
-              {t(`channel.via.${channel}`)}
-            </span>
-          </>
-        )}{' '}
-        <EventTime at={at} />
-      </span>
-      <p className="whitespace-pre-wrap break-words rounded-lg bg-blue-50 px-4 py-2" data-testid="chat.prompt.text">
+      <p className="whitespace-pre-wrap break-words" data-testid="chat.prompt.text">
         <LinkedText text={shown} />
       </p>
       {more}
@@ -78,7 +88,7 @@ export function Prompt({ item }: ChatItemProps) {
           {t(`queue.prompt.${withdrawal}`)}
         </span>
       )}
-    </div>
+    </MessageBubble>
   );
 }
 

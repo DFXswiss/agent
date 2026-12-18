@@ -36,6 +36,13 @@ export const TOOLS = 'ml-auto flex flex-wrap items-center gap-2';
 /** The body of a card below its head (16 px inset, no top padding: the head has it). */
 export const CARD_BODY = 'flex min-w-0 flex-col gap-4 px-4 pb-4';
 
+/** The frame of a capped card table whose rows are a `WindowedList` (the design's `scroll` table, as `capped` of
+ *  `calm/ResponsiveTable.tsx` draws it for a bounded table): from `md` the rows scroll in at most 480 px, by mouse and
+ *  keyboard (the frame is focusable), under a head that is `sticky` at its top; below `md` the page scrolls as a whole.
+ *  Its lower corners keep the card's radius. `CAPPED` reaches the card's edges from inside its body (`CARD_BODY`). */
+export const CAPPED_FRAME = 'min-w-0 rounded-b-xl md:max-h-[480px] md:overflow-y-auto';
+export const CAPPED = `-mx-4 -mb-4 ${CAPPED_FRAME}`;
+
 /** A part of a card with a title of its own (the model, the handling and the monitor in the card "Agent"): a hairline
  *  above every part but the first. */
 export const PART = 'flex min-w-0 flex-col gap-2 border-t border-gray-200 pt-4 first:border-t-0 first:pt-0';

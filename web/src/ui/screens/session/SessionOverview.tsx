@@ -1,6 +1,6 @@
 // The card "Overview" of the session page (the DFX Work design, the prototype's `pages/task.js`): the facts of the
-// session as tiles - its state, where it runs (the device by its label with the session's VM, and whether the hub
-// reaches the device), its model, its tokens (in and out), its cost with the basis of the figure, and its runtime.
+// session as tiles - its state, where it runs (the device by its label; quiet and monospace below it the session's
+// VM and whether the hub reaches the device), its model (its name, the model ID quiet below it), its tokens (in and out), its cost with the basis of the figure, and its runtime.
 // Every value is the one the session page showed as its facts before (`SessionFacts` of the task tab "Sessions": the
 // session row, the device names and presence, the usage slice); nothing is computed here but the sum of the tokens in
 // and out, which the line of the task tab names as well.
@@ -16,9 +16,10 @@ import { sessionVm } from '../../../core/tasks/placement';
 import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
-import { placementText, RUNTIME_TICK_MS } from '../../task-tabs/sessions/SessionsTab';
+import { RUNTIME_TICK_MS } from '../../task-tabs/sessions/SessionsTab';
 import { useAppEnv } from '../../shell/context';
-import { CARD, CARD_HEAD, CARD_TITLE } from '../task/look';
+import { Card } from '../../calm/Card';
+import { modelName } from '../../../core/chat/claude';
 import { useDeviceNames } from '../devices/labels';
 import { useDevicePresence } from '../devices/presence';
 
@@ -57,13 +58,9 @@ export function SessionOverview({ entry }: { readonly entry: SessionEntry }) {
   const seconds = runtimeSeconds(row, now);
   const model = sessionMeta(entry).modelId;
   const reachable = row.device_id === null ? undefined : presence?.get(row.device_id);
+  const vm = sessionVm(row);
   return (
-    <section className={CARD} aria-labelledby={id} data-testid="session.overview">
-      <div className={CARD_HEAD}>
-        <h2 id={id} className={CARD_TITLE}>
-          {t('session.overview.title')}
-        </h2>
-      </div>
+    <Card title={t('session.overview.title')} titleId={id} testId="session.overview">
       {/* six tiles in a row where they fit, three and three, two by two on a phone */}
       <div className="grid min-w-0 grid-cols-2 gap-4 px-4 pb-4 sm:grid-cols-3 [@container_(min-width:1014px)]:grid-cols-6">
         {/* the state's word; its ring stands once, beside the page's heading */}
@@ -71,20 +68,24 @@ export function SessionOverview({ entry }: { readonly entry: SessionEntry }) {
         <Tile
           label={t('session.overview.runs-on')}
           value={
-            <span data-testid="session.device">
-              {row.device_id === null
-                ? t('task.sessions.device.none')
-                : placementText(name(row.device_id), sessionVm(row))}
+            <span data-testid="session.device" data-vm={vm ?? ''}>
+              {row.device_id === null ? t('task.sessions.device.none') : name(row.device_id)}
             </span>
           }
           quiet={
-            reachable === undefined ? null : (
-              <span
-                className={reachable ? undefined : 'text-red-800'}
-                data-testid="session.device.reachable"
-                data-reachable={reachable}
-              >
-                {t(reachable ? 'task.sessions.device.reachable' : 'task.sessions.device.unreachable')}
+            vm === null && reachable === undefined ? null : (
+              <span className="font-mono">
+                {vm}
+                {vm !== null && reachable !== undefined && ' · '}
+                {reachable !== undefined && (
+                  <span
+                    className={reachable ? undefined : 'text-red-800'}
+                    data-testid="session.device.reachable"
+                    data-reachable={reachable}
+                  >
+                    {t(reachable ? 'session.overview.reachable' : 'session.overview.unreachable')}
+                  </span>
+                )}
               </span>
             )
           }
@@ -93,10 +94,15 @@ export function SessionOverview({ entry }: { readonly entry: SessionEntry }) {
         <Tile
           label={t('session.overview.model')}
           value={
-            <span className={model === null ? 'font-normal' : 'font-mono text-xs'} data-testid="session.model">
-              {model ?? t('task.sessions.model.none')}
+            <span
+              className={model === null ? 'font-normal' : undefined}
+              data-testid="session.model"
+              data-model={model ?? ''}
+            >
+              {model === null ? t('task.sessions.model.none') : modelName(model)}
             </span>
           }
+          quiet={model === null ? null : <span className="font-mono">{model}</span>}
           testId="model"
         />
         <Tile
@@ -130,6 +136,6 @@ export function SessionOverview({ entry }: { readonly entry: SessionEntry }) {
           testId="runtime"
         />
       </div>
-    </section>
+    </Card>
   );
 }

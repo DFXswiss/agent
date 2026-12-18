@@ -58,7 +58,7 @@ import '../../../core/i18n/lazy/starts';
 import type { RingKind } from '../../calm/ring';
 import { StateLabel } from '../../calm/StateLabel';
 import { TmuxButton } from './TmuxButton';
-import { BUTTON, CARD, CARD_HEAD, CARD_TITLE, COUNT, TOOLS } from '../../screens/task/look';
+import { BUTTON, CAPPED_FRAME, CARD, CARD_HEAD, CARD_TITLE, COUNT, TOOLS } from '../../screens/task/look';
 
 /** Rows rendered at first, rows added by a move, the cap. */
 export const WINDOW = 100;
@@ -445,7 +445,17 @@ export function SessionsTab({ orgId, taskId }: TaskTabProps) {
           </Link>
         </div>
       </div>
-      <TaskSessionTree orgId={orgId} taskId={taskId} />
+      {/* the design's capped card table (`CAPPED_FRAME`): at most 480 px from `md`, scrollable by mouse and keyboard */}
+      <div
+        className={CAPPED_FRAME}
+        tabIndex={0}
+        role="region"
+        aria-label={t('task.sessions.label')}
+        data-capped=""
+        data-testid="sessions.frame"
+      >
+        <TaskSessionTree orgId={orgId} taskId={taskId} />
+      </div>
     </section>
   );
 }

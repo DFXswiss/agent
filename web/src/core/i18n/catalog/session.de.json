@@ -41,5 +41,14 @@
   "overview.tokens.split": "{input} ein · {output} aus",
   "overview.cost": "Kosten",
   "overview.runtime": "Laufzeit",
-  "subscriptions.title": "Abos"
+  "subscriptions.title": "Abos",
+  "tab.details": "Details",
+  "facts.id": "Session-ID",
+  "facts.vm": "Work-VM",
+  "facts.none": "Keine",
+  "facts.started": "Gestartet",
+  "started.main": "gestartet von der Haupt-Session",
+  "started.by": "gestartet von Subagent {path}",
+  "overview.reachable": "erreichbar",
+  "overview.unreachable": "nicht erreichbar"
 }

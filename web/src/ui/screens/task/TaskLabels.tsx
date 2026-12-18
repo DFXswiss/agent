@@ -20,7 +20,8 @@ import { DialogActions, Sheet } from '../../responsive/Sheet';
 import { useAppEnv } from '../../shell/context';
 import { LabelChips, useLabels, useTaskFieldSet, valueError } from '../tasks/fieldkit';
 import { LabelsDialog } from '../tasks/LabelsDialog';
-import { BUTTON, CARD, CARD_BODY, CARD_HEAD, CARD_TITLE, COUNT, PART_TITLE, PRIMARY, QUIET, TOOLS } from './look';
+import { Card } from '../../calm/Card';
+import { BUTTON, CARD_BODY, PART_TITLE, PRIMARY, QUIET } from './look';
 import '../../../core/i18n/lazy/ticketing';
 import '../../../core/i18n/lazy/tasks';
 
@@ -168,34 +169,30 @@ export function TaskLabels({ row, writer }: { readonly row: TaskRow; readonly wr
           failed: 'tickets.panel.failed',
         });
   return (
-    <section className={CARD} aria-labelledby={`${row.task_id}-labels`} data-testid="task.labels">
-      <div className={CARD_HEAD}>
-        <h2 id={`${row.task_id}-labels`} className={CARD_TITLE}>
-          {t('ticketing.labels.heading')}
-        </h2>
-        {known && (
-          <span className={COUNT} data-testid="task.labels.count">
-            {formatNumber(set.labels.length, locale)}
-          </span>
-        )}
-        {/* the dialog starts from the labels read from the hub, never from an unknown set */}
-        {writer && known && (
-          <div className={TOOLS}>
-            <button
-              type="button"
-              className={QUIET}
-              onClick={() => {
-                setPicking(set.labels);
-                setFrom(set.labels);
-                setCode(null);
-              }}
-              data-testid="task.labels.edit"
-            >
-              {t('task.labels.add')}
-            </button>
-          </div>
-        )}
-      </div>
+    <Card
+      title={t('ticketing.labels.heading')}
+      titleId={`${row.task_id}-labels`}
+      count={known ? formatNumber(set.labels.length, locale) : null}
+      headBelow={16}
+      testId="task.labels"
+      tools={
+        // the dialog starts from the labels read from the hub, never from an unknown set
+        writer && known ? (
+          <button
+            type="button"
+            className={QUIET}
+            onClick={() => {
+              setPicking(set.labels);
+              setFrom(set.labels);
+              setCode(null);
+            }}
+            data-testid="task.labels.edit"
+          >
+            {t('task.labels.add')}
+          </button>
+        ) : undefined
+      }
+    >
       <div className={CARD_BODY}>
         {known && set.labels.length === 0 && (
           <p className="text-sm text-gray-500" data-testid="task.labels.empty">
@@ -261,6 +258,6 @@ export function TaskLabels({ row, writer }: { readonly row: TaskRow; readonly wr
         </Sheet>
       )}
       {manage && <LabelsDialog org={row.org_id} onClose={() => setManage(false)} />}
-    </section>
+    </Card>
   );
 }

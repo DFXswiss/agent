@@ -11,7 +11,7 @@
 // move, at most `MAX_ROWS`), older pages from the hub by "Load more"; one selector builds the views of the task's
 // operations (memoized per row and per operation's events), so a change renders only the changed rows. The detail's
 // JSON is pretty-printed and clipped (`Clipped`, "Show more" and "Download"), built only while the detail is open.
-import { BUTTON, CARD, CARD_HEAD, CARD_TITLE, COUNT, LINK } from '../../screens/task/look';
+import { BUTTON, CAPPED_FRAME, CARD, CARD_HEAD, CARD_TITLE, COUNT, LINK } from '../../screens/task/look';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { formatEventTime, formatNumber, localTimeZone } from '../../../core/i18n';
@@ -379,33 +379,43 @@ export function OperationsTab({ orgId, taskId }: TaskTabProps) {
           {t('operations.loading')}
         </p>
       )}
-      <WindowedList
-        listId="task.operations"
-        items={views}
-        getKey={key}
-        Row={Item}
-        newest="start"
-        size={WINDOW}
-        page={PAGE}
-        maxRows={MAX_ROWS}
-        as="ol"
-        className="flex flex-col border-t border-gray-200"
-        rowClassName="border-b border-gray-100 px-4 py-4 last:border-b-0"
-        rowHeight="lg"
-        rowAttributes={attributes}
-        testId="operations.list"
-        testIds={{ loadMore: 'operations.more' }}
-        hasMore={page !== null && page.nextBefore !== null}
-        loading={loading}
-        onLoadMore={more}
-        empty={
-          page !== null && (
-            <p className="px-4 py-4 text-sm text-gray-500" data-testid="operations.empty">
-              {t('operations.empty')}
-            </p>
-          )
-        }
-      />
+      {/* the design's capped card table (`CAPPED_FRAME`): at most 480 px from `md`, scrollable by mouse and keyboard */}
+      <div
+        className={`${CAPPED_FRAME} border-t border-gray-200`}
+        tabIndex={0}
+        role="region"
+        aria-label={t('operations.label')}
+        data-capped=""
+        data-testid="operations.frame"
+      >
+        <WindowedList
+          listId="task.operations"
+          items={views}
+          getKey={key}
+          Row={Item}
+          newest="start"
+          size={WINDOW}
+          page={PAGE}
+          maxRows={MAX_ROWS}
+          as="ol"
+          className="flex flex-col"
+          rowClassName="border-b border-gray-100 px-4 py-4 last:border-b-0"
+          rowHeight="lg"
+          rowAttributes={attributes}
+          testId="operations.list"
+          testIds={{ loadMore: 'operations.more' }}
+          hasMore={page !== null && page.nextBefore !== null}
+          loading={loading}
+          onLoadMore={more}
+          empty={
+            page !== null && (
+              <p className="px-4 py-4 text-sm text-gray-500" data-testid="operations.empty">
+                {t('operations.empty')}
+              </p>
+            )
+          }
+        />
+      </div>
       {openedRow !== null && <Detail key={openedRow.operation_id} org={orgId} row={openedRow} onClose={close} />}
     </section>
   );

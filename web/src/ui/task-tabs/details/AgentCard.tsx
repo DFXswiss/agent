@@ -14,7 +14,8 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useGlanceNow } from '../../screens/task/glance/context';
 import { GlanceSubagents } from '../../screens/task/glance/TaskGlance';
-import { CARD, CARD_BODY, CARD_HEAD, CARD_TITLE, PART } from '../../screens/task/look';
+import { Card } from '../../calm/Card';
+import { CARD_BODY, PART } from '../../screens/task/look';
 import { useAppEnv } from '../../shell/context';
 import { SessionState } from '../sessions/SessionsTab';
 
@@ -63,12 +64,7 @@ export function AgentCard({
   const { t } = useI18n();
   const id = useId();
   return (
-    <section className={CARD} aria-labelledby={id} data-testid="task.details.agent-card">
-      <div className={CARD_HEAD}>
-        <h2 id={id} className={CARD_TITLE}>
-          {t('task.details.agent-card')}
-        </h2>
-      </div>
+    <Card title={t('task.details.agent-card')} titleId={id} headBelow={16} testId="task.details.agent-card">
       <div className={CARD_BODY}>
         <div className={PART}>{agent}</div>
         {model}
@@ -77,6 +73,6 @@ export function AgentCard({
         {monitor}
         {settings}
       </div>
-    </section>
+    </Card>
   );
 }
