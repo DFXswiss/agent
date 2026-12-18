@@ -205,6 +205,13 @@ class Scope:
     texts: list[dict[str, str]] = field(default_factory=list)
     """The Markdown-only commits on a ``merge`` head's line (``commit``, ``parent``), whose text the pass reads too."""
     text_files: list[str] = field(default_factory=list)
+    brought: list[dict[str, str]] = field(default_factory=list)
+    """What each merge brought from the base into ``files`` and ``dependencies`` (``merge``, ``path``, ``added``,
+    ``removed``): named with its size, not repeated, because the base's own pull requests reviewed it."""
+    resolutions: dict[str, str] | None = field(default_factory=dict)
+    """The own content of each merge (``git show --remerge-diff``): the merge against git's automatic merge of its
+    parents, empty for a merge without a resolution; None when git cannot show it or the size of what a merge brought,
+    and the diff falls back to all that the merges changed in the files."""
 
 
 def _first_parent_line(repo: Path, reviewed: str, head: str) -> list[tuple[str, tuple[str, ...]]]:
@@ -321,7 +328,42 @@ def scope_of(repo: Path, *, reviewed: str, head: str, base: str) -> Scope:
     scope.files = sorted(files)
     scope.dependencies = sorted(dependencies)
     scope.text_files = sorted(text_files)
+    paths = [*scope.files, *scope.dependencies]
+    for merge in scope.merges:
+        brought = _numstat(repo, merge["branch"], merge["merge"], paths)
+        resolution = _resolution(repo, merge["merge"])
+        if brought is None or resolution is None or scope.resolutions is None:
+            # one unreadable fact of one merge: the start text carries the complete diff instead (fail complete)
+            scope.resolutions = None
+        else:
+            scope.brought += brought
+            scope.resolutions[merge["merge"]] = resolution
     return scope
+
+
+def _numstat(repo: Path, branch: str, merge: str, paths: list[str]) -> list[dict[str, str]] | None:
+    """Added and removed lines per path from ``branch`` to ``merge`` (``-`` for a binary file); none without paths,
+    None when git fails."""
+    if not paths:
+        return []
+    done = _git(
+        repo, "-c", "core.quotePath=false", "diff", "--numstat", "-z", "--no-renames", branch, merge, "--", *paths
+    )
+    if done.returncode != 0:
+        return None
+    found: list[dict[str, str]] = []
+    for entry in done.stdout.split("\0"):
+        parts = entry.split("\t", 2)
+        if len(parts) == 3 and parts[2]:
+            found.append({"merge": merge, "path": parts[2], "added": parts[0], "removed": parts[1]})
+    return found
+
+
+def _resolution(repo: Path, merge: str) -> str | None:
+    """What ``merge`` resolved itself: its difference from git's automatic merge of its parents; None when this git
+    cannot show it (``--remerge-diff`` needs git 2.36)."""
+    done = _git(repo, "-c", "core.quotePath=false", "show", "--remerge-diff", "--format=", merge)
+    return done.stdout if done.returncode == 0 else None
 
 
 QUALITY_PROMPT = (
@@ -363,21 +405,40 @@ def start_text(scope: Scope, *, compliance: str, number: int | None) -> str:
                 + (", ".join(scope.text_files) or "none")
                 + "."
             )
+        if scope.resolutions is not None:
+            lines.append(
+                "The diff below holds only what each merge resolved itself (git show --remerge-diff <merge>: the"
+                " merge against git's automatic merge of its parents; none for a merge without a resolution)"
+                + (" and the text of the Markdown commits" if scope.texts else "")
+                + ". What the base brought into the files above was reviewed in its own pull requests and is not"
+                " repeated here; read a file of it with git diff <branch> <merge> -- <file> where the pull request's"
+                " code or the resolution depends on it."
+            )
+            for item in scope.brought:
+                lines.append(
+                    f"Base change in {item['path']} (merge {item['merge']}): +{item['added']} -{item['removed']}."
+                )
+        else:
+            lines.append("The diff below holds everything the merges changed in the files above.")
     return "\n".join(lines) + "\n"
 
 
 def diff_of(repo: Path, scope: Scope) -> str:
-    """The diff the reduced review reads: the changed text, or what each merge changed in the files above."""
+    """The diff the reduced review reads: the changed text, or what each merge resolved itself (all it changed in
+    the files above when git cannot show the resolution)."""
     if scope.head_class == MARKDOWN:
         return _git(repo, "diff", scope.reviewed, scope.head, "--", *scope.files).stdout
     if scope.head_class != MERGE:
         return ""
-    paths = [*scope.files, *scope.dependencies]
-    merged = (
-        "".join(_git(repo, "diff", merge["branch"], merge["merge"], "--", *paths).stdout for merge in scope.merges)
-        if paths
-        else ""
-    )
+    if scope.resolutions is not None:
+        merged = "".join(scope.resolutions.get(merge["merge"], "") for merge in scope.merges)
+    else:
+        paths = [*scope.files, *scope.dependencies]
+        merged = (
+            "".join(_git(repo, "diff", merge["branch"], merge["merge"], "--", *paths).stdout for merge in scope.merges)
+            if paths
+            else ""
+        )
     texts = "".join(_git(repo, "diff", text["parent"], text["commit"]).stdout for text in scope.texts)
     return merged + texts
 
