@@ -12,6 +12,7 @@ import { requestErrorCode } from '../../../../core/requests/client';
 import type { CredentialEntry } from '../../../../core/store/slices/credentials';
 import { useI18n } from '../../../i18n';
 import { Dialog } from '../../../screens/members/Dialog';
+import { DialogActions } from '../../../responsive/Sheet';
 import { useAppEnv } from '../../../shell/context';
 import { pagePath, sectionAnchor } from '../../pages';
 import { useReason } from '../github/reason';
@@ -249,7 +250,7 @@ export function CredentialList({
               {t('credentials.delete.failed', { reason: reason(failure) })}
             </p>
           )}
-          <div className="flex flex-wrap gap-2">
+          <DialogActions>
             <button
               type="button"
               className={BUTTON}
@@ -268,7 +269,7 @@ export function CredentialList({
             >
               {t('credentials.list.delete')}
             </button>
-          </div>
+          </DialogActions>
         </Dialog>
       )}
     </>

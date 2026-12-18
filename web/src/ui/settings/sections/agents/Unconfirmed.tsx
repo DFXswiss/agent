@@ -10,6 +10,7 @@ import { requestErrorCode } from '../../../../core/requests/client';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import { Dialog } from '../../../screens/members/Dialog';
+import { DialogActions } from '../../../responsive/Sheet';
 import { useDirectory } from '../../../screens/tasks/hooks';
 import { useAppEnv } from '../../../shell/context';
 import { useReason } from '../github/reason';
@@ -69,7 +70,7 @@ function Org({ org }: { readonly org: string }) {
               {t('agents.unconfirmed.dialog.failed', { reason: reason(failure) })}
             </p>
           )}
-          <div className="flex flex-wrap gap-2">
+          <DialogActions>
             <button
               type="button"
               className={BUTTON}
@@ -88,7 +89,7 @@ function Org({ org }: { readonly org: string }) {
             >
               {t('agents.unconfirmed.dialog.confirm', { name })}
             </button>
-          </div>
+          </DialogActions>
         </Dialog>
       )}
     </li>
@@ -104,9 +105,9 @@ export function Unconfirmed() {
   const list = useMemo(() => unconfirmedOrgs(app.store), [app, orgs, userId]);
   if (list.length === 0) return null;
   return (
-    <section className="flex flex-col gap-1 rounded-lg border border-amber-500 p-4" data-testid="agents.unconfirmed">
-      <h3 className="font-semibold">{t('agents.unconfirmed.title')}</h3>
-      <p className="text-sm text-gray-700">{t('agents.unconfirmed.about')}</p>
+    <section className="flex flex-col gap-2" data-testid="agents.unconfirmed">
+      <h3 className="text-sm font-semibold text-gray-900">{t('agents.unconfirmed.title')}</h3>
+      <p className="text-xs text-gray-500">{t('agents.unconfirmed.about')}</p>
       <ul className="flex flex-col divide-y divide-gray-200">
         {list.map((org) => (
           <Org key={org} org={org} />

@@ -32,6 +32,7 @@ import { requestErrorCode } from '../../../../core/requests/client';
 import { useNow } from '../../../countdown/useNow';
 import { useI18n } from '../../../i18n';
 import { Dialog } from '../../../screens/members/Dialog';
+import { DialogActions } from '../../../responsive/Sheet';
 import { useAppEnv } from '../../../shell/context';
 import { BUTTON, PRIMARY } from '../credentials/DevicePicker';
 import { useUnverifiable } from '../credentials/unverifiable';
@@ -395,16 +396,7 @@ function Disconnect({ onDone, loading }: { readonly onDone: () => void; readonly
               {t('credentials.delete.failed', { reason: reason(failure) })}
             </p>
           )}
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              className={PRIMARY}
-              onClick={() => void confirm()}
-              disabled={busy || loading}
-              data-testid="telegram.disconnect.yes"
-            >
-              {t('telegram-bot.disconnect.yes')}
-            </button>
+          <DialogActions>
             <button
               type="button"
               className={BUTTON}
@@ -414,7 +406,16 @@ function Disconnect({ onDone, loading }: { readonly onDone: () => void; readonly
             >
               {t('credentials.cancel')}
             </button>
-          </div>
+            <button
+              type="button"
+              className={PRIMARY}
+              onClick={() => void confirm()}
+              disabled={busy || loading}
+              data-testid="telegram.disconnect.yes"
+            >
+              {t('telegram-bot.disconnect.yes')}
+            </button>
+          </DialogActions>
         </Dialog>
       )}
     </>
