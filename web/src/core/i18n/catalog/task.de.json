@@ -64,6 +64,7 @@
   "chat.subagent": "Subagent {path}",
   "chat.output.truncated": "Die Nachricht wurde gekürzt (länger als 64 KiB).",
   "chat.tool.error": "Fehler",
+  "chat.tool.done": "Fertig",
   "chat.tool.duration": "{seconds} s",
   "chat.tool.input": "Eingabe",
   "chat.tool.result": "Ergebnis",

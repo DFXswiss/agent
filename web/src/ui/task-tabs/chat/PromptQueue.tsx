@@ -62,7 +62,7 @@ const QueueContext = createContext<QueueActions | null>(null);
 const promptKey = (prompt: QueuedPrompt): string => prompt.eventId;
 
 const promptAttributes = (prompt: QueuedPrompt): RowAttributes => ({
-  className: 'flex flex-wrap items-center gap-2',
+  className: 'flex flex-wrap items-center gap-x-2',
   'data-testid': 'chat.queue.item',
   'data-event': prompt.eventId,
   'data-state': prompt.state,
@@ -75,9 +75,9 @@ function QueueRow({ item: prompt }: { readonly item: QueuedPrompt }) {
   return (
     <>
       <Sender org={org} prompt={prompt} />
-      <span className="rounded bg-gray-100 px-2 text-xs text-gray-800" data-testid="chat.queue.state">
-        {t(`queue.state.${prompt.state}`)}
-      </span>
+      {/* the state as a quiet word of the line, no chip (the DFX Work design) */}
+      <span aria-hidden="true">·</span>
+      <span data-testid="chat.queue.state">{t(`queue.state.${prompt.state}`)}</span>
       {prompt.undelivered !== null && (
         <p
           className="basis-full text-amber-900"
@@ -91,7 +91,7 @@ function QueueRow({ item: prompt }: { readonly item: QueuedPrompt }) {
       {writer && prompt.authorId === me && prompt.state !== 'withdrawing' && (
         <button
           type="button"
-          className="min-h-11 rounded border border-gray-400 px-4"
+          className="inline-flex min-h-11 items-center rounded-lg px-2 font-medium text-gray-700 hover:bg-gray-100 hover:text-gray-900 disabled:opacity-50 md:min-h-8"
           disabled={busy !== null}
           onClick={() => withdraw(prompt.eventId)}
           data-testid="chat.queue.withdraw"
@@ -220,13 +220,14 @@ export const PromptQueue = memo(function PromptQueue({
   const claude = look === 'claude';
   return (
     <section
-      className={claude ? 'flex flex-col' : 'flex flex-col gap-2 rounded border border-gray-200 p-4'}
+      // the chat: quiet lines in the timeline's inset, no box of their own (the prototype's `tp-quiet`)
+      className={claude ? 'flex flex-col' : 'flex flex-col gap-1 py-2 pl-8 text-xs text-gray-500'}
       {...(claude ? { 'aria-label': heading } : { 'aria-labelledby': 'chat-queue-heading' })}
       data-testid="chat.queue"
       data-count={count}
     >
       {!claude && (
-        <h3 id="chat-queue-heading" className="text-sm font-semibold" data-testid="chat.queue.heading">
+        <h3 id="chat-queue-heading" className="text-xs font-normal text-gray-500" data-testid="chat.queue.heading">
           {heading}
         </h3>
       )}
@@ -240,7 +241,7 @@ export const PromptQueue = memo(function PromptQueue({
           size={QUEUE_PAGE}
           page={QUEUE_PAGE}
           maxRows={QUEUE_MAX}
-          className={claude ? 'flex flex-col' : 'flex flex-col gap-2 text-sm'}
+          className={claude ? 'flex flex-col' : 'flex flex-col gap-1'}
           rowAttributes={claude ? claudeAttributes : promptAttributes}
           rowHeight="sm"
           testId="chat.queue.list"

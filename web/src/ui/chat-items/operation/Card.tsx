@@ -424,10 +424,11 @@ export function OperationCard({
   const { t } = useI18n();
   const view = useOperationView(wg, task, operation);
   return (
-    <div className="flex flex-col gap-1 rounded-lg border border-gray-200 p-4">
+    // a line of the timeline (the type with the state ring, then its facts), no box (the DFX Work design)
+    <div className="flex flex-col gap-1 text-sm">
       <CardBody view={view} org={org} wg={wg} task={task} run={false} />
       <Link
-        className="min-h-11 self-start py-2 text-sm text-blue-800 underline"
+        className="inline-flex min-h-11 items-center self-start text-xs font-medium text-blue-800 hover:underline md:min-h-8"
         to={operationLink(org, task, operation)}
         data-testid="operation.open"
       >
