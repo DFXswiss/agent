@@ -106,6 +106,9 @@ def settle(
         salted=place.readable is not None,
     )
     if planned.neighbours:
+        # the neighbours' rows now, before any audit lock of the request (`ranks.lock_neighbours`); `after_update`
+        # writes them after the task's own row, when a drop with a status may hold the audit lock already
+        ranks.lock_neighbours(connection, planned)
         ranks.defer_uniqueness(connection)
         _PLAN.set(planned)
     result[RANK] = planned.ranks[0]
@@ -135,9 +138,9 @@ def after_update(  # noqa: PLR0917 - the signature of the extension point `agent
     previous: Mapping[str, Any],
 ) -> None:
     """The neighbours a spread of this request gives new ranks (`agent_hub.boards.ranks.store_neighbours`): their rows,
-    after the task's own row - no audit row and no frame of theirs. A request that changed the task's rank keeps the
-    number shifted for its one spread row, which `finish` writes after every other row of the request. The values
-    before the request (`previous`) are not needed here."""
+    after the task's own row - no audit row and no frame of theirs; `settle` locked them before any audit lock. A
+    request that changed the task's rank keeps the number shifted for its one spread row, which `finish` writes after
+    every other row of the request. The values before the request (`previous`) are not needed here."""
     del effects, now, actor, previous
     planned = _PLAN.get()
     _PLAN.set(None)

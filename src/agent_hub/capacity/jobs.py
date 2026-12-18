@@ -4,7 +4,8 @@
 `failover.sweep`. Every round it clears the release marks nobody answered (`marks.expire`), asks for the releases of
 the queue rule of ADR-953 (`agent_hub.capacity.stuck`, a task whose work VM start is stuck) and then for those of
 ADR-631 (short devices); there is no gate (ADR-1284). Concurrent runs of several processes skip the tasks and
-sessions another one holds (`FOR UPDATE SKIP LOCKED`) and book the room under the audit lock.
+sessions another one holds (`FOR NO KEY UPDATE SKIP LOCKED`, `taskstate.ROW_LOCK`) and book the room under the
+audit lock.
 """
 
 from __future__ import annotations

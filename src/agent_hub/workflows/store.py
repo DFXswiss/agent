@@ -392,7 +392,7 @@ def _move_tasks(
     tasks per step that keeps each task's category, made by the request that changed the configuration or by the job
     `workflows.moves`, not a status change of `PUT /v1/tasks/{task}/fields` (`agent_hub.watchers.changes`)."""
     moved = connection.execute(
-        "WITH held AS (SELECT id, status_id FROM hub.task WHERE " + where + " ORDER BY id LIMIT %s FOR UPDATE)"
+        "WITH held AS (SELECT id, status_id FROM hub.task WHERE " + where + " ORDER BY id LIMIT %s FOR NO KEY UPDATE)"
         " UPDATE hub.task t SET status_id = %s, status_at = %s FROM held WHERE t.id = held.id"
         f" RETURNING {', '.join(f't.{name}' for name in _TASK_COLUMNS.split(', '))}, held.status_id, t.status_id",
         (*params, limit, target, now),

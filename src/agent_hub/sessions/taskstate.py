@@ -10,6 +10,13 @@ Lock order of the tasks area (every writer keeps it, so no two writers deadlock)
 per-task prompt lock (`agent_hub.tasks.service.add_prompt`, an advisory lock only the writers of a task's prompts
 take, each before any other lock: also the withdrawal of a prompt and the conflict watch's report), then events
 (`append_events`: org rows, scope heads), then the task row (`lock_task`), then its session rows, then audit rows.
+Every row lock of a task or a session is `FOR NO KEY UPDATE` (`ROW_LOCK`), never `FOR UPDATE`: no writer changes a
+key of these rows but a write of a task's `rank` - a board move (`agent_hub.boards.ranks`) and
+`PUT /v1/tasks/{task}/fields` with `rank`, which take `KEY_LOCK` (`FOR UPDATE`) first, as their update does anyway -,
+and the weaker lock never blocks the `FOR KEY SHARE` of a foreign key's check. An insert that names
+a task or a session (an event, an operation, an involvement row) holds that share until its commit and takes the audit
+lock after it, so with `FOR UPDATE` a writer that held the audit lock first and then locked the row waited for the
+insert while the insert waited for it (`tests/platform/hub/contexts/test_row_locks.py` keeps the rule).
 Both `refresh_task` and `close_task` end with the refresh of the task's attention record (`agent_hub.attention.store`,
 ADR-076), which takes the audit lock before the attention row. A task that `refresh_task` leaves `idle` is then booked
 as done when its agent reported so in the turn that ended (`agent_hub.tasks.completion.agent_done`, HOT-53); that
@@ -80,23 +87,41 @@ class TaskRow:
 
 
 _COLUMNS = "id, org_id, wg_id, owner_id, state, state_reason"
+ROW_LOCK = "FOR NO KEY UPDATE"
+"""The row lock of every writer of a task or a session (module docstring): it excludes the other writers of the row,
+never a foreign key's `FOR KEY SHARE`."""
+KEY_LOCK = "FOR UPDATE"
+"""The row lock of a writer that changes a key of the task (`rank`, `task_rank_unique`: a move on a board,
+`agent_hub.boards.ranks`, or `PUT /v1/tasks/{task}/fields` with `rank`): its update takes the row `FOR UPDATE` anyway,
+so it takes that lock first (`lock_task(..., key=True)`; a spread's neighbours:
+`agent_hub.boards.ranks.lock_neighbours`), before the audit lock. Upgrading a held `ROW_LOCK` would wait for the key
+share of an insert that names the task while holding a lock a writer under the audit lock waits for - the cycle this
+lock order removes; waiting for the key share before holding anything keeps it open."""
 
 
 def _task(row: tuple[Any, ...]) -> TaskRow:
     return TaskRow(*row)
 
 
-def lock_task(connection: Connection, task_id: UUID | str) -> TaskRow | None:
-    """The task held `FOR UPDATE`, None for an unknown task (`lock_tasks` of the one task)."""
+def lock_task(connection: Connection, task_id: UUID | str, *, key: bool = False) -> TaskRow | None:
+    """The task held `FOR NO KEY UPDATE` (`key`: `KEY_LOCK`, for a write of its rank), None for an unknown task
+    (`lock_tasks` of the one task)."""
     task = UUID(str(task_id))
-    return lock_tasks(connection, [task]).get(task)
+    return lock_tasks(connection, [task], key=key).get(task)
 
 
-def lock_tasks(connection: Connection, task_ids: Sequence[UUID]) -> dict[UUID, TaskRow]:
-    """The tasks held `FOR UPDATE` in one statement, locked in the order of their IDs (the lock order of a request
-    that changes several tasks, `agent_hub.tasks.completion.report`), by ID; an unknown task is left out."""
+def lock_tasks(connection: Connection, task_ids: Sequence[UUID], *, key: bool = False) -> dict[UUID, TaskRow]:
+    """The tasks held `FOR NO KEY UPDATE` in one statement, locked in the order of their IDs (the lock order of a
+    request that changes several tasks, `agent_hub.tasks.completion.report`), by ID; an unknown task is left out.
+    `key`: `FOR UPDATE` (`KEY_LOCK`), only for a writer that changes a key of the tasks.
+
+    `FOR NO KEY UPDATE`, never `FOR UPDATE` (`ROW_LOCK`): the writers of a task exclude each other all the same, but the
+    lock never conflicts with the `FOR KEY SHARE` a foreign key's check takes on the row - every insert of a row that
+    names the task (an event, an involvement row, a link) holds that share and then waits for the audit lock, so a
+    writer that holds the audit lock and waited for the share closed a cycle (the deadlocks of 2026-12-17)."""
     found = connection.execute(
-        f"SELECT {_COLUMNS} FROM hub.task WHERE id = ANY(%s::uuid[]) ORDER BY id FOR UPDATE", (list(task_ids),)
+        f"SELECT {_COLUMNS} FROM hub.task WHERE id = ANY(%s::uuid[]) ORDER BY id {KEY_LOCK if key else ROW_LOCK}",
+        (list(task_ids),),
     ).fetchall()
     return {row[0]: _task(row) for row in found}
 
