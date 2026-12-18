@@ -309,9 +309,13 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - #1468 adds one indexed read behind the call, only for a merged item of a core pull request whose review facts are not complete and clean (`agent_hub.tasks.obligations.carried`, ADR-1468); every timing test of `test_merge_obligations_timing.py` passed before and after on a work VM with 4 cores.
 - Before #1468 (develop f5d7e83d): first reports 44.1 to 57.8 ms in two runs of `test_a_page_of_merged_pull_requests_with_their_review_facts_answers_within_100_ms`.
 - After #1468 (head 4484658e): first reports 38.3 to 50.2 ms in two runs of the same test; no report over 100 ms in any run.
+- Release suites run 50292134000 (staging a0be4251, x86_64 runner, the job `timing`): `test_a_page_whose_tasks_complete_answers_within_100_ms` measured the pages of 50 tasks at 98.4, 99.9, 96.9 and 109.9 ms with `reviews` and 101.3, 96.8, 99.3 and 106.2 ms without; run 50267049231 (staging a97edc83) 108.4 and 103.3 ms.
+- #1617 sends the statements of a completing page that need no answer in between together (the reads before a close, the attention lock's insert and locking read, the closed tasks' inputs, the audit lock and head, a session frame's rows and transitions) and hashes the checked audit rows without the second check of `canonical`.
+- Before and after #1617 (the same test, three interleaved rounds on a work VM with 4 cores, base develop 53ffb360, head 05bdd307): statements per page 91 before, 82 after.
+- Pages of 50 tasks in those rounds: mean 68.6, 77.0 and 65.3 ms before, 73.6, 60.7 and 66.7 ms after - a gain inside the spread of the machine, as for #1353.
 - Volume: the test's own seeded workgroup, not a production-like volume, except the #1428 test above.
 - State: a violation, because pages over 100 ms were measured on develop 5cd8232 and in CI on 60392bf9; the later passes (0 of 96 on 60392bf9, the test on 9893904f) are on the test's own volume and on single machines, so the entry stays until a measurement at production-like volume shows that the call holds.
-- Repair: none yet.
+- Repair: none yet that holds the bound on the release runners; #1617 lowers the statements, not measurably the time.
 
 ### V10
 
