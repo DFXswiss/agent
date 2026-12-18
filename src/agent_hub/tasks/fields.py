@@ -438,7 +438,9 @@ def put_fields(
         # a second check before the row lock (as `task_for_write` would make it) guards nothing the first does not
         place = writable(connection, user, task_id)
         trees.lock_fields(connection, changes, place)
-        task = cast(TaskRow, lock_task(connection, task_id))
+        # a move in the rank writes a key of the task (`task_rank_unique`): its row `FOR UPDATE` from the start
+        # (`taskstate.KEY_LOCK`), never a writer's lock that the update would upgrade while holding it
+        task = cast(TaskRow, lock_task(connection, task_id, key=trees.RANK_FIELD in named))
         before = watched.snapshot(connection, switches, task_id)
         on = switches.enabled(WORK_MANAGEMENT)
         # the stored values the watchers' snapshot read under the row lock are the ones `update` starts from

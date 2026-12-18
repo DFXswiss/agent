@@ -487,6 +487,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                     "asked_session",
                     "asked_ended_at",
                     "asked_end_reason",
+                    "down_since",
+                    "down_restart",
+                    "down_ok_at",
                 ),
             ),
         ),
@@ -991,6 +994,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "kept",
             "never deleted; delivered_at and delivered_by are set once by the device that served the owner's hosted"
             " orchestrator, audited (monitor.notice; 20261211195311_monitor_notice, monitorops/notices.py)",
+        ),
+        "monitor_message": (
+            "kept",
+            "never deleted; outcome, outcome_at and outcome_by are set once by the device that handed the message,"
+            " the order and the outcome audited (monitor.message; 20261217171500_monitor_message,"
+            " monitorops/messages.py)",
         ),
         "log_query": (
             "kept",

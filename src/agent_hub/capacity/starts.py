@@ -138,7 +138,8 @@ def _lock_owner(db: room.Connection, device: UUID, req: Request) -> tuple[TaskRo
         raise HubError("forbidden")
     session = db.execute(
         f"SELECT s.task_id,s.state,t.state,s.depth,t.moved_at,{marks.OPEN_SQL} FROM hub.session s"
-        " JOIN hub.task t ON t.id=s.task_id WHERE s.id=%s AND s.task_id=%s AND (s.device_id=%s OR %s) FOR UPDATE OF s",
+        " JOIN hub.task t ON t.id=s.task_id WHERE s.id=%s AND s.task_id=%s AND (s.device_id=%s OR %s)"
+        " FOR NO KEY UPDATE OF s",
         (req.session_id, task.id, device, req.kind == "ci"),
     ).fetchone()
     if session is None:

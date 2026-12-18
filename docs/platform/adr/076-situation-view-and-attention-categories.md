@@ -286,7 +286,8 @@ The session row keeps `failed` and its reason: the hub does not rewrite what a d
 A prompt to such a task starts a new main session restored from the newest context checkpoint, as after every ended main session (ADR-072).
 A conflict notice of the pull request watch starts one as well (`agent_hub.contexts.watch`, ADR-608).
 A due run of the task's monitor starts one as well while the mode `monitor` is on (`agent_hub.monitorops.placement`, job `monitor.sweep`, ADR-940 section 3).
-The monitor starts none after a person's stop sent to the session, and none when the resting session is one the monitor itself started (no loop); its monitor then goes `stale` and its owner is told, as ADR-940 says.
+The monitor starts none after a person's stop sent to the session.
+After a session the monitor itself started that `failed`, it starts the next one only after a backoff (30 s, 120 s, then 600 s, the spacing of the hub's automatic next attempt) and at most three of its own within an hour ([ADR-1495](1495-monitor-self-heal-deadman.md) section 1); at that cap its monitor goes `stale` and its owner is told, as ADR-940 and ADR-1495 section 2 say.
 A stop sent to a session that had already failed moves nothing: the task stays `idle` and its next prompt still starts a new main session.
 Its audit row `session.control` makes the pull request watch read the session as stopped by a person (`agent_hub.sessions.failover.held`), so a conflict notice then waits for a person instead of starting one.
 A live session is told of new things by three ping kinds (`agent_guest.pings.KINDS`); for a resting task each goes as follows:

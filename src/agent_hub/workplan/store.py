@@ -466,12 +466,12 @@ class _Member:
 
 
 def _members(connection: Connection, sprint: UUID) -> list[_Member]:
-    """The tasks of a sprint, held `FOR UPDATE` in the order of their IDs."""
+    """The tasks of a sprint, held `FOR NO KEY UPDATE` in the order of their IDs (as `taskstate.lock_tasks`)."""
     return [
         _Member(*row)
         for row in connection.execute(
             "SELECT id, wg_id, parent_id, hub.task_level(issue_type, type_id), status FROM hub.task"
-            " WHERE sprint_id = %s ORDER BY id FOR UPDATE",
+            " WHERE sprint_id = %s ORDER BY id FOR NO KEY UPDATE",
             (sprint,),
         ).fetchall()
     ]

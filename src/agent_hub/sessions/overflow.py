@@ -105,13 +105,15 @@ def _locked(
 ) -> tuple[TaskRow, Overflowed] | None:
     """The task and the session, both locked `SKIP LOCKED`, when the session is still due; None otherwise."""
     task = connection.execute(
-        "SELECT id, org_id, wg_id, owner_id, state, state_reason FROM hub.task WHERE id = %s FOR UPDATE SKIP LOCKED",
+        "SELECT id, org_id, wg_id, owner_id, state, state_reason FROM hub.task WHERE id = %s"
+        " FOR NO KEY UPDATE SKIP LOCKED",
         (task_id,),
     ).fetchone()
     if task is None:
         return None
     found = connection.execute(
-        f"SELECT s.id, s.device_id, s.depth FROM hub.session s WHERE s.id = %s AND {DUE_SQL} FOR UPDATE SKIP LOCKED",
+        f"SELECT s.id, s.device_id, s.depth FROM hub.session s WHERE s.id = %s AND {DUE_SQL}"
+        " FOR NO KEY UPDATE SKIP LOCKED",
         (session_id, now - timedelta(seconds=GRACE_SECONDS)),
     ).fetchone()
     if found is None:

@@ -217,6 +217,9 @@ async def vm_shell(context: Any, name: str, argv: Sequence[str], seconds: float)
     except TimeoutError:
         spawner.end(process)
         return 124, b""
+    except BaseException:  # cancelled (the flow closed): the process must not stay behind
+        spawner.abandon(process)
+        raise
 
 
 async def vm_spawn(context: Any, name: str, argv: Sequence[str]) -> Any:
@@ -392,13 +395,17 @@ async def _placed(flow: Flow, follow: FollowUp, session: str, access: str, opts:
 
 async def _end(process: Any) -> None:
     """Close the `sshd`'s standard input (it ends with it) and wait for it at most `END_WAIT`; when it does not end,
-    `spawner.end` ends it without waiting (a descendant of `limactl shell` may keep its pipes open)."""
+    `spawner.end` ends it without waiting (a descendant of `limactl shell` may keep its pipes open); cancelled while
+    it waits, `spawner.abandon` ends it."""
     with contextlib.suppress(OSError):
         process.stdin.close()
     try:
         await asyncio.wait_for(asyncio.shield(process.wait()), END_WAIT)
     except TimeoutError:
         spawner.end(process)
+    except BaseException:
+        spawner.abandon(process)
+        raise
 
 
 async def terminal_attach(flow: Flow) -> None:

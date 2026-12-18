@@ -236,7 +236,8 @@ def after_update(  # noqa: PLR0917 - the signature of the extension point `agent
     subtasks = connection.execute(
         "SELECT t.id, t.sprint_id, t.status = 'completed' AND s.state IS NOT DISTINCT FROM 'closed' FROM hub.task t"
         " LEFT JOIN hub.sprint s ON s.id = t.sprint_id"
-        " WHERE t.parent_id = %s AND hub.task_level(t.issue_type, t.type_id) = 'subtask' ORDER BY t.id FOR UPDATE OF t",
+        " WHERE t.parent_id = %s AND hub.task_level(t.issue_type, t.type_id) = 'subtask' ORDER BY t.id"
+        " FOR NO KEY UPDATE OF t",
         (task.id,),
     ).fetchall()
     if sprint is not None and sprint != before[1]:

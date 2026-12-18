@@ -222,7 +222,7 @@ def _get_document(
         raise StoreError(f"{label} returned HTTP {response.status_code}")
     try:
         data = response.json()
-    except (json.JSONDecodeError, UnicodeDecodeError, ValueError):
+    except (json.JSONDecodeError, UnicodeDecodeError, ValueError, RecursionError):
         raise StoreError(f"{label} returned invalid JSON") from None
     if not isinstance(data, dict):
         raise StoreError(f"{label} response is not an object")
@@ -559,7 +559,7 @@ def _get_bearer_json(
         raise StoreError(f"{name} returned HTTP {response.status_code}")
     try:
         body = response.json()
-    except (json.JSONDecodeError, UnicodeDecodeError, ValueError) as exc:
+    except (json.JSONDecodeError, UnicodeDecodeError, ValueError, RecursionError) as exc:
         raise StoreError(f"{name} returned invalid JSON") from exc
     if not isinstance(body, dict):
         raise StoreError(f"{name} response is not an object")
