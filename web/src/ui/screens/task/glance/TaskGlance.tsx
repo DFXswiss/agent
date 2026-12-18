@@ -47,6 +47,7 @@ import { durationLabel } from '../../tasks/TaskItem';
 import { GlancePulls } from './GlancePulls';
 import { type IconName, Pill } from './marks';
 import { RingMark } from '../../../calm/ring';
+import { PAGE_TITLE } from '../../../calm/Page';
 import { BUTTON } from '../look';
 
 const STATE_MARK: Readonly<Record<GlanceState, readonly [Tone, IconName]>> = {
@@ -389,10 +390,7 @@ export function TaskGlance(props: TaskGlanceProps) {
               )}
             </ol>
           </nav>
-          <h1
-            className="text-[26px] font-bold leading-8 tracking-tight text-gray-900 [overflow-wrap:anywhere]"
-            data-testid="task.title"
-          >
+          <h1 className={`${PAGE_TITLE} text-gray-900`} data-testid="task.title">
             {heading}
           </h1>
           <p className="flex flex-wrap items-center gap-x-1 text-sm text-gray-600" data-testid="glance.started">

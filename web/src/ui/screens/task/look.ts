@@ -3,6 +3,21 @@
 // Cards have a radius of 12 px and a 1 px line without shadow; buttons and rows a radius of 8 px; spacing is 8, 16, 24
 // and 32 px; counts are mono and quiet. Every colour is a class the theme tokens take over (`theme/tokens.ts`).
 
+import { PAGE as APP_PAGE } from '../../calm/Page';
+
+/**
+ * The page frame of the task page and the session page: the one page container of the app (`ui/calm/Page.tsx`, the
+ * whole content column with the inset of every page, no maximum width), which is here also the size container of its
+ * content: the two columns of the tab "Details" switch at 1100 px of content, as the prototype's `@container
+ * task-content (min-width: 1100px)` does (`COLUMNS`).
+ */
+export const PAGE = `${APP_PAGE} [container-type:inline-size]`;
+
+/** The two columns of the tab "Details" from 1100 px of content (the page's container, `PAGE`): 2 : 1, the right one at
+ *  least 280 px; one column below. */
+export const COLUMNS =
+  'grid min-w-0 grid-cols-1 items-start gap-6 [@container_(min-width:1100px)]:grid-cols-[minmax(0,2fr)_minmax(280px,1fr)]';
+
 /** A card: the surface with its line, radius 12 px, no shadow. */
 export const CARD = 'flex min-w-0 flex-col rounded-xl border border-gray-200 bg-white';
 
@@ -20,6 +35,19 @@ export const TOOLS = 'ml-auto flex flex-wrap items-center gap-2';
 
 /** The body of a card below its head (16 px inset, no top padding: the head has it). */
 export const CARD_BODY = 'flex min-w-0 flex-col gap-4 px-4 pb-4';
+
+/** A part of a card with a title of its own (the model, the handling and the monitor in the card "Agent"): a hairline
+ *  above every part but the first. */
+export const PART = 'flex min-w-0 flex-col gap-2 border-t border-gray-200 pt-4 first:border-t-0 first:pt-0';
+
+/** The head of a part: its title and its quiet actions. */
+export const PART_HEAD = 'flex min-h-8 min-w-0 flex-wrap items-center gap-2';
+
+/** The title of a part. */
+export const PART_TITLE = 'min-w-0 text-sm font-semibold text-gray-900';
+
+/** The body of a part. */
+export const PART_BODY = 'flex min-w-0 flex-col gap-4';
 
 /** A list of facts: label above value, two columns from a small screen. */
 export const FACTS = 'grid min-w-0 grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2';

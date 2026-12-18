@@ -540,7 +540,13 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   '/o/:org/skills': ['src/ui/screens/notifications/useOpen.ts'],
   // the starts of the organization skills are the audit's session.skills rows (ADR-433 section 6)
   '/o/:org/audit': ['src/ui/settings/sections/org-skills/index.tsx'],
-  '?tab=pulls': ['src/ui/screens/home/PullLine.tsx', 'src/ui/task-tabs/details/DetailsTab.tsx'],
+  // the tab "Pull requests": the line of the start page, the way on the tab "Details", and the numbers of the task's
+  // pull requests in the sub-line of the task page's head (the DFX Work design)
+  '?tab=pulls': [
+    'src/ui/screens/home/PullLine.tsx',
+    'src/ui/screens/task/TaskHeadLine.tsx',
+    'src/ui/task-tabs/details/DetailsTab.tsx',
+  ],
   // the model of a task in the head with the task at a glance: a link to its one place, the head of the conversation
   // (06-web.md section 12.3b, a link whose label is the one figure of the place it leads to, TASK-GLANCE)
   '?tab=chat': ['src/ui/screens/task/glance/TaskGlance.tsx'],

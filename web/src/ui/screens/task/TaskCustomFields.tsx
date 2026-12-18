@@ -273,7 +273,16 @@ function FieldLine({
   );
 }
 
-export function TaskCustomFields({ row, writer }: { readonly row: TaskRow; readonly writer: boolean }) {
+export function TaskCustomFields({
+  row,
+  writer,
+  labels: withLabels = true,
+}: {
+  readonly row: TaskRow;
+  readonly writer: boolean;
+  /** The labels below the fields (false: the tab "Details" shows them in its card "Labels", `TaskLabels.tsx`). */
+  readonly labels?: boolean;
+}) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
   const id = useId();
@@ -394,84 +403,86 @@ export function TaskCustomFields({ row, writer }: { readonly row: TaskRow; reado
           </dl>
         </div>
       )}
-      <div className="flex min-w-0 flex-col gap-2 border-t border-gray-200 pt-4" data-testid="task.labels">
-        <div className="flex flex-wrap items-center gap-2">
-          <h3 className="text-base font-semibold text-gray-900">{t('ticketing.labels.heading')}</h3>
-          {known && <span className={COUNT}>{set.labels.length}</span>}
-          {known && set.labels.length === 0 && picking === null && (
-            <span className="text-sm text-gray-500" data-testid="task.labels.empty">
-              {t('ticketing.labels.task-none')}
-            </span>
-          )}
-          {picking === null && <LabelChips ids={set.labels} labels={labels} testId="task.labels.chips" />}
-          {/* the picker starts from the labels read from the hub, never from an unknown set */}
-          {writer && known && picking === null && (
-            <button
-              type="button"
-              className={QUIET}
-              onClick={() => {
-                setPicking(set.labels);
-                setFrom(set.labels);
-                setCode(null);
-              }}
-              data-testid="task.labels.edit"
-            >
-              {t('ticketing.labels.edit')}
-            </button>
-          )}
-          {dialog === null && (
-            <button
-              type="button"
-              className={QUIET}
-              onClick={() => setDialog('labels')}
-              data-testid="task.labels.manage"
-            >
-              {t('ticketing.labels.manage')}
-            </button>
-          )}
-        </div>
-        {picking !== null && (
-          <div className="flex flex-col gap-2">
-            <LabelPicker
-              labels={labels}
-              chosen={picking}
-              onChange={setPicking}
-              disabled={busy}
-              testId="task.labels.picker"
-            />
-            <div className="flex flex-wrap gap-2">
+      {withLabels && (
+        <div className="flex min-w-0 flex-col gap-2 border-t border-gray-200 pt-4" data-testid="task.labels">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-base font-semibold text-gray-900">{t('ticketing.labels.heading')}</h3>
+            {known && <span className={COUNT}>{set.labels.length}</span>}
+            {known && set.labels.length === 0 && picking === null && (
+              <span className="text-sm text-gray-500" data-testid="task.labels.empty">
+                {t('ticketing.labels.task-none')}
+              </span>
+            )}
+            {picking === null && <LabelChips ids={set.labels} labels={labels} testId="task.labels.chips" />}
+            {/* the picker starts from the labels read from the hub, never from an unknown set */}
+            {writer && known && picking === null && (
               <button
                 type="button"
-                className={PRIMARY}
-                disabled={busy}
-                onClick={() => void saveLabels(picking)}
-                data-testid="task.labels.save"
+                className={QUIET}
+                onClick={() => {
+                  setPicking(set.labels);
+                  setFrom(set.labels);
+                  setCode(null);
+                }}
+                data-testid="task.labels.edit"
               >
-                {t('ticketing.value.save')}
+                {t('ticketing.labels.edit')}
               </button>
+            )}
+            {dialog === null && (
               <button
                 type="button"
-                className={BUTTON}
-                disabled={busy}
-                onClick={() => setPicking(null)}
-                data-testid="task.labels.cancel"
+                className={QUIET}
+                onClick={() => setDialog('labels')}
+                data-testid="task.labels.manage"
               >
-                {t('ticketing.value.cancel')}
+                {t('ticketing.labels.manage')}
               </button>
-            </div>
+            )}
           </div>
-        )}
-        {code !== null && (
-          <p className="text-sm text-red-800" role="alert" data-testid="task.labels.error" data-code={code}>
-            {/* each cause by name: too many labels, a stored text that does not fit, or a refused set */}
-            {valueError(t, (failed) => error(failed).title, code, {
-              invalid: 'ticketing.labels.refused',
-              failed: 'tickets.panel.failed',
-            })}
-          </p>
-        )}
-        {dialog === 'labels' && <LabelsDialog org={org} onClose={() => setDialog(null)} />}
-      </div>
+          {picking !== null && (
+            <div className="flex flex-col gap-2">
+              <LabelPicker
+                labels={labels}
+                chosen={picking}
+                onChange={setPicking}
+                disabled={busy}
+                testId="task.labels.picker"
+              />
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  className={PRIMARY}
+                  disabled={busy}
+                  onClick={() => void saveLabels(picking)}
+                  data-testid="task.labels.save"
+                >
+                  {t('ticketing.value.save')}
+                </button>
+                <button
+                  type="button"
+                  className={BUTTON}
+                  disabled={busy}
+                  onClick={() => setPicking(null)}
+                  data-testid="task.labels.cancel"
+                >
+                  {t('ticketing.value.cancel')}
+                </button>
+              </div>
+            </div>
+          )}
+          {code !== null && (
+            <p className="text-sm text-red-800" role="alert" data-testid="task.labels.error" data-code={code}>
+              {/* each cause by name: too many labels, a stored text that does not fit, or a refused set */}
+              {valueError(t, (failed) => error(failed).title, code, {
+                invalid: 'ticketing.labels.refused',
+                failed: 'tickets.panel.failed',
+              })}
+            </p>
+          )}
+          {dialog === 'labels' && <LabelsDialog org={org} onClose={() => setDialog(null)} />}
+        </div>
+      )}
     </div>
   );
 }

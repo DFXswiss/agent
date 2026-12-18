@@ -29,12 +29,12 @@ import '../../../core/i18n/lazy/handling';
 
 import {
   BUTTON,
-  CARD,
-  CARD_BODY,
-  CARD_HEAD,
-  CARD_TITLE,
   FACT_LABEL,
   FACT_VALUE,
+  PART,
+  PART_BODY,
+  PART_HEAD,
+  PART_TITLE,
   PRIMARY,
   QUIET,
   TOOLS,
@@ -72,11 +72,11 @@ export function TaskHandling({ row, writer }: { readonly row: TaskRow; readonly 
     }
   };
   return (
-    <section className={CARD} aria-labelledby={heading} data-testid="task.handling">
-      <div className={CARD_HEAD}>
-        <h2 id={heading} className={CARD_TITLE}>
+    <section className={PART} aria-labelledby={heading} data-testid="task.handling">
+      <div className={PART_HEAD}>
+        <h3 id={heading} className={PART_TITLE}>
           {t('handling.task.heading')}
-        </h2>
+        </h3>
         {writer && !editing && (
           <div className={TOOLS}>
             <button
@@ -94,7 +94,7 @@ export function TaskHandling({ row, writer }: { readonly row: TaskRow; readonly 
           </div>
         )}
       </div>
-      <div className={CARD_BODY}>
+      <div className={PART_BODY}>
         <dl className="grid min-w-0 grid-cols-1 gap-y-4">
           <div className="flex min-w-0 flex-col gap-2">
             <dt className={FACT_LABEL}>{t('handling.task.current')}</dt>

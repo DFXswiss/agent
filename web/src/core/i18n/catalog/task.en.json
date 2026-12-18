@@ -115,5 +115,14 @@
   "sessions.tmux": "Start tmux",
   "sessions.tmux.title": "Opens Terminal on your Mac and attaches it to this session's Claude Code",
   "sessions.tmux.missing": "No terminal opened? Run this once in Terminal on your Mac: {command}",
-  "runtime": "Runtime {duration}"
+  "runtime": "Runtime {duration}",
+  "details.activity": "Activity",
+  "details.agent-card": "Agent",
+  "labels.add": "Add label",
+  "head.pulls.none": "no pull request",
+  "work-state.merge": "Waiting for merge",
+  "work-state.waiting": "Waiting",
+  "work-state.working": "Running",
+  "work-state.noagent": "No agent",
+  "work-state.done": "Finished"
 }

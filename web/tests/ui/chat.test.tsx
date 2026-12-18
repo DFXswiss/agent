@@ -86,7 +86,7 @@ describe('task page', () => {
     fireEvent.click(screen.getByTestId('task.tabs.chat'));
     await screen.findByTestId('chat');
     expect(router.state.location.search).toBe('?tab=chat');
-    expect(screen.getByTestId('task.screen')).toHaveClass('max-w-6xl');
+    expect(screen.getByTestId('task.screen').className).not.toContain('max-w');
     expect(screen.getByTestId('task.screen')).not.toHaveAttribute('data-layout');
     expect(screen.getByTestId('task.tabs.chat')).toHaveClass('border-blue-700');
     fireEvent.click(screen.getByTestId('task.tabs.sessions'));
@@ -135,10 +135,13 @@ describe('task page', () => {
 
   it('keeps the task open when its closing is not confirmed', async () => {
     const { t } = await taskPage();
+    // the design's task menu: the three dots, "Close task" its destructive action
+    expect(screen.getByTestId('task.menu.actions.more')).toHaveAccessibleName('Actions for Task menu');
+    fireEvent.click(screen.getByTestId('task.menu.actions.more'));
     fireEvent.click(screen.getByTestId('task.close'));
     fireEvent.click(screen.getByTestId('task.close.cancel'));
     expect(screen.queryByTestId('task.close.confirm')).toBeNull();
-    expect(screen.getByTestId('task.close')).toBeInTheDocument();
+    expect(screen.getByTestId('task.menu.actions.more')).toBeInTheDocument();
     expect(t.client.of(`POST /v1/tasks/${TASK}/close`)).toHaveLength(0);
   });
 
@@ -163,6 +166,7 @@ describe('task page', () => {
 
   it('closes a task after confirmation and reports a refusal', async () => {
     const { t } = await taskPage();
+    fireEvent.click(screen.getByTestId('task.menu.actions.more'));
     fireEvent.click(screen.getByTestId('task.close'));
     expect(within(screen.getByTestId('task.menu')).getByRole('group')).toHaveTextContent('Close this task?');
     t.client.on(`POST /v1/tasks/${TASK}/close`, () => {

@@ -25,14 +25,14 @@ import { MonitorStateLabel, MonitorTime } from '../../monitors/parts';
 import { useAppEnv } from '../../shell/context';
 import {
   BUTTON,
-  CARD,
-  CARD_BODY,
-  CARD_HEAD,
-  CARD_TITLE,
   FACT_LABEL,
   FACT_VALUE,
   FACTS,
   LINK,
+  PART,
+  PART_BODY,
+  PART_HEAD,
+  PART_TITLE,
   TOOLS,
 } from '../../screens/task/look';
 
@@ -164,11 +164,11 @@ export function TaskMonitor({ row, writer }: { readonly row: TaskRow; readonly w
   const actionable = writer && monitor !== null && monitor.state !== 'off';
   const paused = monitor?.state === 'paused';
   return (
-    <section className={CARD} aria-labelledby={id} data-testid={ID} data-status={shown.status}>
-      <div className={CARD_HEAD}>
-        <h2 id={id} className={CARD_TITLE}>
+    <section className={PART} aria-labelledby={id} data-testid={ID} data-status={shown.status}>
+      <div className={PART_HEAD}>
+        <h3 id={id} className={PART_TITLE}>
           {t('monitors.block.title')}
-        </h2>
+        </h3>
         {actionable && (
           <div className={TOOLS}>
             <ActionGroup
@@ -183,7 +183,7 @@ export function TaskMonitor({ row, writer }: { readonly row: TaskRow; readonly w
           </div>
         )}
       </div>
-      <div className={CARD_BODY}>
+      <div className={PART_BODY}>
         {shown.status === 'loading' && (
           <p className="text-sm text-gray-600" data-testid={`${ID}.loading`}>
             {t('monitors.loading')}

@@ -100,6 +100,7 @@ export function TaskFields({
   writer,
   directory,
   content,
+  about = false,
 }: {
   readonly row: TaskRow;
   readonly writer: boolean;
@@ -110,6 +111,9 @@ export function TaskFields({
    * the task - follows the description. Absent: the panel as before.
    */
   readonly content?: ReactNode;
+  /** The panel as the card "About this task" of the tab "Details" (the DFX Work design): its title is the tab's and the
+   *  labels stand in the tab's own card "Labels" (`TaskLabels.tsx`). Absent: the panel "Fields" with its labels. */
+  readonly about?: boolean;
 }) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
@@ -187,7 +191,7 @@ export function TaskFields({
     <section className={CARD} aria-labelledby={`${statusId}-heading`} data-testid="task.fields">
       <div className={CARD_HEAD}>
         <h2 id={`${statusId}-heading`} className={CARD_TITLE}>
-          {t('tickets.panel.heading')}
+          {t(about ? 'task.details.heading' : 'tickets.panel.heading')}
         </h2>
         {writer && editing === null && (
           <div className={TOOLS}>
@@ -232,7 +236,8 @@ export function TaskFields({
           </p>
         )}
         {editing === null ? (
-          <dl className={FACTS}>
+          // the card "About this task" in the wide left column: four facts side by side, the description below them
+          <dl className={about ? `${FACTS} [@container_(min-width:1100px)]:grid-cols-4` : FACTS}>
             {!columns && (
               <>
                 <Field
@@ -257,7 +262,7 @@ export function TaskFields({
                 />
               </>
             )}
-            <div className="flex min-w-0 flex-col gap-2 sm:col-span-2">
+            <div className="flex min-w-0 flex-col gap-2 sm:col-span-full">
               <dt className={FACT_LABEL}>{t('tickets.field.description')}</dt>
               <dd className={`whitespace-pre-wrap ${FACT_VALUE}`} data-testid="task.fields.description">
                 {/* work management on: a key in the description is a link to its task (ADR-906 section 2; WM-06) */}
@@ -323,7 +328,7 @@ export function TaskFields({
         {/* the tab in two columns: the children of the task follow its description (WM-08) */}
         {content}
         {/* kept per task and topic: a new topic (or task) starts with no draft, editor or dialog of the old one */}
-        <TaskCustomFields key={`${row.task_id}|${row.topic_id ?? ''}`} row={row} writer={writer} />
+        <TaskCustomFields key={`${row.task_id}|${row.topic_id ?? ''}`} row={row} writer={writer} labels={!about} />
         <TaskLinks key={row.task_id} row={row} writer={writer} />
         {/* the hub's `start_agent` (an open task without a main session; contracts/changes/TASK-SESSION-FACTS.md) */}
         {taskAction(row, 'start_agent') && (

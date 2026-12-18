@@ -78,12 +78,15 @@ async function page(tab: string, fields: Record<string, unknown> = {}) {
 }
 
 describe('the tab Details in two columns', () => {
-  it('puts the content on the left and the status and details on the right, in the width of a wide screen', async () => {
+  it('puts the content on the left and the status and details on the right, from 1100 px of content', async () => {
     const { t } = await page('details');
     const details = screen.getByTestId('task.details');
     expect(details).toHaveAttribute('data-layout', 'columns');
     expect(details).toHaveAttribute('data-writer', 'true');
-    expect(screen.getByTestId('task.screen').className).toContain('max-w-6xl');
+    // the whole content column (no maximum width), and the page is the size container of the two columns
+    expect(screen.getByTestId('task.screen').className).not.toContain('max-w');
+    expect(screen.getByTestId('task.screen').className).toContain('[container-type:inline-size]');
+    expect(details.className).toContain('[@container_(min-width:1100px)]:grid-cols-[minmax(0,2fr)_minmax(280px,1fr)]');
     const status = screen.getByTestId('task.details.status');
     expect(status).toHaveAccessibleName('Status');
     expect(within(status).getByTestId('task.status.button')).toHaveAccessibleName('Status: Begun – change');
@@ -97,12 +100,15 @@ describe('the tab Details in two columns', () => {
     expect(within(content).getByTestId('task.links')).toBeInTheDocument();
     expect(within(content).queryByTestId('task.fields.status')).toBeNull();
     expect(within(content).queryByTestId('task.fields.person')).toBeNull();
-    expect(within(content).getByTestId('task.details.pulls')).toBeInTheDocument();
-    // the right column: the details, then the facts without the agent's state and the creator (said in the column)
+    // the right column: the details, the cards "Agent" and "Labels" and the way to the pull requests
     const side = screen.getByTestId('task.details.side');
     expect(within(side).getByTestId('task.detail')).toBeInTheDocument();
     expect(within(side).getByTestId('task.key.value')).toHaveTextContent('SEC-7');
-    const summary = within(side).getByTestId('task.details.summary');
+    expect(within(side).getByTestId('task.details.agent-card')).toBeInTheDocument();
+    expect(within(side).getByTestId('task.labels')).toBeInTheDocument();
+    expect(within(side).getByTestId('task.details.pulls')).toBeInTheDocument();
+    // the activity below the content, without the agent's state and the creator (said in the column)
+    const summary = within(content).getByTestId('task.details.summary');
     expect(within(summary).queryByTestId('task.details.agent')).toBeNull();
     expect(within(summary).queryByTestId('task.details.created-by')).toBeNull();
     expect(within(summary).getByTestId('task.details.number')).toHaveTextContent('#42');
@@ -122,19 +128,19 @@ describe('the tab Details in two columns', () => {
     const value = within(side).getByTestId('task.key.value');
     expect(value).toHaveTextContent('#42');
     expect(value).toHaveAttribute('data-kind', 'handle');
-    const summary = within(side).getByTestId('task.details.summary');
+    const summary = screen.getByTestId('task.details.summary');
     expect(within(summary).queryByTestId('task.details.number')).toBeNull();
     // the other facts of the summary stay
     expect(within(summary).getByTestId('task.details.title')).toHaveTextContent('Review the invoices');
-    expect(within(side).getAllByText('#42')).toHaveLength(1);
+    expect(within(screen.getByTestId('task.details')).getAllByText('#42')).toHaveLength(1);
   });
 });
 
 describe('the fields panel above another tab', () => {
   it('has the status button instead of the status choice, in the width of the page', async () => {
     await page('sessions');
-    // the design's page frame is the same on every tab (06-web.md section 12.3a)
-    expect(screen.getByTestId('task.screen').className).toContain('max-w-6xl');
+    // the design's page frame is the same on every tab: the whole content column (06-web.md section 12.3a)
+    expect(screen.getByTestId('task.screen').className).not.toContain('max-w');
     const fields = screen.getByTestId('task.fields');
     expect(within(fields).queryByTestId('task.fields.status')).toBeNull();
     expect(within(fields).getByTestId('task.status.button')).toBeInTheDocument();

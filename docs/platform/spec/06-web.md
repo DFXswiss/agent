@@ -217,6 +217,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: the full list of the pull requests of the task at a glance (§5.1e, ADR-796)
   - Right: task:read
 - Route: `/o/:org/s/:session`
+  - Layout (DFX Work design, §12.3a): the whole content column; below the head with the session's name and its state ring the cards "Sessions", "Overview" (the facts as tiles: state, where it runs, model, tokens, cost, runtime), "Subscriptions" beside "Work VM", and the card of the tabs.
   - Screen: session detail: terminal (§5.5), chat of that session, children; below its facts the Claude subscriptions that served it, each named as in §5.2c with its tokens, requests, share and first and last use, the one in use now, or "now on no subscription (<access>)" (`session.subscriptions`, ADR-103 §5);
     below that one line why it runs on its model access (`session.access`, `SessionAccess.tsx`, ADR-818 §8, from `subscriptions.decision` of the detail answer): "Runs on <name> – 72.5% free, the most of the subscriptions it may use." - the figure the hub decided with, written as "My subscriptions" writes a figure
     (`free_percent`: for an eligible candidate the selection figure of ADR-818 §3, the product of its 5-hour and week share, since 2026-12-16);
@@ -2663,7 +2664,10 @@ The task list links here
   it: the metadata stays visible; the title shows as loading and the panel's sealed fields (description, GitHub
   organisation, repository) as "–", as the panel shows them on the other tabs (one status line, not two).
 - Phone: one column, long values wrap; the tab never scrolls sideways at 375 px.
-- From `xl` the tab has the two columns of the DFX Work design (§12.3a): the fields panel and the facts of the task on the left, the model, the monitor, the handling, the way to the pull requests and the milestones on the right.
+- From 1100 px of content the tab has the two columns of the DFX Work design (§12.3a), one column below: on the left the card "About this task" (the fields panel) and the card "Activity" (the facts of the task); on the right the card "Agent", the card "Labels", the way to the pull requests and the milestones.
+- The card "Agent" holds the model, the handling, the main session as a link with its short ID and its state, and the monitor, each a part of the one card with its own actions.
+- The card "Labels" shows the task's labels with their count; "Add label" opens the dialog in which a writer adds labels to the task or removes them, the same request as the labels of the fields panel, which the panel keeps on the other tabs.
+- The head names below the title the task's number, its workgroup and its pull requests (as links to the tab "Pull requests", where the page holds them), and on the right the state of the task in the five words of the design with its ring.
 - While the hub has work management on, the tab is in two columns (§5.2e); this section describes it while the switch
   is off, as before.
 
@@ -2682,16 +2686,14 @@ The parts are in
 blocks (§12.3c).
 
 - **Layout.**
-  The page is `max-w-6xl` on every tab, the frame of the DFX Work design (§12.3a).
-  On a wide
-  screen (from `xl`) the content stands on the left (`task.details.content`, two thirds): the fields panel without the
+  The page takes the whole content column on every tab, the frame of the DFX Work design (§12.3a), and is the size container of its content.
+  From 1100 px of content the content stands on the left (`task.details.content`, two thirds): the card "About this task", the fields panel without the
   status, person, topic and GitHub (`TaskFields` with `content`) - the description, then the children
-  (`task.children`), the custom fields and labels, the links, "Start agent" -, then the model, the monitor, the
-  handling, the way to the pull requests and the milestones.
-  On the right (`xl:col-start-2`, at least 280 px): the status with the
-  agent's state beside it (`task.details.status`, the agent's state with "Agent:" for a screen reader), below it the
-  detail column (`task.detail`) and the facts of the task (`task.details.summary` without the agent's state and the
+  (`task.children`), the custom fields, the links, "Start agent" -, then the card "Activity", the facts of the task (`task.details.summary` without the agent's state and the
   creator, which the column and the status say).
+  On the right (at least 280 px): the status with the
+  agent's state beside it (`task.details.status`, the agent's state with "Agent:" for a screen reader), below it the
+  detail column (`task.detail`), the card "Agent", the card "Labels", the way to the pull requests and the milestones (§5.2b).
   On a phone one column in the order of reading: the status, the
   content, the details; nothing scrolls sideways at 390 px.
   Every other tab keeps the fields panel above it, with the
@@ -5343,10 +5345,10 @@ The rules of the DFX Work design for every page of the app (the parts with a loo
   Every page of a signed-in person's work takes the whole content column beside the navigation, with no maximum width and never as a narrow centred column, so its content starts at the same place on every page (owner decision of 2026-12-18).
   The one page container is `PAGE` of `ui/calm/Page.tsx` (the element `Page`), with the inset and the gaps above.
   Its head `PageHead` holds the 26 px bold heading at the left and the page's tools or primary action at the right, wrapping below the heading where the row is too narrow, 16 px above the first block.
-  The exceptions are the ones named in the next lines: the entry flow, the offers page, the error pages and the task page.
+  The exceptions are the ones named in the next lines: the entry flow, the offers page and the error pages.
   The pages of the entry flow keep their narrow column with 24 px on every side (sign-in, connect, invite, recovery), and the public page of the offers keeps 16 px: they are no pages of a signed-in person's work.
   The error pages (`ui/screens/errors/ErrorLayout.tsx`) keep the narrow column of the entry flow with 24 px on every side, since they also stand before the sign-in.
-  The task page (`ui/screens/task/TaskScreen.tsx`) keeps 16 px.
+  The task page and the session page take the page container as well; it is there also the size container of the page's content (`ui/screens/task/look.ts`), so the two columns of the tab "Details" switch at 1100 px of content.
   A negative margin that keeps a 44 px touch target inside the height of its line is no spacing and keeps its value.
   An indent is no spacing either and keeps its value: the depth of a nested row (session trees, the starts and the monitoring rows), a line set below the text of its row instead of below its mark (task rows, subscription rows), and the room kept free for the bottom navigation below `md`.
 - **Type.**

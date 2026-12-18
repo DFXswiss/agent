@@ -48,13 +48,25 @@ import { useAppEnv } from '../../shell/context';
 import '../../../core/i18n/lazy/tasks';
 import { TaskHandling } from './TaskHandling';
 import { TaskModel } from './TaskModel';
+import { AgentCard } from './AgentCard';
+import { TaskLabels } from '../../screens/task/TaskLabels';
 import { TaskMonitor } from './TaskMonitor';
 import { chargesLink, HIDDEN, useTaskCharges } from './charges';
 import { WorkDetails } from '../../screens/task/work/WorkDetails';
 import { useWorkOn } from '../../work/hooks';
 import { useTaskLabel } from '../../work/TaskName';
 import '../../../core/i18n/lazy/tickets';
-import { BUTTON, CARD, CARD_HEAD, CARD_TITLE, FACT_LABEL, FACT_VALUE, FACTS, LINK } from '../../screens/task/look';
+import {
+  BUTTON,
+  CARD,
+  CARD_HEAD,
+  CARD_TITLE,
+  COLUMNS,
+  FACT_LABEL,
+  FACT_VALUE,
+  FACTS,
+  LINK,
+} from '../../screens/task/look';
 
 /** One field of the summary: its label and value. */
 function Item({
@@ -198,11 +210,11 @@ function Summary({
     <section className={CARD} aria-labelledby={id} data-testid="task.details.summary">
       <div className={CARD_HEAD}>
         <h2 id={id} className={CARD_TITLE}>
-          {t('task.details.heading')}
+          {t('task.details.activity')}
         </h2>
       </div>
-      {/* in the narrow detail column of two columns, one value below the other */}
-      <dl className={`${work ? 'grid min-w-0 grid-cols-1 gap-y-4' : FACTS} px-4 pb-4`}>
+      {/* one value below the other on a phone, two side by side from `sm`, three in the wide left column */}
+      <dl className={`${FACTS} px-4 pb-4 [@container_(min-width:1100px)]:grid-cols-3`}>
         {!glance && (
           <>
             {!handled && (
@@ -264,12 +276,18 @@ export function DetailsTab({ orgId, taskId }: TaskTabProps) {
       </p>
     );
   const writer = state !== null && userId !== null && state.canWriteWg(userId, row.wg_id);
+  const open = writer && row.state !== 'closed';
+  // the side column of the design (the prototype's `pages/task.js`): the card "Agent" - the model, how the task is
+  // handled (ADR-1012; only while the hub has the feature on), its main session and its monitor - and the card "Labels"
   const rest = (
     <>
-      <TaskModel row={row} writer={writer && row.state !== 'closed'} />
-      <TaskMonitor row={row} writer={writer && row.state !== 'closed'} />
-      {/* how the task is handled (ADR-1012; only while the hub has the feature on) */}
-      <TaskHandling row={row} writer={writer && row.state !== 'closed'} />
+      <AgentCard
+        row={row}
+        model={<TaskModel row={row} writer={open} />}
+        handling={<TaskHandling row={row} writer={open} />}
+        monitor={<TaskMonitor row={row} writer={open} />}
+      />
+      <TaskLabels row={row} writer={writer} />
       {/* the linked pull requests are the tab "Pull requests", their one place on the task page (rule E-61, ADR-642):
           here the way to it */}
       <Link
@@ -285,16 +303,13 @@ export function DetailsTab({ orgId, taskId }: TaskTabProps) {
   );
   // work management on: the tab in two columns (ADR-906 section 10; WM-08), with the same parts
   if (work) return <WorkTab row={row} writer={writer} directory={directory} rest={rest} />;
-  // the design's two columns on a wide screen (the prototype's `pages/task.js`): the task itself and its facts on the
-  // left, its agent and the ways to its other places on the right; one column below
+  // the design's two columns from 1100 px of content (the prototype's `pages/task.js`): the task itself ("About this
+  // task") and its activity on the left, its agent, its labels and the ways to its other places on the right; one
+  // column below
   return (
-    <div
-      className="grid min-w-0 grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(280px,1fr)]"
-      data-testid="task.details"
-      data-writer={writer}
-    >
+    <div className={COLUMNS} data-testid="task.details" data-writer={writer}>
       <div className="grid min-w-0 content-start gap-6">
-        <TaskFields row={row} writer={writer} directory={directory} />
+        <TaskFields row={row} writer={writer} directory={directory} about />
         <Summary row={row} directory={directory} />
       </div>
       <div className="grid min-w-0 content-start gap-6">{rest}</div>
@@ -323,7 +338,7 @@ function WorkTab({
       writer={writer}
       directory={directory}
       agent={<AgentStateLine attention={record} now={now} testId="task.details.agent" />}
-      fields={(after) => <TaskFields row={row} writer={writer} directory={directory} content={after} />}
+      fields={(after) => <TaskFields row={row} writer={writer} directory={directory} content={after} about />}
       summary={<Summary row={row} directory={directory} work />}
       rest={rest}
     />

@@ -75,7 +75,10 @@ import { otherProgram } from '../../../core/tasks/combination';
 import { TaskOrg } from '../../task-org';
 import '../../../core/i18n/lazy/operations';
 import '../../../core/i18n/lazy/tasks';
-import { BUTTON } from './look';
+import { BUTTON, PAGE } from './look';
+import { PAGE_TITLE } from '../../calm/Page';
+import { RowMenu } from '../../calm/RowMenu';
+import { TaskSubLine, WorkStateMark } from './TaskHeadLine';
 
 /** Where the task's main session runs (nothing before it has a device). */
 function TaskPlacement({ row }: { readonly row: TaskRow }) {
@@ -135,9 +138,20 @@ function TaskMenu({ task }: { readonly task: TaskRow }) {
           </button>
         </div>
       ) : (
-        <button type="button" className={BUTTON} onClick={() => setConfirm(true)} data-testid="task.close">
-          {t('task.close')}
-        </button>
+        // the design's task menu: the three dots of a row, "Close task" its destructive action
+        <RowMenu
+          name={t('task.menu')}
+          items={[
+            {
+              id: 'close',
+              label: t('task.close'),
+              danger: true,
+              onSelect: () => setConfirm(true),
+              testId: 'task.close',
+            },
+          ]}
+          testId="task.menu.actions"
+        />
       )}
       {code !== null && (
         <p className="text-sm text-red-800" role="alert" data-testid="task.close.error" data-code={code}>
@@ -315,7 +329,15 @@ function TaskView({ row, back }: { readonly row: TaskRow; readonly back: string 
       <TaskModes row={row} writer={may('set_modes')} directory={directory} />
     </>
   );
-  const menu = writer && <TaskMenu task={row} />;
+  // on the right of the title: the state in the design's words with its ring, and the task menu for writers
+  const menu = (
+    <div className="flex min-w-0 flex-wrap items-start gap-4 md:justify-end">
+      <span className="inline-flex min-h-11 items-center">
+        <WorkStateMark task={row.task_id} />
+      </span>
+      {writer && <TaskMenu task={row} />}
+    </div>
+  );
   const head =
     glance.read.status === 'ready' ? (
       // the task at a glance (`glance/TaskGlance.tsx`): it replaces the head below while the hub answers it
@@ -344,12 +366,14 @@ function TaskView({ row, back }: { readonly row: TaskRow; readonly back: string 
       // the design's page head: the title with the task menu on its right, the lines of the task below it
       <header className="grid min-w-0 grid-cols-1 items-start gap-4 md:grid-cols-[minmax(0,1fr)_auto]">
         <div className="flex min-w-0 flex-col gap-2">
-          <h1
-            className="text-[26px] font-bold leading-8 tracking-tight text-gray-900 [overflow-wrap:anywhere]"
-            data-testid="task.title"
-          >
+          <h1 className={`${PAGE_TITLE} text-gray-900`} data-testid="task.title">
             {heading}
           </h1>
+          <TaskSubLine
+            row={row}
+            workgroup={directory.workgroups.get(row.wg_id) ?? t('names.workgroup.unknown')}
+            glance={null}
+          />
           {renamedLine}
           {agentLine}
           <span className="flex flex-wrap items-center gap-2">
@@ -367,9 +391,9 @@ function TaskView({ row, back }: { readonly row: TaskRow; readonly back: string 
     );
   return (
     <main
-      // the design's page frame on every tab: 16 px on a phone, 24 px from a tablet, 32 px on a wide screen, and the
-      // width of a wide screen for the tab "Details" in two columns (WM-08) and the cards of the other tabs
-      className="mx-auto flex w-full min-w-0 max-w-6xl flex-col gap-6 p-4 md:p-6 lg:px-8"
+      // the design's page frame on every tab: the whole content column with the inset of every app page, the size
+      // container of the two columns of the tab "Details" (`look.ts`)
+      className={PAGE}
       data-testid="task.screen"
       data-glance={glance.read.status}
     >

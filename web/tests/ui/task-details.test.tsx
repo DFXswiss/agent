@@ -149,8 +149,10 @@ describe('the tab Details', () => {
     // the light page with the header, not the dark page of the protocol
     expect(screen.getByTestId('task.screen')).not.toHaveAttribute('data-layout');
     const summary = screen.getByTestId('task.details.summary');
-    expect(within(summary).getByRole('heading', { name: 'About this task' })).toBeInTheDocument();
-    expect(summary).toHaveAccessibleName('About this task');
+    // the design's card "Activity"; the card "About this task" is the fields panel beside it
+    expect(within(summary).getByRole('heading', { name: 'Activity' })).toBeInTheDocument();
+    expect(summary).toHaveAccessibleName('Activity');
+    expect(screen.getByTestId('task.fields')).toHaveAccessibleName('About this task');
     expect(field('number')).toHaveTextContent('#42');
     expect(field('title')).toHaveTextContent('Review the invoices');
     expect(field('title')).toHaveAttribute('data-state', 'verified');
@@ -584,7 +586,8 @@ describe('the tab Details', () => {
   it('speaks German', async () => {
     await detailsPage({ locale: 'de', attention: record({ category: 'needs_decision', reason: 'approval' }) });
     expect(screen.getByTestId('task.tabs.details')).toHaveTextContent('Details');
-    expect(screen.getByTestId('task.details.summary')).toHaveAccessibleName('Zu diesem Task');
+    expect(screen.getByTestId('task.details.summary')).toHaveAccessibleName('Aktivität');
+    expect(screen.getByTestId('task.fields')).toHaveAccessibleName('Zu diesem Task');
     const terms = within(screen.getByTestId('task.details.summary'))
       .getAllByRole('term')
       .map((node) => node.textContent);
@@ -619,6 +622,31 @@ describe('the tab Details', () => {
       expect(field(id)).toHaveClass('[overflow-wrap:anywhere]');
     }
     for (const id of ['task.details', 'task.details.summary']) expect(screen.getByTestId(id)).toHaveClass('min-w-0');
+  });
+
+  it('has the cards of the design: the agent with its parts, the labels with their count and "Add label"', async () => {
+    await detailsPage();
+    const details = screen.getByTestId('task.details');
+    // two columns from 1100 px of content, the page being the size container
+    expect(details.className).toContain('[@container_(min-width:1100px)]:grid-cols-[minmax(0,2fr)_minmax(280px,1fr)]');
+    expect(screen.getByTestId('task.screen').className).toContain('[container-type:inline-size]');
+    // "About this task" (the fields panel) and "Activity" on the left
+    expect(screen.getByTestId('task.fields')).toHaveAccessibleName('About this task');
+    // the labels are not in the fields panel on this tab: they have their own card
+    expect(within(screen.getByTestId('task.fields')).queryByTestId('task.labels')).toBeNull();
+    // the card "Agent": the model and the handling are parts of it
+    const agent = screen.getByTestId('task.details.agent-card');
+    expect(within(agent).getByRole('heading', { level: 2 })).toHaveTextContent('Agent');
+    expect(within(agent).getByTestId('task.model')).toBeInTheDocument();
+    // the card "Labels" with its count; "Add label" opens the dialog, "Cancel" closes it without a change
+    const labels = screen.getByTestId('task.labels');
+    expect(within(labels).getByRole('heading', { level: 2 })).toHaveTextContent('Labels');
+    expect(await within(labels).findByTestId('task.labels.count')).toHaveTextContent('0');
+    fireEvent.click(within(labels).getByTestId('task.labels.edit'));
+    expect(within(labels).getByTestId('task.labels.edit')).toHaveTextContent('Add label');
+    expect(await screen.findByTestId('task.labels.dialog')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('task.labels.cancel'));
+    await waitFor(() => expect(screen.queryByTestId('task.labels.dialog')).toBeNull());
   });
 });
 

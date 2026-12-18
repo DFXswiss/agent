@@ -34,12 +34,12 @@ import '../../../core/i18n/lazy/model';
 
 import {
   BUTTON,
-  CARD,
-  CARD_BODY,
-  CARD_HEAD,
-  CARD_TITLE,
   FACT_LABEL,
   FACT_VALUE,
+  PART,
+  PART_BODY,
+  PART_HEAD,
+  PART_TITLE,
   PRIMARY,
   QUIET,
   TOOLS,
@@ -94,11 +94,11 @@ export function TaskModel({ row, writer }: { readonly row: TaskRow; readonly wri
     }
   };
   return (
-    <section className={CARD} aria-labelledby={heading} data-testid="task.model">
-      <div className={CARD_HEAD}>
-        <h2 id={heading} className={CARD_TITLE}>
+    <section className={PART} aria-labelledby={heading} data-testid="task.model">
+      <div className={PART_HEAD}>
+        <h3 id={heading} className={PART_TITLE}>
           {t('model.task.heading')}
-        </h2>
+        </h3>
         {writer && owner && !editing && (
           <div className={TOOLS}>
             <button
@@ -116,7 +116,7 @@ export function TaskModel({ row, writer }: { readonly row: TaskRow; readonly wri
           </div>
         )}
       </div>
-      <div className={CARD_BODY}>
+      <div className={PART_BODY}>
         <dl className="grid min-w-0 grid-cols-1 gap-y-4">
           <div className="flex min-w-0 flex-col gap-2">
             <dt className={FACT_LABEL}>{t('model.task.chosen')}</dt>
