@@ -1,6 +1,7 @@
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { IDBFactory } from 'fake-indexeddb';
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { signIn } from '../../src/core/account/login';
 import { register } from '../../src/core/account/register';
@@ -23,6 +24,7 @@ import { MENU_ICON_IDS, ShellIcon } from '../../src/ui/shell/icons';
 import { navTarget } from '../../src/ui/shell/Nav';
 import { browserSupported, type SupportScope } from '../../src/ui/shell/support';
 import { FakeAuthenticator } from '../core/account/authenticator';
+import { WEB_DIR } from '../helpers';
 import { CONFIG, ORIGIN, SimHub } from '../core/account/hub';
 import { type makeApp, renderApp } from './harness';
 import { pushPage } from './push-page';
@@ -97,7 +99,7 @@ describe('helpers', () => {
   it('guards every route of the route table whose right is not anon (06-web.md section 2.4)', () => {
     // every `- Route:` entry with its `Right:` line; the paths are the entry's code spans that start with `/`, each
     // parameter (`:org`) as a value and the shortened forms (`…/all`) left out
-    const spec = readFileSync(new URL('../../../docs/platform/spec/06-web.md', import.meta.url), 'utf8');
+    const spec = readFileSync(join(WEB_DIR, '..', 'docs', 'platform', 'spec', '06-web.md'), 'utf8');
     const guarded: string[] = [];
     for (const entry of spec.split('\n- Route: ').slice(1)) {
       const right = /\n {2}- Right: ([^\n]*)/.exec(entry)?.[1] ?? '';
