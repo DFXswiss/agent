@@ -5,6 +5,7 @@
 // course per bucket stacked by type, and the names of people and tasks. Every figure, share, count and order is the
 // hub's answer as it is; money is shown in US dollars from the hub's micro-dollars.
 import '../../../core/i18n/lazy/costs';
+import '../../../core/i18n/lazy/calm';
 import { type ReactNode, useCallback, useId } from 'react';
 import { Link } from 'react-router-dom';
 import { formatUsd } from '../../../core/billing/billing';
@@ -24,9 +25,9 @@ import type { ChartData, Range } from '../../../core/monitoring/series';
 import { personName } from '../../names/names';
 import { Disclosure } from '../../calm/Disclosure';
 import { NameWithId } from '../../calm/NameWithId';
-import { Overview } from '../../calm/Overview';
 import { ReadState as SharedReadState, StaleFailure as SharedStaleFailure } from '../../calm/ReadState';
 import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
+import { Card } from '../../calm/Card';
 import { Meter } from '../../calm/Meter';
 import { useTableSort } from '../../calm/useTableSort';
 import { Chart } from '../../charts/Chart';
@@ -48,6 +49,11 @@ export const MAIN = PAGE;
 export const LINK = 'inline-flex min-h-11 min-w-0 items-center text-blue-800 underline [overflow-wrap:anywhere]';
 const QUIET = 'text-sm text-gray-600';
 const FIELD = 'min-h-11 min-w-0 rounded border bg-white px-2';
+/** The tiles of the card "Costs" (the design's KPI tiles: as many in a row as fit, the number at the foot). */
+const TILES =
+  'grid min-w-0 auto-rows-fr grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-2 px-4 pb-4 md:grid-cols-[repeat(auto-fit,minmax(180px,1fr))] md:gap-4';
+const TILE = 'flex min-w-0 flex-col gap-1 rounded-lg border border-gray-200 bg-white p-4';
+const TILE_VALUE = 'break-words text-xl font-bold tracking-tight md:text-[32px] md:leading-tight';
 
 /** The address of the overview of `org`. */
 export const costsPath = (org: string): string => `/o/${encodeURIComponent(org)}/costs`;
@@ -70,8 +76,82 @@ export function usePersonName(org: string): (id: string) => string {
   return useCallback((id: string) => personName(t, directory, id), [t, directory]);
 }
 
+/** The periods of the design's control (the prototype's Day, Week and Month: today, 7 days, 30 days); a chosen span
+ *  stands among them only while the address names one (a link of an earlier page), as its bucket does. */
+const DESIGN_PERIODS: readonly Range[] = PERIODS.filter((id) => id !== 'range').map((id) => ({ id }));
 const PERIOD_RANGES: readonly Range[] = PERIODS.map((id) => ({ id }));
 const BUCKET_RANGES: readonly Range[] = BUCKETS.map((id) => ({ id }));
+
+/** The pages of the cost monitoring as the prototype's tabs: the overview and its three full lists. */
+export type CostTab = 'overview' | 'models' | 'people' | 'tasks';
+const COST_TABS: readonly CostTab[] = ['overview', 'models', 'people', 'tasks'];
+
+/** The bar of the cost monitoring's pages as the prototype's: its tabs (Overview, By model, By person, By task, each with
+ *  the period of the address) at the left, the period and "Reload" at the right, wrapping below the tabs where the
+ *  row is too narrow. */
+export function CostBar(props: {
+  readonly org: string;
+  readonly current: CostTab;
+  readonly state: CostPeriodState;
+  readonly bucket: 'hour' | 'day' | null;
+  readonly refused?: PeriodField | null;
+  readonly reload?: () => void;
+}) {
+  const { t } = useI18n();
+  const base = costsPath(props.org);
+  return (
+    <div className="flex min-w-0 flex-wrap items-end justify-between gap-x-4 gap-y-2 border-b border-gray-200">
+      <nav
+        aria-label={t('costs.tabs')}
+        className="-mb-px flex min-w-0 gap-1 overflow-x-auto [scrollbar-width:none]"
+        data-testid="costs.tabs"
+      >
+        {COST_TABS.map((tab) => (
+          <Link
+            key={tab}
+            to={`${base}${tab === 'overview' ? '' : `/${tab}`}${props.state.search}`}
+            aria-current={tab === props.current ? 'page' : undefined}
+            className={`flex min-h-11 shrink-0 items-center whitespace-nowrap border-b-2 px-4 text-sm font-medium ${
+              tab === props.current
+                ? 'border-blue-700 text-gray-900'
+                : 'border-transparent text-gray-600 hover:text-gray-900'
+            }`}
+            data-testid={`costs.tab.${tab}`}
+          >
+            {t(`costs.tab.${tab}`)}
+          </Link>
+        ))}
+      </nav>
+      <div className="flex min-w-0 flex-wrap items-start gap-2 pb-2">
+        <PeriodBar state={props.state} bucket={props.bucket} refused={props.refused ?? null} />
+        {props.reload !== undefined && (
+          <button
+            type="button"
+            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-gray-300 bg-white text-gray-700 hover:bg-gray-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 md:min-h-10 md:min-w-10"
+            aria-label={t('costs.reload')}
+            onClick={props.reload}
+            data-testid="costs.bar.reload"
+          >
+            <svg
+              viewBox="0 0 16 16"
+              width="16"
+              height="16"
+              aria-hidden="true"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M13.2 8a5.2 5.2 0 1 1-1.4-3.5" />
+              <path d="M13.5 2.2V5.4H10.3" />
+            </svg>
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
 
 /** The hub's refusal of a field of the period, said at that field (`id` names it for `aria-describedby`). */
 function Refusal({ field, id }: { readonly field: PeriodField; readonly id: string }) {
@@ -134,14 +214,14 @@ export function PeriodBar({
     <div className="flex min-w-0 flex-col gap-2" data-testid="costs.period" data-period={state.period}>
       <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
         <RangeSwitch
-          ranges={PERIOD_RANGES}
+          ranges={state.period === 'range' ? PERIOD_RANGES : DESIGN_PERIODS}
           value={{ id: state.period }}
           onChange={(id) => state.setPeriod(id as CostPeriod)}
           testId="costs.period"
           label={t('costs.period.label')}
           text={(id) => t(`costs.period.${id}`)}
         />
-        {state.period !== '30d' && (
+        {state.period !== '30d' && state.bucket !== null && (
           <span className="flex flex-wrap items-center gap-1" data-testid="costs.bucket">
             <span className={QUIET} aria-hidden="true">
               {t('costs.bucket.label')}
@@ -316,16 +396,18 @@ export function Headline({ view }: { readonly view: CostView }) {
   const computedTitle = t('costs.computed.title');
   const without = totals.withoutTask;
   return (
-    <div className="flex min-w-0 flex-col gap-2" data-testid="costs.headline">
-      <dl className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2">
-        <div className="min-w-0 rounded-lg border border-gray-200 bg-white p-4" data-testid="costs.real">
+    // the prototype's card "Costs" with its figures as tiles: real and computed costs (never added), the tokens and the
+    // tasks, each the hub's
+    <Card title={t('costs.figures')} testId="costs.headline">
+      <dl className={TILES}>
+        <div className={TILE} data-testid="costs.real">
           <dt className="flex items-center gap-1 text-sm text-gray-700">
             <span data-testid="costs.real.label">{realTitle}</span>
             <CostInfo title={realTitle} testId="costs.real.info">
               <RealFormula view={view} />
             </CostInfo>
           </dt>
-          <dd className="break-words text-2xl font-semibold" data-testid="costs.real.value">
+          <dd className={TILE_VALUE} data-testid="costs.real.value">
             {money(totals.realMicroUsd)}
           </dd>
           {without !== null && without.realMicroUsd > 0 && (
@@ -339,27 +421,35 @@ export function Headline({ view }: { readonly view: CostView }) {
             </dd>
           )}
         </div>
-        <div className="min-w-0 rounded-lg border border-gray-200 bg-white p-4" data-testid="costs.computed">
+        <div className={TILE} data-testid="costs.computed">
           <dt className="flex items-center gap-1 text-sm text-gray-700">
             <span data-testid="costs.computed.label">{computedTitle}</span>
             <CostInfo title={computedTitle} testId="costs.computed.info">
               <ComputedFormula view={view} />
             </CostInfo>
           </dt>
-          <dd className="break-words text-2xl font-semibold" data-testid="costs.computed.value">
+          <dd className={TILE_VALUE} data-testid="costs.computed.value">
             {money(totals.computedMicroUsd)}
           </dd>
+        </div>
+        <div className={TILE} data-testid="costs.tokens">
+          <dt className="text-sm text-gray-700">{t('costs.col.tokens')}</dt>
+          <dd className={TILE_VALUE}>{formatCompact(totals.tokens, locale)}</dd>
           <dd className={QUIET} data-testid="costs.quantities">
             {t('costs.quantities', { tokens: formatCompact(totals.tokens, locale) })}
           </dd>
         </div>
+        <div className={TILE} data-testid="costs.tasks-count">
+          <dt className="text-sm text-gray-700">{t('costs.col.tasks')}</dt>
+          <dd className={TILE_VALUE}>{totals.tasks === null ? '–' : formatNumber(totals.tasks, locale)}</dd>
+        </div>
       </dl>
       {view.recordedSince !== null && view.from < view.recordedSince && (
-        <p className={QUIET} data-testid="costs.spread">
+        <p className={`${QUIET} px-4 pb-4`} data-testid="costs.spread">
           {t('costs.spread', { time: time(view.recordedSince) })}
         </p>
       )}
-    </div>
+    </Card>
   );
 }
 
@@ -534,32 +624,64 @@ export const modelKey = (row: ModelRow): string => row.modelId ?? '';
 /** The split by model of the token costs: the hub's rows, the first `MODELS_SHOWN`, then "Show all {n}" (n: the
  *  hub's `models_count`, the models with tokens or a charge in the span, before the hub's cut) to the full list
  *  `allTo`. */
-function Models({ view, allTo }: { readonly view: CostView; readonly allTo: string }) {
+function ModelsTable({ view, allTo }: { readonly view: CostView; readonly allTo: string }) {
   const { t, locale } = useI18n();
   const columns = useModelColumns();
   // a head orders the first rows the overview shows (the hub's order without a choice)
   const sorted = useTableSort(columns, view.models.slice(0, MODELS_SHOWN), { locale });
+  if (view.models.length === 0)
+    return (
+      <p className={`${QUIET} px-4 pb-4`} data-testid="costs.models.none">
+        {t('costs.models.none')}
+      </p>
+    );
+  return (
+    <>
+      <ResponsiveTable
+        label={t('costs.models.title')}
+        columns={columns}
+        rows={sorted.rows}
+        getKey={modelKey}
+        limit={MODELS_SHOWN}
+        sort={sorted.sort}
+        onSort={sorted.onSort}
+        testId="costs.models.table"
+      />
+      {view.modelsCount > MODELS_SHOWN && (
+        <div className="border-t border-gray-200 px-4 py-2">
+          <Link
+            className="inline-flex min-h-11 items-center text-sm font-medium text-blue-800 hover:underline md:min-h-8"
+            to={allTo}
+            data-testid="costs.models.overview.show-all"
+            data-total={view.modelsCount}
+          >
+            {t('calm.overview.show-all', { count: formatNumber(view.modelsCount, locale) })}
+          </Link>
+        </div>
+      )}
+    </>
+  );
+}
+
+/** The split by model of the token costs as the prototype's card "By model": the hub's rows, the first `MODELS_SHOWN`,
+ *  then "Show all {n}" (n: the hub's `models_count`) to the full list `allTo`. */
+export function ModelsCard({ view, allTo }: { readonly view: CostView; readonly allTo: string }) {
+  const { t } = useI18n();
+  return (
+    <section className="min-w-0" data-testid="costs.models">
+      <Card title={t('costs.models.title')} count={view.modelsCount}>
+        <ModelsTable view={view} allTo={allTo} />
+      </Card>
+    </section>
+  );
+}
+
+/** The split by model in "By cost type" of a person's page: closed until asked for. */
+function Models({ view, allTo }: { readonly view: CostView; readonly allTo: string }) {
+  const { t } = useI18n();
   return (
     <Disclosure summary={t('costs.models.title')} urlKey="models" testId="costs.models">
-      {view.models.length === 0 ? (
-        <p className={QUIET} data-testid="costs.models.none">
-          {t('costs.models.none')}
-        </p>
-      ) : (
-        <Overview total={view.modelsCount} limit={MODELS_SHOWN} allTo={allTo} testId="costs.models.overview">
-          <ResponsiveTable
-            label={t('costs.models.title')}
-            columns={columns}
-            rows={sorted.rows}
-            getKey={modelKey}
-            limit={MODELS_SHOWN}
-            sort={sorted.sort}
-            onSort={sorted.onSort}
-            card
-            testId="costs.models.table"
-          />
-        </Overview>
-      )}
+      <ModelsTable view={view} allTo={allTo} />
     </Disclosure>
   );
 }
@@ -578,7 +700,16 @@ export function Truncated({ cap, testId }: { readonly cap: number | null; readon
 /** "By cost type": the computed and the real split, each with amount, share, quantity; tokens by model and the
  *  quantities on request. `modelsTo`: the full list of the models. The disclosure that holds it names it; the section
  *  carries the name for assistive technology. */
-export function ByType({ view, modelsTo }: { readonly view: CostView; readonly modelsTo: string }) {
+export function ByType({
+  view,
+  modelsTo,
+  models = true,
+}: {
+  readonly view: CostView;
+  readonly modelsTo: string;
+  /** The split by model inside (a person's page); the overview shows it as a card of its own. */
+  readonly models?: boolean;
+}) {
   const { t } = useI18n();
   return (
     <section className="flex min-w-0 flex-col gap-4" aria-label={t('costs.types.title')} data-testid="costs.types">
@@ -586,7 +717,7 @@ export function ByType({ view, modelsTo }: { readonly view: CostView; readonly m
       <TypeList view={view} rows={view.byType.computed} kind="computed" />
       <p className="text-sm font-medium text-gray-700">{t('costs.types.real')}</p>
       <TypeList view={view} rows={view.byType.real} kind="real" />
-      <Models view={view} allTo={modelsTo} />
+      {models && <Models view={view} allTo={modelsTo} />}
       <Quantities view={view} />
     </section>
   );

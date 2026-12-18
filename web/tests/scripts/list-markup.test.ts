@@ -546,8 +546,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   // the cost monitoring (ADR-1010): its people, tasks and models are OverviewLists and WindowedLists
   'src/ui/screens/costs/parts.tsx': {
-    count: 1,
-    reason: 'the cost types of one kind (a closed list: at most six computed, two real)',
+    count: 2,
+    reason:
+      'the cost types of one kind (a closed list: at most six computed, two real) and the four tabs of the cost ' +
+      'monitoring (a closed list)',
   },
   // the AI value overview (ADR-1164): its tasks, people, models and subscriptions are OverviewLists and WindowedLists
   'src/ui/screens/costs/value/parts.tsx': {

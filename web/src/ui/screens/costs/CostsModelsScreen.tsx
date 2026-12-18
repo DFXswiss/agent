@@ -9,7 +9,7 @@ import { MODEL_SORTS, type ModelRow, type ModelSort } from '../../../core/costs/
 import { FullListPage } from '../../calm/FullListPage';
 import { useI18n } from '../../i18n';
 import { modelAttributes, ModelLine, useHubSort, ModelHead } from './lists';
-import { costsPath, modelKey, PeriodBar, ReadState, StaleFailure, Truncated } from './parts';
+import { CostBar, costsPath, modelKey, ReadState, StaleFailure, Truncated } from './parts';
 import { useCostOverview, useCostPeriod } from './useCosts';
 
 export function CostsModelsScreen() {
@@ -36,7 +36,14 @@ export function CostsModelsScreen() {
       page={50}
       intro={
         <>
-          <PeriodBar state={state} bucket={answer?.bucket ?? null} refused={read.refused} />
+          <CostBar
+            org={org}
+            current="models"
+            state={state}
+            bucket={answer?.bucket ?? null}
+            refused={read.refused}
+            reload={read.reload}
+          />
           <StaleFailure read={read} />
           {answer?.modelsTruncated === true && <Truncated cap={answer.limits.models} testId="costs.models.truncated" />}
         </>

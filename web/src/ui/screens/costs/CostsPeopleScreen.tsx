@@ -18,7 +18,7 @@ import {
   usePeople,
   PersonHead,
 } from './lists';
-import { costsPath, PeriodBar, ReadState, StaleFailure, Truncated } from './parts';
+import { CostBar, costsPath, ReadState, StaleFailure, Truncated } from './parts';
 import { useCostOverview, useCostPeriod } from './useCosts';
 
 export function CostsPeopleScreen() {
@@ -45,7 +45,14 @@ export function CostsPeopleScreen() {
       page={50}
       intro={
         <>
-          <PeriodBar state={state} bucket={answer?.bucket ?? null} refused={read.refused} />
+          <CostBar
+            org={org}
+            current="people"
+            state={state}
+            bucket={answer?.bucket ?? null}
+            refused={read.refused}
+            reload={read.reload}
+          />
           <StaleFailure read={read} />
           {answer?.peopleTruncated === true && <Truncated cap={answer.limits.people} testId="costs.people.truncated" />}
         </>

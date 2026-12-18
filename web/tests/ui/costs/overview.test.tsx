@@ -66,8 +66,11 @@ describe('the overview of the costs', () => {
     expect(paramsOf(targets()[0]!)).toEqual({ period: 'today', tz: localTimeZone() });
     expect(targets()[0]!.startsWith(`/v1/orgs/${ORG}/costs?`)).toBe(true);
     expect(screen.getByTestId('costs.period.today')).toHaveAttribute('aria-checked', 'true');
-    // the hub's bucket is the one checked
-    expect(screen.getByTestId('costs.bucket.day')).toHaveAttribute('aria-checked', 'true');
+    // the prototype's control: no bucket to choose while the address names none (the hub chooses it)
+    expect(screen.queryByTestId('costs.bucket')).toBeNull();
+    // the prototype's tabs of the same pages
+    expect(screen.getByTestId('costs.tab.overview')).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByTestId('costs.tab.models')).toHaveAttribute('href', `${COSTS}/models`);
   });
 
   it.each([
@@ -150,15 +153,15 @@ describe('the overview of the costs', () => {
     }
   });
 
-  it('keeps the split by type and the course closed until asked for, and opens each in the address', async () => {
+  it('shows the course and the three tables as the prototype, the split by type closed until asked for', async () => {
     const { address } = open(COSTS, () => overview());
     await waitFor(() => expect(screen.getByTestId('costs.headline')).toBeInTheDocument());
-    // the compact overview: figures, people, tasks; the details closed (C6 of 06-web.md section 12.3c)
-    for (const detail of ['costs.types-detail', 'costs.course-detail'])
-      expect(screen.getByTestId(`${detail}.toggle`)).toHaveAttribute('aria-expanded', 'false');
+    // the prototype's overview: the figures, the chart, the tables by model, person and task; the split by type closed
+    expect(screen.getByTestId('costs.types-detail.toggle')).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryByTestId('costs.types')).toBeNull();
-    expect(screen.queryByTestId('costs.course')).toBeNull();
-    expect(screen.queryAllByTestId('monitoring.chart')).toEqual([]);
+    expect(screen.getByTestId('costs.course')).toBeVisible();
+    expect(screen.getAllByTestId('monitoring.chart')).toHaveLength(2);
+    expect(screen.getByTestId('costs.models.table')).toBeVisible();
     expect(screen.getByTestId('costs.people.list')).toBeVisible();
     expect(screen.getByTestId('costs.tasks.list')).toBeVisible();
     expect(screen.getByTestId('costs.types-detail.toggle')).toHaveTextContent('By cost type');
@@ -167,9 +170,6 @@ describe('the overview of the costs', () => {
     // the disclosure names the section: no second heading inside it
     expect(within(screen.getByTestId('costs.types')).queryByRole('heading', { level: 2 })).toBeNull();
     expect(address()).toBe(`${COSTS}?types=1`);
-    fireEvent.click(screen.getByTestId('costs.course-detail.toggle'));
-    expect(screen.getAllByTestId('monitoring.chart')).toHaveLength(2);
-    expect(address()).toBe(OPEN);
   });
 
   it('splits the costs by type with the hub shares and explains each type', async () => {
@@ -210,18 +210,15 @@ describe('the overview of the costs', () => {
   });
 
   it('opens the models and the quantities on request, with the quantity without a price', async () => {
-    const { address } = open(OPEN, () => overview());
+    open(OPEN, () => overview());
     await waitFor(() => expect(screen.getByTestId('costs.models')).toBeInTheDocument());
-    expect(screen.queryByTestId('costs.models.table')).toBeNull();
-    // two models: no "Show all"
+    // the card "By model", open as the prototype's; two models: no "Show all"
     expect(screen.queryByTestId('costs.models.overview.show-all')).toBeNull();
-    fireEvent.click(screen.getByTestId('costs.models.toggle'));
     const models = within(screen.getByTestId('costs.models.table')).getAllByTestId('costs.models.table.row');
     expect(models.map((row) => row.textContent)).toEqual([
       expect.stringContaining('model-large'),
       expect.stringContaining('Model not known'),
     ]);
-    expect(address()).toContain('models=1');
     fireEvent.click(screen.getByTestId('costs.quantities-detail.toggle'));
     expect(screen.getByTestId('costs.type.unpriced')).toHaveTextContent('5.5 GiB without a price');
     // the kind as a label of its own
@@ -258,7 +255,6 @@ describe('the overview of the costs', () => {
   it('says when the span has no tokens', async () => {
     open(OPEN, () => ({ ...overview(), models: [] }));
     await waitFor(() => expect(screen.getByTestId('costs.models')).toBeInTheDocument());
-    fireEvent.click(screen.getByTestId('costs.models.toggle'));
     expect(screen.getByTestId('costs.models.none')).toHaveTextContent('No tokens in this period.');
   });
 
@@ -330,7 +326,6 @@ describe('the overview of the costs', () => {
     expect(within(charts[1]!).getByRole('heading')).toHaveTextContent('Real costs per hour');
     fireEvent.click(within(charts[0]!).getByTestId('monitoring.chart.table-toggle'));
     expect(within(charts[0]!).getByRole('table')).toHaveTextContent('Dec 10, 2026, 12:00 AM');
-    expect(screen.getByTestId('costs.bucket.hour')).toHaveAttribute('aria-checked', 'true');
     fireEvent.click(screen.getByTestId('costs.computed.info'));
     const computed = screen.getByTestId('costs.computed.info.text');
     expect(within(computed).queryByTestId('costs.rates.bases')).toBeNull();
@@ -399,26 +394,11 @@ describe('the overview of the costs', () => {
     await waitFor(() => expect(targets()).toHaveLength(2));
     expect(paramsOf(targets()[1]!)).toMatchObject({ period: '7d' });
     expect(address()).toBe(`${COSTS}?period=7d`);
-    fireEvent.click(screen.getByTestId('costs.bucket.hour'));
-    await waitFor(() => expect(targets()).toHaveLength(3));
-    expect(paramsOf(targets()[2]!)).toMatchObject({ period: '7d', bucket: 'hour' });
-    expect(screen.getByTestId('costs.bucket.hour')).toHaveAttribute('aria-checked', 'true');
-    // 30 days: no hour buckets to choose, the bucket of the former period goes
+    // Month: the 30 days
     fireEvent.click(screen.getByTestId('costs.period.30d'));
-    await waitFor(() => expect(targets()).toHaveLength(4));
-    expect(paramsOf(targets()[3]!)).toEqual({ period: '30d', tz: localTimeZone() });
+    await waitFor(() => expect(targets()).toHaveLength(3));
+    expect(paramsOf(targets()[2]!)).toEqual({ period: '30d', tz: localTimeZone() });
     expect(screen.queryByTestId('costs.bucket')).toBeNull();
-    // a chosen span: the two fields, sent as header times
-    fireEvent.click(screen.getByTestId('costs.period.range'));
-    await waitFor(() => expect(targets()).toHaveLength(5));
-    expect(paramsOf(targets()[4]!).period).toBe('range');
-    fireEvent.change(screen.getByTestId('costs.from'), { target: { value: '2026-12-01T08:00' } });
-    await waitFor(() => expect(targets()).toHaveLength(6));
-    expect(paramsOf(targets()[5]!).from).toBe(new Date(2026, 11, 1, 8, 0).toISOString());
-    fireEvent.change(screen.getByTestId('costs.to'), { target: { value: '2026-12-02T20:00' } });
-    await waitFor(() => expect(targets()).toHaveLength(7));
-    expect(paramsOf(targets()[6]!).to).toBe(new Date(2026, 11, 2, 20, 0).toISOString());
-    expect(address()).toBe(`${COSTS}?period=range&from=2026-12-01T08%3A00&to=2026-12-02T20%3A00`);
     // back to the default: the address is clean again
     fireEvent.click(screen.getByTestId('costs.period.today'));
     await waitFor(() => expect(address()).toBe(COSTS));

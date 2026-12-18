@@ -1,9 +1,9 @@
 {
   "title": "Kosten",
   "period.label": "Zeitraum",
-  "period.today": "Heute",
-  "period.7d": "7 Tage",
-  "period.30d": "30 Tage",
+  "period.today": "Tag",
+  "period.7d": "Woche",
+  "period.30d": "Monat",
   "period.range": "Eigener",
   "bucket.label": "Pro",
   "bucket.hour": "Stunde",
@@ -121,5 +121,12 @@
   "person.none": "Kein Task dieser Person hat Kosten in diesem Zeitraum.",
   "row.real": "Echt {amount}",
   "row.computed": "Berechnet {amount}",
-  "quotas": "Abo-Kontingente sind keine Kosten: wer wie viel verbraucht hat"
+  "quotas": "Abo-Kontingente sind keine Kosten: wer wie viel verbraucht hat",
+  "tabs": "Kosten",
+  "tab.overview": "Übersicht",
+  "tab.models": "Nach Modell",
+  "tab.people": "Nach Person",
+  "tab.tasks": "Nach Task",
+  "figures": "Kosten",
+  "reload": "Neu laden"
 }

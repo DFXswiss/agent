@@ -30,7 +30,7 @@ import {
   usePersonColumns,
   useTaskColumns,
 } from './lists';
-import { ByType, costsPath, Course, Headline, MAIN, PeriodBar, ReadState } from './parts';
+import { ByType, CostBar, costsPath, Course, Headline, MAIN, ModelsCard, ReadState } from './parts';
 import { useCostOverview, useCostPeriod } from './useCosts';
 
 /** The rows of each list on the overview (at most 10, ADR-796; five keep the page within its height, C2). */
@@ -126,7 +126,14 @@ export function CostsScreen() {
         }
         testId="costs.head"
       />
-      <PeriodBar state={state} bucket={answer?.bucket ?? null} refused={read.refused} />
+      <CostBar
+        org={org}
+        current="overview"
+        state={state}
+        bucket={answer?.bucket ?? null}
+        refused={read.refused}
+        reload={read.reload}
+      />
       <ReadState read={read} asked={state.query !== null} />
       {answer !== null && (
         <>
@@ -136,7 +143,16 @@ export function CostsScreen() {
             </p>
           )}
           <Headline view={answer} />
-          <div className="grid min-w-0 grid-cols-1 gap-4 md:gap-6 lg:grid-cols-2">
+          {/* the course per bucket in a card of its own, open as the prototype's chart */}
+          <section className="min-w-0" data-testid="costs.course-card">
+            <Card title={t('costs.course.title')}>
+              <div className="px-4 pb-4">
+                <Course view={answer} />
+              </div>
+            </Card>
+          </section>
+          <ModelsCard view={answer} allTo={`${base}/models${state.search}`} />
+          <div className="flex min-w-0 flex-col gap-4 md:gap-6">
             <CostList
               title={t('costs.people.title')}
               label={t('costs.people.list')}
@@ -165,10 +181,7 @@ export function CostsScreen() {
           </div>
           {/* the details, closed until asked for (C6 of section 12.3c); the address keeps them open for a link */}
           <Disclosure summary={t('costs.types.title')} urlKey="types" testId="costs.types-detail">
-            <ByType view={answer} modelsTo={`${base}/models${state.search}`} />
-          </Disclosure>
-          <Disclosure summary={t('costs.course.title')} urlKey="course" testId="costs.course-detail">
-            <Course view={answer} />
+            <ByType view={answer} modelsTo={`${base}/models${state.search}`} models={false} />
           </Disclosure>
         </>
       )}

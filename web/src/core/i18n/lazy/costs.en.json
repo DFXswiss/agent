@@ -1,9 +1,9 @@
 {
   "title": "Costs",
   "period.label": "Period",
-  "period.today": "Today",
-  "period.7d": "7 days",
-  "period.30d": "30 days",
+  "period.today": "Day",
+  "period.7d": "Week",
+  "period.30d": "Month",
   "period.range": "Custom",
   "bucket.label": "Per",
   "bucket.hour": "Hour",
@@ -121,5 +121,12 @@
   "person.none": "No task of this person has costs in this period.",
   "row.real": "Real {amount}",
   "row.computed": "Computed {amount}",
-  "quotas": "Subscription quotas are no costs: who used how much"
+  "quotas": "Subscription quotas are no costs: who used how much",
+  "tabs": "Costs",
+  "tab.overview": "Overview",
+  "tab.models": "By model",
+  "tab.people": "By person",
+  "tab.tasks": "By task",
+  "figures": "Costs",
+  "reload": "Reload"
 }

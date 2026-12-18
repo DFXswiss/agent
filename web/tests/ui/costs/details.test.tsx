@@ -35,8 +35,9 @@ describe('the period switch', () => {
     await waitFor(() => expect(targets()).toHaveLength(1));
     const group = screen.getByRole('radiogroup', { name: 'Period' });
     const buttons = within(group).getAllByRole('radio');
-    expect(buttons.map((button) => button.textContent)).toEqual(['Today', '7 days', '30 days', 'Custom']);
-    expect(buttons.map((button) => button.tabIndex)).toEqual([0, -1, -1, -1]);
+    // the prototype's Day, Week and Month (today, 7 and 30 days); a chosen span only for an address that names one
+    expect(buttons.map((button) => button.textContent)).toEqual(['Day', 'Week', 'Month']);
+    expect(buttons.map((button) => button.tabIndex)).toEqual([0, -1, -1]);
     fireEvent.keyDown(buttons[0]!, { key: 'ArrowRight' });
     await waitFor(() => expect(address()).toBe(`${COSTS}?period=7d`));
     expect(screen.getByTestId('costs.period.7d')).toHaveFocus();
@@ -44,20 +45,24 @@ describe('the period switch', () => {
     fireEvent.keyDown(screen.getByTestId('costs.period.7d'), { key: 'ArrowLeft' });
     await waitFor(() => expect(address()).toBe(COSTS));
     fireEvent.keyDown(screen.getByTestId('costs.period.today'), { key: 'ArrowUp' });
-    await waitFor(() => expect(address()).toContain('period=range'));
+    await waitFor(() => expect(address()).toBe(`${COSTS}?period=30d`));
     // another key does nothing
-    fireEvent.keyDown(screen.getByTestId('costs.period.range'), { key: 'Enter' });
-    expect(address()).toContain('period=range');
+    fireEvent.keyDown(screen.getByTestId('costs.period.30d'), { key: 'Enter' });
+    expect(address()).toBe(`${COSTS}?period=30d`);
   });
 
-  it('names its bucket group and has its first button as the tab stop while the hub has named none', async () => {
-    const { address } = open(COSTS, () => new Promise(() => undefined));
+  it('shows the bucket only for an address that names one, as a group of its own', async () => {
+    const { address } = open(`${COSTS}?bucket=hour`, () => new Promise(() => undefined));
     const group = await screen.findByRole('radiogroup', { name: 'Per' });
     const buttons = within(group).getAllByRole('radio');
-    expect(buttons.map((button) => button.getAttribute('aria-checked'))).toEqual(['false', 'false']);
-    expect(buttons.map((button) => button.tabIndex)).toEqual([0, -1]);
+    expect(buttons.map((button) => button.getAttribute('aria-checked'))).toEqual(['true', 'false']);
     fireEvent.keyDown(buttons[0]!, { key: 'ArrowDown' });
     await waitFor(() => expect(address()).toBe(`${COSTS}?bucket=day`));
+    cleanup();
+    // without one the prototype's control stands alone
+    open(COSTS, () => new Promise(() => undefined));
+    await screen.findByRole('radiogroup', { name: 'Period' });
+    expect(screen.queryByRole('radiogroup', { name: 'Per' })).toBeNull();
   });
 });
 
