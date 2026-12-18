@@ -476,8 +476,9 @@ def test_a_held_audit_lock_answers_the_delivery_busy_and_writes_nothing(ops: Ops
     """Review 2 finding 8 of #1490: the audit row of `store.delivered` waits for the global audit lock as well; while
     another transaction holds it, the report answers `503` with `Retry-After` and writes nothing, as for a held task
     row, and the device's next report is taken. The pipeline's own `request.refused` row of the `503` waits for the
-    audit lock in a transaction of its own (`agent_hub.http.writelog.settle`), so the holder lets it go after the
-    route's 50 ms have long passed: a route that still waited would then write and answer `200`."""
+    audit lock in a transaction of its own (`agent_hub.http.writelog.settle`), so the holder lets it go once a wait
+    for its lock has outlasted the route's 50 ms (60 ms): a route that still waited would then write and answer
+    `200`."""
     scene = _incident(ops)
     notice = _woken(ops, scene)
     audits = len(audit_rows(ops.desk, "task.supervision"))
