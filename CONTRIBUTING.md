@@ -345,6 +345,25 @@ This repository contains only what belongs to it and describes only the current 
 
 This section is the single allowed mention of a private repository in this repository.
 
+## Priority 1 owner rules
+
+Mandatory owner rules of priority 1 for DFXswiss/agent, in the owner's words:
+
+- The Agent frontend may access only the Agent API for data and operations.
+  This applies to every view, including live dashboards.
+  Never call GitHub, other external services, a local proxy or an alternative data source from the frontend.
+  The hub performs external synchronization in the background and serves the results through the Agent API.
+- Every Agent API endpoint must always respond within 100 ms on every individual request.
+  Every underlying database statement must also stay within 100 ms.
+  Measure at the hub per ADR-1191.
+  Averages and percentiles never excuse a violation.
+  Preserve stricter existing limits.
+  Move longer work out of the request path and expose its status through the Agent API.
+  Treat any overrun as a priority 1 defect.
+  Never conceal it with a timeout, an error response or a raised limit.
+
+The sections "The frontend shows what the database holds", "Every page within 100 ms" and "Every hub call within 100 ms" below apply these rules; where they are stricter, they stay as they are.
+
 ## The frontend shows what the database holds
 
 Owner rule of 2026-12-10, binding for `web/`, `native/` and the hub routes they read: "Das Frontend zeigt an, was in der Datenbank steht.
@@ -352,6 +371,7 @@ Punkt.
 Nichts anderes.
 Wenn das heute nicht der Fall ist, dann ist das ein Bug."
 
+- The client reads data and runs operations only through the Agent API, in every view including live dashboards; it never calls GitHub, another external service, a local proxy or another data source ("Priority 1 owner rules" above).
 - Every value a page shows comes from the hub's answer, and the hub reads it from the database at request time.
   The hub answers from no in-memory copy that can differ from the database.
 - The client computes no figure, total, count or state of its own, keeps no copy of a hub answer across loads (no module-level or `WeakMap` cache, no "kept answer" reused by version), and reloads everything it shows with the data, also what it loaded once before.
@@ -382,6 +402,7 @@ Owner rule of 2026-12-14 ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), [ADR-11
 - Only the owner exempts a call; until the owner decides, the calls ADR-1191 section 5 lists by name are open in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen).
   Being listed there is no exemption.
 - A call over the bound is a bug, fixed in a pull request of its own with the figures before and after, never behind a feature switch.
+- Such a bug is a priority 1 defect and is never concealed with a timeout, an error response or a raised limit; longer work leaves the request path and the Agent API shows its status ("Priority 1 owner rules" above).
 - Which calls are open and what a pull request that touches a call must show is stated in ADR-1191 section 6.
 - The inventory [hub-call-inventory.md](docs/platform/hub-call-inventory.md) lists every route of the hub with its state and every known violation with its figures and the pull request that repairs it (ADR-1191 section 7).
   `tests/platform/test_hub_call_inventory.py` fails on a route it does not list; a pull request that measures or repairs a call updates the call's entry there.
