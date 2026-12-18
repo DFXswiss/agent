@@ -1,11 +1,15 @@
 """Routes of merge grants, merge requests and the merge freeze (ADR-1660; feature `merge_requests`):
 
 - `GET /v1/workgroups/{wg}/merge-grants` (`wg:read`), `POST /v1/workgroups/{wg}/merge-grants` and
-  `POST /v1/workgroups/{wg}/merge-grants/{grant}/revoke` (`org:admin`, never a session): `grants`.
+  `POST /v1/workgroups/{wg}/merge-grants/{grant}/revoke` (`org:member` and a live merge manager, never a session):
+  `grants`.
 - `GET /v1/workgroups/{wg}/merge-requests` (`wg:read`), `POST /v1/workgroups/{wg}/merge-requests` and
   `POST /v1/workgroups/{wg}/merge-requests/{request}/cancel` (`wg:write`, never a session): `requests`.
-- `GET /v1/orgs/{org}/merge-freeze` (`org:member`) and `PUT /v1/orgs/{org}/merge-freeze` (`org:admin`, never a
-  session): `freeze`.
+- `GET /v1/orgs/{org}/merge-freeze` (`org:member`) and `PUT /v1/orgs/{org}/merge-freeze` (`org:member` and a live
+  merge manager, never a session): `freeze`.
+- `GET /v1/orgs/{org}/merge-managers` (`org:member`), `POST /v1/orgs/{org}/merge-managers` and
+  `POST /v1/orgs/{org}/merge-managers/{manager}/end` (`org:admin`, never a session): `managers` (owner decision of
+  2026-12-18: a dedicated right to set grants and freeze merges).
 
 An agent that acts as a session (`modes.choice.session_agent`) is refused `403 mode_needs_instruction` on every write;
 the user's hosted orchestrator acts for its user (ADR-1528). Every route reads and writes the hub's own tables only.
@@ -22,8 +26,8 @@ from agent_hub.crypto.encoding import parse_time
 from agent_hub.features import MERGE_REQUESTS
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
-from agent_hub.merging import freeze, grants, requests
-from agent_hub.merging.models import FreezeRequest, GrantRequest, MergeRequestBody
+from agent_hub.merging import freeze, grants, managers, requests
+from agent_hub.merging.models import FreezeRequest, GrantRequest, ManagerRequest, MergeRequestBody
 from agent_hub.modes.choice import session_agent
 from agent_hub.workgroups.routes import path_id
 
@@ -31,6 +35,7 @@ router = HubRouter()
 GRANTS = "/v1/workgroups/{wg}/merge-grants"
 REQUESTS = "/v1/workgroups/{wg}/merge-requests"
 FREEZE = "/v1/orgs/{org}/merge-freeze"
+MANAGERS = "/v1/orgs/{org}/merge-managers"
 
 
 def _grants(context: HubContext, user: UUID, wg: UUID) -> dict[str, Any]:
@@ -59,7 +64,7 @@ def _create_grant(context: HubContext, principal: Principal, wg: UUID, body: Gra
         )
 
 
-@router.post(GRANTS, auth="browser", right="org:admin", feature=MERGE_REQUESTS)
+@router.post(GRANTS, auth="browser", right="org:member", feature=MERGE_REQUESTS)
 async def post_merge_grant(
     context: Context, principal: CurrentPrincipal, wg: str, body: GrantRequest
 ) -> dict[str, Any]:
@@ -74,7 +79,7 @@ def _revoke_grant(context: HubContext, principal: Principal, wg: UUID, grant: UU
         )
 
 
-@router.post(GRANTS + "/{grant}/revoke", auth="browser", right="org:admin", feature=MERGE_REQUESTS)
+@router.post(GRANTS + "/{grant}/revoke", auth="browser", right="org:member", feature=MERGE_REQUESTS)
 async def post_merge_grant_revoke(context: Context, principal: CurrentPrincipal, wg: str, grant: str) -> dict[str, Any]:
     return await asyncio.to_thread(_revoke_grant, context, principal, path_id(wg), path_id(grant))
 
@@ -149,8 +154,52 @@ def _put_freeze(context: HubContext, principal: Principal, org: UUID, body: Free
         )
 
 
-@router.put(FREEZE, auth="browser", right="org:admin", feature=MERGE_REQUESTS)
+@router.put(FREEZE, auth="browser", right="org:member", feature=MERGE_REQUESTS)
 async def put_merge_freeze(
     context: Context, principal: CurrentPrincipal, org: str, body: FreezeRequest
 ) -> dict[str, Any]:
     return await asyncio.to_thread(_put_freeze, context, principal, path_id(org), body)
+
+
+def _managers(context: HubContext, user: UUID, org: UUID) -> dict[str, Any]:
+    with context.pool.connection() as connection:
+        return managers.list_managers(connection, user, org)
+
+
+@router.get(MANAGERS, auth="browser", right="org:member", read_resource="org.merge_managers", feature=MERGE_REQUESTS)
+async def get_merge_managers(context: Context, principal: CurrentPrincipal, org: str) -> dict[str, Any]:
+    return await asyncio.to_thread(_managers, context, cast(UUID, principal.principal_id), path_id(org))
+
+
+def _appoint(context: HubContext, principal: Principal, org: UUID, body: ManagerRequest) -> dict[str, Any]:
+    with context.pool.connection() as connection, connection.transaction():
+        return managers.appoint(
+            connection,
+            cast(UUID, principal.principal_id),
+            org,
+            person=UUID(body.person_id),
+            now=context.clock(),
+            session=session_agent(connection, principal),
+        )
+
+
+@router.post(MANAGERS, auth="browser", right="org:admin", feature=MERGE_REQUESTS)
+async def post_merge_manager(
+    context: Context, principal: CurrentPrincipal, org: str, body: ManagerRequest
+) -> dict[str, Any]:
+    return await asyncio.to_thread(_appoint, context, principal, path_id(org), body)
+
+
+def _end_manager(context: HubContext, principal: Principal, org: UUID, manager: UUID) -> dict[str, Any]:
+    with context.pool.connection() as connection, connection.transaction():
+        session = session_agent(connection, principal)
+        return managers.end(
+            connection, cast(UUID, principal.principal_id), org, manager, now=context.clock(), session=session
+        )
+
+
+@router.post(MANAGERS + "/{manager}/end", auth="browser", right="org:admin", feature=MERGE_REQUESTS)
+async def post_merge_manager_end(
+    context: Context, principal: CurrentPrincipal, org: str, manager: str
+) -> dict[str, Any]:
+    return await asyncio.to_thread(_end_manager, context, principal, path_id(org), path_id(manager))

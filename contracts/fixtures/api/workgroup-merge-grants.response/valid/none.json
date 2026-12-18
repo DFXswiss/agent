@@ -1,4 +1,5 @@
 {
   "grants": [],
-  "cut": false
+  "cut": false,
+  "can_manage": false
 }

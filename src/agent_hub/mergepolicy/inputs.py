@@ -7,9 +7,12 @@ The hub's reader builds auto-merge's facts of a head (`agent_hub.automerge.hubfa
   (`agent_hub.mergepolicy.profile`): `a38.exclude` and the lifecycle's `enabled`, `auto_ready` and
   `required_workflows`; `{}` without the file. The facts are built only when the file reads (`hubfacts.Unbuilt`
   `config_invalid`), so a kept `config` is always the trusted one of the build.
-- `release_gate`: the state of every check the rulesets of the base require on the head (`required_contexts`,
-  `gate_state`; `assess.RELEASE_GATE_STATES`), for example `release gate` of `main`, which closes ADR-1658 D-6; null
-  when the rules of the base (every page of them) or the checks of the head did not read completely.
+- `release_gate`: the state on the head of every check a release into the base needs (`gate_state`;
+  `assess.RELEASE_GATE_STATES`), which closes ADR-1658 D-6: the release gates the hub ships (`DECLARED_GATES`, such as
+  `release gate` of `main`) and every context the rulesets of the base require (`required_contexts`). The declaration
+  is the trusted source: a ruleset that does not name a declared gate - removed, disabled or never set - never makes
+  it `none` (Review 2 of #1688 at d71606b). Null when the rules of the base (every page of them) or the checks of the
+  head did not read completely.
 
 Paths, names of people and texts are not kept, only branch names, workflow paths of the trusted file and words (E-67).
 A failure of the budget (`rules.read.HOLDING`) is raised like every other read of the build.
@@ -34,6 +37,15 @@ KEY = "merge_policy"
 RULE_PAGES = 10
 """At most this many pages of the rules of a base (100 each, `rules.read.GitHubRead.items`); more is no answer."""
 REQUIRED_RULE = "required_status_checks"
+DECLARED_GATES: Mapping[tuple[str, str], tuple[str, ...]] = {
+    ("dfxswiss/agent", "main"): ("release gate",),
+    ("dfxswiss/app", "main"): ("release gate",),
+    ("dfxswiss/wallet-api", "main"): ("release gate",),
+}
+"""The release gates of the mandate's repositories, by repository (lower case) and base: the overall commit status of
+each repository's own release gate workflow (`platform-release-gate.yml` of agent, `release-gate-main.yml` of app and
+wallet-api; ADR-1065, CONTRIBUTING.md "Merge"). A repository or base not named has no gate of its own (ADR-1658
+inventory: front-api, packages, docs and the private repositories have none on `main`)."""
 
 
 def enabled(switches: Switches | None) -> bool:
@@ -82,20 +94,29 @@ def required_contexts(rules: object) -> tuple[str, ...]:
     return tuple(sorted(found))
 
 
+WORST_FIRST = ("failure", "missing", "pending", "success")
+
+
+def _worst(states: set[str]) -> str:
+    return next(state for state in WORST_FIRST if state in states)
+
+
 def _one(context: str, runs: Sequence[Mapping[str, Any]], statuses: Sequence[Mapping[str, Any]]) -> str:
-    """The state of one required context on the head: the newest check run of that name, else its newest status (the
-    combined status lists the newest per context first)."""
+    """The state of one required context on the head: the worse of the newest check run of that name and its newest
+    status (the combined status lists the newest per context first); `missing` without either."""
+    found: set[str] = set()
     named = [run for run in runs if run.get("name") == context]
     if named:
         newest = max(named, key=lambda run: run.get("id") or 0)
         if newest.get("status") != "completed":
-            return "pending"
-        return "success" if newest.get("conclusion") == "success" else "failure"
+            found.add("pending")
+        else:
+            found.add("success" if newest.get("conclusion") == "success" else "failure")
     status = next((item for item in statuses if item.get("context") == context), None)
-    if status is None:
-        return "missing"
-    state = status.get("state")
-    return "success" if state == "success" else ("pending" if state == "pending" else "failure")
+    if status is not None:
+        state = status.get("state")
+        found.add("success" if state == "success" else ("pending" if state == "pending" else "failure"))
+    return _worst(found) if found else "missing"
 
 
 def gate_state(
@@ -105,8 +126,12 @@ def gate_state(
     worst of `failure`, `missing`, `pending`, `success`."""
     if not contexts:
         return "none"
-    states = {_one(context, runs, statuses) for context in contexts}
-    return next(state for state in ("failure", "missing", "pending", "success") if state in states)
+    return _worst({_one(context, runs, statuses) for context in contexts})
+
+
+def declared(repo: str, base_ref: str) -> tuple[str, ...]:
+    """The release gates the hub ships for `base_ref` of `repo` (`DECLARED_GATES`)."""
+    return DECLARED_GATES.get((repo.lower(), base_ref), ())
 
 
 def _swallow(error: GitHubAppError) -> None:
@@ -115,14 +140,14 @@ def _swallow(error: GitHubAppError) -> None:
 
 
 async def release_gate(read: Any, repo: str, base_ref: str, head: str) -> str | None:
-    """The state of the checks the rulesets of `base_ref` require on `head` (module docstring); None when an answer
-    does not read."""
+    """The state on `head` of the declared gates of `base_ref` and of every check its rulesets require (module
+    docstring); None when an answer does not read."""
     from agent_hub.automerge.hubfacts import check_lists  # noqa: PLC0415 - hubfacts imports this module
 
     try:
         # every page of the rules: a list GitHub would cut beyond `RULE_PAGES` is `invalid_answer`, so not read
         rules = await read.items(f"/repos/{repo}/rules/branches/{base_ref}", max_pages=RULE_PAGES)
-        contexts = required_contexts(rules)
+        contexts = tuple(sorted({*declared(repo, base_ref), *required_contexts(rules)}))
     except GitHubAppError as error:
         _swallow(error)
         return None
