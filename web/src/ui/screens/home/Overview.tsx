@@ -251,11 +251,11 @@ export function ElsewhereList({
 }
 
 /**
- * The situations of the start page below its organization card (the DFX Work design shows the five task states as the
- * card's tiles, `OrgCard.tsx`; owner 2026-12-18): one quiet line with the switch "By situation | By person", every
- * situation with the hub's number behind "Situations" (each number the switch of the list below, open while one is
- * shown), the link to the open tasks by responsible person while the hub has work management on and the page's
- * further links. Nothing of the summary of before is removed: its six figures stand behind the same control.
+ * The situations of the open tasks at the top of their sub-page (`HomeSituationScreen`; Home shows the five task states
+ * of the organization card instead, `OrgCard.tsx`, and links this page once): one quiet line with the switch "By
+ * situation | By person", every situation with the hub's number in "More situations" (each number the switch of the
+ * list below; open there, `open`), the link to the task dashboard, the link to the open tasks by responsible person
+ * while the hub has work management on and the page's further links, then the other organizations of the shown one.
  */
 export function Overview({ org, show, onShow, by, onBy, requests = 0, links, open = false }: OverviewProps) {
   const { app } = useAppEnv();

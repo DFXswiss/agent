@@ -566,13 +566,13 @@ test('the readings show once, in their category on three levels, sorted, with an
   ]);
   await page.goto(`/o/${user.org}`);
   await page.getByTestId('login.submit').click();
-  // the home page links the one place of the subscriptions (ADR-642)
-  await page.getByTestId('home.subscriptions').click();
+  // the home page links the one place of the subscriptions (ADR-642): "AI subscriptions" of "Model availability"
+  await page.getByTestId('home.availability.subscriptions').click();
   // the landing page (ADR-796): the figures, the charts open, the subscription as one row of the list behind its line
   await expect(page.getByTestId('subscriptions.overview.figure.usable')).toContainText('1 of 1');
   await expect(page.getByTestId('subscriptions.overview.figure.free')).toContainText('10.6%');
   await expect(page.getByTestId('subscriptions.history')).toBeVisible();
-  await expect(page).toHaveURL(/\/subscriptions\?list=1$/);
+  await expect(page).toHaveURL(/\/subscriptions$/);
   const row = page.getByTestId('subscriptions.row');
   await expect(row).toHaveCount(1);
   await expect(row.getByTestId('subscriptions.row.state')).toHaveText('usable');

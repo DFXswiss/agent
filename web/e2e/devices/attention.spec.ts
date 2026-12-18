@@ -1,4 +1,5 @@
-// The lists of the start page's one overview (KOR-39, ADR-076, 06-web.md section 4.0) against the real hub and the
+// The lists of the one overview of the situations (KOR-39, ADR-076, 06-web.md section 4.0; their sub-page
+// `/o/:org/situation`, linked from Home as "Situations") against the real hub and the
 // device double, on the desktop and on the phones (`MOBILE_DEVICE_SPECS`): an agent's question waits under "Needs a
 // decision" and is answered from the page; an approval with a comment; a missing GitHub connection, a refused action
 // and a failed session under their tiles with their next step; the agent tree of a running task; a member never sees a
@@ -9,7 +10,7 @@ import { expect, type Page } from '@playwright/test';
 import { test } from '../fixtures/test.ts';
 import { addAuthenticator } from '../helpers/authenticator.ts';
 import { mainSession, walk } from '../helpers/director.ts';
-import { openDetail, showTile } from '../helpers/home.ts';
+import { openDetail, openSituations, showTile } from '../helpers/home.ts';
 import { layoutProblems } from '../helpers/layout-checks.ts';
 import { joinWithCode } from '../helpers/members.ts';
 import { onboard } from '../helpers/onboard.ts';
@@ -19,15 +20,17 @@ import { freshUser, openChat, sendPrompt, START_STEPS } from '../helpers/tasks.t
 import { PageUser } from '../helpers/user.ts';
 import { openPage } from '../helpers/nav.ts';
 
-/** Opens Home the way a user does: the bottom bar on a phone, else the main navigation. */
+/** Opens the situations the way a user does: Home through the bottom bar on a phone, else the main navigation, then
+ *  its link "Situations". */
 async function home(page: Page): Promise<void> {
   const bottom = page.getByTestId('shell.bottom.home');
   if (await bottom.isVisible()) await bottom.click();
   else await page.getByTestId('shell.nav.home').click();
+  await openSituations(page);
   await expect(page.getByTestId('overview')).toBeVisible();
 }
 
-/** Shows the list of one tile of the overview (a tile behind "More situations" after opening that control). */
+/** Shows the list of one tile of the overview (every tile stands in "More situations", open on the sub-page). */
 const show = (
   page: Page,
   tile: 'answer' | 'person' | 'merge' | 'decision' | 'stuck' | 'result' | 'working' | 'done',
@@ -241,7 +244,7 @@ test('a member never sees a task of a workgroup they cannot read, not even in a 
 
   const requested: string[] = [];
   page.on('request', (request) => requested.push(request.url()));
-  await visit(page, `/o/${ada.org}`);
+  await visit(page, `/o/${ada.org}/situation`);
   const decisions = page.getByTestId('attention.group.situation:answer').getByTestId('attention.item');
   await expect(decisions).toHaveCount(1);
   // the handle before the title (work management on in the suite's hub, 06-web.md section 12.3a): the organization's

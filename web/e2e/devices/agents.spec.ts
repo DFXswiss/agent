@@ -1,6 +1,7 @@
 // Main agents with names, their people and their actors (KOR-52, ADR-095, 06-web.md section 4.0a) against the real hub
 // and the device double, on the desktop and on the phones (`MOBILE_DEVICE_SPECS`):
-// - by person: the switch kept in the URL, the user's own row first ("You") with the counts, the agents as calm
+// - by person: the switch "By person" of the situations leads to the page of every person (`/o/:org/people`), the
+//   user's own row first ("You") with the counts, the agents as calm
 //   lines (the task's handle `#1`, `#2` and title as the link - the suite's hub has work management on, WM-06;
 //   ADR-796) with, in their detail, a name only when a person gave one, the GitHub identity they act as
 //   ("Automatic"; a chosen account is covered by E2E-71 with the runner), their helpers and the agent tree with the
@@ -13,7 +14,7 @@ import { expect, type Page } from '@playwright/test';
 import { automaticName } from '../../src/core/agents/name';
 import { test } from '../fixtures/test.ts';
 import { mainSession, walk } from '../helpers/director.ts';
-import { openDetail } from '../helpers/home.ts';
+import { openDetail, openSituations } from '../helpers/home.ts';
 import { layoutProblems, MIN_TARGET } from '../helpers/layout-checks.ts';
 import { operation } from '../helpers/operations.ts';
 import { freshUser, openChat, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
@@ -28,7 +29,7 @@ async function home(page: Page): Promise<void> {
   const bottom = page.getByTestId('shell.bottom.home');
   if (await bottom.isVisible()) await bottom.click();
   else await page.getByTestId('shell.nav.home').click();
-  await expect(page.getByTestId('overview')).toBeVisible();
+  await expect(page.getByTestId('home.screen')).toBeVisible();
 }
 
 /** The task's main session, started and working (as the runner reports it). */
@@ -78,13 +79,13 @@ test('groups the situation by person with the agents, their handles, identities 
   const notes = await sendPrompt(page, NOTES_TITLE);
   await home(page);
 
+  // the situations (their sub-page, linked from Home) group by situation; "By person" leads to every person
+  await openSituations(page);
   await expect(page.getByTestId('agents.switch')).toHaveAttribute('data-by', 'situation');
+  await targetsFit(page, ['agents.switch.person']);
   await page.getByTestId('agents.switch.person').click();
-  await expect(page).toHaveURL(/\?by=person$/);
-  await expect(page.getByTestId('agents.switch')).toHaveAttribute('data-by', 'person');
-  // the tiles of the one overview stay, the list gives way to the people
-  await expect(page.getByTestId('overview.counts')).toBeVisible();
-  await expect(page.getByTestId('attention.group.needs_decision')).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(`/o/${user.org}/people$`));
+  await expect(page.getByTestId('home.people')).toBeVisible();
   const me = page.locator(`[data-testid="agents.person"][data-owner="${api.userId}"]`);
   await expect(page.getByTestId('agents.person').first()).toHaveAttribute('data-owner', api.userId);
   await expect(me.getByTestId('agents.person.name')).toHaveText('You');
@@ -131,7 +132,6 @@ test('groups the situation by person with the agents, their handles, identities 
   await expect(nodes.nth(1)).toContainText('Subagent #1.1');
   await expect(nodes.nth(1).getByTestId('children.purpose')).toHaveText('Purpose: Review the login form');
   await targetsFit(page, [
-    'agents.switch.person',
     'agents.person.toggle',
     'agents.item.open',
     'agents.item.detail.toggle',
@@ -139,9 +139,13 @@ test('groups the situation by person with the agents, their handles, identities 
     'agents.item.rename',
   ]);
   expect(await layoutProblems(page)).toEqual([]);
-  // the view by person survives a reload (the URL keeps it)
-  await visit(page, `/o/${user.org}?by=person`);
-  await expect(page.getByTestId('agents.switch')).toHaveAttribute('data-by', 'person');
+  // the page of every person survives a reload (its own address), and the address of the view by person of before
+  // leads there
+  await visit(page, `/o/${user.org}/people`);
+  await expect(page.getByTestId('home.people')).toBeVisible();
+  await expect(page.getByTestId('agents.person')).toHaveCount(1);
+  await navigateInApp(page, `/o/${user.org}?by=person`);
+  await expect(page).toHaveURL(new RegExp(`/o/${user.org}/people$`));
   await expect(page.getByTestId('agents.person')).toHaveCount(1);
 });
 
@@ -177,7 +181,7 @@ test('renames an agent, keeps the name across a reload and names the agents as a
   await page.getByTestId('task.agent.rename.save').click();
   await expect(page.getByTestId('task.agent.name')).toHaveText('Report writer');
   // the task list row shows the name with the handle
-  await navigateInApp(page, `/o/${user.org}?by=person`);
+  await navigateInApp(page, `/o/${user.org}/people`);
   await page.getByTestId('agents.person.toggle').click();
   // a given name is shown in the agent's detail; the line itself shows the task's handle and title (work management
   // on: the handle before the title, so the detail leaves its own `#1` out, 06-web.md section 12.3a)

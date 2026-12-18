@@ -3,7 +3,7 @@
 // an unknown workgroup is "not found".
 import { expect, test } from '../fixtures/test.ts';
 import { mainSession, walk } from '../helpers/director.ts';
-import { showTile } from '../helpers/home.ts';
+import { navigateInApp } from '../helpers/onboard.ts';
 import { freshUser, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
 
@@ -19,13 +19,14 @@ test('lists the tasks newest first with title, state, owner and activity, filter
   const session = await mainSession(first);
   await walk(session.session_id, [...START_STEPS, 'working']);
   await page.getByTestId('shell.nav.home').click();
-  // the organization has a task now: the composer stands behind "New task" (`sendPrompt` opens it)
+  // the organization has a task now: the composer stands behind "New task with agent" (`sendPrompt` opens it)
   await expect(page.getByTestId('home.new')).toHaveAttribute('data-open', 'false');
   await sendPrompt(page, 'Second question');
   await page.getByTestId('shell.nav.home').click();
-  // "Finished today" of the start page (behind "More situations") links the default workgroup's task list
-  await showTile(page, 'done');
-  await page.getByTestId('home.all-tasks').click();
+  // the default workgroup's task list
+  const api = await PageUser.open(page, user.recoveryCode);
+  const wg = ((await api.request('GET', `/v1/orgs/${user.org}`)) as { default_wg: string }).default_wg;
+  await navigateInApp(page, `/o/${user.org}/w/${wg}`);
   await expect(page).toHaveURL(new RegExp(`/o/${user.org}/w/[0-9a-f-]{36}$`));
   const landing = page.url();
   await expect(page.getByTestId('tasks.screen')).toBeVisible();

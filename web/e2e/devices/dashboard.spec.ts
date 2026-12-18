@@ -7,6 +7,7 @@ import { expect, type Page } from '@playwright/test';
 import { test } from '../fixtures/test.ts';
 import { layoutProblems } from '../helpers/layout-checks.ts';
 import { closeMoreFilters, freshUser, openMoreFilters } from '../helpers/tasks.ts';
+import { openSituations } from '../helpers/home.ts';
 import { openPage } from '../helpers/nav.ts';
 
 /**
@@ -52,7 +53,8 @@ test('the dashboard lists, counts, filters and sorts the tasks of every organiza
   test.setTimeout(150_000);
   const user = await freshUser(page, baseURL!);
 
-  // one click from Home
+  // from Home: the situations (their sub-page, "Situations") link the dashboard
+  await openSituations(page);
   await expect(page.getByTestId('home.dashboard')).toBeVisible();
   await page.getByTestId('home.dashboard').click();
   await expect(page.getByTestId('tasks.landing')).toBeVisible();

@@ -9,6 +9,7 @@ import { test } from '../fixtures/test.ts';
 import { mainSession, walk } from '../helpers/director.ts';
 import { addAuthenticator } from '../helpers/authenticator.ts';
 import { joinWithCode } from '../helpers/members.ts';
+import { openSituations } from '../helpers/home.ts';
 import { openPage } from '../helpers/nav.ts';
 import { onboard } from '../helpers/onboard.ts';
 import { closeMoreFilters, freshUser, openMoreFilters, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
@@ -62,8 +63,9 @@ test('one click from Home groups the open tasks by responsible person with the h
   await adaUser.request('PUT', `/v1/tasks/${done}/fields`, { status: 'completed' });
   await working(running);
 
-  // one click from Home: grouped by person, only the open tasks
+  // from Home through the situations (their sub-page, "Situations"): grouped by person, only the open tasks
   await openPage(page, 'home');
+  await openSituations(page);
   await page.getByTestId('home.dashboard.people').click();
   // the link names the full list of the tasks (the landing page of "Tasks" shows no grouping, ADR-796)
   await expect(page).toHaveURL(new RegExp(`/o/${ada.org}/tasks/all\\?group=person$`));
