@@ -39,6 +39,7 @@ from agent_hub.device.features import MODEL_ACCESS_ORDER, TASK_MODEL
 from agent_hub.models import access, limits, occasions
 from agent_hub.scheduler import settings
 from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.contract_checks import contracts_after
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _decide
 from tests.platform.hub.models.test_program_limits import (
@@ -358,13 +359,17 @@ def _on_session(node: dict[str, Any]) -> bool:
 
 
 def _slowest_prepared(prepare: Callable[[], object], call: Callable[[], object]) -> list[float]:
-    """`_slowest` of calls that each find what `prepare` made for them outside the measure."""
+    """`_slowest` of calls that each find what `prepare` made for them outside the measure. The first call is measured
+    like every other. The test client's contract checks of a call's request and answer run right after its timer stops
+    (`contracts_after`): the client's check of a JSON schema is no part of the hub's call (ADR-1191 section 2), and
+    inside the call it fell into the first of identical calls only (`Contracts.validate_text` checks each text once)."""
     found = []
     for _ in range(TRIES):
         prepare()
-        started = time.perf_counter()
-        call()
-        found.append(time.perf_counter() - started)
+        with contracts_after():
+            started = time.perf_counter()
+            call()
+            found.append(time.perf_counter() - started)
     return found
 
 

@@ -16,6 +16,12 @@ samples of `SAMPLED` of them over `SAMPLE_DAYS` days and the writer's own record
 and 90 days of samples (`hub.subscription_sample`). It is an estimate of production's: no production row was
 read.
 
+Every call is timed, the first one of each route and query included: the summary's first request is the first the
+hub answers on that route, and the first of each query writes the read log's first row of its key. The test client's
+contract checks of each call run right after its timer stops (`_slowest`, `contracts_after`): before, the check of an
+answer's JSON schema fell into the first call of each query only, as the client checks each text once (on a work VM
+with 4 cores 9.3 ms of the 23.3 ms of the first call with the course, 0 ms in the calls after it).
+
 The "before" figures of ADR-1191 section 6 are taken by this same test on the source of the pull request's base (the
 branch of the stored reading of the second program): a worktree of the base with this file and
 `test_subscription_summary_program.py` copied in, run with `AGENT_HUB_E87_BEFORE=1` (`BEFORE`) - the same volume,
@@ -181,15 +187,17 @@ def test_the_summary_with_the_second_programs_subscription_answers_within_100_ms
         "ahead": "86400",
         "variant": "general",
     }
-    found = _get(writer, SUMMARY)
-    keys_of = [item["key"] for item in found["general"]["subscriptions"]]
-    # the second program's login is a row only where the source reads it
-    assert keys_of == ([PRIMARY] if BEFORE else [PRIMARY, PROGRAM]), keys_of
+    answers: list[Any] = []
+    # every call timed, the first of each route and query too: the hub's first summary request writes the read log's
+    # first row of its key (`agent_hub.http.readlog`), which the hub's measure includes (ADR-1191 section 2)
     figures = {
-        f"GET {SUMMARY}": _slowest(lambda: _get(writer, SUMMARY)),
+        f"GET {SUMMARY}": _slowest(lambda: answers.append(_get(writer, SUMMARY))),
         f"GET {SUMMARY} (24 h course, variant general)": _slowest(lambda: _get(writer, SUMMARY, **course)),
         f"GET {ATTENTION}": _slowest(lambda: _get(writer, ATTENTION)),
     }
+    keys_of = [item["key"] for item in answers[0]["general"]["subscriptions"]]
+    # the second program's login is a row only where the source reads it
+    assert keys_of == ([PRIMARY] if BEFORE else [PRIMARY, PROGRAM]), keys_of
     span = history.checked(course["since"], course["until"], course["step"], keys.hub.clock())
     user = UUID(writer.id)
     with keys.hub.pool.connection() as connection:
