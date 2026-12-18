@@ -546,6 +546,42 @@ def test_the_outcomes_move_the_order(checkpoints: Checkpoints, pulls: PullsDoubl
     assert fetch(checkpoints) == []
 
 
+def locks(checkpoints: Checkpoints, order: str) -> list[tuple[Any, ...]]:
+    """The versions of the order's row and of its pull request's decision row (`xmin`, `xmax`): a row lock of a
+    transaction sets `xmax` to its ID, so an outcome that locked either row changes them."""
+    return checkpoints.outbox.desk.rows(
+        "SELECT f.xmin::text, f.xmax::text, s.xmin::text, s.xmax::text FROM hub.pr_fix f"
+        " JOIN hub.pr_fix_state s ON s.pull_id = f.pull_id WHERE f.id = %s",
+        order,
+    )
+
+
+def test_an_outcome_that_changes_nothing_locks_nothing(checkpoints: Checkpoints, pulls: PullsDouble) -> None:
+    """ADR-1191 section 4: a repeated `handed`, and any outcome of an order that is not open, is answered from the
+    order's first read and locks neither the order nor the pull request's decision row - its transaction writes
+    nothing, so its commit waits for no flush of the write-ahead log; an outcome that changes the order still locks
+    both rows."""
+    pull, _task, session = linked(checkpoints, pulls)
+    decide(checkpoints, pull)
+    [order] = fetch(checkpoints)
+    assert answer(checkpoints, order["id"], "handed", session_id=session) == (200, {"state": "handed"})
+    handed = locks(checkpoints, order["id"])
+    assert answer(checkpoints, order["id"], "handed", session_id=session) == (200, {"state": "handed"})
+    assert answer(checkpoints, order["id"], "handed") == (200, {"state": "handed"})  # unchanged before the session
+    assert locks(checkpoints, order["id"]) == handed
+    assert answer(checkpoints, order["id"], "handed", device=checkpoints.scene.other_device)[0] == 404
+    assert answer(checkpoints, order["id"], "refused", code="client_outdated", session_id=session) == (
+        200,
+        {"state": "lost"},
+    )
+    ended = locks(checkpoints, order["id"])
+    assert ended != handed  # the outcome that ended the order locked and changed it
+    for outcome in ("handed", "taken", "lost"):
+        assert answer(checkpoints, order["id"], outcome, session_id=session) == (200, {"state": "lost"})
+    assert locks(checkpoints, order["id"]) == ended
+    assert [event for event, _ in events(checkpoints)] == ["ordered", "handed", "lost", "notified"]
+
+
 def test_the_assignment_names_the_pull_requests_being_fixed(checkpoints: Checkpoints, pulls: PullsDouble) -> None:
     """Section 6 and ADR-608: an item of the assignment names the pull requests (`owner/name#n`) of the watching
     task's orders that are open or taken while their turn runs - the device suppresses its own notice only for a link
@@ -946,6 +982,55 @@ def test_the_hosted_orchestrator_switches_auto_fix_for_its_user(checkpoints: Che
     status, body = setting(checkpoints, pull, "on", agent)
     assert (status, body["setting"], body["effective"]) == (200, "on", True)
     assert [row[3]["setting"] for row in audit_rows(desk, store.AUDIT_SETTING)] == ["off", "on"]
+
+
+def test_the_same_setting_locks_nothing(checkpoints: Checkpoints, pulls: PullsDouble) -> None:
+    """ADR-1191 section 4: the setting a pull request has already is answered from a read without a lock - no
+    decision row is created or locked, the setting's row stays as it is, nothing is audited - so the request's
+    transaction writes nothing and its commit waits for no flush of the write-ahead log."""
+    desk = checkpoints.outbox.desk
+    pull, _task, _session = linked(checkpoints, pulls)
+    stored = "SELECT xmin::text, xmax::text, setting FROM hub.pr_fix_setting WHERE pull_id = %s"
+    held = "SELECT xmin::text, xmax::text FROM hub.pr_fix_state WHERE pull_id = %s"
+    status, body = setting(checkpoints, pull, "on")  # no row: `on` already
+    assert (status, body["setting"], body["effective"]) == (200, "on", True)
+    assert desk.rows(stored, pull.id) == []
+    assert desk.rows(held, pull.id) == []
+    assert setting(checkpoints, pull, "off")[1]["setting"] == "off"
+    before = (desk.rows(stored, pull.id), desk.rows(held, pull.id))
+    assert before[0][0][2] == "off"
+    assert len(before[1]) == 1
+    status, body = setting(checkpoints, pull, "off")
+    assert (status, body["setting"], body["effective"]) == (200, "off", False)
+    assert (desk.rows(stored, pull.id), desk.rows(held, pull.id)) == before
+    assert [row[3]["setting"] for row in audit_rows(desk, store.AUDIT_SETTING)] == ["off"]
+
+
+@pytest.mark.parametrize(("stored", "asked"), [("off", "off"), ("off", "on")])
+def test_a_setting_changed_between_the_read_and_the_answer_is_decided_under_the_locks(
+    checkpoints: Checkpoints, pulls: PullsDouble, monkeypatch: pytest.MonkeyPatch, stored: str, asked: str
+) -> None:
+    """Another person's request commits `on` right after the request's read without a lock: a request that asked
+    the setting the read saw is not answered with the other one, it is decided under the locks as before (stored
+    again and audited); a request whose setting the other one stored meanwhile changes nothing under the locks."""
+    desk = checkpoints.outbox.desk
+    pull, _task, _session = linked(checkpoints, pulls)
+    assert setting(checkpoints, pull, stored)[0] == 200
+    read = store.setting
+    pending = ["on"]
+
+    def raced(connection: Any, pull_id: Any) -> str:
+        found = read(connection, pull_id)
+        if pending:  # the other request commits now, through a connection of its own
+            desk.execute("UPDATE hub.pr_fix_setting SET setting = %s WHERE pull_id = %s", pending.pop(), pull.id)
+        return found
+
+    monkeypatch.setattr(store, "setting", raced)
+    status, body = setting(checkpoints, pull, asked)
+    assert (status, body["setting"]) == (200, asked)
+    assert desk.rows("SELECT setting FROM hub.pr_fix_setting WHERE pull_id = %s", pull.id) == [(asked,)]
+    audited = [row[3]["setting"] for row in audit_rows(desk, store.AUDIT_SETTING)]
+    assert audited == ([stored, asked] if asked == stored else [stored])
 
 
 def test_a_person_switches_auto_fix_of_a_pull_request_off_and_on(checkpoints: Checkpoints, pulls: PullsDouble) -> None:

@@ -1286,6 +1286,14 @@
       "group": "settings"
     },
     {
+      "action": "org.merge_manager",
+      "group": "settings"
+    },
+    {
+      "action": "org.merge_manager_end",
+      "group": "settings"
+    },
+    {
       "action": "workgroup.agent_default",
       "group": "settings"
     },
@@ -1327,6 +1335,10 @@
     },
     {
       "action": "read.org.merge_freeze",
+      "group": "read"
+    },
+    {
+      "action": "read.org.merge_managers",
       "group": "read"
     },
     {
