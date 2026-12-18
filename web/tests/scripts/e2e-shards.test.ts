@@ -126,16 +126,46 @@ describe('the plan', () => {
     expect(seedsData(shardOf('main-1'))).toBe(false);
   });
 
-  it('requires browser coverage from every shard but the time to interactive', () => {
+  it('requires browser coverage from every shard but the time to interactive and the volume shards', () => {
     const names = SHARDS.map((shard) => shard.name);
-    expect(missingCoverage(names, (name) => name !== 'performance')).toEqual([]);
-    expect(missingCoverage(names, (name) => name !== 'main-2' && name !== 'performance')).toEqual([
+    // the shards that run only projects without the coverage fixture (develop e7a9476e: the job `merge` asked the six
+    // volume shards for coverage they never collect, job 155476466212)
+    expect([...WITHOUT_COVERAGE].sort()).toEqual(
+      [
+        'performance',
+        'volume-1',
+        'volume-2',
+        'volume-3',
+        'volume-mobile-1',
+        'volume-mobile-2',
+        'volume-mobile-3',
+      ].sort(),
+    );
+    const without = (name: string) => !WITHOUT_COVERAGE.includes(name);
+    expect(missingCoverage(names, without)).toEqual([]);
+    expect(missingCoverage(names, (name) => name !== 'main-2' && without(name))).toEqual([
       'shard main-2: no browser coverage',
+    ]);
+    // a shard with one project of the coverage fixture still must leave it (attention-volume is a device lane)
+    expect(missingCoverage(names, (name) => name !== 'devices-1' && without(name))).toEqual([
+      'shard devices-1: no browser coverage',
     ]);
     // performance.spec.ts opens its pages with Playwright's own `test`, without the coverage fixture
     const spec = readFileSync(join(WEB_DIR, 'e2e', 'performance.spec.ts'), 'utf8');
     expect(spec).toMatch(/import \{[^}]*\btest\b[^}]*\} from '@playwright\/test'/);
     expect(spec).toContain('This spec does not use the coverage fixture');
+    // every volume spec opens its pages through volume/fixtures.ts, which extends Playwright's own `test` and starts no
+    // page coverage
+    const volume = join(WEB_DIR, 'e2e', 'volume');
+    const fixtures = readFileSync(join(volume, 'fixtures.ts'), 'utf8');
+    expect(fixtures).toMatch(/import \{[^}]*\btest as base\b[^}]*\} from '@playwright\/test'/);
+    expect(fixtures).toContain('No browser coverage here');
+    expect(fixtures).not.toContain('startJSCoverage');
+    for (const file of readdirSync(volume).filter((name) => name.endsWith('.spec.ts'))) {
+      const code = readFileSync(join(volume, file), 'utf8');
+      expect(code, file).toMatch(/import \{[^}]*\btest\b[^}]*\} from '\.\/fixtures\.ts'/);
+      expect(code, file).not.toContain('fixtures/test.ts');
+    }
   });
 });
 

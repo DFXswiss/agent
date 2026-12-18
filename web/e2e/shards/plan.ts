@@ -49,12 +49,25 @@ export const SHARDS: readonly Shard[] = [
 ];
 
 /**
- * The shards whose specs open no page through the coverage fixture (`fixtures/test.ts`): `performance.spec.ts` imports
- * `@playwright/test` directly, so the time to interactive leaves no browser coverage. Every other shard must leave it,
- * or the job `merge` fails (a lost coverage upload would otherwise only show as a gap if no other shard covers the same
- * code).
+ * The projects whose specs open no page through the coverage fixture (`fixtures/test.ts`): `performance.spec.ts`
+ * imports `@playwright/test` directly, and the volume specs open their pages through `volume/fixtures.ts`, which
+ * collects no browser coverage on purpose (the precise V8 counters would distort the measured views). As before the
+ * shards, a run of the whole suite gets no browser coverage from them either.
  */
-export const WITHOUT_COVERAGE: readonly string[] = ['performance'];
+const WITHOUT_COVERAGE_PROJECTS: readonly string[] = [...PERFORMANCE, 'volume', 'volume-mobile'];
+
+/** The projects a shard runs (its `--project=` arguments). */
+export const projectsOf = (shard: Shard): string[] =>
+  shard.args.filter((arg) => arg.startsWith('--project=')).map((arg) => arg.slice('--project='.length));
+
+/**
+ * The shards that run only such projects, so they leave no browser coverage: the time to interactive and the volume
+ * shards. Every other shard must leave it, or the job `merge` fails (a lost coverage upload would otherwise only show
+ * as a gap if no other shard covers the same code).
+ */
+export const WITHOUT_COVERAGE: readonly string[] = SHARDS.filter((shard) =>
+  projectsOf(shard).every((project) => WITHOUT_COVERAGE_PROJECTS.includes(project)),
+).map((shard) => shard.name);
 
 /** The shards of `names` that should have left browser coverage but did not (`has`: whether a shard left it). */
 export function missingCoverage(names: readonly string[], has: (name: string) => boolean): string[] {

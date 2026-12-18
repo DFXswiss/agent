@@ -5,7 +5,7 @@
 // 2. the shards together ran every test of the whole suite (`playwright test --list` of the full configuration)
 //    exactly once (`inventoryGaps`);
 // 3. the volume files of every shard merge (`mergeVolume`): a volume shard without its seed file fails;
-// 4. every shard but the time to interactive (`WITHOUT_COVERAGE`) left browser coverage;
+// 4. every shard but the time to interactive and the volume shards (`WITHOUT_COVERAGE`) left browser coverage;
 // 5. the gates of a whole run pass over the merged data - the volume gate, the calm-page guard and the merged coverage
 //    gate over Vitest's data and the browser data of every shard: the same function (`fixtures/gates.ts`) the global
 //    teardown runs after a run of the whole suite;
