@@ -38,5 +38,6 @@
   "replying.cancel": "Cancel reply",
   "composer.label": "Message to {name}",
   "composer.placeholder": "Write a message…",
-  "composer.sending": "Sending…"
+  "composer.sending": "Sending…",
+  "conversation.others": "All conversations"
 }

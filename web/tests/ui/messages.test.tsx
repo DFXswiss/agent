@@ -356,15 +356,18 @@ async function bobThread(w: DirectWorld, options: { more?: boolean } = {}) {
 }
 
 describe('a conversation', () => {
-  it('shows the figures and the newest messages in the order of a chat, with replies and unverifiable ones', async () => {
+  it('shows the unread count and the newest messages newest first, with replies and unverifiable ones', async () => {
     const w = await setup();
     vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
     // the row of the conversations counts otherwise: "Show all" takes the hub's `total` of the conversation
     conversations(w, [conversation(w.bob.id, { messages: 3 })]);
     const { first } = await bobThread(w);
     open(w, `/o/${w.org}/messages/${w.bob.id}`);
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Conversation with Bob');
-    const messages = await screen.findAllByTestId('direct.message');
+    // the design's layout: the page "Messages", the card "Conversation with Bob" with the composer on top
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Messages');
+    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('Conversation with Bob');
+    // newest first on the page; read oldest first below, in the order of a chat
+    const messages = (await screen.findAllByTestId('direct.message')).reverse();
     expect(messages.map((m) => within(m).getByTestId('direct.message.from').textContent)).toEqual([
       'Bob',
       'You',
@@ -513,7 +516,7 @@ describe('a conversation', () => {
       messages: [w2.row(message, w2.bob, w2.bob, w2.ada, { read_at: '2026-11-21T12:06:00.000Z' })],
     }));
     open(w2, `/o/${w2.org}/messages/${w2.bob.id}`);
-    expect((await screen.findAllByTestId('direct.thread.figure.last')).length).toBeGreaterThan(0);
+    expect(await screen.findAllByTestId('direct.message.time')).toHaveLength(1);
     // the whole conversation is on the page: no "Show all"
     expect(screen.queryByTestId('direct.thread.show-all')).toBeNull();
   });
@@ -609,7 +612,8 @@ describe('a conversation', () => {
       return { id: (body as { message: { header: { id: string } } }).message.header.id, replayed: false };
     });
     open(w, `/o/${w.org}/messages/${w.bob.id}`);
-    const messages = await screen.findAllByTestId('direct.message');
+    // the oldest message, last on the page (newest first)
+    const messages = (await screen.findAllByTestId('direct.message')).reverse();
     fireEvent.click(within(messages[0]!).getByTestId('direct.message.reply'));
     expect(screen.getByTestId('direct.composer.replying')).toHaveTextContent('Replying to: Hallo Ada, wie geht es?');
     fireEvent.click(screen.getByTestId('direct.composer.replying.cancel'));
@@ -687,14 +691,16 @@ describe('a conversation', () => {
     });
     const { router } = open(w, `/o/${w.org}/messages/${w.bob.id}`);
     // an answer to bob, refused with an unknown outcome: its sealed bytes are kept for a repeat to bob
-    fireEvent.click(within((await screen.findAllByTestId('direct.message'))[0]!).getByTestId('direct.message.reply'));
+    fireEvent.click(
+      within((await screen.findAllByTestId('direct.message')).at(-1)!).getByTestId('direct.message.reply'),
+    );
     fireEvent.change(screen.getByTestId('direct.composer.text'), { target: { value: 'Hallo' } });
     fireEvent.click(screen.getByTestId('direct.composer.send'));
     expect(await screen.findByTestId('direct.composer.error')).toHaveAttribute('data-code', 'unavailable');
     expect(posts[0]!.header).toMatchObject({ to: w.bob.id, reply_to: first.id });
     // the same route, another person: a new page without the text, the answer or the refusal of bob's
     await act(() => router.navigate(`/o/${w.org}/messages/${w.carol.id}`));
-    await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Conversation with Carol'));
+    await waitFor(() => expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('Conversation with Carol'));
     expect(screen.getByTestId('direct.composer.text')).toHaveValue('');
     expect(screen.queryByTestId('direct.composer.replying')).toBeNull();
     expect(screen.queryByTestId('direct.composer.error')).toBeNull();
@@ -1003,20 +1009,20 @@ describe('the landing page of a long conversation (ADR-796 C2, C6)', () => {
     const messages = await screen.findAllByTestId('direct.message');
     expect(messages).toHaveLength(10);
     // a short line is shown as it is; every long one as its first line, the whole text closed
-    expect(within(messages[9]!).getByTestId('community.message.text')).toHaveTextContent('kurz');
+    expect(within(messages[0]!).getByTestId('community.message.text')).toHaveTextContent('kurz');
     const previews = screen.getAllByTestId('direct.message.more');
     expect(previews).toHaveLength(9);
     expect(previews.every((preview) => preview.dataset.open === 'false')).toBe(true);
     expect(screen.queryByText(/Das Ende\./)).toBeNull();
-    const first = within(messages[0]!).getByTestId('direct.message.more.toggle');
+    const first = within(messages[9]!).getByTestId('direct.message.more.toggle');
     expect(first).toHaveTextContent(`8 ${'Ein langer Absatz. '.repeat(5)}`.slice(0, 40));
     expect(first).toHaveTextContent('…');
     // the preview stands in the line of the sender; no text below it while it is closed
-    expect(first.closest('header')).toBe(within(messages[0]!).getByTestId('direct.message.from').closest('header'));
-    expect(within(messages[0]!).queryByTestId('community.message.text')).toBeNull();
+    expect(first.closest('header')).toBe(within(messages[9]!).getByTestId('direct.message.from').closest('header'));
+    expect(within(messages[9]!).queryByTestId('community.message.text')).toBeNull();
     fireEvent.click(first);
-    expect(within(messages[0]!).getByTestId('community.message.text')).toHaveTextContent('Das Ende.');
-    expect(within(messages[0]!).getByTestId('direct.message.reply')).toBeInTheDocument();
+    expect(within(messages[9]!).getByTestId('community.message.text')).toHaveTextContent('Das Ende.');
+    expect(within(messages[9]!).getByTestId('direct.message.reply')).toBeInTheDocument();
     cleanup();
     // the full list shows every text whole
     open(w, `/o/${w.org}/messages/${w.bob.id}/all`);
