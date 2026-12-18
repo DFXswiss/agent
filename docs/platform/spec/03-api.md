@@ -4713,6 +4713,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     A job that is not the current job of a session the device runs is `404`, `covers` other than the job alone `400`; while another transaction holds the mode's row longer than 50 ms `503 unavailable` with `Retry-After: 1`.
     `kind` `supervision` (ADR-1490 §3): `delivered` records the wake's delivery once (audit `task.supervision {event, reason, pulls}` by the device); `held` and `refused` change nothing.
     A wake that is not one of the session's on the device is `404`, `covers` other than the wake alone `400`; while another transaction holds the task's row longer than 50 ms `503 unavailable` with `Retry-After: 1`.
+    The same answer comes while another transaction holds the global audit lock the write of `delivered` waits for longer than 50 ms, and nothing is written.
 - Endpoint: `POST /v1/device/auto-merge-attempts` **(ADR-695)**
   - Right: device:wg
   - Request → Response: `{ids:[uuid]}` (1–100: the auto-merge attempts the device holds rows of that are not reported yet, its oldest first) → `{settled:[uuid]}`: of the IDs asked, in the order asked and each once, those the hub no longer awaits - no pull-request link is `merging` with the attempt any more (`hub.auto_merge_state.attempt`, `agent_hub.automerge.store.settled`):
