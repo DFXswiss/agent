@@ -1,3 +1,5 @@
 {
-  "repos": [{ "repo": "example-org/app" }]
+  "repos": [{ "repo": "example-org/app" }],
+  "total": null,
+  "uncounted": 0
 }

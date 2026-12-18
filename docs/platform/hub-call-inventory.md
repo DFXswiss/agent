@@ -24,10 +24,12 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 
 ## Coverage
 
-- Routes: 548 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
+- Routes: 549 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
 - Measured per request: 79 rows - 27 with a violation (two of them, `POST /v1/device/outbox` and `POST /v1/device/pr-watch`, also open calls) and 52 held (two of them, `GET /v1/device/pull` and `GET /{rest:path}`, also open calls; section [Held](#held)).
 - Partly measured: 23 rows (since #1568: the eight rows of [P8](#p8), two of them, `POST /v1/me/host/poll` and `POST /v1/orgs/{org}/log`, also open calls).
 - Not measured: 330 rows besides the 116 open calls without a figure here, among them the 16 pages of [C4](#c4).
+- Partly measured: 14 rows.
+- Not measured: 338 rows besides the 118 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - These counts are the rows of the section [Routes](#routes) by their state, recounted by #1495 after its merge of `develop` 6eb2d9b (#1507, #1524, #1527, #1535, #1393, #1516 and #1536 had counted them before, #1393 with 534 rows; earlier, several blocks of counts written by different pull requests stood here side by side).
 - #1568 recounted them from the route table after its merge of `develop` 942695a, with its eight rows.
 - How these counts came about: since #1382 P3 became M8 and M6 became the violation V12 on run 9 of its volume test, since #1437 the violation V15 of #1415 became M32, since #1433 three merge-order routes hold, since #1447 M7 became the violation [V16](#v16), since #1499 six routes are the violation [V17](#v17), since #1508 two routes hold.
@@ -44,6 +46,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - #1393 found the violation [V21](#v21): the view of a Kanban board at 500,000 tasks in one topic, over the bound on develop alike (the read of #1423).
 - Since #1516: the three new routes of the open pull request overview hold as [M41](#m41), [M42](#m42) and [M43](#m43), and its two new pages are not measured.
 - Since #1536: `POST /v1/device/work-start` holds as [M44](#m44).
+- Since #1587: the page `/o/{org}/open-pulls/all`, the sub-page of the full table of the open pull request overview, is not measured (counted above); the answer of [M41](#m41) gained two figures from the same rows, with no further statement, and #1587 measured it again (p95 5.6 ms, slowest 9.2 ms).
 - Since #1495: its new route `POST /v1/me/telegram/test` holds as [M45](#m45) (counted above; #1507, #1527, #1516 and #1536 had taken the IDs M37, M40, M41 to M43 and M44 first), and [P4](#p4) carries its figures with the dead-man messages and the restart prompts.
 - Since #1575: the new route `GET /v1/health/subscriptions` holds as [M46](#m46) (counted above; #1495 had taken M45 first).
 - Since #1568: the routes ADR-1528 opened to the hosted orchestrator and the four writes of the laptop bridge are partly measured as [P8](#p8), at the volume scene before and after.
@@ -821,9 +824,9 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 
 ### M41
 
-- Call: `GET /v1/orgs/{org}/pulls/open-counts` (ADR-1516): 200 requests, p95 9.2 ms, slowest 10.7 ms; 0 of 200 over 100 ms.
+- Call: `GET /v1/orgs/{org}/pulls/open-counts` (ADR-1516), with the summary figures `total` and `uncounted` since #1587: 200 requests, p95 5.6 ms, slowest 9.2 ms; 0 of 200 over 100 ms.
 - Volume and measurement: 50 repositories with 1,000 pull requests each (900 open), the setting at its 50 entries, more than production's 8 core repositories with about 280 open pull requests; each request whole through the hub's application (signature, rights, audit, statement, encoding), `tests/platform/hub/pulls/routes/test_pull_overview_timing.py`.
-- Measured: 2026-12-17 by #1516 in a work VM with 4 cores and PostgreSQL 16.
+- Measured: 2026-12-18 by #1587 at its head `ed553a4` in a work VM with 4 cores and PostgreSQL 16 (before: 2026-12-17 by #1516, p95 9.2 ms, slowest 10.7 ms, on the answer without the two figures).
 
 ### M42
 
@@ -1149,6 +1152,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/o/{org}/monitoring/runner-usage` | anon | plain | not measured |
 | GET | `/o/{org}/monitoring/unassigned` | anon | plain | open, section 5 |
 | GET | `/o/{org}/open-pulls` | anon | plain | not measured |
+| GET | `/o/{org}/open-pulls/all` | anon | plain | not measured |
 | GET | `/o/{org}/people` | anon | plain | open, section 5 |
 | GET | `/o/{org}/pulls` | anon | plain | open, section 5 |
 | GET | `/o/{org}/pulls/all` | anon | plain | open, section 5 |

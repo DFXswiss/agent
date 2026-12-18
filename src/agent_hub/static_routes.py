@@ -79,6 +79,7 @@ SPA_ROUTES = (
     "/o/{org}/repos/{former}",
     # the open pull request overview (ADR-1516)
     "/o/{org}/open-pulls",
+    "/o/{org}/open-pulls/all",
     "/o/{org}/starts",
     "/o/{org}/w/{wg}/settings",
     "/o/{org}/devices",

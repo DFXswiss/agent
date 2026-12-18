@@ -63,6 +63,7 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from agent_guest import contentfree
+from agent_hub import vm_size
 from agent_hub.agents.store import acting_user
 from agent_hub.community import crypto as community_format
 from agent_hub.community import distribution as community_keys
@@ -78,6 +79,7 @@ from agent_hub.crypto import wrap as wrap_format
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, body_json, format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.keys import Identity
+from agent_hub.device import runner_version
 from agent_hub.directmessages import store as dm_store
 from agent_hub.errors import HubError
 from agent_hub.events.notify import announce
@@ -85,6 +87,7 @@ from agent_hub.events.store import StoredEvent, append_events
 from agent_hub.log.entries import entry_hash, sign_log_entry
 from agent_hub.orgs.append import Appender, AppendResult, append_batch
 from agent_hub.orgs.genesis import create_org
+from agent_hub.pulls import overview
 from agent_hub.stream.publish import Audience, publish
 from agent_hub.subscriptions import store as subscription_store
 from agent_hub.subscriptions.outbox import UPSERT as USAGE_UPSERT
@@ -142,6 +145,7 @@ COUNTS: dict[str, int] = {
     "value_usage_sessions": 40,
     "value_usage_foreign": 8,
     "core_pulls": 120,
+    "pull_overview": 50,
     "children": 500,
 }
 """The data set of ADR-086 section 4 (operations: one card per chat round, so `chat_per_kind` of them). Members, org
@@ -165,6 +169,9 @@ sessions of the volume org in every five-minute slot of the last `value_usage_da
 sessions of another organization; the shared subscriptions get none, so "Who used how much" keeps its data.
 `core_pulls`: the core pull requests of the big task (TASK-GLANCE), more than the hub's cap of 100 of the task at a
 glance, so its head shows ten and its full list `/o/:org/t/:task/pulls` a hundred.
+`pull_overview`: the repositories of the org's setting of the open pull request overview (ADR-1516), the most it may
+hold (`agent_hub.pulls.overview.MAX_REPOS`), so its landing page shows ten rows with "Show all" and its sub-page
+`/o/:org/open-pulls/all` all of them; the first is the core repository of `core_pulls`.
 `children`: the children of the big task, made an epic (work management, WM-08): the hub's bound of children per parent,
 so the tab "Details" shows ten of them and the full list `/o/:org/t/:task/children` all, in more than one page."""
 FLEET_ONLINE = 3
@@ -357,14 +364,28 @@ append platform-log entries that wait for every active device's feature (ADR-060
 
 
 def insert_org_device(connection: Connection, actor: Actor, org: str, at: datetime) -> None:
-    """An org device principal with its own keys (enrolled, waiting for its `accept`)."""
+    """An org device principal with its own keys (enrolled, waiting for its `accept`), running a current runner: its
+    features, the hub's minimum runner version (`agent_hub.device.runner_version.MINIMUM`, stored through the hub's
+    `record` as the live channel stores it, KONZEPT E-89), so no device list of the data set shows it as outdated, and
+    the device class sold (`agent_hub.vm_size.SOLD`, ADR-1085 D15), like every device of the double."""
     connection.execute("INSERT INTO hub.principal (id, kind, created_at) VALUES (%s, 'device', %s)", (actor.id, at))
     connection.execute(
         "INSERT INTO hub.device (id, kind, kem_pub, sig_pub, owner_org, state, enrolled_at, agent_version, os, arch,"
-        " capacity, updated_at, features)"
-        " VALUES (%s, 'org', %s, %s, %s, 'active', %s, '0.1.0', 'linux', 'x86_64', %s, %s, %s)",
-        (actor.id, actor.identity.kem_public(), actor.identity.sig_public(), org, at, Jsonb({}), at, list(FEATURES)),
+        " capacity, updated_at, features, vm_class)"
+        " VALUES (%s, 'org', %s, %s, %s, 'active', %s, '0.1.0', 'linux', 'x86_64', %s, %s, %s, %s)",
+        (
+            actor.id,
+            actor.identity.kem_public(),
+            actor.identity.sig_public(),
+            org,
+            at,
+            Jsonb({}),
+            at,
+            list(FEATURES),
+            vm_size.SOLD,
+        ),
     )
+    runner_version.record(connection, actor.id, runner_version.Reported(runner_version.MINIMUM))
 
 
 def chunks[T](items: Sequence[T], size: int = BATCH) -> Iterator[Sequence[T]]:
@@ -550,6 +571,8 @@ class Seeder:
         lap("ai value usage")
         self.core_pulls(org, tasks[0], counts["core_pulls"])
         lap("core pulls")
+        self.pull_overview(org, founder, counts["pull_overview"])
+        lap("pull overview")
         self.children(tasks[0], tasks[100 : 100 + counts["children"]])
         lap("children")
         self.platform_invites(counts["platform_invites"])
@@ -1444,6 +1467,21 @@ class Seeder:
                 "INSERT INTO hub.core_pull_stage (id, org_id, repo_id, number, branch, state, via, reached_at,"
                 " carrier_sha, checked_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                 stages,
+            )
+
+    def pull_overview(self, org: Org, founder: Actor, count: int) -> None:
+        """The org's setting of the open pull request overview with `count` repositories (ADR-1516 section 1), the core
+        repository of `core_pulls` first, as an admin's `PUT` stores it - one row, inserted directly like the core pull
+        requests themselves (the reader's list is the core organization's only, so nothing else follows). A shrunken
+        data set of 0 writes no row; more than `MAX_REPOS` is held to it, as the table's bound is."""
+        count = min(count, overview.MAX_REPOS)
+        if count <= 0:
+            return
+        repos = ["DFXswiss/agent", *(f"volume-org/volume-repo-{index}" for index in range(1, count))]
+        with self.pool.connection() as connection, connection.transaction():
+            connection.execute(
+                "INSERT INTO hub.core_pull_overview (org_id, repos, set_by, set_at) VALUES (%s, %s, %s, %s)",
+                (org.id, repos, founder.id, now()),
             )
 
     def platform_invites(self, count: int) -> None:

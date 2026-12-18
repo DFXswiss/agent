@@ -99,7 +99,10 @@ Home screen, composer, the first task with the countdown, task list (06-web.md Â
     The runner and its outbox (HUB-10) are not part of the web suite.
     `scripts/hub_test_director.py` (started by `scripts/hub_test_server.py --director-port`, loopback only) enrolls and
     certifies platform devices with real keys through the hub API and root-signed platform-log appends, keeps presence
-    rows with heartbeats, re-runs the scheduler when a device comes back, and applies scripted session transitions
+    rows with heartbeats, reports the hub's minimum runner version on every connection like a current runner (KONZEPT
+    E-89: the hub gives no work to a device below it or with none) and gives a
+    device without a class the class sold (ADR-1085 D15: a device without a class takes no work), re-runs the
+    scheduler when a device comes back, and applies scripted session transitions
     through `agent_hub.sessions.transitions.apply`; frames reach the hub's browsers over the PostgreSQL bus exactly like
     those of another hub process.
     Specs using it live in `web/e2e/devices/` and run in the Playwright project
