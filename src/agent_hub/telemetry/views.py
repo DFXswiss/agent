@@ -19,6 +19,7 @@ VIEWS = (
     "task.operations",
     "task.consumption",
     "task.charges",
+    "task.people",
     "task.whiteboard",
     "task.history",
     "task.audit",

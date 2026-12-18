@@ -18,6 +18,7 @@ export const VIEW_PATTERNS = {
   'task.operations': ['/o/:org/t/:task#operations'],
   'task.consumption': ['/o/:org/t/:task#consumption'],
   'task.charges': ['/o/:org/t/:task#charges'],
+  'task.people': ['/o/:org/t/:task#people'],
   'task.whiteboard': ['/o/:org/t/:task#whiteboard'],
   'task.history': ['/o/:org/t/:task#history'],
   'task.audit': ['/o/:org/t/:task#audit'],
