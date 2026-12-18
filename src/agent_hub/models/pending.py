@@ -18,7 +18,9 @@ change and one row of `hub.access_pending` in the same transaction (`owner`, `ta
    trigger, `after_answer`: the hold by urgency begins and ends here, as in the periodic review), and its frames,
    hints and notification rows go out after its commit - the decisions, audit rows, notifications and the lock
    order (the task row, then the audit chain) are those the request made before;
-3. one statement closes the row's version (`seq`): a request that made the row open again meanwhile keeps it open.
+3. one statement closes the row's version (`pos`): a request that made the row open again meanwhile keeps it open.
+
+The rows are decided in the order they were opened (`pos`), so the facts of one push are decided in their order.
 
 A session that fails is logged and stops no other; the row is closed all the same, and the periodic review
 (`occasions.review`) decides again for the sessions a failure leaves behind, as it did after a failed decision after
@@ -65,25 +67,21 @@ BATCH = 100
 """The open rows one read of a drain takes; a drain reads again until a read takes fewer."""
 
 _UPSERT = (
-    "INSERT INTO hub.access_pending (occasion, subject, trigger, user_id, kind, record_id, removed, seq, requested_at)"
-    " SELECT %s, subject, %s, %s, %s, %s, %s, 1, %s FROM unnest(%s::text[]) AS subject ORDER BY subject"
+    "INSERT INTO hub.access_pending (occasion, subject, trigger, user_id, kind, record_id, removed, requested_at)"
+    " SELECT %s, subject, %s, %s, %s, %s, %s, %s FROM unnest(%s::text[]) AS subject ORDER BY subject"
     " ON CONFLICT (occasion, subject, trigger) DO UPDATE SET user_id = EXCLUDED.user_id, kind = EXCLUDED.kind,"
-    " record_id = EXCLUDED.record_id, removed = EXCLUDED.removed, seq = hub.access_pending.seq + 1,"
+    " record_id = EXCLUDED.record_id, removed = EXCLUDED.removed, pos = DEFAULT,"
     " requested_at = EXCLUDED.requested_at, decided_at = NULL"
 )
 """One open row per subject (in the order of the subjects, so two writers of the same subjects never wait for each
-other in turn); an existing row is made open again with the new request's values and the next `seq`."""
+other in turn); an existing row is made open again with the new request's values and a new `pos`."""
 _OPEN = (
-    "SELECT occasion, subject, trigger, user_id, kind, record_id, removed, seq, requested_at FROM hub.access_pending"
-    " WHERE decided_at IS NULL AND requested_at <= COALESCE(%s::timestamptz, 'infinity') ORDER BY requested_at"
-    " LIMIT %s"
+    "SELECT occasion, subject, trigger, user_id, kind, record_id, removed, pos, requested_at FROM hub.access_pending"
+    " WHERE decided_at IS NULL AND requested_at <= COALESCE(%s::timestamptz, 'infinity') ORDER BY pos LIMIT %s"
 )
-"""The oldest open rows, up to a time or all of them (null), by `access_pending_open`."""
-_DECIDED = (
-    "UPDATE hub.access_pending SET decided_at = %s WHERE occasion = %s AND subject = %s AND trigger = %s AND seq = %s"
-    " AND decided_at IS NULL"
-)
-"""Close the version a drain decided (a later request raised `seq` and keeps the row open)."""
+"""The open rows in the order they were opened, up to a time or all of them (null), by `access_pending_open`."""
+_DECIDED = "UPDATE hub.access_pending SET decided_at = %s WHERE pos = %s AND decided_at IS NULL"
+"""Close the version a drain decided (a later request gave the row a new `pos` and keeps it open)."""
 _COUNT = "SELECT count(*), min(requested_at) FROM hub.access_pending WHERE user_id = %s AND decided_at IS NULL"
 """A person's open rows and the time of the oldest (`access_pending_user_open`)."""
 
@@ -99,7 +97,7 @@ class Pending:
     kind: str | None
     record_id: UUID | None
     removed: bool
-    seq: int
+    pos: int
     requested_at: datetime
 
 
@@ -191,10 +189,16 @@ def asked(connection: Connection, row: Pending, now: datetime, config: Any, veri
     )
 
 
-def decide(context: Any, connection: Connection, row: Pending, verified: access.Pass) -> int:
+def open_rows(connection: Connection, upto: datetime | None) -> list[Pending]:
+    """The open rows in the order they were opened, at most `BATCH`, whose request is not later than `upto` (None:
+    every open row)."""
+    return [Pending(*found) for found in connection.execute(_OPEN, (upto, BATCH)).fetchall()]
+
+
+def decide(context: Any, connection: Connection, row: Pending, verified: access.Pass) -> list[UUID]:
     """Decide the sessions of one open row and close its version (module docstring); the sessions decided."""
     now = max(row.requested_at, context.clock() - timedelta(seconds=GRACE_SECONDS))
-    done = 0
+    done: list[UUID] = []
     try:
         with connection.transaction():
             found = asked(connection, row, now, context.config, verified)
@@ -223,11 +227,11 @@ def decide(context: Any, connection: Connection, row: Pending, verified: access.
                 "access.pending_failed session=%s trigger=%s error=%s", session, row.trigger, type(error).__name__
             )
             continue
-        done += 1
+        done.append(session)
         effects.flush()
         publish_rows(notices, context.pool)
     with connection.transaction():
-        connection.execute(_DECIDED, (context.clock(), row.occasion, row.subject, row.trigger, row.seq))
+        connection.execute(_DECIDED, (context.clock(), row.pos))
     return done
 
 
@@ -241,7 +245,7 @@ def drain(context: Any, *, older_than: float | None = None) -> int:
         while True:
             upto = None if older_than is None else context.clock() - timedelta(seconds=older_than)
             with connection.transaction():
-                rows = [Pending(*found) for found in connection.execute(_OPEN, (upto, BATCH)).fetchall()]
+                rows = open_rows(connection, upto)
             for row in rows:
                 decide(context, connection, row, verified)
             total += len(rows)

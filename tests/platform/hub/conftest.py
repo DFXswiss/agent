@@ -11,6 +11,7 @@ The app, key and client fixtures (HUB-02) follow the database fixtures.
 from __future__ import annotations
 
 import atexit
+import contextlib
 import dataclasses
 import json
 import os
@@ -901,9 +902,53 @@ def start_hub(
     options.setdefault("resolvers", keys.resolvers())
     options.setdefault("run_jobs", False)
     app = create_app(config, pool=pool, clock=clock, **options)
-    with TestClient(app, base_url=config.public.origin) as base:
+    with TestClient(app, base_url=config.public.origin) as base, inline_decisions(app.state.hub):
         base.event_hooks = {"request": [check_contract_request], "response": [check_contract_response]}
         yield HubHarness(app=app, config=config, clock=clock, keys=keys, pool=pool, base=base)
+
+
+class _Inline:
+    """The notification worker of `agent_hub.models.pending` in a test: a queued drain runs at once, on the thread
+    that sent the signal, with the test hub's context - after the commit of the call that left the open rows, as the
+    worker runs it, so the call's caller reads the decisions when the call returned."""
+
+    def __init__(self, context: Any) -> None:
+        self.context = context
+
+    def queue(self, work: Callable[[Any], None]) -> None:
+        work(self.context)
+
+
+@contextlib.contextmanager
+def inline_decisions(context: Any) -> Iterator[None]:
+    """Decide the open rows of `hub.access_pending` right after each call in the test's thread (`_Inline`), unless a
+    test binds the real notification worker (`real_decisions`, the timing tests: every statement of the worker is
+    measured there on its own thread)."""
+    from agent_hub.models import pending  # noqa: PLC0415 - imported with the app's areas
+
+    kept = getattr(pending, "worker")  # noqa: B009 - the module's worker, swapped for the test
+    setattr(pending, "worker", _Inline(context))  # noqa: B010
+    try:
+        yield
+    finally:
+        setattr(pending, "worker", kept)  # noqa: B010
+
+
+@contextlib.contextmanager
+def real_decisions(context: Any) -> Iterator[None]:
+    """The real notification worker for `access.pending`, bound to `context` and drained at the end (`signals.wait`)."""
+    from agent_hub.models import pending  # noqa: PLC0415 - imported with the app's areas
+    from agent_hub.notifications import signals as worker  # noqa: PLC0415 - imported with the app's areas
+
+    kept = getattr(pending, "worker")  # noqa: B009 - the inline worker of `inline_decisions`
+    setattr(pending, "worker", worker)  # noqa: B010
+    worker.bind(context)
+    try:
+        yield
+    finally:
+        worker.wait()
+        worker.bind(None)
+        setattr(pending, "worker", kept)  # noqa: B010
 
 
 @pytest.fixture

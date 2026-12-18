@@ -1252,7 +1252,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("kind", T),
         ("record_id", U),
         ("removed", BOOL),
-        ("seq", BI),
+        ("pos", BI),
         ("requested_at", TS),
         ("decided_at", TS),
     ],

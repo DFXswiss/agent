@@ -4,7 +4,7 @@ the grace read of a family's own record (`limits._RENEWED`) and the limit reads 
 (`access.program_step`) answer within 100 ms each at a volume like production's - many sessions of many owners, most
 of them ended, a long log of decisions and limits, and many stored records - and so do a whole decision of a pinned
 session, the device's outbox (`POST /v1/device/outbox`) with an observation, a success and a runner's refusal of that
-session, the decision after a stored record of the second program (`occasions.credential_stored`) and a reading of
+session, the decision after a stored record of the second program (`occasions.credential_sessions`) and a reading of
 the owners' own subscriptions under the family's key (`occasions.unserved`). The reads of the live sessions' orders
 start from the partial index `session_live` and never scan `hub.session`.
 
@@ -481,12 +481,19 @@ def _after_only(keys: Keys, codex: str, own: str, now: datetime) -> dict[str, li
     under the family's keys."""
     writer = keys.bill.scene.writer.id
     figures: dict[str, list[float]] = {}
+
     # the routes that store the second program's own subscription (`PUT /v1/me/credentials/{kind}`,
-    # `PUT /v1/device/credentials/{owner}/{kind}`) decide again after their commit (`occasions.credential_stored`),
-    # which ends the blocks of the family's key (`limits.renewed`): each call finds one to end
-    figures["occasions.credential_stored (openai_subscription stored)"] = _slowest_prepared(
-        lambda: _block(keys, own, codex, now),
-        lambda: occasions.credential_stored(keys.hub, UUID(writer), f"{FAMILY}_subscription", now),
+    # `PUT /v1/device/credentials/{owner}/{kind}`) leave the decision for right after their answer; the worker's first
+    # transaction of it (`occasions.credential_sessions`, `agent_hub.models.pending`) ends the blocks of the family's
+    # key (`limits.renewed`): each call finds one to end
+    def stored() -> None:
+        with keys.hub.pool.connection() as connection, connection.transaction():
+            occasions.credential_sessions(
+                connection, UUID(writer), f"{FAMILY}_subscription", now, config=keys.hub.config
+            )
+
+    figures["occasions.credential_sessions (openai_subscription stored)"] = _slowest_prepared(
+        lambda: _block(keys, own, codex, now), stored
     )
     assert _blocks(keys, own) == 0
     # a reading of the owners' own subscriptions (`occasions.unserved`), also under `own:<family>:<owner>`: it finds

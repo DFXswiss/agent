@@ -16,7 +16,7 @@ import pytest
 from pydantic import ValidationError
 
 from agent_hub.crypto.encoding import format_time
-from agent_hub.models import access, limits, occasions
+from agent_hub.models import access, limits, pending
 from agent_hub.models.access import Order
 from agent_hub.outbox.bodies import QuotaBody
 from agent_hub.scheduler import settings
@@ -155,18 +155,19 @@ def test_with_multi_agent_off_a_reading_is_dropped_like_an_ignored_item(
     seeded = [("exhausted", None), ("exhausted", limits.RETRY_AFTER)]
     assert _open(keys, key) == seeded
     queued: list[tuple[str, Any]] = []
-    reported, served = occasions.reported, occasions.read
+    reported, served = pending.sessions, pending.accesses
 
-    def spy_reported(context: Any, sessions: Any, at: Any, *, trigger: str) -> Any:
-        queued.append(("reported", list(sessions)))
-        return reported(context, sessions, at, trigger=trigger)
+    def spy_reported(connection: Any, effects: Any, sessions: Any, trigger: str, at: Any) -> None:
+        # the decisions the push leaves for after its answer (`agent_hub.models.pending`), only for sessions found
+        queued.extend([("reported", list(sessions))] if sessions else [])
+        reported(connection, effects, sessions, trigger, at)
 
-    def spy_read(context: Any, accesses: Any, at: Any, *, trigger: str = access.READING) -> Any:
+    def spy_read(connection: Any, effects: Any, accesses: Any, trigger: str, at: Any) -> None:
         queued.append(("read", list(accesses)))
-        return served(context, accesses, at, trigger=trigger)
+        served(connection, effects, accesses, trigger, at)
 
-    monkeypatch.setattr(occasions, "reported", spy_reported)
-    monkeypatch.setattr(occasions, "read", spy_read)
+    monkeypatch.setattr(pending, "sessions", spy_reported)
+    monkeypatch.setattr(pending, "accesses", spy_read)
     decisions = len(_log(keys, codex))
 
     binding.bind(dataclasses.replace(keys.hub.config, features=SWITCHED_OFF))

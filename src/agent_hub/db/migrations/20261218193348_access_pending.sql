@@ -9,8 +9,9 @@
 -- `models.access_pending` decides the rows left over after a restart. `GET /v1/me` counts a person's open rows.
 --
 -- One row per occasion, subject and trigger (`latest`): a later request on the same subject makes the row open again
--- with its own time and a higher `seq`, so the table grows with the owners, tasks, sessions and accesses, never with
--- the requests. `seq` lets the worker close only the version it decided. `decided_at` null: open.
+-- with its own time and a new `pos`, so the table grows with the owners, tasks, sessions and accesses, never with the
+-- requests. `pos` is the order in which the rows were opened - the order of the decisions - and lets the worker close
+-- only the version it decided. `decided_at` null: open.
 --
 -- - `owner`: the owner's settings changed (`subject` the owner);
 -- - `task`: the task's consent or model changed (`subject` the task);
@@ -31,7 +32,7 @@ CREATE TABLE hub.access_pending (
   kind         text        CHECK (kind ~ '^[a-z_]{{1,40}}$'),
   record_id    uuid,
   removed      boolean     NOT NULL DEFAULT false,
-  seq          bigint      NOT NULL CHECK (seq > 0),
+  pos          bigint      GENERATED ALWAYS AS IDENTITY,
   requested_at timestamptz NOT NULL,
   decided_at   timestamptz,
   PRIMARY KEY (occasion, subject, trigger),
@@ -39,7 +40,7 @@ CREATE TABLE hub.access_pending (
   CHECK (occasion = 'credential' OR (record_id IS NULL AND NOT removed))
 );
 -- the open rows in the order the worker and the job decide them
-CREATE INDEX access_pending_open ON hub.access_pending (requested_at) WHERE decided_at IS NULL;
+CREATE INDEX access_pending_open ON hub.access_pending (pos) WHERE decided_at IS NULL;
 -- a person's open rows (`GET /v1/me`)
 CREATE INDEX access_pending_user_open ON hub.access_pending (user_id) WHERE decided_at IS NULL AND user_id IS NOT NULL;
 
