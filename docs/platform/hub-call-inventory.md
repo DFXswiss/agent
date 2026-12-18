@@ -434,6 +434,9 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - On the work VM's own disk (a flush well under 1 ms) the figures before and with #1499 are the same within the run's spread, slowest of each route 5.8 to 18.2 ms before and 6.6 to 19.7 ms with it.
 - With #1510 (on #1499, the same bench and tests): `GET .../pulls/auto-fix` of one pull request 10.8, 10.2 and 5.5 ms, of 50 13.2, 11.2 and 7.1 ms, `PUT .../auto-fix` 34.0, 33.6 and 21.2 ms, `GET .../fix-orders` 11.7, 10.5 and 5.8 ms, `GET .../pr-watch` 14.4, 13.4 and 8.5 ms, `POST .../pr-watch` 36.4, 33.1 and 19.8 ms, `POST .../fix-orders/{id}` up to 43.7 ms.
 - Repair: #1499 (merged on 2026-12-17) for the flush of the nonce, #1510 (open on 2026-12-17) for its four round trips and the delete beside every request.
+- A lock wait of `POST /v1/device/pr-watch` (#1656: `SELECT ... FROM hub.pr_link ... FOR KEY SHARE` 2,994.9 ms, behind a test that held the job's transaction 3 s): the job `contexts.pr_watch_untold` held every link past the bound `FOR UPDATE` from its re-read to its one commit, so a report of one link waited for the audits of all the others.
+- Measured by #1669 at the hub (the timer of the auto-fix timing test, ADR-1191 section 2) on a work VM with 4 cores, PostgreSQL 16 on 127.0.0.1:55432, a report of the first link right after the pass locked it: on `develop` 2c4f35f the request took 13.6 ms beside a pass over 21 links, 34.7 ms over 101 and 118.9 and 127.5 ms over 401 (its `FOR KEY SHARE` 106.9 and 116.8 ms); with #1669, where each link is a transaction of its own, 10.4, 11.3, 14.1 and 11.9 ms, and in `tests/platform/hub/contexts/test_untold_pass_timing.py` (401 links, five passes) slowest 8.6 and 11.0 ms in two runs, no `hub.statement` line.
+- Repair of that lock wait: #1669 (open on 2026-12-18); the pass itself takes longer (616 to 637 ms over 401 links instead of 124 to 134 ms), outside any request.
 
 ### V18
 

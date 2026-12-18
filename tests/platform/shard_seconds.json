@@ -403,6 +403,7 @@
   "hub/contexts/test_pulls_done.py": 8.2,
   "hub/contexts/test_restore.py": 11.4,
   "hub/contexts/test_row_locks.py": 17.1,
+  "hub/contexts/test_untold_pass_timing.py": 0.0,
   "hub/coordinator/test_basemerge.py": 9.8,
   "hub/coordinator/test_carry.py": 31.9,
   "hub/coordinator/test_checks.py": 35.7,
