@@ -3,6 +3,7 @@
 import { act, fireEvent, renderHook, screen, within } from '@testing-library/react';
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
+import { Card } from '../../../src/ui/calm/Card';
 import { LineChart, chartMax, linePoints, plainNumber, pointCount, shownLabels } from '../../../src/ui/calm/LineChart';
 import { PAGE, Page, PageHead } from '../../../src/ui/calm/Page';
 import { type Column, ResponsiveTable, ROW_HIT } from '../../../src/ui/calm/ResponsiveTable';
@@ -209,6 +210,97 @@ describe('the card table', () => {
     expect(result.current.rows[0]!.id).toBe('d');
     act(() => result.current.onSort('slots'));
     expect(result.current.sort).toEqual({ column: 'slots', direction: 'desc' });
+  });
+
+  it('clips nothing in its card, so a last row opens its menu past the lower edge, and rounds that row instead', () => {
+    mount(<Devices />);
+    const card = screen.getByTestId('calm.table.card');
+    expect(card.className.split(' ')).not.toContain('overflow-hidden');
+    expect(card.className).not.toMatch(/\boverflow-/);
+    expect(screen.getByRole('table', { name: 'Devices' }).className).toContain('md:border-separate');
+    const rows = screen.getAllByTestId('calm.table.row');
+    const last = rows.at(-1)!;
+    expect(last.className).toContain('max-md:last:rounded-b-[11px]');
+    // from md the hover tint is the cells', the outer cells of the last row take the frame's inner corners
+    expect(cell(last, 'name').className).toContain('md:group-hover:bg-gray-50');
+    expect(cell(last, 'name').className).toContain('md:group-last:first:rounded-bl-[11px]');
+    expect(cell(last, 'menu').className).toContain('md:group-last:last:rounded-br-[11px]');
+    // the menu of the last row opens and stays inside no clipping ancestor up to the card
+    fireEvent.click(within(last).getByRole('button', { name: 'Actions for Runner 9' }));
+    let node: HTMLElement | null = screen.getByRole('menu');
+    while (node !== null && node !== card) {
+      expect(node.className).not.toMatch(/\boverflow-(hidden|clip|auto|scroll)\b/);
+      node = node.parentElement;
+    }
+    expect(screen.queryByTestId('calm.table.frame')).toBeNull();
+  });
+
+  it('caps its rows at 480 px from md in a frame a keyboard reaches, under a sticky head; not on a phone', () => {
+    mount(
+      <ResponsiveTable
+        label="Devices"
+        columns={COLUMNS}
+        rows={DEVICES}
+        getKey={(row) => row.id}
+        card
+        capped
+        limit={100}
+      />,
+    );
+    const frame = screen.getByTestId('calm.table.frame');
+    expect(frame).toHaveAttribute('role', 'region');
+    expect(frame).toHaveAccessibleName('Devices');
+    expect(frame).toHaveAttribute('tabindex', '0');
+    expect(frame).toHaveAttribute('data-capped');
+    expect(frame).not.toHaveAttribute('data-scroll-ok');
+    const classes = frame.className.split(' ');
+    expect(classes).toEqual(expect.arrayContaining(['md:max-h-[480px]', 'md:overflow-y-auto', 'md:rounded-[11px]']));
+    expect(classes.filter((name) => !name.startsWith('md:') && /^(max-h|overflow)/.test(name))).toEqual([]);
+    for (const header of screen.getAllByRole('columnheader')) {
+      expect(header.className).toContain('md:sticky md:top-0');
+      expect(header.className).toContain('md:bg-white');
+    }
+  });
+});
+
+describe('Card', () => {
+  it('has the head of the design: 18 px bold title, the quiet monospace count, the tools at the right', () => {
+    mount(
+      <Card title="Members" count={4} tools={<button type="button">Invite</button>} testId="members">
+        <p>body</p>
+      </Card>,
+    );
+    const head = screen.getByTestId('members.head');
+    expect(head.className.split(' ')).toEqual(
+      expect.arrayContaining(['flex', 'min-h-10', 'items-center', 'gap-2', 'px-4', 'pt-4', 'pb-2']),
+    );
+    const title = screen.getByRole('heading', { level: 2, name: 'Members' });
+    expect(title.className.split(' ')).toEqual(expect.arrayContaining(['text-lg', 'font-bold', 'tracking-tight']));
+    const count = screen.getByTestId('members.count');
+    expect(count).toHaveTextContent('4');
+    expect(count.className.split(' ')).toEqual(expect.arrayContaining(['font-mono', 'text-xs', 'text-gray-500']));
+    const tools = screen.getByRole('button', { name: 'Invite' }).parentElement!;
+    expect(tools.className.split(' ')).toEqual(expect.arrayContaining(['ml-auto', 'gap-2']));
+    expect(screen.getByTestId('members').className).not.toMatch(/\boverflow-/);
+  });
+
+  it('takes 16 px under its head on request, a region named by its title, and no head without title or tools', () => {
+    const { unmount } = mount(
+      <Card title="Profile" headBelow={16} titleId="profile-title" count="" testId="profile">
+        <p>body</p>
+      </Card>,
+    );
+    expect(screen.getByTestId('profile.head').className.split(' ')).toContain('pb-4');
+    expect(screen.getByRole('region', { name: 'Profile' })).toBe(screen.getByTestId('profile'));
+    expect(screen.queryByTestId('profile.count')).toBeNull();
+    unmount();
+    mount(
+      <Card testId="plain">
+        <p>body</p>
+      </Card>,
+    );
+    expect(screen.queryByTestId('plain.head')).toBeNull();
+    expect(screen.getByTestId('plain')).not.toHaveAttribute('aria-labelledby');
   });
 });
 

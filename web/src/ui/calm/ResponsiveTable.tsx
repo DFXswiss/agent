@@ -19,6 +19,12 @@
 // its place. `time` and `num` are the monospace of times and counts. A sortable table keeps its header buttons above
 // the rows on a phone too. `useTableSort` (`useTableSort.ts`) holds the order: a `num` column starts descending, every
 // other one ascending. `ROW_HIT` makes a link of the title cover its whole row.
+//
+// The card's frame clips nothing, so the menu of a last row opens past its lower edge: instead of clipping, the hover
+// tint of the last row and a sticky head take the frame's inner corners themselves (`INNER`). A capped table
+// (`capped`, the design's `scroll` table) keeps its rows in a frame of at most 480 px from `md`, scrollable by mouse and
+// keyboard, with the head sticky at its top; that frame clips its own content, so a row menu at its end opens into the
+// frame's scrollable area there.
 import '../../core/i18n/lazy/calm';
 import type { ReactNode } from 'react';
 import { useI18n } from '../i18n';
@@ -78,6 +84,9 @@ export interface ResponsiveTableProps<T> {
   readonly rowAttributes?: (row: T) => RowAttributes;
   /** From `md` the table takes the width of its cells and scrolls sideways inside its frame `<testId>.frame`. */
   readonly scroll?: boolean;
+  /** From `md` the rows scroll inside the frame `<testId>.frame` once they are taller than 480 px, under a head that
+   *  stays in view (the design's capped table); below `md` the page scrolls as a whole and the rows are not capped. */
+  readonly capped?: boolean;
   /** The last row, after every row whatever their order (`TableFooter`). */
   readonly footer?: TableFooter;
   /** The card's frame around the table (`<testId>.card`): radius 12, a 1 px line, the surface. */
@@ -119,6 +128,14 @@ const KIND_CELL: Readonly<Record<ColumnKind | 'plain', string>> = {
 };
 /** The title beside the row's menu on a phone: the rest of the first line, the 44 px menu at its end. */
 const TITLE_BESIDE_MENU = 'basis-[calc(100%-44px-8px)] flex-1';
+/** The inner corner of the card's frame (its radius of 12 px less its 1 px line). */
+const INNER = {
+  /** The last row of a card table: its tint stays inside the frame's lower corners (a phone's row, a table's cells). */
+  lastRow: 'max-md:last:rounded-b-[11px]',
+  lastCells: 'md:group-last:first:rounded-bl-[11px] md:group-last:last:rounded-br-[11px]',
+  /** A capped table's frame: rounded like the card, so the rows scrolling under it stay inside the corners. */
+  frame: 'md:rounded-[11px]',
+} as const;
 /** A header of the card table on a phone: only the sort buttons stay, in one line above the rows. */
 const KIND_HEAD_PHONE = 'max-md:p-0 max-md:border-0';
 
@@ -192,40 +209,49 @@ function Footer<T>(props: {
 }
 
 /** The classes of a header cell; `phoneHead`: the card table's head stays on a phone with its sort buttons only. */
-function headClass<T>(column: Column<T>, kit: boolean, phoneHead: boolean, button: boolean): string {
+function headClass<T>(column: Column<T>, kit: boolean, phoneHead: boolean, button: boolean, capped: boolean): string {
   const align = column.align === 'end' || column.kind === 'num' ? 'text-right' : 'text-left';
   const menu = column.kind === 'menu' ? ' md:w-[1%]' : '';
   const extra = kit && column.kind === 'extra' ? ' max-md:hidden' : '';
   const phone = phoneHead ? (button ? ` ${KIND_HEAD_PHONE}` : ' max-md:hidden') : '';
+  // the head of a capped table stays at the top of its frame, on the card's surface
+  const sticky = capped ? ' md:sticky md:top-0 md:z-[2] md:bg-white' : '';
   return `border-b border-gray-200 px-4 py-2 text-xs font-medium text-gray-600 ${align}${menu}${extra} ${
     HEAD[column.priority ?? 1]
-  }${phone}`;
+  }${phone}${sticky}`;
 }
 
-/** The classes of a body cell: the card table's by kind, else the stacked card's by priority. */
-function cellClass<T>(column: Column<T>, kit: boolean, menu: boolean): string {
+/** The classes of a body cell: the card table's by kind, else the stacked card's by priority. `rounded`: the last row's
+ *  outer cells take the card frame's inner corners (`INNER`). */
+function cellClass<T>(column: Column<T>, kit: boolean, menu: boolean, rounded: boolean): string {
   const align = column.align === 'end' || column.kind === 'num' ? 'md:text-right' : '';
   const base = `min-w-0 align-middle [overflow-wrap:anywhere] md:px-4 md:py-2 ${align}`;
   if (!kit) return `${base} md:border-b md:border-gray-200 ${CELL[column.priority ?? 1]}`;
   const kind = KIND_CELL[column.kind ?? 'plain'];
   const beside = column.kind === 'title' && menu ? ` ${TITLE_BESIDE_MENU}` : '';
   const wide = column.priority === 3 && column.kind !== 'menu' ? ' hidden lg:table-cell' : '';
-  return `${base} md:border-b md:border-gray-200 md:group-last:border-b-0 ${kind}${beside}${wide}`;
+  const corner = rounded ? ` ${INNER.lastCells}` : '';
+  // from `md` the hover tint is the cells', so the last row's corners can round it (a row's tint cannot be rounded)
+  return `${base} md:border-b md:border-gray-200 md:group-last:border-b-0 md:group-hover:bg-gray-50 ${kind}${beside}${wide}${corner}`;
 }
 
 export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
   const { label, columns, rows, getKey, limit = OVERVIEW_LIMIT, sort, onSort, scroll = false } = props;
-  const { testId = 'calm.table', footer, card = false } = props;
+  const { testId = 'calm.table', footer, card = false, capped = false } = props;
   const { t } = useI18n();
   const kit = columns.some((column) => column.kind !== undefined);
   const menu = columns.some((column) => column.kind === 'menu');
   const sorting = onSort !== undefined && columns.some((column) => column.sortable === true);
   const shown = rows.slice(0, limit);
+  // the last row meets the frame's lower edge only in a card without a footer row
+  const rounded = kit && card && footer === undefined;
   const table = (
     <table
       role="table"
       aria-label={label}
-      className={`block w-full min-w-0 text-sm md:table${scroll ? ' md:w-max md:min-w-full' : ''}`}
+      className={`block w-full min-w-0 text-sm md:table${scroll ? ' md:w-max md:min-w-full' : ''}${
+        kit ? ' md:border-separate md:border-spacing-0' : ''
+      }`}
       data-testid={testId}
       data-layout={kit ? 'card' : 'stacked'}
     >
@@ -247,7 +273,7 @@ export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
                 role="columnheader"
                 scope="col"
                 {...(sorted !== null && { 'aria-sort': ARIA_SORT[sorted] })}
-                className={headClass(column, kit, kit && sorting, button)}
+                className={headClass(column, kit, kit && sorting, button, capped)}
                 data-column={column.id}
               >
                 {button ? (
@@ -294,7 +320,9 @@ export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
               role="row"
               className={
                 kit
-                  ? `group relative flex min-w-0 flex-wrap items-center gap-2 border-b border-gray-200 px-4 py-2 last:border-b-0 hover:bg-gray-50 md:table-row md:border-0 md:p-0 ${className}`
+                  ? `group relative flex min-w-0 flex-wrap items-center gap-2 border-b border-gray-200 px-4 py-2 last:border-b-0 max-md:hover:bg-gray-50 md:table-row md:border-0 md:p-0${
+                      rounded ? ` ${INNER.lastRow}` : ''
+                    } ${className}`
                   : `flex min-w-0 flex-col rounded-lg border border-gray-200 bg-white px-4 py-2 md:table-row md:rounded-none md:border-0 md:p-0 ${className}`
               }
               data-calm-item=""
@@ -305,7 +333,7 @@ export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
                 <td
                   key={column.id}
                   role="cell"
-                  className={cellClass(column, kit, menu)}
+                  className={cellClass(column, kit, menu, rounded)}
                   data-testid={`${testId}.cell`}
                   data-column={column.id}
                   data-label={column.header}
@@ -325,24 +353,29 @@ export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
       {footer !== undefined && <Footer footer={footer} columns={columns} testId={testId} />}
     </table>
   );
-  const framed = scroll ? (
-    // a keyboard reaches the frame to scroll it; its name is the table's
-    <div
-      role="region"
-      aria-label={label}
-      tabIndex={0}
-      className="min-w-0 md:overflow-x-auto"
-      data-scroll-ok=""
-      data-testid={`${testId}.frame`}
-    >
-      {table}
-    </div>
-  ) : (
-    table
-  );
+  const framed =
+    scroll || capped ? (
+      // a keyboard reaches the frame to scroll it; its name is the table's
+      <div
+        role="region"
+        aria-label={label}
+        tabIndex={0}
+        className={`min-w-0${scroll ? ' md:overflow-x-auto' : ''}${
+          capped ? ` md:max-h-[480px] md:overflow-y-auto${card ? ` ${INNER.frame}` : ''}` : ''
+        } focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700`}
+        {...(scroll && { 'data-scroll-ok': '' })}
+        {...(capped && { 'data-capped': '' })}
+        data-testid={`${testId}.frame`}
+      >
+        {table}
+      </div>
+    ) : (
+      table
+    );
   if (!card) return framed;
+  // the frame clips nothing, so a row menu opens past its lower edge (module comment)
   return (
-    <div className="min-w-0 overflow-hidden rounded-lg border border-gray-200 bg-white" data-testid={`${testId}.card`}>
+    <div className="min-w-0 rounded-lg border border-gray-200 bg-white" data-testid={`${testId}.card`}>
       {framed}
     </div>
   );

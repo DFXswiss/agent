@@ -1,8 +1,8 @@
 // A card of the DFX Work design (06-web.md section 12.3a, "Cards"): radius 12, a 1 px line, the surface, no shadow.
 // Its head holds the card's title (one `<h2>`, never a repetition of the page's heading), the number of its rows in the
 // quiet monospace and its tools at the right; the body follows without an inset of its own, so a table inside it
-// (`ResponsiveTable` without `card`) reaches the card's edges. A card without a title has no head. A table with row
-// menus stands in this card rather than in `ResponsiveTable`'s own `card`, whose frame clips what overflows it.
+// (`ResponsiveTable` without `card`) reaches the card's edges. A card without a title has no head. Neither this frame
+// nor `ResponsiveTable`'s own `card` clips, so the menu of a last row opens past the lower edge in both.
 import type { ReactNode } from 'react';
 
 /** The frame of a card. It clips nothing, so the menu of a row (`RowMenu`) opens past the card's lower edge. */
@@ -11,25 +11,44 @@ export const CARD = 'min-w-0 rounded-lg border border-gray-200 bg-white';
 /** The inset of a card's body that is no table: 16 px, 16 px under the head. */
 export const CARD_BODY = 'flex min-w-0 flex-col gap-4 px-4 pb-4';
 
+/** The head of a card, as the design's section head: 16 px above and at the sides, 8 px below (`HEAD_BELOW`), at
+ *  least 40 px high, its parts 8 px apart. */
+const HEAD = 'flex min-h-10 min-w-0 flex-wrap items-center gap-2 px-4 pt-4';
+/** The space under the head: 8 px before a table or list that starts with its own inset, 16 px before a body whose
+ *  first line is text or a control (the design's settings, task details and billing cards). */
+const HEAD_BELOW = { 8: 'pb-2', 16: 'pb-4' } as const;
+
 export interface CardProps {
-  /** The title of the card (its `<h2>`); absent: the card has no head. */
+  /** The title of the card (its `<h2>`, 18 px bold with tight tracking); absent: the card has no head. */
   readonly title?: string;
-  /** The number beside the title (rows of the card), in the quiet monospace. */
+  /** The number beside the title (rows of the card), 12 px in the quiet monospace. */
   readonly count?: number | string | null;
-  /** The tools at the right of the head. */
+  /** The tools at the right of the head, 8 px apart. */
   readonly tools?: ReactNode;
+  /** The space under the head in px: 8 (default) or 16 (`HEAD_BELOW`). */
+  readonly headBelow?: 8 | 16;
+  /** The ID of the title: the card is then a region named by it. */
+  readonly titleId?: string;
   readonly children: ReactNode;
   readonly testId?: string;
 }
 
-export function Card({ title, count, tools, children, testId }: CardProps) {
+export function Card({ title, count, tools, headBelow = 8, titleId, children, testId }: CardProps) {
   return (
-    <section className={CARD} data-testid={testId}>
+    <section
+      className={CARD}
+      data-testid={testId}
+      {...(titleId !== undefined && title !== undefined && { 'aria-labelledby': titleId })}
+    >
       {(title !== undefined || tools !== undefined) && (
-        <div className="flex min-h-10 min-w-0 flex-wrap items-center gap-2 px-4 pb-2 pt-4">
-          {title !== undefined && <h2 className="min-w-0 text-base font-bold tracking-tight">{title}</h2>}
-          {count !== undefined && count !== null && (
-            <span className="font-mono text-xs text-gray-500" data-testid={testId && `${testId}.count`}>
+        <div className={`${HEAD} ${HEAD_BELOW[headBelow]}`} data-testid={testId && `${testId}.head`}>
+          {title !== undefined && (
+            <h2 id={titleId} className="m-0 min-w-0 text-lg font-bold tracking-tight text-gray-900">
+              {title}
+            </h2>
+          )}
+          {count !== undefined && count !== null && count !== '' && (
+            <span className="font-mono text-xs font-normal text-gray-500" data-testid={testId && `${testId}.count`}>
               {count}
             </span>
           )}
