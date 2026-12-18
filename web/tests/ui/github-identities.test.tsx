@@ -866,8 +866,11 @@ describe('the identity of a task', () => {
     hub.defaults = [{ scope: 'wg', scope_id: t.wg, identity_id: COMPANY, set_by: t.me.id, set_at: TS }];
     fireEvent.click(screen.getByTestId('task.identity.change')); // the choice loads the identities again
     await waitFor(() => expect(screen.getByTestId('task.identity')).toHaveAttribute('data-company', 'true'));
-    // what a company account does is the value's tooltip, no sentence below it
-    expect(screen.getByTestId('task.identity.value')).toHaveAttribute('title', expect.stringContaining('co-author'));
+    // what a company account does is the value's tooltip, no sentence below it (it renders with the identities' answer,
+    // which may land after the marker under a loaded run)
+    await waitFor(() =>
+      expect(screen.getByTestId('task.identity.value')).toHaveAttribute('title', expect.stringContaining('co-author')),
+    );
   });
 
   it('says "not verifiable" when the account that acts was written by a replaced agent (ADR-082 §9.14)', async () => {
