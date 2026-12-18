@@ -60,14 +60,25 @@ APPROVAL_PAGES = 10
 STATUS_PAGES = 100
 """At most this many pages of a head's statuses (`trusted_states`), as the device's client read them."""
 
+GUARD_REMOVED = (
+    "DFXswiss/agent",
+    "DFXswiss/app",
+    "DFXswiss/backend",
+    "DFXswiss/front-api",
+    "DFXswiss/wallet-api",
+    "DFXswiss/packages",
+    "DFXswiss/docs",
+)
+"""The repositories the runner's file names in `a38.inline` and `a38.guard_removed` (hub-only merge, 2026-12-18)."""
+
 SHIPPED: Mapping[str, Any] = {
     "schema": "approval-policy/v1",
     "check_name": "agent/approval",
     "check_app_id": 6080269,
     "repositories": ["DFXswiss/*"],
     "a38": {
-        "inline": ["DFXswiss/agent"],
-        "guard_removed": ["DFXswiss/agent"],
+        "inline": list(GUARD_REMOVED),
+        "guard_removed": list(GUARD_REMOVED),
         "accounts": ["github-actions[bot]", "dfxswiss-pr-guard[bot]"],
     },
     "bases": {
@@ -76,7 +87,7 @@ SHIPPED: Mapping[str, Any] = {
         "main": {"heads": ["staging"], "reviews": "none", "merge": "human"},
     },
     "required_checks": ["A38 / report ({base})"],
-    "release_held_runs": {"enabled": False, "never": []},
+    "release_held_runs": {"enabled": True, "never": []},
     "review2_waiver": {"prefix": "ohne review 2:", "accounts": []},
 }
 """`src/agent_runner/github/approval-policy.json` without `environments` (module docstring)."""

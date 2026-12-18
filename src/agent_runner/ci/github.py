@@ -77,6 +77,18 @@ written anywhere and never leave the controller.
 - `dispatch_gate` (ADR-1145): `POST /repos/{repo}/actions/workflows/ci-after-review-1.yml/dispatches` with `ref` (the
   pull request's base branch) and `inputs.pr` -> `dispatched`, or `absent` when GitHub answers `404` (no such workflow;
   Actions write).
+- `light_workflows` (ADR-902 addendum of 2026-12-18, `light`): `GET /repos/{repo}` (its `default_branch`) and `GET
+  /repos/{repo}/contents/.github/pr-guard.json?ref=<default branch>`, read with the guard's loader
+  (`agent_cli.pr_guard_config.load_pr_guard_config`) -> the file names of `lifecycle.light_workflows`, None without the
+  file or the key; a file the guard's schema refuses is `config_invalid`;
+- `light_started`: `GET /repos/{repo}/actions/workflows/<workflow>/runs?head_sha=<sha>` -> whether that light workflow
+  has a run on the head (`404`: none);
+- `workflow_inputs`: `GET /repos/{repo}/contents/.github/workflows/<workflow>?ref=<sha>` -> the inputs its
+  `workflow_dispatch` declares at the head (`light.dispatch_inputs`), None for a missing file or one without
+  `workflow_dispatch`;
+- `dispatch_light`: `POST /repos/{repo}/actions/workflows/<workflow>/dispatches` with `ref` (the head branch) and the
+  inputs the file declares among `pr`, `head` and `base` -> `dispatched`, `absent` (`404`) or `refused` (`422`; Actions
+  write).
 
 Permissions (manifest of `setup.py`): Pull requests write, Contents read, Commit statuses write, Checks write. The
 installation tokens are not narrowed, so `gate_started` and `dispatch_gate` work where the installation grants Actions
@@ -106,6 +118,9 @@ import httpx
 
 from agent_cli.a38_errors import GuardError
 from agent_cli.a38_review import ReviewError, check_comment, parse_review_block
+from agent_cli.pr_guard_config import CONFIG_PATH as GUARD_CONFIG
+from agent_cli.pr_guard_config import PrGuardConfigError, load_pr_guard_config
+from agent_runner.ci import light
 from agent_runner.ci.definition import PATH, STAMP, version_in
 from agent_runner.ci.repos import DEFAULT_API, CiConfig, Repository
 from agent_runner.github import budgets, gitobj, merge_base, migration_numbers, quota, ready_shapes
@@ -573,8 +588,14 @@ async def open_pulls_query(client: GitHubClient, repo: str) -> list[dict[str, An
 async def read_definition(client: GitHubClient, repo: str, ref: str) -> bytes | None:
     """`.agent/ci.json` at `ref` (module docstring, `definition`); also the merge gate's read of the base branch
     (`agent_runner.github.merge`). None when the file is missing; a failure is the client's `GitHubError`."""
+    return await read_file(client, repo, PATH, ref)
+
+
+async def read_file(client: GitHubClient, repo: str, path: str, ref: str) -> bytes | None:
+    """The bytes of the file `path` at `ref` (`GET /repos/{repo}/contents/{path}?ref=<ref>`, base64); None when it is
+    missing (`404`); a failure is the client's `GitHubError`."""
     try:
-        answer = await client.request("GET", f"/repos/{repo}/contents/{PATH}", params={"ref": ref})
+        answer = await client.request("GET", f"/repos/{repo}/contents/{path}", params={"ref": ref})
     except GitHubError as error:
         if error.kind == "not_found":
             return None
@@ -1010,6 +1031,91 @@ class AppGitHub:
             except GitHubError as error:
                 if error.kind == "not_found":
                     return "absent"
+                raise
+            return "dispatched"
+
+        found: str = await self._call(repository, post)
+        return found
+
+    async def light_workflows(self, repository: Repository) -> tuple[str, ...] | None:
+        """The light workflows the repository's trusted `.github/pr-guard.json` names (module docstring,
+        `light_workflows`): the file at the tip of the default branch (`GET /repos/{repo}` names it), read with the
+        guard's own loader; None without the file or without `lifecycle.light_workflows` (the gate stays). A file the
+        guard's schema refuses is `GitHubUnavailable("config_invalid")`: nothing is dispatched and nothing falls back to
+        the gate."""
+
+        async def read(client: GitHubClient) -> tuple[str, ...] | None:
+            answer = await client.request("GET", f"/repos/{repository.repo}")
+            default = answer.data.get("default_branch") if isinstance(answer.data, dict) else None
+            if not isinstance(default, str) or REF.fullmatch(default) is None:
+                raise GitHubError("invalid_response", status=answer.status)
+            raw = await read_file(client, repository.repo, GUARD_CONFIG, default)
+            if raw is None:
+                return None
+            try:
+                config = load_pr_guard_config(raw.decode("utf-8"))
+            except (PrGuardConfigError, UnicodeDecodeError):
+                raise GitHubUnavailable("config_invalid") from None
+            return light.workflows_of(config)
+
+        found: tuple[str, ...] | None = await self._call(repository, read)
+        return found
+
+    async def light_started(self, repository: Repository, workflow: str, sha: str) -> bool:
+        """Whether the workflow has a run on the commit `sha` (`GET …/actions/workflows/<workflow>/runs?head_sha=`):
+        dispatched before, by this controller before a restart or a failed later step, or by a person; a missing
+        workflow (`404`) has none."""
+
+        async def read(client: GitHubClient) -> bool:
+            try:
+                answer = await client.request(
+                    "GET",
+                    f"/repos/{repository.repo}/actions/workflows/{workflow}/runs",
+                    params={"head_sha": sha, "per_page": 1},
+                )
+            except GitHubError as error:
+                if error.kind == "not_found":
+                    return False
+                raise
+            return _count(answer) > 0
+
+        found: bool = await self._call(repository, read)
+        return found
+
+    async def workflow_inputs(self, repository: Repository, workflow: str, sha: str) -> frozenset[str] | None:
+        """The inputs the workflow file at the commit `sha` declares for `workflow_dispatch` (`light.dispatch_inputs`);
+        None when the file is missing there or has no `workflow_dispatch`."""
+
+        async def read(client: GitHubClient) -> frozenset[str] | None:
+            raw = await read_file(client, repository.repo, f"{light.WORKFLOW_PREFIX}{workflow}", sha)
+            if raw is None:
+                return None
+            try:
+                return light.dispatch_inputs(raw.decode("utf-8"))
+            except UnicodeDecodeError:
+                return None
+
+        found: frozenset[str] | None = await self._call(repository, read)
+        return found
+
+    async def dispatch_light(self, repository: Repository, workflow: str, ref: str, inputs: dict[str, str]) -> str:
+        """Start the light workflow on the head branch `ref` with `inputs` (`POST …/actions/workflows/<workflow>/
+        dispatches`): `dispatched`, `absent` when GitHub knows no such workflow (`404`), `refused` when it refuses the
+        inputs or the trigger at the branch (`422`: the branch moved to a copy without them; the next head is judged
+        again). Any other failure is `GitHubUnavailable` (asked again on a later poll)."""
+
+        async def post(client: GitHubClient) -> str:
+            try:
+                await client.request(
+                    "POST",
+                    f"/repos/{repository.repo}/actions/workflows/{workflow}/dispatches",
+                    body={"ref": ref, "inputs": dict(inputs)},
+                )
+            except GitHubError as error:
+                if error.kind == "not_found":
+                    return "absent"
+                if error.kind == "unprocessable":
+                    return "refused"
                 raise
             return "dispatched"
 
