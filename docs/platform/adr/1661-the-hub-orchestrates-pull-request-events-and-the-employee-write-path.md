@@ -83,8 +83,8 @@ The workflow files of the other core repositories are not scanned here; part 5 c
 - A newer head keeps the head it left, so its runs are cancelled.
 - A newer snapshot that differs from the view repairs it (`recovered`): lost events never leave a wrong state longer than one reconciliation period.
 - `events.parse` checks every field before it enters a view; one field out of form refuses the whole event.
-- A pull request event of the same second as the view with another head changes nothing; GitHub's time counts whole seconds, so the reconciliation decides.
-- A pull request event carries the whole state, so any order of the same events ends in the same view, apart from which intermediate head gets a cancel.
+- A pull request event of the same second as the view whose state differs (another head, or the same head with another draft state, labels or base) changes nothing and marks the view `tied`; GitHub's time counts whole seconds, so the reconciliation or a newer event decides, and the planner plans nothing for a tied view.
+- A pull request event carries the whole state, so any order of the same events ends either in the same view, apart from which intermediate head gets a cancel, or in a tied view that plans nothing.
 - The planner is a function of the view and the assessment only, so the same final view yields the same intents.
 
 ### 4. Release routing from the listed branches
@@ -94,7 +94,7 @@ The workflow files of the other core repositories are not scanned here; part 5 c
 - The hub never merges a release step on its own: its merge request carries `needs_person`, and only a person's approval or an explicit policy of the executor releases it.
 - Production stays under the two approvals of ADR-758, and every stricter release rule of ADR-1065 stays.
 - A repository whose trusted lifecycle names no light check for a base is assessed `not_required` by part 1; the planner then dispatches nothing and waits for nothing, so `main` without CI keeps working.
-- Every other pull request into a later branch of the chain, and a back-merge of a chain branch, is no route: the hub plans only its explanation.
+- Every other pull request into a later branch of the chain, a back-merge of a chain branch and a stacked pull request into a feature branch are no route: the hub plans only their explanation.
 
 ### 5. The planner and its intents
 
@@ -106,6 +106,8 @@ The workflow files of the other core repositories are not scanned here; part 5 c
 - `ready` and `draft_hold` never follow a transition of the same kind on the same head, so a view that has not caught up with a recorded transition gets no second one, while a hold that clears makes the pull request Ready again.
 - `review_1`, `review_2` and `fix_review` order the review runs and their fixes, as the coordinator's jobs do today.
 - `ci_dispatch` starts the light checks of the head once, after a clean Review 1 (ADR-902), never for a fork's head and never for a chain branch.
+- `conflict` orders the base merge of the coordinator (ADR-1417, ADR-1469) once per head when GitHub reports a conflict for exactly that head, which only the reader's snapshot carries; nothing else is planned for the head.
+- `ci_rerun` re-runs a red light check once per head (ADR-1467), then `fix_checks` orders its fix; an unreadable light state asks a person; Review 2 waits for green light checks, as today.
 - `ci_recover` dispatches once more when no light run appeared `CI_WAIT_SECONDS` (600 s) after the dispatch; the next wait asks a person (`ci_lost`).
 - `ready` marks a draft ready when the assessment allows it under ADR-1298.
 - `merge_request` hands a Ready pull request whose assessment allows the merge to the executor, which revalidates everything at execution.

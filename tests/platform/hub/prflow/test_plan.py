@@ -97,9 +97,44 @@ def test_a_fork_gets_no_ci() -> None:
 
 def test_review_2_waits_for_the_light_checks() -> None:
     assert kinds(view(), assessment(light="pending", review2="missing")) == ["status"]
-    assert kinds(view(), assessment(light="failed", review2="missing")) == ["status"]
+    assert kinds(view(), assessment(light="failed", review2="missing")) == ["ci_rerun", "status"]
     assert kinds(view(), assessment(review2="missing")) == ["review_2", "status"]
     assert kinds(view(), assessment(review2="defects")) == ["fix_review", "status"]
+
+
+def test_a_red_light_check_is_rerun_once_then_fixed() -> None:
+    verdict = assessment(light="failed", review2="missing")
+    rerun = intent_key(REPO, 7, HEAD, "ci_rerun")
+    assert kinds(view(), verdict) == ["ci_rerun", "status"]
+    assert kinds(view(), verdict, done=Done(keys=frozenset({rerun}))) == ["fix_checks", "status"]
+    fixed = intent_key(REPO, 7, HEAD, "fix_checks")
+    done = Done(keys=frozenset({rerun, fixed}), status="light_failed", status_writes=1)
+    assert kinds(view(), verdict, done=done) == []
+    assert kinds(view(fork=True), verdict) == ["status"]
+
+
+def test_an_unreadable_light_state_asks_a_person() -> None:
+    assert kinds(view(), assessment(light="unreadable", review2="missing")) == ["ask", "status"]
+
+
+def test_a_conflict_orders_the_base_merge_and_nothing_else() -> None:
+    result = plan(view(conflict=True), assessment(light="missing"), FULL, Done(), now=NOW, budget=10)
+    assert [intent.kind for intent in result.intents] == ["conflict", "status"]
+    assert result.explanation == "conflict"
+    release = view(head_ref="develop", base="staging", conflict=True, draft=False)
+    assert kinds(release, assessment()) == ["status"]
+
+
+def test_a_tied_view_plans_nothing() -> None:
+    result = plan(view(tied=True, previous_head=OLD), assessment(), FULL, Done(), now=NOW, budget=10)
+    assert (result.intents, result.deferred, result.explanation) == ((), (), "tied_awaiting_reconciliation")
+
+
+def test_a_stacked_pull_request_into_a_feature_branch_is_off_route() -> None:
+    stacked = view(base="feature-base", head_ref="feature-top")
+    result = plan(stacked, assessment(review1="missing"), FULL, Done(), now=NOW, budget=10)
+    assert [intent.kind for intent in result.intents] == ["status"]
+    assert result.explanation == "not_a_route_of_the_chain"
 
 
 def test_ready_and_merge_request() -> None:

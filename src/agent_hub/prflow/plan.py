@@ -10,8 +10,13 @@ intent twice is one record (the store refuses a second key), whatever order or h
 duplicate, a replayed or an out-of-order event yields the same keys. The intents, in the order the planner gives
 them:
 
+- nothing at all for a `tied` view (`events.fold`): two events of one second disagreed, and the planner never acts on
+  a guess; the reconciliation or a newer event decides.
 - `ci_cancel`: the runs of the head the pull request left (`View.previous_head`), and of the head of a closed or
-  merged pull request. Never for the push runs of a branch of the chain (they are the light checks themselves).
+  merged pull request. Never for the push runs of a branch of the chain (they are the light checks themselves), and
+  never for a fork's head, whose runs the hub never started (it dispatches nothing for a fork).
+- `conflict`: GitHub reports a merge conflict for exactly the head (`View.conflict`): the base merge job of the
+  coordinator (ADR-1417, ADR-1469), once per head; nothing else is planned for that head.
 - `draft_hold`: a Ready pull request whose assessment holds it (`Assessment.holds`) goes back to draft, as the guard
   returns a pull request to draft on a blocking failure today.
 - `status`: the hub's explaining status `CONTEXT` on the head, with the planner's explanation, whenever it differs
@@ -23,6 +28,9 @@ them:
   head (its workflow files would run with this repository's secrets) and never for a head of the chain.
 - `ci_recover`: no light check run seen `CI_WAIT_SECONDS` after the dispatch: one dispatch more. A second wait without
   a run asks a person (`ask`, `ci_lost`) instead of dispatching again.
+- `ci_rerun`, `fix_checks`: a red light check of the head is re-run once (ADR-1467); red again, the session fixes it
+  (the coordinator's job `fix_checks`). Review 2 waits for green light checks, as today. An unreadable light state asks
+  a person (`ask`, `light_unreadable`).
 - `ready`: a draft whose assessment allows Ready (ADR-1298) and holds nothing.
 - `merge_request`: a Ready pull request whose assessment allows the merge, handed to the single merge executor, which
   revalidates everything at execution. A release step goes there too, flagged `needs_person`: only a person's approval
@@ -60,12 +68,17 @@ IntentKind = Literal[
     "fix_review",
     "ci_dispatch",
     "ci_recover",
+    "ci_rerun",
+    "fix_checks",
+    "conflict",
     "ready",
     "merge_request",
     "ask",
 ]
-WRITES: frozenset[IntentKind] = frozenset({"ci_cancel", "draft_hold", "status", "ci_dispatch", "ci_recover", "ready"})
-"""The intents that are a GitHub write of the hub; review orders, asks and merge requests are not."""
+WRITES: frozenset[IntentKind] = frozenset(
+    {"ci_cancel", "draft_hold", "status", "ci_dispatch", "ci_recover", "ci_rerun", "ready"}
+)
+"""The intents that are a GitHub write of the hub; review orders, session jobs, asks and merge requests are not."""
 
 
 @dataclass(frozen=True)
@@ -143,6 +156,7 @@ def _explain(view: View, step: routes.Step, assessment: Assessment | None) -> st
         return "assessment_pending"
     reasons: tuple[tuple[bool, str], ...] = (
         (bool(assessment.holds), "held:" + ",".join(sorted(assessment.holds))),
+        (view.conflict, "conflict"),
         (assessment.review1 != "clean", f"review1_{assessment.review1}"),
         (assessment.light not in {"passed", "not_required"}, f"light_{assessment.light}"),
         (assessment.review2 != "clean", f"review2_{assessment.review2}"),
@@ -165,6 +179,8 @@ def plan(
     budget: int,
 ) -> Plan:
     """The intents for `view` (module docstring); `budget` is the GitHub writes this pass may still make."""
+    if view.tied:
+        return Plan((), (), "tied_awaiting_reconciliation")
     step = routes.classify(chain, head_ref=view.head_ref, base=view.base, fork=view.fork)
     explanation = _explain(view, step, assessment)
     wanted: list[Intent] = []
@@ -196,6 +212,10 @@ def _transitions(
         if not view.draft and done.last_transition != "draft_hold":
             want("draft_hold", attempt=str(done.transitions), reason=",".join(sorted(assessment.holds)))
         return
+    if view.conflict:
+        if step.kind == "ordinary":
+            want("conflict")
+        return
     if step.kind == "ordinary":
         _reviews_and_ci(view, assessment, done, now, want)
     if assessment.review1 != "clean" or assessment.review2 != "clean":
@@ -216,20 +236,35 @@ def _reviews_and_ci(view: View, assessment: Assessment, done: Done, now: datetim
     if assessment.review1 == "defects":
         want("fix_review", attempt="review_1")
         return
-    if assessment.light == "missing" and not view.fork:
-        if done.dispatched_at is None:
-            want("ci_dispatch")
-        elif not done.light_seen and now - done.dispatched_at >= timedelta(seconds=CI_WAIT_SECONDS):
-            if not done.recovered:
-                want("ci_recover")
-            else:
-                want("ask", attempt="ci_lost", reason="ci_lost")
     if assessment.light not in {"passed", "not_required"}:
+        _light(view, assessment, done, now, want)
         return
     if assessment.review2 in {"missing", "invalid"}:
         want("review_2", attempt=assessment.review2)
     elif assessment.review2 == "defects":
         want("fix_review", attempt="review_2")
+
+
+def _light(view: View, assessment: Assessment, done: Done, now: datetime, want: _Want) -> None:
+    """The light checks of the head are not green: dispatch, recover, re-run, fix or ask (module docstring)."""
+    if assessment.light == "unreadable":
+        want("ask", attempt="light_unreadable", reason="light_unreadable")
+        return
+    if view.fork:
+        return
+    if assessment.light == "failed":
+        rerun = intent_key(view.repo, view.number, view.head_sha, "ci_rerun")
+        want("fix_checks" if rerun in done.keys else "ci_rerun")
+        return
+    if assessment.light != "missing":
+        return
+    if done.dispatched_at is None:
+        want("ci_dispatch")
+    elif not done.light_seen and now - done.dispatched_at >= timedelta(seconds=CI_WAIT_SECONDS):
+        if not done.recovered:
+            want("ci_recover")
+        else:
+            want("ask", attempt="ci_lost", reason="ci_lost")
 
 
 class _Want(Protocol):

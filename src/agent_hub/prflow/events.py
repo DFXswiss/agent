@@ -13,16 +13,19 @@ an event alone: `fold` takes one event into a `View` and says what it did, and `
   belonged to a head the pull request left.
 - **head_moved**: a newer pull request event with another head; the view keeps the head it left (`previous_head`),
   so the planner cancels that head's runs.
-- **tied**: a pull request event with exactly the view's time and another head changes nothing. GitHub's `updated_at`
-  counts whole seconds, so the order of the two is unknown; the next reconciliation decides, and the view never goes
-  back to an older head on a guess.
-
-A pull request event carries the whole state (`parse` requires every field of it), so the final view of the same
-deliveries in any order is the same in every field but `seen`, `version`, `touched` and `previous_head`.
-`previous_head` names the head the view left last in arrival order: which intermediate head gets a `ci_cancel` may
-differ, never the head the view ends on, and GitHub's canceller ends the runs of an older head on every push anyway.
+- **tied**: a pull request event with exactly the view's time whose state differs from the view's (another head, or
+  the same head with another draft state, labels or base) changes no field and marks the view `tied`. GitHub's
+  `updated_at` counts whole seconds, so the order of the two is unknown; the planner plans nothing for a tied view
+  (`plan.plan`), and the next reconciliation or a newer event decides. The view never acts on a guess.
 - **recovered**: a snapshot newer than the view that differs from it - events were lost, and the snapshot repairs the
-  view. A snapshot older than the view is `ahead` (the event was newer than the last read) and changes nothing.
+  view. A snapshot older than the view is `ahead` (the event was newer than the last read) and changes nothing. A
+  snapshot of at least the view's time clears `tied`.
+
+A pull request event carries the whole state (`parse` requires every field of it). So the final views of the same
+deliveries in any order either agree in every field but `seen`, `version`, `touched` and `previous_head`, or are both
+`tied` and plan nothing until the reconciliation. `previous_head` names the head the view left last in arrival order:
+which intermediate head gets a `ci_cancel` may differ, never the head the view ends on, and GitHub's canceller ends the
+runs of an older head on every push anyway.
 
 `parse` checks every field of an event before it enters a view (hostile input); a field out of form refuses the whole
 event with `OutOfForm`, which names the field, so nothing of it is folded. Times must carry a time zone and may lie at
@@ -105,6 +108,11 @@ class View:
     touched: datetime | None = None
     """The newest check, status or comment of the head: the planner reads its facts again."""
     version: int = 0
+    tied: bool = False
+    """Two pull request events of the view's second disagreed (module docstring, **tied**): the planner waits."""
+    conflict: bool = False
+    """GitHub reports a merge conflict for exactly this head (the reader's `mergeable` `conflict` while
+    `mergeable_current`, ADR-1137 section 3); only a snapshot carries it, an event never does."""
 
 
 @dataclass(frozen=True)
@@ -196,22 +204,28 @@ def fold(view: View, event: Event) -> Folded:
     if event.kind != "pull_request":
         return _touch(view, event, seen)
     assert event.head_sha is not None  # `parse` requires it of a pull request event
+    if event.at < view.at:
+        return Folded(replace(view, seen=seen), "stale")
     moved = event.head_sha != view.head_sha
-    if event.at < view.at or (moved and event.at == view.at):
-        return Folded(replace(view, seen=seen), "stale" if event.at < view.at else "tied")
-    updated = replace(
+    candidate = replace(
         view,
         head_sha=event.head_sha,
-        previous_head=view.head_sha if moved else view.previous_head,
         state=event.state or view.state,
         draft=view.draft if event.draft is None else event.draft,
         base=event.base or view.base,
         head_ref=event.head_ref or view.head_ref,
         fork=view.fork if event.fork is None else event.fork,
         labels=view.labels if event.labels is None else event.labels,
+    )
+    if event.at == view.at and not _same(view, candidate):
+        return Folded(replace(view, seen=seen, tied=True), "tied")
+    updated = replace(
+        candidate,
+        previous_head=view.head_sha if moved else view.previous_head,
         at=event.at,
         seen=seen,
         touched=None if moved else view.touched,
+        tied=view.tied and event.at == view.at,
         version=view.version + 1,
     )
     return Folded(updated, "head_moved" if moved else "applied")
@@ -231,7 +245,7 @@ def reconcile(view: View | None, snapshot: View) -> Folded:
     if snapshot.at < view.at:
         return Folded(view, "ahead")
     if _same(view, snapshot):
-        return Folded(replace(view, at=snapshot.at), "in_sync")
+        return Folded(replace(view, at=snapshot.at, tied=False, conflict=snapshot.conflict), "in_sync")
     moved = snapshot.head_sha != view.head_sha
     repaired = replace(
         snapshot,
@@ -239,5 +253,6 @@ def reconcile(view: View | None, snapshot: View) -> Folded:
         seen=view.seen,
         touched=None if moved else view.touched,
         version=view.version + 1,
+        tied=False,
     )
     return Folded(repaired, "recovered")

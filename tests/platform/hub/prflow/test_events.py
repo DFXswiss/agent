@@ -137,11 +137,30 @@ def test_a_tie_of_two_heads_keeps_the_view_until_the_reconciliation() -> None:
     newer = fold(view(), event(at=NOW + timedelta(seconds=1), head_sha=NEXT)).view
     tied = fold(newer, event(at=NOW + timedelta(seconds=1), head_sha=HEAD))
     assert tied.outcome == "tied"
-    assert (tied.view.head_sha, tied.view.previous_head) == (NEXT, HEAD)
-    same_head = fold(newer, event(at=NOW + timedelta(seconds=1), head_sha=NEXT, labels=["ci"]))
-    assert same_head.outcome == "applied"
+    assert (tied.view.head_sha, tied.view.previous_head, tied.view.tied) == (NEXT, HEAD, True)
+    same_state = fold(newer, event(at=NOW + timedelta(seconds=1), head_sha=NEXT))
+    assert (same_state.outcome, same_state.view.tied) == ("applied", False)
     snapshot = reconcile(tied.view, replace(newer, head_sha=THIRD, at=NOW + timedelta(seconds=2)))
-    assert (snapshot.outcome, snapshot.view.head_sha) == ("recovered", THIRD)
+    assert (snapshot.outcome, snapshot.view.head_sha, snapshot.view.tied) == ("recovered", THIRD, False)
+    agreeing = reconcile(tied.view, replace(newer, at=NOW + timedelta(seconds=1)))
+    assert (agreeing.outcome, agreeing.view.tied) == ("in_sync", False)
+    later = fold(tied.view, event(at=NOW + timedelta(seconds=2), head_sha=NEXT))
+    assert (later.outcome, later.view.tied) == ("applied", False)
+
+
+def test_two_events_of_one_second_on_the_same_head_never_act_on_a_guess() -> None:
+    """Draft true and draft false in the same second: whichever comes first, the view ends `tied`."""
+    second = NOW + timedelta(seconds=1)
+    for order in ((True, False), (False, True)):
+        current = view()
+        for draft in order:
+            current = fold(current, event(at=second, draft=draft)).view
+        assert current.tied, order
+
+
+def test_a_snapshot_carries_the_conflict_of_the_head() -> None:
+    repaired = reconcile(view(), view(conflict=True, at=NOW + timedelta(seconds=5)))
+    assert (repaired.outcome, repaired.view.conflict) == ("in_sync", True)
 
 
 @pytest.mark.parametrize("missing", ["state", "draft", "base", "head_ref", "fork", "labels"])

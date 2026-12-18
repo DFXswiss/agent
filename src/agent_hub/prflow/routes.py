@@ -12,7 +12,9 @@ directly. The chain is that list, read from the integration branch to production
 - every other pull request into a later branch of the chain is no route at all (`off_route`): the hub plans nothing
   for it but an explanation, as the check `release source branch` refuses it today. So is a pull request of this
   repository from a branch of the chain into the integration branch (a back-merge); a fork's branch of the same name
-  is the fork's own and stays `ordinary`, and the planner gives a fork no CI.
+  is the fork's own and stays `ordinary`, and the planner gives a fork no CI. A pull request into a base outside the
+  chain (a stacked pull request into another feature branch) is `off_route` as well: its process starts once it
+  targets the integration branch.
 
 Branch names are compared with case, as the light jobs' first steps do; a case variant of a chain branch is
 `off_route` (CONTRIBUTING.md, "Branch names must therefore not be a case variant").

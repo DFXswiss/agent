@@ -27,6 +27,7 @@ installation writes only the one ref this check allowed, as a fast-forward to ex
 - `compare_incomplete`: the hub's read of the change is cut (fewer commits than GitHub's total, or a file list GitHub
   shortened); a commit or path the next checks judge could be missing, so it fails closed.
 - `unsigned_commit`: a commit GitHub does not show as verified.
+- `stale_head` once more: the newest commit of the compare is not the request's `new_sha`.
 - `protected_path`: a change of `.github/`, a workflow, an action, the owners file or the trusted pipeline and policy
   files (`PROTECTED_PATHS`); such a change needs a person's reviewed path, not an employee's scoped write. A path
   that is no plain repository path fails closed the same way.
