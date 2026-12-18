@@ -407,7 +407,7 @@ export type Presence = 'online' | 'limited' | 'offline' | 'unknown';
 export function devicePresence(hub: HubDevice | null): Presence {
   if (hub === null) return 'unknown';
   if (!hub.online) return 'offline';
-  return hub.capacity_low ? 'limited' : 'online';
+  return hub.capacity_low || hub.memory_use.short ? 'limited' : 'online';
 }
 
 /** The ring of each presence: ok, wait, bad (the design's device rings), idle while unknown. */

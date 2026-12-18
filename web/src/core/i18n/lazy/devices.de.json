@@ -117,11 +117,8 @@
   "column.state": "Status",
   "column.capacity": "Kapazität",
   "column.capacity.unit": "GiB Speicher belegt",
-  "column.cpu": "CPU",
-  "column.memory": "Speicher",
-  "column.vms": "VMs",
-  "column.sessions": "Sessions",
   "column.seen": "Zuletzt gesehen",
   "column.actions": "Aktionen",
-  "close": "Schliessen"
+  "close": "Schliessen",
+  "column.kind": "Art"
 }

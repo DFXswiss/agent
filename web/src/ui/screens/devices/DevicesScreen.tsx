@@ -410,7 +410,6 @@ export function DevicesScreen() {
           {error(hub.code).title}
         </p>
       )}
-      <OverviewNotes view={monitoring} />
       <RetiredNotices items={retired} onRemove={(row) => setOpen({ kind: 'unpair', row })} />
       {all.length === 0 && (
         <p className="text-gray-600" data-testid="devices.empty">
@@ -428,6 +427,8 @@ export function DevicesScreen() {
           onClose={() => setDetail(null)}
           dismiss={t('devices.close')}
         >
+          {/* the measured values' state (not loaded, stale) belongs to them: in the detail, not above the table */}
+          <OverviewNotes view={monitoring} />
           <DeviceList items={items} actions={monitoring.actions} />
         </Dialog>
       )}

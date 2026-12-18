@@ -1,7 +1,7 @@
 // The devices of an organization as the DFX Work design's card table (06-web.md section 7.3; the prototype's
-// Organization -> Devices): per device its name, its presence as the ring with its word (online, limited, offline),
-// the memory the hub reports as the capacity meter, the CPU and RAM use of the whole device (`load`), the running VMs
-// and active sessions the runner reports, when it was last seen, and the admin's row menu. The name opens the device's
+// Organization -> Devices): per device its name, its kind, its presence as the ring with its word (online, limited,
+// offline), the memory the hub reports as the capacity meter, when it was last seen, its workgroups, and the admin's
+// row menu; the CPU, the VMs and the sessions stand in its detail. The name opens the device's
 // detail (`DeviceDetail`): the card with the measured values, the VM drill-down and the charts. Every figure is the
 // hub's; the table orders the rows by a column (`useTableSort`) and renders at most `MAX_ROWS` (`useRowWindow`); "Load
 // more" reads the hub's next page.
@@ -36,25 +36,6 @@ const rowAttributes = (row: DeviceRow) => ({
   'data-assigned-org': String(row.org),
 });
 
-/** A count of the hub's device row in the quiet monospace, with its word on a phone; nothing while it reports none. */
-function Count({
-  value,
-  word,
-  testId,
-}: {
-  readonly value: number | null;
-  readonly word: string;
-  readonly testId: string;
-}) {
-  if (value === null) return null;
-  return (
-    <span data-testid={testId}>
-      {value}
-      <span className="md:hidden">{` ${word}`}</span>
-    </span>
-  );
-}
-
 export function DeviceTable(props: {
   readonly rows: readonly DeviceRow[];
   readonly context: CardContext;
@@ -65,7 +46,13 @@ export function DeviceTable(props: {
   const { t, locale } = useI18n();
   const now = useNow(false);
   const columns = useMemo((): readonly Column<DeviceRow>[] => {
-    const percent = (value: number | null | undefined) => (value == null ? null : Math.round(value));
+    const workgroups = (row: DeviceRow) => {
+      const names = [
+        ...(row.org ? [t('devices.whole-org')] : []),
+        ...row.explicit.map((wg) => context.names.get(wg) ?? t('devices.wg.unnamed')),
+      ];
+      return names.length === 0 ? t('devices.no-workgroups') : names.join(', ');
+    };
     return [
       {
         id: 'name',
@@ -78,6 +65,14 @@ export function DeviceTable(props: {
             {deviceName(t, row)}
           </button>
         ),
+      },
+      {
+        id: 'kind',
+        header: t('devices.column.kind'),
+        kind: 'extra',
+        sortable: true,
+        sortValue: (row) => t(`devices.kind.${row.kind}`),
+        cell: (row) => <span data-testid="devices.item.kind-word">{t(`devices.kind.${row.kind}`)}</span>,
       },
       {
         id: 'state',
@@ -116,62 +111,6 @@ export function DeviceTable(props: {
           ),
       },
       {
-        id: 'cpu',
-        header: t('devices.column.cpu'),
-        kind: 'num',
-        sortable: true,
-        sortValue: (row) => percent(row.hub?.load?.cpu_pct),
-        cell: (row) => {
-          const value = percent(row.hub?.load?.cpu_pct);
-          return value === null ? null : <span data-testid="devices.item.cpu-pct">{`${value} %`}</span>;
-        },
-      },
-      {
-        id: 'memory',
-        header: t('devices.column.memory'),
-        kind: 'extra',
-        numeric: true,
-        sortable: true,
-        sortValue: (row) => percent(row.hub?.load?.memory_pct),
-        cell: (row) => {
-          const value = percent(row.hub?.load?.memory_pct);
-          return value === null ? null : (
-            <span
-              className="font-mono text-xs text-gray-500"
-              data-testid="devices.item.memory-pct"
-            >{`${value} %`}</span>
-          );
-        },
-      },
-      {
-        id: 'vms',
-        header: t('devices.column.vms'),
-        kind: 'num',
-        sortable: true,
-        sortValue: (row) => row.hub?.capacity.vms_running ?? null,
-        cell: (row) => (
-          <Count
-            value={row.hub?.capacity.vms_running ?? null}
-            word={t('devices.column.vms')}
-            testId="devices.item.vms"
-          />
-        ),
-      },
-      {
-        id: 'sessions',
-        header: t('devices.column.sessions'),
-        kind: 'extra',
-        numeric: true,
-        sortable: true,
-        sortValue: (row) => row.hub?.capacity.sessions_active ?? null,
-        cell: (row) =>
-          row.hub?.capacity.sessions_active === undefined ? null : (
-            <span className="font-mono text-xs text-gray-500" data-testid="devices.item.sessions">
-              {row.hub.capacity.sessions_active}
-            </span>
-          ),
-      },
-      {
         id: 'seen',
         header: t('devices.column.seen'),
         kind: 'time',
@@ -186,6 +125,18 @@ export function DeviceTable(props: {
               {formatEventTime(Date.parse(row.hub.last_seen_at), { locale, timeZone: localTimeZone(), now })}
             </time>
           ),
+      },
+      {
+        id: 'workgroups',
+        header: t('devices.workgroups'),
+        kind: 'extra',
+        sortable: true,
+        sortValue: (row) => workgroups(row),
+        cell: (row) => (
+          <span className="text-sm" data-testid="devices.item.workgroups">
+            {workgroups(row)}
+          </span>
+        ),
       },
       {
         id: 'menu',
