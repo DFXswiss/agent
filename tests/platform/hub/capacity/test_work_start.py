@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from agent_hub.capacity import starts
+from agent_hub.scheduler import load
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World
@@ -175,6 +176,31 @@ def test_lowest_load_moves_even_when_local_has_capacity(scene: Moves) -> None:
     scene.end(session, cut=scene.mark(session).prompt_event_id)
     assert scene.mains(task)[1][1:] == ("requested", scene.room.id, session)
     assert client.post(PATH, json=request(session)).json() == {"state": "closed"}
+
+
+def test_an_admission_reads_the_workgroups_candidates_once(scene: Moves, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1191: an admission judged in full reads the candidate devices of the workgroup once - the plan of a move
+    takes the rows the admission read (`room.plan` with `read`) - whether it asks a move or grants the start on the
+    caller's device. Each read is a statement over every device of the workgroup; read twice, it took about 40 % of
+    the admission at production volume (`test_work_start_timing.py`)."""
+    _, moving = scene.task(state="working")
+    _, staying = scene.task(state="working")
+    scene.desk.online(scene.short, ROOM, load=(55, 30))
+    scene.desk.online(scene.room, ROOM, load=(5, 10))
+    client = scene.fleet.client(scene.short)
+    reads: list[str] = []
+    original = load.candidates
+
+    def counted(*args: Any, **kwargs: Any) -> Any:
+        reads.append(str(args[1]))
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(load, "candidates", counted)  # after the scene: its placements read them as well
+    assert client.post(PATH, json=request(moving)).json() == {"state": "moving"}
+    assert len(reads) == 1, reads
+    scene.desk.offline(scene.room)
+    assert client.post(PATH, json=request(staying, 2)).json() == {"state": "grant"}
+    assert len(reads) == 2, reads
 
 
 def test_refusal_unassigns_and_a_lapsed_grant_is_never_replayed(scene: Moves) -> None:

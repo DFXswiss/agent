@@ -291,9 +291,18 @@ class Plan:
     value is stale, and `pick` takes none of its candidates (ADR-641 section 2 as amended)."""
 
 
-def plan(connection: Connection, task: Any, source: Device, now: datetime, online_seconds: int) -> Plan:
+def plan(
+    connection: Connection,
+    task: Any,
+    source: Device,
+    now: datetime,
+    online_seconds: int,
+    *,
+    read: list[Candidate] | None = None,
+) -> Plan:
     """The candidates of the task (`TaskRow`) off `source` that have room before any booking (module docstring), each
-    as the placement the scheduler would make there."""
+    as the placement the scheduler would make there; `read`: the workgroup's candidates the caller read already in
+    this transaction (`load.inputs`)."""
     model = load.task_model(connection, task.id)  # the task's next session runs there
     found = load.elsewhere(
         connection,
@@ -304,6 +313,7 @@ def plan(connection: Connection, task: Any, source: Device, now: datetime, onlin
         owner=task.owner_id,
         online_seconds=online_seconds,
         model=model,
+        read=read,
     )
     need = need_mib(connection, task.id, now)
     # ADR-1452: the targets in the occupancy order, read without a lock (this plan is made before the row locks)
