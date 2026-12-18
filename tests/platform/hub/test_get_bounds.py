@@ -338,6 +338,11 @@ BOUNDS: dict[str, str] = {
     # ADR-1433: every open merge order (at most `automerge.orders.MAX_OPEN`, 50) and the newest `ENDED_SHOWN` (100)
     # ended ones, `cut` when older ended orders exist
     "/v1/workgroups/{wg}/merge-orders": "capped:150",
+    # ADR-1660: every open merge grant (at most `merging.grants.MAX_OPEN`, 200) and the newest `ENDED_SHOWN` (100)
+    # revoked ones; the newest `LIVE_SHOWN` (500) live merge requests and the newest 100 ended ones; `cut` for either
+    "/v1/workgroups/{wg}/merge-grants": "capped:300",
+    "/v1/workgroups/{wg}/merge-requests": "capped:600",
+    "/v1/orgs/{org}/merge-freeze": ONE,
     "/v1/workgroups/{wg}/pr-links": "paged",
     "/v1/workgroups/{wg}/pr-links/{epoch}/{tag}": ONE,
     # ADR-650: at most 1000 rows, 100 tasks and 200 sessions per task, each cut said with its `*truncated` flag

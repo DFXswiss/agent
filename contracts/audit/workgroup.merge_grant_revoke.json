@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/workgroup.merge_grant_revoke.json",
+  "title": "audit detail workgroup.merge_grant_revoke",
+  "description": "detail of audit rows with action workgroup.merge_grant_revoke: an admin of the organization revoked a merge grant (ADR-1660 section 1); the grant is target_id (target_kind merge_grant). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "person_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "release": {
+      "type": "boolean"
+    },
+    "until": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "person_id",
+    "release",
+    "until"
+  ],
+  "additionalProperties": false
+}

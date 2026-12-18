@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-merge-grants.response.json",
+  "title": "GET /v1/workgroups/{wg}/merge-grants response",
+  "description": "Body of a successful response to GET /v1/workgroups/{wg}/merge-grants (ADR-1660 section 1): every open merge grant of the workgroup (at most 200) and its newest 100 revoked ones, newest first; cut is true when older revoked grants were left out (they stay, E-66).",
+  "type": "object",
+  "properties": {
+    "grants": {
+      "type": "array",
+      "items": {
+        "$ref": "objects.json#/$defs/merge_grant"
+      },
+      "maxItems": 300
+    },
+    "cut": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "grants",
+    "cut"
+  ],
+  "additionalProperties": false
+}

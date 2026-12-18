@@ -5,6 +5,17 @@ placement lock serializes grants with session placement and safe session release
 Work requires a live local session. CI also accepts the assigned controller of a linked pull request.
 When the target differs, the session release protocol must complete before that runner can execute anything.
 
+Lock order (`dispatch`): the caller is authenticated without a lock, then the placement lock - the global audit lock,
+`agent_hub.scheduler.occupancy.lock` - is taken while the request holds no row, and only then the task row and the
+session row, each `SKIP LOCKED`, as the jobs that take the audit lock before a task do (`agent_hub.capacity.rebalance`,
+`agent_hub.failover.sweep`). A writer that holds the audit lock and then waits for the task (a registration of
+`agent_hub.operations.register`, a prompt whose event appends its audit row before `lock_task`) and a writer that holds
+the task and then waits for the audit lock (`agent_hub.sessions.taskstate`) can therefore never close a cycle with a
+work start: the task and session rows were taken first, before the audit lock, until the deadlocks of 2026-12-18 on
+this route. A task or session row another writer holds answers `agent_hub.errors.busy` (`503`, `Retry-After: 1`):
+nothing changed, and the runner polls the same ticket with the same action again. A `close` takes no row lock at all:
+it only ends the caller's own ticket.
+
 The disk decides like the RAM (contracts/changes/WORK-DISK.md, `agent_hub.capacity.disk`): the caller's own device
 gets no grant while the disk of the VM does not fit there now (the ticket waits with the reason `disk` and holds
 neither the device's one grant nor its turn), a target of a move must hold the disk now, and a start that no device can
@@ -38,11 +49,11 @@ from pydantic import BaseModel, ConfigDict, Field
 from agent_hub.capacity import disk, marks, rebalance, room
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import CAPACITY_MOVE, announced
-from agent_hub.errors import HubError
+from agent_hub.errors import HubError, busy
 from agent_hub.scheduler import load, occupancy
 from agent_hub.scheduler.core import Candidate, judge
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.taskstate import TaskRow, lock_task
+from agent_hub.sessions.taskstate import TaskRow
 from agent_hub.vm_size import CLASSES, memory_mib, offered_sql
 
 LEASE = timedelta(seconds=30)
@@ -280,8 +291,24 @@ def _offering(db: room.Connection, devices: list[str], cpus: int, now: datetime)
     return {row[0] for row in offers}
 
 
-def _lock_owner(db: room.Connection, device: UUID, req: Request) -> tuple[TaskRow, Any, str | None]:
-    """Lock the authenticated task, then the session, before the placement lock."""
+LIVE = ("working", "idle", "prompt_delivering", "resuming")
+"""The session states in which a work start of the session is judged; in any other the ticket is closed."""
+
+
+def _close(db: room.Connection, key: tuple[Any, ...], now: datetime) -> dict[str, Any]:
+    """End the caller's own open ticket `key` (session, ticket, caller, kind) and its grant."""
+    db.execute(
+        "UPDATE hub.work_start SET closed_at=%s,target=NULL"
+        " WHERE session_id=%s AND ticket=%s AND caller=%s AND kind=%s"
+        " AND closed_at IS NULL",
+        (now, *key),
+    )
+    return {"state": "closed"}
+
+
+def _owner(db: room.Connection, device: UUID, req: Request) -> tuple[UUID, str | None]:
+    """The task of the authenticated session and the caller's VM class, read without a lock (module docstring, "Lock
+    order"); `403 forbidden` for a session the caller may not start work for."""
     owner = db.execute(
         "SELECT s.task_id, d.vm_class FROM hub.session s JOIN hub.device d ON d.id=%s"
         " WHERE s.id=%s AND (s.device_id=d.id OR (%s AND EXISTS"
@@ -290,38 +317,46 @@ def _lock_owner(db: room.Connection, device: UUID, req: Request) -> tuple[TaskRo
         " AND a.wg_id=s.wg_id AND a.unassigned_seq IS NULL)))",
         (device, req.session_id, req.kind == "ci"),
     ).fetchone()
-    if owner is None or (task := lock_task(db, owner[0])) is None:
+    if owner is None:
         raise HubError("forbidden")
+    return owner[0], owner[1]
+
+
+def _lock_owner(db: room.Connection, device: UUID, req: Request, task_id: UUID) -> tuple[TaskRow, Any]:
+    """The task, then the session, each `SKIP LOCKED` under the placement lock (module docstring, "Lock order"):
+    `agent_hub.errors.busy` while another writer holds either, so the request never waits for a row while it holds the
+    audit lock."""
+    found = db.execute(
+        "SELECT id, org_id, wg_id, owner_id, state, state_reason FROM hub.task WHERE id=%s"
+        " FOR NO KEY UPDATE SKIP LOCKED",
+        (task_id,),
+    ).fetchone()
+    if found is None:
+        raise busy()  # the session's task exists (its foreign key): another writer holds it
+    task = TaskRow(*found)
     session = db.execute(
         f"SELECT s.task_id,s.state,t.state,s.depth,t.moved_at,{marks.OPEN_SQL} FROM hub.session s"
         " JOIN hub.task t ON t.id=s.task_id WHERE s.id=%s AND s.task_id=%s AND (s.device_id=%s OR %s)"
-        " FOR NO KEY UPDATE OF s",
+        " FOR NO KEY UPDATE OF s SKIP LOCKED",
         (req.session_id, task.id, device, req.kind == "ci"),
     ).fetchone()
     if session is None:
-        raise HubError("forbidden")
-    return task, session, owner[1]
+        raise busy()  # `_owner` found it under the same conditions: another writer holds it
+    return task, session
 
 
 def dispatch(  # noqa: PLR0911, PLR0912 - terminal, leased, waiting and ended tickets have separate outcomes
     db: room.Connection, device: UUID, req: Request, now: datetime, online: int, *, effects: Effects
 ) -> dict[str, Any]:
-    task, session, vm_class = _lock_owner(db, device, req)
-    occupancy.lock(db)
-    _task_id, state, task_state, depth, moved, held = session
+    task_id, vm_class = _owner(db, device, req)
+    occupancy.lock(db)  # the audit lock while the request holds no row (module docstring, "Lock order")
     key = (req.session_id, req.ticket, device, req.kind)
-    if (
-        req.action == "close"
-        or (req.kind == "work" and state not in ("working", "idle", "prompt_delivering", "resuming"))
-        or task_state == "closed"
-    ):
-        db.execute(
-            "UPDATE hub.work_start SET closed_at=%s,target=NULL"
-            " WHERE session_id=%s AND ticket=%s AND caller=%s AND kind=%s"
-            " AND closed_at IS NULL",
-            (now, *key),
-        )
-        return {"state": "closed"}
+    if req.action == "close":
+        return _close(db, key, now)
+    task, session = _lock_owner(db, device, req, task_id)
+    _task_id, state, task_state, depth, moved, held = session
+    if (req.kind == "work" and state not in LIVE) or task_state == "closed":
+        return _close(db, key, now)
     if vm_class is None or vm_class not in CLASSES or req.cpus not in CLASSES[vm_class].cpus:
         raise HubError("request_invalid")
     need = memory_mib(req.cpus, vm_class)
