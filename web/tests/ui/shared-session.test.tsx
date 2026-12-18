@@ -257,13 +257,23 @@ describe('triggered by', () => {
         op(t, 'op-5', undefined),
       ]),
     );
-    const cards = await screen.findAllByTestId('operation.card');
-    const named = Object.fromEntries(
-      cards.map((card) => [
-        card.getAttribute('data-operation'),
-        within(card).queryByTestId('operation.triggered-by')?.textContent ?? null,
-      ]),
-    );
+    // the operation's card is its dialog ("Details" of the row menu)
+    await screen.findAllByTestId('operations.item');
+    const said = async (operation: string): Promise<HTMLElement | null> => {
+      const item = screen.getAllByTestId('operations.item').find((node) => node.dataset.operation === operation)!;
+      fireEvent.click(within(item).getByTestId('operations.menu.more'));
+      fireEvent.click(within(item).getByTestId('operations.open'));
+      const card = within(await screen.findByTestId('operations.detail')).getByTestId('operation.card');
+      return within(card).queryByTestId('operation.triggered-by');
+    };
+    const named: Record<string, string | null> = {};
+    for (const operation of ['op-1', 'op-2', 'op-3', 'op-4', 'op-5']) {
+      const line = await said(operation);
+      named[operation] = line?.textContent ?? null;
+      if (operation === 'op-2') expect(line).toHaveAttribute('data-user', BOB);
+      fireEvent.click(screen.getByTestId('operations.detail.close'));
+      await waitFor(() => expect(screen.queryByTestId('operations.detail')).toBeNull());
+    }
     expect(named).toEqual({
       'op-1': 'Triggered by you',
       'op-2': 'Triggered by Bob',
@@ -271,8 +281,6 @@ describe('triggered by', () => {
       'op-4': null,
       'op-5': null,
     });
-    const bob = cards.find((card) => card.getAttribute('data-operation') === 'op-2')!;
-    expect(within(bob).getByTestId('operation.triggered-by')).toHaveAttribute('data-user', BOB);
   });
 
   it('names the person on session rows', async () => {

@@ -293,7 +293,9 @@ function WorkTab({
       row={row}
       writer={writer}
       directory={directory}
-      fields={(after) => <TaskFields row={row} writer={writer} directory={directory} content={after} />}
+      fields={(after, facts) => (
+        <TaskFields row={row} writer={writer} directory={directory} content={after} facts={facts} />
+      )}
       summary={<Summary row={row} directory={directory} work />}
       rest={rest}
     />

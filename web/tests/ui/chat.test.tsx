@@ -164,11 +164,13 @@ describe('task page', () => {
       body: null,
     });
     expect(screen.getByTestId('task.title')).toHaveTextContent('Unverifiable title (signature_invalid)');
-    expect(screen.queryByTestId('task.menu')).toBeNull();
+    // a closed task keeps the menu's other actions, but offers no "Close task"
+    fireEvent.click(screen.getByTestId('task.menu.actions.more'));
+    expect(screen.queryByTestId('task.close')).toBeNull();
+    expect(screen.getByTestId('task.menu.edit')).toBeInTheDocument();
     // the hub's state line of the task is the card "Agent" of the tab "Details" (the DFX Work design)
     fireEvent.click(screen.getByTestId('task.tabs.details'));
     await waitFor(() => expect(screen.getByTestId('task.state')).toHaveTextContent('Closed'));
-    expect(screen.queryByTestId('task.menu')).toBeNull();
   });
 
   it('closes a task after confirmation and reports a refusal', async () => {
@@ -183,7 +185,10 @@ describe('task page', () => {
     expect(await screen.findByTestId('task.close.error')).toHaveAttribute('data-code', 'forbidden');
     t.client.on(`POST /v1/tasks/${TASK}/close`, () => ({ task: taskRow(t, { state: 'closed' }) }));
     fireEvent.click(screen.getByTestId('task.close.confirm'));
-    await waitFor(() => expect(screen.queryByTestId('task.menu')).toBeNull());
+    // closed: the menu offers "Close task" no more
+    await waitFor(() => expect(screen.queryByTestId('task.close.confirm')).toBeNull());
+    fireEvent.click(screen.getByTestId('task.menu.actions.more'));
+    expect(screen.queryByTestId('task.close')).toBeNull();
   });
 });
 

@@ -9,7 +9,8 @@
 // line and the description, editable. Below the fields the custom fields (`TaskCustomFields.tsx`) and the links
 // (`TaskLinks.tsx`) of ADR-455. The panel is the card "About this task" of the tab "Details" (the DFX Work design), its
 // one place on the task page; the task's labels are the card "Labels" beside it (`TaskLabels.tsx`).
-import { type ReactNode, useCallback, useId, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import type { Store } from '../../../core/store/store';
 import { checkMove } from '../../../core/tasks/fields';
 import { PROMPT_MAX, sendErrorCode } from '../../../core/tasks/send';
@@ -44,12 +45,13 @@ import { KeyedText, useKeyScope } from '../../work/KeyText';
 import { useWorkOn } from '../../work/hooks';
 import { StatusButton } from './work/StatusButton';
 import { valueError } from '../tasks/fieldkit';
-import { topicLabel, UrgencyBadge, useTopics } from '../tasks/tickets';
+import { topicLabel, useTopics } from '../tasks/tickets';
+import { FACT_GRID } from './work/DetailColumn';
 import { TicketForm, type TicketValues } from '../tasks/TicketForm';
 import { TaskCustomFields } from './TaskCustomFields';
 import { TaskLinks } from './TaskLinks';
 import '../../../core/i18n/lazy/tickets';
-import { BUTTON, CARD_BODY, FACT_LABEL, FACT_VALUE, FACTS, PRIMARY, QUIET } from './look';
+import { BUTTON, CARD_BODY, FACT_LABEL, FACT_VALUE, PRIMARY, QUIET } from './look';
 
 /**
  * The open forms of the panel per task – the edit form's values, the "Start agent" prompt – kept while the panel is
@@ -74,11 +76,22 @@ export function useDraft<T>(store: Store, key: string): [T | null, (next: T | nu
 }
 
 /** One field of the panel: its label and value. */
-function Field({ label, value, testId }: { readonly label: string; readonly value: string; readonly testId: string }) {
+function Field({
+  label,
+  value,
+  testId,
+  mono = false,
+}: {
+  readonly label: string;
+  readonly value: string;
+  readonly testId: string;
+  /** An ID or a count: the monospace of the design. */
+  readonly mono?: boolean;
+}) {
   return (
     <div className="flex min-w-0 flex-col gap-2">
       <dt className={FACT_LABEL}>{label}</dt>
-      <dd className={FACT_VALUE} data-testid={testId}>
+      <dd className={mono ? `font-mono ${FACT_VALUE}` : FACT_VALUE} data-testid={testId}>
         {value}
       </dd>
     </div>
@@ -90,6 +103,7 @@ export function TaskFields({
   writer,
   directory,
   content,
+  facts,
 }: {
   readonly row: TaskRow;
   readonly writer: boolean;
@@ -100,6 +114,8 @@ export function TaskFields({
    * the task - follows the description. Absent: the panel as before.
    */
   readonly content?: ReactNode;
+  /** The facts grid of the tab in two columns (`work/DetailColumn.tsx`), in place of the base facts. */
+  readonly facts?: ReactNode;
 }) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
@@ -173,6 +189,23 @@ export function TaskFields({
       urgency: taskUrgency(row),
     });
   };
+  // "Edit fields" of the task menu (`TaskScreen.tsx`): the tab's address asks to open the form once (`?open=fields`)
+  const [params, setParams] = useSearchParams();
+  const asked = writer && params.get('open') === 'fields';
+  useEffect(() => {
+    if (!asked) return;
+    if (editing === null) open();
+    setParams(
+      (current) => {
+        const next = new URLSearchParams(current);
+        next.delete('open');
+        return next;
+      },
+      { replace: true },
+    );
+    // only the request of the address opens the form
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [asked]);
   return (
     <Card
       title={t('task.details.heading')}
@@ -188,53 +221,42 @@ export function TaskFields({
       }
     >
       <div className={CARD_BODY}>
-        {columns ? null : work ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-sm text-gray-600">{t('tickets.field.status')}</span>
-            <StatusButton row={row} writer={writer} />
-            <UrgencyBadge row={row} testId="task.fields.urgency" />
-          </div>
-        ) : (
-          <div className="flex flex-wrap items-center gap-2">
-            <label htmlFor={statusId} className="text-sm text-gray-600">
-              {t('tickets.field.status')}
-            </label>
-            <select
-              id={statusId}
-              className="min-h-11 rounded-[10px] border border-gray-300 bg-white px-4 text-sm text-gray-900"
-              value={status}
-              disabled={!writer || busy}
-              onChange={(event) => changeStatus(event.target.value as TaskStatus)}
-              data-testid="task.fields.status"
-            >
-              {STATUSES.map((value) => (
-                <option key={value} value={value}>
-                  {t(`tickets.status.${value}`)}
-                </option>
-              ))}
-            </select>
-            <UrgencyBadge row={row} testId="task.fields.urgency" />
-          </div>
-        )}
-        {code?.kind === 'status' && (
-          <p className="text-sm text-red-800" role="alert" data-testid="task.fields.status.error" data-code={code.code}>
-            {t('tickets.panel.status.failed', { reason: error(code.code).title })}
-          </p>
-        )}
         {editing === null ? (
-          // the card "About this task" in the wide left column: four facts side by side, the description below them
-          <dl className={`${FACTS} [@container_(min-width:1100px)]:grid-cols-4`}>
-            {!columns && (
-              <>
+          // the card "About this task" of the design: the description, then the facts grid (four facts side by side in
+          // the wide left column) - Number, Workgroup, Person, the repository, Topic, Urgency and the ticket status
+          <>
+            {/* work management on: a key in the description is a link to its task (ADR-906 section 2; WM-06) */}
+            <p
+              className={`whitespace-pre-wrap text-sm [overflow-wrap:anywhere] ${
+                meta.description === '' ? 'text-gray-500' : 'text-gray-900'
+              }`}
+              aria-label={t('tickets.field.description')}
+              data-testid="task.fields.description"
+            >
+              {meta.description === '' ? (
+                t('task.details.description.none')
+              ) : keys === null ? (
+                meta.description
+              ) : (
+                <KeyedText text={meta.description} scope={keys} />
+              )}
+            </p>
+            {columns ? (
+              facts
+            ) : (
+              <dl className={FACT_GRID} data-testid="task.fields.facts">
+                {row.number !== undefined && (
+                  <Field label={t('task.details.number')} value={`#${row.number}`} testId="task.fields.number" mono />
+                )}
+                <Field
+                  label={t('task.details.workgroup')}
+                  value={directory.workgroups.get(row.wg_id) ?? t('names.workgroup.unknown')}
+                  testId="task.fields.workgroup"
+                />
                 <Field
                   label={t('tickets.field.person')}
                   value={assignee === null ? t('tickets.person.none') : personName(t, directory, assignee)}
                   testId="task.fields.person"
-                />
-                <Field
-                  label={t('tickets.field.topic')}
-                  value={topic === null ? t('tickets.topic.none') : topicLabel(t, topics, topic)}
-                  testId="task.fields.topic"
                 />
                 <Field
                   label={t('tickets.field.github-org')}
@@ -246,22 +268,63 @@ export function TaskFields({
                   value={meta.github_repo || none}
                   testId="task.fields.github-repo"
                 />
-              </>
+                <Field
+                  label={t('tickets.field.topic')}
+                  value={topic === null ? t('tickets.topic.none') : topicLabel(t, topics, topic)}
+                  testId="task.fields.topic"
+                />
+                <Field
+                  label={t('tickets.field.urgency')}
+                  value={t(`tickets.urgency.${taskUrgency(row)}`)}
+                  testId="task.fields.urgency"
+                />
+                <div className="flex min-w-0 flex-col gap-2">
+                  <dt className={FACT_LABEL}>
+                    {writer && !work ? (
+                      <label htmlFor={statusId}>{t('tickets.field.status')}</label>
+                    ) : (
+                      t('tickets.field.status')
+                    )}
+                  </dt>
+                  <dd className={FACT_VALUE}>
+                    {work ? (
+                      <StatusButton row={row} writer={writer} />
+                    ) : writer ? (
+                      // a writer changes the status in place; a reader reads its word
+                      <select
+                        id={statusId}
+                        className="min-h-11 rounded-[10px] border border-gray-300 bg-white px-4 text-sm text-gray-900 md:min-h-8"
+                        value={status}
+                        disabled={busy}
+                        onChange={(event) => changeStatus(event.target.value as TaskStatus)}
+                        data-testid="task.fields.status"
+                      >
+                        {STATUSES.map((value) => (
+                          <option key={value} value={value}>
+                            {t(`tickets.status.${value}`)}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <span data-testid="task.fields.status.word" data-status={status}>
+                        {t(`tickets.status.${status}`)}
+                      </span>
+                    )}
+                  </dd>
+                </div>
+              </dl>
             )}
-            <div className="flex min-w-0 flex-col gap-2 sm:col-span-full">
-              <dt className={FACT_LABEL}>{t('tickets.field.description')}</dt>
-              <dd className={`whitespace-pre-wrap ${FACT_VALUE}`} data-testid="task.fields.description">
-                {/* work management on: a key in the description is a link to its task (ADR-906 section 2; WM-06) */}
-                {meta.description === '' ? (
-                  none
-                ) : keys === null ? (
-                  meta.description
-                ) : (
-                  <KeyedText text={meta.description} scope={keys} />
-                )}
-              </dd>
-            </div>
-          </dl>
+            {code?.kind === 'status' && (
+              <p
+                className="text-sm text-red-800"
+                role="alert"
+                data-testid="task.fields.status.error"
+                data-code={code.code}
+              >
+                {t('tickets.panel.status.failed', { reason: error(code.code).title })}
+              </p>
+            )}
+          </>
         ) : (
           <form
             className="flex flex-col gap-4"

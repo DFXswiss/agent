@@ -624,8 +624,9 @@ describe('the fields panel of the task page', () => {
     expect(screen.queryByTestId('task.fields.edit')).toBeNull();
     expect(screen.queryByTestId('task.start.open')).toBeNull();
     expect(screen.getByTestId('task.start')).toHaveTextContent('No agent works on this task yet.');
-    expect(screen.getByTestId('task.fields.status')).toBeDisabled();
-    expect(screen.getByTestId('task.fields.description')).toHaveTextContent('–');
+    expect(screen.queryByTestId('task.fields.status')).toBeNull();
+    expect(screen.getByTestId('task.fields.status.word')).toBeInTheDocument();
+    expect(screen.getByTestId('task.fields.description')).toHaveTextContent('No description yet.');
   });
 
   it('sets a person on a task without a topic', async () => {

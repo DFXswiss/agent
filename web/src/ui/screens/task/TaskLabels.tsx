@@ -7,7 +7,8 @@
 // `task.fields` read from the hub (`useTaskFieldSet`), nothing changed while it is unknown, and a save that applies
 // only the additions and removals of the user to the task's fresh set (`withLabelChanges`), so a label set meanwhile
 // stays.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import type { Label } from '../../../core/tasks/labels';
 import { editTaskFields, EMPTY_SET, withLabelChanges } from '../../../core/tasks/fields';
 import { formatNumber } from '../../../core/i18n';
@@ -149,6 +150,32 @@ export function TaskLabels({ row, writer }: { readonly row: TaskRow; readonly wr
   const [manage, setManage] = useState(false);
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState<string | null>(null);
+  const openDialog = () => {
+    setPicking(set.labels);
+    setFrom(set.labels);
+    setCode(null);
+  };
+  // "Add label" of the task menu (`TaskScreen.tsx`): the tab's address asks to open the dialog once (`?open=labels`),
+  // as soon as the labels are read
+  const [params, setParams] = useSearchParams();
+  const asked = writer && known && params.get('open') === 'labels';
+  // the request is taken once while rendering (no effect sets the dialog's state), then the address forgets it
+  const [taken, setTaken] = useState(false);
+  if (asked !== taken) {
+    setTaken(asked);
+    if (asked) openDialog();
+  }
+  useEffect(() => {
+    if (!asked) return;
+    setParams(
+      (current) => {
+        const next = new URLSearchParams(current);
+        next.delete('open');
+        return next;
+      },
+      { replace: true },
+    );
+  }, [asked, setParams]);
   const save = async (next: readonly string[]) => {
     setBusy(true);
     setCode(null);
@@ -178,16 +205,7 @@ export function TaskLabels({ row, writer }: { readonly row: TaskRow; readonly wr
       tools={
         // the dialog starts from the labels read from the hub, never from an unknown set
         writer && known ? (
-          <button
-            type="button"
-            className={QUIET}
-            onClick={() => {
-              setPicking(set.labels);
-              setFrom(set.labels);
-              setCode(null);
-            }}
-            data-testid="task.labels.edit"
-          >
+          <button type="button" className={QUIET} onClick={openDialog} data-testid="task.labels.edit">
             {t('task.labels.add')}
           </button>
         ) : undefined

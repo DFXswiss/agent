@@ -846,7 +846,7 @@ describe('the model change of a task inside its pinned family', () => {
     putTasks(t.store, [row]);
     t.client.on(`GET /v1/orgs/${t.org}/models`, () => FAMILY_MODELS);
     mount(t, [{ path: '/', element: <TaskModel row={row} writer /> }], '/');
-    fireEvent.click(await screen.findByTestId('task.model.change'));
+    // the owner's select "Model"
     return screen.findByTestId('task.model.select');
   }
 

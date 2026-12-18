@@ -87,27 +87,34 @@ describe('the tab Details in two columns', () => {
     expect(screen.getByTestId('task.screen').className).not.toContain('max-w');
     expect(screen.getByTestId('task.screen').className).toContain('[container-type:inline-size]');
     expect(details.className).toContain('[@container_(min-width:1100px)]:grid-cols-[minmax(0,2fr)_minmax(280px,1fr)]');
-    // the status is the first item of the card "Details" (no card of its own); the agent's state is the card "Agent"
+    // the fields are the facts grid of "About this task" (the prototype's, no card "Details" of their own): the key
+    // first, the workgroup after it, the ticket status (the status button) after the urgency
     const status = screen.getByTestId('task.details.status');
-    expect(within(screen.getByTestId('task.detail')).getAllByRole('term')[0]).toHaveTextContent('Status');
+    const terms = within(screen.getByTestId('task.detail'))
+      .getAllByRole('term')
+      .map((term) => term.textContent);
+    expect(terms.slice(0, 2)).toEqual(['Key', 'Workgroup']);
+    expect(terms.indexOf('Status')).toBe(terms.indexOf('Urgency') + 1);
     expect(within(status).getByTestId('task.status.button')).toHaveAccessibleName('Status: Begun – change');
     expect(within(screen.getByTestId('task.details.agent-card')).getByTestId('task.state')).toBeInTheDocument();
     const content = screen.getByTestId('task.details.content');
     expect(content).toHaveAccessibleName('The task');
-    // the fields panel as the content: the description, the children after it, the links - no status, no person
+    // the fields panel as the content: the description, the facts, the children after them, the links - the base
+    // facts' status select and person are the facts grid's own
     expect(within(content).getByTestId('task.fields.description')).toHaveTextContent('See SEC-7 first.');
+    expect(within(within(content).getByTestId('task.fields')).getByTestId('task.detail')).toBeInTheDocument();
     expect(within(content).getByTestId('task.children')).toBeInTheDocument();
     expect(within(content).getByTestId('task.links')).toBeInTheDocument();
     expect(within(content).queryByTestId('task.fields.status')).toBeNull();
     expect(within(content).queryByTestId('task.fields.person')).toBeNull();
-    // the right column: the details, the cards "Agent" and "Labels" (the pull requests are the head's sub-line)
+    // the right column: the cards "Agent" and "Labels" (the pull requests are the head's sub-line)
     const side = screen.getByTestId('task.details.side');
-    expect(within(side).getByTestId('task.detail')).toBeInTheDocument();
-    expect(within(side).getByTestId('task.key.value')).toHaveTextContent('SEC-7');
+    expect(within(side).queryByTestId('task.detail')).toBeNull();
+    expect(within(content).getByTestId('task.key.value')).toHaveTextContent('SEC-7');
     expect(within(side).getByTestId('task.details.agent-card')).toBeInTheDocument();
     expect(within(side).getByTestId('task.labels')).toBeInTheDocument();
     expect(screen.queryByTestId('task.details.pulls')).toBeNull();
-    // the activity below the content, without the agent's state and the creator (said in the column)
+    // the activity below the content, without the agent's state and the creator (said in the facts)
     const summary = within(content).getByTestId('task.details.summary');
     expect(within(summary).queryByTestId('task.details.agent')).toBeNull();
     expect(within(summary).queryByTestId('task.details.created-by')).toBeNull();
@@ -122,10 +129,9 @@ describe('the tab Details in two columns', () => {
     await waitFor(() => expect(t.client.of(`GET /v1/tasks/${TASK}/transitions`)).toHaveLength(1));
   });
 
-  it('names the number of a task without a key once, in the detail column by its handle', async () => {
+  it('names the number of a task without a key once, in the facts by its handle', async () => {
     await page('details', { key: null });
-    const side = screen.getByTestId('task.details.side');
-    const value = within(side).getByTestId('task.key.value');
+    const value = within(screen.getByTestId('task.detail')).getByTestId('task.key.value');
     expect(value).toHaveTextContent('#42');
     expect(value).toHaveAttribute('data-kind', 'handle');
     const summary = screen.getByTestId('task.details.summary');

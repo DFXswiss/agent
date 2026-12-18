@@ -329,7 +329,9 @@ describe('the tab Details', () => {
     act(() => t.store.update('me', (me) => ({ ...me, userId: 'reader' })));
     expect(screen.getByTestId('task.details')).toHaveAttribute('data-writer', 'false');
     expect(screen.queryByTestId('task.fields.edit')).toBeNull();
-    expect(screen.getByTestId('task.fields.status')).toBeDisabled();
+    // a reader reads the ticket status as its word: no select, no task menu
+    expect(screen.queryByTestId('task.fields.status')).toBeNull();
+    expect(screen.getByTestId('task.fields.status.word')).toHaveTextContent('Begun');
     expect(screen.queryByTestId('task.menu')).toBeNull();
     // a reader still sees every field
     expect(field('created-by')).toHaveTextContent('Ada Lovelace');
@@ -651,7 +653,7 @@ describe('the tab Details', () => {
   });
 
   it('has the cards of the design: the agent with its parts, the labels with their count and "Add label"', async () => {
-    await detailsPage();
+    const { router } = await detailsPage();
     const details = screen.getByTestId('task.details');
     // two columns from 1100 px of content, the page being the size container
     expect(details.className).toContain('[@container_(min-width:1100px)]:grid-cols-[minmax(0,2fr)_minmax(280px,1fr)]');
@@ -673,6 +675,21 @@ describe('the tab Details', () => {
     expect(await screen.findByTestId('task.labels.dialog')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('task.labels.cancel'));
     await waitFor(() => expect(screen.queryByTestId('task.labels.dialog')).toBeNull());
+    // the task menu of the head (writers only): "Edit fields" and "Add label" open the forms of this tab once,
+    // "Link a pull request" leads to the form of the tab "Pull requests"
+    fireEvent.click(screen.getByTestId('task.menu.actions.more'));
+    fireEvent.click(screen.getByTestId('task.menu.edit'));
+    expect(await screen.findByTestId('task.fields.form')).toBeInTheDocument();
+    await waitFor(() => expect(router.state.location.search).toBe('?tab=details'));
+    fireEvent.click(screen.getByTestId('task.fields.cancel'));
+    fireEvent.click(screen.getByTestId('task.menu.actions.more'));
+    fireEvent.click(screen.getByTestId('task.menu.label'));
+    expect(await screen.findByTestId('task.labels.dialog')).toBeInTheDocument();
+    await waitFor(() => expect(router.state.location.search).toBe('?tab=details'));
+    fireEvent.click(screen.getByTestId('task.labels.cancel'));
+    fireEvent.click(screen.getByTestId('task.menu.actions.more'));
+    fireEvent.click(screen.getByTestId('task.menu.pull'));
+    await waitFor(() => expect(router.state.location.search).toBe('?tab=pulls'));
   });
 });
 

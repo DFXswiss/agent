@@ -44,7 +44,6 @@
   "condition.children_done": "all children completed",
   "condition.other": "a condition of the workflow",
   "page.content": "The task",
-  "page.details": "Details",
   "page.status.label": "Status",
   "page.status.change": "Status: {status} – change",
   "page.status.loading": "Loading the moves …",

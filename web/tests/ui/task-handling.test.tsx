@@ -783,24 +783,25 @@ describe('the handling on the tab "Details"', () => {
     expect(screen.queryByTestId('task.handling')).toBeNull();
   });
 
+  const choice = () => screen.getByTestId('task.handling.choice');
+  const option = (value: string) => choice().querySelector<HTMLOptionElement>(`option[value="${value}"]`)!;
+  const choose = (value: string) => fireEvent.change(choice(), { target: { value } });
+
   it('says the refusal of an orchestrator session for a task on another program, and offers no such change', async () => {
     // the hub refuses it (ADR-1012 section 7): `409 combination_unavailable` with `profile`
     const t = await details();
     t.client.on(`PUT /v1/tasks/${TASK}/handling`, () => {
       throw new HubError('combination_unavailable', 409, { reason: 'profile' });
     });
-    fireEvent.click(screen.getByTestId('task.handling.change'));
-    fireEvent.click(screen.getByTestId('task.handling.choice.orchestrator'));
-    fireEvent.click(screen.getByTestId('task.handling.save'));
+    choose('orchestrator');
     const failed = await screen.findByTestId('task.handling.failed');
     expect(failed).toHaveAttribute('data-code', 'profile');
     expect(failed).toHaveTextContent('Only a task on Claude Code can be handled by an orchestrator session.');
     cleanup();
     // a task pinned to a further program: the option is shown but cannot be chosen, with the same sentence
     await details({ config: MULTI, task: { combination: { ...CODEX_KEY, model_id: null } } as Partial<TaskRow> });
-    fireEvent.click(screen.getByTestId('task.handling.change'));
-    expect(screen.getByTestId('task.handling.choice.orchestrator')).toBeDisabled();
-    expect(screen.getByTestId('task.handling.choice.session')).not.toBeDisabled();
+    expect(option('orchestrator')).toBeDisabled();
+    expect(option('session')).not.toBeDisabled();
     expect(screen.getByTestId('task.handling.choice.orchestrator.unavailable')).toHaveTextContent(
       'Only a task on Claude Code can be handled by an orchestrator session.',
     );
@@ -811,26 +812,22 @@ describe('the handling on the tab "Details"', () => {
       config: MULTI,
       task: { combination: { ...CODEX_KEY, model_id: null } } as Partial<TaskRow>,
     });
-    fireEvent.click(screen.getByTestId('task.handling.change'));
     expect(screen.getByTestId('task.handling.choice.orchestrator.unavailable')).toHaveTextContent(
       'Nur ein Task mit Claude Code kann von einer Orchestrator-Session bearbeitet werden.',
     );
   });
 
   it('names the default model of a task without one by what it runs on, in the picker only', async () => {
-    const chosen = () => screen.getByTestId('task.model.chosen');
-    // what the default runs on is no sentence under the card's value (the DFX Work design): the picker names it
-    const order = () => screen.queryByTestId('task.model.chosen.order');
-    const picked = async () => {
-      fireEvent.click(screen.getByTestId('task.model.change'));
-      return screen.findByTestId('task.model.select.default-order');
-    };
+    // the owner's select "Model": its default entry, and what the default runs on below it (no sentence elsewhere)
+    const select = () => screen.findByTestId('task.model.select');
+    const entry = async () => (await select()).querySelector('option[value=""]')!;
+    const picked = () => screen.findByTestId('task.model.select.default-order');
     const ROLE =
       "Without a chosen model: the organization's model for how the task is handled, else the model of your settings.";
     // a to-do takes the organization's model of its handling with its first agent
     await details({ task: { handling: 'todo', main_session_id: null, model_id: null } });
-    expect(chosen()).toHaveTextContent(/^Default$/);
-    expect(order()).toBeNull();
+    expect(await entry()).toHaveTextContent(/^Default$/);
+    expect(await select()).toHaveValue('');
     expect(await picked()).toHaveTextContent(ROLE);
     cleanup();
     // what decides is that the task never had an agent, not its handling: a to-do changed to an orchestrator or to one
@@ -844,7 +841,7 @@ describe('the handling on the tab "Details"', () => {
     await details({
       task: { handling: 'session', main_session_id: '0190f000-0000-7000-8000-0000000000a1', model_id: null },
     });
-    expect(chosen()).toHaveTextContent(/^Default$/);
+    expect(await entry()).toHaveTextContent(/^Default$/);
     expect(await picked()).toHaveTextContent(
       "Without a chosen model: the model of your settings; the organization's model for how a task is handled " +
         'applies only to a new task and to the first agent of a to-do.',
@@ -857,44 +854,37 @@ describe('the handling on the tab "Details"', () => {
     });
     expect(await picked()).toHaveTextContent(PROGRAM_LINE);
     cleanup();
-    // task handling off: the settings, as before
-    await details({ config: OFF, task: { model_id: null } });
-    expect(chosen()).toHaveTextContent(/^Default \(settings\)$/);
-    expect(order()).toBeNull();
+    // task handling off: the settings, as before (a reader reads it as the value)
+    await details({ config: OFF, task: { model_id: null }, reader: true });
+    expect(screen.getByTestId('task.model.chosen')).toHaveTextContent(/^Default \(settings\)$/);
   });
 
   it('shows the hub\'s handling, "Not named" for an older hub\'s row', async () => {
-    await details({ task: { handling: 'orchestrator' } });
+    await details({ task: { handling: 'orchestrator' }, reader: true });
     expect(screen.getByTestId('task.handling')).toHaveAccessibleName('Handling');
     expect(current()).toHaveTextContent('Orchestrator session');
     expect(current()).toHaveAttribute('data-handling', 'orchestrator');
     cleanup();
     // a row of an older hub names no handling
-    await details({ task: { handling: undefined } as unknown as Partial<TaskRow> });
+    await details({ task: { handling: undefined } as unknown as Partial<TaskRow>, reader: true });
     expect(current()).toHaveTextContent('Not named');
-    // "Change" starts from "One session" for such a row
-    fireEvent.click(screen.getByTestId('task.handling.change'));
-    expect(screen.getByTestId('task.handling.choice')).toHaveAttribute('data-value', 'session');
+    cleanup();
+    // a writer's select: the hub's handling chosen
+    await details({ task: { handling: 'orchestrator' } });
+    expect(choice()).toHaveValue('orchestrator');
+    expect(choice()).toHaveAttribute('data-value', 'orchestrator');
   });
 
-  it('lets a writer change it for the next session, and cancel', async () => {
+  it('lets a writer choose it in the select, saved at once, with no sentence about it', async () => {
     const t = await details({ task: { handling: 'todo' } });
-    fireEvent.click(screen.getByTestId('task.handling.change'));
-    expect(screen.getByTestId('task.handling.choice')).toHaveAttribute('data-value', 'todo');
-    expect(screen.getByTestId('task.handling.next')).toHaveTextContent(
-      "A change applies to the task's next session; a running session keeps its handling.",
-    );
-    fireEvent.click(screen.getByTestId('task.handling.choice.orchestrator'));
-    fireEvent.click(screen.getByTestId('task.handling.save'));
-    await waitFor(() => expect(screen.queryByTestId('task.handling.choice')).toBeNull());
-    expect(current()).toHaveTextContent('Orchestrator session');
+    expect(choice()).toHaveValue('todo');
+    expect(screen.queryByTestId('task.handling.next')).toBeNull();
+    expect(screen.queryByTestId('task.handling.change')).toBeNull();
+    choose('orchestrator');
+    await waitFor(() => expect(choice()).toHaveValue('orchestrator'));
     expect(t.client.of(`PUT /v1/tasks/${TASK}/handling`).map((call) => call.body)).toEqual([
       { handling: 'orchestrator' },
     ]);
-    fireEvent.click(screen.getByTestId('task.handling.change'));
-    fireEvent.click(screen.getByTestId('task.handling.cancel'));
-    expect(screen.queryByTestId('task.handling.choice')).toBeNull();
-    expect(t.client.of(`PUT /v1/tasks/${TASK}/handling`)).toHaveLength(1);
   });
 
   it("says the hub's refusals in words, any other in the words of the error catalog", async () => {
@@ -926,10 +916,9 @@ describe('the handling on the tab "Details"', () => {
         'A task whose agent has started cannot become a to-do again: choose one session or an orchestrator session.',
       ],
     ];
-    fireEvent.click(screen.getByTestId('task.handling.change'));
     for (const [error, code, text] of cases) {
       refuse(error);
-      fireEvent.click(screen.getByTestId('task.handling.save'));
+      choose('todo');
       await waitFor(() => expect(screen.getByTestId('task.handling.failed')).toHaveAttribute('data-code', code));
       expect(screen.getByTestId('task.handling.failed')).toHaveTextContent(text);
     }
@@ -938,33 +927,28 @@ describe('the handling on the tab "Details"', () => {
       `PUT /v1/tasks/${TASK}/handling`,
       () => new Promise((_, reject) => (release = () => reject(new HubError('unavailable', 503)))),
     );
-    fireEvent.click(screen.getByTestId('task.handling.save'));
-    // busy: nothing can be clicked twice, and the earlier refusal is gone
-    await waitFor(() => expect(screen.getByTestId('task.handling.save')).toBeDisabled());
+    choose('orchestrator');
+    // busy: nothing can be chosen twice, and the earlier refusal is gone
+    await waitFor(() => expect(choice()).toBeDisabled());
     expect(screen.queryByTestId('task.handling.failed')).toBeNull();
-    expect(screen.getByTestId('task.handling.cancel')).toBeDisabled();
     await act(async () => release());
     const alert = await screen.findByTestId('task.handling.failed');
     expect(alert).toHaveAttribute('data-code', 'unavailable');
     expect(alert.textContent).toMatch(/^The handling could not be changed: /);
-    // opening the form again clears it
-    fireEvent.click(screen.getByTestId('task.handling.cancel'));
-    fireEvent.click(screen.getByTestId('task.handling.change'));
-    expect(screen.queryByTestId('task.handling.failed')).toBeNull();
+    expect(choice()).toBeEnabled();
   });
 
-  it('offers no change to a reader or on a closed task, and speaks German', async () => {
+  it('offers no select to a reader or on a closed task, and speaks German', async () => {
     await details({ reader: true });
     expect(screen.getByTestId('task.handling')).toBeInTheDocument();
-    expect(screen.queryByTestId('task.handling.change')).toBeNull();
+    expect(screen.queryByTestId('task.handling.choice')).toBeNull();
     cleanup();
     await details({ task: { state: 'closed', closed_at: '2026-11-21T13:00:00.000Z' } });
-    expect(screen.queryByTestId('task.handling.change')).toBeNull();
+    expect(screen.queryByTestId('task.handling.choice')).toBeNull();
     cleanup();
-    await details({ locale: 'de', task: { handling: 'todo' } });
+    await details({ locale: 'de', task: { handling: 'todo' }, reader: true });
     expect(screen.getByTestId('task.handling')).toHaveAccessibleName('Bearbeitung');
     expect(current()).toHaveTextContent('Nur To-do');
-    expect(screen.getByTestId('task.handling.change')).toHaveTextContent('Ändern');
   });
 });
 

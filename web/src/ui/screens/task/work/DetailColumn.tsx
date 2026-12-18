@@ -1,12 +1,13 @@
-// The detail column of the task page (ADR-906 section 10, "the detail column on the right"; work package WM-08), below
-// the status section that `WorkDetails` renders above it: one item per field - the person, who created the task, the
-// type, the urgency, the parent, the epic (an epic's colour), the key, the topic and the GitHub organization and
-// repository. The fields stand in `DETAIL_SECTIONS`, one entry each, in their order: a later package adds its
-// section there - watchers and time (WM-17), sprint and points (WM-21), the dates (WM-22), the offer of a rule (WM-15) -
+// The fields of a task while work management is on (ADR-906 section 10; work package WM-08), as the facts grid of the
+// card "About this task" in the DFX Work design (the prototype's `pages/task.js`: Number, Workgroup, Person,
+// Repository, Topic, Urgency, Ticket status, with no card "Details" of their own): one item per field - the key, the
+// person, the GitHub organization and repository, the topic, the urgency, the ticket status (the status button), the
+// type, the parent, the epic (an epic's colour) and who created the task. The fields stand in `DETAIL_SECTIONS`, one
+// entry each, in their order: a later package adds its section there - watchers and time (WM-17), sprint and points (WM-21), the dates (WM-22), the offer of a rule (WM-15) -
 // without changing this column. Every value is the hub's or the sealed field the store holds; the column computes no
 // figure (invariant 7). Changes of the person, the urgency and the topic stay in the one ticket form ("Edit").
 import type { ComponentType, ReactNode } from 'react';
-import { useId, useMemo } from 'react';
+import { Fragment, useMemo } from 'react';
 import { selectMeta, EMPTY_META, taskAssignee, taskTopic, taskUrgency } from '../../../../core/tasks/tickets';
 import type { TaskRow } from '../../../../core/store/slices/tasks';
 import type { Directory } from '../../../../core/tasks/directory';
@@ -22,7 +23,6 @@ import { topicLabel, useTopics } from '../../tasks/tickets';
 import { EpicField, KeyField, TypeField } from './fields';
 import { ParentField } from './ParentField';
 import { DetailItem } from './parts';
-import { Card } from '../../../calm/Card';
 import '../../../../core/i18n/lazy/tickets';
 import '../../../../core/i18n/lazy/work';
 
@@ -116,41 +116,50 @@ const ParentSection = ({ row, writer }: DetailSectionProps) => <ParentField row=
 const EpicSection = ({ row, writer }: DetailSectionProps) => <EpicField row={row} writer={writer} />;
 const KeySection = ({ row }: DetailSectionProps) => <KeyField row={row} />;
 
-/** The sections of the detail column in their order (module comment): a later package appends its own entry. */
+/** The sections of the detail column in their order (module comment): a later package appends its own entry. The
+ *  order is the prototype's facts of "About this task" - Number (the key), Person, Repository, Topic, Urgency - and
+ *  then the fields of work management. */
 export const DETAIL_SECTIONS: readonly DetailSection[] = [
+  { id: 'key', Component: KeySection },
   { id: 'person', Component: PersonSection },
-  { id: 'created-by', Component: CreatorSection },
-  { id: 'type', Component: TypeSection },
+  { id: 'github', Component: GithubSection },
+  { id: 'topic', Component: TopicSection },
   { id: 'urgency', Component: UrgencySection },
+  { id: 'type', Component: TypeSection },
   { id: 'parent', Component: ParentSection },
   { id: 'epic', Component: EpicSection },
-  { id: 'key', Component: KeySection },
-  { id: 'topic', Component: TopicSection },
-  { id: 'github', Component: GithubSection },
+  { id: 'created-by', Component: CreatorSection },
 ];
 
-/** The detail column of `row` (module comment): the status (`status`, the status button) and every section of
- *  `DETAIL_SECTIONS`. */
+/** The facts grid of "About this task" (the prototype's `task-facts`): one fact below the other on a phone, two from
+ *  `sm`, four in the wide left column. */
+export const FACT_GRID =
+  'grid min-w-0 grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2 [@container_(min-width:1100px)]:grid-cols-4';
+
+/** The fields of `row` as the facts of the card "About this task" (module comment): every section of
+ *  `DETAIL_SECTIONS`, `lead` (the workgroup) after the first and the ticket status (`status`, the status button) after
+ *  the urgency, as the prototype orders them. */
 export function DetailColumn({
   row,
   writer,
   directory,
   status,
-}: DetailSectionProps & { readonly row: TaskRow; readonly status?: ReactNode }) {
+  lead,
+}: DetailSectionProps & { readonly row: TaskRow; readonly status?: ReactNode; readonly lead?: ReactNode }) {
   const { t } = useI18n();
-  const id = useId();
   return (
-    <Card title={t('work.page.details')} titleId={id} headBelow={16} testId="task.detail">
-      <dl className="flex min-w-0 flex-col gap-4 px-4 pb-4">
-        {status !== undefined && (
-          <DetailItem label={t('work.page.status.label')} testId="task.details.status">
-            {status}
-          </DetailItem>
-        )}
-        {DETAIL_SECTIONS.map(({ id, Component }) => (
-          <Component key={id} row={row as WorkRow} writer={writer} directory={directory} />
-        ))}
-      </dl>
-    </Card>
+    <dl className={FACT_GRID} data-testid="task.detail">
+      {DETAIL_SECTIONS.map(({ id, Component }) => (
+        <Fragment key={id}>
+          <Component row={row as WorkRow} writer={writer} directory={directory} />
+          {id === 'key' && lead}
+          {id === 'urgency' && status !== undefined && (
+            <DetailItem label={t('work.page.status.label')} testId="task.details.status">
+              {status}
+            </DetailItem>
+          )}
+        </Fragment>
+      ))}
+    </dl>
   );
 }

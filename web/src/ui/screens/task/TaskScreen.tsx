@@ -32,7 +32,7 @@
 // sub-line (their cards with the release stages on their full list, linked from the tab "Pull requests"), its last
 // step and subagents on the tab "Details".
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
-import { Link, useLocation, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { closeTask, loadChat } from '../../../core/chat/actions';
 import { selectNewestTitle, selectRenamed } from '../../../core/operations/renamed';
 import type { TaskRow } from '../../../core/store/slices/tasks';
@@ -70,12 +70,22 @@ import { TaskSubLine, WorkStateMark } from './TaskHeadLine';
 
 const TABS = taskTabs();
 
+/** The tab of the task page at `tab`, asking it to open one of its forms (`open`): the ways of the task menu. */
+const tabLink = (task: TaskRow, tab: string, open?: string): string =>
+  `/o/${encodeURIComponent(task.org_id)}/t/${encodeURIComponent(task.task_id)}?tab=${tab}${
+    open === undefined ? '' : `&open=${open}`
+  }`;
+
+/** The task menu of the head (for writers only, as the prototype's `taskMenuItems`): "Edit fields" and "Add label"
+ *  open their forms on the tab "Details", "Link a pull request" leads to the form of the tab "Pull requests", "Close
+ *  task" (while the hub offers it) is its destructive action with its confirmation. */
 function TaskMenu({ task }: { readonly task: TaskRow }) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
+  const navigate = useNavigate();
   const [confirm, setConfirm] = useState(false);
   const [code, setCode] = useState<string | null>(null);
-  if (!taskAction(task, 'close')) return null;
+  const closable = taskAction(task, 'close');
   const close = async () => {
     setCode(null);
     try {
@@ -108,12 +118,34 @@ function TaskMenu({ task }: { readonly task: TaskRow }) {
           name={t('task.menu')}
           items={[
             {
-              id: 'close',
-              label: t('task.close'),
-              danger: true,
-              onSelect: () => setConfirm(true),
-              testId: 'task.close',
+              id: 'edit',
+              label: t('task.menu.edit'),
+              onSelect: () => navigate(tabLink(task, 'details', 'fields')),
+              testId: 'task.menu.edit',
             },
+            {
+              id: 'label',
+              label: t('task.menu.label'),
+              onSelect: () => navigate(tabLink(task, 'details', 'labels')),
+              testId: 'task.menu.label',
+            },
+            {
+              id: 'pull',
+              label: t('task.menu.pull'),
+              onSelect: () => navigate(tabLink(task, 'pulls')),
+              testId: 'task.menu.pull',
+            },
+            ...(closable
+              ? [
+                  {
+                    id: 'close',
+                    label: t('task.close'),
+                    danger: true,
+                    onSelect: () => setConfirm(true),
+                    testId: 'task.close',
+                  },
+                ]
+              : []),
           ]}
           testId="task.menu.actions"
         />

@@ -365,22 +365,24 @@ describe('the key', () => {
 
 describe('the detail column', () => {
   it('lists every section in its order, for a later package to add its own', async () => {
+    // the prototype's facts first (Number, Person, Repository, Topic, Urgency), the fields of work management after
     expect(DETAIL_SECTIONS.map((section) => section.id)).toEqual([
+      'key',
       'person',
-      'created-by',
-      'type',
+      'github',
+      'topic',
       'urgency',
+      'type',
       'parent',
       'epic',
-      'key',
-      'topic',
-      'github',
+      'created-by',
     ]);
     const { t, row } = await world({ assignee_id: null, urgency: 'urgent' });
     putSealed(t.store, t.org, [sealed(t.org, 240, 'topic.profile', TOPIC, { name: 'Payments' })]);
     mountWork(t, <DetailColumn row={row} writer={false} directory={EMPTY_DIRECTORY} />);
+    // the facts grid of "About this task": no card or heading of its own
     const column = screen.getByTestId('task.detail');
-    expect(within(column).getByRole('heading', { name: 'Details' })).toBeInTheDocument();
+    expect(within(column).queryByRole('heading')).toBeNull();
     expect(screen.getByTestId('task.detail.person')).toHaveTextContent('Nobody');
     expect(screen.getByTestId('task.detail.urgency')).toHaveTextContent('Urgent');
     expect(screen.getByTestId('task.detail.github-org')).toHaveTextContent('–');
