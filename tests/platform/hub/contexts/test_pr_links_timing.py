@@ -18,7 +18,9 @@ from typing import Any
 import pytest
 
 from agent_hub.crypto.ids import uuid7
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, rounds_within
+from tests.platform.hub.quiet import quiet
 
 LINKS = 6000
 """Every link the workgroup ever had."""
@@ -28,6 +30,8 @@ TASKS = 40
 LIMIT = 200
 WARMUP, RUNS = 5, 40
 BUDGET_MS = 100.0
+SEEDED = ("hub.pr_link", "hub.pr_link_watch", "hub.task_mode", "hub.pr_link_auto_merge", "hub.auto_merge_state")
+"""The tables `seed` fills, quieted before the first timed read (`tests/platform/hub/quiet.py`, CONTRIBUTING)."""
 
 
 def seed(checkpoints: Checkpoints) -> int:
@@ -125,9 +129,12 @@ def job_summary(line: str) -> None:
 
 
 @pytest.mark.timing
-def test_the_open_pull_requests_of_a_large_workgroup_answer_within_100_ms(checkpoints: Checkpoints) -> None:
+def test_the_open_pull_requests_of_a_large_workgroup_answer_within_100_ms(
+    checkpoints: Checkpoints, migrated_db: HubDatabase
+) -> None:
     scene = checkpoints.scene
     opened = seed(checkpoints)
+    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     path = f"/v1/workgroups/{scene.wg}/pr-links"
     rows = read_all(scene.reader.browser, path, {"state": "open"})
     assert len(rows) == opened
