@@ -24,8 +24,8 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 
 ## Coverage
 
-- Routes: 559 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
-- Measured per request: 93 rows - 27 with a violation (two of them, `POST /v1/device/outbox` and `POST /v1/device/pr-watch`, also open calls) and 66 held (three of them, `GET /v1/device/pull`, `GET /{rest:path}` and `PUT /v1/subscriptions/{id}`, also open calls; section [Held](#held)).
+- Routes: 562 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
+- Measured per request: 96 rows - 27 with a violation (two of them, `POST /v1/device/outbox` and `POST /v1/device/pr-watch`, also open calls) and 69 held (three of them, `GET /v1/device/pull`, `GET /{rest:path}` and `PUT /v1/subscriptions/{id}`, also open calls; section [Held](#held)).
 - Partly measured: 23 rows (since #1568: the nine rows of [P8](#p8), two of them, `POST /v1/me/host/poll` and `POST /v1/orgs/{org}/log`, also open calls).
 - Not measured: 328 rows besides the 115 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - Since #1663: `PUT /v1/me/settings`, `PUT /v1/tasks/{task}/model` and `PUT /v1/subscriptions/{id}` (also an open call) hold as [M51](#m51) (#1663 named it M49, which #1660 had taken first; #1678 renumbered it).
@@ -36,6 +36,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1433: the three merge-order routes `/v1/workgroups/{wg}/merge-orders` hold as [M34](#m34) to [M36](#m36).
 - Since #1660: the eight routes of merge grants, merge requests and the merge freeze hold as [M49](#m49).
 - Since #1687: the three merge-manager routes `/v1/orgs/{org}/merge-managers` hold as [M52](#m52); `GET /v1/orgs/{org}/audit` with the filter `target` is measured there too, the route without it stays not measured.
+- #1704 counted the three rows of #1687 into the counts above, recounted from the route table on `develop` e7a9476 (562 rows, 96 measured, 69 held, 23 partly measured, 328 not measured, 122 open calls).
 - Since #1447: `GET /v1/workgroups/{wg}/tasks` is the violation [V16](#v16), until then the held entry M7, because its read of a task's children had requests over 100 ms.
 - Since #1499: six routes of auto-fix and pr-watch are the violation [V17](#v17), measured on GitHub's runners (one of them, `POST /v1/device/pr-watch`, also an open call).
 - Since #1505: six routes of the approval passkeys and the passkey registration are partly measured as [P5](#p5).
