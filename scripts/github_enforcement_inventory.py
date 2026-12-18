@@ -7,13 +7,16 @@ else, and every write the plan names is printed as a command for a person, marke
 
 - `inventory`: reads the organization and every repository (REST, unauthenticated or with `GITHUB_TOKEN`) and writes
   one JSON snapshot. A read GitHub refuses (401, 403, 404) is recorded as `unreadable` with its status, never as "none":
-  an anonymous read of a private repository and an admin-only read look exactly like a missing object.
-- `findings`: judges a snapshot against the target of the runbook and lists the blockers per repository, each with the
-  least admin action that clears it.
+  an anonymous read of a private repository and an admin-only read look exactly like a missing object. A list longer
+  than `PAGES_MAX` pages is recorded as unreadable too, never as complete.
+- `findings`: judges a snapshot against the target of the runbook and lists the gaps per repository, each with the
+  least admin action that clears it. GitHub shows a ruleset's bypass actors only to a caller who may write rulesets,
+  so the bypass lists come from the rulesets an owner exported on GitHub (`--ruleset-export`); an empty or missing list
+  of the API counts as unreadable.
 - `plan`: prints, per repository and branch, the separate ruleset that restricts updates to the isolated hub App and the
   outage administrators, with its staged enable and its rollback; dry run only.
-- `scan`: reads the workflow files of local clones and names every workflow that can write a protected ref, approve,
-  merge or run with a write token on `pull_request_target`.
+- `scan`: a heuristic over the workflow files of local clones that names workflows which look like they push a ref,
+  merge, approve or run on `pull_request_target`; a person reads every workflow it does not name as well.
 
 agent-resources: cpus=1
 """
@@ -29,7 +32,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -45,6 +48,13 @@ NO_STAGING = frozenset({"docs", "packages"})
 WRITE_ROLES = frozenset({"write", "maintain", "admin", "push"})
 UPDATE_RULESET = "hub-only ref updates"
 """The name of the separate ruleset of the plan; its only rule is `update`."""
+PAGES_MAX = 10
+NOT_A_LIST = 0
+"""The status of a list read whose answer was no list, or that had more than `PAGES_MAX` full pages."""
+NOT_PROTECTED = "Branch not protected"
+"""GitHub's 404 message for a branch without classic protection; every other refusal leaves it unknown."""
+
+Opener = Callable[[urllib.request.Request], Any]
 
 
 @dataclass(frozen=True)
@@ -58,13 +68,6 @@ class Layout:
         if repo in self.main_only:
             return ("main",)
         return tuple(b for b in BRANCHES if not (b == "staging" and repo in self.no_staging))
-
-
-Opener = Callable[[urllib.request.Request], Any]
-
-
-class WriteRefused(RuntimeError):
-    """The client was asked for anything but a read."""
 
 
 @dataclass(frozen=True)
@@ -91,6 +94,12 @@ def _message(body: Any) -> str:
     return ""
 
 
+def _repo_name(repo: str) -> str:
+    if not REPO_NAME.match(repo):
+        raise ValueError(f"not a repository name: {repo!r}")
+    return repo
+
+
 class Client:
     """A GitHub REST client that can only read: `get` is its one method and the request it builds is always `GET`."""
 
@@ -108,8 +117,6 @@ class Client:
             raise ValueError(f"not an API path: {path!r}")
         query = f"?{urllib.parse.urlencode(params)}" if params else ""
         request = urllib.request.Request(f"{API}{path}{query}", method="GET")
-        if request.get_method() != "GET":  # pragma: no cover - urllib keeps the method it was given
-            raise WriteRefused(request.get_method())
         request.add_header("Accept", "application/vnd.github+json")
         request.add_header("X-GitHub-Api-Version", "2022-11-28")
         if self._token:
@@ -126,24 +133,25 @@ class Client:
             return Read(path, int(error.code), body)
 
     def pages(self, path: str, **params: str | int) -> Read:
-        """Every page of a list (at most 10 pages of 100); a refused page refuses the whole list."""
+        """Every page of a list; a refused page, an answer that is no list or a list over `PAGES_MAX` pages is
+        unreadable as a whole, never a partial list."""
         items: list[Any] = []
-        for page in range(1, 11):
+        for page in range(1, PAGES_MAX + 1):
             answer = self.get(path, per_page=100, page=page, **params)
             if not answer.ok:
                 return answer
             body = answer.body
-            chunk = body.get("installations", []) if isinstance(body, Mapping) else body
+            chunk = body.get("installations") if isinstance(body, Mapping) else body
             if not isinstance(chunk, list):
-                return answer
+                return Read(path, NOT_A_LIST, {"message": "the answer is no list"})
             items.extend(chunk)
             if len(chunk) < 100:
-                break
-        return Read(path, 200, items)
+                return Read(path, 200, items)
+        return Read(path, NOT_A_LIST, {"message": f"more than {PAGES_MAX * 100} entries, list not complete"})
 
 
 def read_org(client: Client, org: str) -> dict[str, Any]:
-    out: dict[str, Any] = {
+    return {
         "org": client.get(f"/orgs/{org}").record(),
         "rulesets": client.pages(f"/orgs/{org}/rulesets").record(),
         "admins": client.pages(f"/orgs/{org}/members", role="admin").record(),
@@ -154,13 +162,10 @@ def read_org(client: Client, org: str) -> dict[str, Any]:
         "actions_permissions": client.get(f"/orgs/{org}/actions/permissions").record(),
         "workflow_permissions": client.get(f"/orgs/{org}/actions/permissions/workflow").record(),
     }
-    return out
 
 
 def read_repo(client: Client, org: str, repo: str, layout: Layout) -> dict[str, Any]:
-    if not REPO_NAME.match(repo):
-        raise ValueError(f"not a repository name: {repo!r}")
-    base = f"/repos/{org}/{repo}"
+    base = f"/repos/{org}/{_repo_name(repo)}"
     out: dict[str, Any] = {
         "repo": client.get(base).record(),
         "rulesets": client.pages(f"{base}/rulesets", includes_parents="true").record(),
@@ -173,11 +178,8 @@ def read_repo(client: Client, org: str, repo: str, layout: Layout) -> dict[str, 
         "actions_permissions": client.get(f"{base}/actions/permissions").record(),
         "workflow_permissions": client.get(f"{base}/actions/permissions/workflow").record(),
     }
-    rulesets = out["rulesets"]
-    if not rulesets.get("unreadable"):
-        for ruleset in rulesets["data"]:
-            detail = client.get(f"{base}/rulesets/{ruleset['id']}").record()
-            out["ruleset_details"][str(ruleset["id"])] = detail
+    for ruleset in out["rulesets"].get("data") or []:
+        out["ruleset_details"][str(ruleset["id"])] = client.get(f"{base}/rulesets/{ruleset['id']}").record()
     for branch in layout.branches(repo):
         out["branch_rules"][branch] = client.pages(f"{base}/rules/branches/{branch}").record()
         out["classic_protection"][branch] = client.get(f"{base}/branches/{branch}/protection").record()
@@ -211,25 +213,38 @@ class Finding:
         return f"{self.repo}: {self.code}: {self.detail} -> {self.action}"
 
 
+@dataclass(frozen=True)
+class Target:
+    """The target's identities, and the rulesets an owner exported on GitHub per repository (by ID and by name)."""
+
+    hub_app_id: int | None = None
+    outage_team_id: int | None = None
+    exports: Mapping[str, Mapping[str, Mapping[str, Any]]] = field(default_factory=dict)
+
+
 def _data(record: Mapping[str, Any]) -> Any:
     return None if record.get("unreadable") else record.get("data")
 
 
-def _rule_types(rules: Iterable[Mapping[str, Any]]) -> set[str]:
-    return {str(rule.get("type")) for rule in rules}
+def _rule_types(rules: Iterable[Mapping[str, Any]]) -> list[str]:
+    return [str(rule.get("type")) for rule in rules]
 
 
-def judge(snapshot: Mapping[str, Any], hub_app_id: int | None, outage_team: str | None) -> list[Finding]:
+def judge(snapshot: Mapping[str, Any], target: Target) -> list[Finding]:
     """Every gap between a snapshot and the target of the runbook; an unreadable fact is a gap of its own."""
     found = _judge_org(snapshot["organization"])
-    if hub_app_id is None:
+    if target.hub_app_id is None:
         found.append(
             Finding("org", "hub_app_missing", "no isolated hub App with a write key", "owner decides ADR-1316 D-1")
         )
-    if outage_team is None:
+    if target.outage_team_id is None:
         found.append(Finding("org", "outage_team_missing", "no named outage administrators", "owner names them"))
     for repo, data in snapshot["repositories"].items():
-        found.extend(_judge_repo(repo, data, hub_app_id, outage_team))
+        found.extend(_judge_settings(repo, data))
+        found.extend(_judge_rulesets(repo, data, target))
+        found.extend(_judge_branches(repo, data))
+        found.extend(_judge_people(repo, data))
+        found.extend(_judge_keys(repo, data))
     return found
 
 
@@ -258,50 +273,50 @@ def _judge_org(org: Mapping[str, Any]) -> list[Finding]:
     return found
 
 
-def _judge_repo(repo: str, data: Mapping[str, Any], hub_app_id: int | None, outage_team: str | None) -> list[Finding]:
-    found = _judge_settings(repo, data)
-    found.extend(_judge_rulesets(repo, data, hub_app_id, outage_team))
-    found.extend(_judge_branches(repo, data))
-    found.extend(_judge_people(repo, data))
-    found.extend(_judge_keys(repo, data))
-    return found
-
-
 def _judge_settings(repo: str, data: Mapping[str, Any]) -> list[Finding]:
-    found: list[Finding] = []
     meta = _data(data["repo"])
     if meta is None:
-        found.append(Finding(repo, "repo_unreadable", f"status {data['repo']['status']}", "admin read of the repo"))
-    elif meta.get("allow_auto_merge") is None:
-        found.append(Finding(repo, "merge_settings_unreadable", "needs push or admin read", "admin read"))
-    elif meta.get("allow_auto_merge"):
-        found.append(Finding(repo, "native_auto_merge", "GitHub auto-merge allowed", "admin turns it off (stage 3)"))
-    return found
+        return [Finding(repo, "repo_unreadable", f"status {data['repo']['status']}", "admin read of the repo")]
+    if meta.get("allow_auto_merge") is None:
+        return [Finding(repo, "merge_settings_unreadable", "needs push or admin read", "admin read")]
+    if meta.get("allow_auto_merge"):
+        return [Finding(repo, "native_auto_merge", "GitHub auto-merge allowed", "admin turns it off (stage 3)")]
+    return []
 
 
-def _judge_rulesets(
-    repo: str, data: Mapping[str, Any], hub_app_id: int | None, outage_team: str | None
-) -> list[Finding]:
-    found: list[Finding] = []
+def _is_update_shape(body: Mapping[str, Any]) -> bool:
+    """The separate ruleset: its name and exactly one rule, `update`, so a bypass of it skips no other rule."""
+    return body.get("name") == UPDATE_RULESET and _rule_types(body.get("rules") or []) == ["update"]
+
+
+def _judge_rulesets(repo: str, data: Mapping[str, Any], target: Target) -> list[Finding]:
     rulesets = _data(data["rulesets"])
     if rulesets is None:
-        found.append(Finding(repo, "rulesets_unreadable", f"status {data['rulesets']['status']}", "admin read"))
-    else:
-        if not any(r.get("enforcement") == "active" for r in rulesets):
-            found.append(Finding(repo, "no_active_ruleset", "every ruleset disabled or none", "owner decision"))
-        if not any(r.get("name") == UPDATE_RULESET for r in rulesets):
-            found.append(Finding(repo, "update_restriction_missing", "no separate update ruleset", "stage 4 of plan"))
-        for rid, detail in data["ruleset_details"].items():
-            body = _data(detail)
-            if body is None or "bypass_actors" not in body:
-                # GitHub leaves `bypass_actors` out of the answer for a reader without admin rights.
-                found.append(Finding(repo, "bypass_unreadable", f"ruleset {rid}", "admin read (Administration)"))
-                continue
-            for actor in body.get("bypass_actors") or []:
-                if not _allowed_actor(actor, body.get("name"), hub_app_id, outage_team):
-                    found.append(
-                        Finding(repo, "bypass_actor", f"ruleset {rid}: {_actor(actor)}", "admin removes it (stage 5)")
-                    )
+        return [Finding(repo, "rulesets_unreadable", f"status {data['rulesets']['status']}", "admin read")]
+    found: list[Finding] = []
+    if not any(r.get("enforcement") == "active" for r in rulesets):
+        found.append(Finding(repo, "no_active_ruleset", "every ruleset disabled or none", "owner decision"))
+    update_active = False
+    exports = target.exports.get(repo, {})
+    for rid, detail in data["ruleset_details"].items():
+        body = _data(detail)
+        if body is None:
+            found.append(Finding(repo, "ruleset_unreadable", f"ruleset {rid}", "admin read"))
+            continue
+        update_active = update_active or (_is_update_shape(body) and body.get("enforcement") == "active")
+        export = exports.get(rid) or exports.get(str(body.get("name")))
+        actors = (export if export is not None else body).get("bypass_actors")
+        if export is None and not actors:
+            # GitHub hides the list from a caller who cannot write rulesets: an empty or missing list proves nothing.
+            found.append(Finding(repo, "bypass_unreadable", f"ruleset {rid}", "owner exports the ruleset"))
+            continue
+        for actor in actors or []:
+            if not _allowed_actor(actor, body, target):
+                found.append(
+                    Finding(repo, "bypass_actor", f"ruleset {rid}: {_actor(actor)}", "admin removes it (stage 5)")
+                )
+    if not update_active:
+        found.append(Finding(repo, "update_restriction_missing", "no active update-only ruleset", "stage 4 of plan"))
     return found
 
 
@@ -318,19 +333,20 @@ def _judge_branches(repo: str, data: Mapping[str, Any]) -> list[Finding]:
     for branch, record in data["classic_protection"].items():
         if record.get("status") == 200:
             found.append(Finding(repo, "classic_protection", branch, "admin inventories its push allowances"))
+        elif not (record.get("status") == 404 and record.get("message") == NOT_PROTECTED):
+            found.append(Finding(repo, "classic_protection_unreadable", branch, "admin read"))
     return found
 
 
 def _judge_keys(repo: str, data: Mapping[str, Any]) -> list[Finding]:
-    found: list[Finding] = []
     keys = _data(data["keys"])
     if keys is None:
-        found.append(Finding(repo, "deploy_keys_unreadable", f"status {data['keys']['status']}", "admin read"))
-    else:
-        for key in keys:
-            if not key.get("read_only", True):
-                found.append(Finding(repo, "deploy_key_write", f"key {key.get('id')}", "owner decides its removal"))
-    return found
+        return [Finding(repo, "deploy_keys_unreadable", f"status {data['keys']['status']}", "admin read")]
+    return [
+        Finding(repo, "deploy_key_write", f"key {key.get('id')}", "owner decides its removal")
+        for key in keys
+        if not key.get("read_only", True)
+    ]
 
 
 def _judge_people(repo: str, data: Mapping[str, Any]) -> list[Finding]:
@@ -368,13 +384,24 @@ def _actor(actor: Mapping[str, Any]) -> str:
     return f"{actor.get('actor_type')}:{actor.get('actor_id')}:{actor.get('bypass_mode')}"
 
 
-def _allowed_actor(actor: Mapping[str, Any], ruleset: Any, hub_app_id: int | None, outage_team: str | None) -> bool:
-    """Only the separate update ruleset carries bypass actors: the hub App and the outage team, both through PRs."""
-    if ruleset != UPDATE_RULESET or actor.get("bypass_mode") != "pull_request":
+def _allowed_actor(actor: Mapping[str, Any], ruleset: Mapping[str, Any], target: Target) -> bool:
+    """Only the update-only ruleset carries bypass actors: the hub App and the outage team, both through PRs."""
+    if not _is_update_shape(ruleset) or actor.get("bypass_mode") != "pull_request":
         return False
-    if actor.get("actor_type") == "Integration":
-        return hub_app_id is not None and actor.get("actor_id") == hub_app_id
-    return actor.get("actor_type") == "Team" and outage_team is not None
+    expected = {"Integration": target.hub_app_id, "Team": target.outage_team_id}.get(str(actor.get("actor_type")))
+    return expected is not None and actor.get("actor_id") == expected
+
+
+def load_exports(root: Path) -> dict[str, dict[str, Mapping[str, Any]]]:
+    """`<root>/<repo>/*.json`: the rulesets an owner exported on GitHub, keyed by their ID and by their name."""
+    out: dict[str, dict[str, Mapping[str, Any]]] = {}
+    for path in sorted(root.glob("*/*.json")):
+        body = json.loads(path.read_text(encoding="utf-8"))
+        keys = out.setdefault(_repo_name(path.parent.name), {})
+        if "id" in body:
+            keys[str(body["id"])] = body
+        keys[str(body.get("name"))] = body
+    return out
 
 
 # --- plan -------------------------------------------------------------------------------------------------------
@@ -405,9 +432,7 @@ def plan(
         lines.append("# BLOCKED: --hub-app-id (ADR-1316 D-1) and --outage-team-id are required for a plan.")
         return lines
     for repo in repos:
-        if not REPO_NAME.match(repo):
-            raise ValueError(f"not a repository name: {repo!r}")
-        body = json.dumps(update_ruleset(shape.branches(repo), hub_app_id, outage_team_id), sort_keys=True)
+        body = json.dumps(update_ruleset(shape.branches(_repo_name(repo)), hub_app_id, outage_team_id), sort_keys=True)
         lines.append(f"# {ORG}/{repo}: create disabled, enable after the probes, roll back by disabling")
         lines.append(f"gh api --method POST repos/{ORG}/{repo}/rulesets --input - <<'JSON'\n{body}\nJSON")
         lines.append(f"gh api --method PUT repos/{ORG}/{repo}/rulesets/<id> -f enforcement=active")
@@ -418,16 +443,28 @@ def plan(
 # --- workflow scan ----------------------------------------------------------------------------------------------
 
 SCAN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("pushes_ref", re.compile(r"git push\b|/git/refs\b|update-ref")),
-    ("merges", re.compile(r"gh pr merge|/pulls/[^ ]*/merge|mergePullRequest|enablePullRequestAutoMerge|enqueuePull")),
-    ("approves", re.compile(r"/actions/runs/[^ ]*/approve|gh pr review [^\n]*--approve|event=APPROVE")),
+    ("pushes_ref", re.compile(r"git push\b|/git/refs\b|update-ref|\bgit\.(updateRef|createRef|deleteRef)\b")),
+    (
+        "merges",
+        re.compile(
+            r"gh pr merge|/pulls/[^ ]*/merge|mergePullRequest|enablePullRequestAutoMerge|enqueuePull"
+            r"|\bpulls\.merge\b|/merges\b"
+        ),
+    ),
+    (
+        "approves",
+        re.compile(
+            r"/actions/runs/[^ ]*/approve|gh pr review [^\n]*--approve|event=APPROVE"
+            r"|event:\s*['\"]APPROVE['\"]|\bactions\.approveWorkflowRun\b"
+        ),
+    ),
     ("pull_request_target", re.compile(r"^\s*pull_request_target\s*:", re.MULTILINE)),
 )
-WRITE_TOKEN = re.compile(r"contents:\s*write")
+WRITE_TOKEN = re.compile(r"contents:\s*write|permissions:\s*write-all")
 
 
 def scan(root: Path) -> list[str]:
-    """`<repo>/<workflow>: <kinds>` for every workflow under `root/<repo>/.github/workflows` that can change a ref."""
+    """`<repo>/<workflow>: <kinds>` for each workflow under `root/<repo>/.github/workflows` the heuristic matches."""
     out: list[str] = []
     for path in sorted(root.glob("*/.github/workflows/*.y*ml")):
         text = path.read_text(encoding="utf-8", errors="replace")
@@ -443,17 +480,17 @@ def scan(root: Path) -> list[str]:
 
 
 def main(argv: Sequence[str] | None = None, opener: Opener | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0] if __doc__ else None)
+    parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
     inv = sub.add_parser("inventory")
     inv.add_argument("--out", type=Path, required=True)
     fnd = sub.add_parser("findings")
     fnd.add_argument("snapshot", type=Path)
-    fnd.add_argument("--hub-app-id", type=int)
-    fnd.add_argument("--outage-team")
+    fnd.add_argument("--ruleset-export", type=Path, help="<dir>/<repo>/*.json exported on GitHub by an owner")
     pln = sub.add_parser("plan")
-    pln.add_argument("--hub-app-id", type=int)
-    pln.add_argument("--outage-team-id", type=int)
+    for command in (fnd, pln):
+        command.add_argument("--hub-app-id", type=int)
+        command.add_argument("--outage-team-id", type=int)
     for command in (inv, pln):
         command.add_argument("--repo", action="append", help="a repository of the mandate (default: the public ones)")
         command.add_argument("--no-staging", action="append", default=[], help="a repository without staging")
@@ -461,26 +498,26 @@ def main(argv: Sequence[str] | None = None, opener: Opener | None = None) -> int
     scn = sub.add_parser("scan")
     scn.add_argument("root", type=Path)
     args = parser.parse_args(argv)
-    if args.command in {"inventory", "plan"}:
-        layout = Layout(NO_STAGING | frozenset(args.no_staging), frozenset(args.main_only))
-        repos = args.repo or list(PUBLIC_REPOS)
-    if args.command == "inventory":
-        client = Client(os.environ.get("GITHUB_TOKEN") or None, opener)
-        snapshot = inventory(client, ORG, repos, layout)
-        args.out.write_text(json.dumps(snapshot, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        print(f"{len(client.calls)} reads, snapshot {args.out}")
-        return 0
     if args.command == "findings":
         snapshot = json.loads(args.snapshot.read_text(encoding="utf-8"))
-        findings = judge(snapshot, args.hub_app_id, args.outage_team)
+        exports = load_exports(args.ruleset_export) if args.ruleset_export else {}
+        findings = judge(snapshot, Target(args.hub_app_id, args.outage_team_id, exports))
         for finding in findings:
             print(finding.line())
         return 1 if findings else 0
+    if args.command == "scan":
+        for line in scan(args.root):
+            print(line)
+        return 0
+    layout = Layout(NO_STAGING | frozenset(args.no_staging), frozenset(args.main_only))
+    repos = args.repo or list(PUBLIC_REPOS)
     if args.command == "plan":
         print("\n".join(plan(repos, args.hub_app_id, args.outage_team_id, layout)))
         return 0
-    for line in scan(args.root):
-        print(line)
+    client = Client(os.environ.get("GITHUB_TOKEN") or None, opener)
+    snapshot = inventory(client, ORG, repos, layout)
+    args.out.write_text(json.dumps(snapshot, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    print(f"{len(client.calls)} reads, snapshot {args.out}")
     return 0
 
 
