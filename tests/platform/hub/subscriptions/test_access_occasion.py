@@ -220,6 +220,35 @@ def test_a_rotation_never_moves_the_time_of_a_naming_back(desk: Desk) -> None:
     assert desk.world.rows("SELECT seen_at FROM hub.subscription_account WHERE owner_id = %s", writer.id) == [(ahead,)]
 
 
+def test_an_upload_names_its_account_over_a_reading_ahead_of_the_hubs_clock(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A reading measured with a device clock ahead of the hub's named account A; the upload of account B replaces
+    that naming, so a later store of B is the same login (the marks stay) and a store of A is another (they end)."""
+    monkeypatch.setattr(occasions, "credential", lambda *_args, **_options: [])
+    writer = desk.scene.writer
+    key = limits.own_key(writer.id)
+    one, other = "a" * 64, "b" * 64
+    first = desk.record(writer, KIND)
+    record_id = first["header"]["id"]
+    assert writer.browser.put(
+        f"/v1/me/credentials/{KIND}", json={"record": first, "expected_version": 0, "account_ref": one}
+    ).json() == {"version": 1}
+    ahead = desk.hub.clock() + timedelta(hours=1)
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.subscription_account SET seen_at = %s WHERE owner_id = %s", (ahead, writer.id))
+
+    def upload(version: int, ref: str) -> bool:
+        desk.hub.clock.advance(60)
+        _mark(desk, key)
+        record = desk.record(writer, KIND, version=version, record_id=record_id)
+        body = {"record": record, "expected_version": version - 1, "account_ref": ref}
+        assert writer.browser.put(f"/v1/me/credentials/{KIND}", json=body).status_code == 200
+        return _open(desk, key) == 1
+
+    assert [upload(2, other), upload(3, other), upload(4, one)] == [False, True, False]
+
+
 def test_the_marks_end_with_the_write_also_when_the_occasion_fails(desk: Desk, calls: list[Call]) -> None:
     """The marks end in the transaction of the record's write (`occasions.new_version`), not in the decision after
     its commit: an occasion that fails is only logged, and the new login is not left unused until the mark's time."""

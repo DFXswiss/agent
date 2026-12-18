@@ -88,9 +88,21 @@ def _name(connection: Connection, owner: UUID, record: UUID | None, **naming: ob
     connection.execute(NAME, {"owner": owner, "id": record, **naming})
 
 
+UPLOADED = (
+    "INSERT INTO hub.subscription_account (credential_id, owner_id, account_ref, seen_at, source)"
+    " SELECT c.id, c.owner_id, %(ref)s, %(at)s, 'upload' FROM hub.credential c"
+    " WHERE c.owner_id = %(owner)s AND c.kind = 'claude_subscription' AND c.is_primary"
+    " ON CONFLICT (credential_id) DO UPDATE SET account_ref = EXCLUDED.account_ref,"
+    " seen_at = GREATEST(hub.subscription_account.seen_at, EXCLUDED.seen_at), source = EXCLUDED.source"
+)
+"""The upload names the version it writes, also over a reading whose device time is ahead of the hub's, and keeps
+the later of the two times: a reading of the former token made before it still cannot name the old account again,
+and `same` never reads the former version's account as the current one."""
+
+
 def uploaded(connection: Connection, owner: UUID, ref: str | None, now: datetime) -> None:
-    """The naming of the owner's primary record by its upload (module docstring)."""
-    _name(connection, owner, None, ref=ref, at=now, source="upload")
+    """The naming of the owner's primary record by its upload (module docstring, `UPLOADED`)."""
+    connection.execute(UPLOADED, {"owner": owner, "ref": ref, "at": now})
 
 
 def measured(connection: Connection, owner: UUID, subscription: UUID | None, ref: str, at: datetime) -> None:
