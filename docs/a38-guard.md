@@ -8,10 +8,13 @@ A valid report is a consistent author declaration, not cryptographic proof of ex
 ## The platform judges the same rules (ADR-871)
 
 agent.dfx.swiss approves a pull request with the check run `agent/approval` ([ADR-871](platform/adr/871-agent-dfx-swiss-the-only-approval-authority.md)).
-For a repository its approval policy names in `a38.inline` (today `DFXswiss/agent`), the platform makes this guard's assessment itself, read only, and `agent/approval` turns green only when it passes.
+For a repository its approval policy names in `a38.inline` (since 2026-12-18 `DFXswiss/agent`, `app`, `backend`, `front-api`, `wallet-api`, `packages` and `docs`), the platform makes this guard's assessment itself, read only, and `agent/approval` turns green only when it passes.
 It judges against the tip of the base branch now, not the base GitHub recorded when the head was pushed, so a policy error already repaired on the base branch does not block; a local CI report may name either of the two bases for the platform, but the guard accepts only the recorded one, so while both judge, name the recorded base.
 When the base branch adds or removes a workflow job its `a38.json` classifies after the branch point, the head fails until it takes the base branch in; this is a known limit that waits for the owner's decision (ADR-871 addendum), not a new reason to merge the base.
 Until the repository is also in `a38.guard_removed`, the guard's status `A38 / report (<base>)` stays required as well: both judge, and a disagreement shows as a red `agent/approval`.
+
+**`DFXswiss/app`, `backend`, `front-api`, `wallet-api`, `packages` and `docs` are in `a38.guard_removed`** since the owner retired their guard on 2026-12-18 ([ADR-871](platform/adr/871-agent-dfx-swiss-the-only-approval-authority.md), addendum of 2026-12-18): what the next paragraph says of `DFXswiss/agent` holds there as well.
+Their `.github/pr-guard.json` sets `workflow_approval.enabled` false (or names none): the platform's gate approves their held fork runs after the review rule, and only in a repository whose guard is removed, so it never becomes a second approver beside a guard that still runs.
 
 **`DFXswiss/agent` itself is in `a38.guard_removed`** (ADR-871 section 7, phase 3): it runs neither `a38-guard.yml` nor `a38-pr-event.yml` any more, and no guard status is required there.
 The platform's own assessment is the A38 judgment of its pull requests, and a report may name the tip of the base branch or the recorded base.
