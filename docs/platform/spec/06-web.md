@@ -217,10 +217,11 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: the full list of the pull requests of the task at a glance (§5.1e, ADR-796)
   - Right: task:read
 - Route: `/o/:org/s/:session`
-  - Layout (DFX Work design, §12.3a): the whole content column; the head with the task's title, below it the session's name ("Main session", "Subagent 1.2 · started by subagent 1") and on its right the session's state ring and "Make this session an orchestrator";
+  - Layout (DFX Work design, §12.3a): the whole content column; the head with the task's title, below it the session's name ("Main session", "Subagent 1.2 · started by subagent 1") and on its right the session's state ring and the row menu of the head with "Make this session an orchestrator";
     then the cards "Sessions", "Overview" (the facts as tiles: state, where it runs - the device, quiet below it its VM and whether the hub reaches the device -, the model's name with its ID quiet below it, tokens, cost, and the work VM time of the session with the task's quiet below it - the session's runtime while the task had no work VM), "Subscriptions" beside "Work VM",
     and the card of the tabs Chat, Subagents (`?tab=children`), Browser and Details (`?tab=details`: the session's whole ID and its VM in the monospace, and its start; the view type `session.details` of the UI health report).
-  - The chat of the session shows the prompts and the agent's messages as the design's messages (`MessageBubble`: the round mark "Ag", "You", "Su" or the person's initials, the bubble with the name and the time), the other rows as quiet lines; the session page has no composer (a prompt goes to the task's tab Chat).
+  - The chat of the session shows the prompts and the agent's messages as the design's messages (`MessageBubble`: the round mark "Ag", "You", "Su" or the person's initials, the bubble with the name and the time), the other rows as quiet lines.
+  - The page of the task's main session has the task's composer above its chat for writers (§5.2), since a prompt to the task goes to its main session; a subagent's page has no composer, a person does not prompt a subagent.
   - Screen: session detail: terminal (§5.5), chat of that session, children; below its facts the Claude subscriptions that served it, each named as in §5.2c with its tokens, requests, share and first and last use, the one in use now, or "now on no subscription (<access>)" (`session.subscriptions`, ADR-103 §5);
     below that one line why it runs on its model access (`session.access`, `SessionAccess.tsx`, ADR-818 §8, from `subscriptions.decision` of the detail answer): "Runs on <name> – 72.5% free, the most of the subscriptions it may use." - the figure the hub decided with, written as "My subscriptions" writes a figure
     (`free_percent`: for an eligible candidate the selection figure of ADR-818 §3, the product of its 5-hour and week share, since 2026-12-16);
@@ -2883,6 +2884,8 @@ The other task of a link row that the browser has not loaded is looked up once (
 
 - Order of the DFX Work design's conversation card (§12.3a, the owner's order of 2026-12-18): for writers the composer on top (readers see that they have read access), then the queue of waiting instructions, then the timeline with the newest item first; "Show earlier items" and "Load more" stand at its end.
   The chat of the session page (§1, `/o/:org/s/:session`) reads newest first as well; the page "Claude Code" (§5.2a) keeps the order of a protocol, the newest last.
+- The composer is one box (`chat.composer.box`): the field, below it a bar with "Ctrl+Enter to send" on the left and on the right "Attach file", the session menu, "Stop" while the session works and "Send" last as the primary action.
+- The usage of the task (`chat.usage`), the queue of waiting instructions and the read-only notice are quiet lines of the conversation in its inset, no boxes of their own.
 - When the main session failed with `model_access_unavailable`, the task's owner sees a card "Connect your Claude
   subscription – the task continues by itself once it is connected" that leads to the connection (§8.2); others see
   that the owner was asked.
@@ -3020,6 +3023,8 @@ The other task of a link row that the browser has not loaded is looked up once (
   says there is no usage yet.
 
 ### 5.3 Sessions tab
+
+A session's state reads in the words of the DFX Work design wherever a session is named (this tab, the session page, the agent tree of §4.0, the monitoring): Running for a working session, Waiting for an idle one, Finished for an ended one, each with its ring; the other states keep their words.
 
 Tree of sessions (main session, subagent children by `parent_session_id`, any depth, ADR-088) as the design's card
 table: Session (the name indented 16 px a level, the link to `/o/:org/s/:session`), Id (the short ID), Model, Started
@@ -5333,6 +5338,7 @@ The rules of the DFX Work design for every page of the app (the parts with a loo
   The pages of the entry flow keep their narrow column with 24 px on every side (sign-in, connect, invite, recovery), and the public page of the offers keeps 16 px: they are no pages of a signed-in person's work.
   The error pages (`ui/screens/errors/ErrorLayout.tsx`) keep the narrow column of the entry flow with 24 px on every side, since they also stand before the sign-in.
   The task page and the session page take the page container as well; it is there also the size container of the page's content (`ui/screens/task/look.ts`), so the two columns of the tab "Details" switch at 1100 px of content.
+  The task page's tab bar spans the whole content column out of the page's inset: its line runs from edge to edge and its tabs start 16 px from the column's edge, so the task's tabs fit at 1470 px.
   A negative margin that keeps a 44 px touch target inside the height of its line is no spacing and keeps its value.
   An indent is no spacing either and keeps its value: the depth of a nested row (session trees, the starts and the monitoring rows), a line set below the text of its row instead of below its mark (task rows, subscription rows), and the room kept free for the bottom navigation below `md`.
 - **Type.**
