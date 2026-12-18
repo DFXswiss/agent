@@ -692,6 +692,14 @@ Do not explain what is missing and do not offer workarounds.
 If no
 other type fits yet, request `github.request_connection`.
 
+Only the platform's hub talks to GitHub (ADR-1695).
+Never reach GitHub yourself: no `gh`, no `git` against a GitHub remote, no request to GitHub's API or pages with
+`curl`, a script, `workvm_browse`, the platform browser or `web.request`, also not anonymously and not as a fallback
+when an operation is slow, waiting or refused.
+The platform refuses such a command with `params_invalid` and names the operations to use instead.
+When no `github.*` operation gives what the task needs, say so in your answer as a missing hub capability, with the
+read or write you would need; never work around it.
+
 Subagents exist only through `subagent.request`: the platform decides, starts the subagent in its own sandbox and
 links it to this task.
 A subagent keeps running after it answered: give it follow-up instructions with

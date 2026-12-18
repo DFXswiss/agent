@@ -9,7 +9,8 @@ of scope `browser` (`WorkVms.obtain`: warm pool, FIFO queue, slot, RAM, disk, bo
   browser session per session: `browser.open` returns the open one (`created: false`) and opens its `url`. The operation
   fails only when no browser came up; the tool answers `unavailable` with the reason.
 - **calls** of the fifteen tools (`call`, from `journal.py`): `browser_navigate {query}` becomes the URL of
-  `BROWSER_SEARCH_URL` (or `ok: false` while it is off), `browser_upload` copies the workspace files into the VM
+  `BROWSER_SEARCH_URL` (or `ok: false` while it is off), a `browser_navigate` to a GitHub host of the hub's rule is
+  `ok: false` with its refusal and never reaches the browser VM (ADR-1695, `github_rule`), `browser_upload` copies the workspace files into the VM
   (`UPLOADS/<random>/<n>/<name>`, passed as `files`), the helper runs the action (`workvm-browser call`, untrusted
   answer, `browser_helper`), a download or screenshot is brought into the workspace (`WorkVms.fetch_file`), the
   `browser.action` event records it as text (password text masked, one-time `code`/`state` of a URL redacted -
@@ -50,6 +51,7 @@ from agent_runner.sessions import moving
 from agent_runner.sessions.records import LocalSession
 from agent_runner.vm.lima import EXIT_TIMEOUT
 from agent_runner.workvm import browser_records as rows
+from agent_runner.workvm import github_rule
 from agent_runner.workvm import records as vm_records
 from agent_runner.workvm import sync
 from agent_runner.workvm.browser_helper import (
@@ -416,6 +418,8 @@ class Browsers:
         try:
             if tool == "browser_navigate" and "query" in request:
                 request["url"] = self._search(str(request.pop("query")))
+            if tool == "browser_navigate":
+                self._hub_only(session, request.get("url"))
             if restarted and not (tool == "browser_navigate" and "url" in request):
                 raise _Failed(RESTARTED_ERROR)
             if tool == "browser_upload":
@@ -450,6 +454,17 @@ class Browsers:
             row, seq, tool=tool, arguments=arguments, answer=answer, notice=notice, duration_ms=duration_ms
         )
         return notice
+
+    def _hub_only(self, session: LocalSession, url: object) -> None:
+        """Only the hub talks to GitHub (ADR-1695): a navigation to a GitHub host the hub's rule names does not go to
+        the browser VM; the action answers `ok: false` with the refusal (`github_rule.url_refusal`). A rule in another
+        form refuses it as well (`github_rule.MISSING`): never without the check."""
+        try:
+            refused = github_rule.url_refusal(url, self.workvms.github_rule(session))
+        except CallFailed as failed:
+            raise _Failed(failed.message) from None
+        if refused is not None:
+            raise _Failed(refused)
 
     def _search(self, query: str) -> str:
         if not self.settings.search_url:

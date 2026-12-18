@@ -68,7 +68,7 @@ from agent_runner.vm.capacity import (
 )
 from agent_runner.vm.capacity import SLOT_STATES as VM_SLOT_STATES
 from agent_runner.vm.lima import LimaError, blocking
-from agent_runner.workvm import accounts, firewall, image, records, test_rule, volume
+from agent_runner.workvm import accounts, firewall, github_rule, image, records, test_rule, volume
 from agent_runner.workvm.browser import Browsers, BrowserSettings
 from agent_runner.workvm.browser_live import Link, LiveStreams, spawn_process
 from agent_runner.workvm.image import base_suffix
@@ -964,6 +964,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         hub_lease=lambda: lease.held(runtime_client(context), service.env.desired),
         default_cpus=lambda: vm_size.default_cpus(service.env.desired),
         test_rule=lambda: test_rule.of(service.env.desired),
+        github_rule=lambda: github_rule.of(service.env.desired),
         volume_ok=volume_check,
         volume_look=volume_check.fresh,
         volume_away_at=volume_check.last_away,

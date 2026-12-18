@@ -169,6 +169,11 @@ TESTS_IN_RUN_VM = "tests_in_run_vm"
 the device state names the rule `test_rule`, and the runner refuses a `workvm_exec` of a command the rule names with
 `params_invalid` and a pointer to `test.run`. Off, the device state names `test_rule` null and the runner checks
 nothing. No route is behind it."""
+GITHUB_HUB_ONLY = "github_hub_only"
+"""Only the hub talks to GitHub (ADR-1695, `agent_hub.sessions.github_rule`): the device state names the rule
+`github_rule`, and the runner refuses a `workvm_exec`, a `workvm_browse`, a `test.run` and a `browser_navigate` that
+would reach GitHub directly with `params_invalid` and a pointer to the platform's `github.*` operations. Off, the device
+state names `github_rule` null and the runner checks nothing. No route is behind it."""
 MERGE_REQUESTS = "merge_requests"
 """Merge grants, merge requests and the merge freeze of the hub (ADR-1660, `agent_hub.merging`): the eight routes of
 `agent_hub.merging.routes`. Off, none of them exists; the tables stay. Nothing merges through them while
@@ -213,6 +218,7 @@ FEATURES = (
     MERGE_REQUESTS,
     MERGE_EXECUTOR,
     HUB_PR_ORCHESTRATION,
+    GITHUB_HUB_ONLY,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

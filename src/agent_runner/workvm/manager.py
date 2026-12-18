@@ -49,6 +49,10 @@
   fresh test VM of `test.run`. A command of a public repository stays allowed (`public_ci`, ADR-552), and without the
   hub's rule (null or absent) nothing is checked; a rule in another form is the tool error `unavailable`
   (`decision_missing test_rule`).
+- **only the hub talks to GitHub** (ADR-1695, `github_rule`): a `workvm_exec` whose command, or a `workvm_browse` whose
+  URL, reaches GitHub directly as the hub's rule names it (`github_rule` of the device state, `Deps.github_rule`) is
+  the tool error `params_invalid` with `github_rule.MESSAGE` before any VM is used or started; without the hub's rule
+  nothing is checked, and a rule in another form is the tool error `unavailable` (`decision_missing github_rule`).
 - **vault items** (ADR-904 decision 3, stage S1c, `agent_runner.vaultuse.vm`): a `workvm_exec` with `vault` is checked
   formally before any VM is used (`vm.check`); right before its job starts, the VM's helper must place items
   (`jobs.VAULT_HELPER`, else `unavailable` with `OLD_HELPER`), and each item is asked from the hub and opened
@@ -191,6 +195,7 @@ from agent_runner.workvm import (
     sshagent,
     sync,
 )
+from agent_runner.workvm import github_rule as hub_only
 from agent_runner.workvm import test_rule as tests_rule
 from agent_runner.workvm.jobs import JobView, Shell, WorkVmError
 from agent_runner.workvm.records import Pooled, WorkVm
@@ -709,6 +714,9 @@ class Deps:
     test_rule: Callable[[], tests_rule.Rule | None] = field(default_factory=lambda: _no_test_rule)
     """The rule of the tests that run in a test VM of `test.run` (`test_rule.of` of the desired state, ADR-1594); None:
     the hub names none and nothing is checked; `test_rule.RuleMissing` for a value in another form."""
+    github_rule: Callable[[], hub_only.Rule | None] = field(default_factory=lambda: _no_github_rule)
+    """The rule of direct GitHub access (`github_rule.of` of the desired state, ADR-1695); None: the hub names none
+    and nothing is checked; `github_rule.RuleMissing` for a value in another form."""
     base_disk_gib: Callable[[str], Awaitable[int]] = field(default_factory=lambda: _no_base_disk)
     """The disk in GiB of a slot's clone base of the image (`service.Bases.disk_gib`: read off the event loop, once per
     image), which a clone of fewer cores keeps (`_clone_gib`); 0: unknown (self mode), the clone's disk is then read
@@ -720,6 +728,10 @@ def _no_default_cpus() -> int | None:
 
 
 def _no_test_rule() -> tests_rule.Rule | None:
+    return None
+
+
+def _no_github_rule() -> hub_only.Rule | None:
     return None
 
 
@@ -4263,6 +4275,7 @@ class WorkVms:
         the other tools."""
         if tool not in IMPLICIT_TOOLS:
             return None, None
+        self._hub_only(session, tool, arguments)
         try:
             requested = requested_cpus(arguments)
         except OperationFailed as failed:
@@ -4305,6 +4318,30 @@ class WorkVms:
         if held is not None:
             self.deps.log(f"runner.workvm full_suite_held session_id={session.id} tool=workvm_exec")
             raise CallFailed("params_invalid", held)
+
+    def github_rule(self, session: LocalSession) -> hub_only.Rule | None:
+        """The hub's rule of direct GitHub access (`github_rule`, ADR-1695), also for `test.run` and the platform
+        browser; a rule in a form the runner cannot apply is the tool error `unavailable` with `github_rule.MISSING`
+        (`decision_missing github_rule`, ADR-820 §4 and §5): nothing runs, never without the check."""
+        try:
+            return self.deps.github_rule()
+        except hub_only.RuleMissing as missing:
+            self.deps.log(f"runner.workvm decision_missing field=github_rule session_id={session.id} cause={missing}")
+            raise CallFailed("unavailable", hub_only.MISSING) from None
+
+    def _hub_only(self, session: LocalSession, tool: str, arguments: Mapping[str, Any]) -> None:
+        """Only the hub talks to GitHub (ADR-1695): a `workvm_exec` whose command, or a `workvm_browse` whose URL,
+        reaches GitHub directly as the hub's rule names it is refused before any VM is used or started, with
+        `params_invalid`; nothing runs in its place."""
+        rule = self.github_rule(session)
+        if tool == "workvm_exec":
+            refused = hub_only.refusal(str(arguments["command"]), rule)
+        else:
+            refused = hub_only.url_refusal(arguments.get("url"), rule)
+        if refused is None:
+            return
+        self.deps.log(f"runner.workvm github_direct_refused session_id={session.id} tool={tool}")
+        raise CallFailed("params_invalid", refused)
 
     async def _test_vm_only(self, session: LocalSession, command: str, cwd: str) -> None:
         """A test the hub's rule names runs in a test VM of `test.run`, never in the development VM (`test_rule`,
