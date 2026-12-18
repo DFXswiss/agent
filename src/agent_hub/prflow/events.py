@@ -12,7 +12,8 @@ an event alone: `fold` takes one event into a `View` and says what it did, and `
 - **old_head**: a check, status, workflow run or comment of another head than the view's changes nothing; it only
   belonged to a head the pull request left.
 - **head_moved**: a newer pull request event with another head; the view keeps the head it left (`previous_head`),
-  so the planner cancels that head's runs.
+  so the planner cancels that head's runs, and counts it in `left`, so a head the branch returns to and leaves again
+  gets a new cancel.
 - **tied**: a pull request event with exactly the view's time whose state differs from the view's (another head, or
   the same head with another draft state, labels or base) changes no field and marks the view `tied`. GitHub's
   `updated_at` counts whole seconds, so the order of the two is unknown; the planner plans nothing for a tied view
@@ -21,17 +22,23 @@ an event alone: `fold` takes one event into a `View` and says what it did, and `
   view. A snapshot older than the view is `ahead` (the event was newer than the last read) and changes nothing. A
   snapshot of exactly the view's second is no proof by its time alone: it repairs the view or clears `tied` only when
   its read began (`View.read_at`) after the newest pull request event of the view arrived at the hub
-  (`View.arrived_at`); an earlier read may hold the state before that event, so it changes nothing (`ahead`) and,
-  when it differs from the view, marks the view `tied`. A snapshot of a later second always decides and clears `tied`.
+  (`View.arrived_at`). An earlier read (or one at an unknown time) may hold the state before that event, so it never
+  changes the state, its time or `tied`: one that agrees with the view is `in_sync` and takes only the snapshot's
+  `conflict`, which only a snapshot carries and which GitHub judged for exactly this head; one that differs is `tied`
+  and marks the view `tied`. A snapshot of a later second always decides and clears `tied`.
+- **arrival**: a pull request event of a later second than the view takes its own receipt as the view's arrival
+  (`View.arrived_at`), also when the view's arrival was unknown; one of the view's second keeps the later of both,
+  and an unknown receipt of either makes it unknown.
 - **reopened**: a pull request event or snapshot that shows an open pull request the view held closed starts a new
   open cycle (`View.cycle`), so the planner gives the reopened pull request new CI attempts on the same head.
 
 Labels are compared as a set: GitHub lists them in no fixed order, so another order is the same state.
 
 A pull request event carries the whole state (`parse` requires every field of it). So the final views of the same
-deliveries in any order either agree in every field but `seen`, `version`, `touched`, `previous_head`, `arrived_at`,
-`cycle` and the order of `labels`, or are both `tied` and plan nothing until the reconciliation. `previous_head` names
-the head the view left last in arrival order: which intermediate head gets a `ci_cancel` may differ, never the head
+deliveries in any order either agree in every field but `seen`, `version`, `touched`, `previous_head`, `left`,
+`arrived_at`, `cycle` and the order of `labels`, or are both `tied` and plan nothing until the reconciliation.
+`previous_head` names the head the view left last in arrival order: which intermediate head gets a `ci_cancel` may
+differ, never the head
 the view ends on, and GitHub's canceller ends the runs of an older head on every push anyway. `cycle` counts the
 reopens the view saw: a close that arrived after its reopen is stale, so the view never held it closed, and the
 planner neither cancelled for it nor needs a new attempt.
@@ -54,6 +61,9 @@ KINDS = frozenset({"pull_request", "issue_comment", "check_run", "check_suite", 
 STATES = frozenset({"open", "closed", "merged"})
 SEEN_LIMIT = 256
 """How many delivery IDs a view keeps for the duplicate rule; GitHub's redeliveries come within hours."""
+LEFT_LIMIT = 256
+"""How many left heads a view keeps (`View.left`); a pull request that moves its head more often may miss the cancel
+of a head it returns to after that many moves, which GitHub's canceller of an older head covers anyway."""
 MAX_SKEW = timedelta(minutes=5)
 MAX_LABELS = 100
 MAX_LABEL_CHARS = 50
@@ -135,6 +145,9 @@ class View:
     cycle: int = 0
     """How often the view saw the pull request reopened (module docstring, **reopened**): the open cycle the planner
     keys its CI attempts with."""
+    left: tuple[str, ...] = ()
+    """The heads the view left, in arrival order (the newest `LEFT_LIMIT`; `previous_head` is the last): how often the
+    branch left a head, so the planner gives a head it returned to and left again a new cancel."""
 
 
 @dataclass(frozen=True)
@@ -250,12 +263,13 @@ def fold(view: View, event: Event) -> Folded:
         fork=view.fork if event.fork is None else event.fork,
         labels=view.labels if event.labels is None else event.labels,
     )
-    arrived = _later(view.arrived_at, event.received_at)
+    arrived = event.received_at if event.at > view.at else _later(view.arrived_at, event.received_at)
     if event.at == view.at and not _same(view, candidate):
         return Folded(replace(view, seen=seen, tied=True, arrived_at=arrived), "tied")
     updated = replace(
         candidate,
         previous_head=view.head_sha if moved else view.previous_head,
+        left=_left(view, moved),
         at=event.at,
         seen=seen,
         touched=None if moved else view.touched,
@@ -268,8 +282,14 @@ def fold(view: View, event: Event) -> Folded:
     return Folded(updated, "head_moved" if moved else "applied")
 
 
+def _left(view: View, moved: bool) -> tuple[str, ...]:
+    """`View.left` after the view leaves its head (`moved`), bounded by `LEFT_LIMIT`."""
+    return (*view.left, view.head_sha)[-LEFT_LIMIT:] if moved else view.left
+
+
 def _later(known: datetime | None, new: datetime | None) -> datetime | None:
-    """The newer of two arrival times; an unknown one makes the result unknown, so it never proves an order."""
+    """The newer of two arrival times of one second; an unknown one makes the result unknown, so it never proves an
+    order. An event of a later second takes its own receipt instead (`fold`, module docstring **arrival**)."""
     if known is None or new is None:
         return None
     return max(known, new)
@@ -292,7 +312,9 @@ def _read_after(view: View, snapshot: View) -> bool:
 
 def _undecided(view: View, snapshot: View) -> Folded:
     """A snapshot of the view's second read before the view's newest state arrived (or at an unknown time): it may
-    hold the state before that one, so it changes no field and clears no tie; one that differs ties the view."""
+    hold the state before that one, so it changes no field of the state, its time or `tied`. One that agrees is
+    `in_sync` and takes the snapshot's `conflict` (GitHub's judgement of exactly this head, which no event carries);
+    one that differs is `tied` and ties the view."""
     if _same(view, snapshot):
         return Folded(replace(view, conflict=snapshot.conflict), "in_sync")
     return Folded(replace(view, tied=True), "tied")
@@ -317,6 +339,7 @@ def reconcile(view: View | None, snapshot: View) -> Folded:
     repaired = replace(
         snapshot,
         previous_head=view.head_sha if moved else view.previous_head,
+        left=_left(view, moved),
         seen=view.seen,
         touched=None if moved else view.touched,
         version=view.version + 1,

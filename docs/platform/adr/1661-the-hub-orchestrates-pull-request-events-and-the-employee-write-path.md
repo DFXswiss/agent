@@ -57,9 +57,9 @@ What exists already and stays the base of this part:
 - Comment commands: `/agent-ci run <head> [<check> ...]` of the CI controller, and every other slash command.
 - Labels: `ci` (the CI gate of ADR-902 and ADR-1145) and `waits-for:<login>` (ADR-1517).
 - Evidence markers: `A38-REVIEW:v1`, `DFX-LOCAL-CI:v1`, `A38-RELEASE-RECORD:v1`, `A38-VISUAL-REVIEW:v1`.
-- Bot records of the guard: `PR-GUARD:A38:v1`, `PR-GUARD:LIFECYCLE:v1`, `PR-GUARD:CI-AUTH:v1`.
+- Bot records of the guard: `PR-GUARD:A38:v1`, `PR-GUARD:LIFECYCLE:v1`, `PR-GUARD:CI-AUTH:v1`, and the reporting records `PR-GUARD:APPROVAL:v1`, `PR-GUARD:CI-CANCEL:v1`, `PR-GUARD:CI-MANUAL:v1` and `PR-GUARD:CI-RESULT:v1` (section 8).
 - Commit markers: `[skip ci]` and its variants, and the trailer `skip-checks: true`.
-- Events: a person's Ready click, a GitHub approval, `workflow_dispatch`, `workflow_run`, `pull_request` and the guard's schedule.
+- Events: a person's Ready click, a GitHub approval, `issue_comment`, `workflow_dispatch`, `workflow_run`, `pull_request`, `schedule` and the guard's schedule (section 8).
 - The repositories that install the guard run its workflow on `issue_comment`, `workflow_run`, `workflow_dispatch` and a schedule (`docs/a38-guard.md`, section "Statuses and events"); the same entries cover them.
 
 In a migrated repository the rule is: a GitHub input may restrict, never grant (`triggers.authority`).
@@ -103,14 +103,15 @@ The workflow files of the other core repositories are not scanned here; part 5 c
 - `ci_cancel` cancels the runs of a head the pull request left, and of a closed or merged pull request; never the push runs of a chain branch.
 - `draft_hold` returns a Ready pull request with a hold to draft.
 - `status` writes the explanation on the context `agent/hub` whenever it differs from the one the head shows, so an explanation that comes back is written again.
-- `ready` and `draft_hold` never follow a transition of the same kind on the same head, so a view that has not caught up with a recorded transition gets no second one, while a hold that clears makes the pull request Ready again.
+- `ready` never follows a recorded `ready` on the same head, so a view that has not caught up gets no second one, and a person who returns the pull request to draft is not overridden.
+- `draft_hold` follows a recorded `draft_hold` on the same head only once a view of the head showed its draft (changed by section 8), while a hold that clears makes the pull request Ready again.
 - `review_1`, `review_2` and `fix_review` order the review runs and their fixes, as the coordinator's jobs do today.
-- `ci_dispatch` starts the light checks of the head once, after a clean Review 1 (ADR-902), never for a fork's head and never for a chain branch.
+- `ci_dispatch` starts the light checks of the head once per open cycle (changed by section 8), after a clean Review 1 (ADR-902), never for a fork's head and never for a chain branch.
 - `conflict` orders the base merge of the coordinator (ADR-1417, ADR-1469) once per head when GitHub reports a conflict for exactly that head, which only the reader's snapshot carries; nothing else is planned for the head.
 - `ci_rerun` re-runs a red light check once per head where ADR-1467 allows it; `fix_checks` follows only for a red attempt newer than that re-run, 15 minutes after it was carried out, or at once for a red run that may not be re-run.
 - An unreadable light state asks a person, and Review 2 waits for green light checks, as today.
 - An event that moves the head or changes the base clears the conflict flag, since GitHub has not judged the new pair yet.
-- `ci_recover` dispatches once more when no light run appeared `CI_WAIT_SECONDS` (600 s) after the dispatch; the next wait asks a person (`ci_lost`).
+- `ci_recover` dispatches once more when the assessment still reports no light run `CI_WAIT_SECONDS` (600 s) after the dispatch, also when a run of the head was seen and is gone (changed by section 8); the next wait after the recovery was carried out asks a person (`ci_lost`).
 - `ready` marks a draft ready when the assessment allows it under ADR-1298.
 - `merge_request` hands a Ready pull request whose assessment allows the merge to the executor, which revalidates everything at execution.
 - Every intent has a key of the pull request, the head, the kind and the attempt, so a repeated plan records nothing twice.
@@ -149,7 +150,7 @@ The job of step 2 runs outside every request, each pull request in a statement o
 
 ### 8. Addendum of 2026-12-18: the findings of Review 2
 
-The second review of this ADR's first pull request found seven defects; the follow-up changes the behaviour as follows.
+The second review of this ADR's first pull request found seven defects, and the second review of its follow-up five more; the follow-ups change the behaviour as follows.
 
 - Triggers: the inventory also names the comment event (`event:issue_comment`) that starts `ci-after-review-1.yml` and the release gate, the workflows `pull_request` and `schedule` start, and the guard's reporting records `PR-GUARD:APPROVAL:v1`, `PR-GUARD:CI-CANCEL:v1`, `PR-GUARD:CI-MANUAL:v1` and `PR-GUARD:CI-RESULT:v1`, none of which acts today.
 - The trigger test reads the `on` of every workflow as YAML in every form and compares the inventory both ways with the events of the workflows and with the record markers of the workflows and of `src/agent_cli`.
@@ -157,7 +158,11 @@ The second review of this ADR's first pull request found seven defects; the foll
 - CI recovery: a light check that the assessment still reports `missing` `CI_WAIT_SECONDS` after the dispatch is recovered once, also when a run of the head was seen and is gone.
 - `Done.recovered` means the recovery was carried out, and `ci_lost` is asked only `CI_WAIT_SECONDS` after that.
 - A pull request reopened on the same head starts a new open cycle (`View.cycle`); `ci_cancel`, `ci_dispatch`, `ci_recover` and the `ci_lost` question carry it in their keys, so the reopened pull request gets new CI.
-- Events: a snapshot of exactly the view's second decides only when its read began (`View.read_at`) after the view's newest pull request event arrived at the hub (`View.arrived_at`, from `Event.received_at`); an earlier or unknown read changes nothing and, when it differs, marks the view `tied`.
+- Events: a snapshot of exactly the view's second decides only when its read began (`View.read_at`) after the view's newest pull request event arrived at the hub (`View.arrived_at`, from `Event.received_at`).
+- An earlier or unknown read changes neither the state nor `tied`: one that agrees with the view is `in_sync` and takes only its conflict flag, and one that differs is `tied` and marks the view `tied`.
+- A pull request event of a later second than the view takes its own receipt as `View.arrived_at`, so a newer event heals an unknown arrival; an event of the view's second keeps the later of both receipts.
+- Cancels: the cancel of a closed or merged pull request names its reason in its attempt, apart from the cancel of the same head for a moved head.
+- A head the branch returns to and leaves again or closes on gets a new cancel: the view counts the heads it left (`View.left`), and the attempt adds `return<n>` for a head left `n` times before; the cancel of a head left once keeps its key.
 - Labels are compared as a set.
 - Write path: a branch name follows the rules of `agent_runner.operations.rules.branch_valid` (repeated in the hub, which does not ship `agent_runner`, and compared by the tests), and the repository's protected branches are matched as patterns as `agent_runner.operations.rules.protected` matches them, without case.
 
