@@ -72,30 +72,34 @@ test('an org device enrolls live, is renamed, assigned, unassigned and unpaired 
   await expect(item.getByTestId('devices.item.capacity')).toContainText('8 of 64 GiB memory in use');
 
   // rename
+  await item.getByTestId('devices.item.menu.more').click();
   await item.getByTestId('devices.item.rename').click();
   await page.getByTestId('devices.rename.input').fill('Build box');
   await page.getByTestId('devices.rename.confirm').click();
   await expect(item.getByTestId('devices.item.name')).toHaveText('Build box');
 
   // assign to the new workgroup (WK of Research wrapped for the device)
+  await item.getByTestId('devices.item.menu.more').click();
   await item.getByTestId('devices.item.to-wg').click();
   await page.getByTestId('devices.to-wg.wg').selectOption(wg);
   await page.getByTestId('devices.to-wg.confirm').click();
-  await expect(item.locator(`[data-wg="${wg}"]`)).toContainText('Research');
+  await expect(item.getByTestId('devices.item.wgs')).toContainText('Research');
   let log = await user.log(ada.org);
   expect(log.state.assigned(enrolled.deviceId, wg)).toBe(true);
 
   // unassign: the workgroup key rotates in the same batch
   const before = log.state.epoch(WG, wg);
-  await item.locator(`[data-wg="${wg}"]`).getByTestId('devices.item.unassign').click();
+  await item.getByTestId('devices.item.menu.more').click();
+  await item.getByTestId('devices.item.unassign').filter({ hasText: 'Research' }).click();
   await page.getByTestId('devices.unassign.confirm').click();
-  await expect(item.locator(`[data-wg="${wg}"]`)).toHaveCount(0);
+  await expect(item.getByTestId('devices.item.wgs')).not.toContainText('Research');
   log = await user.log(ada.org);
   expect(log.state.assigned(enrolled.deviceId, wg)).toBe(false);
   expect(log.state.epoch(WG, wg)).toBe(before + 1);
 
   // unpair: the device leaves, the org key and the default workgroup key rotate, the hub refuses the device
   const orgEpoch = log.state.epoch(ORG, ada.org);
+  await item.getByTestId('devices.item.menu.more').click();
   await item.getByTestId('devices.item.unpair').click();
   await page.getByTestId('devices.unpair.confirm').click();
   await expect(item).toHaveCount(0);
@@ -117,6 +121,7 @@ test('a revoked device invitation enrolls nothing; a member sees the devices wit
   await openPage(page, 'devices');
   const revoked = await addDevice(page);
   await page.getByTestId('devices.add.done').click();
+  await page.getByTestId('devices.invites.menu.more').click();
   await page.getByTestId('devices.invites.revoke').click();
   await expect(page.getByTestId('devices.invites.empty')).toBeVisible();
   expect(await enrollRefusal(baseURL!, revoked)).toBe('invite_unknown');

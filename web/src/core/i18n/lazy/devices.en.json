@@ -97,10 +97,20 @@
   "invites.truncated": "The hub sent only the newest device invitations of a longer list.",
   "truncated": "The hub sent the status of the newest devices only; for the others it is unknown.",
   "assign.truncated": "The hub sent only part of the available platform devices.",
-  "retired.title": "Retired devices that are still members of this organization",
+  "retired.title": "Retired devices",
   "retired.body": "The platform operator retired these devices: they no longer connect and are not listed. Remove each one from the organization so that new content stays unreadable for it.",
   "retired.by": "Retired by the platform operator",
   "retired.reason": "Reason: {reason}",
   "retired.remove": "Remove from the organization",
-  "retired.more": "Further retired devices: {count}. They appear here once these are removed."
+  "retired.more": "Further retired devices: {count}. They appear here once these are removed.",
+  "presence.online": "Online",
+  "presence.limited": "Limited",
+  "presence.offline": "Offline",
+  "unassign.item": "Remove from {wg}",
+  "invites.above": "{count} invitations above – show",
+  "invites.more": "{count} more invitations – show",
+  "retired.column.device": "Device",
+  "retired.column.reason": "Reason",
+  "retired.column.when": "Retired",
+  "retired.column.actions": "Actions"
 }

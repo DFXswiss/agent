@@ -131,6 +131,15 @@ function label(w: OrgWorld, device: string, text: string) {
   ]);
 }
 
+/** Opens the row menu of a device card or a retired device (its actions stand there), unless it is open. */
+function opened(row: HTMLElement): HTMLElement {
+  const more = within(row)
+    .queryAllByRole('button')
+    .find((button) => button.dataset.testid?.endsWith('.menu.more'));
+  if (more !== undefined && more.getAttribute('aria-expanded') !== 'true') fireEvent.click(more);
+  return row;
+}
+
 describe('device list', () => {
   it('shows an offline device with the last contact time the hub kept, never "Never seen"', async () => {
     const { w, devices } = await deviceWorld({ as: 'bob' });
@@ -200,7 +209,7 @@ describe('device list', () => {
   });
 
   it('shows labels, kind, presence, version, workgroups and capacity; readers get no controls', async () => {
-    const { w, one, pdev } = await deviceWorld({ as: 'bob', private: true });
+    const { w, pdev } = await deviceWorld({ as: 'bob', private: true });
     label(w, w.others.dev1.id, 'Studio');
     mount(w, at, `/o/${w.org}/devices`);
     await waitFor(() => expect(within(item(w.others.dev1.id)).getByTestId('devices.item.version')).toBeVisible());
@@ -209,14 +218,13 @@ describe('device list', () => {
     const first = item(w.others.dev1.id);
     expect(within(first).getByTestId('devices.item.name')).toHaveTextContent('Studio');
     expect(within(first).getByTestId('devices.item.kind')).toHaveTextContent('Own device');
-    expect(within(first).getByTestId('devices.item.online')).toHaveTextContent('Online');
+    expect(within(first).getByTestId('devices.item.online')).toHaveTextContent('Limited');
     expect(within(first).getByTestId('devices.item.capacity-low')).toBeVisible();
     expect(within(first).getByTestId('devices.item.capacity')).toHaveTextContent('8 of 8 GiB memory in use');
     expect(within(first).getByTestId('devices.item.last-seen')).toHaveTextContent('Last seen');
     expect(within(first).getByTestId('devices.item.version')).toHaveTextContent('Version 0.1.0');
     expect(within(first).getByTestId('devices.item.wgs')).toHaveTextContent('Default');
     expect(within(first).getByTestId('devices.item.wgs')).toHaveTextContent('One');
-    expect(within(first).getByTestId('devices.item.wgs').querySelector(`[data-wg="${one}"]`)).not.toBeNull();
     const second = item(w.others.dev2.id);
     expect(within(second).getByTestId('devices.item.name')).toHaveTextContent('Device without a name');
     expect(within(second).getByTestId('devices.item.online')).toHaveTextContent('Offline');
@@ -347,14 +355,14 @@ describe('stale answers', () => {
     });
     await waitFor(() => expect(calls).toBe(3));
     await waitFor(() =>
-      expect(within(item(w.others.dev1.id)).getByTestId('devices.item.online')).toHaveTextContent('Online'),
+      expect(within(item(w.others.dev1.id)).getByTestId('devices.item.online')).toHaveTextContent('Limited'),
     );
     // the two older answers (a list with every device offline, a failure) arrive last and change nothing
     await act(async () => {
       slow.forEach((release) => release());
       await Promise.resolve();
     });
-    expect(within(item(w.others.dev1.id)).getByTestId('devices.item.online')).toHaveTextContent('Online');
+    expect(within(item(w.others.dev1.id)).getByTestId('devices.item.online')).toHaveTextContent('Limited');
     expect(screen.queryByTestId('devices.error')).toBeNull();
   });
 });
@@ -385,7 +393,7 @@ describe('hub paging', () => {
     expect(item(dev2.id)).toHaveAttribute('aria-setsize', '2');
     fireEvent.click(screen.getByTestId('devices.list.load-more'));
     await waitFor(() => expect(screen.getAllByTestId('devices.item')).toHaveLength(2));
-    expect(within(item(dev1.id)).getByTestId('devices.item.online')).toHaveTextContent('Online');
+    expect(within(item(dev1.id)).getByTestId('devices.item.online')).toHaveTextContent('Limited');
     expect(screen.queryByTestId('devices.list.load-more')).toBeNull();
     // the poll reads both loaded pages again
     devices[0] = { ...devices[0]!, online: false };
@@ -675,6 +683,7 @@ describe('admin controls', () => {
     w.client.on(`POST /v1/orgs/${w.org}/invites/${invite!.invite_id}/revoke`, () => {
       throw new HubError('forbidden', 403);
     });
+    fireEvent.click(screen.getByTestId('devices.invites.menu.more'));
     fireEvent.click(screen.getByTestId('devices.invites.revoke'));
     await waitFor(() => expect(screen.getByTestId('devices.invites.error')).toHaveAttribute('data-code', 'forbidden'));
     w.client.on(`POST /v1/orgs/${w.org}/invites/${invite!.invite_id}/revoke`, async (raw) => {
@@ -688,6 +697,7 @@ describe('admin controls', () => {
       Object.assign(invite!, { state: 'revoked', status: 'revoked' });
       return { seq: result.head.seq };
     });
+    fireEvent.click(screen.getByTestId('devices.invites.menu.more'));
     fireEvent.click(screen.getByTestId('devices.invites.revoke'));
     await waitFor(() => expect(screen.getByTestId('devices.invites.empty')).toBeVisible());
     w.client.on(`POST /v1/orgs/${w.org}/invites`, () => {
@@ -721,7 +731,7 @@ describe('admin controls', () => {
     expect(choices.map((option) => (option as HTMLOptionElement).value)).toEqual([w.world.defaultWg, one]);
     expect(screen.getByTestId('devices.assign')).toHaveTextContent('The device can then run tasks of this workgroup.');
     fireEvent.click(screen.getByTestId('devices.assign.cancel'));
-    fireEvent.click(within(item(w.others.dev1.id)).getByTestId('devices.item.to-wg'));
+    fireEvent.click(within(opened(item(w.others.dev1.id))).getByTestId('devices.item.to-wg'));
     expect(screen.getByTestId('devices.to-wg.none')).toHaveTextContent('already assigned to every workgroup');
   });
 });
@@ -810,7 +820,7 @@ describe('assigning', () => {
     const dev2 = w.others.dev2;
     w.world.add(dev2);
     mount(w, at, `/o/${w.org}/devices`);
-    fireEvent.click(within(item(dev2.id)).getByTestId('devices.item.to-wg'));
+    fireEvent.click(within(opened(item(dev2.id))).getByTestId('devices.item.to-wg'));
     expect(screen.getByTestId('devices.to-wg.wg')).toHaveValue(one);
     fireEvent.change(screen.getByTestId('devices.to-wg.wg'), { target: { value: one } });
     fireEvent.click(screen.getByTestId('devices.to-wg.confirm'));
@@ -1427,8 +1437,8 @@ describe('whom a platform device serves (ADR-471)', () => {
       hubRow(pdev.id, { kind: 'platform', serves: { orgs: 1, joined_by_itself: true, sessions: 0, vms: 0 } }),
     );
     mount(w, at, `/o/${w.org}/devices`);
-    await waitFor(() => expect(within(item(pdev.id)).getByTestId('devices.item.unpair')).toBeVisible());
-    expect(within(item(pdev.id)).queryByTestId('devices.unassign-org')).toBeNull();
+    await waitFor(() => expect(within(opened(item(pdev.id))).getByTestId('devices.item.unpair')).toBeVisible());
+    expect(within(opened(item(pdev.id))).queryByTestId('devices.unassign-org')).toBeNull();
     expect(within(item(pdev.id)).getByTestId('devices.item.serves.joined')).toBeVisible();
   });
 
@@ -1502,15 +1512,15 @@ describe('the whole organization (ADR-075)', () => {
     const dev2 = w.others.dev2;
     w.world.add(dev2);
     mount(w, at, `/o/${w.org}/devices`);
-    fireEvent.click(within(item(dev2.id)).getByTestId('devices.item.assign-org'));
+    fireEvent.click(within(opened(item(dev2.id))).getByTestId('devices.item.assign-org'));
     expect(screen.getByTestId('devices.assign.org-notice')).toHaveTextContent('receives the keys of every workgroup');
     fireEvent.click(screen.getByTestId('devices.assign-org.confirm'));
     await waitFor(() => expect(screen.queryByTestId('devices.assign-org')).toBeNull());
     expect(w.world.state.orgAssigned(dev2.id)).toBe(true);
     await waitFor(() => expect(item(dev2.id)).toHaveAttribute('data-assigned-org', 'true'));
-    expect(within(item(dev2.id)).queryByTestId('devices.item.to-wg')).toBeNull();
-    expect(within(item(dev2.id)).queryByTestId('devices.item.assign-org')).toBeNull();
-    fireEvent.click(within(item(dev2.id)).getByTestId('devices.unassign-org'));
+    expect(within(opened(item(dev2.id))).queryByTestId('devices.item.to-wg')).toBeNull();
+    expect(within(opened(item(dev2.id))).queryByTestId('devices.item.assign-org')).toBeNull();
+    fireEvent.click(within(opened(item(dev2.id))).getByTestId('devices.unassign-org'));
     fireEvent.click(screen.getByTestId('devices.unassign-org.confirm'));
     await waitFor(() => expect(item(dev2.id)).toHaveAttribute('data-assigned-org', 'false'));
     expect(w.world.state.assigned(dev2.id, w.world.defaultWg)).toBe(true);
@@ -1521,7 +1531,7 @@ describe('the whole organization (ADR-075)', () => {
     const { w, pdev } = await deviceWorld({ private: true });
     w.world.add(pdev);
     mount(w, at, `/o/${w.org}/devices`);
-    fireEvent.click(within(item(pdev.id)).getByTestId('devices.item.assign-org'));
+    fireEvent.click(within(opened(item(pdev.id))).getByTestId('devices.item.assign-org'));
     fireEvent.click(screen.getByTestId('devices.assign-org.confirm'));
     await waitFor(() => expect(screen.queryByTestId('devices.assign-org')).toBeNull());
     expect(w.world.state.orgAssigned(pdev.id)).toBe(true);
@@ -1530,7 +1540,7 @@ describe('the whole organization (ADR-075)', () => {
   it('offers only the whole organization to a device that has every workgroup already', async () => {
     const { w } = await deviceWorld();
     mount(w, at, `/o/${w.org}/devices`);
-    fireEvent.click(within(item(w.others.dev1.id)).getByTestId('devices.item.to-wg'));
+    fireEvent.click(within(opened(item(w.others.dev1.id))).getByTestId('devices.item.to-wg'));
     expect(screen.getByTestId('devices.to-wg.wg')).toHaveValue('org');
     expect(screen.getByTestId('devices.assign.org-notice')).toBeVisible();
   });
@@ -1558,7 +1568,7 @@ describe('the whole organization (ADR-075)', () => {
       throw new HubError('peer_outdated', 409);
     });
     mount(w, at, `/o/${w.org}/devices`);
-    fireEvent.click(within(item(dev2.id)).getByTestId('devices.item.to-wg'));
+    fireEvent.click(within(opened(item(dev2.id))).getByTestId('devices.item.to-wg'));
     expect(screen.queryByTestId('devices.assign.org-notice')).toBeNull();
     fireEvent.change(screen.getByTestId('devices.to-wg.wg'), { target: { value: 'org' } });
     expect(screen.getByTestId('devices.assign.org-notice')).toBeVisible();
@@ -1574,15 +1584,15 @@ describe('unassign, unpair, rename', () => {
     const { w, one } = await deviceWorld();
     const dev1 = w.others.dev1;
     mount(w, at, `/o/${w.org}/devices`);
-    const chip = within(item(dev1.id)).getAllByTestId('devices.item.unassign')[1]!;
-    expect(chip).toHaveAccessibleName('Remove Device without a name from One');
+    const chip = within(opened(item(dev1.id))).getAllByTestId('devices.item.unassign')[1]!;
+    expect(chip).toHaveAccessibleName('Remove from One');
     fireEvent.click(chip);
     expect(screen.getByTestId('devices.unassign')).toHaveTextContent('Content it already read stays on the device.');
     fireEvent.click(screen.getByTestId('devices.unassign.confirm'));
     await waitFor(() => expect(screen.queryByTestId('devices.unassign')).toBeNull());
     expect(w.world.state.assigned(dev1.id, one)).toBe(false);
     expect(w.world.state.epoch('wg', one)).toBe(2);
-    fireEvent.click(within(item(dev1.id)).getByTestId('devices.item.unpair'));
+    fireEvent.click(within(opened(item(dev1.id))).getByTestId('devices.item.unpair'));
     fireEvent.click(screen.getByTestId('devices.unpair.confirm'));
     await waitFor(() => expect(screen.queryByTestId('devices.unpair')).toBeNull());
     expect(w.world.state.member(dev1.id)).toBeNull();
@@ -1596,7 +1606,7 @@ describe('unassign, unpair, rename', () => {
     const dev2 = w.others.dev2;
     label(w, dev2.id, 'Old');
     mount(w, at, `/o/${w.org}/devices`);
-    fireEvent.click(within(item(dev2.id)).getByTestId('devices.item.rename'));
+    fireEvent.click(within(opened(item(dev2.id))).getByTestId('devices.item.rename'));
     expect(screen.getByTestId('devices.rename.input')).toHaveValue('Old');
     fireEvent.change(screen.getByTestId('devices.rename.input'), { target: { value: '   ' } });
     expect(screen.getByTestId('devices.rename.confirm')).toBeDisabled();
@@ -1605,7 +1615,7 @@ describe('unassign, unpair, rename', () => {
     await waitFor(() => expect(screen.queryByTestId('devices.rename')).toBeNull());
     const event = w.hub.events.at(-1) as { header: { kind: string; ref: string } };
     expect(event.header).toMatchObject({ kind: 'device.profile', ref: dev2.id });
-    fireEvent.click(within(item(w.others.dev1.id)).getByTestId('devices.item.rename'));
+    fireEvent.click(within(opened(item(w.others.dev1.id))).getByTestId('devices.item.rename'));
     expect(screen.getByTestId('devices.rename.input')).toHaveValue('');
   });
 });
@@ -1639,14 +1649,13 @@ describe('retired devices (ADR-1006)', () => {
     const owed = within(notice).getAllByTestId('devices.retired.item');
     expect(owed.map((node) => node.dataset.device)).toEqual([dev2.id]);
     expect(within(owed[0]!).getByTestId('devices.retired.name')).toHaveTextContent('Office Mac');
-    expect(owed[0]).toHaveTextContent('Retired by the platform operator');
     // the time relative, the exact time on demand
     expect(within(owed[0]!).getByTestId('devices.retired.time')).toHaveAttribute('data-variant', 'relative');
     expect(within(owed[0]!).getByTestId('devices.retired.reason')).toHaveTextContent(
-      'Reason: Mac mini in office 2 is broken for good',
+      /^Mac mini in office 2 is broken for good$/,
     );
     const epoch = w.world.state.epoch('wg', w.world.defaultWg);
-    fireEvent.click(within(owed[0]!).getByTestId('devices.retired.remove'));
+    fireEvent.click(within(opened(owed[0]!)).getByTestId('devices.retired.remove'));
     expect(screen.getByTestId('devices.unpair')).toHaveTextContent('Unpair Office Mac');
     fireEvent.click(screen.getByTestId('devices.unpair.confirm'));
     await waitFor(() => expect(screen.queryByTestId('devices.unpair')).toBeNull());
@@ -1672,7 +1681,7 @@ describe('retired devices (ADR-1006)', () => {
     expect(screen.getByTestId('devices.retired.more')).toHaveTextContent(
       'Further retired devices: 2. They appear here once these are removed.',
     );
-    fireEvent.click(within(shown[4]!).getByTestId('devices.retired.remove'));
+    fireEvent.click(within(opened(shown[4]!)).getByTestId('devices.retired.remove'));
     expect(onRemove).toHaveBeenCalledWith(items[4]!.row);
     cleanup();
     render(
@@ -1759,10 +1768,10 @@ describe('without names and platform log', () => {
     const boxes = screen.getAllByRole('checkbox').map((node) => node.dataset.testid);
     const ordered = [w.world.defaultWg, ...[one, two].sort()];
     expect(boxes).toEqual(ordered.map((wg) => `devices.add.wg.${wg}`));
-    fireEvent.click(within(item(w.others.dev1.id)).getByTestId('devices.item.to-wg'));
+    fireEvent.click(within(opened(item(w.others.dev1.id))).getByTestId('devices.item.to-wg'));
     expect(screen.getByTestId('devices.to-wg.wg')).toHaveTextContent('Workgroup');
     fireEvent.click(screen.getByTestId('devices.to-wg.cancel'));
-    fireEvent.click(within(item(w.others.dev2.id)).getByTestId('devices.item.unassign'));
+    fireEvent.click(within(opened(item(w.others.dev2.id))).getByTestId('devices.item.unassign'));
     expect(screen.getByTestId('devices.unassign')).toHaveTextContent(`from Workgroup`);
   });
 });

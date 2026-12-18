@@ -1300,7 +1300,7 @@ describe('monitoring tree volume', () => {
     );
     expect(within(device(DEV)).getByTestId('devices.item.network')).not.toHaveClass('text-gray-600');
     expect(within(device(DEV)).getByTestId('devices.item.reachable')).not.toHaveClass('text-gray-600');
-    expect(within(device(DEV)).getByTestId('devices.item.state')).toHaveClass('text-red-900');
+    expect(within(device(DEV)).getByTestId('devices.item.state')).toHaveAttribute('data-tone', 'bad');
     // the device's sample is 5 s old: it turns stale 55 s later
     const timer = timeouts.mock.calls.find((call) => call[1] === 55_001)!;
     vi.setSystemTime(t.now + 55_001);
@@ -1314,8 +1314,7 @@ describe('monitoring tree volume', () => {
     // what the sample measured is greyed, not what the hub's device list says (the prepared VMs)
     expect(within(device(DEV)).getByTestId('devices.item.network')).toHaveClass('text-gray-600');
     expect(within(device(DEV)).getByTestId('devices.item.reachable')).toHaveClass('text-gray-600');
-    expect(within(device(DEV)).getByTestId('devices.item.state')).toHaveClass('text-gray-600');
-    expect(within(device(DEV)).getByTestId('devices.item.state')).not.toHaveClass('text-red-900');
+    expect(within(device(DEV)).getByTestId('devices.item.state')).toHaveAttribute('data-tone', 'neutral');
     expect(within(device(DEV)).getByTestId('devices.item.pool')).not.toHaveClass('text-gray-600');
   });
 

@@ -57,12 +57,14 @@ test('a platform device is assigned from the verified candidates; access follows
   // unassign (WK of the default workgroup and OK rotate: the device has no workgroup left) and unpair
   const wgEpoch = log.state.epoch(WG, defaultWg);
   const orgEpoch = log.state.epoch(ORG, ada.org);
+  await item.getByTestId('devices.item.menu.more').click();
   await item.getByTestId('devices.item.unassign').click();
   await page.getByTestId('devices.unassign.confirm').click();
   await expect(item.getByTestId('devices.item.wgs')).toHaveText('Not assigned to a workgroup');
   log = await user.log(ada.org);
   expect(log.state.epoch(WG, defaultWg)).toBe(wgEpoch + 1);
   expect(log.state.epoch(ORG, ada.org)).toBe(orgEpoch + 1);
+  await item.getByTestId('devices.item.menu.more').click();
   await item.getByTestId('devices.item.unpair').click();
   await page.getByTestId('devices.unpair.confirm').click();
   await expect(item).toHaveCount(0);

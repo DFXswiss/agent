@@ -19,8 +19,11 @@ import { Explain } from '../../responsive/Explain';
 import { CapacityBadge, useCapacityText } from './CapacityBadge';
 import { LoadFigure } from './LoadFigure';
 
-/** One bar of the card: the busy share of a resource, red while it is short, and its text below it; greyed (fill and
- *  text) while its value is `stale` (a bar of the monitoring sample, ADR-760). */
+/** One meter of the card in the design's look (`calm/Meter.tsx`): a 96 px track 4 px high with the busy share of a
+ *  resource, at least 2 px while it is above 0, and its text on the same line. Its colour is the hub's verdict only –
+ *  the accent while the hub says the resource is short, else the primary colour (the load's bars carry no verdict, so
+ *  the client draws none from the share); greyed (fill and text) while its value is `stale` (a bar of the monitoring
+ *  sample, ADR-760). */
 export function Bar(props: {
   readonly testId: string;
   readonly text: string;
@@ -32,20 +35,29 @@ export function Bar(props: {
 }) {
   const { testId, text, share, short, now, max } = props;
   const stale = props.stale === true;
+  const part = Number.isFinite(share) ? Math.min(1, Math.max(0, share)) : 0;
   const fill = stale ? 'bg-gray-400' : short ? 'bg-red-700' : 'bg-blue-700';
   return (
-    <div className="flex flex-col gap-1" data-testid={testId} data-short={String(short)} data-stale={String(stale)}>
+    <div
+      className="flex min-w-0 flex-wrap items-center gap-x-2"
+      data-testid={testId}
+      data-short={String(short)}
+      data-stale={String(stale)}
+    >
       <div
         role="meter"
         aria-valuemin={0}
         aria-valuemax={max}
         aria-valuenow={now}
         aria-label={text}
-        className="h-2 w-full max-w-xs overflow-hidden rounded bg-gray-200"
+        className="h-1 w-24 shrink-0 overflow-hidden rounded-sm bg-gray-100"
       >
-        <div className={`h-full ${fill}`} style={{ width: `${Math.round(share * 100)}%` }} />
+        <div
+          className={`h-1 rounded-sm ${fill}${part > 0 ? ' min-w-[2px]' : ''}`}
+          style={{ width: `${Math.round(part * 100)}%` }}
+        />
       </div>
-      <span className={stale ? 'text-sm text-gray-600' : 'text-sm text-gray-700'}>{text}</span>
+      <span className={`min-w-0 text-sm tabular-nums ${stale ? 'text-gray-600' : 'text-gray-700'}`}>{text}</span>
     </div>
   );
 }

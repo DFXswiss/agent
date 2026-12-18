@@ -15,7 +15,6 @@ import type { MemberRow } from '../../src/core/org/members';
 import type { WorkgroupRow } from '../../src/core/org/workgroups';
 import type { PlatformInviteRow } from '../../src/core/platform/invites';
 import { DEVICE_MAX_ROWS, DeviceList, deviceListRows } from '../../src/ui/screens/devices/DevicesScreen';
-import { CHIP_LIMIT } from '../../src/ui/screens/members/Chips';
 import { MAX_ROWS, PAGE, sameValue } from '../../src/ui/screens/members/lists';
 import { MemberList } from '../../src/ui/screens/members/MembersScreen';
 import { InviteList } from '../../src/ui/screens/members/OpenInvites';
@@ -174,8 +173,9 @@ describe('organization lists at volume', () => {
     showAll('devices.list');
     expect(shown('devices.list').rows).toBe(DEVICE_MAX_ROWS);
     const first = screen.getAllByTestId('devices.item')[0]!;
-    expect(within(first).getByTestId('devices.item.wgs').querySelectorAll('[data-wg]')).toHaveLength(CHIP_LIMIT);
-    expect(within(first).getByTestId('devices.item.wgs.more')).toHaveTextContent('12 more – show');
+    // the workgroups are one quiet line
+    expect(within(first).getByTestId('devices.item.wgs')).toHaveTextContent('Group 0, Group 1');
+    expect(within(first).getByTestId('devices.item.wgs')).toHaveTextContent('Group 19');
   });
 
   it('windows 600 open invitations and asks the loader for the next page', () => {
@@ -195,11 +195,13 @@ describe('organization lists at volume', () => {
     const view = show(
       <InviteList prefix="devices.invites" rows={rows} busy={false} onRevoke={onRevoke} paging={paging} />,
     );
-    expect(shown('devices.invites.rows').rows).toBe(2 * PAGE);
-    showAll('devices.invites.rows');
-    expect(shown('devices.invites.rows').rows).toBe(MAX_ROWS);
+    const invites = () => screen.getAllByTestId('devices.invites.item');
+    expect(invites()).toHaveLength(MAX_ROWS);
+    for (let i = 0; i < 20 && screen.queryByTestId('devices.invites.rows.below') !== null; i += 1)
+      fireEvent.click(screen.getByTestId('devices.invites.rows.below'));
+    expect(invites()).toHaveLength(MAX_ROWS);
     // the window reached the loaded end (the oldest rows dropped at the other end): "Load more" for the next page
-    expect(screen.getByTestId('devices.invites.rows.newer')).toBeInTheDocument();
+    expect(screen.getByTestId('devices.invites.rows.above')).toBeInTheDocument();
     expect(screen.getByTestId('devices.invites.rows.load-more')).toBeInTheDocument();
     view.unmount();
     show(
@@ -207,7 +209,8 @@ describe('organization lists at volume', () => {
     );
     fireEvent.click(screen.getByTestId('members.invites.rows.load-more'));
     expect(loadMore).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getAllByTestId('members.invites.revoke')[0]!);
+    fireEvent.click(screen.getAllByTestId('members.invites.menu.more')[0]!);
+    fireEvent.click(screen.getByTestId('members.invites.revoke'));
     expect(onRevoke).toHaveBeenCalledWith('i0000');
   });
 
