@@ -15,7 +15,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.capacity import disk, starts
+from agent_hub.capacity import disk, room, starts
 from agent_hub.scheduler.core import Capacity
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
 from tests.platform.hub.capacity.test_work_start import PATH, request
@@ -471,6 +471,63 @@ def test_a_quota_of_100_never_holds_120_and_bounds_the_pool(scene: Moves) -> Non
     scene.desk.online(scene.short, {**MINI_QUOTA, disk.ROOM: 40 * GIB, disk.POOL: 0})  # the parent holds 60 of it
     assert client.post(PATH, json=sized(sub, 3, 4)).json() == {"state": "waiting"}
     assert ticket(scene, sub)[-1][1] == "disk"
+
+
+def test_an_unknown_ticket_refused_or_closed_is_closed_and_an_early_poll_waits(scene: Moves) -> None:
+    """Review 2 of 99e1c6a: a `refuse` or `close` of a ticket the hub never saw answers `closed` and writes nothing; a
+    poll before the ticket's retry time answers `waiting` without a judgement."""
+    first, second = (scene.task(state="working")[1] for _ in range(2))
+    scene.desk.offline(scene.room)
+    client = scene.fleet.client(scene.short)
+    assert client.post(PATH, json=sized(first, 7, 2, action="refuse")).json() == {"state": "closed"}
+    assert ticket(scene, first) == []
+    assert client.post(PATH, json=sized(first, 1, 2)).json() == {"state": "grant"}
+    assert client.post(PATH, json=sized(second, 2, 2)).json() == {"state": "waiting"}
+    assert ticket(scene, second)[0][1] == "busy"
+    assert client.post(PATH, json=sized(first, 1, 2, action="close")).json() == {"state": "closed"}
+    # its retry time lies 3 s ahead: the device's grant is free now, but the early poll is not judged
+    assert client.post(PATH, json=sized(second, 2, 2)).json() == {"state": "waiting"}
+    assert ticket(scene, second)[0][:2] == (None, "busy")
+
+
+def test_a_target_that_cannot_take_a_move_is_passed_for_the_next(scene: Moves) -> None:
+    """Review 2 of 99e1c6a: a target the scheduler ranks first but that never announced `capacity.move` has no place in
+    the move's plan (`room.for_moves`): the search passes it and moves to the next target with the disk."""
+    third = scene.device(ROOMY)
+    _, session = scene.task(state="working", away=(third,))
+    m6(scene, third)
+    scene.desk.execute(
+        "UPDATE hub.device SET features = array_remove(features, 'capacity.move') WHERE id = %s", third.id
+    )
+    scene.desk.online(scene.short, MINI_FULL, load=(60, 40))
+    scene.desk.online(third, ROOMY, load=(1, 2))
+    scene.desk.online(scene.room, ROOMY, load=(30, 20))
+    client = scene.fleet.client(scene.short)
+    assert client.post(PATH, json=sized(session, 1, 1)).json() == {"state": "moving"}
+    assert scene.mark(session).target == scene.room.id
+
+
+def test_targets_booked_full_are_weighed_up_to_the_bound(scene: Moves, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of 99e1c6a: targets with room before their bookings but none after are weighed with their bookings at
+    most `starts.WEIGHED` times; then the search ends and the start stays on its device, whose disk fits."""
+    targets = [scene.device(ROOMY) for _ in range(starts.WEIGHED + 1)]
+    _, session = scene.task(state="working", away=tuple(targets))
+    m6(scene, *targets)
+    scene.desk.online(scene.short, ROOMY, load=(90, 80))
+    for device in targets:
+        scene.desk.online(device, ROOMY, load=(1, 2))
+    scene.desk.offline(scene.room)
+    reads: list[str] = []
+
+    def full(_db: Any, device_id: str, _now: Any, **_kw: Any) -> int:
+        reads.append(device_id)
+        return 10_000_000  # every target is booked full
+
+    monkeypatch.setattr(room, "booked_mib", full)
+    client = scene.fleet.client(scene.short)
+    assert client.post(PATH, json=sized(session, 1, 1)).json() == {"state": "grant"}
+    assert len(reads) == starts.WEIGHED
+    assert scene.mark(session).requested_at is None
 
 
 def test_monitoring_counts_each_live_wait_once(scene: Moves) -> None:

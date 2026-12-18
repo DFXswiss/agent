@@ -625,6 +625,8 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Medians 14.7 to 15.9 → 16.5 to 17.3 ms, slowest 16.7 → 20.2 ms.
 - Measured: 2026-12-16 by #1455, through the hub's application in a test process on a work VM with 4 cores and PostgreSQL 16, the hub's own time from `Server-Timing`.
 - At the volume of [M38](#m38) (300 online devices, no VMs), 20 warm requests per run, two runs: the slowest (the first) 34.8 and 34.0 ms at the hub, measured 2026-12-17 by #1508; the test client took 151.1 and 150.5 ms.
+- WORK-DISK (#1602) adds `work_starts` to every device row (`starts.waiting`, one grouped statement over the listed devices).
+- At the volume of [M38](#m38), 20 warm requests per run, two runs each, the slowest at the hub: 42.6 and 42.3 ms on develop ad2afe5 → 49.9 and 45.3 ms on 99e1c6a with 1,000 live waiting tickets spread over the devices (`test_runner_version_timing.py`), measured 2026-12-18 on a work VM with 4 cores.
 
 ### M21
 

@@ -19,6 +19,7 @@ import pytest
 from agent_runner import registry, vm_size
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.store.migrate import migrate
+from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.vm import capacity, tasks
 from agent_runner.workvm import capacity as workvm_capacity
 from agent_runner.workvm import manager as manager_module
@@ -271,6 +272,37 @@ def test_a_plain_grant_never_touches_the_agent_pool(world: World) -> None:
         run()
     assert (claimed, finished) == ([], [])
     assert sent[:2] == ["poll", "refuse"]
+
+
+def failing_link(error: Exception) -> service.HubLink:
+    class Link(service.HubLink):
+        async def post(self, target: str, body: Mapping[str, Any]) -> Mapping[str, Any]:
+            del target, body
+            raise error
+
+    return Link(SimpleNamespace())
+
+
+@pytest.mark.parametrize(
+    "error",
+    [HubTransportError("unreachable"), HubRefusal(429, "rate_limited"), HubRefusal(503, "unavailable")],
+)
+def test_a_hub_that_does_not_answer_now_is_asked_again(error: Exception) -> None:
+    """Review 2 of 99e1c6a: a transport failure, a 429 or a 5xx is no answer: the same ticket polls again."""
+    assert asyncio.run(failing_link(error).start_request({})) == manager_module.NO_ANSWER
+
+
+@pytest.mark.parametrize(("retry_after", "expected"), [(None, 60), (5, 5)])
+def test_another_refusal_ends_the_start_retryably(retry_after: int | None, expected: int) -> None:
+    """An older hub without the route (404) or any other refusal ends the start, retryable after the hub's
+    `Retry-After` or 60 s."""
+    with pytest.raises(OperationFailed) as caught:
+        asyncio.run(failing_link(HubRefusal(404, "not_found", retry_after=retry_after)).start_request({}))
+    assert (caught.value.code, caught.value.retryable, caught.value.retry_after) == (
+        "workvm_unavailable",
+        True,
+        expected,
+    )
 
 
 def test_the_agent_pool_hooks_reach_the_vm_areas_pool(monkeypatch: pytest.MonkeyPatch) -> None:

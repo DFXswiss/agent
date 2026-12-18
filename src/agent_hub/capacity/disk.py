@@ -2,7 +2,7 @@
 
 A work VM of `N` cores gets the disk of its row of the device's class (`agent_hub.vm_size.disk_gib`), and a device of
 the class sold never promises more disk than its VM volume holds less the host reserve. The runner measures and
-reports three figures in its heartbeat's capacity; the hub alone decides with them (rule E-76):
+reports five figures in its heartbeat's capacity; the hub alone decides with them (rule E-76):
 
 - `workvm_disk_room_mib`: the disk a new work VM may still be promised now - the VM volume less the host reserve less
   the disks of every VM of the device that is not deleted (also stopped VMs and warm pools), and, where the device

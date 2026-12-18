@@ -2,7 +2,7 @@
 
 Spec: `docs/platform/spec/03-api.md` section 6.1, `docs/platform/spec/13-work-vm.md` sections 2 and 7, `contracts/changes/WORK-START.md`, ADR-1085 D3.
 
-- Three optional counters of a device's `capacity` (`common.json#/$defs/capacity`), measured by the runner and judged only by the hub (rule E-76):
+- Five optional counters of a device's `capacity` (`common.json#/$defs/capacity`), measured by the runner and judged only by the hub (rule E-76):
   - `workvm_disk_room_mib`: the disk a new work VM may still be promised now - the VM volume less the host reserve less the disks of every VM that is not deleted, at most what `WORKVM_DISK_QUOTA_GIB` leaves;
   - `workvm_disk_reclaim_mib`: the disk of the ready entries of the work VMs' warm pool and of the stopped work VMs, which a start drops when its disk is short;
   - `workvm_disk_pool_mib`: the room the ready agent pool VMs (state `pool`: no workgroup, no session) would add, at most what the quota leaves;

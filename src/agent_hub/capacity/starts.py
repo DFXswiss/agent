@@ -74,7 +74,11 @@ with room (`turn`, `busy`) and the runner's physical refusal (`refused`) keep th
 BUSY_HOLD = timedelta(seconds=60)
 """After the device answered a release of the session `busy` (`hub.session.release_outcome`, a turn or an operation of
 the task runs, `agent_hub.capacity.marks.settle`), the start asks no new release for this long: the hub does not ask the
-same busy device again every retry interval, and the backstop ends the wait if the task stays busy."""
+same busy device again every retry interval, and the backstop ends the wait if the task stays busy. None of the
+existing windows does this job: `rebalance.cooling` (`marks.MOVE_COOLDOWN`) holds a task after a move that happened,
+`rebalance.requested_lately` with `REBALANCE_PER_ROUND` bounds the releases one source device is asked per round of
+the job, and `marks.busy` tells from the hub's own data whether a task is busy before it asks; this one holds after
+the device itself answered `busy` to the session's last release (`hub.session.release_outcome`)."""
 Verdict = tuple[str, str | None]
 """The state of a judged ticket and the reason it has no grant (None with a grant)."""
 WEIGHED = 4
