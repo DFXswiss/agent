@@ -53,7 +53,7 @@ BASES_PER_PASS = 20
 REQUEUED = "frozen"
 C = requests.COLUMNS
 ID, ORG, WG, REPO, NUMBER, BASE, HEAD = 0, 1, 2, 3, 4, 5, 6
-ACTOR, ORIGIN, GRANT, ORDER, VERSION, CANCEL, ATTEMPTS, CLAIM = 8, 9, 10, 11, 12, 16, 17, 23
+ACTOR, ORIGIN, GRANT, ORDER, VERSION, CANCEL, ATTEMPTS, LEASE, CLAIM = 8, 9, 10, 11, 12, 16, 17, 18, 23
 _EXPIRED = (
     "UPDATE hub.merge_request SET attempts = least(attempts + 1, 10), lease_until = NULL, claim_id = NULL,"
     " updated_at = %(now)s, state = 'queued', reason = 'lease_expired'"
@@ -95,18 +95,22 @@ def _update(connection: Connection, row: tuple[Any, ...], sets: str, params: tup
     )
 
 
-def _end(connection: Connection, row: tuple[Any, ...], state: str, reason: str | None, now: datetime) -> None:
+def _end(connection: Connection, row: tuple[Any, ...], state: str, reason: str | None, now: datetime) -> bool:
+    """End the claimed request; False when its claim no longer runs it (fenced: nothing written, nothing audited)."""
     done = _update(
         connection,
         row,
         "state = %s, reason = %s, lease_until = NULL, claim_id = NULL, updated_at = %s, ended_at = %s",
         (state, reason, now, now),
     )
-    if done is not None:
-        requests.audit(connection, done, state, now=now, actor=None, result="ok" if state == "merged" else "denied")
+    if done is None:
+        return False
+    requests.audit(connection, done, state, now=now, actor=None, result="ok" if state == "merged" else "denied")
+    return True
 
 
 def _requeue(connection: Connection, row: tuple[Any, ...], reason: str, now: datetime, *, attempt: bool) -> None:
+    """Return the claimed request to the queue; every caller holds the row of its claim locked (`_fresh`)."""
     done = _update(
         connection,
         row,
@@ -114,8 +118,7 @@ def _requeue(connection: Connection, row: tuple[Any, ...], reason: str, now: dat
         " attempts = least(attempts + %s, 10)",
         (reason, now, 1 if attempt else 0),
     )
-    if done is not None:
-        requests.audit(connection, done, "requeued", now=now, actor=None)
+    requests.audit(connection, cast(tuple[Any, ...], done), "requeued", now=now, actor=None)
 
 
 def _authority(connection: Connection, row: tuple[Any, ...], now: datetime) -> str | None:
@@ -250,7 +253,7 @@ def _cleared(
     with pool.connection() as connection, connection.transaction():
         now = clock()
         fresh = _fresh(connection, row)
-        if fresh is None or (assessment is not None and fresh[18] <= now):
+        if fresh is None or (assessment is not None and fresh[LEASE] <= now):
             return "lost"  # the lease ran out: another pass may hold the request; this one writes nothing
         reason = revalidate(connection, fresh, now, assessor)
         if reason is None and assessment is not None and not _passes(assessment, pinned(fresh)):
@@ -267,8 +270,8 @@ def _exhausted(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) 
     """End a request whose attempts ran out `failed` (`attempts_exhausted`); the caller read before that GitHub did not
     merge it at the pinned head."""
     with pool.connection() as connection, connection.transaction():
-        _end(connection, row, "failed", "attempts_exhausted", clock())
-    return "attempts_exhausted"
+        ended = _end(connection, row, "failed", "attempts_exhausted", clock())
+    return "attempts_exhausted" if ended else "lost"
 
 
 def _run(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], assessor: Assessor, writer: Writer) -> str:

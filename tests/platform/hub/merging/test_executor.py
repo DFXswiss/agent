@@ -432,6 +432,39 @@ def test_a_busy_base_takes_no_place_of_a_pass_of_one(checkpoints: Checkpoints, m
     assert state(checkpoints, ident)[0] == "merged"
 
 
+def test_a_claim_takes_nothing_of_a_frozen_organization_an_empty_or_a_locked_base(checkpoints: Checkpoints) -> None:
+    """`_claim` itself refuses a frozen organization (a freeze between the pass's list of bases and its claim) and a
+    base with nothing queued; a queued row another transaction holds is skipped, so the pass goes on to the next
+    base."""
+    hub, desk = checkpoints.outbox.hub, checkpoints.outbox.desk
+    org = UUID(str(desk.org))
+    engine, writer = Engine(), Writer()
+    assert executor._claim(hub.pool, hub.clock(), org, "dfxswiss/agent", "develop") is None  # nothing queued
+    ident = queued(checkpoints, 71, engine)
+    with hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT 1 FROM hub.merge_request WHERE id = %s FOR UPDATE", (ident,))
+        assert run(checkpoints, engine, writer) == 0  # listed, but its row is locked: skipped
+    assert state(checkpoints, ident) == ("queued", None, 0, None)
+    desk.execute(
+        "INSERT INTO hub.merge_freeze (org_id, frozen, set_by, set_at) VALUES (%s, true, %s, now())",
+        desk.org,
+        checkpoints.scene.admin.id,
+    )
+    assert executor._claim(hub.pool, hub.clock(), org, "dfxswiss/agent", "develop") is None
+    assert writer.calls == []
+
+
+def test_an_exhausted_request_whose_claim_was_taken_over_is_left(checkpoints: Checkpoints) -> None:
+    hub, desk = checkpoints.outbox.hub, checkpoints.outbox.desk
+    ident = queued(checkpoints, 72)
+    desk.execute("UPDATE hub.merge_request SET attempts = %s WHERE id = %s", executor.MAX_ATTEMPTS, ident)
+    claimed = executor._claim(hub.pool, hub.clock(), UUID(str(desk.org)), "dfxswiss/agent", "develop")
+    assert claimed is not None
+    desk.execute("UPDATE hub.merge_request SET claim_id = %s WHERE id = %s", uuid7(), ident)
+    assert executor._exhausted(hub.pool, hub.clock, claimed) == "lost"
+    assert state(checkpoints, ident)[0] == "running"  # the other claim settles it
+
+
 def test_an_error_of_one_request_never_stops_the_pass(checkpoints: Checkpoints) -> None:
     engine, writer = Engine(), Writer()
     ident = queued(checkpoints, 63, engine)

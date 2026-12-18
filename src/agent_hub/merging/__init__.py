@@ -7,7 +7,7 @@
 - `freeze`: the emergency stop of every merge of an organization.
 - `executor`: one pass of the executor - serialized per base, leased, revalidated right before the single write; the
   assessor and the writer are fail-closed until the decision engine and the hub's write credential exist.
-- `routes`, `jobs`: the API (feature `merge_requests`) and the executor's job (feature `merge_executor`, off).
+- `routes`, `jobs`: the API (feature `merge_requests`) and the executor's job (feature `merge_executor`).
 """
 
 from __future__ import annotations
