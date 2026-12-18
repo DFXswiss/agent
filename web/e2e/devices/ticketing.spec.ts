@@ -211,7 +211,9 @@ test('defines fields, labels and links, shows the history and the table of the l
   const backend = page.getByTestId('tasks.filter.label.picker.option').and(page.getByLabel('Backend'));
   await labelFilter.click();
   await backend.check();
-  await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Rotate the keys']);
+  // by its handle before its title (work management on in the suite's hub; the topic "Security" has no keys started,
+  // 06-web.md section 12.3a): the organization's first task
+  await expect(rows.getByTestId('tasks.row.title')).toHaveText(['#1 Rotate the keys']);
   // the chosen label stands in the address by its ID (the list's state, ADR-796 C4), and leaves it with the filter
   await expect(page).toHaveURL(/[?&]labels=[0-9a-f-]{36}(&|$)/);
   await backend.uncheck();

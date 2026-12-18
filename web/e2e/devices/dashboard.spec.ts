@@ -40,6 +40,14 @@ async function capture(page: Page, title: string, fields: { person?: string; urg
 
 const count = (page: Page, id: string) => page.getByTestId(`dashboard.count.${id}`);
 
+// The rows' titles: the suite's hub has work management on, so each row names its task by the handle `#<number>`
+// before the title (no topic with keys; 06-web.md section 12.3a, "The part that names a task"; WM-06). The numbers
+// count per organization: the user's organization captures "Fix the payments" (#1) and "Weekly report" (#2), Acme
+// AG "Write the docs" (#1); the refused captures before them create no task.
+const PAYMENTS = '#1 Fix the payments';
+const REPORT = '#2 Weekly report';
+const DOCS = '#1 Write the docs';
+
 test('the dashboard lists, counts, filters and sorts the tasks of every organization', async ({ page, baseURL }) => {
   test.setTimeout(150_000);
   const user = await freshUser(page, baseURL!);
@@ -82,7 +90,7 @@ test('the dashboard lists, counts, filters and sorts the tasks of every organiza
 
   // both organizations in one list, newest activity first, with their place
   const rows = page.getByTestId('tasks.row');
-  await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Write the docs', 'Weekly report', 'Fix the payments']);
+  await expect(rows.getByTestId('tasks.row.title')).toHaveText([DOCS, REPORT, PAYMENTS]);
   await expect(rows.first().getByTestId('tasks.row.wg')).toContainText('Acme AG · ');
   // the counters of both organizations
   await expect(count(page, 'status.todo')).toHaveAttribute('data-count', '3');
@@ -110,7 +118,7 @@ test('the dashboard lists, counts, filters and sorts the tasks of every organiza
   // a click on a counter filters, a second click clears
   await count(page, 'urgency.urgent').click();
   await expect(count(page, 'urgency.urgent')).toHaveAttribute('aria-pressed', 'true');
-  await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Fix the payments']);
+  await expect(rows.getByTestId('tasks.row.title')).toHaveText([PAYMENTS]);
   await expect(page.getByTestId('tickets.filter.urgency')).toHaveValue('urgent');
   // the status counters count under the urgency filter
   await expect(count(page, 'status.todo')).toHaveAttribute('data-count', '1');
@@ -123,24 +131,24 @@ test('the dashboard lists, counts, filters and sorts the tasks of every organiza
 
   // the person (Zuständig)
   await page.getByTestId('tickets.filter.assignee').selectOption({ label: 'Ada Lovelace' });
-  await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Fix the payments']);
+  await expect(rows.getByTestId('tasks.row.title')).toHaveText([PAYMENTS]);
   await expect(count(page, 'status.todo')).toHaveAttribute('data-count', '1');
   await page.getByTestId('tickets.filter.assignee').selectOption('');
 
   // one organization
   await page.getByTestId('tasks.filter.org').selectOption(acme);
-  await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Write the docs']);
+  await expect(rows.getByTestId('tasks.row.title')).toHaveText([DOCS]);
   await expect(page.getByTestId('dashboard.counts.total')).toHaveText('Tasks: 1');
   await page.getByTestId('tasks.filter.org').selectOption(user.org);
-  await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Weekly report', 'Fix the payments']);
+  await expect(rows.getByTestId('tasks.row.title')).toHaveText([REPORT, PAYMENTS]);
   await page.getByTestId('tasks.filter.org').selectOption('');
   await closeMoreFilters(page);
 
   // most urgent first, and the title search
   await page.getByTestId('tasks.overview.sort').selectOption('urgency');
-  await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Fix the payments', 'Write the docs', 'Weekly report']);
+  await expect(rows.getByTestId('tasks.row.title')).toHaveText([PAYMENTS, DOCS, REPORT]);
   await page.getByTestId('calm.filter.search').fill('REPORT');
-  await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Weekly report']);
+  await expect(rows.getByTestId('tasks.row.title')).toHaveText([REPORT]);
   await page.getByTestId('calm.filter.search').fill('');
   await openMoreFilters(page);
   await page.getByTestId('tickets.filter.status').selectOption('todo');
@@ -171,7 +179,7 @@ test('the dashboard lists, counts, filters and sorts the tasks of every organiza
   await expect(page.getByTestId('tasks.list').getByTestId('tasks.row')).toHaveCount(3);
   await page.getByTestId('tasks.summary.link.inProgress').click();
   await expect(page).toHaveURL(/\/tasks\/all\?status=inProgress$/);
-  await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Weekly report']);
+  await expect(rows.getByTestId('tasks.row.title')).toHaveText([REPORT]);
   await expect(page.getByTestId('calm.filter.chip')).toHaveAttribute('data-key', 'status');
   await page.getByTestId('calm.filter.chip').click();
   await expect(rows).toHaveCount(3);
