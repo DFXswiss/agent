@@ -139,7 +139,8 @@ describe('the card table', () => {
     expect(cell(row, 'slots').className).toContain('font-mono');
     expect(cell(row, 'slots').className).toContain('md:text-right');
     // the kind extra is left out on a phone, never a column by its place
-    expect(cell(row, 'id').className).toContain('hidden md:table-cell');
+    expect(cell(row, 'id').className).toContain('hidden min-[1181px]:table-cell');
+    expect(cell(row, 'id').className).not.toContain('md:table-cell');
     expect(row.querySelector('a')!.className).toContain('after:inset-0');
   });
 

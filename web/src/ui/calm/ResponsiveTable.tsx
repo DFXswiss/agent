@@ -15,8 +15,8 @@
 // table is laid out as the design's table. `card` gives it the card's frame (radius 12, a 1 px line, the surface); the
 // head is the card's surface with a 1 px line below it, never a tinted row. Below `md` each row is two lines instead of
 // "label: value" lines: the `title` on the first line (with the row's `menu` at its top right), then the `status`, the
-// `time` and the further cells on the second line; a column of kind `extra` is left out on a phone, never a column by
-// its place. `time` and `num` are the monospace of times and counts. On a phone the table has no head row, as the
+// `time` and the further cells on the second line; a column of kind `extra` is left out on a phone and up to 1180 px, as
+// the prototype's card tables, never a column by its place. `time` and `num` are the monospace of times and counts. On a phone the table has no head row, as the
 // prototype's phone rows; its header buttons order the rows from `md`. `useTableSort` (`useTableSort.ts`) holds the order: a `num` column starts descending, every
 // other one ascending. `ROW_HIT` makes a link of the title cover its whole row.
 //
@@ -58,9 +58,6 @@ export interface Column<T> {
   /** From `md` the column takes the width the others leave and no more (`w-full max-w-0`), so a one-line cell is cut
    *  with an ellipsis instead of widening the table (the task list's titles). */
   readonly fill?: boolean;
-  /** A column of kind `extra` shown only from 1181 px: the prototype's card tables leave it out from `md` to 1180 px
-   *  as well ("Kit tables keep that cell and drop kind extra", proto.css), so the title has the room there. */
-  readonly wide?: boolean;
 }
 
 export interface TableSort {
@@ -139,7 +136,9 @@ const KIND_CELL: Readonly<Record<ColumnKind | 'plain', string>> = {
   status: 'order-3 mr-auto md:mr-0 md:table-cell',
   time: 'order-3 font-mono text-xs text-gray-500 md:table-cell',
   num: 'order-3 font-mono text-xs text-gray-500 md:table-cell',
-  extra: 'hidden md:table-cell',
+  // left out on a phone and, as the prototype's card tables, up to 1180 px ("Kit tables keep that cell and drop kind
+  // extra", proto.css): the title has the room there
+  extra: 'hidden min-[1181px]:table-cell',
   menu: 'order-2 ml-auto shrink-0 self-start md:table-cell md:w-[1%] md:text-right',
   plain: 'order-3 min-w-0 md:table-cell',
 };
@@ -232,8 +231,7 @@ function Footer<T>(props: {
 function headClass<T>(column: Column<T>, kit: boolean, phoneHead: boolean, button: boolean, capped: boolean): string {
   const align = column.align === 'end' || column.kind === 'num' ? 'text-right' : 'text-left';
   const menu = column.kind === 'menu' ? ' md:w-[1%]' : '';
-  const extra =
-    kit && column.kind === 'extra' ? (column.wide === true ? ' max-[1180px]:hidden' : ' max-md:hidden') : '';
+  const extra = kit && column.kind === 'extra' ? ' max-[1180px]:hidden' : '';
   const phone = phoneHead ? (button ? ` ${KIND_HEAD_PHONE}` : ' max-md:hidden') : '';
   // the head of a capped table stays at the top of its frame, on the card's surface
   const sticky = capped ? ' md:sticky md:top-0 md:z-[2] md:bg-white' : '';
@@ -251,13 +249,10 @@ function cellClass<T>(column: Column<T>, kit: boolean, menu: boolean, rounded: b
   // a title beside the row's menu takes the rest of the first line instead of the whole line (never both bases: the
   // whole line would win and push the menu down to the second line)
   const beside = column.kind === 'title' && menu;
-  const kind = beside
-    ? KIND_CELL.title.replace('basis-full', TITLE_BESIDE_MENU)
-    : column.kind === 'extra' && column.wide === true
-      ? // the prototype's card tables: shown from 1181 px only (`Column.wide`)
-        KIND_CELL.extra.replace('md:table-cell', 'min-[1181px]:table-cell')
-      : KIND_CELL[column.kind ?? 'plain'];
-  const wide = column.priority === 3 && column.kind !== 'menu' ? ' hidden lg:table-cell' : '';
+  const kind = beside ? KIND_CELL.title.replace('basis-full', TITLE_BESIDE_MENU) : KIND_CELL[column.kind ?? 'plain'];
+  // an `extra` column keeps its own breakpoint (1181 px), which a priority must not bring forward
+  const wide =
+    column.priority === 3 && column.kind !== 'menu' && column.kind !== 'extra' ? ' hidden lg:table-cell' : '';
   const corner = rounded ? ` ${INNER.lastCells}` : '';
   const fill = column.fill === true ? ' md:w-full md:max-w-0' : '';
   // from `md` the hover tint is the cells', so the last row's corners can round it (a row's tint cannot be rounded);

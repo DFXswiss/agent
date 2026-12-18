@@ -5363,7 +5363,8 @@ The rules of the DFX Work design for every page of the app (the parts with a loo
 - **Tables.**
   A sortable column has a header button with the arrow of its order (both chevrons while the column does not order the rows, one chevron in the direction while it does) and `aria-sort`; the head stands on the card's surface without a tinted row.
   The card table is `ResponsiveTable` with column kinds (`title`, `status`, `time`, `num`, `extra`, `menu`) and `card`: radius 12 and a 1 px line, the head in 12 px secondary text with a 1 px line below it.
-  Below `md` a row is two lines: the title on the first, with the row menu at its top right, then the state, the time and the further cells; a column of kind `extra` is left out on a phone.
+  Below `md` a row is two lines: the title on the first, with the row menu at its top right, then the state, the time and the further cells.
+  A column of kind `extra` is left out on a phone and up to 1180 px, as in the prototype's card tables, and shown from 1181 px in every card table.
   Below `md` the table has no head row, as the prototype's phone rows; its header buttons order the rows from `md`.
   With `title`, `count` and `tools` the card has the head of `Card` above the table (the prototype's table inside its card).
   `useTableSort` holds the order: a column of numbers starts descending, every other column ascending.
