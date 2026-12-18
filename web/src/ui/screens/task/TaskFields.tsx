@@ -37,6 +37,7 @@ import { taskAction } from '../../../core/tasks/details';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { personName } from '../../names/names';
+import { Card } from '../../calm/Card';
 import { useAppEnv } from '../../shell/context';
 import type { Directory } from '../../../core/tasks/directory';
 import { KeyedText, useKeyScope } from '../../work/KeyText';
@@ -48,19 +49,7 @@ import { TicketForm, type TicketValues } from '../tasks/TicketForm';
 import { TaskCustomFields } from './TaskCustomFields';
 import { TaskLinks } from './TaskLinks';
 import '../../../core/i18n/lazy/tickets';
-import {
-  BUTTON,
-  CARD,
-  CARD_BODY,
-  CARD_HEAD,
-  CARD_TITLE,
-  FACT_LABEL,
-  FACT_VALUE,
-  FACTS,
-  PRIMARY,
-  QUIET,
-  TOOLS,
-} from './look';
+import { BUTTON, CARD_BODY, FACT_LABEL, FACT_VALUE, FACTS, PRIMARY, QUIET } from './look';
 
 /**
  * The open forms of the panel per task – the edit form's values, the "Start agent" prompt – kept while the panel is
@@ -185,19 +174,19 @@ export function TaskFields({
     });
   };
   return (
-    <section className={CARD} aria-labelledby={`${statusId}-heading`} data-testid="task.fields">
-      <div className={CARD_HEAD}>
-        <h2 id={`${statusId}-heading`} className={CARD_TITLE}>
-          {t('task.details.heading')}
-        </h2>
-        {writer && editing === null && (
-          <div className={TOOLS}>
-            <button type="button" className={QUIET} onClick={open} disabled={busy} data-testid="task.fields.edit">
-              {t('tickets.panel.edit')}
-            </button>
-          </div>
-        )}
-      </div>
+    <Card
+      title={t('task.details.heading')}
+      titleId={`${statusId}-heading`}
+      headBelow={16}
+      testId="task.fields"
+      tools={
+        writer && editing === null ? (
+          <button type="button" className={QUIET} onClick={open} disabled={busy} data-testid="task.fields.edit">
+            {t('tickets.panel.edit')}
+          </button>
+        ) : undefined
+      }
+    >
       <div className={CARD_BODY}>
         {columns ? null : work ? (
           <div className="flex flex-wrap items-center gap-2">
@@ -332,7 +321,7 @@ export function TaskFields({
           <StartAgent row={row} writer={writer} title={meta.title} description={meta.description} />
         )}
       </div>
-    </section>
+    </Card>
   );
 }
 

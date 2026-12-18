@@ -24,9 +24,7 @@
   "not-measured": "not measured",
   "measured-at": "Last measurement",
   "measured-at.none": "no measurement yet",
-  "glance": "USD equivalent {equivalent} · tokens: {tokens} · comparison value {value} · CPU {cpu} · memory peak {memory} · runtime {runtime}",
   "glance.core": "{core} core time",
-  "glance.rest": "USD equivalent {equivalent} · tokens: {tokens} · comparison value {value} · CPU {cpu} · memory peak {memory}",
   "equivalent": "USD equivalent at market prices",
   "equivalent.value": "{amount} – a comparison value at market prices, not money spent ({tokens} of it AI tokens)",
   "equivalent.resource": "{resource} in {unit}: {quantity}, {amount}",
@@ -109,5 +107,11 @@
   "decision.others": "Other subscriptions it may use: {eligible} usable, {excluded} not usable right now.",
   "decision.unapplied": "The device of this session does not carry out the hub's choice yet.",
   "decision.decided": "Chosen {at}.",
-  "decision.unnamed": "a subscription of the organization"
+  "decision.unnamed": "a subscription of the organization",
+  "glance.tokens": "{tokens} tokens",
+  "glance.cpu.none": "CPU not measured",
+  "glance.memory.none": "memory not measured",
+  "glance.peak": "{memory} peak",
+  "glance.sessions": "{count} sessions",
+  "glance.sessions.one": "{count} session"
 }

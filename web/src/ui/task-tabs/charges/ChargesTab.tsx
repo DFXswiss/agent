@@ -3,7 +3,8 @@
 // (`GET /v1/tasks/{task}/charges`), read when the tab opens. The sessions
 // are a `WindowedList` (ADR-086 section 1) over the hub's list read page by page, newest first ("Load more",
 // `usePagedList`); a hub without paging answers the whole list and says when its cap cut it.
-import { BUTTON, CARD, CARD_BODY, CARD_HEAD, CARD_TITLE } from '../../screens/task/look';
+import { Card } from '../../calm/Card';
+import { BUTTON, CARD_BODY } from '../../screens/task/look';
 import { useCallback, useState } from 'react';
 import {
   formatRuntime,
@@ -65,17 +66,18 @@ export function ChargesTab({ orgId, taskId }: TaskTabProps) {
   return (
     <div className="flex min-w-0 flex-col gap-6" data-testid="charges.tab">
       {/* the design's card "Costs": its total in its head, the sessions as its rows */}
-      <section className={CARD} aria-labelledby={`${orgId}-charges`}>
-        <div className={CARD_HEAD}>
-          <h2 id={`${orgId}-charges`} className={CARD_TITLE}>
-            {t('billing.tab')}
-          </h2>
-          {rows.length > 0 && (
+      <Card
+        title={t('billing.tab')}
+        titleId={`${orgId}-charges`}
+        headBelow={16}
+        tools={
+          rows.length > 0 ? (
             <span className="font-mono text-xs text-gray-500" data-testid="charges.total">
               {t('billing.task.total', { amount: formatUsd(total, locale) })}
             </span>
-          )}
-        </div>
+          ) : undefined
+        }
+      >
         <div className={CARD_BODY}>
           {list.code !== null && (
             <p role="alert" className="text-sm text-red-800" data-testid="charges.load-failed" data-code={list.code}>
@@ -106,18 +108,13 @@ export function ChargesTab({ orgId, taskId }: TaskTabProps) {
             onLoadMore={list.paging.loadMore}
           />
         </div>
-      </section>
+      </Card>
       {rows.length > 0 && people !== null && (
-        <section className={CARD} aria-labelledby={`${orgId}-charges-people`}>
-          <div className={CARD_HEAD}>
-            <h2 id={`${orgId}-charges-people`} className={CARD_TITLE}>
-              {t('billing.task.people')}
-            </h2>
-          </div>
+        <Card title={t('billing.task.people')} titleId={`${orgId}-charges-people`} headBelow={16}>
           <div className={CARD_BODY}>
             <PeopleUsage org={orgId} rows={people} testId="charges.people" />
           </div>
-        </section>
+        </Card>
       )}
       <button
         type="button"

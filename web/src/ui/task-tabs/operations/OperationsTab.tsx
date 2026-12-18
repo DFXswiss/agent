@@ -11,7 +11,8 @@
 // move, at most `MAX_ROWS`), older pages from the hub by "Load more"; one selector builds the views of the task's
 // operations (memoized per row and per operation's events), so a change renders only the changed rows. The detail's
 // JSON is pretty-printed and clipped (`Clipped`, "Show more" and "Download"), built only while the detail is open.
-import { BUTTON, CAPPED_FRAME, CARD, CARD_HEAD, CARD_TITLE, COUNT, LINK } from '../../screens/task/look';
+import { Card } from '../../calm/Card';
+import { BUTTON, CAPPED_FRAME, LINK } from '../../screens/task/look';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { formatEventTime, formatNumber, localTimeZone } from '../../../core/i18n';
@@ -362,13 +363,15 @@ export function OperationsTab({ orgId, taskId }: TaskTabProps) {
       .finally(() => setLoading(false));
   };
   const close = () => navigate({ pathname: location.pathname, search: '?tab=operations' });
+  const titleId = `${taskId}-operations`;
   return (
     // the design's card "Operations": its title with the count of the loaded operations, the operations as its rows
-    <section aria-label={t('operations.label')} className={CARD} data-testid="operations">
-      <div className={CARD_HEAD}>
-        <h2 className={CARD_TITLE}>{t('operations.label')}</h2>
-        {page !== null && <span className={COUNT}>{formatNumber(views.length, locale)}</span>}
-      </div>
+    <Card
+      title={t('operations.label')}
+      titleId={titleId}
+      count={page === null ? null : formatNumber(views.length, locale)}
+      testId="operations"
+    >
       {failed !== null && (
         <p role="alert" className="px-4 pb-4 text-sm text-red-800" data-testid="operations.failed">
           {t('operations.failed', { reason: error(failed).title })}
@@ -417,6 +420,6 @@ export function OperationsTab({ orgId, taskId }: TaskTabProps) {
         />
       </div>
       {openedRow !== null && <Detail key={openedRow.operation_id} org={orgId} row={openedRow} onClose={close} />}
-    </section>
+    </Card>
   );
 }

@@ -29,7 +29,8 @@
 // (`TaskAgentParts.tsx`), its runtime a figure of the card "Activity".
 // While the hub answers the task at a glance (`GET /v1/tasks/{task}/glance`, feature `task_glance`) its parts stand in
 // their places (`glance/TaskGlance.tsx`): a decision it waits for right below the head, its pull requests in the
-// sub-line and as cards on the tab "Pull requests", its last step and subagents on the tab "Details".
+// sub-line (their cards with the release stages on their full list, linked from the tab "Pull requests"), its last
+// step and subagents on the tab "Details".
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { closeTask, loadChat } from '../../../core/chat/actions';
@@ -53,8 +54,7 @@ import { DeviceFailureNotice } from './DeviceFailureNotice';
 import { ModelSwitchLine } from './ModelSwitchLine';
 import { TaskMoveNote } from './TaskMoveNote';
 import { UrgencyHoldLine } from './UrgencyHoldLine';
-import { GlanceListed, GlanceNow, glancePullKey } from './glance/context';
-import { SHOWN } from './glance/GlancePulls';
+import { GlanceNow } from './glance/context';
 import { GlanceRefresh, GlanceWaiting } from './glance/TaskGlance';
 import { useGlance } from './glance/useGlance';
 import { activeTab, Tabs } from './Tabs';
@@ -231,16 +231,6 @@ function TaskView({ row, back }: { readonly row: TaskRow; readonly back: string 
   const record = useStore((store) => store.attention.rows[row.task_id] ?? null, app.store);
   // the task at a glance, read again on the task's frames (`glance/useGlance.ts`); without it the head is as before
   const glance = useGlance(row, record);
-  // the pull requests the head lists while it is the glance: its first `SHOWN` cards, in the hub's order (null: none,
-  // every row of the tab keeps its words; a pull request beyond them keeps its words on the tab as well)
-  const glancePulls = glance.read.status === 'ready' ? glance.read.glance.pulls : null;
-  const listed = useMemo(
-    () =>
-      glancePulls === null
-        ? null
-        : new Set(glancePulls.slice(0, SHOWN).map((pull) => glancePullKey(pull.repo, pull.number))),
-    [glancePulls],
-  );
   // a task of another agent program than Claude Code has no Claude Code terminal: its sessions are followed in the
   // shared chat (ADR-1027), also when an address asks for the terminal
   const other = otherProgram(row);
@@ -339,10 +329,7 @@ function TaskView({ row, back }: { readonly row: TaskRow; readonly back: string 
           </>
         ) : (
           <Unlocking org={row.org_id} wg={row.wg_id}>
-            {/* the cards of the glance on the tab "Pull requests" keep their state words (`glance/context.ts`) */}
-            <GlanceListed.Provider value={listed}>
-              <active.Component orgId={row.org_id} taskId={row.task_id} />
-            </GlanceListed.Provider>
+            <active.Component orgId={row.org_id} taskId={row.task_id} />
           </Unlocking>
         )}
       </GlanceNow.Provider>

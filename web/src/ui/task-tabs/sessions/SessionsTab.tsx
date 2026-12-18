@@ -58,7 +58,8 @@ import '../../../core/i18n/lazy/starts';
 import type { RingKind } from '../../calm/ring';
 import { StateLabel } from '../../calm/StateLabel';
 import { TmuxButton } from './TmuxButton';
-import { BUTTON, CAPPED_FRAME, CARD, CARD_HEAD, CARD_TITLE, COUNT, TOOLS } from '../../screens/task/look';
+import { Card } from '../../calm/Card';
+import { BUTTON, CAPPED_FRAME } from '../../screens/task/look';
 
 /** Rows rendered at first, rows added by a move, the cap. */
 export const WINDOW = 100;
@@ -429,22 +430,21 @@ export function SessionsTab({ orgId, taskId }: TaskTabProps) {
   return (
     // the design's card "Sessions" (the prototype's `pages/task.js`): its title with the count, the way to who started
     // whom in its head, the tree below
-    <section aria-label={t('task.sessions.label')} className={CARD} data-testid="sessions">
-      <div className={CARD_HEAD}>
-        <h2 className={CARD_TITLE}>{t('task.sessions.label')}</h2>
-        <span className={COUNT} data-testid="sessions.count">
-          {formatNumber(count, locale)}
-        </span>
-        <div className={TOOLS}>
-          <Link
-            className={`${BUTTON} min-h-11 md:min-h-8`}
-            to={`/o/${encodeURIComponent(orgId)}/starts`}
-            data-testid="sessions.starts"
-          >
-            {t('starts.tab.link')}
-          </Link>
-        </div>
-      </div>
+    <Card
+      title={t('task.sessions.label')}
+      titleId={`${taskId}-sessions`}
+      count={formatNumber(count, locale)}
+      testId="sessions"
+      tools={
+        <Link
+          className={`${BUTTON} min-h-11 md:min-h-8`}
+          to={`/o/${encodeURIComponent(orgId)}/starts`}
+          data-testid="sessions.starts"
+        >
+          {t('starts.tab.link')}
+        </Link>
+      }
+    >
       {/* the design's capped card table (`CAPPED_FRAME`): at most 480 px from `md`, scrollable by mouse and keyboard */}
       <div
         className={CAPPED_FRAME}
@@ -456,6 +456,6 @@ export function SessionsTab({ orgId, taskId }: TaskTabProps) {
       >
         <TaskSessionTree orgId={orgId} taskId={taskId} />
       </div>
-    </section>
+    </Card>
   );
 }

@@ -17,17 +17,8 @@
 // session row also names the Claude subscriptions that served it with their figures (ADR-103 section 5,
 // `ui/subscriptions/served.ts`). The real charges of the task (its total and per session) are on the tab "Costs" only
 // (rule E-61, ADR-642: until then this tab repeated them).
-import {
-  BUTTON,
-  CARD,
-  CARD_BODY,
-  CARD_HEAD,
-  CARD_TITLE,
-  COUNT,
-  FACT_LABEL,
-  FACT_VALUE,
-  FACTS,
-} from '../../screens/task/look';
+import { Card } from '../../calm/Card';
+import { BUTTON, CARD_BODY, FACT_LABEL, FACT_VALUE, FACTS } from '../../screens/task/look';
 import { useEffect, useId, useMemo, useState } from 'react';
 import { formatRuntime, formatUsd } from '../../../core/billing/billing';
 import {
@@ -399,12 +390,7 @@ function Summary({ found, machines }: { readonly found: TaskConsumption; readonl
   const total = found.total;
   const bases = total.valueBases.map((basis) => t(`consumption.basis.${basis}`)).join(', ');
   return (
-    <section className={CARD} aria-labelledby={id}>
-      <div className={CARD_HEAD}>
-        <h2 id={id} className={CARD_TITLE}>
-          {t('consumption.heading')}
-        </h2>
-      </div>
+    <Card title={t('consumption.heading')} titleId={id} headBelow={16}>
       <div className={CARD_BODY}>
         {/* the design has no sentence under a heading: the explanation is for a screen reader */}
         <p className="sr-only">{t('consumption.intro')}</p>
@@ -528,7 +514,7 @@ function Summary({ found, machines }: { readonly found: TaskConsumption; readonl
           </>
         )}
       </div>
-    </section>
+    </Card>
   );
 }
 
@@ -613,13 +599,12 @@ export function ConsumptionTab({ orgId, taskId }: TaskTabProps) {
       )}
       {read.status === 'ready' && row !== undefined && <Summary found={read.found} machines={machines} />}
       {items.length > 0 && (
-        <section className={CARD} aria-labelledby={breakdownId}>
-          <div className={CARD_HEAD}>
-            <h2 id={breakdownId} className={CARD_TITLE}>
-              {t('consumption.breakdown')}
-            </h2>
-            <span className={COUNT}>{formatNumber(items.length, locale)}</span>
-          </div>
+        <Card
+          title={t('consumption.breakdown')}
+          titleId={breakdownId}
+          count={formatNumber(items.length, locale)}
+          headBelow={16}
+        >
           {read.status === 'ready' && read.found.truncated && (
             <p className="px-4 pb-4 text-sm text-gray-600" data-testid="consumption.truncated">
               {t('consumption.breakdown.truncated')}
@@ -638,7 +623,7 @@ export function ConsumptionTab({ orgId, taskId }: TaskTabProps) {
             className="flex flex-col gap-2 px-4 pb-4 text-sm"
             rowHeight="sm"
           />
-        </section>
+        </Card>
       )}
       <button type="button" className={`${BUTTON} self-start`} onClick={reload} data-testid="consumption.reload">
         {t('consumption.reload')}

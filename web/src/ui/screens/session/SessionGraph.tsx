@@ -17,7 +17,8 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { sessionName, SessionState, TaskSessionTree, useSessionCount } from '../../task-tabs/sessions/SessionsTab';
-import { CARD, CARD_HEAD, CARD_TITLE, COUNT, QUIET, TOOLS } from '../task/look';
+import { Card } from '../../calm/Card';
+import { QUIET } from '../task/look';
 
 /** The path from the main session to `current` in the task's tree (empty while `current` is not in the tree). The
  *  nodes come from `sessionTree`, which is built from the roots down, so every parent chain ends at a root. */
@@ -51,15 +52,13 @@ export function SessionGraph({ entry }: { readonly entry: SessionEntry }) {
   const label = (node: SessionNode) => sessionName(t, node, nodeHandle(node, number));
   const taskPath = `/o/${encodeURIComponent(org)}/t/${encodeURIComponent(task)}`;
   return (
-    <section className={CARD} aria-labelledby={titleId} data-testid="session.graph" data-open={open}>
-      <div className={CARD_HEAD}>
-        <h2 id={titleId} className={CARD_TITLE}>
-          {t('session.graph.title')}
-        </h2>
-        <span className={COUNT} data-testid="session.graph.count">
-          {formatNumber(count, locale)}
-        </span>
-        <div className={`${TOOLS} gap-4`}>
+    <Card
+      title={t('session.graph.title')}
+      titleId={titleId}
+      count={formatNumber(count, locale)}
+      testId="session.graph"
+      tools={
+        <>
           <button
             type="button"
             className={QUIET}
@@ -77,8 +76,9 @@ export function SessionGraph({ entry }: { readonly entry: SessionEntry }) {
           >
             {t('session.back')}
           </Link>
-        </div>
-      </div>
+        </>
+      }
+    >
       {/* collapsed: the path down to the page's session, which ends with its state */}
       {!open && path.length > 0 && (
         <nav className="px-4 pb-4" aria-label={t('session.graph.path')} data-testid="session.graph.path">
@@ -116,6 +116,6 @@ export function SessionGraph({ entry }: { readonly entry: SessionEntry }) {
       <div id={treeId} hidden={!open} data-testid="session.graph.tree">
         {open && <TaskSessionTree orgId={org} taskId={task} current={current} />}
       </div>
-    </section>
+    </Card>
   );
 }

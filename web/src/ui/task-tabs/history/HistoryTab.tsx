@@ -7,7 +7,8 @@
 // a source had more pages than are read, the tab names it and how far it read: the audit rows, the task's sealed field
 // events, or both. The entries are a `WindowedList` (oldest first, the newest at the end) in the design's capped card
 // table (`CAPPED` of `look.ts`: at most 480 px from `md`, the head of the columns sticky at its top).
-import { CAPPED, CARD, CARD_BODY, CARD_HEAD, CARD_TITLE, COUNT } from '../../screens/task/look';
+import { Card } from '../../calm/Card';
+import { CAPPED, CARD_BODY } from '../../screens/task/look';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { formatEventTime, formatNumber, localTimeZone } from '../../../core/i18n';
 import { AGENT, DEVICE } from '../../../core/log/state';
@@ -222,17 +223,14 @@ export function HistoryTab({ orgId, taskId }: TaskTabProps) {
   const time = (at: number) => formatEventTime(at, { locale, timeZone: localTimeZone(), now });
   return (
     // the design's card "History": its title, the entries as its rows
-    <section
-      className={CARD}
-      aria-label={t('ticketing.history.heading')}
-      data-testid="task.history"
-      aria-busy={loaded.status === 'loading'}
+    <Card
+      title={t('ticketing.history.heading')}
+      titleId={`${taskId}-history`}
+      count={loaded.status === 'ready' ? formatNumber(entries.length, locale) : null}
+      headBelow={16}
+      testId="task.history"
     >
-      <div className={CARD_HEAD}>
-        <h2 className={CARD_TITLE}>{t('ticketing.history.heading')}</h2>
-        {loaded.status === 'ready' && <span className={COUNT}>{formatNumber(entries.length, locale)}</span>}
-      </div>
-      <div className={CARD_BODY}>
+      <div className={CARD_BODY} aria-busy={loaded.status === 'loading'} data-testid="task.history.body">
         {loaded.status === 'loading' && (
           <p className="text-gray-600" data-testid="task.history.loading">
             {t('ticketing.history.loading')}
@@ -318,7 +316,7 @@ export function HistoryTab({ orgId, taskId }: TaskTabProps) {
           />
         </div>
       </div>
-    </section>
+    </Card>
   );
 }
 

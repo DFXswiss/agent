@@ -6,7 +6,7 @@
 // without changing this column. Every value is the hub's or the sealed field the store holds; the column computes no
 // figure (invariant 7). Changes of the person, the urgency and the topic stay in the one ticket form ("Edit").
 import type { ComponentType, ReactNode } from 'react';
-import { useMemo } from 'react';
+import { useId, useMemo } from 'react';
 import { selectMeta, EMPTY_META, taskAssignee, taskTopic, taskUrgency } from '../../../../core/tasks/tickets';
 import type { TaskRow } from '../../../../core/store/slices/tasks';
 import type { Directory } from '../../../../core/tasks/directory';
@@ -22,7 +22,7 @@ import { topicLabel, useTopics } from '../../tasks/tickets';
 import { EpicField, KeyField, TypeField } from './fields';
 import { ParentField } from './ParentField';
 import { DetailItem } from './parts';
-import { CARD, CARD_HEAD, CARD_TITLE } from '../look';
+import { Card } from '../../../calm/Card';
 import '../../../../core/i18n/lazy/tickets';
 import '../../../../core/i18n/lazy/work';
 
@@ -138,11 +138,9 @@ export function DetailColumn({
   status,
 }: DetailSectionProps & { readonly row: TaskRow; readonly status?: ReactNode }) {
   const { t } = useI18n();
+  const id = useId();
   return (
-    <section className={CARD} aria-label={t('work.page.details')} data-testid="task.detail">
-      <div className={CARD_HEAD}>
-        <h2 className={CARD_TITLE}>{t('work.page.details')}</h2>
-      </div>
+    <Card title={t('work.page.details')} titleId={id} headBelow={16} testId="task.detail">
       <dl className="flex min-w-0 flex-col gap-4 px-4 pb-4">
         {status !== undefined && (
           <DetailItem label={t('work.page.status.label')} testId="task.details.status">
@@ -153,6 +151,6 @@ export function DetailColumn({
           <Component key={id} row={row as WorkRow} writer={writer} directory={directory} />
         ))}
       </dl>
-    </section>
+    </Card>
   );
 }

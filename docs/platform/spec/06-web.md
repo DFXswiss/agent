@@ -218,7 +218,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Right: task:read
 - Route: `/o/:org/s/:session`
   - Layout (DFX Work design, §12.3a): the whole content column; the head with the task's title, below it the session's name ("Main session", "Subagent 1.2 · started by subagent 1") and on its right the session's state ring and "Make this session an orchestrator";
-    then the cards "Sessions", "Overview" (the facts as tiles: state, where it runs - the device, quiet below it its VM and whether the hub reaches the device -, the model's name with its ID quiet below it, tokens, cost, runtime), "Subscriptions" beside "Work VM",
+    then the cards "Sessions", "Overview" (the facts as tiles: state, where it runs - the device, quiet below it its VM and whether the hub reaches the device -, the model's name with its ID quiet below it, tokens, cost, and the work VM time of the session with the task's quiet below it - the session's runtime while the task had no work VM), "Subscriptions" beside "Work VM",
     and the card of the tabs Chat, Subagents (`?tab=children`), Browser and Details (`?tab=details`: the session's whole ID and its VM in the monospace, and its start; the view type `session.details` of the UI health report).
   - The chat of the session shows the prompts and the agent's messages as the design's messages (`MessageBubble`: the round mark "Ag", "You", "Su" or the person's initials, the bubble with the name and the time), the other rows as quiet lines; the session page has no composer (a prompt goes to the task's tab Chat).
   - Screen: session detail: terminal (§5.5), chat of that session, children; below its facts the Claude subscriptions that served it, each named as in §5.2c with its tokens, requests, share and first and last use, the one in use now, or "now on no subscription (<access>)" (`session.subscriptions`, ADR-103 §5);
@@ -2337,15 +2337,13 @@ While the hub answers `GET /v1/tasks/{task}/glance` (feature switch `task_glance
 - **Whether it needs a decision:** a waiting question or approval stands right below the head, before the tabs, with the controls of the start page (§4.0, `Actions`) for writers; readers see the question and whom it waits for.
 - **What it does now:** the hub's state line of §4.0 in the card "Agent", the last step as a link to its operation in the card "Activity" of the tab "Details".
 - **Its figures:** the runtime and the cost so far (the total of its charges as a link to the tab Costs) in the card "Activity", the model in the card "Agent" (§5.2b), and the subagents at work beside the main session in the card "Agent".
-- **Its pull requests:** how many, and the newest ten as cards above the rows of the tab "Pull requests" (§5.6); with more, the link "Show all {n}" leads to their full list `/o/:org/t/:task/pulls` (§12.3c C3, C4).
+- **Its pull requests:** the tab "Pull requests" is the one table of the task's pull requests (§5.6, the prototype's single table, state as ring and word); while the task has some, "Where each change is" below the table leads to their cards on the full list `/o/:org/t/:task/pulls` (§12.3c C4).
 
 A card shows the identity of the pull request as its row on the tab "Pull requests" renders it (`PullName`: `owner/name#n` as the link to GitHub, and its title).
 Beside it the card shows the state of the pull request (draft, open, merged, closed), below it its author and branches, Review 1 and Review 2 on the current head, the CI and, for an open pull request, whether it merges without a conflict and whether the hub counts it ready to merge.
 A merged pull request shows the branches of its repository's release flow as a stepper: whether each contains the change, since when and how the hub knows it, the release pull request, the hub's reason in words for an unknown stage, and when the hub last checked a stage not reached.
 A reverted pull request names the pull request that took it back.
-The cards are the one place of the state word and the conflict state of the pull requests they list (rule E-61, §12.3b): while they are shown, the row of such a pull request on the tab "Pull requests" leaves both out (§5.6).
-The tab stays the one place of the task's review verdict, the actions, the migration check and the responsible person.
-A row is matched to a card by the repository and the number of the task's link the reader opened, since a link's tag and body are sealed and the hub cannot name it (04-crypto.md §4.11, §4.11a).
+The cards stand on their own page, so the rows of the tab keep their state word and conflict state; the tab stays the one place of the task's review verdict, the actions, the migration check and the responsible person.
 The task's agent, its placement, the agent combination, the GitHub identity, the profile and the working modes are the card "Agent" (§5.2b); "Analysis" is a word of the head's sub-line; the task menu stays in the head.
 Every value is the hub's answer; the client derives no state of its own.
 The page reads the glance when it opens, shortly after every task or attention frame of the task, after every reconnect and every 60 seconds while the page is visible.
@@ -2520,9 +2518,9 @@ The task list links here
   Costs tab's alert with "Reload").
   The number, the title and the workgroup are the page's head, the agent's state is the card "Agent".
 - **Consumption** (`task.details.consumption`, [ADR-477](../adr/477-what-every-task-has-consumed.md)): what the task
-  has consumed at one glance - the USD equivalent at market prices, tokens, the comparison value (never money
-  charged), the CPU core time, the memory peak and the runtime of its sessions, "not measured" for what was never
-  measured - as a link to the tab Consumption
+  has consumed at one glance, as the design's figure - its tokens ("174,312 tokens") as a link to the tab Consumption,
+  below it quiet and monospace the CPU core time, the memory peak ("not measured" for what was never measured) and
+  the number of its sessions; the USD equivalent and the comparison value are the tab's
   (§5.2c; `GET /v1/tasks/{task}/consumption`, read as the tab reads it; left out when the hub refuses it with
   `forbidden` or `not_found`, any other failure an alert with "Reload").
 - **Fields**: the ticket fields panel of E-41 (status, urgency, person, topic, GitHub organisation, repository,

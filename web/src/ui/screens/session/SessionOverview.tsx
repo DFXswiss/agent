@@ -19,6 +19,8 @@ import { useI18n } from '../../i18n';
 import { RUNTIME_TICK_MS } from '../../task-tabs/sessions/SessionsTab';
 import { useAppEnv } from '../../shell/context';
 import { Card } from '../../calm/Card';
+import { formatRuntime } from '../../../core/chat/workvm';
+import { useWorkvmTimes } from './WorkvmRuntime';
 import { modelName } from '../../../core/chat/claude';
 import { useDeviceNames } from '../devices/labels';
 import { useDevicePresence } from '../devices/presence';
@@ -59,6 +61,7 @@ export function SessionOverview({ entry }: { readonly entry: SessionEntry }) {
   const model = sessionMeta(entry).modelId;
   const reachable = row.device_id === null ? undefined : presence?.get(row.device_id);
   const vm = sessionVm(row);
+  const vmTime = useWorkvmTimes(row.wg_id, row.task_id, row.session_id);
   return (
     <Card title={t('session.overview.title')} titleId={id} testId="session.overview">
       {/* six tiles in a row where they fit, three and three, two by two on a phone */}
@@ -130,11 +133,32 @@ export function SessionOverview({ entry }: { readonly entry: SessionEntry }) {
           quiet={usage === null ? null : t(`model.usage.basis.${usage.cost_basis}`)}
           testId="cost"
         />
-        <Tile
-          label={t('session.overview.runtime')}
-          value={seconds === null ? '–' : <span data-testid="session.runtime">{formatDuration(seconds)}</span>}
-          testId="runtime"
-        />
+        {/* the prototype's "Work VM time": this session's work VMs, the task's quiet below it; without a work VM of
+            the task the session's runtime */}
+        {vmTime === null ? (
+          <Tile
+            label={t('session.overview.runtime')}
+            value={seconds === null ? '–' : <span data-testid="session.runtime">{formatDuration(seconds)}</span>}
+            testId="runtime"
+          />
+        ) : (
+          <Tile
+            label={t('session.overview.workvm')}
+            value={
+              <span className="font-mono" data-testid="session.workvm-runtime" data-running={vmTime.running}>
+                {formatRuntime(vmTime.sessionMs)}
+              </span>
+            }
+            quiet={
+              <span className="font-mono" data-testid="session.workvm-runtime.task">
+                {t(vmTime.running ? 'session.overview.workvm.task.running' : 'session.overview.workvm.task', {
+                  task: formatRuntime(vmTime.taskMs),
+                })}
+              </span>
+            }
+            testId="workvm"
+          />
+        )}
       </div>
     </Card>
   );

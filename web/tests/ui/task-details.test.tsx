@@ -225,12 +225,14 @@ describe('the tab Details', () => {
       .getAllByRole('term')
       .map((node) => node.textContent);
     expect(terms).toEqual(['Created by', 'Created', 'Last change', 'Runtime', 'Costs', 'Consumption']);
-    // what the task consumed at one glance, a link to the tab Consumption (ADR-477)
+    // what the task consumed at one glance, a link to the tab Consumption (ADR-477): the design's figure, its tokens,
+    // and quiet below it the core time, the memory peak and the sessions
     const glance = await screen.findByTestId('task.details.consumption.link');
-    expect(glance).toHaveTextContent(
-      'USD equivalent $2.62 · tokens: 6,500 · comparison value $2.50 · CPU 1 min 30 s core time · memory peak 4.0 KiB' +
-        ' · runtime 1 h 20 min',
+    expect(glance).toHaveTextContent(/^6,500 tokens$/);
+    expect(screen.getByTestId('task.details.consumption.quiet')).toHaveTextContent(
+      /^1 min 30 s core time · 4\.0 KiB peak · 2 sessions$/,
     );
+    expect(screen.getByTestId('task.details.consumption.quiet')).toHaveClass('font-mono');
     expect(glance).toHaveAttribute('href', `/o/${t.org}/t/${TASK}?tab=consumption`);
     // the ticket fields of the panel, exactly once on the page (not repeated below the header)
     expect(screen.getAllByTestId('task.fields')).toHaveLength(1);
@@ -510,8 +512,9 @@ describe('the tab Details', () => {
     expect(within(field('consumption')).getByRole('alert')).toHaveAttribute('data-code', 'unavailable');
     fail = false;
     fireEvent.click(screen.getByTestId('task.details.consumption.reload'));
-    expect(await screen.findByTestId('task.details.consumption.link')).toHaveTextContent(
-      'CPU not measured · memory peak not measured',
+    expect(await screen.findByTestId('task.details.consumption.link')).toBeInTheDocument();
+    expect(screen.getByTestId('task.details.consumption.quiet')).toHaveTextContent(
+      'CPU not measured · memory not measured',
     );
   });
 

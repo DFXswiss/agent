@@ -26,7 +26,6 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import '../../../core/i18n/lazy/workvm';
-import { WorkvmRuntime } from './WorkvmRuntime';
 
 function Facts({ vm, now }: { readonly vm: WorkvmState; readonly now: number }) {
   const { t, locale } = useI18n();
@@ -107,8 +106,6 @@ export function WorkvmPanel({
       {(panel.phase === 'running' || panel.phase === 'stopped' || panel.phase === 'deleted') && (
         <Facts vm={panel.vm!} now={now} />
       )}
-      {/* the runtime of the session's work VMs and of the task's (`WorkvmRuntime`) */}
-      <WorkvmRuntime wg={wg} task={task} session={session} />
       <p className="text-xs text-gray-500" data-testid="workvm.panel.note">
         {t(panel.phase === 'none' ? 'workvm.panel.none' : 'workvm.panel.release')}
       </p>

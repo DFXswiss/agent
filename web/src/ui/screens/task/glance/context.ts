@@ -3,10 +3,10 @@
 // section 12.3b):
 // - `GlanceNow`: the glance while the hub answers it (null outside the task page, while it is read and without one).
 //   The tab "Details" takes its last step (the card "Activity") and its subagents at work (the card "Agent"); the tab
-//   "Pull requests" takes its pull requests as cards above its rows (`GlancePulls`).
-// - `GlanceListed`: the pull requests those cards list (`owner/name#n` in lower case, `glancePullKey`), whose state word
-//   and conflict state are the cards'; a row of the tab "Pull requests" of one of them leaves both out (`PullRow`).
-//   Null outside the task page and without a glance: every row shows them.
+//   "Pull requests" leads to the cards of its pull requests when it has some (`GlancePullsScreen.tsx`).
+// - `GlanceListed`: the pull requests whose state word and conflict state cards on the same page show, so that a row of
+//   `PullRow` leaves both out. No page provides it since the tab "Pull requests" is one table (the prototype's): every
+//   row shows them.
 import { createContext, useContext } from 'react';
 import type { Glance } from '../../../../core/tasks/glance';
 

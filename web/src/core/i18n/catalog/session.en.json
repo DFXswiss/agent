@@ -50,5 +50,8 @@
   "started.main": "started by the main session",
   "started.by": "started by subagent {path}",
   "overview.reachable": "reachable",
-  "overview.unreachable": "not reachable"
+  "overview.unreachable": "not reachable",
+  "overview.workvm": "Work VM time",
+  "overview.workvm.task": "{task} in the task",
+  "overview.workvm.task.running": "{task} in the task (running)"
 }

@@ -22,7 +22,7 @@
 // and wrap long values, so the tab never scrolls sideways.
 import { type ReactNode, useId } from 'react';
 import { Link } from 'react-router-dom';
-import { formatRuntime, formatUsd } from '../../../core/billing/billing';
+import { formatUsd } from '../../../core/billing/billing';
 import { parseTime } from '../../../core/encoding/time';
 import { formatNumber } from '../../../core/i18n';
 import { TimeLabel } from '../../calm/TimeLabel';
@@ -118,10 +118,10 @@ function ChargesTotal({ row }: { readonly row: TaskRow }) {
 }
 
 /**
- * What the task has consumed at one glance (ADR-477): the USD equivalent at market prices, tokens, the comparison
- * value, the CPU core time, the memory peak ("not measured" when never measured) and the runtime of its sessions, as a
- * link to the tab "Consumption" with the breakdown; read like the tab (`useConsumption`), left out when the hub refuses
- * it with `forbidden` or `not_found`.
+ * What the task has consumed at one glance (ADR-477), as the design's figure: its tokens as the link to the tab
+ * "Consumption" with the breakdown (where the USD equivalent and the comparison value stand), below it quiet and
+ * monospace the CPU core time, the memory peak ("not measured" when never measured) and the number of its sessions;
+ * read like the tab (`useConsumption`), left out when the hub refuses it with `forbidden` or `not_found`.
  */
 function ConsumptionGlance({ row }: { readonly row: TaskRow }) {
   const { t, locale } = useI18n();
@@ -142,26 +142,29 @@ function ConsumptionGlance({ row }: { readonly row: TaskRow }) {
         </span>
       )}
       {read.status === 'ready' && (
-        <Link
-          className="inline-flex min-h-11 items-center text-blue-800 hover:underline"
-          to={`/o/${encodeURIComponent(row.org_id)}/t/${encodeURIComponent(row.task_id)}?tab=consumption`}
-          data-testid="task.details.consumption.link"
-        >
-          {t('consumption.glance', {
-            equivalent: formatUsd(read.found.total.equivalent.totalMicroUsd, locale),
-            tokens: formatNumber(read.found.total.tokens, locale),
-            value: formatUsd(read.found.total.valueMicroUsd, locale),
-            cpu:
+        // the design's figure: the tokens as the link, the core time, the memory peak and the sessions quiet below it
+        <span className="flex min-w-0 flex-col items-start gap-1">
+          <Link
+            className="inline-flex min-h-11 items-center text-blue-800 hover:underline md:min-h-0"
+            to={`/o/${encodeURIComponent(row.org_id)}/t/${encodeURIComponent(row.task_id)}?tab=consumption`}
+            data-testid="task.details.consumption.link"
+          >
+            {t('consumption.glance.tokens', { tokens: formatNumber(read.found.total.tokens, locale) })}
+          </Link>
+          <span className="font-mono text-xs text-gray-500" data-testid="task.details.consumption.quiet">
+            {[
               read.found.total.cpu === null
-                ? t('consumption.not-measured')
+                ? t('consumption.glance.cpu.none')
                 : t('consumption.glance.core', { core: formatDuration(read.found.total.cpu.coreSeconds) }),
-            memory:
               read.found.total.memory === null
-                ? t('consumption.not-measured')
-                : formatBytes(read.found.total.memory.peakBytes, locale),
-            runtime: formatRuntime(read.found.total.runtimeMs),
-          })}
-        </Link>
+                ? t('consumption.glance.memory.none')
+                : t('consumption.glance.peak', { memory: formatBytes(read.found.total.memory.peakBytes, locale) }),
+              t(read.found.total.sessions === 1 ? 'consumption.glance.sessions.one' : 'consumption.glance.sessions', {
+                count: formatNumber(read.found.total.sessions, locale),
+              }),
+            ].join(' · ')}
+          </span>
+        </span>
       )}
     </Item>
   );

@@ -113,9 +113,9 @@ describe('the history tab', () => {
     ]);
     mount(t, <HistoryTab orgId={t.org} taskId={TASK} />);
     expect(screen.getByTestId('task.history.loading')).toBeInTheDocument();
-    expect(screen.getByTestId('task.history')).toHaveAttribute('aria-busy', 'true');
+    expect(screen.getByTestId('task.history.body')).toHaveAttribute('aria-busy', 'true');
     await waitFor(() => expect(screen.getByTestId('task.history.list')).toBeInTheDocument());
-    expect(screen.getByTestId('task.history')).toHaveAttribute('aria-busy', 'false');
+    expect(screen.getByTestId('task.history.body')).toHaveAttribute('aria-busy', 'false');
     // only the task's own audit actions are read
     expect(t.client.of(`GET /v1/orgs/${t.org}/audit`)[0]!.target).toContain('action=task');
     expect(screen.queryByTestId('task.history.partial')).toBeNull();

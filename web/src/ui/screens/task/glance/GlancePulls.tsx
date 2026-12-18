@@ -1,32 +1,24 @@
-// The pull requests of the task at a glance (contracts/changes/TASK-GLANCE.md): how many there are – "none yet" as
-// well – and for each its repository and number (the link to GitHub) with its title, its state (draft, open, merged,
-// closed), its author and branches, Review 1 and Review 2 on its current head, its CI and, while it is open, whether it
-// merges without a conflict and whether the hub counts it ready to merge. A merged pull request shows the stages of its
-// repository's release flow as a stepper: each branch with whether it contains the change, since when and how the hub
-// knows it, an outstanding one with the open release pull request into it, an unknown one with the hub's reason in
-// plain words; a reverted one names the pull request that took it back.
-// The head is the one place of the state word and the conflict state of the pull requests it lists (the owner's goal of
-// the task at a glance; Review 2 of #1245): while it is shown, the row of such a pull request on the tab "Pull requests"
-// leaves both out (`GlanceListed` of `context.ts`, `PullRow`) and keeps what is the tab's – the actions, the task's
-// review verdict, the migration check and the responsible person. Both render the identity through `PullName`.
-// Everything is shown as the hub answered it: the client derives no state of its own (CONTRIBUTING.md "The frontend
-// shows what the database holds"). At most `SHOWN` pull requests stand on the page (calm pages, C3); with more, "Show
-// all {n}" leads to the full list on the sub-page `/o/:org/t/:task/pulls` (C4, `GlancePullsScreen.tsx`).
+// The pull requests of the task at a glance (contracts/changes/TASK-GLANCE.md) as cards (`PullCard`) of their full list
+// `/o/:org/t/:task/pulls` (`GlancePullsScreen.tsx`), reached from the tab "Pull requests" ("Where each change is"):
+// for each its repository and number (the link to GitHub) with its title, its state (draft, open, merged, closed) as
+// the design's ring and word, its author and branches, Review 1 and Review 2 on its current head, its CI and, while it is
+// open, whether it merges without a conflict and whether the hub counts it ready to merge. A merged pull request shows
+// the stages of its repository's release flow as a stepper: each branch with whether it contains the change, since when
+// and how the hub knows it, an outstanding one with the open release pull request into it, an unknown one with the
+// hub's reason in plain words; a reverted one names the pull request that took it back. The tab itself is the one
+// table of the task's pull requests (`LinkList`), as the prototype draws it. Both render the identity through
+// `PullName`. Everything is shown as the hub answered it: the client derives no state of its own (CONTRIBUTING.md "The
+// frontend shows what the database holds").
 import { useId } from 'react';
 import { LINK_REL } from '../../../../core/chat/links';
 import { parseTime } from '../../../../core/encoding/time';
 import type { GlancePull, GlanceReview, GlanceStage } from '../../../../core/tasks/glance';
-import { Overview, OverviewList } from '../../../calm/Overview';
 import { type RingKind, RingMark } from '../../../calm/ring';
 import { TimeLabel } from '../../../calm/TimeLabel';
-import type { RowProps } from '../../../lists/WindowedList';
 import type { Tone } from '../../../calm/tone';
 import { useI18n } from '../../../i18n';
 import { PullName } from '../../../pulls/PullRow';
 import { Icon, type IconName, Pill } from './marks';
-
-/** Pull requests on the page before "Show all" (06-web.md section 12.3c, C3). */
-export const SHOWN = 10;
 
 /** The address of the full list of a task's pull requests at a glance (C4). */
 export const glancePullsPath = (org: string, task: string): string =>
@@ -279,73 +271,5 @@ export function PullCard({ pull }: { readonly pull: GlancePull }) {
       )}
       <Stages pull={pull} />
     </article>
-  );
-}
-
-const keyOf = (pull: GlancePull): string => `${pull.repo}#${pull.number}`;
-
-/** One row of the overview list: the card of the pull request. */
-function CardRow({ item }: RowProps<GlancePull>) {
-  return <PullCard pull={item} />;
-}
-
-/** The section "Pull requests" (module comment): the first `SHOWN`, and "Show all {n}" to the full list. */
-export function GlancePulls({
-  org,
-  task,
-  pulls,
-  total,
-}: {
-  readonly org: string;
-  readonly task: string;
-  readonly pulls: readonly GlancePull[];
-  readonly total: number;
-}) {
-  const { t } = useI18n();
-  const count =
-    total === 0
-      ? t('glance.pulls.count.none')
-      : total === 1
-        ? t('glance.pulls.count.one')
-        : t('glance.pulls.count.other', { count: total });
-  const merged = pulls.some((pull) => pull.stages.length > 0);
-  const headingId = useId();
-  return (
-    <section
-      className="flex min-w-0 flex-col gap-4"
-      aria-labelledby={headingId}
-      data-testid="glance.pulls"
-      data-total={total}
-    >
-      <h2
-        id={headingId}
-        className="flex flex-wrap items-baseline gap-x-2 text-lg font-bold tracking-tight text-gray-900"
-      >
-        {t('glance.pulls.heading')}
-        <span className="text-xs font-normal text-gray-500" data-testid="glance.pulls.count">
-          {count}
-        </span>
-      </h2>
-      {pulls.length === 0 ? (
-        <p className="text-sm text-gray-500" data-testid="glance.pulls.none">
-          {t('glance.pulls.none')}
-        </p>
-      ) : (
-        <>
-          {/* the calm overview (ADR-796): the first `SHOWN` and "Show all {n}" to the sub-page */}
-          <Overview total={total} limit={SHOWN} allTo={glancePullsPath(org, task)} testId="glance.pulls.overview">
-            <OverviewList
-              items={pulls}
-              getKey={keyOf}
-              Row={CardRow}
-              label={t('glance.pulls.heading')}
-              limit={SHOWN}
-              testId="glance.pulls.list"
-            />
-          </Overview>
-          {merged && <p className="text-xs text-gray-500">{t('glance.stage.note')}</p>}
-        </>
-      )}
-    </section>
   );
 }

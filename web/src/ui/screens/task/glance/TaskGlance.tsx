@@ -28,7 +28,8 @@ import { useI18n } from '../../../i18n';
 import { knownPersonName } from '../../../names/names';
 import { Actions, Question } from '../../home/Actions';
 import { RingMark } from '../../../calm/ring';
-import { BUTTON, CARD } from '../look';
+import { CARD } from '../../../calm/Card';
+import { BUTTON } from '../look';
 
 /** The question of an `answer` / `approve` record (the only ones with a text of the agent). */
 const ASKING = new Set(['answer', 'approve']);
@@ -99,7 +100,7 @@ export function GlanceWaiting({ row, glance, attention, userId, writer, assign, 
   const controls = writer && attention !== null && attention.next_action !== null;
   return (
     <section
-      className={`${CARD} gap-4 p-4`}
+      className={`${CARD} flex flex-col gap-4 p-4`}
       aria-labelledby={id}
       data-testid="glance.waiting"
       data-action={action ?? ''}

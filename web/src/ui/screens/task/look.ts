@@ -18,7 +18,9 @@ export const PAGE = `${APP_PAGE} [container-type:inline-size]`;
 export const COLUMNS =
   'grid min-w-0 grid-cols-1 items-start gap-6 [@container_(min-width:1100px)]:grid-cols-[minmax(0,2fr)_minmax(280px,1fr)]';
 
-/** A card: the surface with its line, radius 12 px, no shadow. */
+/** A card: the surface with its line, radius 12 px, no shadow. The task page and the session page draw their cards with
+ *  the shared `calm/Card.tsx`; `CARD`, `CARD_HEAD`, `CARD_TITLE`, `COUNT` and `TOOLS` stay for the pages of other areas
+ *  that still build their cards from these classes. */
 export const CARD = 'flex min-w-0 flex-col rounded-xl border border-gray-200 bg-white';
 
 /** The head of a card: its title, a count and its tools on the right (16 px inset). */
@@ -79,6 +81,3 @@ export const QUIET =
 
 /** A link in the text colour of the theme's accent, underlined only on hover. */
 export const LINK = 'inline-flex min-h-11 items-center font-medium text-blue-800 hover:underline';
-
-/** A failure in words. */
-export const ALERT = 'text-sm text-red-800';
