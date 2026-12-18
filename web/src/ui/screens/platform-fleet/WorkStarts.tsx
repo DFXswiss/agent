@@ -68,7 +68,8 @@ export function workStartsRows(devices: readonly NamedDevice[]): {
 
 /** The reasons of a wait in words, the most first, in one line that wraps ("2 wait until the disk fits · 1 waits for
  *  its turn"): every reason the hub gives stays in sight without a line of its own, so a device with all of them keeps
- *  its page calm (ADR-796); the dot is drawn by the style, never read as text. */
+ *  its page calm (ADR-796); the dot is drawn by the style with an empty alternative text (`content: '·' / ''`), so it
+ *  is no part of an item's accessible name and a screen reader never reads it. */
 function Reasons({ reasons }: { readonly reasons: readonly WorkStartReasonCount[] }) {
   const { t } = useI18n();
   const units = useUnits();
@@ -77,7 +78,7 @@ function Reasons({ reasons }: { readonly reasons: readonly WorkStartReasonCount[
       {reasons.map((item, index) => (
         <li
           key={item.code}
-          className={index > 0 ? "before:mr-1 before:text-gray-600 before:content-['·']" : undefined}
+          className={index > 0 ? "before:mr-1 before:text-gray-600 before:content-['·'_/_'']" : undefined}
           data-reason={item.reason}
           data-code={item.code}
           data-count={item.count}
