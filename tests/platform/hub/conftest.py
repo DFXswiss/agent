@@ -63,6 +63,7 @@ from agent_hub.models import access
 from agent_hub.registry import KEY_RESOLVERS, merge_mappings
 from tests.platform.contracts.harness import CONTRACTS, Contracts
 from tests.platform.hub import io_figures, statement_budget
+from tests.platform.hub.contract_checks import held
 
 with warnings.catch_warnings():
     # Starlette asks for `httpx2`; the platform extras pin httpx (00-overview.md section 4).
@@ -763,6 +764,20 @@ def query_instance(schema: Mapping[str, Any], params: httpx.QueryParams) -> dict
 
 
 def check_contract_request(request: httpx.Request) -> None:
+    """Validate a request of an INDEX endpoint against its schema (at the end of an open block of
+    `tests.platform.hub.contract_checks.contracts_after`)."""
+    if not held(lambda: _check_request(request)):
+        _check_request(request)
+
+
+def check_contract_response(response: httpx.Response) -> None:
+    """Validate a response of an INDEX endpoint against its schema (at the end of an open block of
+    `tests.platform.hub.contract_checks.contracts_after`)."""
+    if not held(lambda: _check_response(response)):
+        _check_response(response)
+
+
+def _check_request(request: httpx.Request) -> None:
     """Validate a request of an INDEX endpoint against its schema."""
     endpoint = endpoint_of(request.method, request.url.path)
     if endpoint is None or not request.extensions.get("contract", True) or endpoint.row["request"] is None:
@@ -775,7 +790,7 @@ def check_contract_request(request: httpx.Request) -> None:
         registry.validate(rel, query_instance(registry.schemas[rel], request.url.params))
 
 
-def check_contract_response(response: httpx.Response) -> None:
+def _check_response(response: httpx.Response) -> None:
     """Validate a response of an INDEX endpoint against its schema (errors against the error body)."""
     request = response.request
     endpoint = endpoint_of(request.method, request.url.path)

@@ -27,6 +27,13 @@ API_KEY = {"key": "sk-test-" + "k" * 20}
 GITHUB = {"token": "ghp_x", "login": "octo", "user_id": 7, "scopes": ["repo"], "created_at": "2026-01-01T00:00:00.000Z"}
 MAILBOX = {"imap_host": "imap.test", "imap_port": 993, "imap_user": "u", "imap_password": "p", "email": "a@b.test"}
 SUBSCRIPTION = {"token": "t", "email": None, "kind": "setup_token"}
+# Test-only plaintext markers of the second program's subscription login, no real credentials. A stored row is a sealed
+# record whose random parts (`ct`, `sig`, `salt`, `nonce`) are unpadded base64url (`A-Za-z0-9-_`); each marker holds
+# `.`, `~` and `:`, which are outside that alphabet, so it can never appear in them by chance, and the rest of the row
+# is fixed text that does not hold it. A two-character marker such as "t2" appeared there in about one run of 18.
+STORED_TOKEN = "test-only.stored~subscription:marker-0001"
+REFUSED_TOKEN = "test-only.refused~subscription:marker-0002"
+REFUSED_KEY = "has space"
 
 
 def seal(
@@ -143,27 +150,49 @@ def test_the_second_programs_credentials_are_records_under_ck(tool: Tool, hub: H
     }
     assert (account.id, "anthropic_api_key") not in hub.credentials
     code, answer = tool.run(
-        "credentials", "set-subscription", "--family", "openai", "--expires-at", "2026-12-31T12:00:00.000Z", stdin="tok"
+        "credentials",
+        "set-subscription",
+        "--family",
+        "openai",
+        "--expires-at",
+        "2026-12-31T12:00:00.000Z",
+        stdin=STORED_TOKEN,
     )
     assert (code, answer["kind"]) == (0, "openai_subscription")
+    login_body = {"token": STORED_TOKEN, "expires_at": "2026-12-31T12:00:00.000Z"}
     row = hub.credentials[(account.id, "openai_subscription")]
-    assert parse_json(open_credential(account.cred_keys[1], row["record"], account.identity.sig_public())) == {
-        "token": "tok",
-        "expires_at": "2026-12-31T12:00:00.000Z",
-    }
+    assert parse_json(open_credential(account.cred_keys[1], row["record"], account.identity.sig_public())) == login_body
     # `credentials list` shows of the subscription login only its expiry (`creds.summary`), never the token
-    code, answer = tool.run("credentials", "list")
-    assert code == 0, answer
-    listed = {row["kind"]: row for row in answer["credentials"]}
+    code, listing = tool.run("credentials", "list")
+    assert code == 0, listing
+    listed = {row["kind"]: row for row in listing["credentials"]}
     assert set(listed) == {"openai_api_key", "openai_subscription"}
     login = listed["openai_subscription"]
     assert login["status"] == "verified"
     assert set(login) - {"kind", "version", "epoch", "updated_at", "status", "author"} == {"expires_at"}
     assert login["expires_at"] == "2026-12-31T12:00:00.000Z"
-    assert "tok" not in json.dumps(login)
-    assert tool.run("credentials", "set-subscription", "--family", "openai", "--expires-at", "x", stdin="t2")[0] != 0
-    assert tool.run("credentials", "set-api-key", "--family", "openai", stdin="has space")[0] != 0
-    assert json.dumps(hub.credentials[(account.id, "openai_subscription")]).count("t2") == 0
+    assert STORED_TOKEN not in json.dumps(listing)
+
+    def stored() -> dict[str, str]:
+        return {kind: json.dumps(hub.credentials[(account.id, kind)], sort_keys=True) for kind in listed}
+
+    before = stored()
+    # a login with an expiry out of form and a key out of form are refused and store nothing: both rows stay byte for
+    # byte as they were, the login still opens to its first body, and no refused plaintext is in a row or the listing
+    code, _ = tool.run(
+        "credentials", "set-subscription", "--family", "openai", "--expires-at", "x", stdin=REFUSED_TOKEN
+    )
+    assert code != 0
+    code, _ = tool.run("credentials", "set-api-key", "--family", "openai", stdin=REFUSED_KEY)
+    assert code != 0
+    assert stored() == before
+    row = hub.credentials[(account.id, "openai_subscription")]
+    assert parse_json(open_credential(account.cred_keys[1], row["record"], account.identity.sig_public())) == login_body
+    code, after = tool.run("credentials", "list")
+    assert (code, after) == (0, listing)
+    for text in (*stored().values(), json.dumps(after)):
+        assert REFUSED_TOKEN not in text
+        assert REFUSED_KEY not in text
 
 
 def test_rotation_owed() -> None:

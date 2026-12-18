@@ -1,0 +1,388 @@
+"""The assessment of one pull request head (ADR-1658 decision 3): pure, no read, no write.
+
+In: the trusted state of the repository (`Inputs.config`, `default_branch`, `guard_removed`), the approval policy
+(`Inputs.policy`), the facts the hub built of the head (`agent_hub.automerge.conditions.Facts`, None without fresh
+ones, with the reason why in `unread`), the link's conditions and the hub's time. Out: an `contract.Assessment`.
+
+The rules of a stage, in their order:
+
+- `feature`: exactly the conditions of auto-merge (`agent_hub.automerge.conditions.CHECKS`, ADR-695, ADR-1153,
+  ADR-1276, ADR-1433) after `not_eligible`, with the same predicates - the hub's existing evaluation, not a second
+  one. `not_eligible` is no rule here but the authorization: a class of ADR-1276 or a merge order of ADR-1433 is
+  `unattended`, everything else `person_order`.
+- `release_staging` and `release_main`: `closed`, `draft`, `fork`, `release_head` (the approval policy's heads of the
+  base, `approval-policy.json` `bases.<base>.heads`), `release_reviews` (the policy's `reviews` of the base: `none`
+  does not apply, `a38` asks Review 1 and Review 2 clean at the head), `checks` (every check that ran on the head and on
+  GitHub's merge commit, and every check the trusted lifecycle requires; the hub's facts do not carry the status
+  contexts the base's ruleset requires, such as `release gate`, ADR-1658 D-6), `migrations`,
+  `not_mergeable`, `changes_requested`, `merge_method`. The authorization is always `person_order`: the release rules
+  of today let only a person merge a release pull request (CONTRIBUTING.md, "Release flow"; the policy's
+  `merge: human` of `main`), and the mandate keeps that stricter rule - the person orders it through the Agent, the hub
+  carries it out.
+- `main_direct`: `closed`, `draft`, `fork`, `checks_without_ci` (no CI is declared: a head on which nothing ran
+  passes, a check that ran must pass), `not_mergeable`, `changes_requested`, `pr_text`, `merge_method`; always
+  `person_order`.
+- `unknown`: the one rule `stage` fails: the pair of branches is not on the profile's path (`blocked`); it is
+  `unknown` when the trusted configuration did not read, so the head waits instead.
+
+Outcomes: a rule whose fact the hub did not report (None) is `unknown`, a rule whose condition is missing `fail`, else
+`pass`; `not_applicable` only where the stage asks no such rule. The verdict (contract, "Verdict"): `unknown` without
+facts; `blocked` when a failing rule is one of `PERMANENT`; `wait` when another rule fails or is unknown; else `merge`
+for `unattended` and `person` for `person_order`.
+
+Fail closed everywhere: an unknown profile, stage, policy or fact never yields `merge`.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any
+
+from agent_hub.automerge.conditions import (
+    CHECKS,
+    Conditions,
+    Facts,
+    classed,
+    dispatch_wanted,
+    first_missing,
+    method_of,
+    ready_wanted,
+)
+from agent_hub.automerge.rules.policy import Policy
+from agent_hub.mergepolicy.contract import ADR, Assessment, Rule
+from agent_hub.mergepolicy.profile import Profile, profile_of, stage_of
+
+RULES = ("release_head", "release_reviews", "checks_without_ci", "stage", "facts")
+"""The codes of the assessment's own rules (the others are reasons of `agent_hub.automerge.conditions.REASONS`)."""
+PERMANENT = frozenset({"closed", "fork", "release_base", "base_not_allowed", "protected_path", "release_head", "stage"})
+"""The rules a head can never meet once they fail: a new head, a person or a change of the trusted state is needed."""
+OBSERVATIONS = (
+    "guard_divergence",
+    "policy_path_conflict",
+    "policy_merge_agent",
+    "no_required_ci",
+)
+"""Findings that change no verdict (contract `Assessment.observations`):
+
+- `guard_divergence`: the guard's commit status (a guard workflow pinned at its own revision) and the hub's count of
+  the reviews at the head disagree - the status passes while a review is not clean, or fails while both are clean.
+- `policy_path_conflict`: the profile's release path names a head the approval policy does not admit for the base
+  (a `two_stage` repository's `develop` into `main` against `bases.main.heads`).
+- `policy_merge_agent`: the policy names `merge: agent` for a release base; the assessment keeps the stricter rule of
+  a person's order.
+- `no_required_ci`: a staged profile whose trusted lifecycle names no required workflow."""
+
+FEATURE_FIELDS: Mapping[str, str] = {
+    "draft_hold": "draft_hold",
+    "guard": "guard",
+    "review1": "review1",
+    "review2": "review2",
+    "checks": "checks",
+    "migrations": "migrations",
+    "not_mergeable": "mergeable",
+    "changes_requested": "changes_requested",
+    "pr_text": "wording",
+    "merge_criteria": "criteria",
+    "protected_path": "protected",
+    "merge_method": "merge_methods",
+    "release_base": "head_release",
+}
+"""The fact of each rule whose absence (None) makes the rule `unknown` rather than `fail`."""
+
+SOURCES: Mapping[str, tuple[str, str, str]] = {
+    "closed": ("pull_request", "ADR-695", "The pull request is closed or merged."),
+    "draft": ("pull_request", "ADR-1298", "The pull request is a draft."),
+    "fork": ("pull_request", "ADR-695", "The head is a branch of a fork."),
+    "release_base": (
+        "trusted_config",
+        "ADR-695",
+        "The base is a release branch, or the head is a branch of the release path.",
+    ),
+    "base_not_allowed": ("trusted_config", "ADR-695", "The base is not listed in auto_merge.bases."),
+    "draft_hold": ("guard", "ADR-1298", "A person holds the pull request as a draft."),
+    "guard": ("guard", "ADR-871", "The verdict on A38 of the head does not pass."),
+    "review1": ("guard", "ADR-1153", "Review 1 of exactly this head is missing or reports defects."),
+    "review2": ("guard", "ADR-1153", "Review 2 of exactly this head is missing or reports defects."),
+    "checks": ("checks", "ADR-1153", "A check of the head or of GitHub's merge commit did not run or did not pass."),
+    "migrations": ("checks", "ADR-386", "The migration status of the head does not pass."),
+    "not_mergeable": ("pull_request", "ADR-695", "GitHub does not report the head as cleanly mergeable."),
+    "changes_requested": ("pull_request", "ADR-695", "A current review requests changes."),
+    "pr_text": ("pull_request", "ADR-702", "The title or text breaks the repository's pull request text rule."),
+    "merge_criteria": ("workgroup", "ADR-695", "The workgroup's merge criteria do not hold."),
+    "protected_path": ("trusted_config", "ADR-695", "The head changes a protected path."),
+    "merge_method": ("github_rules", "ADR-1471", "GitHub allows no merge method the hub orders on the base."),
+    "approvals": ("link", "ADR-695", "The link asks for more GitHub approvals than the head has."),
+    "named_checks": ("link", "ADR-695", "A check the link names did not pass."),
+    "quiet_time": ("link", "ADR-695", "The quiet time of the link has not passed since the head's commit."),
+    "release_head": (
+        "approval_policy",
+        "ADR-871",
+        "The approval policy does not admit this head branch for the release base.",
+    ),
+    "release_reviews": ("approval_policy", "ADR-871", "The approval policy asks clean reviews of the head."),
+    "checks_without_ci": ("checks", ADR, "A check ran on the head and did not pass."),
+    "stage": ("trusted_config", ADR, "The pair of branches is on no release path of the repository's profile."),
+    "facts": ("hub_facts", "ADR-1316", "The hub has no fresh facts of the head."),
+}
+"""Per rule: where its fact comes from, the record that states it and the sentence of a failing rule."""
+
+_FEATURE_CHECKS = tuple((code, test) for code, test in CHECKS if code != "not_eligible")
+_BY_CODE: Mapping[str, Callable[[Facts, Conditions, datetime], bool]] = dict(_FEATURE_CHECKS)
+RELEASE_ORDER = (
+    "closed",
+    "draft",
+    "fork",
+    "release_head",
+    "release_reviews",
+    "checks",
+    "migrations",
+    "not_mergeable",
+    "changes_requested",
+    "merge_method",
+)
+MAIN_DIRECT_ORDER = (
+    "closed",
+    "draft",
+    "fork",
+    "checks_without_ci",
+    "not_mergeable",
+    "changes_requested",
+    "pr_text",
+    "merge_method",
+)
+
+
+@dataclass(frozen=True)
+class Inputs:
+    """Everything the assessment of one head reads (module docstring)."""
+
+    repo: str
+    number: int
+    head_ref: str
+    base_ref: str
+    default_branch: str
+    config: Mapping[str, Any] | None
+    """The normalized trusted `.github/pr-guard.json` of the default branch; `{}` without the file, None when it did
+    not read."""
+    policy: Policy | None
+    """The approval policy; None when it does not load."""
+    facts: Facts | None
+    now: datetime
+    conditions: Conditions = field(default_factory=Conditions)
+    unread: str | None = None
+    """Why there are no facts (`agent_hub.automerge.reads.READ_REASONS`), when `facts` is None."""
+    guard_pin: str | None = None
+    """The revision the repository's guard workflow pins, for the provenance only."""
+
+
+def _outcome(code: str, facts: Facts, missing: bool) -> str:
+    name = FEATURE_FIELDS.get(code)
+    if missing and name is not None and getattr(facts, name) is None:
+        return "unknown"
+    return "fail" if missing else "pass"
+
+
+def _rule(code: str, outcome: str, *, explanation: str | None = None) -> Rule:
+    source, record, failing = SOURCES[code]
+    if explanation is None:
+        explanation = failing if outcome in ("fail", "unknown") else "Holds."
+        if outcome == "not_applicable":
+            explanation = "The stage asks no such rule."
+    return Rule(code, outcome, source, record, explanation)
+
+
+def _feature_rules(facts: Facts, conditions: Conditions, now: datetime) -> tuple[Rule, ...]:
+    return tuple(_rule(code, _outcome(code, facts, test(facts, conditions, now))) for code, test in _FEATURE_CHECKS)
+
+
+def _policy_base(policy: Policy | None, repo: str, base_ref: str) -> Any:
+    if policy is None or not policy.serves(repo):
+        return None
+    return policy.rule.base(base_ref)
+
+
+def _policy_word(policy: Policy | None, repo: str, base_ref: str) -> str:
+    """The provenance word of the approval policy for the head: `unloaded`, `unserved` (the policy does not serve the
+    repository), `no_base_rule` (it serves it but names no rule of the base) or `loaded`."""
+    if policy is None:
+        return "unloaded"
+    if not policy.serves(repo):
+        return "unserved"
+    return "loaded" if policy.rule.base(base_ref) is not None else "no_base_rule"
+
+
+POLICY_TEXTS: Mapping[str, str] = {
+    "unloaded": "The approval policy does not load.",
+    "unserved": "The approval policy does not serve this repository.",
+    "no_base_rule": "The approval policy names no rule of this base.",
+}
+"""Why the policy gives no rule of the base (`_release_reviews`)."""
+
+
+def _release_head(inputs: Inputs) -> Rule:
+    if inputs.policy is None:
+        return _rule("release_head", "unknown", explanation="The approval policy does not load.")
+    base = _policy_base(inputs.policy, inputs.repo, inputs.base_ref)
+    if base is None or base.heads is None or inputs.head_ref not in base.heads:
+        return _rule("release_head", "fail")
+    return _rule("release_head", "pass")
+
+
+def _release_reviews(inputs: Inputs, facts: Facts) -> Rule:
+    base = _policy_base(inputs.policy, inputs.repo, inputs.base_ref)
+    if base is None:
+        word = _policy_word(inputs.policy, inputs.repo, inputs.base_ref)
+        return _rule("release_reviews", "unknown", explanation=POLICY_TEXTS[word])
+    if base.reviews == "none":
+        return _rule("release_reviews", "not_applicable")
+    clean = facts.review1 == "clean" and facts.review2 == "clean"
+    if clean:
+        return _rule("release_reviews", "pass")
+    return _rule("release_reviews", "unknown" if facts.review1 is None else "fail")
+
+
+def _release_rules(inputs: Inputs, facts: Facts) -> tuple[Rule, ...]:
+    rules: list[Rule] = []
+    for code in RELEASE_ORDER:
+        if code == "release_head":
+            rules.append(_release_head(inputs))
+        elif code == "release_reviews":
+            rules.append(_release_reviews(inputs, facts))
+        else:
+            rules.append(_rule(code, _outcome(code, facts, _BY_CODE[code](facts, inputs.conditions, inputs.now))))
+    return tuple(rules)
+
+
+def _main_direct_rules(inputs: Inputs, facts: Facts) -> tuple[Rule, ...]:
+    rules: list[Rule] = []
+    for code in MAIN_DIRECT_ORDER:
+        if code == "checks_without_ci":
+            rules.append(_rule(code, "pass" if facts.checks in ("success", "none") else "fail"))
+        else:
+            rules.append(_rule(code, _outcome(code, facts, _BY_CODE[code](facts, inputs.conditions, inputs.now))))
+    return tuple(rules)
+
+
+def _first(rules: tuple[Rule, ...]) -> Rule | None:
+    return next((rule for rule in rules if rule.outcome in ("fail", "unknown")), None)
+
+
+def _verdict(rules: tuple[Rule, ...], authorization: str) -> str:
+    failing = [rule for rule in rules if rule.outcome in ("fail", "unknown")]
+    if any(rule.code in PERMANENT and rule.outcome == "fail" for rule in failing):
+        return "blocked"
+    if failing:
+        return "wait"
+    return "merge" if authorization == "unattended" else "person"
+
+
+def _observations(inputs: Inputs, profile: Profile, stage: str, facts: Facts | None) -> tuple[str, ...]:
+    found: list[str] = []
+    if facts is not None and profile.guard_source == "status" and stage == "feature":
+        reviews_clean = facts.review1 == "clean" and facts.review2 == "clean"
+        if (facts.guard == "success" and not reviews_clean) or (facts.guard == "failure" and reviews_clean):
+            found.append("guard_divergence")
+    if stage in ("release_staging", "release_main"):
+        base = _policy_base(inputs.policy, inputs.repo, inputs.base_ref)
+        if base is not None and base.heads is not None and inputs.head_ref not in base.heads:
+            found.append("policy_path_conflict")
+        if base is not None and base.merge == "agent":
+            found.append("policy_merge_agent")
+    if profile.kind in ("three_stage", "two_stage") and not profile.ci_required:
+        found.append("no_required_ci")
+    return tuple(found)
+
+
+EXPLANATIONS: Mapping[str, str] = {
+    "merge": "Every rule of the stage holds and the policy lets the hub merge this head unattended.",
+    "person": "Every rule of the stage holds; the hub merges this head once a person orders it through the Agent.",
+    "wait": "The head waits for {code}: {text}",
+    "blocked": "The head can never merge as it is: {code}: {text}",
+    "unknown": "The hub has no fresh facts of the head ({code}); nothing is merged.",
+}
+
+
+def _provenance(inputs: Inputs, profile: Profile, facts: Facts | None) -> dict[str, Any]:
+    base = _policy_base(inputs.policy, inputs.repo, inputs.base_ref)
+    return {
+        "profile_reason": profile.reason,
+        "default_branch": profile.default_branch,
+        "config": "absent" if inputs.config == {} else ("unreadable" if inputs.config is None else "trusted"),
+        "guard_source": profile.guard_source,
+        "guard_pin": inputs.guard_pin,
+        "policy": _policy_word(inputs.policy, inputs.repo, inputs.base_ref),
+        "policy_merge": None if base is None else base.merge,
+        "facts_key": None if facts is None else facts.facts_key,
+        "facts_guard_source": None if facts is None else facts.guard_source,
+        "merge_order": inputs.conditions.merge_order is True,
+        "change_class": None if facts is None else facts.change_class,
+        "merge_method": None if facts is None else method_of(facts),
+    }
+
+
+def assess(inputs: Inputs) -> Assessment:
+    """The assessment of the head (module docstring)."""
+    profile = profile_of(inputs.config, inputs.default_branch, guard_removed=_guard_removed(inputs))
+    facts = inputs.facts
+    same_repo = facts is None or facts.fork is False
+    stage = stage_of(profile, inputs.head_ref, inputs.base_ref, same_repo=same_repo)
+    authorization = "person_order"
+    ready = dispatch = False
+    if facts is None:
+        code = inputs.unread or "not_read_yet"
+        rules: tuple[Rule, ...] = (_rule("facts", "unknown", explanation=f"No fresh facts of the head: {code}."),)
+        verdict = "unknown"
+    elif stage == "feature":
+        rules = _feature_rules(facts, inputs.conditions, inputs.now)
+        if inputs.conditions.merge_order is True or classed(facts):
+            authorization = "unattended"
+        verdict = _verdict(rules, authorization)
+        legacy = first_missing(facts, inputs.conditions, inputs.now, enabled=True, account=True)
+        ready = ready_wanted(facts, inputs.conditions, inputs.now, legacy)
+        dispatch = dispatch_wanted(facts, legacy)
+    elif stage in ("release_staging", "release_main"):
+        rules = _release_rules(inputs, facts)
+        verdict = _verdict(rules, authorization)
+    elif stage == "main_direct":
+        rules = _main_direct_rules(inputs, facts)
+        verdict = _verdict(rules, authorization)
+    else:
+        # a trusted configuration that did not read is a fact that did not read: `unknown`, the head waits; every other
+        # pair off the profile's path can never merge as it is
+        outcome = "unknown" if inputs.config is None else "fail"
+        text = f"{inputs.head_ref} into {inputs.base_ref}: {profile.reason}."
+        rules = (_rule("stage", outcome, explanation=text),)
+        verdict = _verdict(rules, authorization)
+    first = _first(rules)
+    # `merge` and `person` have no failing rule; every other verdict has one (`_verdict`, the facts and stage rules);
+    # a `blocked` head is explained by the first rule it can never meet, which may come after a rule it still can
+    named = next((rule for rule in rules if rule.code in PERMANENT and rule.outcome == "fail"), first)
+    explanation = (
+        EXPLANATIONS[verdict]
+        if named is None
+        else EXPLANATIONS[verdict].format(code=named.code, text=named.explanation)
+    )
+    return Assessment(
+        repo=inputs.repo,
+        number=inputs.number,
+        head_sha=None if facts is None else facts.head_sha,
+        base_ref=inputs.base_ref,
+        head_ref=inputs.head_ref,
+        profile=profile.kind,
+        stage=stage,
+        verdict=verdict,
+        authorization=authorization,
+        first_failing=None if first is None else first.code,
+        ready=ready,
+        dispatch=dispatch,
+        rules=rules,
+        explanation=explanation,
+        provenance=_provenance(inputs, profile, facts),
+        observations=_observations(inputs, profile, stage, facts),
+    )
+
+
+def _guard_removed(inputs: Inputs) -> bool:
+    return inputs.policy is not None and inputs.policy.guard_removed(inputs.repo)

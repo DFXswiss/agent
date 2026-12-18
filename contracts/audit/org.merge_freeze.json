@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/org.merge_freeze.json",
+  "title": "audit detail org.merge_freeze",
+  "description": "detail of audit rows with action org.merge_freeze: an admin froze (frozen true) or thawed every merge of the organization (ADR-1660 section 6); target_kind org. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "frozen": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "frozen"
+  ],
+  "additionalProperties": false
+}

@@ -212,7 +212,7 @@ from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.billing import credit
 from agent_hub.central import relay as central_relay
 from agent_hub.config import ModelCatalog
-from agent_hub.credentials.eligibility import is_eligible
+from agent_hub.credentials.eligibility import eligible_owners, is_eligible
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device.features import MODEL_ACCESS_ORDER
@@ -233,7 +233,7 @@ from agent_hub.subscriptions import summary
 from agent_hub.subscriptions.accounts import duplicate_owners
 from agent_hub.subscriptions.sessions import served_one
 from agent_hub.subscriptions.shared import Shared, released_in
-from agent_hub.subscriptions.store import family_reading, reading_of
+from agent_hub.subscriptions.store import family_reading, reading_of, readings_of
 from agent_hub.urgency import rule as urgency
 from agent_hub.urgency import store as urgency_store
 from agent_hub.usage.binding import online_window
@@ -630,6 +630,22 @@ class Scope:
     waiting: datetime | None = None
     """Until when the session's current order waits (`Facts.waiting`): a time of the next try keeps to it
     (`recheck`)."""
+    shared: dict[Any, Any] | None = field(default=None, repr=False, compare=False)
+    """The reads of the organizations' subscriptions the pass of `decide_again` keeps (`Pass.shared`), None outside
+    one."""
+
+
+@dataclass(frozen=True)
+class OrgReads:
+    """The organization's further subscriptions as `_shared` reads them before it judges them for one session: the
+    releases, their rows of "My subscriptions", the limits the hub keeps for them, those whose token needs a login,
+    and their newest readings by record. Nothing of it depends on the session."""
+
+    releases: list[Any]
+    rows: list[summary.Row]
+    held: dict[str, Any]
+    stale: set[Any]
+    readings: dict[UUID, dict[str, Any]]
 
 
 @dataclass(frozen=True)
@@ -769,18 +785,39 @@ def _first(*found: tuple[bool, str]) -> str | None:
     return next((reason for holds, reason in found if holds), None)
 
 
-def _shared(connection: Connection, scope: Scope) -> list[Draft]:
-    """The further subscriptions the one rule releases for the organization (ADR-788), each with the limit the hub
-    keeps centrally for it (`limits.state`) - the state "My subscriptions" shows of it."""
+def _org_reads(connection: Connection, scope: Scope) -> OrgReads:
+    """What `_shared` reads of the organization's further subscriptions, whatever session asks."""
     releases = released_in(connection, [str(scope.org)], scope.platform)
     usable = [Shared(release.id, release.owner, bool(release.pooled), release.named) for release in releases]
-    held = limits.states(connection, [str(release.id) for release in releases], scope.now)
-    stale = {row[0] for row in connection.execute(NEEDS_LOGIN, ([release.id for release in releases],)).fetchall()}
-    found = []
+    ids = [release.id for release in releases]
+    held = limits.states(connection, [str(found) for found in ids], scope.now)
+    stale = {row[0] for row in connection.execute(NEEDS_LOGIN, (ids,)).fetchall()}
     rows = summary.shared_rows(connection, usable, scope.now, scope.platform)
+    return OrgReads(releases, rows, held, stale, readings_of(connection, ids))
+
+
+def _shared(connection: Connection, scope: Scope) -> list[Draft]:
+    """The further subscriptions the one rule releases for the organization (ADR-788), each with the limit the hub
+    keeps centrally for it (`limits.state`) - the state "My subscriptions" shows of it. The reads that do not depend
+    on the session are made once per organization in a pass of `decide_again` (`Scope.shared`, `OrgReads`), and the
+    drafts with the owners the device may open once per device and model family; every read covers all subscriptions
+    in one statement (ADR-1191 section 4: no statement per subscription and session)."""
+    kept = {} if scope.shared is None else scope.shared
+    org_key = ("org", scope.org, scope.platform is None, scope.now)
+    reads = kept.get(org_key)
+    if reads is None:
+        reads = kept[org_key] = _org_reads(connection, scope)
+    releases, rows, held, stale, readings = reads.releases, reads.rows, reads.held, reads.stale, reads.readings
+    # the drafts depend on the session only by its device (eligibility) and its model's family (`subscription_state`)
+    drafts_key = ("drafts", *org_key, scope.device, scope.family)
+    if drafts_key in kept:
+        return list(kept[drafts_key])
+    owners = [release.owner for release, row in zip(releases, rows, strict=True) if row.verdict == summary.VERIFIED]
+    eligible = eligible_owners(connection, scope.device, owners)
+    found = []
     for release, row in zip(releases, rows, strict=True):
         key = str(release.id)
-        reading = reading_of(connection, release.id, release.owner, False)
+        reading = readings.get(release.id)
         windows = [] if reading is None else reading["windows"]
         kind, end = (None, None) if key not in held else (held[key].kind, held[key].until)
         exhausted = kind == limits.EXHAUSTED
@@ -789,7 +826,7 @@ def _shared(connection: Connection, scope: Scope) -> list[Draft]:
         )
         reason = _first(
             # a record the hub's verdict does not verify is in no figure of "My subscriptions", nor here
-            (row.verdict != summary.VERIFIED or not is_eligible(connection, scope.device, release.owner), NOT_ELIGIBLE),
+            (row.verdict != summary.VERIFIED or UUID(str(release.owner)) not in eligible, NOT_ELIGIBLE),
             (key in stale, TOKEN),
             (kind == limits.BLOCKED, BLOCKED),
             (until is not None, USED_UP),
@@ -798,6 +835,8 @@ def _shared(connection: Connection, scope: Scope) -> list[Draft]:
         # a deferral ends by its time: a start with nothing else waits for it
         figures, read_at = _read_at(reading)
         found.append(Draft(key, SHARED, row, reason, end if reason == DEFERRED else until, figures, read_at))
+    if scope.shared is not None:
+        kept[drafts_key] = tuple(found)
     return found
 
 
@@ -900,6 +939,13 @@ def _on_probation(since: datetime | None, placed: Sequence[tuple[datetime, bool]
     return max(tried) + limits.PROBATION_SPACING if tried else None
 
 
+def _kept(kept: dict[Any, Any], key: Any, read: Callable[[], Any]) -> Any:
+    """The read of `key` that `kept` holds, else `read` once and kept there (`Pass.shared`)."""
+    if key not in kept:
+        kept[key] = read()
+    return kept[key]
+
+
 def candidates(connection: Connection, scope: Scope) -> list[Candidate]:
     """Every candidate of a session with its reason, figure, counted placements and release, by key (module
     docstring)."""
@@ -907,15 +953,23 @@ def candidates(connection: Connection, scope: Scope) -> list[Candidate]:
     drafts += _former(connection, scope, {draft.key for draft in drafts})
     # what excludes a candidate for this session only: a model it refused, a refusal of this device's runner
     keys = [draft.key for draft in drafts]
-    marks = limits.marks(connection, keys, scope.now, model=scope.model, device=scope.device)
-    refusals = limits.refusals(connection, keys, scope.now, model=scope.model)
+    # one read of the limits that hold serves both marks; in a pass of `decide_again` the limits and the records on
+    # probation of the same keys are read once (`Scope.shared`: no decision writes a limit)
+    kept = {} if scope.shared is None else scope.shared
+    held = _kept(
+        kept, ("active", tuple(sorted(set(keys))), scope.now), lambda: limits.active(connection, keys, scope.now)
+    )
+    marks = limits.marks_in(held, model=scope.model, device=scope.device)
+    refusals = limits.refusals_in(held, model=scope.model)
     placed: dict[str, list[tuple[datetime, bool]]] = {}
     running: dict[str, list[tuple[datetime, bool]]] = {}
     for key, at, live, runs, since in connection.execute(PLACED, (keys, scope.session)).fetchall():
         placed.setdefault(key, []).append((at, bool(live)))
         if runs:
             running.setdefault(key, []).append((since, bool(live)))
-    unproven = limits.probation(connection, keys, scope.now)
+    unproven = _kept(
+        kept, ("probation", tuple(sorted(set(keys))), scope.now), lambda: limits.probation(connection, keys, scope.now)
+    )
     found = []
     for draft in drafts:
         # what excludes it for this session only counts before a deferral, which a session on it would keep
@@ -960,9 +1014,13 @@ def pool(connection: Connection, scope: Scope, *, locked: bool = True) -> tuple[
     audit chain is taken first: the transactions that place a session write audit rows before and after the decision,
     so the two locks are taken in one order everywhere and no two placements can wait for each other. Without
     `locked` nothing is locked: a look that records no placement (`changes`) holds up no other decision."""
-    if locked:
+    # in a pass of `decide_again` the transaction holds both locks after its first decision (`Scope.shared`): taking
+    # them again would change nothing
+    if locked and not (scope.shared is not None and scope.shared.get("locked")):
         connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
         connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (ACCESS_LOCK,))
+        if scope.shared is not None:
+            scope.shared["locked"] = True
     found = candidates(connection, scope)
     # only a session that runs on the subscription keeps it (no forced interruption); a session that waits on one does
     # not run on it, so the end of its wait is a new choice of the highest figure
@@ -1168,6 +1226,12 @@ class Pass:
         self._found: list[PlatformState | None] = []
         self.figures = urgency.Kept()
         self.holds = urgency_store.Holds()
+        self.shared: dict[Any, Any] | None = None
+        """While `decide_again` decides for several sessions in one transaction, what no decision writes, read once:
+        the organizations' subscriptions as `_shared` reads them (`OrgReads`), the drafts per device and model family
+        with the owners the device may open (`_shared`), an owner's own record (`has_record`) and duplicate
+        account (`_walked`), the limits and the records on probation of the same keys (`candidates`), and that the
+        transaction holds the two locks of `pool`. None outside such a pass: every decision reads them itself."""
 
     def __call__(self, connection: Connection) -> PlatformState | None:
         if not self._found:
@@ -1243,11 +1307,17 @@ def relay_online(now: datetime) -> central_relay.Online:
     return central_relay.Online(now, online_window())
 
 
-def has_record(connection: Connection, owner: UUID, kind: str) -> bool:
-    """The owner has an own (primary) record of the credential kind."""
+def has_record(connection: Connection, owner: UUID, kind: str, kept: dict[Any, Any] | None = None) -> bool:
+    """The owner has an own (primary) record of the credential kind. `kept`: the reads of a pass of `decide_again`
+    (`Pass.shared`), where the answer is read once per owner and kind - no decision writes a record."""
+    key = ("record", owner, kind)
+    if kept is not None and key in kept:
+        return bool(kept[key])
     row = connection.execute(
         "SELECT 1 FROM hub.credential WHERE owner_id = %s AND kind = %s AND is_primary", (owner, kind)
     ).fetchone()
+    if kept is not None:
+        kept[key] = row is not None
     return row is not None
 
 
@@ -1255,7 +1325,8 @@ def _own_record(connection: Connection, facts: Facts, kind: str) -> Step | None:
     """The one check of an own record of `kind` for every program (module docstring): `missing` without the owner's
     primary record, `unusable` until `RECHECK` while the session's device cannot open it (no `CK`), None when the
     device may open it - the caller decides the rest."""
-    if not has_record(connection, facts.owner, kind):
+    kept = None if facts.verified is None else facts.verified.shared
+    if not has_record(connection, facts.owner, kind, kept):
         return Step(MISSING)
     if not is_eligible(connection, facts.device, facts.owner):
         return Step(UNUSABLE, until=recheck(facts.now, RECHECK, facts.waiting))
@@ -1420,7 +1491,7 @@ def _served(connection: Connection, facts: Facts, org: UUID) -> bool:
     if facts.platform is not None and facts.platform.operator_subscribed(str(org)):
         return True
     releases = released_in(connection, [str(org)], facts.platform)
-    return any(is_eligible(connection, facts.device, release.owner) for release in releases)
+    return bool(eligible_owners(connection, facts.device, [release.owner for release in releases]))
 
 
 def pool_org(connection: Connection, facts: Facts) -> UUID | None:
@@ -1509,6 +1580,7 @@ class Reader:
             self.keep,
             self.waits,
             facts.waiting,
+            shared=None if facts.verified is None else facts.verified.shared,
         )
         found, self.candidates = pool(self.connection, scope, locked=self.locked)
         return found
@@ -1787,10 +1859,11 @@ def org_outage(connection: Connection, org: UUID, now: datetime, platform: Platf
     releases = released_in(connection, [str(org)], platform)
     usable = [Shared(release.id, release.owner, bool(release.pooled), release.named) for release in releases]
     held = limits.states(connection, [str(release.id) for release in releases], now)
+    readings = readings_of(connection, [release.id for release in releases])  # one statement for all of them
     for release, row in zip(releases, summary.shared_rows(connection, usable, now, platform), strict=True):
         if row.verdict != summary.VERIFIED:
             continue
-        reading = reading_of(connection, release.id, release.owner, False)
+        reading = readings.get(release.id)
         used, until = quotas.whole_used_up([] if reading is None else reading["windows"], now)
         limit = held.get(str(release.id))
         if limit is not None and limit.kind in (limits.EXHAUSTED, limits.BLOCKED):
@@ -2099,7 +2172,11 @@ def _walked(
     if hosted is not None:
         out = pooled(reader.serves, reader.look)
     else:
-        duplicate = facts.owner in duplicate_owners(connection, [facts.owner])
+        kept = {} if facts.verified is None or facts.verified.shared is None else facts.verified.shared
+        # an owner's duplicate account is read once per pass of `decide_again` (no decision names an account)
+        duplicate = _kept(
+            kept, ("duplicate", facts.owner), lambda: facts.owner in duplicate_owners(connection, [facts.owner])
+        )
         out = _staying(reader, runs, duplicate) or walk(
             facts.preference,
             facts.settings,
@@ -2397,22 +2474,27 @@ def decide_again(
     # read before (a look of `changes`) is read again
     verified = _pass(verified, known.root_key)
     verified.holds.expect(asked)
-    for session in asked:
-        decide(
-            connection,
-            session,
-            now,
-            trigger=trigger,
-            catalog=known.catalog,
-            root_key=known.root_key,
-            again=True,
-            adopting=adopting,
-            effects=effects,
-            notices=notices,
-            verified=verified,
-            raised_from=raised_from,
-            after_answer=after_answer,
-        )
+    # the organizations' subscriptions are read once for all of them, in this transaction only (`Pass.shared`)
+    verified.shared = {}
+    try:
+        for session in asked:
+            decide(
+                connection,
+                session,
+                now,
+                trigger=trigger,
+                catalog=known.catalog,
+                root_key=known.root_key,
+                again=True,
+                adopting=adopting,
+                effects=effects,
+                notices=notices,
+                verified=verified,
+                raised_from=raised_from,
+                after_answer=after_answer,
+            )
+    finally:
+        verified.shared = None
     return asked
 
 

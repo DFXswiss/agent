@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-merge-grant-revoke-post.request.json",
+  "title": "POST /v1/workgroups/{wg}/merge-grants/{grant}/revoke request",
+  "description": "POST /v1/workgroups/{wg}/merge-grants/{grant}/revoke carries no body (ADR-1660): an admin of the organization revokes the grant; a revoked grant stays revoked.",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}
