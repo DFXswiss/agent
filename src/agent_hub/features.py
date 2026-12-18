@@ -172,7 +172,7 @@ nothing. No route is behind it."""
 HUB_PR_ORCHESTRATION = "hub_pr_orchestration"
 """The shadow of the hub's pull request orchestration (ADR-1661 step 2, `agent_hub.prflow.jobs`): the job
 `prflow.shadow` plans the intents of every pull request of the coordinated core repositories and records them in
-`hub.pr_flow_intent`. It writes nothing on GitHub, tells no device and starts no session. Off, the job reads and writes
+`hub.core_pull_intent`. It writes nothing on GitHub, tells no device and starts no session. Off, the job reads and writes
 nothing. No route is behind it."""
 FEATURES = (
     WORK_MANAGEMENT,

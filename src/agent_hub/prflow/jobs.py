@@ -10,7 +10,8 @@ longer than one decision (ADR-1191 section 3). A pass:
 2. takes the repository's release chain from `core_repos.json` (`agent_hub.pulls.core_repos`, by name or alias);
    a repository the file does not name is skipped (`unchained`), never planned on a guessed chain;
 3. asks the assessor for exactly the view's head (`assessors.Assessor`); an assessment of another head is dropped, and
-   an assessor that fails counts as no assessment (`assessor_failed`), so the planner plans only what needs none -
+   an assessor that fails - also on a statement of its own, which a savepoint rolls back - counts as no assessment
+   (`assessor_failed`), so the planner plans only what needs none -
    the cancellation of a head the pull request left, and the explaining status `assessment_pending`;
 4. reads what the hub recorded (`store.read_done`), plans (`plan.plan`) with the pass's write budget `WRITE_BUDGET`, and
    records the planned intents; deferred intents are planned again by a later pass.
@@ -87,7 +88,9 @@ def decide(
         return "unchained", 0, 0
     outcome = "planned"
     try:
-        assessment = assessor.assess(connection, pull)
+        # a savepoint: a statement of the assessor that fails rolls back to here, so the decision goes on
+        with connection.transaction():
+            assessment = assessor.assess(connection, pull)
     except Exception:  # an assessor's failure is no assessment: plan only what needs none
         LOG.exception("prflow.shadow assessor repo=%s number=%d failed", repo_id, number)
         assessment, outcome = None, "assessor_failed"

@@ -149,7 +149,7 @@ The job of step 2 runs outside every request, each pull request in a statement o
 
 ## Addendum: step 2 as built (pull request #1666)
 
-- The job `prflow.shadow` (`agent_hub.prflow.jobs`) runs every minute while the switch `hub_pr_orchestration` is on; the switch ships off in every environment (`src/agent_hub/features.json`).
+- The job `prflow.shadow` (`agent_hub.prflow.jobs`) runs every minute while the switch `hub_pr_orchestration` is on; the switch is set in `src/agent_hub/features.json`.
 - A pass plans at most 200 open pull requests of the listed, coordinated core repositories, going on after the last one of the pass before, and at the start of a cycle those closed or merged within the last hour, so their runs are cancelled once.
 - Each pull request is decided in a transaction of its own; a failure is logged with its repository row and number, rolled back, and the pass goes on.
 - The view is the reader's reconciled row of `hub.core_pull` (ADR-1137), so the job never acts on a single delivery.
@@ -157,7 +157,7 @@ The job of step 2 runs outside every request, each pull request in a statement o
 - The release chain comes from `core_repos.json` by name or alias; a repository it does not name is skipped, never planned on a guessed chain.
 - The assessor is asked for exactly the view's head; an assessment of another head is dropped, and an assessor that fails counts as none, so the plan only shrinks.
 - Until step 3 the assessor is `Unassessed`: the job records only the cancellation of a head a pull request left or of a closed one, and the status `assessment_pending`.
-- The planned intents are recorded once per organization and key in `hub.pr_flow_intent` (mode `shadow`); a recorded intent counts as carried out when it was recorded, since nothing carries it out, so the planner never records a second transition before the reader's row catches up.
+- The planned intents are recorded once per organization and key in `hub.core_pull_intent` (mode `shadow`); a recorded intent counts as carried out when it was recorded, since nothing carries it out, so the planner never records a second transition before the reader's row catches up.
 - The job writes nothing on GitHub, tells no device and starts no session; the writer may only read and insert the table.
 - Each statement is measured within 100 ms on every call at a volume above the real one (`tests/platform/hub/prflow/test_shadow_timing.py`).
 

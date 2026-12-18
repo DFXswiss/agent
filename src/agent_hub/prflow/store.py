@@ -1,4 +1,4 @@
-"""The reads and the one write of the shadow job (ADR-1661 step 2): `hub.core_pull` in, `hub.pr_flow_intent` out.
+"""The reads and the one write of the shadow job (ADR-1661 step 2): `hub.core_pull` in, `hub.core_pull_intent` out.
 
 - `candidates`: the pull requests a pass plans - the open pull requests of listed, coordinated core repositories in the
   order of their repository and number after a position, and at the start of a cycle those closed or merged within
@@ -61,18 +61,18 @@ _PULL = (
     " p.ci <> 'none',"
     " (SELECT (f.facts->>'fork')::boolean FROM hub.core_pull_facts f"
     "   WHERE f.repo_id = p.repo_id AND f.number = p.number AND f.head_sha = p.head_sha),"
-    " (SELECT i.head_sha FROM hub.pr_flow_intent i WHERE i.repo_id = p.repo_id AND i.number = p.number"
+    " (SELECT i.head_sha FROM hub.core_pull_intent i WHERE i.repo_id = p.repo_id AND i.number = p.number"
     "   AND i.head_sha <> p.head_sha ORDER BY i.recorded_at DESC, i.id DESC LIMIT 1)"
     " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
     " WHERE p.repo_id = %s AND p.number = %s AND r.unlisted_at IS NULL AND r.coordinated AND r.full_name IS NOT NULL"
 )
 _DONE = (
-    "SELECT key, kind, head_sha, detail, recorded_at FROM hub.pr_flow_intent"
+    "SELECT key, kind, head_sha, detail, recorded_at FROM hub.core_pull_intent"
     " WHERE repo_id = %s AND number = %s AND head_sha = ANY(%s) AND org_id = %s"
     " ORDER BY recorded_at, id LIMIT %s"
 )
 _RECORD = (
-    "INSERT INTO hub.pr_flow_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
+    "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
     " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (org_id, key) DO NOTHING"
 )
 

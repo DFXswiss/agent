@@ -2,7 +2,7 @@
 `agent_hub.prflow.jobs`, `agent_hub.prflow.store`, `agent_hub.prflow.assessors`).
 
 The reader's rows (`hub.core_repo`, `hub.core_pull`, `hub.core_pull_facts`) are seeded as the reader writes them;
-the job plans with the pure planner and records into `hub.pr_flow_intent`. Covered: the switch, idempotent passes, a
+the job plans with the pure planner and records into `hub.core_pull_intent`. Covered: the switch, idempotent passes, a
 moved head and a closed pull request (revalidation against the reader's newest row), an unknown fork state, stale and
 failing assessors, a pull request whose decision fails, repositories that are no longer listed or have no chain, a
 recorded transition the view has not caught up with, and the writer's rights on the table.
@@ -103,8 +103,8 @@ def _move(owner: psycopg.Connection[Any], repo: UUID, number: int, head: str, at
 
 def _intents(owner: psycopg.Connection[Any], number: int | None = None) -> list[tuple[str, str, dict[str, Any]]]:
     rows = owner.execute(
-        "SELECT kind, head_sha, detail FROM hub.pr_flow_intent"
-        " WHERE (%s::integer IS NULL OR number = %s) ORDER BY recorded_at, id",
+        "SELECT kind, head_sha, detail FROM hub.core_pull_intent"
+        " WHERE (%s::integer IS NULL OR number = %s) ORDER BY recorded_at, kind, head_sha",
         (number, number),
     ).fetchall()
     return [(str(row[0]), str(row[1]), dict(row[2])) for row in rows]
@@ -136,6 +136,14 @@ class Fixed:
 class Failing:
     def assess(self, connection: Any, pull: store.Pull) -> Assessment | None:
         raise RuntimeError("the decision engine is down")
+
+
+class FailingSql:
+    """An assessor whose own statement fails in the database: without a savepoint it would abort the transaction."""
+
+    def assess(self, connection: Any, pull: store.Pull) -> Assessment | None:
+        connection.execute("SELECT 1 / 0")
+        return None
 
 
 def test_off_the_job_reads_and_writes_nothing(
@@ -211,6 +219,7 @@ def test_review_orders_follow_the_assessment(hub_pool: Pool, owner: psycopg.Conn
     _pull(owner, _repo(owner), 7)
     jobs.ASSESSOR[0] = Fixed(review1="missing", review2="missing", light="missing")
     jobs.sweep(_context(hub_pool, clock))
+    clock.advance(60)
     jobs.ASSESSOR[0] = Fixed(review2="missing", light="missing")
     jobs.sweep(_context(hub_pool, clock))
     assert [kind for kind, _, _ in _intents(owner)] == ["review_1", "status", "ci_dispatch", "status"]
@@ -234,6 +243,15 @@ def test_a_failing_assessor_plans_only_what_needs_no_assessment(
     jobs.ASSESSOR[0] = Failing()
     assert jobs.sweep(_context(hub_pool, clock)) == {"assessor_failed": 2, "recorded": 2}
     assert {detail["description"] for _, _, detail in _intents(owner)} == {"assessment_pending"}
+
+
+def test_an_assessor_failing_in_the_database_still_counts_as_none(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    _pull(owner, _repo(owner), 7)
+    jobs.ASSESSOR[0] = FailingSql()
+    assert jobs.sweep(_context(hub_pool, clock)) == {"assessor_failed": 1, "recorded": 1}
+    assert _intents(owner) == [("status", HEAD, {"description": "assessment_pending"})]
 
 
 def test_a_failing_decision_rolls_back_and_the_pass_goes_on(
@@ -276,11 +294,11 @@ def test_unlisted_and_unchained_repositories_are_skipped(
 def test_the_writer_may_only_read_and_insert(writer: psycopg.Connection[Any], owner: psycopg.Connection[Any]) -> None:
     repo = _repo(owner)
     owner.execute(
-        "INSERT INTO hub.pr_flow_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
+        "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
         " VALUES (%s, %s, %s, 7, %s, 'status', %s, 'shadow', '{}', now())",
         (uuid7(), ORG, repo, HEAD, "c" * 64),
     )
-    for statement in ("UPDATE hub.pr_flow_intent SET number = 8", "DELETE FROM hub.pr_flow_intent"):
+    for statement in ("UPDATE hub.core_pull_intent SET number = 8", "DELETE FROM hub.core_pull_intent"):
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             writer.execute(statement)
 
@@ -294,7 +312,7 @@ def test_the_table_refuses_rows_out_of_form(owner: psycopg.Connection[Any], colu
     row = {"kind": "status", "key": "c" * 64, "mode": "shadow", "head_sha": HEAD, "detail": "{}", column: value}
     with pytest.raises(psycopg.errors.CheckViolation):
         owner.execute(
-            "INSERT INTO hub.pr_flow_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail,"
+            "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail,"
             " recorded_at) VALUES (%s, %s, %s, 7, %s, %s, %s, %s, %s, now())",
             (uuid7(), ORG, repo, row["head_sha"], row["kind"], row["key"], row["mode"], row["detail"]),
         )

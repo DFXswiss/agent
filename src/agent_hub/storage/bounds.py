@@ -516,7 +516,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "at most one per pull request, head, kind and session the guard of open pull requests ordered, and one"
             " `gave_up` per pull request and head (ADR-1517)",
         ),
-        "pr_flow_intent": (
+        "core_pull_intent": (
             "record",
             "at most one per organization and intent key: per pull request and head a few dozen intents of the shadow"
             " of the hub's pull request orchestration (ADR-1661)",

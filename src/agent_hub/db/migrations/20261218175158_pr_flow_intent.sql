@@ -14,7 +14,7 @@
 -- never a name of a person, a title, a path or a text. The writer may only read and insert; the row is never changed
 -- or deleted (E-66), and `hub.keep_row()` keeps any change the owner makes.
 
-CREATE TABLE hub.pr_flow_intent (
+CREATE TABLE hub.core_pull_intent (
   id           uuid        PRIMARY KEY,
   org_id       uuid        NOT NULL,
   repo_id      uuid        NOT NULL REFERENCES hub.core_repo (id),
@@ -29,11 +29,11 @@ CREATE TABLE hub.pr_flow_intent (
   recorded_at  timestamptz NOT NULL
 );
 
-CREATE UNIQUE INDEX pr_flow_intent_key ON hub.pr_flow_intent (org_id, key);
-CREATE INDEX pr_flow_intent_pull ON hub.pr_flow_intent (repo_id, number, head_sha, recorded_at);
+CREATE UNIQUE INDEX core_pull_intent_key ON hub.core_pull_intent (org_id, key);
+CREATE INDEX core_pull_intent_pull ON hub.core_pull_intent (repo_id, number, head_sha, recorded_at);
 
-REVOKE ALL ON hub.pr_flow_intent FROM PUBLIC;
-GRANT SELECT, INSERT ON hub.pr_flow_intent TO {writer};
+REVOKE ALL ON hub.core_pull_intent FROM PUBLIC;
+GRANT SELECT, INSERT ON hub.core_pull_intent TO {writer};
 
-CREATE TRIGGER pr_flow_intent_history AFTER UPDATE OR DELETE ON hub.pr_flow_intent
+CREATE TRIGGER core_pull_intent_history AFTER UPDATE OR DELETE ON hub.core_pull_intent
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('org', 'org_id', 'id', '', '', '');

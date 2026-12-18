@@ -20,5 +20,5 @@ These five are pure: no database, no GitHub call, no clock of its own.
 
 - `store`, `assessors`, `jobs`: the shadow of ADR-1661 step 2. The job `prflow.shadow` runs only while the switch
   `hub_pr_orchestration` is on; it reads the hub's own tables, plans with the modules above and records the intents in
-  `hub.pr_flow_intent`. It never writes on GitHub, tells no device and starts no session.
+  `hub.core_pull_intent`. It never writes on GitHub, tells no device and starts no session.
 """

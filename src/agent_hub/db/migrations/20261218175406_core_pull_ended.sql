@@ -1,4 +1,4 @@
--- 20261218175406_core_pull_ended: a partial index of the closed and merged core pull requests by their close, for the shadow job of ADR-1661
+-- 20261218175406_core_pull_ended: partial indexes of the closed and merged core pull requests by their close and of the open ones by repository and number, for the shadow job of ADR-1661
 -- transaction: none
 --
 -- The shadow job of the hub's pull request orchestration (`agent_hub.prflow.store.candidates`, ADR-1661 step 2) plans a
@@ -13,3 +13,9 @@
 
 DROP INDEX CONCURRENTLY IF EXISTS hub.core_pull_ended;
 CREATE INDEX CONCURRENTLY core_pull_ended ON hub.core_pull (closed_at, repo_id, number) WHERE state <> 'open';
+
+-- The open pull requests in the order of their repository and number, for the paged read of the open candidates: the
+-- unique key (`repo_id`, `number`) alone would step through every closed and merged row below the position, a set
+-- that only grows (KONZEPT E-66).
+DROP INDEX CONCURRENTLY IF EXISTS hub.core_pull_open_number;
+CREATE INDEX CONCURRENTLY core_pull_open_number ON hub.core_pull (repo_id, number) WHERE state = 'open';
