@@ -1047,7 +1047,10 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
     `web`: Node 24, `npm ci`, `npm run build:check`, `npm run lint`, `npm run typecheck`, `npm run build`; `vitest`: Node 24, `npm ci`, `npm run test:coverage` (Vitest thresholds; one worker per core)
 - Workflow: `platform-web-e2e.yml`
   - Trigger: manual on any branch (ADR-854, ADR-863); on the newest staging head also called by `release suites` on the push to `staging` or on the release gate's fallback dispatch of `release suites` ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 9); a staging head from before `release suites` gets it dispatched on its own by the release gate (section 8)
-  - Jobs: `e2e`: a `postgres:16` container started in the host network on 127.0.0.1:55432 for the real hub (no service container, so no Docker port proxy copies its round trips), `npm run test:coverage`, `npx playwright install --with-deps chromium`, `npm run test:e2e` (merged monocart gate and volume gate in the global teardown); far longer than ten minutes, so never started by a pull request, a label, a schedule or a push other than the push to `staging` (the trigger above)
+  - Jobs: `e2e`
+    - a `postgres:16` container started in the host network on 127.0.0.1:55432 for the real hub (no service container, so no Docker port proxy copies its round trips)
+    - `npm run test:coverage`, `npx playwright install --with-deps chromium`, `npm run test:e2e` (merged monocart gate and volume gate in the global teardown)
+    - far longer than ten minutes, so never started by a pull request, a label, a schedule or a push other than the push to `staging` (the trigger above)
 - Workflow: `test.yml`
   - Trigger: manual on any branch (ADR-863); on the newest staging head also called by `release suites` on the push to `staging` or on the release gate's fallback dispatch of `release suites` ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 9); a staging head from before `release suites` gets it dispatched on its own by the release gate (section 8)
   - Jobs: `shard`: four shards of the legacy suite with coverage (7 minutes each); `timing`: the tests marked `timing` without coverage (7 minutes); `pytest`: runs unless cancelled, fails when a shard or `timing` did not pass, combines the coverage and checks `fail_under`
