@@ -1,6 +1,6 @@
 {
   "title": "Repositories",
-  "intro": "Der Zustand der Kern-Repositories, vom Hub aus GitHub aktuell gehalten: offene Pull Requests sind die aus einem Feature-Branch nach develop (ohne develop: in den Standard-Branch). Release-Pull-Requests werden nicht gezählt.",
+  "all.open": "Alle Repositorys",
   "loading": "Übersicht wird gelesen…",
   "failed": "Die Übersicht konnte nicht gelesen werden: {error}",
   "empty": "Der Hub führt für diese Organisation kein Kern-Repository.",
@@ -19,7 +19,6 @@
   "column.red": "Rote CI",
   "column.ready": "Bereit zum Merge",
   "column.issues": "Issues",
-  "column.ci": "CI develop / staging / main",
   "column.read": "Gelesen",
   "total": "Total",
   "ci.success": "grün",

@@ -1,6 +1,6 @@
 {
   "title": "Repositories",
-  "intro": "The state of the core repositories, kept current by the hub from GitHub: open pull requests are those from a feature branch into develop (the default branch where there is no develop). Release pull requests are not counted.",
+  "all.open": "All repositories",
   "loading": "Reading the overview…",
   "failed": "The overview could not be read: {error}",
   "empty": "The hub lists no core repository for this organization.",
@@ -19,7 +19,6 @@
   "column.red": "Red CI",
   "column.ready": "Ready to merge",
   "column.issues": "Issues",
-  "column.ci": "CI develop / staging / main",
   "column.read": "Read",
   "total": "Total",
   "ci.success": "green",
