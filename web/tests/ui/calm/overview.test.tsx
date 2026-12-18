@@ -295,6 +295,46 @@ describe('ResponsiveTable', () => {
     expect(screen.getAllByTestId('wide.table.row')).toHaveLength(2);
   });
 
+  it('stands in a white rounded frame with a tinted header and 52 px rows from md when framed', () => {
+    mount(
+      <ResponsiveTable label="Repos" columns={COLUMNS} rows={subs(2)} getKey={getKey} framed testId="framed.table" />,
+    );
+    const frame = screen.getByTestId('framed.table.frame');
+    // a frame that clips the corners, never a scroll box, and no region to scroll by keyboard
+    expect(frame.className).toContain('md:rounded-lg md:border md:border-gray-200 md:bg-white');
+    expect(frame.className).toContain('md:overflow-hidden');
+    expect(frame.className).not.toContain('overflow-x');
+    expect(frame).not.toHaveAttribute('data-scroll-ok');
+    expect(screen.queryByRole('region')).toBeNull();
+    expect(within(frame).getByRole('table', { name: 'Repos' })).toBe(screen.getByTestId('framed.table'));
+    expect(screen.getAllByRole('columnheader')[0]!.className).toContain('bg-gray-100');
+    const rows = screen.getAllByTestId('framed.table.row');
+    expect(rows[0]!.className).toContain('md:h-[52px]');
+    // below md the rows stay stacked cards
+    expect(rows[0]!.className).toContain('flex-col');
+    expect(within(rows[0]!).getAllByRole('cell')[0]!.className).toContain('md:px-4');
+  });
+
+  it('ignores framed beside scroll: the scroll frame alone, without the framed look', () => {
+    mount(
+      <ResponsiveTable
+        label="Devices"
+        columns={COLUMNS}
+        rows={subs(2)}
+        getKey={getKey}
+        scroll
+        framed
+        testId="wide.table"
+      />,
+    );
+    const frame = screen.getByRole('region', { name: 'Devices' });
+    expect(frame).toBe(screen.getByTestId('wide.table.frame'));
+    expect(frame).toHaveAttribute('data-scroll-ok', '');
+    expect(frame.className).not.toContain('md:rounded-lg');
+    expect(screen.getAllByRole('columnheader')[0]!.className).not.toContain('bg-gray-100');
+    expect(screen.getAllByTestId('wide.table.row')[0]!.className).not.toContain('md:h-[52px]');
+  });
+
   it('ends with a footer row in its own row group that no order moves, a card of its filled cells below md', () => {
     const footer = { label: 'Total', cells: { name: 'All', share: '3 subscriptions', id: 'KEYS' } };
     const view = mount(
