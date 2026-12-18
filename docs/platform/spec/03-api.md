@@ -1456,6 +1456,7 @@ its own and no platform access) and `load_unknown` (no device reports its load: 
 no fresh load score, ADR-819 §6) and `device_outdated` (the task's model is chosen and no device of the workgroup
 announced `task.model`: a device must be updated or the model cleared) → `waiting_for_device`; `credit_exhausted` (KOR-31: the org's credit is used up and
 only platform devices could take it) → `waiting_for_credit`.
+For the session of an active monitor, `keys_pending` also covers devices without a wrap of a workgroup key epoch its sealed check or newest state names, while an online device holds them all (`agent_hub.monitor.keys`, ADR-940 §5).
 A new VM also needs, when the device reports
 `disk_free_mib`, at least 20480 MiB free.
 The device state no longer sends `vm_new_allowed` (absent = a new VM is
