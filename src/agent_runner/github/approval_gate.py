@@ -49,10 +49,12 @@ withdrawn (`withdraw`: a `failure` naming the failed read), and for every pull r
 cannot be read (`withdraw_repo`). Only where the App cannot write at all (no token) does a success stay until the
 next round that can.
 
-**Held CI runs** (`release`): with `release_held_runs` (off in the shipped policy until the guards stop approving,
-ADR-871 section 8) the gate approves the initial `pull_request` runs of the head that GitHub holds for a fork
-(`action_required`, `run_attempt` 1) once the base needs no reviews or Review 1 of the head exists (ADR-692), never a
-workflow `never` names, never a run of another commit. It never dispatches, re-runs or cancels a run.
+**Held CI runs** (`release`): with `release_held_runs` (on in the shipped policy since the hub-only merge of
+2026-12-18, ADR-871 section 8) the gate approves the initial `pull_request` runs of the head that GitHub holds for a
+fork (`action_required`, `run_attempt` 1) once the base needs no reviews or Review 1 of the head exists (ADR-692), never
+a workflow `never` names, never a run of another commit - and only in a repository `a38.guard_removed` names (`judge`):
+no guard workflow runs there, so the gate is the held runs' only approver, while a repository whose guard still runs
+keeps its guard's `workflow_approval` and never gets a second approver. It never dispatches, re-runs or cancels a run.
 
 **Identity** (`apps`): only an organization's GitHub App record whose installation names the repository's owner
 (ADR-681) - never a person's token, so the gate spends the App installation's own quota and a person's never. Without
@@ -802,7 +804,10 @@ async def judge(
     _keep(gate.heads, (repo.lower(), facts.head_sha), number)
     _keep(gate.judged, (repo.lower(), number), (facts.head_sha, gate.clock()))
     decision = evaluate(rule, facts)
-    if decision.release_runs:
+    if decision.release_runs and removed:
+        # held runs only where `a38.guard_removed` names the repository: no guard workflow runs there, so the gate is
+        # their only approver; a repository whose guard still runs keeps its guard's `workflow_approval` (module
+        # docstring, "Held CI runs")
         await release(client, gate, rule, facts)
     if facts.open:
         await publish(client, gate, policy.check_name, decision, facts)

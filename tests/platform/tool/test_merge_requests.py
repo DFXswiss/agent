@@ -161,6 +161,9 @@ def test_every_command_ends_while_the_switch_is_off(tool: Tool, hub: HubFake, ac
             ("merge", "grants", "--wg", wg),
             ("merge", "grant-revoke", uuid7(), "--wg", wg),
             ("merge", "freeze", "--org", org),
+            ("merge", "managers", "--org", org),
+            ("merge", "manager-set", "--org", org, "--person", uuid7()),
+            ("merge", "manager-end", uuid7(), "--org", org),
         ):
             before = len(hub.requests)
             found = tool.run(*argv)[1]
@@ -181,7 +184,7 @@ def test_request_confirms_the_hubs_row_then_asks_the_hub(tool: Tool, hub: HubFak
     stored = request()
     serve(hub, "GET", pull_path, 200, row())
     # ADR-1660 answers the request itself
-    serve(hub, "POST", f"/v1/workgroups/{wg}/merge-requests", 201, stored)
+    serve(hub, "POST", f"/v1/workgroups/{wg}/merge-requests", 200, stored)
     shown = tool.run("merge", "target", "https://github.com/DFXswiss/agent/pull/42", "--wg", wg)[1]
     assert shown["target"] == {
         "repo": "dfxswiss/agent",
@@ -210,7 +213,7 @@ def test_request_confirms_the_hubs_row_then_asks_the_hub(tool: Tool, hub: HubFak
 def test_a_repetition_with_its_key_sends_the_same_key(tool: Tool, hub: HubFake, wg: str, pull_path: str) -> None:
     stored = request()
     serve(hub, "GET", pull_path, 200, row())
-    serve(hub, "POST", f"/v1/workgroups/{wg}/merge-requests", 200, {"request": stored})
+    serve(hub, "POST", f"/v1/workgroups/{wg}/merge-requests", 200, stored)
     argv = ("merge", "request", PULL, "--wg", wg, "--base", "develop", "--head", HEAD, "--key", "replay-0001")
     assert tool.run(*argv)[1]["request"] == tool.run(*argv)[1]["request"] == stored
     assert [body["idempotency_key"] for body in bodies(hub, "POST", "/merge-requests")] == ["replay-0001"] * 2
@@ -218,7 +221,7 @@ def test_a_repetition_with_its_key_sends_the_same_key(tool: Tool, hub: HubFake, 
         found = tool.run("merge", "request", PULL, "--wg", wg, "--base", "develop", "--head", HEAD, "--key", key)[1]
         assert (found["error"], found["reason"]) == ("invalid_argument", "key")
     # the hub answered another target than the one confirmed: never taken as this request
-    serve(hub, "POST", f"/v1/workgroups/{wg}/merge-requests", 200, {"request": request(head_sha=NEW_HEAD)})
+    serve(hub, "POST", f"/v1/workgroups/{wg}/merge-requests", 200, request(head_sha=NEW_HEAD))
     assert tool.run(*argv)[1]["reason"] == "response_invalid"
 
 
@@ -273,7 +276,8 @@ def test_a_release_base_is_asked_only_when_confirmed(tool: Tool, hub: HubFake, w
     found = tool.run(*argv)[1]
     assert (found["error"], found["reason"]) == ("invalid_argument", "release_unconfirmed")
     stored = request(number=7, base="staging")
-    serve(hub, "POST", f"/v1/workgroups/{wg}/merge-requests", 201, {"request": stored})
+    # a wrapped answer is read as well (the one wrapped case of a request)
+    serve(hub, "POST", f"/v1/workgroups/{wg}/merge-requests", 200, {"request": stored})
     assert tool.run(*argv, "--release")[1]["request"] == stored
     # --release on another base is a mistake, never a silent request
     found = tool.run("merge", "request", PULL, "--wg", wg, "--base", "develop", "--head", HEAD, "--release")[1]
@@ -350,7 +354,14 @@ def test_list_and_show_with_the_decision_history(tool: Tool, hub: HubFake, accou
         "history_cut": False,
     }
     audit = next(r for r in hub.requests if r.path.endswith("/audit"))
-    assert audit.query == {"action": "pr.merge_request", "wg": wg, "from": TIME, "limit": "200"}
+    # the hub filters the audit to the request itself (`target`), from its creation on
+    assert audit.query == {
+        "action": "pr.merge_request",
+        "wg": wg,
+        "target": mine["id"],
+        "from": TIME,
+        "limit": "200",
+    }
     # nothing but the hub's routes was asked
     assert all(path.startswith("/v1/") for path in asked_paths(hub))
 
@@ -434,7 +445,7 @@ def test_follow_reads_the_hub_until_the_request_ended(
 def test_follow_ends_at_its_timeout_while_the_request_waits(
     tool: Tool, hub: HubFake, account: User, wg: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    waiting = request(reason="executor_unavailable")
+    waiting = request(reason="lease_expired")
     serve(hub, "GET", f"/v1/workgroups/{wg}/merge-requests", 200, {"requests": [waiting], "cut": False})
     serve_audit(hub, account, 403, {"error": "forbidden"})
     now = [0.0]
@@ -444,7 +455,7 @@ def test_follow_ends_at_its_timeout_while_the_request_waits(
     assert (found["ended"], found["followed"], found["request"]["reason"]) == (
         False,
         ["queued"],
-        "executor_unavailable",
+        "lease_expired",
     )
     assert (found["history"], found["history_refused"]) == (None, "forbidden")
     for argv in (("--timeout", "5"), ("--follow", "--timeout", "0"), ("--follow", "--timeout", "3601")):
@@ -519,21 +530,24 @@ def test_grants_are_listed_set_and_revoked(tool: Tool, hub: HubFake, account: Us
     revoked = {**given, "revoked_by": account.id, "revoked_at": TIME}
     serve(hub, "GET", path, 200, {"grants": [given], "cut": False})
     assert tool.run("merge", "grants", "--wg", wg)[1] == {"ok": True, "wg_id": wg, "grants": [given], "cut": False}
-    serve(hub, "POST", path, 201, {"grant": given})
+    # the hub says whether the caller manages them; the tool passes it on and decides nothing itself
+    serve(hub, "GET", path, 200, {"grants": [given], "cut": False, "can_manage": True})
+    assert tool.run("merge", "grants", "--wg", wg)[1]["can_manage"] is True
+    serve(hub, "POST", path, 200, given)  # the hub answers the grant itself
     person = given["person_id"]
     argv = ("merge", "grant-set", "--wg", wg, "--person", person, "--repo", "DFXswiss/agent")
     assert tool.run(*argv, "--base", "develop")[1]["grant"] == given
-    serve(hub, "POST", path, 201, {"grant": grant(base="main", release=True)})
+    serve(hub, "POST", path, 200, {"grant": grant(base="main", release=True)})  # a wrapped answer is read too
     tool.run(*argv, "--base", "main", "--release", "--until", TIME)
     assert bodies(hub, "POST", "/merge-grants") == [
         {"person_id": person, "repo": "dfxswiss/agent", "base": "develop", "release": False},
         {"person_id": person, "repo": "dfxswiss/agent", "base": "main", "release": True, "until": TIME},
     ]
-    serve(hub, "POST", f"{path}/{given['id']}/revoke", 200, {"grant": revoked})
+    serve(hub, "POST", f"{path}/{given['id']}/revoke", 200, revoked)
     assert tool.run("merge", "grant-revoke", given["id"], "--wg", wg)[1]["grant"] == revoked
     # a release base in another case is a release base, as the hub compares it
     cased = grant(base="Main", release=True)
-    serve(hub, "POST", path, 201, {"grant": cased})
+    serve(hub, "POST", path, 200, cased)
     assert tool.run(*argv, "--base", "Main", "--release")[1]["grant"] == cased
     assert bodies(hub, "POST", "/merge-grants")[-1]["release"] is True
     assert tool.run(*argv, "--base", "Main")[1]["reason"] == "release_unconfirmed"
@@ -560,6 +574,10 @@ def test_grant_refusals(tool: Tool, hub: HubFake, wg: str) -> None:
     serve(hub, "POST", path, 403, {"error": "forbidden"})
     found = tool.run(*argv, "--person", person, "--base", "develop")[1]
     assert (found["error"], found["hub_error"]) == ("hub_refused", "forbidden")
+    # the dedicated right: only a merge manager sets grants, and the hub names it
+    serve(hub, "POST", path, 403, {"error": "forbidden", "detail": {"reason": "not_merge_manager"}})
+    found = tool.run(*argv, "--person", person, "--base", "develop")[1]
+    assert (found["error"], found["hub_error"], found["reason"]) == ("hub_refused", "forbidden", "not_merge_manager")
     bad: Any
     for bad in (
         {"grants": [grant(release=True)], "cut": False},  # a release grant names only a release base
@@ -570,6 +588,7 @@ def test_grant_refusals(tool: Tool, hub: HubFake, wg: str) -> None:
         {"grants": [grant(revoked_by=uuid7(), revoked_at="later")], "cut": False},
         {"grants": ["x"], "cut": False},
         {"grants": []},
+        {"grants": [], "cut": False, "can_manage": "yes"},
     ):
         serve(hub, "GET", path, 200, bad)
         assert tool.run("merge", "grants", "--wg", wg)[1]["reason"] == "response_invalid", bad
@@ -589,13 +608,79 @@ def test_freeze_is_shown_and_set(tool: Tool, hub: HubFake, account: User, wg: st
     assert tool.run("merge", "freeze", "--org", org, "--off")[1]["freeze"] == thawed
     assert bodies(hub, "PUT", "/merge-freeze")[-1] == {"frozen": False}
     assert tool.run("merge", "freeze", "--org", "x")[1]["reason"] == "org"
+    serve(hub, "GET", path, 200, {**thawed, "can_manage": False})
+    assert tool.run("merge", "freeze", "--org", org)[1]["freeze"]["can_manage"] is False
+    serve(hub, "PUT", path, 403, {"error": "forbidden", "detail": {"reason": "not_merge_manager"}})
+    assert tool.run("merge", "freeze", "--org", org, "--on")[1]["reason"] == "not_merge_manager"
     for bad in (
         {"frozen": "yes"},
         {"frozen": True, "set_by": "x", "set_at": None},
         {"frozen": True, "set_by": None, "set_at": "now"},
+        {"frozen": True, "set_by": None, "set_at": None, "can_manage": 1},
     ):
         serve(hub, "GET", path, 200, bad)
         assert tool.run("merge", "freeze", "--org", org)[1]["reason"] == "response_invalid", bad
+
+
+def manager(**changes: Any) -> dict[str, Any]:
+    found: dict[str, Any] = {
+        "id": uuid7(),
+        "person_id": uuid7(),
+        "set_by": uuid7(),
+        "set_at": TIME,
+        "ended_by": None,
+        "ended_at": None,
+    }
+    return {**found, **changes}
+
+
+def test_merge_managers_are_listed_set_and_ended(tool: Tool, hub: HubFake, account: User, wg: str) -> None:
+    org = private_org(hub, account)
+    path = f"/v1/orgs/{org}/merge-managers"
+    live = manager()
+    ended = {**live, "ended_by": account.id, "ended_at": TIME}
+    serve(hub, "GET", path, 200, {"managers": [live], "cut": False, "can_manage": False})
+    assert tool.run("merge", "managers", "--org", org)[1] == {
+        "ok": True,
+        "org_id": org,
+        "managers": [live],
+        "cut": False,
+        "can_manage": False,
+    }
+    serve(hub, "POST", path, 201, {"manager": live})
+    assert tool.run("merge", "manager-set", "--org", org, "--person", live["person_id"])[1]["manager"] == live
+    assert bodies(hub, "POST", "/merge-managers") == [{"person_id": live["person_id"]}]
+    serve(hub, "POST", f"{path}/{live['id']}/end", 200, {"manager": ended})
+    assert tool.run("merge", "manager-end", live["id"], "--org", org)[1]["manager"] == ended
+    assert bodies(hub, "POST", "/end") == [{}]
+    # an admin's decision: the hub refuses everyone else as it is
+    serve(hub, "POST", path, 403, {"error": "forbidden"})
+    found = tool.run("merge", "manager-set", "--org", org, "--person", uuid7())[1]
+    assert (found["error"], found["hub_error"]) == ("hub_refused", "forbidden")
+    before = len(bodies(hub, "POST", "/merge-managers"))
+    for argv, reason in (
+        (("manager-set", "--org", org, "--person", "x"), "person"),
+        (("manager-set", "--org", "x", "--person", uuid7()), "org"),
+        (("manager-end", "x", "--org", org), "manager"),
+        (("manager-end", uuid7(), "--org", "x"), "org"),
+        (("managers", "--org", "x"), "org"),
+    ):
+        found = tool.run("merge", *argv)[1]
+        assert (found["error"], found["reason"]) == ("invalid_argument", reason), argv
+    assert len(bodies(hub, "POST", "/merge-managers")) == before
+    bad: Any
+    for bad in (
+        {"managers": [manager(person_id=None)], "cut": False},
+        {"managers": [manager(set_at="now")], "cut": False},
+        {"managers": [manager(ended_at="later")], "cut": False},
+        {"managers": [manager(ended_by=uuid7())], "cut": False},  # an end names its time
+        {"managers": [manager()], "cut": False, "can_manage": "no"},
+        {"managers": ["x"], "cut": False},
+        {"managers": []},
+    ):
+        serve(hub, "GET", path, 200, bad)
+        assert tool.run("merge", "managers", "--org", org)[1]["reason"] == "response_invalid", bad
+    assert all(p.startswith("/v1/") for p in asked_paths(hub))
 
 
 # --- a session never asks for a merge ---
@@ -609,6 +694,8 @@ def test_a_session_never_asks_for_or_grants_a_merge() -> None:
         ["merge", "grant-revoke", uuid7(), "--wg", wg],
         ["merge", "freeze", "--org", org, "--on"],
         ["merge", "freeze", "--org", org, "--off"],
+        ["merge", "manager-set", "--org", org, "--person", uuid7()],
+        ["merge", "manager-end", uuid7(), "--org", org],
     ):
         assert relay.refused_in_session(argv) is True, argv
     for argv in (
@@ -618,5 +705,6 @@ def test_a_session_never_asks_for_or_grants_a_merge() -> None:
         ["merge", "cancel", uuid7(), "--wg", wg],
         ["merge", "grants", "--wg", wg],
         ["merge", "freeze", "--org", org],
+        ["merge", "managers", "--org", org],
     ):
         assert relay.refused_in_session(argv) is False, argv

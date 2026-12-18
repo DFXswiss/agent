@@ -1,11 +1,18 @@
 # Playwright suite of the platform web client against the real hub (scripts/hub_test_server.py) on a throwaway
-# PostgreSQL, with the merged browser coverage gate and the volume gate of its global teardown (07-testing.md sections
-# 3 and 8). It takes far longer in one job than the ten minutes an automatic run may take (ADR-552, ADR-854), so it
-# runs only by hand, on any branch: `gh workflow run platform-web-e2e.yml --ref <branch>`, or Actions ->
-# platform-web-e2e -> Run workflow; never on a pull request, a push or a schedule. The quick web checks of a pull
-# request that touches the web client are in platform-web.yml. The one exception: on the newest staging head, once
-# per head, the release suites (platform-release-suites.yml) call it on the push to staging (ADR-1065 section 9), or
-# the release gate dispatches it (ADR-1065 section 8).
+# PostgreSQL, with the merged browser coverage gate and the volume gate (07-testing.md sections 3 and 8). It takes far
+# longer than the ten minutes an automatic run may take (ADR-552, ADR-854), so it runs only by hand, on any branch:
+# `gh workflow run platform-web-e2e.yml --ref <branch>`, or Actions -> platform-web-e2e -> Run workflow; never on a
+# pull request, a push or a schedule. The quick web checks of a pull request that touches the web client are in
+# platform-web.yml. The one exception: on the newest staging head, once per head, the release suites
+# (platform-release-suites.yml) call it on the push to staging (ADR-1065 section 9), or the release gate dispatches it
+# (ADR-1065 section 8).
+#
+# The suite runs in shards (web/e2e/shards/plan.ts): one job per shard, each on a runner of its own with its own
+# PostgreSQL and its own hubs, so no lane shares the runner's four cores with a lane of another shard (in one job all
+# lanes, the hubs, PostgreSQL and the instrumented build shared four cores: run 50335808712 ended at 90 minutes with 78
+# failures). The job `merge` proves that the shards ran every test of the whole suite exactly once and runs the gates
+# of a whole run over the merged data: the volume gate, the calm-page guard and the merged coverage gate with the raw
+# Vitest coverage of the job `vitest`. The release gate counts the suite only when every job of the run succeeded.
 name: platform-web-e2e
 
 on:
@@ -23,9 +30,56 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  e2e:
+  vitest:
+    # the raw Vitest coverage for the merged gate of the job `merge` (and Vitest's own thresholds)
+    name: e2e unit coverage
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run build:check
+      - run: npm run test:coverage
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-vitest-raw
+          path: web/node_modules/.coverage/vitest/raw
+          include-hidden-files: true
+          if-no-files-found: error
+
+  shard:
+    # One shard of web/e2e/shards/plan.ts per job; the matrix names every shard of the plan (the job `merge` fails for a
+    # shard of the plan without output, and a Vitest test compares both lists).
+    name: e2e ${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - volume-1
+          - volume-2
+          - volume-3
+          - volume-mobile-1
+          - volume-mobile-2
+          - volume-mobile-3
+          - devices-1
+          - devices-2
+          - mobile-devices
+          - mobile-iphone-devices
+          - main-1
+          - main-2
+          - performance
     env:
       AGENT_HUB_TEST_POSTGRES: postgresql://postgres:postgres@127.0.0.1:55432/postgres
       WEB_E2E_PYTHON: python
@@ -57,7 +111,7 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
       # Observability only, no durability option (scripts/ci_postgres_observe.sql): the service records its I/O and
-      # WAL flush times, lock waits and statements of 50 ms or more; its log is printed at the end of the job.
+      # WAL flush times, lock waits and statements of 50 ms or more.
       - name: Observe the test database's I/O
         working-directory: .
         run: psql "$AGENT_HUB_TEST_POSTGRES" -v ON_ERROR_STOP=1 -f scripts/ci_postgres_observe.sql
@@ -69,13 +123,57 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci
-      - run: npm run build:check
-      # the merged gate of the Playwright teardown reads the raw Vitest coverage of the same job
-      - run: npm run test:coverage
       # The image's apt source packages.microsoft.com answered 403 and was "no longer signed" on 14 December (run
       # 49248094058 of platform-runner): `apt-get update` then ends with exit code 100. No step needs a package of it.
       - name: Drop the image's packages.microsoft.com apt sources
         working-directory: .
         run: "{ grep -rlZ packages.microsoft.com /etc/apt/sources.list.d || true; } | xargs -0r sudo rm -f"
       - run: npx playwright install --with-deps chromium
-      - run: npm run test:e2e
+      - run: node e2e/shards/run.ts "${{ matrix.shard }}"
+      # also after failed tests: the job `merge` reports what the merged data says
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: e2e-shard-${{ matrix.shard }}
+          path: web/shard-out
+          if-no-files-found: error
+
+  merge:
+    # Every shard and the Vitest coverage, the complete test inventory and the gates of a whole run over the merged
+    # data; it runs also when a job before it did not pass, and then fails; a run a newer run cancelled starts no job
+    # here.
+    name: e2e merge
+    needs: [vitest, shard]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: e2e-vitest-raw
+          path: web/node_modules/.coverage/vitest/raw
+      # one directory per shard: shards/e2e-shard-<name> is renamed to shards/<name> below
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: e2e-shard-*
+          path: web/shards
+      - name: Name the shard directories
+        run: for dir in shards/e2e-shard-*; do mv "$dir" "shards/${dir#shards/e2e-shard-}"; done
+      - run: node e2e/shards/merge.ts shards
+      - name: Every shard and the Vitest coverage passed
+        if: ${{ always() }}
+        run: |
+          echo "vitest: ${{ needs.vitest.result }}, shard: ${{ needs.shard.result }}"
+          test "${{ needs.vitest.result }}" = success && test "${{ needs.shard.result }}" = success

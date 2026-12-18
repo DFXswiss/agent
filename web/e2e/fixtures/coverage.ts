@@ -1,6 +1,6 @@
 // Browser V8 coverage of the production bundle, mapped through the hidden source maps of the build onto src/.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { CoverageReport, type CoverageReportOptions } from 'monocart-coverage-reports';
 import {
   coreCoverage,
@@ -80,15 +80,18 @@ export function gateBranches(merged: readonly FileCounts[], uiUnit: readonly Fil
 /**
  * Merges the raw Vitest and Playwright data and enforces 100 % lines and branches over src/ outside the core (the core
  * is gated by Vitest's own thresholds); the branches of `src/ui/**` count from Vitest alone (decision WEB-03 18d);
- * every source of src/ must have coverage data from one of the two.
+ * every source of src/ must have coverage data from one of the two. `options.inputDir` names the raw data: Vitest's and
+ * the browser data of this run, or of every shard (`e2e/shards/merge.ts`); each must exist.
  */
 export async function mergedGate(
   options: CoverageReportOptions = mergedCoverage,
   core: CoverageReportOptions = coreCoverage,
   ui: CoverageReportOptions = uiUnitCoverage,
 ): Promise<GateResult> {
+  for (const dir of [options.inputDir ?? E2E_RAW].flat().filter((entry) => entry !== VITEST_RAW)) {
+    if (!existsSync(resolve(WEB_DIR, dir))) throw new Error(`${dir} missing: no browser coverage was collected`);
+  }
   if (!existsSync(join(WEB_DIR, VITEST_RAW))) throw new Error(`${VITEST_RAW} missing: run npm run test:coverage first`);
-  if (!existsSync(join(WEB_DIR, E2E_RAW))) throw new Error(`${E2E_RAW} missing: no browser coverage was collected`);
   const results = await new CoverageReport(options).generate();
   const summary = results!.summary;
   // Exact ratios from the counts (the reported percentages are rounded).
