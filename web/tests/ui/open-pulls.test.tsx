@@ -75,7 +75,11 @@ describe('the page "Open pull requests"', () => {
     const table = await screen.findByTestId('open-pulls.table');
     await waitFor(() => expect(within(table).getAllByTestId('open-pulls.table.row')).toHaveLength(3));
     // C14: the heading, then the summary of the hub's two figures as they are (the page sums nothing)
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Open pull requests');
+    // the compact heading "<org> · Open PRs" (or "Open PRs" while the directory names no org) and the time of the
+    // newest Agent API answer beside it
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/Open PRs$/);
+    expect(screen.getByTestId('open-pulls.read-at')).toHaveTextContent('Agent API, read');
+    expect(screen.getByTestId('open-pulls.table.frame')).toContainElement(table);
     expect(screen.getByTestId('open-pulls.overview.figure.total')).toHaveTextContent('1,234');
     expect(screen.getByTestId('open-pulls.overview.figure.uncounted')).toHaveTextContent('1');
     const rows = within(table).getAllByTestId('open-pulls.table.row');

@@ -62,6 +62,10 @@ export interface ResponsiveTableProps<T> {
   readonly scroll?: boolean;
   /** The last row, after every row whatever their order (`TableFooter`). */
   readonly footer?: TableFooter;
+  /** From `md` the table stands in a white rounded frame `<testId>.frame` with a tinted header and rows of 52 px (the
+   *  compact table of a page whose table is its whole content, the open pull request overview); below `md` the rows
+   *  stay stacked cards. Not with `scroll`. */
+  readonly framed?: boolean;
   /** The test id of the table; its rows are `<testId>.row`, cells `<testId>.cell`, sort buttons `<testId>.sort`. */
   readonly testId?: string;
 }
@@ -127,6 +131,7 @@ function Footer<T>(props: {
 export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
   const { label, columns, rows, getKey, limit = OVERVIEW_LIMIT, sort, onSort, scroll = false } = props;
   const { testId = 'calm.table', footer } = props;
+  const framed = props.framed === true && !scroll;
   const { t } = useI18n();
   const table = (
     <table
@@ -145,7 +150,9 @@ export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
                 role="columnheader"
                 scope="col"
                 {...(sorted !== null && { 'aria-sort': ARIA_SORT[sorted] })}
-                className={`border-b border-gray-200 px-3 py-2 text-xs font-medium text-gray-600 ${
+                className={`border-b border-gray-200 px-3 py-2 text-xs ${
+                  framed ? 'bg-gray-100 font-semibold text-gray-700 md:px-4 md:py-3' : 'font-medium text-gray-600'
+                } ${
                   column.align === 'end' ? 'text-right' : 'text-left'
                 } ${HEAD[column.priority ?? 1]}`}
                 data-column={column.id}
@@ -180,7 +187,9 @@ export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
             <tr
               key={getKey(row)}
               role="row"
-              className={`flex min-w-0 flex-col rounded-lg border border-gray-200 bg-white px-3 py-1 md:table-row md:rounded-none md:border-0 md:p-0 ${className}`}
+              className={`flex min-w-0 flex-col rounded-lg border border-gray-200 bg-white px-3 py-1 md:table-row md:rounded-none md:border-0 md:p-0 ${
+                framed ? 'md:h-[52px] md:[&:last-child>td]:border-b-0' : ''
+              } ${className}`}
               data-calm-item=""
               data-testid={`${testId}.row`}
               {...data}
@@ -189,7 +198,9 @@ export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
                 <td
                   key={column.id}
                   role="cell"
-                  className={`min-w-0 align-middle [overflow-wrap:anywhere] md:border-b md:border-gray-100 md:px-3 md:py-2 ${
+                  className={`min-w-0 align-middle [overflow-wrap:anywhere] md:border-b md:border-gray-100 ${
+                    framed ? 'md:px-4 md:py-0' : 'md:px-3 md:py-2'
+                  } ${
                     column.align === 'end' ? 'md:text-right' : ''
                   } ${CELL[column.priority ?? 1]}`}
                   data-testid={`${testId}.cell`}
@@ -206,6 +217,16 @@ export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
       {footer !== undefined && <Footer footer={footer} columns={columns} testId={testId} />}
     </table>
   );
+  if (framed)
+    return (
+      // the frame clips the table's corners; nothing in it is wider than the frame, so it never scrolls
+      <div
+        className="min-w-0 md:overflow-hidden md:rounded-lg md:border md:border-gray-200 md:bg-white"
+        data-testid={`${testId}.frame`}
+      >
+        {table}
+      </div>
+    );
   if (!scroll) return table;
   return (
     // a keyboard reaches the frame to scroll it; its name is the table's

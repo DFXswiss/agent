@@ -15,31 +15,51 @@
 // of the repositories page, which counts only feature branches into the counting base; neither page shows the other's.
 // The page computes nothing and keeps nothing across loads (owner rule 2026-12-10). Before the first answer it says
 // that it reads; after a failed read it shows the failure with "Reload" and no row, never a stale or false figure.
+//
+// The landing page has the compact look the owner chose on 2026-12-18: the heading "<org> · Open PRs" with the time of
+// the newest answer of the Agent API beside it - the time the page read the hub, never a claim on how fresh GitHub's
+// figures are -, the hub's summary in one line, and the framed two-column table at most 680 px wide. Besides the live
+// frames the page reads again `FALLBACK_MS` after its newest read while it is visible, through the same Agent API
+// endpoint, never while a read of it still runs.
 import '../../../core/i18n/lazy/repos';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
 import { loadOpenCounts, type OpenCount, type OpenCounts } from '../../../core/repos/openCounts';
+import { orgEntry } from '../../../core/store/slices/orgs';
 import { sendErrorCode } from '../../../core/tasks/send';
 import { FullListPage } from '../../calm/FullListPage';
 import { type Figure, Overview, OVERVIEW_LIMIT } from '../../calm/Overview';
 import { type HubReadView, ReadState } from '../../calm/ReadState';
 import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
+import { TimeLabel } from '../../calm/TimeLabel';
+import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 import { useChanges } from '../repos/hooks';
+import { useDirectory } from '../tasks/hooks';
 
 /** The address of the landing page of `org`. */
 export const openPullsPath = (org: string): string => `/o/${encodeURIComponent(org)}/open-pulls`;
 
+/** The fallback beside the live frames: the page reads again this long after its newest read, while it is visible. */
+export const FALLBACK_MS = 20_000;
+/** How often the page checks whether the fallback is due (a check sends nothing). */
+const FALLBACK_CHECK_MS = 1_000;
+
 /** The read of the counts of `org`: the answer, the code of the newest failure and "Reload". */
 export interface OpenCountsRead extends HubReadView {
   readonly answer: OpenCounts | null;
+  /** When the newest answer of the Agent API for `org` arrived (Unix milliseconds), null before the first. */
+  readonly readAt: number | null;
 }
 
-/** The counts of `org`, read again on every live frame and on "Reload"; an answer a newer read replaced is dropped. A
- *  failed read drops the rows it replaced, so no figure looks current that is not. */
+const visible = (): boolean => typeof document === 'undefined' || document.visibilityState !== 'hidden';
+
+/** The counts of `org`, read again on every live frame, on "Reload" and as the visible-only fallback; an answer a newer
+ *  read replaced is dropped. A failed read drops the rows it replaced, so no figure looks current that is not; the
+ *  time of the newest answer stays. */
 export function useOpenCounts(org: string): OpenCountsRead {
   const { app } = useAppEnv();
   const changes = useChanges(org);
@@ -48,33 +68,91 @@ export function useOpenCounts(org: string): OpenCountsRead {
     readonly org: string;
     readonly answer: OpenCounts | null;
     readonly error: string | null;
+    readonly readAt: number | null;
   } | null>(null);
+  // the reads still running (also one a newer read replaced) and when the newest started: the fallback adds no read
+  // beside a running one and none sooner than `FALLBACK_MS` after the newest
+  const running = useRef(0);
+  const started = useRef(0);
   useEffect(() => {
     let current = true;
-    loadOpenCounts(app.tasks, org).then(
-      (answer) => {
-        if (current) setState({ org, answer, error: null });
-      },
-      (failure: unknown) => {
-        if (current) setState({ org, answer: null, error: sendErrorCode(failure) });
-      },
-    );
+    running.current += 1;
+    started.current = Date.now();
+    loadOpenCounts(app.tasks, org)
+      .then(
+        (answer) => {
+          if (current) setState({ org, answer, error: null, readAt: Date.now() });
+        },
+        (failure: unknown) => {
+          if (current)
+            setState((before) => ({
+              org,
+              answer: null,
+              error: sendErrorCode(failure),
+              readAt: before?.org === org ? before.readAt : null,
+            }));
+        },
+      )
+      .finally(() => {
+        running.current -= 1;
+      });
     return () => {
       current = false;
     };
   }, [app, org, changes, again]);
+  useEffect(() => {
+    const due = () => {
+      if (!visible() || running.current > 0 || Date.now() - started.current < FALLBACK_MS) return;
+      setAgain((value) => value + 1);
+    };
+    const timer = window.setInterval(due, FALLBACK_CHECK_MS);
+    document.addEventListener('visibilitychange', due);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', due);
+    };
+  }, []);
   const reload = useCallback(() => setAgain((value) => value + 1), []);
   const mine = state?.org === org ? state : null;
-  return { answer: mine?.answer ?? null, error: mine?.error ?? null, reload };
+  return { answer: mine?.answer ?? null, error: mine?.error ?? null, readAt: mine?.readAt ?? null, reload };
 }
 
-/** The count of one repository: the number, or a dash where the hub holds none. */
+/** The count of one repository: the number, or a dash where the hub holds none (a zero the hub counts is a zero). */
 function Count({ open }: { readonly open: number | null }) {
   const { t, locale } = useI18n();
   return open === null ? (
     <span data-testid="open-pulls.absent">{t('repos.ci.absent')}</span>
   ) : (
     <>{formatNumber(open, locale)}</>
+  );
+}
+
+/** The heading: the organization's name as its directory names it, then "Open PRs"; without a name "Open PRs" alone. */
+function Heading({ org }: { readonly org: string }) {
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  const verified = useStore((state) => orgEntry(state.orgs, org).log !== null, app.store);
+  const name = useDirectory(org, verified).orgName;
+  return (
+    <h1 className="min-w-0 text-lg font-bold text-gray-900 [overflow-wrap:anywhere]" data-testid="open-pulls.title">
+      {name === null ? t('repos.open.heading.unnamed') : t('repos.open.heading', { org: name })}
+    </h1>
+  );
+}
+
+/** The time of the newest answer of the Agent API, named as such; nothing before the first. */
+function ReadAt({ at }: { readonly at: number | null }) {
+  const { t } = useI18n();
+  if (at === null) return null;
+  return (
+    <p
+      className="flex min-w-0 flex-wrap items-center gap-x-1 text-xs text-gray-600"
+      data-testid="open-pulls.read-at"
+      data-at={at}
+    >
+      <span>{t('repos.open.read-at')}</span>
+      <TimeLabel at={at} testId="open-pulls.read-at.time" />
+    </p>
   );
 }
 
@@ -98,8 +176,21 @@ function Landing({ org }: { readonly org: string }) {
   const read = useOpenCounts(org);
   const answer = read.answer;
   const columns: Column<OpenCount>[] = [
-    { id: 'repo', header: t('repos.open.column.repo'), cell: (row) => row.repo },
-    { id: 'open', header: t('repos.open.column.open'), align: 'end', cell: (row) => <Count open={row.open} /> },
+    {
+      id: 'repo',
+      header: t('repos.open.column.repo'),
+      cell: (row) => <span className="font-medium text-blue-800">{row.repo}</span>,
+    },
+    {
+      id: 'open',
+      header: t('repos.open.column.open'),
+      align: 'end',
+      cell: (row) => (
+        <span className="font-bold tabular-nums text-gray-900">
+          <Count open={row.open} />
+        </span>
+      ),
+    },
   ];
   // the summary (C14): the hub's two figures as they are (E-58)
   const figures = (counts: OpenCounts): Figure[] => [
@@ -116,11 +207,11 @@ function Landing({ org }: { readonly org: string }) {
     },
   ];
   return (
-    <main className="mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-4 p-4" data-testid="open-pulls">
-      <h1 className="text-2xl font-semibold" data-testid="open-pulls.title">
-        {t('repos.open.title')}
-      </h1>
-      <p className="text-sm text-gray-700">{t('repos.open.intro')}</p>
+    <main className="mx-auto flex w-full min-w-0 max-w-[680px] flex-col gap-3 p-4" data-testid="open-pulls">
+      <header className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <Heading org={org} />
+        <ReadAt at={read.readAt} />
+      </header>
       <Read read={read} />
       {answer !== null &&
         (answer.repos.length === 0 ? (
@@ -128,6 +219,7 @@ function Landing({ org }: { readonly org: string }) {
         ) : (
           <Overview
             figures={figures(answer)}
+            inline
             total={answer.repos.length}
             limit={OVERVIEW_LIMIT}
             allTo={`${openPullsPath(org)}/all`}
@@ -139,11 +231,15 @@ function Landing({ org }: { readonly org: string }) {
               rows={answer.repos}
               getKey={(row) => row.repo}
               limit={OVERVIEW_LIMIT}
+              framed
               rowAttributes={(row) => ({ 'data-repo': row.repo })}
               testId="open-pulls.table"
             />
           </Overview>
         ))}
+      <p className="text-xs text-gray-600" data-testid="open-pulls.intro">
+        {t('repos.open.intro')}
+      </p>
     </main>
   );
 }
