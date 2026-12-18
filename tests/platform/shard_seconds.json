@@ -894,6 +894,7 @@
   "hub/telemetry/test_routes.py": 18.2,
   "hub/telemetry/test_views.py": 0.0,
   "hub/test_director_bus.py": 6.0,
+  "hub/test_director_runner.py": 8.7,
   "hub/test_get_bounds.py": 0.6,
   "hub/test_github_budgets_view.py": 0.0,
   "hub/test_head.py": 11.2,
