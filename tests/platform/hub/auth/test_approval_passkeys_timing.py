@@ -6,7 +6,8 @@ passkeys (one below `PER_USER`) besides those the measured calls add.
 Measured: the four routes of the approval passkeys; `POST /v1/passkeys/register/finish` on each path of its changed
 `_insert_passkey` (a further passkey, a first registration through an invitation, the passkey of a recovery); and
 `DELETE /v1/me/registration`, whose release (`jobs.USER_ROWS`) now deletes approval passkeys (three per withdrawn
-registration).
+registration); since #1680, which stores their new ceremony in the commit of the proof, also
+`POST /v1/passkeys/register/begin` with `add` and `POST /v1/recovery/finish` with a valid proof of the measured user.
 
 Each call is measured as ADR-1191 section 2 says, by a timer around the hub app's whole ASGI stack (`Timer`, as in
 `tests/platform/hub/autofix/test_autofix_timing.py`): from the hand-over of the request to the app to the hand-over of
@@ -170,6 +171,25 @@ class Scene:
         body = {"assertion": self.started["assertion"]}
         return ok(self.client.post(f"{BASE}/register/begin", json=body, extensions=NO_CONTRACT))
 
+    def add_begin(self) -> Any:
+        """`POST /v1/passkeys/register/begin {add: true, assertion}`: a further sign-in passkey's ceremony."""
+        body = {"add": True, "assertion": self.started["assertion"]}
+        return ok(self.client.post("/v1/passkeys/register/begin", json=body, extensions=NO_CONTRACT))
+
+    def proof_reset(self) -> None:
+        """The measured user's recovery begun (`POST /v1/recovery/begin`), up to the finish body with its proof."""
+        hub = self.browser.hub
+        hub.clock.advance(1)
+        found = recovery_id(self.account.recovery_code)
+        started = ok(hub.anon.post("/v1/recovery/begin", json={"recovery_id": found}))
+        challenge = b64url_decode(started["challenge"]) or b""
+        signed = sign_proof(self.account.identity.sig, started["user_id"], challenge)
+        self.body = {"user_id": started["user_id"], "challenge": started["challenge"], "proof": signed}
+
+    def proof_finish(self) -> Any:
+        # the measured user's further passkeys grow `excludeCredentials` beyond the contract (`NO_CONTRACT`)
+        return ok(self.browser.hub.anon.post("/v1/recovery/finish", json=self.body, extensions=NO_CONTRACT))
+
     def approval_reset(self) -> None:
         body = {"assertion": self.proof()}
         self.started = ok(self.client.post(f"{BASE}/register/begin", json=body, extensions=NO_CONTRACT))
@@ -236,6 +256,7 @@ def prepare(
     hub = browser.hub
     # the test client has one source address; its recoveries are measured, not the limit per source
     monkeypatch.setattr(hub.app.state, "recovery_limit", recovery.SourceLimit(limit=10_000_000), raising=False)
+    monkeypatch.setattr(recovery, "PER_RECOVERY_ID", 10_000_000)  # the measured user's recoveries, 220 in a day
     account = browser.register(seed_invite(hub))
     client = browser.client(browser.login(account))
     values = {"now": hub.clock(), "others": OTHERS, "active": ACTIVE, "user": account.user_id}
@@ -256,6 +277,9 @@ def prepare(
         "POST /v1/passkeys/register/finish (further passkey)": scene.finish("/v1/passkeys/register/finish"),
         "POST /v1/passkeys/register/finish (first registration)": scene.anon_finish,
         "DELETE /v1/me/registration": scene.withdraw,
+        # #1680: the new ceremony in the commit of the proof
+        "POST /v1/passkeys/register/begin (add)": scene.add_begin,
+        "POST /v1/recovery/finish": scene.proof_finish,
         # last: each reset advances the clock by a minute
         "POST /v1/passkeys/register/finish (recovery)": scene.anon_finish,
     }
@@ -266,6 +290,8 @@ def prepare(
         "POST /v1/passkeys/register/finish (further passkey)": scene.sign_in_reset,
         "POST /v1/passkeys/register/finish (first registration)": scene.first_reset,
         "DELETE /v1/me/registration": scene.withdraw_reset,
+        "POST /v1/passkeys/register/begin (add)": scene.begin_reset,
+        "POST /v1/recovery/finish": scene.proof_reset,
         "POST /v1/passkeys/register/finish (recovery)": scene.recovery_reset,
     }
     return bench, scene

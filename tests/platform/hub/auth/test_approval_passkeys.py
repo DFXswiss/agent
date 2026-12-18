@@ -31,7 +31,7 @@ from tests.platform.hub.auth.authenticator import (
     point_of,
     seed_invite,
 )
-from tests.platform.hub.auth.test_passkeys_manage import add_passkey, assertion, proof_begin
+from tests.platform.hub.auth.test_passkeys_manage import add_passkey, assertion, proof_begin, transactions
 from tests.platform.hub.conftest import HubHarness, SignedClient
 
 BASE = "/v1/me/approval-passkeys"
@@ -140,6 +140,23 @@ def test_begin_needs_a_fresh_assertion_of_a_sign_in_passkey(
     proof = assertion(browser, approval, proof_begin(client))
     refused = client.post(f"{BASE}/register/begin", json={"assertion": proof})
     assert (refused.status_code, refused.json()["error"]) == (400, "credential_invalid")
+
+
+def test_the_ceremony_is_stored_in_the_commit_of_the_proof(
+    browser: FakeBrowser, account: Account, client: SignedClient
+) -> None:
+    """ADR-1191 section 4: the sign-in passkey's counter, the audit row of the proof and the new ceremony are one
+    transaction, so the begin waits for two flushes of the write-ahead log, not three; the consumed proof ceremony
+    stays a commit of its own before it (one attempt per challenge, also when the assertion fails)."""
+    started = proof_begin(client)
+    signed = assertion(browser, account.credential_id, started)
+    begun = client.post(f"{BASE}/register/begin", json={"assertion": signed})
+    assert begun.status_code == 200, begun.text
+    found = transactions(browser.hub, started["ceremony_id"], begun.json()["ceremony_id"], account.credential_id)
+    assert found["counter"] == found["audit"] == found["ceremony"], found
+    assert found["proof"] != found["ceremony"], found
+    again = client.post(f"{BASE}/register/begin", json={"assertion": signed})  # the consumed proof
+    assert (again.status_code, again.json()["error"]) == (400, "ceremony_invalid")
 
 
 def test_sign_in_passkeys_are_never_excluded(browser: FakeBrowser, account: Account, client: SignedClient) -> None:
