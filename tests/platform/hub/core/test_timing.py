@@ -883,8 +883,8 @@ def test_a_slow_statement_writes_one_line(
 
 def _take(collector: statement_budget.SlowStatements, owner: str, sql: str, count: int = 1) -> list[str]:
     """The `hub.statement` line(s) of the statement this test made slow on purpose (`pg_sleep` on the server), taken
-    from the collector of `every_statement_within_budget`: exactly `count` of owner `owner` and shape `sql`, else the
-    test fails; every other slow statement still fails it (`tests/platform/hub/statement_budget.py`)."""
+    from the collector of the running test (`slow_statements`): exactly `count` of owner `owner` and shape `sql`, else
+    the test fails; every other slow statement still fails it (`tests/platform/hub/statement_budget.py`)."""
     head, tail = f"hub.statement owner={json.dumps(owner)} ms=", f" sql={json.dumps(sql)}"
     return collector.take(lambda text: text.startswith(head) and text.endswith(tail), count)
 

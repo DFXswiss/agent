@@ -214,27 +214,42 @@ def every_write_audited() -> Iterator[None]:
         pytest.fail(f"successful writes left no audit row of their own (ADR-063 section 1): {sorted(added)}")
 
 
-@pytest.fixture(autouse=True)
-def every_statement_within_budget() -> Iterator[statement_budget.SlowStatements]:
-    """Priority 1 (CONTRIBUTING.md, ADR-1191): a hub statement over 100 ms in a test - in the setup of its function
-    fixtures, its call or their teardown, in any thread - fails it, naming each statement, owner and duration
-    (`tests/platform/hub/statement_budget.py`). No tolerance and no retry."""
-    collector = statement_budget.attach()
-    attached = False
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_runtest_setup(item: pytest.Item) -> Generator[None, None, None]:
+    """Priority 1 (CONTRIBUTING.md, ADR-1191): a hub statement over 100 ms in a test - in the setup of its fixtures of
+    every scope, its call or their teardown, in any thread - fails it, naming each statement, owner and duration
+    (`tests/platform/hub/statement_budget.py`). No tolerance, no retry, no opt-out. The collector is attached before the
+    first fixture is set up."""
+    statement_budget.begin(item)
+    return (yield)
+
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_runtest_call(item: pytest.Item) -> Generator[None, None, None]:
+    """The call of a test: no statement in it counts as fixture setup (`statement_budget.IN_CALL`)."""
+    statement_budget.IN_CALL.set()
     try:
-        yield collector
+        return (yield)
     finally:
-        attached = statement_budget.detach(collector)
-    statement_budget.fail_on(collector, attached=attached)
+        statement_budget.IN_CALL.clear()
+
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_runtest_teardown(item: pytest.Item, nextitem: pytest.Item | None) -> Generator[None, None, None]:
+    """After the last fixture of the test is torn down (those of a wider scope that end with it included): report its
+    slow fixture setup and fail it on every other slow statement (`statement_budget.end`)."""
+    try:
+        return (yield)
+    finally:
+        statement_budget.end(item)
 
 
 @pytest.fixture
-def slow_statements(
-    every_statement_within_budget: statement_budget.SlowStatements,
-) -> statement_budget.SlowStatements:
-    """The collector of `every_statement_within_budget`, for a test of the timing machinery that makes a statement slow
-    on purpose and takes exactly that record (`SlowStatements.take`)."""
-    return every_statement_within_budget
+def slow_statements(request: pytest.FixtureRequest) -> statement_budget.SlowStatements:
+    """The collector of the running test (`pytest_runtest_setup` above), for a test of the timing machinery that makes
+    a statement slow on purpose and takes exactly that record (`SlowStatements.take`)."""
+    item: pytest.Item = request.node
+    return item.stash[statement_budget.COLLECTOR]
 
 
 @pytest.fixture

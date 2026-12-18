@@ -1,11 +1,19 @@
 """Every slow hub statement fails the hub test that ran it (`tests/platform/hub/statement_budget.py`): the collector
 takes exactly the `hub.statement` records of the timing logger, the failure names each statement, owner and duration,
-a silenced timing logger fails, and every `hub.statement` line of a hub process's stderr fails."""
+a silenced timing logger fails, and every `hub.statement` line of a hub process's stderr fails. A slow statement inside
+a request, under any other owner, of unknown origin, in a thread without the marker, in a fixture of a wider scope or in
+the test's call fails; only a statement of fixture setup marked with `fixture_setup`, without an owner and outside the
+call is reported and not failed."""
 
 from __future__ import annotations
 
+import contextlib
+import json
 import logging
 import logging.config
+import threading
+from collections.abc import Callable, Iterator
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -132,6 +140,159 @@ def test_no_level_hides_a_slow_statement(
     finally:
         logging.disable(logging.NOTSET)
     assert slow_statements.take(lambda text: text == WRITTEN, 3) == [WRITTEN] * 3
+
+
+SLOW_SECONDS = timing.BUDGET_SECONDS + 0.076
+
+
+def _slow(sql: str) -> None:
+    """One statement over the budget, as the hub's pool reports it, in this context (figures of this process kept)."""
+    with patch.object(timing, "TIMINGS"):
+        timing.statement_done(sql, SLOW_SECONDS)
+
+
+def _line(sql: str, owner: str = timing.UNATTRIBUTED) -> str:
+    """The line `_slow(sql)` writes under `owner`."""
+    shape = timing.shape_of(sql)
+    return f"hub.statement owner={json.dumps(owner)} ms=176.0 statement={shape.digest} sql={json.dumps(shape.text)}"
+
+
+def _is(sql: str) -> Callable[[str], bool]:
+    return lambda text: text.endswith(f" sql={json.dumps(sql)}")
+
+
+@contextlib.contextmanager
+def _owner(owner: timing.Owner) -> Iterator[None]:
+    """`owner` runs the statements inside: a request of the hub (`timing.begin`) or other work of it (`attributed`)."""
+    token = timing.CURRENT.set(owner)
+    try:
+        yield
+    finally:
+        timing.CURRENT.reset(token)
+
+
+@pytest.fixture
+def marked_seed() -> Iterator[None]:
+    """A fixture whose setup and teardown write their data outside any request, marked as fixture setup."""
+    with statement_budget.fixture_setup("marked_seed"):
+        _slow("INSERT INTO seed_marked VALUES (?)")
+    yield
+    with statement_budget.fixture_setup("marked_seed"):
+        _slow("DELETE FROM seed_marked")
+
+
+@pytest.fixture
+def unmarked_seed() -> None:
+    """A fixture whose setup runs a slow statement without the marker: of unknown origin, so it fails."""
+    _slow("INSERT INTO seed_unmarked VALUES (?)")
+
+
+@pytest.fixture(
+    params=[timing.Owner("GET", "/v1/tasks/{task}"), timing.Owner("", "monitoring.rollup", "job")],
+    ids=["request", "job"],
+)
+def owned_in_marked_seed(request: pytest.FixtureRequest) -> timing.Owner:
+    """A fixture that runs a request of the hub (or a job of it) inside its marked setup: the statement has an owner,
+    so the marker does not apply."""
+    owner: timing.Owner = request.param
+    with statement_budget.fixture_setup("owned_in_marked_seed"), _owner(owner):
+        _slow("SELECT owned_in_seed")
+    return owner
+
+
+@pytest.fixture
+def thread_of_marked_seed() -> None:
+    """A fixture whose marked setup hands a statement to a thread that does not carry its context."""
+    with statement_budget.fixture_setup("thread_of_marked_seed"):
+        thread = threading.Thread(target=_slow, args=("SELECT in_thread",))
+        thread.start()
+        thread.join()
+
+
+@pytest.fixture(scope="module")
+def module_seed() -> None:
+    """A fixture of the module's scope: its setup runs in the setup of the first test that needs it, inside that
+    test's window (`pytest_runtest_setup` attaches the collector before any fixture)."""
+    _slow("INSERT INTO module_seed VALUES (?)")
+
+
+def test_a_slow_statement_inside_a_request_fails(slow_statements: statement_budget.SlowStatements) -> None:
+    with _owner(timing.Owner("GET", "/v1/tasks/{task}")):
+        _slow("SELECT in_request")
+    assert [record.getMessage() for record in slow_statements.records] == [
+        _line("SELECT in_request", "GET /v1/tasks/{task}")
+    ]
+    with pytest.raises(pytest.fail.Exception, match=r'owner="GET /v1/tasks/\{task\}" ms=176\.0'):
+        statement_budget.fail_on(slow_statements)
+    slow_statements.take(_is("SELECT in_request"))
+
+
+def test_a_slow_statement_of_unknown_origin_fails(
+    unmarked_seed: None, slow_statements: statement_budget.SlowStatements
+) -> None:
+    """Without the marker a statement of a fixture's setup fails like any other; so does one in the call."""
+    _slow("SELECT in_call")
+    assert [record.getMessage() for record in slow_statements.records] == [
+        _line("INSERT INTO seed_unmarked VALUES (?)"),
+        _line("SELECT in_call"),
+    ]
+    assert slow_statements.setup_records == []
+    with pytest.raises(pytest.fail.Exception, match="2 hub statement"):
+        statement_budget.fail_on(slow_statements)
+    slow_statements.take(_is("INSERT INTO seed_unmarked VALUES (?)"))
+    slow_statements.take(_is("SELECT in_call"))
+
+
+def test_only_marked_fixture_setup_outside_a_request_is_reported_and_not_failed(
+    marked_seed: None, slow_statements: statement_budget.SlowStatements
+) -> None:
+    ((name, record),) = slow_statements.setup_records
+    assert (name, record.getMessage()) == ("marked_seed", _line("INSERT INTO seed_marked VALUES (?)"))
+    assert slow_statements.records == []
+    statement_budget.fail_on(slow_statements)  # reported, not failed
+    item = SimpleNamespace(user_properties=[])
+    with pytest.warns(statement_budget.SlowFixtureStatement, match="fixture marked_seed: hub.statement owner="):
+        lines = statement_budget.report_setup(slow_statements, item)  # type: ignore[arg-type]
+    assert lines == [f"fixture marked_seed: {record.getMessage()}"]
+    assert item.user_properties == [("slow_fixture_statement", lines[0])]
+    slow_statements.take(_is("INSERT INTO seed_marked VALUES (?)"), setup=True)
+    # the teardown of `marked_seed` is reported by the hooks after this call (warning and user property)
+
+
+def test_the_marker_exempts_no_statement_with_an_owner(
+    owned_in_marked_seed: timing.Owner, slow_statements: statement_budget.SlowStatements
+) -> None:
+    assert [record.getMessage() for record in slow_statements.records] == [
+        _line("SELECT owned_in_seed", owned_in_marked_seed.name)
+    ]
+    assert slow_statements.setup_records == []
+    slow_statements.take(_is("SELECT owned_in_seed"))
+
+
+def test_the_marker_exempts_nothing_in_the_call(slow_statements: statement_budget.SlowStatements) -> None:
+    """A test cannot opt out: the marker does not apply while its call runs."""
+    with statement_budget.fixture_setup("in_call"):
+        _slow("SELECT marked_in_call")
+    assert slow_statements.setup_records == []
+    slow_statements.take(_is("SELECT marked_in_call"))
+
+
+def test_the_marker_does_not_reach_a_thread_without_its_context(
+    thread_of_marked_seed: None, slow_statements: statement_budget.SlowStatements
+) -> None:
+    assert slow_statements.setup_records == []
+    slow_statements.take(_is("SELECT in_thread"))
+
+
+def test_a_slow_statement_of_a_wider_fixture_fails_the_test_that_set_it_up(
+    module_seed: None, slow_statements: statement_budget.SlowStatements
+) -> None:
+    slow_statements.take(_is("INSERT INTO module_seed VALUES (?)"))
+
+
+def test_the_marker_names_its_fixture() -> None:
+    with pytest.raises(ValueError, match="names the fixture"), statement_budget.fixture_setup(""):
+        pass
 
 
 def test_every_slow_statement_line_of_a_hub_process_fails_the_test() -> None:
