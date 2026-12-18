@@ -85,6 +85,19 @@ def _refuse_unsafe(path: Path) -> None:
         raise Refused(UNAVAILABLE)
 
 
+def ready(path: Path | None) -> bool:
+    """The socket at `path` passes the checks of **Where** now (set, a socket of this user open to nobody else, in a
+    directory nobody else may write), without connecting: the executor announces `central.builds.socket` only then
+    (`agent_runner.central.buildrun.socket_ready`). Its values are read and checked at each step (`read`)."""
+    if path is None:
+        return False
+    try:
+        _refuse_unsafe(path)
+    except Refused:
+        return False
+    return True
+
+
 def _answer(path: Path, timeout: float) -> bytes:
     """The whole answer of one connection (module docstring, **The answer**)."""
     deadline = time.monotonic() + timeout

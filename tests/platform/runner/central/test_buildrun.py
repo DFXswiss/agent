@@ -229,6 +229,24 @@ def test_the_feature_needs_the_setting_and_the_channel(monkeypatch: pytest.Monke
     assert not buildrun.configured(SimpleNamespace(config=SimpleNamespace(central_builds=False)))
     monkeypatch.setattr(buildrun, "configured", lambda context: True)
     assert builds.FEATURE in ws.features(SimpleNamespace(config=None))
+    assert builds.SOCKET_FEATURE not in ws.features(SimpleNamespace(config=None))  # no socket set
+
+
+def test_the_socket_feature_needs_the_builds_and_a_safe_socket(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`central.builds.socket` is the hub's only signal to give an external rule to an executor: announced only while
+    the builds are configured and the socket passes the safety checks, never for a missing or open socket."""
+    with test_credsocket.served(test_credsocket.answer()) as path:
+        context = SimpleNamespace(config=SimpleNamespace(build_credentials_socket=path))
+        monkeypatch.setattr(buildrun, "configured", lambda context: False)
+        assert not buildrun.socket_ready(context)
+        monkeypatch.setattr(buildrun, "configured", lambda context: True)
+        assert buildrun.socket_ready(context)
+        assert builds.SOCKET_FEATURE in ws.features(context)
+        path.chmod(0o666)
+        assert not buildrun.socket_ready(context)  # open to others: not announced
+        assert builds.SOCKET_FEATURE not in ws.features(context)
+    assert not buildrun.socket_ready(context)  # gone
+    assert not buildrun.socket_ready(SimpleNamespace(config=SimpleNamespace(build_credentials_socket=None)))
 
 
 class GitHub:

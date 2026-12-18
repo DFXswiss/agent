@@ -304,6 +304,8 @@ def features(context: Any) -> tuple[str, ...]:
 
     if buildrun.configured(context):
         found.append(builds.FEATURE)  # ADR-538 section 4c point 9: the setting and the archive channel
+    if buildrun.socket_ready(context):
+        found.append(builds.SOCKET_FEATURE)  # section 4c point 11: the secrets socket of the external rules
     found.extend(CENTRAL_FEATURES)
     return tuple(found)
 

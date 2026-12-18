@@ -45,11 +45,14 @@ def test_every_token_of_a_fully_configured_runner_fits() -> None:
         *runner_ws.RELAY_FEATURES,
         *runner_ws.CENTRAL_FEATURES,
         *runner_ws.RUNTIME_FEATURES.values(),
+        "central.builds",
+        "central.builds.socket",
     )
     # capacity.move (ADR-1284), review.once (ADR-1145), subagent.retry (the owner's order of 2026-12-15),
     # code.runner_outdated (agent_hub.compat.KNOWS_CODE), central.revocation (ADR-538 P4) and ci.central_build (the
-    # device's end of the archive channel, D-538-6)
-    assert len(announced) == 45
+    # device's end of the archive channel, D-538-6); central.builds and central.builds.socket of a central executor
+    # (ADR-538 section 4c points 9 and 11)
+    assert len(announced) == 47
     assert len(set(announced)) == len(announced) < features.MAX_FEATURES
     assert features.parse_features(",".join(announced)) == tuple(sorted(announced))
     assert features.CI_CHECKS in announced

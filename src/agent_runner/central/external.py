@@ -243,6 +243,19 @@ def _check_syntax(text: str) -> None:
         raise Refused(CONF_INVALID)
 
 
+def _check_escape(text: str) -> None:
+    """A Dockerfile whose `escape` directive names another character than `\\` is no recipe (`build_conf_invalid`):
+    BuildKit then continues lines with that character (`#` directives of `parser.Parse`, v0.29.0), and `instructions`
+    joins lines at `\\` only, so an instruction split with it would escape the checks. Looked for wherever BuildKit
+    reads directives (`_directives`, both prefixes, with and without a first `#!` line), so fail closed."""
+    first, _newline, rest = text.partition("\n")
+    bodies = (text, rest) if first.startswith("#!") else (text,)
+    for body in bodies:
+        for prefix in DIRECTIVE_PREFIXES:
+            if any(key == "escape" and value != "\\" for key, value in _directives(body, prefix)):
+                raise Refused(CONF_INVALID)
+
+
 def check_dockerfile(raw: bytes) -> None:
     """Every image the Dockerfile builds on or copies from - `FROM`, `COPY --from`, `ADD --from`, `RUN --mount=from=`
     and the parser directive `# syntax=` - pinned by digest or an earlier stage, every cargo build `--locked` (module
@@ -254,6 +267,7 @@ def check_dockerfile(raw: bytes) -> None:
     except UnicodeDecodeError:
         raise Refused(CONF_INVALID) from None
     _check_syntax(text)
+    _check_escape(text)
     stages: set[str] = set()
     count = 0
     for word, rest in instructions(text):

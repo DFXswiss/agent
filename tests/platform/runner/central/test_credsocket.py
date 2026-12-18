@@ -125,6 +125,16 @@ def test_the_values_come_from_the_socket_in_memory_only() -> None:
 
 def test_without_the_setting_nothing_is_read() -> None:
     refused(credsocket.UNAVAILABLE, None)
+    assert not credsocket.ready(None)
+
+
+def test_ready_checks_the_socket_without_reading_it() -> None:
+    hold = threading.Event()
+    with served(answer(), hold=hold) as path:
+        assert credsocket.ready(path)  # no connection: the held answer is never waited for
+        path.chmod(0o660)
+        assert not credsocket.ready(path)
+        hold.set()
 
 
 def test_a_missing_path_or_no_socket_is_refused() -> None:

@@ -14,9 +14,12 @@ decides each next row in one transaction (`decide`, the job `centralbuilds.loop`
    as `not_found`), so the rule is shown with GitHub's error once until it changes (`record_read`). A head becomes a
    build by the rules of `loop.on_head`.
 3. **Steps.** A waiting build goes to `judge` with the online valid central executor with the smallest device ID that
-   announced `central.builds`, reported its archive channel (`seams.channel`) and holds a `registry_token` record named
-   by the rule's `registry` and a `github_app` record named by its `app` (the newest version of each, sealed to it;
-   metadata only, the hub opens nothing), unless another rule's build of the same image runs on the same head.
+   announced `central.builds`, reported its archive channel (`seams.channel`) and - for a branch rule - holds a
+   `registry_token` record named by the rule's `registry` and a `github_app` record named by its `app` (the newest
+   version of each, sealed to it; metadata only, the hub opens nothing), unless another rule's build of the same image
+   runs on the same head. An external rule (amendment of #1632) needs no record: its executor is the first that also
+   announces `central.builds.socket` (`SOCKET_FEATURE`, its secrets socket is set up); while none does, the build
+   waits and shows the reason `no_socket_executor` once.
 4. **Placement.** A build `placing` goes to the platform runner device with the smallest occupancy once it takes the
    build, then the lowest load, then in turn (ADR-1452, `agent_hub.scheduler.occupancy`), that
    the scheduler offers
@@ -73,6 +76,11 @@ from agent_hub.errors import HubError
 Connection = psycopg.Connection[Any]
 FEATURE = "central.builds"
 """Announced by a central executor whose setting of the builds is set and whose archive channel is set up."""
+SOCKET_FEATURE = "central.builds.socket"
+"""Announced next to `FEATURE` by an executor whose secrets socket for the external rules is set up
+(`agent_runner.central.buildrun.socket_ready`): the one signal by which an external rule gets its executor."""
+NO_SOCKET_EXECUTOR = "no_socket_executor"
+"""The reason a waiting build of an external rule shows while no serving executor announces `SOCKET_FEATURE`."""
 DEVICE_FEATURE = "ci.central_build"
 """Announced by a runner device that carries out the builds of `central_builds`."""
 MIB_PER_CORE = 2048
@@ -153,6 +161,11 @@ class RuleView:
 
     def field(self, name: str) -> Any:
         return cast(Mapping[str, Any], self.item["rule"])[name]
+
+    @property
+    def external(self) -> bool:
+        """An external image rule (`buildrule.kind_of`), whose executor needs no central record."""
+        return buildrule.kind_of(cast(Mapping[str, Any], self.item["rule"])) == buildrule.EXTERNAL
 
     def loop_rule(self) -> loop.Rule:
         return loop.Rule(self.id, self.version, self.label, str(self.field("image")))
@@ -316,10 +329,31 @@ def holds(connection: Connection, executor: UUID, registry: str, app: str) -> bo
 
 
 def executor_for(connection: Connection, rule: RuleView, executors: list[UUID]) -> str | None:
-    """The executor of a waiting build (module docstring, point 3)."""
-    registry, app = str(rule.field("registry")), str(rule.field("app"))
-    found = next((executor for executor in sorted(executors) if holds(connection, executor, registry, app)), None)
+    """The executor of a waiting build (module docstring, point 3): for a branch rule the first that holds its two
+    records, for an external rule the first that announces `SOCKET_FEATURE` - never by a central record."""
+    if rule.external:
+        found = next(iter(central._announced(connection, executors, SOCKET_FEATURE)), None)
+    else:
+        registry, app = str(rule.field("registry")), str(rule.field("app"))
+        found = next((executor for executor in sorted(executors) if holds(connection, executor, registry, app)), None)
     return None if found is None else str(found)
+
+
+def _started(
+    connection: Connection, build: loop.Build, rule: RuleView, executors: list[UUID], others: list[loop.Build]
+) -> loop.Build | None:
+    """The next row of a waiting build: `judge` with its executor (`executor_for`), or, without one, the row that
+    shows why an external rule's build waits (`waiting_for_socket`)."""
+    executor = executor_for(connection, rule, executors)
+    return loop.start(build, executor, others) if executor is not None else waiting_for_socket(build, rule)
+
+
+def waiting_for_socket(build: loop.Build, rule: RuleView) -> loop.Build | None:
+    """The row that shows why a waiting build of an external rule waits: no serving executor announces
+    `SOCKET_FEATURE` (`NO_SOCKET_EXECUTOR`); written once, None while it shows it already or for a branch rule."""
+    if not rule.external or build.reason == NO_SOCKET_EXECUTOR:
+        return None
+    return loop.ended(build, loop.WAITING, NO_SOCKET_EXECUTOR)
 
 
 def device_for(
@@ -498,7 +532,7 @@ def _advance(
             continue
         if build.state == loop.WAITING:
             others = [other for key, other in builds.items() if key != rule_id]
-            started = loop.start(build, executor_for(connection, view, executors), others)
+            started = _started(connection, build, view, executors, others)
         elif owned[rule_id] not in held:  # nobody would bear its VM: never placed (`with_owners`)
             builds[rule_id] = changes.add(connection, loop.ended(build, loop.ERROR, NO_OWNER), now)
             continue

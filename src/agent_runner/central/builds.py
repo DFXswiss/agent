@@ -65,6 +65,9 @@ from agent_runner.ci import publish
 from agent_runner.ci.publish import Image as CheckedImage
 
 FEATURE = "central.builds"
+SOCKET_FEATURE = "central.builds.socket"
+"""Announced next to `FEATURE` while the executor's secrets socket for the external rules is set up
+(`buildrun.socket_ready`): the hub's only signal to give it an external rule (`agent_hub.centralbuilds.store`)."""
 HEAD_BYTES = 512 * 1024 * 1024
 """The largest head archive (ADR-538 section 4c point 4)."""
 HEAD_MOVED, UNREACHABLE = "head_moved", "unreachable"

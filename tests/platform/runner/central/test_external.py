@@ -439,7 +439,7 @@ def test_a_config_out_of_form_names_no_user(tmp_path: Path) -> None:
         f"FROM rust{PIN}\nRUN --mount=type=cache,target=/root/.cargo true\n",  # a mount of no image
         f"# syntax=docker/dockerfile:1.12@sha256:{'e' * 64}\nFROM rust{PIN}\n",
         f"# a comment first\n# syntax=docker/dockerfile:1\nFROM rust{PIN}\n",  # no directive after a comment
-        f"#escape=\\\\\nFROM rust{PIN}\n",
+        f"#escape=\\\nFROM rust{PIN}\n",  # the default escape
     ],
 )
 def test_images_taken_by_copy_mount_and_syntax_pinned_or_stages_pass(text: str) -> None:
@@ -519,6 +519,31 @@ def test_a_pinned_frontend_passes_and_a_dockerfile_needs_a_from() -> None:
     for only in (f"# syntax=docker/dockerfile:1{PIN}\n", "# a comment only\n", ""):  # nothing a recipe builds
         with pytest.raises(Refused, match=external.CONF_INVALID):
             external.check_dockerfile(only.encode())
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # Review 1 at 5d6dd6dd: a backtick continues the line, so `COPY --from=alpine` is one unpinned instruction
+        f"# escape=`\nFROM rust{PIN}\nCOPY `\n    --from=alpine /x /y\n",
+        # the same with a backslash, which BuildKit no longer joins under that escape
+        f"# escape=`\nFROM rust{PIN}\nCOPY \\\n    --from=alpine /x /y\n",
+        f"#ESCAPE = `\nFROM rust{PIN}\n",  # any case, blank space around `=`
+        f"# syntax=docker/dockerfile:1{PIN}\n# escape=`\nFROM rust{PIN}\n",  # after another directive
+        f"// escape=`\nFROM rust{PIN}\n",
+        f"#!/usr/bin/env buildctl\n# escape=`\nFROM rust{PIN}\n",
+        f"#escape=\\\\\nFROM rust{PIN}\n",  # two backslashes: no escape BuildKit takes
+    ],
+)
+def test_an_escape_other_than_backslash_is_no_recipe(text: str) -> None:
+    with pytest.raises(Refused, match=external.CONF_INVALID):
+        external.check_dockerfile(text.encode())
+
+
+def test_the_default_escape_and_a_comment_like_it_pass() -> None:
+    external.check_dockerfile(f"# escape=\\\nFROM rust{PIN}\nCOPY \\\n    --from=0 /x /y\n".encode())
+    external.check_dockerfile(f"FROM rust{PIN}\n# escape=`\n".encode())  # no directive after the first instruction
+    external.check_dockerfile(f"# a comment\n# escape=`\nFROM rust{PIN}\n".encode())  # directives end at a comment
 
 
 def test_an_index_is_no_image_of_a_from_even_after_a_stage() -> None:

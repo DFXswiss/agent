@@ -18,6 +18,7 @@ import psycopg
 import pytest
 
 from agent_hub.centralbuilds import loop, seams, store
+from agent_hub.device.features import record_features
 from agent_hub.errors import HubError
 from agent_hub.scheduler import load
 from agent_hub.scheduler.core import Candidate, Capacity, Load
@@ -192,6 +193,56 @@ def test_without_both_records_no_executor_takes_the_build(
         _decide(desk, connection, {RULE_ID: store.Read(HEAD)})
         assert _rows(connection) == [("waiting", None, 1)]
         assert not store.holds(connection, UUID(executor.id), "registry-1.docker.io", "example-builds")
+
+
+EXTERNAL_RULE = {
+    **{key: value for key, value in RULE.items() if key != "tag"},
+    "kind": "external",
+    "path": "images/lnurl",
+    "sources": ["https://github.com/example-vendor/example-sdk.git"],
+    "fail_on": "critical",
+    "credentials": {
+        "source": "socket",
+        "app_id": 7,
+        "token_host": "auth.docker.io",
+        "registry_token": "REGISTRY_TOKEN",
+        "registry_username": "REGISTRY_USERNAME",
+        "signing_key": "IMAGE_SIGNING_KEY",
+        "app_key": "BUILD_APP_KEY",
+    },
+}
+
+
+def test_an_external_rule_needs_no_record_only_an_executor_with_the_socket(
+    desk: Desk, executor: Actor, wired: list[dict[str, Any]], records: Any
+) -> None:
+    """Amendment of #1632: an external rule's executor is chosen by `central.builds.socket` alone, never by a central
+    record; without such an executor the build waits and shows why, once."""
+    wired[0] = {**item(), "rule": EXTERNAL_RULE}
+    with records(executor) as connection:  # no central secret at all
+        _decide(desk, connection, {RULE_ID: store.Read(HEAD)})
+        assert _rows(connection) == [("waiting", None, 1), ("waiting", store.NO_SOCKET_EXECUTOR, 2)]
+        assert _decide(desk, connection, {RULE_ID: store.Read(HEAD)}).rows == 0  # shown once, not again each pass
+        assert _rows(connection)[-1] == ("waiting", store.NO_SOCKET_EXECUTOR, 2)
+        audit = connection.execute(
+            "SELECT detail->>'reason' FROM hub.audit WHERE action = %s ORDER BY seq DESC LIMIT 1", (store.AUDIT,)
+        ).fetchone()
+        assert audit is not None
+        assert audit[0] == store.NO_SOCKET_EXECUTOR
+        record_features(connection, executor.id, [store.FEATURE, store.SOCKET_FEATURE])
+        changes = _decide(desk, connection, {RULE_ID: store.Read(HEAD)})
+        assert _rows(connection)[-1] == ("judge", None, 3)
+        assert changes.told == {executor.id}
+        assert not store.holds(connection, UUID(executor.id), "registry-1.docker.io", "example-builds")
+
+
+def test_a_branch_rule_still_needs_its_records_and_ignores_the_socket(
+    desk: Desk, executor: Actor, wired: list[dict[str, Any]], records: Any
+) -> None:
+    with records(executor) as connection:
+        record_features(connection, executor.id, [store.FEATURE, store.SOCKET_FEATURE])
+        _decide(desk, connection, {RULE_ID: store.Read(HEAD)})
+        assert _rows(connection) == [("waiting", None, 1)]  # no record, no executor, and no socket reason either
 
 
 def test_a_failed_read_is_shown_once_until_it_changes(

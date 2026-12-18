@@ -67,6 +67,15 @@ def configured(context: Any) -> bool:
     return bool(getattr(config, "central_builds", False)) and buildseams.channel_ready(context)
 
 
+def socket_ready(context: Any) -> bool:
+    """This executor can take the steps of an external image rule (module docstring): the builds are `configured` and
+    `BUILD_CREDENTIALS_SOCKET` names a socket that passes `credsocket.ready`. It then announces
+    `builds.SOCKET_FEATURE`, by which alone the hub picks the executor of an external rule, without any central
+    record; checked at every connection and heartbeat, so a socket set up later is announced within one heartbeat."""
+    path = getattr(getattr(context, "config", None), "build_credentials_socket", None)
+    return configured(context) and credsocket.ready(path)
+
+
 @dataclass
 class AppReads:
     """GitHub of one rule with a narrowed installation token (module docstring)."""
