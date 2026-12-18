@@ -11,8 +11,11 @@ any org export (#1600 added the rule). This light test reads the same fact from 
 `load_migrations` (comments removed) and compares the tables that remain with the rules, so such a migration fails the
 required check of its own pull request.
 
-A migration that creates a table of the schema `hub` in a form this reader does not see (dynamic SQL in a `DO` block)
-makes the two sides differ as well: then the reader learns that form, or the table its rule.
+A table the replay does not see would pass both comparisons silently (it is neither in the replay nor in the rules),
+so `test_the_replay_reads_every_table_statement` fails for every form the replay does not read: a `CREATE`, `DROP` or
+`ALTER ... RENAME TO` of a table that its pattern does not match (another schema, a temporary table, a table name
+built in a string), an `ALTER ... SET SCHEMA` and dynamic SQL (`EXECUTE`) that may create, drop, rename or move a table
+(`DYNAMIC_TABLE`). Such a migration then teaches the replay its form, or is written in a form it reads.
 """
 
 from __future__ import annotations
@@ -23,25 +26,42 @@ from agent_hub.backup.tables import EXCLUDED, RULE_BY_TABLE
 from agent_hub.db.migrate import load_migrations
 
 COMMENT = re.compile(r"--[^\n]*|/\*.*?\*/", re.S)
+SCHEMA = r"\"?hub\"?\s*\.\s*"
 CREATE = re.compile(
-    r"\bCREATE\s+(?:UNLOGGED\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?hub\s*\.\s*\"?(\w+)\"?", re.IGNORECASE
+    rf"\bCREATE\s+(?:UNLOGGED\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?{SCHEMA}\"?(\w+)\"?(?=[\s(])", re.IGNORECASE
 )
-DROP = re.compile(r"\bDROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?((?:hub\s*\.\s*\w+\s*,\s*)*hub\s*\.\s*\w+)", re.IGNORECASE)
+DROP = re.compile(rf"\bDROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?((?:{SCHEMA}\w+\s*,\s*)*{SCHEMA}\w+)\b", re.IGNORECASE)
 RENAME = re.compile(
-    r"\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?hub\s*\.\s*(\w+)\s+RENAME\s+TO\s+\"?(\w+)\"?", re.IGNORECASE
+    rf"\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?{SCHEMA}\"?(\w+)\"?\s+RENAME\s+TO\s+\"?(\w+)\"?", re.IGNORECASE
 )
-NAME = re.compile(r"hub\s*\.\s*(\w+)", re.IGNORECASE)
+NAME = re.compile(rf"{SCHEMA}(\w+)", re.IGNORECASE)
+ANY_CREATE = re.compile(r"\bCREATE\s+(?:(?:GLOBAL|LOCAL|TEMP|TEMPORARY|UNLOGGED)\s+)*TABLE\b", re.IGNORECASE)
+ANY_DROP = re.compile(r"\bDROP\s+TABLE\b", re.IGNORECASE)
+ANY_RENAME = re.compile(r"\bALTER\s+TABLE\b[^;]*?\bRENAME\s+TO\b", re.IGNORECASE)
+SET_SCHEMA = re.compile(r"\bSET\s+SCHEMA\b", re.IGNORECASE)
+DYNAMIC = re.compile(r"\bEXECUTE\s+(?!FUNCTION\b|PROCEDURE\b|ON\b)[^;]*", re.IGNORECASE)
+"""Dynamic SQL up to the end of its statement; not a trigger's `EXECUTE FUNCTION` or a `GRANT EXECUTE ON`."""
+ALTER_TABLE = re.compile(r"\bALTER\s+TABLE\b", re.IGNORECASE)
+DYNAMIC_TABLE = re.compile(r"TABLE|RENAME|SCHEMA", re.IGNORECASE)
+"""Dynamic SQL is read as no table statement when, without its `ALTER TABLE`s, it holds none of these words: it then
+changes a constraint, a trigger or a column of a table (the migrations rebuild a check constraint and pause a trigger
+this way), but never creates, drops, renames or moves one - also not with the words split over joined strings."""
+
+
+def plain(text: str) -> str:
+    """The text of a migration without its comments."""
+    return COMMENT.sub("", text)
 
 
 def replay(texts: list[str]) -> set[str]:
     """The tables of the schema `hub` that the migration texts, applied in this order, leave."""
     tables: set[str] = set()
     for text in texts:
-        plain = COMMENT.sub("", text)
+        body = plain(text)
         steps: list[tuple[int, str, tuple[str, ...]]] = []
-        steps += [(found.start(), "create", (found.group(1),)) for found in CREATE.finditer(plain)]
-        steps += [(found.start(), "drop", tuple(NAME.findall(found.group(1)))) for found in DROP.finditer(plain)]
-        steps += [(found.start(), "rename", (found.group(1), found.group(2))) for found in RENAME.finditer(plain)]
+        steps += [(found.start(), "create", (found.group(1),)) for found in CREATE.finditer(body)]
+        steps += [(found.start(), "drop", tuple(NAME.findall(found.group(1)))) for found in DROP.finditer(body)]
+        steps += [(found.start(), "rename", (found.group(1), found.group(2))) for found in RENAME.finditer(body)]
         for _position, kind, names in sorted(steps):
             lowered = tuple(name.lower() for name in names)
             if kind == "create":
@@ -54,6 +74,24 @@ def replay(texts: list[str]) -> set[str]:
     return tables
 
 
+def unread(text: str) -> list[str]:
+    """The table statements of a migration text the replay does not read (module docstring), by kind."""
+    body = plain(text)
+    found = []
+    if len(ANY_CREATE.findall(body)) != len(CREATE.findall(body)):
+        found.append("create")
+    if len(ANY_DROP.findall(body)) != len(DROP.findall(body)):
+        found.append("drop")
+    if len(ANY_RENAME.findall(body)) != len(RENAME.findall(body)):
+        found.append("rename")
+    if SET_SCHEMA.search(body):
+        found.append("schema")
+    dynamic = [match.group(0) for match in DYNAMIC.finditer(body)]
+    if any(DYNAMIC_TABLE.search(ALTER_TABLE.sub("", text)) for text in dynamic):
+        found.append("execute")
+    return found
+
+
 def test_every_table_of_the_migrations_has_an_export_rule() -> None:
     tables = replay([migration.text for migration in load_migrations()])
     known = set(RULE_BY_TABLE) | set(EXCLUDED)
@@ -61,14 +99,42 @@ def test_every_table_of_the_migrations_has_an_export_rule() -> None:
     assert sorted(known - tables) == [], "remove the rule of a table no migration leaves (backup/tables.py)"
 
 
+def test_the_replay_reads_every_table_statement() -> None:
+    found = {migration.name: unread(migration.text) for migration in load_migrations()}
+    assert {name: kinds for name, kinds in found.items() if kinds} == {}, "teach replay() these forms"
+
+
 def test_the_replay_follows_create_drop_and_rename() -> None:
     texts = [
         "CREATE TABLE hub.a (id uuid);\n-- CREATE TABLE hub.commented (id uuid);\n/* DROP TABLE hub.a; */",
-        'CREATE TABLE IF NOT EXISTS hub."b" (id uuid); create unlogged table hub.c (id uuid);',
+        'CREATE TABLE IF NOT EXISTS "hub"."b" (id uuid); create unlogged table hub.c(id uuid);',
         "ALTER TABLE hub.b RENAME TO d; DROP TABLE IF EXISTS hub.c, hub.missing;",
-        "ALTER TABLE hub.a RENAME COLUMN id TO key; CREATE TABLE other.e (id uuid);",
+        "ALTER TABLE hub.a RENAME COLUMN id TO key;",
     ]
     assert replay(texts) == {"a", "d"}
+    assert all(unread(text) == [] for text in texts)
+
+
+def test_a_form_the_replay_does_not_read_is_named() -> None:
+    assert unread("CREATE TABLE other.e (id uuid);") == ["create"]
+    assert unread("CREATE TEMP TABLE scratch (id uuid);") == ["create"]
+    assert unread("DROP TABLE scratch;") == ["drop"]
+    assert unread("ALTER TABLE scratch RENAME TO kept;") == ["rename"]
+    assert unread("ALTER TABLE other.e SET SCHEMA hub;") == ["schema"]
+    assert unread("DO $$ BEGIN EXECUTE format('CREATE TABLE hub.%I (id uuid)', 'x'); END $$;") == [
+        "create",
+        "execute",
+    ]
+    assert unread("DO $$ BEGIN EXECUTE 'DR' || 'OP TABLE hub.' || name; END $$;") == ["execute"]
+    # what the migrations do with dynamic SQL and triggers today is read as no table statement
+    assert unread("DO $$ BEGIN EXECUTE 'ALTER TABLE hub.n ADD CONSTRAINT c CHECK (k IN (' || a || '))'; END $$;") == []
+    assert unread("DO $$ BEGIN EXECUTE format('ALTER TABLE %s DISABLE TRIGGER %I', t, g); END $$;") == []
+    assert unread("DO $$ BEGIN EXECUTE format('ALTER TABLE %s RENAME TO %I', t, n); END $$;") == [
+        "rename",
+        "execute",
+    ]
+    assert unread("CREATE TRIGGER t AFTER UPDATE ON hub.a FOR EACH ROW EXECUTE FUNCTION hub.keep_row();") == []
+    assert unread("GRANT EXECUTE ON FUNCTION hub.f() TO writer;") == []
 
 
 def test_a_new_table_without_a_rule_is_found() -> None:
