@@ -120,6 +120,7 @@
   "details.agent-card": "Agent",
   "labels.add": "Add label",
   "head.pulls.none": "no pull request",
+  "head.pulls.more": "{count} more pull requests",
   "work-state.merge": "Waiting for merge",
   "work-state.waiting": "Waiting",
   "work-state.working": "Running",

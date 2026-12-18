@@ -2,7 +2,9 @@
 // below it one quiet line, on its right the ring with its word). The sub-line names what the page holds already: the
 // task's number (mono), its workgroup and its pull requests as links to the tab "Pull requests" - those of the task at a
 // glance while the head shows it, else the task's links the store holds once they were read (no request of its own) -
-// or "no pull request" where the glance says there is none. The state is the hub's state of the task in the five words
+// or "no pull request" where the glance says there is none. The first three pull requests stand in three fixed places
+// (`SHOWN_PULLS`), the rest is one counted link "+n" to the same tab, so the head stays one line and no list is drawn
+// by map (U-WEB-list-markup). The state is the hub's state of the task in the five words
 // of the design (`work_state` of the attention record, contracts/changes/DFX-WORK-STATES.md), left out while the hub
 // names none.
 import { useMemo } from 'react';
@@ -43,6 +45,23 @@ interface Pull {
   readonly number: number;
 }
 
+/** The pull requests the sub-line names by number; the rest is one counted link to the tab (module comment). */
+export const SHOWN_PULLS = 3;
+
+const LINK = 'inline-flex min-h-11 items-center font-medium text-blue-800 hover:underline md:min-h-0';
+
+/** One pull request of the sub-line, followed by a comma unless it is the last item. */
+function PullLink({ pull, to, last }: { readonly pull: Pull; readonly to: string; readonly last: boolean }) {
+  return (
+    <span className="inline-flex items-center">
+      <Link className={LINK} to={to} title={`${pull.repo}#${pull.number}`} data-testid="task.subline.pull">
+        {`#${pull.number}`}
+      </Link>
+      {!last && ','}
+    </span>
+  );
+}
+
 /** The sub-line of the head (module comment); `glance`: the pull requests of the task at a glance, null without it. */
 export function TaskSubLine({
   row,
@@ -64,6 +83,9 @@ export function TaskSubLine({
   // "no pull request" only where the page knows that there is none
   const none = pulls.length === 0 && (glance !== null || read);
   const tab = `/o/${encodeURIComponent(row.org_id)}/t/${encodeURIComponent(row.task_id)}?tab=pulls`;
+  // three fixed places, the rest counted (module comment)
+  const [first, second, third] = pulls;
+  const rest = Math.max(0, pulls.length - SHOWN_PULLS);
   return (
     <p
       className="flex min-w-0 flex-wrap items-center gap-x-2 text-sm text-gray-600 [overflow-wrap:anywhere]"
@@ -73,19 +95,19 @@ export function TaskSubLine({
       {row.number !== undefined && <span aria-hidden="true">·</span>}
       <span data-testid="task.subline.workgroup">{workgroup}</span>
       {(pulls.length > 0 || none) && <span aria-hidden="true">·</span>}
-      {pulls.map((pull, index) => (
-        <span key={`${pull.repo}#${pull.number}`} className="inline-flex items-center">
-          <Link
-            className="inline-flex min-h-11 items-center font-medium text-blue-800 hover:underline md:min-h-0"
-            to={tab}
-            title={`${pull.repo}#${pull.number}`}
-            data-testid="task.subline.pull"
-          >
-            {`#${pull.number}`}
-          </Link>
-          {index < pulls.length - 1 && ','}
-        </span>
-      ))}
+      {first !== undefined && <PullLink pull={first} to={tab} last={second === undefined && rest === 0} />}
+      {second !== undefined && <PullLink pull={second} to={tab} last={third === undefined && rest === 0} />}
+      {third !== undefined && <PullLink pull={third} to={tab} last={rest === 0} />}
+      {rest > 0 && (
+        <Link
+          className={LINK}
+          to={tab}
+          aria-label={t('task.head.pulls.more', { count: rest })}
+          data-testid="task.subline.more"
+        >
+          <span className="font-mono text-xs">{`+${rest}`}</span>
+        </Link>
+      )}
       {none && <span data-testid="task.subline.none">{t('task.head.pulls.none')}</span>}
     </p>
   );

@@ -1,5 +1,6 @@
 // The task tab "Details" (06-web.md section 5.2b) in jsdom against the core task world: its registration as the first
-// tab and the default (ADR-105 addendum of 2026-12-02), `?tab=details` on the task page with every field of the
+// tab and the default (ADR-105 addendum of 2026-12-02), the sub-line of the head (three pull requests by number, the
+// rest counted), `?tab=details` on the task page with every field of the
 // summary, the fields panel shown once (not again below the header), the linked pull requests, the charges total (shown, left out when the hub
 // refuses it, a failure), the state of the agent from the task's attention record and its live frames, writers with
 // "Edit" against readers without, the link of the task list, German, and the guards (no row yet, unknown names). The
@@ -16,6 +17,7 @@ import { putEvents } from '../../src/core/store/slices/events';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { taskTabs } from '../../src/ui/registries/task-tabs';
 import { useDraft } from '../../src/ui/screens/task/TaskFields';
+import { SHOWN_PULLS, TaskSubLine } from '../../src/ui/screens/task/TaskHeadLine';
 import { TaskScreen } from '../../src/ui/screens/task/TaskScreen';
 import { TaskListScreen } from '../../src/ui/screens/tasks/TaskListScreen';
 import { tab } from '../../src/ui/task-tabs/details';
@@ -128,6 +130,42 @@ async function detailsPage(options: Options = {}) {
 }
 
 const field = (id: string) => screen.getByTestId(`task.details.${id}`);
+
+describe('the sub-line of the head', () => {
+  /** The sub-line alone for a task with `count` pull requests at a glance. */
+  async function subLine(count: number) {
+    const t = await taskWorld();
+    const row = taskRow(t, { number: 42 }) as TaskRow;
+    const glance = Array.from({ length: count }, (_, index) => ({ repo: 'Org/App', number: index + 1 }));
+    mount(t, [{ path: '/', element: <TaskSubLine row={row} workgroup="Research" glance={glance} /> }], '/');
+    return t;
+  }
+
+  it('names up to three pull requests by number and counts the rest in one link to the tab', async () => {
+    const t = await subLine(5);
+    const line = screen.getByTestId('task.subline');
+    const pulls = within(line).getAllByTestId('task.subline.pull');
+    expect(SHOWN_PULLS).toBe(3);
+    expect(pulls.map((pull) => pull.textContent)).toEqual(['#1', '#2', '#3']);
+    expect(line).toHaveTextContent('#42·Research·#1,#2,#3,+2');
+    const more = within(line).getByTestId('task.subline.more');
+    expect(more).toHaveAccessibleName('2 more pull requests');
+    expect(more).toHaveAttribute('href', `/o/${t.org}/t/${TASK}?tab=pulls`);
+  });
+
+  it('names every pull request without a count when there are three or fewer', async () => {
+    await subLine(2);
+    const line = screen.getByTestId('task.subline');
+    expect(line).toHaveTextContent('#42·Research·#1,#2');
+    expect(within(line).queryByTestId('task.subline.more')).toBeNull();
+  });
+
+  it('says "no pull request" when the glance has none', async () => {
+    await subLine(0);
+    expect(screen.getByTestId('task.subline.none')).toHaveTextContent('no pull request');
+    expect(screen.queryByTestId('task.subline.pull')).toBeNull();
+  });
+});
 
 describe('registration', () => {
   it('registers "Details" first, the default of the plain link, before "Claude Code" and "Chat" (ADR-105 addendum)', () => {

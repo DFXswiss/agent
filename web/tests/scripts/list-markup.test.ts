@@ -53,10 +53,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       ' fields of a source (ADR-433)',
   },
   'src/ui/screens/task/Tabs.tsx': { count: 1, reason: 'task tabs of the registry (a handful)' },
-  'src/ui/task-tabs/ci/CiTab.tsx': {
-    count: 1,
-    reason: 'the checks of one pull request head (at most 20, the limit of .agent/ci.json, ADR-691)',
-  },
   'src/ui/screens/workgroups/WorkgroupsScreen.tsx': {
     count: 3,
     reason:
