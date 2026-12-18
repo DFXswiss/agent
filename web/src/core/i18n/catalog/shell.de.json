@@ -66,11 +66,11 @@
   "page.account-title": "Konto",
   "page.preferences": "Präferenzen",
   "page.connections": "Verbindungen",
-  "page.vault": "Tresor",
   "link.subscriptions": "Zu deinen KI-Abos",
   "page.costs": "Kosten",
   "page.ai-value": "KI-Gegenwert",
   "page.devices": "Geräte",
   "page.monitoring": "Monitoring",
-  "page.members": "Mitglieder"
+  "page.members": "Mitglieder",
+  "page.skills": "Skills"
 }

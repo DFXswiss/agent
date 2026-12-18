@@ -66,11 +66,11 @@
   "page.account-title": "Account",
   "page.preferences": "Preferences",
   "page.connections": "Connections",
-  "page.vault": "Vault",
   "link.subscriptions": "Go to your AI subscriptions",
   "page.costs": "Costs",
   "page.ai-value": "AI value",
   "page.devices": "Devices",
   "page.monitoring": "Monitoring",
-  "page.members": "Members"
+  "page.members": "Members",
+  "page.skills": "Skills"
 }
