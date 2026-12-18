@@ -1435,7 +1435,9 @@ while waiting and their category for the situation view:
 tasks stored with it) and `wg_vm_limit` (no longer given; kept for tasks stored with it) →
 `waiting_for_capacity`; `device_offline`, `placement_offline` (the chosen device was offline; no longer given since
 rule E-78, kept for tasks stored with it), `keys_pending` (the
-devices with room are assigned only through the organization and lack the wrap of the workgroup's current key; target
+devices with room are assigned only through the organization and lack the wrap of the workgroup's current key, or,
+for the session of an active monitor, lack a wrap of a workgroup key epoch its sealed check or newest state names
+while an online device holds them, `agent_hub.monitor.keys`; target
 of ADR-538 §4a, step P7: a runner device of the platform is judged by the sealed-session feature its release
 announces and by a central executor holding the workgroup's current key, not by holding the workgroup key itself),
 `no_device` (no active device assigned), `platform_access_required` (no device assigned, the org has no device of

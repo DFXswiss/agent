@@ -11,9 +11,10 @@ the way `agent_hub.failover.outdated` moves one off a device below the minimum r
 - only a monitor task that is open and whose monitor holds work (`outdated.monitor_work`: a due run or a wake);
 - only while its newest main session rests (`idle`, `suspended`) on a device that lacks one of the epochs and no run
   is ordered (a run in flight is never cut);
-- only when the scheduler finds a device that holds them (`outdated.decision`, the candidates without the old device,
-  each judged with `with_monitor_keys`): without one the session stays, its runs keep naming `key_missing`, and the
-  session can still publish its check again under an epoch the device holds;
+- only when the scheduler chooses a device that holds them (`outdated.decision`, the candidates without the old device,
+  each judged with `with_monitor_keys`, which leaves them unjudged while no online device holds the epochs): without
+  one the session stays, its runs keep naming `key_missing`, and the session can still publish its check again under
+  an epoch the device holds;
 - every session of the task there ends `stopped` with `device_failed`, their operations end, and the successor
   continues from the newest checkpoint on the chosen device (`agent_hub.sessions.failover.successor`, or
   `outdated._monitor_successor` for a session that holds no prompt); the old device gets the hint `reconcile`.
@@ -23,7 +24,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import psycopg
@@ -64,9 +65,13 @@ def due(connection: Connection) -> list[UUID]:
     return found
 
 
-def _source(connection: Connection, device_id: str, now: datetime) -> failed.Failed | None:
-    row = connection.execute("SELECT id, kind, owner_org FROM hub.device WHERE id = %s", (device_id,)).fetchone()
-    return None if row is None else failed.Failed(str(row[0]), row[1], None if row[2] is None else str(row[2]), now)
+def _source(connection: Connection, device_id: str, now: datetime) -> failed.Failed:
+    """The device the session leaves, as `load.elsewhere` takes it (a session's device row always exists)."""
+    row = cast(
+        tuple[Any, str, Any],
+        connection.execute("SELECT id, kind, owner_org FROM hub.device WHERE id = %s", (device_id,)).fetchone(),
+    )
+    return failed.Failed(str(row[0]), row[1], None if row[2] is None else str(row[2]), now)
 
 
 def _main(connection: Connection, task: TaskRow, live: list[failed.Live]) -> failed.Live | None:
@@ -85,6 +90,8 @@ class _Movable:
     device_id: str
     there: list[failed.Live]
     """Every live session of the task on that device (all of them rest)."""
+    epochs: frozenset[int]
+    """The epochs the monitor needs (`keys.needed`)."""
 
 
 def _movable(connection: Connection, task_id: UUID, now: datetime) -> _Movable | None:
@@ -95,7 +102,8 @@ def _movable(connection: Connection, task_id: UUID, now: datetime) -> _Movable |
     main = None if task is None or live is None else _main(connection, task, live)
     if task is None or live is None or main is None or main.device_id is None:
         return None
-    if not keys.lacking(connection, task.wg_id, [main.device_id], keys.needed(connection, task_id)):
+    epochs = keys.needed(connection, task_id)
+    if not keys.lacking(connection, task.wg_id, [main.device_id], epochs):
         return None
     ordered = connection.execute(
         "SELECT 1 FROM hub.monitor_run WHERE task_id = %s AND state = 'ordered'", (task_id,)
@@ -105,7 +113,7 @@ def _movable(connection: Connection, task_id: UUID, now: datetime) -> _Movable |
         return None
     if not outdated.monitor_work(connection, [task_id], now):
         return None
-    return _Movable(task, main, main.device_id, there)
+    return _Movable(task, main, main.device_id, there, epochs)
 
 
 def handle(connection: Connection, task_id: UUID, now: datetime, online_seconds: int, effects: Effects) -> bool:
@@ -113,13 +121,15 @@ def handle(connection: Connection, task_id: UUID, now: datetime, online_seconds:
     moved."""
     connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
     found = _movable(connection, task_id, now)
-    source = None if found is None else _source(connection, found.device_id, now)
-    if found is None or source is None:
+    if found is None:
         return False
     task, main, there = found.task, found.main, found.there
+    source = _source(connection, found.device_id, now)
     placement = outdated.decision(connection, task, source, now, online_seconds)
-    if not isinstance(placement, Placement):
-        return False  # no device holds the epochs: the session stays (module docstring)
+    # without an online device that holds the epochs the scheduler judges every candidate as before: such a choice
+    # would not help, so the session stays (module docstring)
+    if not isinstance(placement, Placement) or keys.lacking(connection, task.wg_id, [placement.device_id], found.epochs):
+        return False
     for session in there:
         failed.end(connection, task, session, now, effects)
     failed.end_operations(connection, [session.id for session in there], now, effects)

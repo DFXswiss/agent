@@ -85,11 +85,12 @@ default. So the hub places, moves (`elsewhere`) and resumes such a task only on 
 task waits `device_outdated` while none does; one outdated device no longer holds back the choice of a model in the
 whole organization.
 
-A monitor's keys (ADR-940 section 2): for a task whose monitor has a check, a device without a wrap of every workgroup
-key epoch the sealed check and the newest sealed state name counts with `keys` False (`with_monitor_keys`,
-`agent_hub.monitor.keys`): a device assigned later holds only the epochs from its assignment on and would end every run
-with `key_missing` (monitor #1635 on 2026-12-18). Every path that passes `task` applies it; the monitor's own placement
-(`agent_hub.monitorops.placement`) passes it too.
+A monitor's keys (ADR-940 section 2): for a task whose monitor may run and has a check, a device without a wrap of
+every workgroup key epoch the sealed check and the newest sealed state name counts with `keys` False
+(`with_monitor_keys`, `agent_hub.monitor.keys`) while an online candidate holds them all: a device assigned later
+holds only the epochs from its assignment on and would end every run with `key_missing` (monitor #1635 on
+2026-12-18). Every path that passes `task` applies it; the monitor's own placement (`agent_hub.monitorops.placement`)
+passes it too.
 """
 
 from __future__ import annotations
@@ -369,15 +370,17 @@ def with_owner(connection: Connection, found: list[Candidate], owner: UUID | str
 def with_monitor_keys(
     connection: Connection, found: list[Candidate], wg_id: UUID | str, task: UUID | str | None
 ) -> list[Candidate]:
-    """The candidates for a session of `task`: when the task is a monitor with a check, a device without a wrap of
-    every workgroup key epoch its sealed check and newest state name counts with `keys` False
-    (`agent_hub.monitor.keys`): it would end every run with `key_missing`. Unchanged for any other task."""
+    """The candidates for a session of `task`: when the task is an active monitor with a check, a device without a
+    wrap of every workgroup key epoch its sealed check and newest state name counts with `keys` False
+    (`agent_hub.monitor.keys`): it would end every run with `key_missing`. Only while an online candidate with the
+    keys holds them all - else the candidates stay as they are, so the monitor never waits for a device that may never
+    come. Unchanged for any other task."""
     if task is None:
         return found
     epochs = monitor_keys.needed(connection, task)
     devices = [item.device_id for item in found if item.keys]
     missing = monitor_keys.lacking(connection, wg_id, devices, epochs)
-    if not missing:
+    if not missing or not any(item.online and item.device_id not in missing for item in found if item.keys):
         return found
     return [replace(item, keys=False) if item.device_id in missing else item for item in found]
 

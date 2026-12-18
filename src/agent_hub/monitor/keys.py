@@ -9,9 +9,12 @@ scheduler's rule "holds the newest epoch" (`agent_hub.scheduler.load`) is not en
 
 The hub never opens a sealed part, but its head is plain: `MAGIC ("mon1") || epoch (4 bytes, big endian)`. `needed`
 reads the epochs of the current check version and of the newest successful run's state from it; `lacking` names the
-devices without a wrap of one of them. The scheduler counts such a device without the keys for a monitor task
-(`agent_hub.scheduler.load.inputs`), and the failover pass moves a resting monitor session off it
-(`agent_hub.failover.keyless`).
+devices without a wrap of one of them. Only while the monitor may run (its mode on, its task open), and only while an
+online candidate holds every epoch: the scheduler then counts a device without them as one without the keys for the
+monitor's task (`agent_hub.scheduler.load.with_monitor_keys`), and the failover pass moves a resting monitor session
+off it (`agent_hub.failover.keyless`). Without such a device nothing changes: the session is placed as before, its
+runs name `key_missing`, and it can publish its check again under an epoch its device holds - a monitor never waits
+for a device that may never come.
 """
 
 from __future__ import annotations
@@ -29,14 +32,23 @@ MAGIC = b"mon1"
 """The head of a sealed monitor part (`agent_runner.monitor.seal.MAGIC`)."""
 _HEAD = len(MAGIC) + 4
 
+ACTIVE = (
+    "t.state <> 'closed' AND EXISTS (SELECT 1 FROM hub.task_mode tm WHERE tm.task_id = t.id AND tm.mode = 'monitor'"
+    " AND tm.state = 'on')"
+)
+"""SQL over a task `t`: its monitor may run - the same text as `agent_hub.monitor.store.ACTIVE`, which imports the
+scheduler's modules and so cannot be imported here (a test holds the two equal)."""
+
 SEALED_SQL = (
-    "SELECT c.sealed FROM hub.monitor m JOIN hub.monitor_check c ON c.task_id = m.task_id"
-    " AND c.version = m.check_version WHERE m.task_id = %s"
+    "SELECT c.sealed FROM hub.task t JOIN hub.monitor m ON m.task_id = t.id JOIN hub.monitor_check c"
+    f" ON c.task_id = m.task_id AND c.version = m.check_version WHERE t.id = %s AND {ACTIVE}"
     " UNION ALL (SELECT r.state_sealed FROM hub.monitor_run r WHERE r.task_id = %s AND r.state = 'ok'"
-    " AND r.state_sealed IS NOT NULL ORDER BY r.ended_at DESC, r.id DESC LIMIT 1)"
+    " AND r.state_sealed IS NOT NULL AND EXISTS (SELECT 1 FROM hub.task t WHERE t.id = r.task_id"
+    f" AND {ACTIVE}) ORDER BY r.ended_at DESC, r.id DESC LIMIT 1)"
 )
 """The sealed check of the monitor's current version and the sealed state of its newest successful run (the index
-`monitor_run_ok`), the two parts a run opens before its check starts (`agent_runner.monitor.runs`)."""
+`monitor_run_ok`), the two parts a run opens before its check starts (`agent_runner.monitor.runs`); none while the
+monitor may not run (the mode off, the task closed): then no run is ordered and nothing needs the epochs."""
 
 
 def epoch_of(sealed: bytes | memoryview | None) -> int | None:
