@@ -1,8 +1,9 @@
 """E-87 / ADR-1191 for the pass of the build loop at the hub (`agent_hub.centralbuilds.store.decide`, the job
-`centralbuilds.loop`; ADR-538 section 4c points 2 and 3). The pass is no API request, but it holds the transaction lock
-of the builds (`store.LOCK`) that every report of `POST /v1/device/central-builds/steps` and `/reports` takes first: a
-report that arrives during a pass waits for the pass's commit. So every pass transaction - from its first statement to
-its commit - holds the bound of 100 ms too, and so does each of its statements.
+`centralbuilds.loop`; ADR-538 section 4c points 2 and 3). The pass is no API request, but a report of
+`POST /v1/device/central-builds/steps` or `/reports` of a build the pass changes waits for the pass's commit (the
+build's lock, `store.Changes.claim`), and so does every writer of the audit chain once the pass appends its audit rows
+or places a build. So every pass transaction - from its first statement to its commit - holds the bound of 100 ms too,
+and so does each of its statements.
 
 The volume of V18 of the hub call inventory: `RULES` rules stored in `hub.build_rule` with `VERSIONS` versions each,
 half branch rules and half external rules (amendment of #1632), `BUILDS` builds of `ROWS` rows each per rule (the newest

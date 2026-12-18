@@ -671,11 +671,80 @@ def test_two_builds_placed_in_one_pass_count_against_the_room_of_a_device(
         assert states == [loop.BUILDING, loop.PLACING]
 
 
-def test_the_writers_of_a_build_take_one_lock(desk: Desk, migrated_db: HubDatabase) -> None:
+def test_the_passes_take_one_lock(desk: Desk, migrated_db: HubDatabase) -> None:
     with desk.hub.pool.connection() as connection, connection.transaction():
         store.lock(connection)
         with migrated_db.admin() as other:
             assert other.execute("SELECT pg_try_advisory_lock(%s)", (store.LOCK,)).fetchone() == (False,)
+
+
+def _first_build(connection: psycopg.Connection[Any]) -> str:
+    found = connection.execute("SELECT id FROM hub.central_build ORDER BY n LIMIT 1").fetchone()
+    assert found is not None
+    return str(found[0])
+
+
+def test_a_report_takes_the_lock_of_its_build_alone(
+    desk: Desk, executor: Actor, wired: list[dict[str, Any]], records: Any, migrated_db: HubDatabase
+) -> None:
+    """The P1 of 2026-12-18 (module docstring of the store, **Locks**): a report never waits for a pass, which holds
+    `LOCK`, nor for a report of another build; it holds its own build's lock to its commit."""
+    with records(executor, *BOTH) as connection:
+        build = "01a27e33-0000-7000-8000-00000000b00a"
+        judged = loop.Build(build, RULE_ID, 1, "api-beta", "example-org/api", HEAD, loop.JUDGE, executor=executor.id)
+        store.append(connection, judged, desk.hub.clock())  # no pass in this transaction: it holds no `LOCK`
+        connection.execute("SET LOCAL lock_timeout = '2s'")  # a wait for a lock the report must not take fails it
+        with migrated_db.admin(autocommit=False) as other:
+            other.execute("SELECT pg_advisory_xact_lock(%s)", (store.LOCK,))  # a pass runs
+            other.execute(store.BUILD_LOCK, (store.LOCK, "01a27e33-0000-7000-8000-00000000b009"))  # another build's
+            answer = store.step_report(
+                connection, UUID(executor.id), build, step="judge", outcome="build", reason=None, now=desk.hub.clock()
+            )
+            assert answer == {"state": "fetch"}
+            held = other.execute(store.TRY_BUILD_LOCK, (store.LOCK, build)).fetchone()
+            assert held == (False,)  # the report holds its build's lock to its commit
+            other.rollback()
+
+
+def test_a_pass_leaves_a_build_a_report_holds_to_its_next_pass(
+    desk: Desk, executor: Actor, wired: list[dict[str, Any]], records: Any, migrated_db: HubDatabase
+) -> None:
+    """A pass never waits for a build's lock: a build a report holds keeps its row - a new head is not judged, a removal
+    not carried out - and the next pass decides it from its newest row."""
+    with records(executor) as connection:  # no records: the build waits
+        _decide(desk, connection, {RULE_ID: store.Read(HEAD)})
+        build = _first_build(connection)
+        with migrated_db.admin(autocommit=False) as other:
+            other.execute(store.BUILD_LOCK, (store.LOCK, build))  # a report of the build runs
+            assert _decide(desk, connection, {RULE_ID: store.Read(NEWER)}).rows == 0  # the active build is held
+            wired[:] = [item(2, removed=True)]
+            assert _decide(desk, connection, {}).rows == 0  # the waiting build of the removed rule is held too
+            assert _rows(connection) == [("waiting", None, 1)]
+            other.rollback()
+        assert _decide(desk, connection, {}).rows == 1
+        assert _rows(connection)[-1] == ("superseded", "rule_removed", 2)
+
+
+def test_a_pass_leaves_a_build_changed_since_it_read_it(
+    desk: Desk, executor: Actor, wired: list[dict[str, Any]], records: Any
+) -> None:
+    """`Changes.claim`: a build the pass read changes only while it is still the row the pass read; one that changed
+    since is left for the rest of the pass, a build the pass created is its own."""
+    with records(executor) as connection:
+        _decide(desk, connection, {RULE_ID: store.Read(HEAD)})
+        build = _first_build(connection)
+        stale = store.Changes(read={build: 0})  # the pass read the build before its row 1
+        assert not stale.claim(connection, build)
+        assert not stale.claim(connection, build)  # busy for the rest of the pass
+        builds: dict[str, loop.Build] = {}
+        found = store.build_of(connection, build)
+        assert found is not None
+        stale.put(connection, builds, RULE_ID, loop.ended(found, loop.SUPERSEDED, store.RULE_REMOVED), desk.hub.clock())
+        assert (builds, stale.rows, _rows(connection)) == ({}, 0, [("waiting", None, 1)])  # nothing appended
+        fresh = store.Changes(read={build: 1})
+        assert fresh.claim(connection, build)
+        assert fresh.claim(connection, build)  # its own once claimed
+        assert store.Changes().claim(connection, BUILD_OF_VERSION)  # a build the pass created
 
 
 def test_an_unanswered_step_is_ordered_again_at_the_next_poll(
