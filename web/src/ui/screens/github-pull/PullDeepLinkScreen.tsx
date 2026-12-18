@@ -191,7 +191,7 @@ function Notes({ found, onRetry }: { readonly found: DeepLinkFound; readonly onR
 
 /** "Merge through the hub" once per organization and workgroup that links the pull request (ADR-1660: a request names
  *  the workgroup of the task the pull request is linked to), only while the hub has the switch `merge_requests` on. */
-function MergeSections({ pull, hits }: { readonly pull: PullRef; readonly hits: readonly DeepLinkHit[] }) {
+export function MergeSections({ pull, hits }: { readonly pull: PullRef; readonly hits: readonly DeepLinkHit[] }) {
   const { app } = useAppEnv();
   const on = useStore(mergeRequestsOn, app.store);
   const places = useMemo(() => {

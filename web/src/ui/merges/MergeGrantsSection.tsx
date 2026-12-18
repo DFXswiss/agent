@@ -60,13 +60,13 @@ function GrantRow({
         })}
       </span>
       {grant.until !== null && !revoked && (
-        <span className="text-gray-700">
-          <TimeLabel at={Date.parse(grant.until)} variant="until" testId="merge.grants.until" />
+        <span className="text-gray-700" data-testid="merge.grants.until.line">
+          {t('merge.grants.until')} <TimeLabel at={Date.parse(grant.until)} testId="merge.grants.until" />
         </span>
       )}
       {revoked && (
-        <span className="text-gray-700">
-          <TimeLabel at={Date.parse(grant.revoked_at!)} testId="merge.grants.revoked" />
+        <span className="font-medium text-gray-800" data-testid="merge.grants.revoked.line">
+          {t('merge.grants.revoked')} <TimeLabel at={Date.parse(grant.revoked_at!)} testId="merge.grants.revoked" />
         </span>
       )}
       {manage && !revoked && (
@@ -94,7 +94,7 @@ function GrantForm({
   readonly candidates: readonly string[];
   readonly org: string;
   readonly busy: boolean;
-  readonly onGrant: (person: string, repo: string, base: string) => void;
+  readonly onGrant: (person: string, repo: string, base: string, until: string | null) => void;
 }) {
   const { t } = useI18n();
   const directory = useDirectory(org, true);
@@ -102,14 +102,18 @@ function GrantForm({
   const [person, setPerson] = useState(candidates[0] ?? '');
   const [repo, setRepo] = useState('');
   const [base, setBase] = useState('develop');
-  const valid = candidates.includes(person) && REPO.test(repo) && isBranch(base);
+  // the end as the browser's local date and time (`datetime-local`), sent as UTC; empty: no end
+  const [until, setUntil] = useState('');
+  const untilAt = until === '' ? null : new Date(until);
+  const untilValid = untilAt === null || !Number.isNaN(untilAt.getTime());
+  const valid = candidates.includes(person) && REPO.test(repo) && isBranch(base) && untilValid;
   return (
     <form
       className="flex flex-col gap-2"
       data-testid="merge.grants.form"
       onSubmit={(event) => {
         event.preventDefault();
-        if (valid && !busy) onGrant(person, repo, base);
+        if (valid && !busy) onGrant(person, repo, base, untilAt === null ? null : untilAt.toISOString());
       }}
     >
       <h4 className="text-sm font-semibold">{t('merge.grants.add')}</h4>
@@ -151,6 +155,17 @@ function GrantForm({
           data-testid="merge.grants.base"
         />
       </label>
+      <label className="flex flex-col gap-1 text-sm" htmlFor={`${id}-until`}>
+        {t('merge.grants.until.label')}
+        <input
+          id={`${id}-until`}
+          type="datetime-local"
+          className={FIELD}
+          value={until}
+          onChange={(event) => setUntil(event.target.value)}
+          data-testid="merge.grants.until.input"
+        />
+      </label>
       {isReleaseBase(base) && (
         <p className="text-sm text-amber-900" data-testid="merge.grants.release">
           {t('merge.grants.release')}
@@ -171,6 +186,7 @@ function Freeze({ org, manage }: { readonly org: string; readonly manage: boolea
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let live = true;
     loadFreeze(app.tasks, org).then(
@@ -180,7 +196,7 @@ function Freeze({ org, manage }: { readonly org: string; readonly manage: boolea
     return () => {
       live = false;
     };
-  }, [app, org]);
+  }, [app, org, attempt]);
   const change = async (frozen: boolean) => {
     setBusy(true);
     setFailed(null);
@@ -193,7 +209,22 @@ function Freeze({ org, manage }: { readonly org: string; readonly manage: boolea
       setBusy(false);
     }
   };
-  if (freeze.kind !== 'ready') return null;
+  if (freeze.kind === 'loading') return null;
+  if (freeze.kind === 'failed')
+    return (
+      <div role="alert" className="flex flex-col gap-2" data-testid="merge.freeze.read_failed" data-code={freeze.code}>
+        <h4 className="text-sm font-semibold">{t('merge.freeze.title')}</h4>
+        <p className="text-sm text-red-800">{t('merge.freeze.failed')}</p>
+        <button
+          type="button"
+          className={BUTTON}
+          onClick={() => setAttempt((value) => value + 1)}
+          data-testid="merge.freeze.retry"
+        >
+          {t('merge.freeze.retry')}
+        </button>
+      </div>
+    );
   const { frozen } = freeze.value;
   return (
     <div className="flex flex-col gap-2" data-testid="merge.freeze" data-frozen={frozen}>
@@ -318,8 +349,8 @@ export function MergeGrantsSection({
           candidates={candidates}
           org={org}
           busy={busy}
-          onGrant={(personId, repo, base) =>
-            void act(() => setGrant(app.tasks, wg, { personId, repo, base, until: null }))
+          onGrant={(personId, repo, base, until) =>
+            void act(() => setGrant(app.tasks, wg, { personId, repo, base, until }))
           }
         />
       ) : (

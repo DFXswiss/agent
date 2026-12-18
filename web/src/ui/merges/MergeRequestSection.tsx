@@ -1,28 +1,33 @@
 // "Merge through the hub" of one pull request (ADR-1660; contracts/changes/HUB-MERGE-REQUESTS.md): shown on the page of
-// the pull request for each workgroup that links it, only while the hub has the switch `merge_requests` on.
+// the pull request for each workgroup that links it, named with that workgroup, only while the hub has the switch
+// `merge_requests` on.
 //
 // - The exact target as the hub's own reader keeps it: the pull request, the base and the head (12 digits, the whole
 //   head on request) and when the hub read it. Nothing is read from GitHub.
 // - A person with write access to the workgroup confirms exactly that head into that base (one checkbox), a release base
 //   once more as a release (a second one), and asks the hub. The hub checks the grant, the head and everything else again
 //   and pins the request; a refusal is said in words with its code on request. A moved head reads the target again and
-//   asks for a new confirmation; a lost answer keeps its idempotency key, so asking again is the same request.
+//   asks for a new confirmation; a lost answer keeps its idempotency key, so asking again is the same request; a
+//   duplicate shows the open request.
 // - Without write access the section says why and offers no control (the hub would refuse it anyway). It never offers a
 //   GitHub merge or names a GitHub command: GitHub's merge button is not used, whatever the person's role there.
-// - The request of this pull request: its state in words, who or what decided it (a person, or automatically by
-//   auto-merge, a merge order or the coordinator), its reason, and its decision history; read again every few seconds
-//   while it waits or runs and the page is visible (`core/merges/live.ts`). Its requester or an admin cancels it.
+// - The request of this pull request (the person's own or anybody's, also the hub's): its state in words, who or what
+//   decided it (a person, or automatically by auto-merge, a merge order or the coordinator), its reason, and its
+//   decision history from the audit the hub writes (`core/merges/api.ts` `loadHistory`); read again every few seconds
+//   while it waits or runs and the page is visible (`core/merges/live.ts`), the history again when its state changed.
+//   Its requester or an admin cancels it.
 import { useCallback, useEffect, useId, useState } from 'react';
 import { uuid7 } from '../../core/encoding/ids';
 import {
   cancelRequest,
+  findRequest,
+  type History,
   listRequests,
+  loadHistory,
   loadTarget,
   mergeErrorReason,
   type MergeTarget,
   requestMerge,
-  type RequestDetail,
-  showRequest,
 } from '../../core/merges/api';
 import { nextReadIn, requestOf } from '../../core/merges/live';
 import { isLive, type MergeEvent, type MergeRequest, reasonKey } from '../../core/merges/model';
@@ -100,9 +105,12 @@ function Target({ target }: { readonly target: MergeTarget }) {
         <Head sha={target.headSha} />
       </dd>
       {target.readAt !== null && (
-        <dd className="col-span-2 text-gray-700">
-          <TimeLabel at={Date.parse(target.readAt)} testId="merge.target.read_at" />
-        </dd>
+        <>
+          <dt className="font-medium">{t('merge.target.read_at')}</dt>
+          <dd className="text-gray-700">
+            <TimeLabel at={Date.parse(target.readAt)} testId="merge.target.read_at" />
+          </dd>
+        </>
       )}
     </dl>
   );
@@ -113,41 +121,62 @@ function HistoryRow({ event, org }: { readonly event: MergeEvent; readonly org: 
   const { t } = useI18n();
   const directory = useDirectory(org, true);
   const who =
-    event.actor_kind !== 'user'
-      ? t('merge.history.by.hub')
-      : t('merge.history.by.person', { name: knownPersonName(t, directory, event.actor_id) ?? event.actor_id! });
+    event.actorKind === 'user' && event.actorId !== null
+      ? t('merge.history.by.person', { name: knownPersonName(t, directory, event.actorId) ?? event.actorId })
+      : t('merge.history.by.hub');
   return (
     <li className="flex flex-col gap-0.5" data-testid="merge.history.row" data-state={event.state}>
       <span className="flex flex-wrap gap-x-2">
         <TimeLabel at={Date.parse(event.at)} testId="merge.history.at" />
         <span className="font-medium">{t(`merge.state.${event.state}`)}</span>
         <span>{who}</span>
-        {event.attempt !== null && event.attempt !== undefined && (
-          <span>{t('merge.history.attempt', { attempt: String(event.attempt) })}</span>
-        )}
+        {event.attempts > 0 && <span>{t('merge.history.attempt', { attempt: String(event.attempts) })}</span>}
       </span>
       {event.reason !== null && <Reason code={event.reason} testId="merge.history.reason" />}
     </li>
   );
 }
 
+function HistoryView({ org, history }: { readonly org: string; readonly history: Load<History> }) {
+  const { t } = useI18n();
+  if (history.kind === 'loading') return null;
+  if (history.kind === 'failed' || history.value.kind === 'refused') {
+    const code = history.kind === 'failed' ? history.code : (history.value as { code: string }).code;
+    return (
+      <p className="text-sm text-gray-700" data-testid="merge.history.unavailable" data-code={code}>
+        {t('merge.history.unavailable')}
+      </p>
+    );
+  }
+  const { events } = history.value;
+  if (events.length === 0) return <p className="text-sm text-gray-700">{t('merge.history.empty')}</p>;
+  return (
+    <ol className="flex flex-col gap-1 text-sm" data-testid="merge.history">
+      {events.map((event, index) => (
+        <HistoryRow key={`${event.at} ${index}`} event={event} org={org} />
+      ))}
+    </ol>
+  );
+}
+
 /** The request of this pull request, its decision history and its cancel. */
 function Current({
   org,
-  detail,
+  request,
+  history,
   mayCancel,
   onCancel,
   busy,
 }: {
   readonly org: string;
-  readonly detail: RequestDetail;
+  readonly request: MergeRequest;
+  readonly history: Load<History>;
   readonly mayCancel: boolean;
   readonly onCancel: () => void;
   readonly busy: boolean;
 }) {
   const { t } = useI18n();
   const headingId = useId();
-  const { request, history } = detail;
   const live = isLive(request);
   return (
     <section className="flex flex-col gap-2" aria-labelledby={headingId} data-testid="merge.request">
@@ -179,19 +208,7 @@ function Current({
       )}
       {live && <p className="text-xs text-gray-700">{t('merge.progress.live')}</p>}
       <h4 className="text-sm font-semibold">{t('merge.history')}</h4>
-      {history === null ? (
-        <p className="text-sm text-gray-700" data-testid="merge.history.unavailable">
-          {t('merge.history.unavailable')}
-        </p>
-      ) : history.length === 0 ? (
-        <p className="text-sm text-gray-700">{t('merge.history.empty')}</p>
-      ) : (
-        <ol className="flex flex-col gap-1 text-sm" data-testid="merge.history">
-          {history.map((event, index) => (
-            <HistoryRow key={`${event.at} ${index}`} event={event} org={org} />
-          ))}
-        </ol>
-      )}
+      <HistoryView org={org} history={history} />
       {live && mayCancel && !request.cancel_requested && (
         <button type="button" className={BUTTON} onClick={onCancel} disabled={busy} data-testid="merge.cancel">
           {busy ? t('merge.cancelling') : t('merge.cancel')}
@@ -218,10 +235,14 @@ export function MergeRequestSection({
   const headingId = useId();
   const visible = useVisible();
   const { state: log, userId } = useOrgView(org);
+  const directory = useDirectory(org, log !== null);
   const writer = log !== null && userId !== null && log.canWriteWg(userId, wg);
   const admin = log !== null && userId !== null && log.isAdmin(userId);
   const [target, setTarget] = useState<Load<MergeTarget>>({ kind: 'loading' });
-  const [detail, setDetail] = useState<RequestDetail | null>(null);
+  const [current, setCurrent] = useState<MergeRequest | null>(null);
+  const [history, setHistory] = useState<Load<History>>({ kind: 'loading' });
+  // the state the shown history was read for: a new state reads it again
+  const [historyOf, setHistoryOf] = useState<string | null>(null);
   const [readFailed, setReadFailed] = useState<string | null>(null);
   const [exact, setExact] = useState(false);
   const [release, setRelease] = useState(false);
@@ -251,18 +272,16 @@ export function MergeRequestSection({
   const readRequest = useCallback(
     (known: MergeRequest | null): Promise<void> =>
       (known !== null
-        ? Promise.resolve<string | null>(known.id)
-        : listRequests(app.tasks, wg).then((list) => requestOf(list.requests, repo, number)?.id ?? null)
-      )
-        .then((id) => (id === null ? null : showRequest(app.tasks, wg, id)))
-        .then(
-          (found) => {
-            setDetail(found);
-            setReadFailed(null);
-          },
-          // the last answer stays; the next tick reads again
-          (caught: unknown) => setReadFailed(requestErrorCode(caught)),
-        ),
+        ? findRequest(app.tasks, wg, known.id)
+        : listRequests(app.tasks, wg).then((list) => requestOf(list.requests, repo, number))
+      ).then(
+        (found) => {
+          setCurrent(found);
+          setReadFailed(null);
+        },
+        // the last answer stays; the next tick reads again
+        (caught: unknown) => setReadFailed(requestErrorCode(caught)),
+      ),
     [app, wg, repo, number],
   );
 
@@ -271,14 +290,35 @@ export function MergeRequestSection({
     void readRequest(null);
   }, [fetchTarget, readRequest]);
 
+  // the history of the request, read again when its state changed
+  const historyKey = current === null ? null : `${current.id} ${current.state}`;
+  useEffect(() => {
+    if (current === null || historyKey === historyOf) return undefined;
+    let live = true;
+    loadHistory(app.tasks, org, wg, current.id).then(
+      (value) => {
+        if (!live) return;
+        setHistory({ kind: 'ready', value });
+        setHistoryOf(historyKey);
+      },
+      (caught: unknown) => {
+        if (!live) return;
+        setHistory({ kind: 'failed', code: requestErrorCode(caught) });
+        setHistoryOf(historyKey);
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [app, org, wg, current, historyKey, historyOf]);
+
   // the live progress: read again while the request waits or runs and the page is visible
-  const current = detail?.request ?? null;
   const wait = nextReadIn(current, visible);
   useEffect(() => {
     if (wait === null || current === null) return undefined;
     const timer = window.setTimeout(() => void readRequest(current), wait);
     return () => window.clearTimeout(timer);
-  }, [wait, current, readRequest, detail]);
+  }, [wait, current, readRequest]);
 
   const ask = async () => {
     if (target.kind !== 'ready') return;
@@ -291,7 +331,7 @@ export function MergeRequestSection({
       setKey(undefined);
       setExact(false);
       setRelease(false);
-      await readRequest(request);
+      setCurrent(request);
     } catch (caught) {
       const code = requestErrorCode(caught);
       const reason = mergeErrorReason(caught);
@@ -300,6 +340,7 @@ export function MergeRequestSection({
       if (code !== 'unavailable') setKey(undefined);
       // a moved head or base: read the target again and confirm anew
       if (reason === 'stale_head' || reason === 'base_mismatch' || reason === 'not_open') readTarget();
+      // another request of the pull request is open: show it
       if (reason === 'duplicate') await readRequest(null);
     } finally {
       setBusy(false);
@@ -309,9 +350,9 @@ export function MergeRequestSection({
   const cancel = async () => {
     if (current === null) return;
     setBusy(true);
+    setRefusal(null);
     try {
-      await cancelRequest(app.tasks, wg, current.id);
-      await readRequest(current);
+      setCurrent(await cancelRequest(app.tasks, wg, current.id));
     } catch (caught) {
       setRefusal({ reason: mergeErrorReason(caught), code: requestErrorCode(caught) });
     } finally {
@@ -324,6 +365,7 @@ export function MergeRequestSection({
   const canAsk = writer && ready !== null && ready.state === 'open' && !liveRequest;
   const confirmed = exact && (ready === null || !ready.release || release);
   const mayCancel = admin || (current !== null && current.actor_id !== null && current.actor_id === userId);
+  const workgroup = directory.workgroups.get(wg) ?? t('pulls.wg.unnamed');
 
   return (
     <section
@@ -334,6 +376,9 @@ export function MergeRequestSection({
     >
       <h2 id={headingId} className="text-base font-semibold">
         {t('merge.title')}
+        <span className="block text-sm font-normal" data-testid="merge.workgroup">
+          {t('merge.workgroup', { name: workgroup })}
+        </span>
       </h2>
       <p className="text-sm text-gray-800">{t('merge.intro')}</p>
       <p className="text-sm text-gray-800" data-testid="merge.github_note">
@@ -433,12 +478,19 @@ export function MergeRequestSection({
           {t('merge.unavailable')}
         </p>
       )}
-      {detail === null ? (
+      {current === null ? (
         <p className="text-sm text-gray-700" data-testid="merge.request.none">
           {t('merge.request.none')}
         </p>
       ) : (
-        <Current org={org} detail={detail} mayCancel={mayCancel} onCancel={() => void cancel()} busy={busy} />
+        <Current
+          org={org}
+          request={current}
+          history={history}
+          mayCancel={mayCancel}
+          onCancel={() => void cancel()}
+          busy={busy}
+        />
       )}
     </section>
   );

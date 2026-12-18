@@ -30,6 +30,9 @@ Where #1660 decides a name or a form differently, #1660 wins and the clients fol
 - `POST /v1/workgroups/{wg}/merge-grants/{grant}/revoke` with an empty body.
 - `GET /v1/orgs/{org}/merge-freeze` and `PUT /v1/orgs/{org}/merge-freeze` with `{frozen, reason?}` (a reason of at most 200 characters).
 - An answer wrapped in an object of its name (`{request}`, `{grant}`) is read as well.
+- One request is taken from the list, since ADR-1660 has no route of one request.
+- Its decision history is the audit the hub writes for every transition: `GET /v1/orgs/{org}/audit?action=pr.merge_request&wg={wg}&limit=200`, the rows whose `target_id` is the request, oldest first; a reader the audit refuses (`forbidden`, `not_found`) still sees the request, and the clients say that the history is not readable.
+- Every route the clients call is one the hub registers once #1660 is on `develop`, so this pull request is merged after #1660 (`tests/platform/test_agent_parity.py`).
 
 ## Fields the clients read
 
@@ -42,8 +45,8 @@ Where #1660 decides a name or a form differently, #1660 wins and the clients fol
 
 ## What the clients still need from #1660
 
-- `GET /v1/workgroups/{wg}/merge-requests/{request}` with `{request, history}`: the request and its transitions oldest first, each `{at, state, actor_kind, actor_id, reason, attempt}` from the audit `pr.merge_request`; this is the decision history of the views.
-- Until it exists the clients take the request from the list (`404 not_found` of the route) and say that the history is not served yet.
+- A filter of the audit by its target (`target`), or a route of one request with its history, so a history never misses transitions older than the newest 200 rows of the workgroup.
+- The hub's refusal of the merge routes to a session's agent also through the generic `agent-platform api` call, which the tool's session refusal does not cover.
 - Whether the grant routes and the freeze need `org:admin` or a separate right: the task of part 4 asks for scoped policy management that is privileged separately from the other admin rights, and ADR-1660 names `org:admin`; the owner decides.
 - A field that says whether the caller may set grants and freeze (`can_manage`), so a client shows those controls exactly to whom the hub allows them, whichever right it is; until then they show to the admins of the organization.
 - The reason codes of ADR-1660 as a closed list in `contracts/enums/`; the clients have words for each, and an unknown code is shown as "another reason" with the code on request.
@@ -54,5 +57,6 @@ Where #1660 decides a name or a form differently, #1660 wins and the clients fol
 
 ## Live progress
 
-- Live progress is the client reading the request again while it is `queued` or `running`, every 5 seconds, only while the page is visible, and never GitHub.
+- Live progress is the client reading the workgroup's list again while the request is `queued` or `running`, every 5 seconds, only while the page is visible, and never GitHub.
+- The web client reads the history again when the request's state changed; the agent tool reads it once, at the end of `merge show --follow`.
 - Every route answers within 100 ms at the hub (ADR-1191), measured there; a client never waits inside an answer for GitHub.

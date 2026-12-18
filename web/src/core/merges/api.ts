@@ -6,7 +6,9 @@
 //   ADR-1137): its base, head, state and draft - what a person confirms.
 // - `requestMerge`: `POST /v1/workgroups/{wg}/merge-requests {repo, number, base, head_sha, idempotency_key}` with the
 //   target the person confirmed, never another one; the hub checks it again and pins the request.
-// - `listRequests`, `showRequest` (with its decision history), `cancelRequest`.
+// - `listRequests`, `findRequest` (one request from the list: ADR-1660 has no route of one request), `cancelRequest`.
+// - `loadHistory`: the decision history of a request from the audit the hub writes for every transition
+//   (`GET /v1/orgs/{org}/audit?action=pr.merge_request&wg=`), or why the reader may not see it.
 // - `listGrants`, `setGrant`, `revokeGrant`, `loadFreeze`, `setFreeze`.
 // - `mergeErrorReason`: the reason of a refusal (`409 conflict` or `403 forbidden` with `detail.reason`), else null.
 import { uuid7 } from '../encoding/ids';
@@ -14,8 +16,9 @@ import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { TasksContext } from '../tasks/pull';
 import {
+  AUDIT_ACTION,
+  eventOfAuditRow,
   isBranch,
-  isMergeEvent,
   isMergeFreeze,
   isMergeGrant,
   isMergeRequest,
@@ -130,27 +133,40 @@ export async function listRequests(context: Client, wg: string): Promise<Request
   return { requests: answer.requests, cut: answer.cut };
 }
 
-export interface RequestDetail {
-  readonly request: MergeRequest;
-  /** The decision history, oldest first; null on a hub without the route of one request (ADR-1660 as first built). */
-  readonly history: readonly MergeEvent[] | null;
+/** One request from the workgroup's list (ADR-1660 has no route of one request); `not_found` when the list has none. */
+export async function findRequest(context: Client, wg: string, id: string): Promise<MergeRequest> {
+  const found = (await listRequests(context, wg)).requests.find((item) => item.id === id);
+  if (found === undefined) throw new HubError('not_found', 404);
+  return found;
 }
 
-/** One request with its decision history; on a hub without the route of one request (`404 not_found`), the request
- *  from the workgroup's list and no history. */
-export async function showRequest(context: Client, wg: string, id: string): Promise<RequestDetail> {
+/** The audit rows one history reads: one page of the hub's most (`q_limit_list`). */
+export const HISTORY_ROWS = 200;
+
+/** A request's decision history, or why it is not shown. */
+export type History =
+  | { readonly kind: 'events'; readonly events: readonly MergeEvent[] }
+  /** The audit refused the reader (`forbidden`) or is not there (`not_found`): the request stays shown. */
+  | { readonly kind: 'refused'; readonly code: string };
+
+/** The decision history of a request, oldest first: the newest `HISTORY_ROWS` audit rows `pr.merge_request` of the
+ *  workgroup (`GET /v1/orgs/{org}/audit`, the audit the hub writes for every transition) that name it. */
+export async function loadHistory(context: Client, org: string, wg: string, id: string): Promise<History> {
+  const query = new URLSearchParams({ action: AUDIT_ACTION, wg, limit: String(HISTORY_ROWS) });
   let answer: unknown;
   try {
-    answer = await context.client.request('GET', `${requests(wg)}/${enc(id)}`);
+    answer = await context.client.request('GET', `/v1/orgs/${enc(org)}/audit?${query.toString()}`);
   } catch (caught) {
-    if (!(caught instanceof HubError) || caught.code !== 'not_found') throw caught;
-    const listed = (await listRequests(context, wg)).requests.find((item) => item.id === id);
-    if (listed === undefined) throw caught;
-    return { request: listed, history: null };
+    if (caught instanceof HubError && (caught.code === 'forbidden' || caught.code === 'not_found')) {
+      return { kind: 'refused', code: caught.code };
+    }
+    throw caught;
   }
-  if (!isRecord(answer) || !isMergeRequest(answer.request) || answer.request.id !== id) return invalid();
-  if (!Array.isArray(answer.history) || !answer.history.every(isMergeEvent)) return invalid();
-  return { request: answer.request, history: answer.history };
+  if (!isRecord(answer) || !Array.isArray(answer.rows)) return invalid();
+  const mine = answer.rows.filter((row) => isRecord(row) && row.target_id === id).map(eventOfAuditRow);
+  if (mine.some((event) => event === null)) return invalid();
+  const events = (mine as MergeEvent[]).sort((a, b) => a.at.localeCompare(b.at));
+  return { kind: 'events', events };
 }
 
 export async function cancelRequest(context: Client, wg: string, id: string): Promise<MergeRequest> {

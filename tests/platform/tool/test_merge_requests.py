@@ -63,16 +63,40 @@ def request(**changes: Any) -> dict[str, Any]:
     return {**found, **changes}
 
 
-def event(**changes: Any) -> dict[str, Any]:
-    found: dict[str, Any] = {
-        "at": TIME,
-        "state": "queued",
-        "actor_kind": "user",
-        "actor_id": uuid7(),
-        "reason": None,
-        "attempt": None,
+def audit_row(target: str, *, at: str = TIME, actor: str | None = None, **detail: Any) -> dict[str, Any]:
+    """An audit row `pr.merge_request` (contracts/audit/pr.merge_request.json): a person's when `actor` is given, else
+    the hub's."""
+    found = {"event": "queued", "origin": "api", "state": "queued", "reason": None, "attempts": 0}
+    return {
+        "seq": 1,
+        "at": at,
+        "actor_id": actor,
+        "actor_kind": "user" if actor is not None else "hub",
+        "action": "pr.merge_request",
+        "result": "ok",
+        "target_kind": "merge_request",
+        "target_id": target,
+        "detail": {**found, **detail},
     }
-    return {**found, **changes}
+
+
+def as_event(row: dict[str, Any]) -> dict[str, Any]:
+    """What the tool makes of an audit row."""
+    detail = row["detail"]
+    return {
+        "at": row["at"],
+        "event": detail["event"],
+        "state": detail["state"],
+        "origin": detail["origin"],
+        "reason": detail["reason"],
+        "attempts": detail["attempts"],
+        "actor_kind": row["actor_kind"],
+        "actor_id": row["actor_id"],
+    }
+
+
+def serve_audit(hub: HubFake, account: User, status: int, answer: Any) -> None:
+    hub.hooks[("GET", f"/v1/orgs/{private_org(hub, account)}/audit")] = lambda body, request: (status, answer)
 
 
 def grant(**changes: Any) -> dict[str, Any]:
@@ -288,7 +312,7 @@ def test_an_outage_of_the_hub_is_named_and_nothing_is_assumed(
 # --- list, show, follow, cancel ---
 
 
-def test_list_and_show_with_the_decision_history(tool: Tool, hub: HubFake, wg: str) -> None:
+def test_list_and_show_with_the_decision_history(tool: Tool, hub: HubFake, account: User, wg: str) -> None:
     base = f"/v1/workgroups/{wg}/merge-requests"
     automatic = request(actor_kind="hub", actor_id=None, origin="merge_order", state="running")
     mine = request(state="refused", reason="assessment_failed", extra_field="kept")
@@ -299,22 +323,51 @@ def test_list_and_show_with_the_decision_history(tool: Tool, hub: HubFake, wg: s
         "requests": [automatic, mine],
         "cut": True,
     }
-    history = [
-        event(),
-        event(state="running", actor_kind="hub", actor_id=None, attempt=1),
-        event(state="refused", actor_kind="hub", actor_id=None, reason="assessment_failed", attempt=1),
+    # the audit names every transition; the newest first as the hub serves it, the history oldest first
+    rows = [
+        audit_row(
+            mine["id"], at="2026-12-18T17:00:03.000Z", event="refused", state="refused", reason="assessment_failed"
+        ),
+        audit_row(
+            automatic["id"], at="2026-12-18T17:00:02.000Z", event="claimed", state="running", origin="merge_order"
+        ),
+        audit_row(mine["id"], at="2026-12-18T17:00:02.000Z", event="claimed", state="running", attempts=1),
+        audit_row(mine["id"], at="2026-12-18T17:00:01.000Z", actor=account.id),
     ]
-    serve(hub, "GET", f"{base}/{mine['id']}", 200, {"request": mine, "history": history})
-    assert tool.run("merge", "show", mine["id"], "--wg", wg)[1] == {
+    serve_audit(hub, account, 200, {"rows": rows})
+    found = tool.run("merge", "show", mine["id"], "--wg", wg)[1]
+    assert found == {
         "ok": True,
         "wg_id": wg,
         "request": mine,
-        "history": history,
+        "history": [as_event(rows[3]), as_event(rows[2]), as_event(rows[0])],
     }
+    audit = next(r for r in hub.requests if r.path.endswith("/audit"))
+    assert audit.query == {"action": "pr.merge_request", "wg": wg, "limit": "200"}
+    # nothing but the hub's routes was asked
+    assert all(path.startswith("/v1/") for path in asked_paths(hub))
+
+
+def test_show_without_the_right_of_the_audit_keeps_the_request(
+    tool: Tool, hub: HubFake, account: User, wg: str
+) -> None:
+    mine = request()
+    serve(hub, "GET", f"/v1/workgroups/{wg}/merge-requests", 200, {"requests": [mine], "cut": False})
+    serve_audit(hub, account, 403, {"error": "forbidden"})
+    found = tool.run("merge", "show", mine["id"], "--wg", wg)[1]
+    assert (found["request"], found["history"], found["history_refused"]) == (mine, None, "forbidden")
+    # any other failure of the audit is the command's failure
+    serve_audit(hub, account, 503, {"error": "unavailable"})
+    assert tool.run("merge", "show", mine["id"], "--wg", wg)[1]["hub_error"] == "unavailable"
+    # a request the workgroup does not list
+    found = tool.run("merge", "show", uuid7(), "--wg", wg)[1]
+    assert (found["error"], found["hub_error"], found["reason"]) == ("hub_refused", "not_found", "request_not_listed")
+    for argv in (("x", "--wg", wg), (mine["id"], "--wg", "x")):
+        assert tool.run("merge", "show", *argv)[1]["error"] == "invalid_argument", argv
 
 
 def test_follow_reads_the_hub_until_the_request_ended(
-    tool: Tool, hub: HubFake, wg: str, monkeypatch: pytest.MonkeyPatch
+    tool: Tool, hub: HubFake, account: User, wg: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     first = request()
     answers = iter(
@@ -325,24 +378,29 @@ def test_follow_reads_the_hub_until_the_request_ended(
             {**first, "state": "merged", "merge_sha": MERGED},
         ]
     )
-    hub.hooks[("GET", f"/v1/workgroups/{wg}/merge-requests/{first['id']}")] = lambda body, request: (
+    hub.hooks[("GET", f"/v1/workgroups/{wg}/merge-requests")] = lambda body, request: (
         200,
-        {"request": next(answers), "history": []},
+        {"requests": [next(answers)], "cut": False},
     )
+    serve_audit(hub, account, 200, {"rows": [audit_row(first["id"], event="merged", state="merged", attempts=1)]})
     waits: list[float] = []
     monkeypatch.setattr(mergerequests, "SLEEP", waits.append)
     found = tool.run("merge", "show", first["id"], "--wg", wg, "--follow")[1]
     assert (found["followed"], found["ended"]) == (["queued", "running", "merged"], True)
     assert found["request"]["merge_sha"] == MERGED
+    assert [item["event"] for item in found["history"]] == ["merged"]
     assert waits == [mergerequests.FOLLOW_SECONDS] * 3
+    # the history is read once, when following ended
+    assert len([r for r in hub.requests if r.path.endswith("/audit")]) == 1
     assert all(path.startswith("/v1/") for path in asked_paths(hub))
 
 
 def test_follow_ends_at_its_timeout_while_the_request_waits(
-    tool: Tool, hub: HubFake, wg: str, monkeypatch: pytest.MonkeyPatch
+    tool: Tool, hub: HubFake, account: User, wg: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     waiting = request(reason="executor_unavailable")
-    serve(hub, "GET", f"/v1/workgroups/{wg}/merge-requests/{waiting['id']}", 200, {"request": waiting, "history": []})
+    serve(hub, "GET", f"/v1/workgroups/{wg}/merge-requests", 200, {"requests": [waiting], "cut": False})
+    serve_audit(hub, account, 403, {"error": "forbidden"})
     now = [0.0]
     monkeypatch.setattr(mergerequests, "CLOCK", lambda: now[0])
     monkeypatch.setattr(mergerequests, "SLEEP", lambda seconds: now.__setitem__(0, now[0] + seconds))
@@ -352,18 +410,9 @@ def test_follow_ends_at_its_timeout_while_the_request_waits(
         ["queued"],
         "executor_unavailable",
     )
+    assert (found["history"], found["history_refused"]) == (None, "forbidden")
     for argv in (("--timeout", "5"), ("--follow", "--timeout", "0"), ("--follow", "--timeout", "3601")):
         assert tool.run("merge", "show", waiting["id"], "--wg", wg, *argv)[1]["error"] == "invalid_argument"
-
-
-def test_show_on_a_hub_without_the_route_of_one_request(tool: Tool, hub: HubFake, wg: str) -> None:
-    # ADR-1660 as first built has no route of one request: the request comes from the list, without a history
-    mine = request(state="refused", reason="stale_head")
-    serve(hub, "GET", f"/v1/workgroups/{wg}/merge-requests", 200, {"requests": [request(), mine], "cut": False})
-    found = tool.run("merge", "show", mine["id"], "--wg", wg)[1]
-    assert (found["request"], found["history"]) == (mine, None)
-    found = tool.run("merge", "show", uuid7(), "--wg", wg)[1]
-    assert (found["error"], found["hub_error"]) == ("hub_refused", "not_found")
 
 
 def test_cancel(tool: Tool, hub: HubFake, wg: str) -> None:
@@ -376,12 +425,13 @@ def test_cancel(tool: Tool, hub: HubFake, wg: str) -> None:
     serve(hub, "POST", path, 403, {"error": "forbidden"})
     assert tool.run("merge", "cancel", running["id"], "--wg", wg)[1]["hub_error"] == "forbidden"
     assert tool.run("merge", "cancel", "x", "--wg", wg)[1]["error"] == "invalid_argument"
+    assert tool.run("merge", "list", "--wg", "x")[1]["error"] == "invalid_argument"
 
 
 # --- answers out of form ---
 
 
-def test_malformed_answers_are_refused(tool: Tool, hub: HubFake, wg: str, pull_path: str) -> None:
+def test_malformed_answers_are_refused(tool: Tool, hub: HubFake, account: User, wg: str, pull_path: str) -> None:
     base = f"/v1/workgroups/{wg}/merge-requests"
     bad: Any
     for bad in (row(base=None), row(head_sha="x"), row(read_at="yesterday")):
@@ -404,13 +454,23 @@ def test_malformed_answers_are_refused(tool: Tool, hub: HubFake, wg: str, pull_p
         serve(hub, "GET", base, 200, bad)
         assert tool.run("merge", "list", "--wg", wg)[1]["reason"] == "response_invalid", bad
     mine = request()
+    serve(hub, "GET", base, 200, {"requests": [mine], "cut": False})
+    good = audit_row(mine["id"])
     for bad in (
-        {"request": mine, "history": "x"},
-        {"request": request(), "history": []},  # another request than the one asked
-        {"request": mine, "history": [event(state="merged_on_github")]},
-        {"request": mine, "history": [event(actor_kind="hub")]},
+        {"rows": "x"},
+        {"rows": [{**good, "detail": "x"}]},
+        {"rows": [{**good, "action": "pr.merged"}]},
+        {"rows": [{**good, "actor_kind": "user", "actor_id": None}]},  # a person's row names the person
+        {"rows": [{**good, "actor_id": "x"}]},
+        {"rows": [audit_row(mine["id"], state="merged_on_github")]},
+        {"rows": [audit_row(mine["id"], origin="github")]},
+        {"rows": [audit_row(mine["id"], event="Free Text")]},
+        {"rows": [audit_row(mine["id"], reason="Free Text")]},
+        {"rows": [audit_row(mine["id"], attempts=True)]},
+        {"rows": [audit_row(mine["id"], attempts=-1)]},
+        {"rows": [audit_row(mine["id"], at="today")]},
     ):
-        serve(hub, "GET", f"{base}/{mine['id']}", 200, bad)
+        serve_audit(hub, account, 200, bad)
         assert tool.run("merge", "show", mine["id"], "--wg", wg)[1]["reason"] == "response_invalid", bad
 
 
@@ -446,9 +506,13 @@ def test_grant_refusals(tool: Tool, hub: HubFake, wg: str) -> None:
         (("--person", person, "--base", "main"), "release_unconfirmed"),
         (("--person", person, "--base", "develop", "--release"), "release_mismatch"),
         (("--person", person, "--base", "develop", "--until", "tomorrow"), "until"),
+        (("--person", person, "--base", "dev elop"), "base"),
     ):
         found = tool.run(*argv, *extra)[1]
         assert (found["error"], found.get("reason")) == ("invalid_argument", reason), extra
+    bad_repo = ("merge", "grant-set", "--wg", wg, "--repo", "no repo", "--person", person, "--base", "develop")
+    assert tool.run(*bad_repo)[1]["reason"] == "repo"
+    assert tool.run("merge", "grant-revoke", "x", "--wg", wg)[1]["reason"] == "grant"
     assert bodies(hub, "POST", "/merge-grants") == []
     # a person without the right is refused by the hub, whatever else the person may do
     serve(hub, "POST", path, 403, {"error": "forbidden"})
@@ -460,6 +524,9 @@ def test_grant_refusals(tool: Tool, hub: HubFake, wg: str) -> None:
         {"grants": [grant(base="main")], "cut": False},  # and a release base only a release grant
         {"grants": [grant(revoked_by=uuid7())], "cut": False},
         {"grants": [grant(person_id=None)], "cut": False},
+        {"grants": [grant(until="soon")], "cut": False},
+        {"grants": [grant(revoked_by=uuid7(), revoked_at="later")], "cut": False},
+        {"grants": ["x"], "cut": False},
         {"grants": []},
     ):
         serve(hub, "GET", path, 200, bad)
@@ -478,8 +545,19 @@ def test_freeze_is_shown_and_set(tool: Tool, hub: HubFake, account: User, wg: st
     assert bodies(hub, "PUT", "/merge-freeze") == [{"frozen": True, "reason": "incident"}]
     assert tool.run("merge", "freeze", "--org", org, "--reason", "why")[1]["error"] == "invalid_argument"
     assert tool.run("merge", "freeze", "--org", org, "--on", "--reason", "x" * 201)[1]["error"] == "invalid_argument"
-    serve(hub, "GET", path, 200, {"frozen": "yes"})
-    assert tool.run("merge", "freeze", "--org", org)[1]["reason"] == "response_invalid"
+    serve(hub, "PUT", path, 200, thawed)
+    assert tool.run("merge", "freeze", "--org", org, "--off")[1]["freeze"] == thawed
+    assert bodies(hub, "PUT", "/merge-freeze")[-1] == {"frozen": False}
+    assert tool.run("merge", "freeze", "--org", "x")[1]["reason"] == "org"
+    for bad in (
+        {"frozen": "yes"},
+        {"frozen": True, "reason": "", "set_by": None, "set_at": None},
+        {"frozen": True, "reason": "x" * 201, "set_by": None, "set_at": None},
+        {"frozen": True, "reason": None, "set_by": "x", "set_at": None},
+        {"frozen": True, "reason": None, "set_by": None, "set_at": "now"},
+    ):
+        serve(hub, "GET", path, 200, bad)
+        assert tool.run("merge", "freeze", "--org", org)[1]["reason"] == "response_invalid", bad
 
 
 # --- a session never asks for a merge ---

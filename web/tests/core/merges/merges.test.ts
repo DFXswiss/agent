@@ -13,11 +13,12 @@ import {
   revokeGrant,
   setFreeze,
   setGrant,
-  showRequest,
+  findRequest,
+  loadHistory,
 } from '../../../src/core/merges/api';
 import { FOLLOW_MS, nextReadIn, requestOf } from '../../../src/core/merges/live';
 import {
-  isMergeEvent,
+  eventOfAuditRow,
   isMergeFreeze,
   isMergeGrant,
   isMergeRequest,
@@ -79,6 +80,19 @@ const row = (changes: Record<string, unknown> = {}) => ({
   ...changes,
 });
 
+const auditRow = (target: string, detail: Record<string, unknown> = {}, changes: Record<string, unknown> = {}) => ({
+  seq: 1,
+  at: TIME,
+  actor_id: null,
+  actor_kind: 'hub',
+  action: 'pr.merge_request',
+  result: 'ok',
+  target_kind: 'merge_request',
+  target_id: target,
+  detail: { event: 'queued', origin: 'api', state: 'queued', reason: null, attempts: 0, ...detail },
+  ...changes,
+});
+
 const context = (client: FakeClient) => ({ client, now: () => Date.parse(TIME) });
 const onlyHub = (client: FakeClient) => client.calls.every((call) => call.target.startsWith('/v1/'));
 
@@ -88,6 +102,10 @@ describe('forms', () => {
     expect(isMergeRequest(request({ actor_kind: 'hub', actor_id: null, origin: 'merge_order' }))).toBe(true);
     expect(isMergeRequest(request({ state: 'merged', merge_sha: 'c'.repeat(40) }))).toBe(true);
     expect(isMergeRequest(request({ later_field: 1 }))).toBe(true);
+    // a missing optional field reads as null, as in the agent tool
+    const { merge_sha: _sha, reason: _reason, ...without } = request();
+    expect(isMergeRequest(without)).toBe(true);
+    expect(isMergeRequest({ ...without, actor_kind: 'hub', actor_id: undefined })).toBe(true);
     for (const bad of [
       request({ state: 'done' }),
       request({ merge_sha: 'c'.repeat(40) }),
@@ -104,9 +122,33 @@ describe('forms', () => {
   });
 
   it('reads events, grants and the freeze', () => {
-    const event = { at: TIME, state: 'refused', actor_kind: 'hub', actor_id: null, reason: 'stale_head', attempt: 1 };
-    expect(isMergeEvent(event)).toBe(true);
-    expect(isMergeEvent({ ...event, actor_kind: 'user' })).toBe(false);
+    expect(
+      eventOfAuditRow(auditRow(ID, { state: 'refused', event: 'refused', reason: 'stale_head', attempts: 1 })),
+    ).toEqual({
+      at: TIME,
+      event: 'refused',
+      state: 'refused',
+      origin: 'api',
+      actorKind: 'hub',
+      actorId: null,
+      reason: 'stale_head',
+      attempts: 1,
+    });
+    expect(eventOfAuditRow(auditRow(ID, {}, { actor_kind: 'user', actor_id: PERSON }))?.actorId).toBe(PERSON);
+    for (const bad of [
+      auditRow(ID, {}, { actor_kind: 'user' }),
+      auditRow(ID, {}, { action: 'pr.merged' }),
+      auditRow(ID, {}, { detail: 'x' }),
+      auditRow(ID, { state: 'merged_on_github' }),
+      auditRow(ID, { origin: 'github' }),
+      auditRow(ID, { attempts: -1 }),
+      auditRow(ID, { reason: 'Free Text' }),
+      'x',
+    ]) {
+      expect(eventOfAuditRow(bad)).toBeNull();
+    }
+    const { until: _until, revoked_by: _by, revoked_at: _at, ...bare } = grant();
+    expect(isMergeGrant(bare)).toBe(true);
     expect(isMergeGrant(grant())).toBe(true);
     expect(isMergeGrant(grant({ base: 'main', release: true }))).toBe(true);
     expect(isMergeGrant(grant({ release: true }))).toBe(false);
@@ -166,32 +208,48 @@ describe('calls', () => {
     }
   });
 
-  it('lists, shows and cancels requests', async () => {
+  it('lists, finds and cancels requests', async () => {
     const client = new FakeClient();
-    const history = [{ at: TIME, state: 'queued', actor_kind: 'user', actor_id: PERSON, reason: null, attempt: null }];
     client.on(`GET /v1/workgroups/${WG}/merge-requests`, () => ({ requests: [request()], cut: false }));
-    client.on(`GET /v1/workgroups/${WG}/merge-requests/${ID}`, () => ({ request: request(), history }));
-    client.on(`POST /v1/workgroups/${WG}/merge-requests/${ID}/cancel`, () => ({
-      request: request({ state: 'cancelled', reason: 'cancelled' }),
-    }));
+    // the answer of ADR-1660 is the request itself
+    client.on(`POST /v1/workgroups/${WG}/merge-requests/${ID}/cancel`, () => request({ state: 'cancelled' }));
     expect((await listRequests(context(client), WG)).requests).toHaveLength(1);
-    expect((await showRequest(context(client), WG, ID)).history).toEqual(history);
+    expect(await findRequest(context(client), WG, ID)).toEqual(request());
+    await expect(findRequest(context(client), WG, PERSON)).rejects.toThrow('not_found');
     expect((await cancelRequest(context(client), WG, ID)).state).toBe('cancelled');
     client.on(`GET /v1/workgroups/${WG}/merge-requests`, () => ({ requests: [request({ state: 'x' })], cut: false }));
     await expect(listRequests(context(client), WG)).rejects.toThrow('unavailable');
-    client.on(`GET /v1/workgroups/${WG}/merge-requests/${ID}`, () => ({ request: request(), history: 'x' }));
-    await expect(showRequest(context(client), WG, ID)).rejects.toThrow('unavailable');
   });
 
-  it('shows a request from the list, without history, on a hub without the route of one request', async () => {
+  it('reads the decision history from the audit of the workgroup, oldest first', async () => {
     const client = new FakeClient();
-    client.on(`GET /v1/workgroups/${WG}/merge-requests`, () => ({ requests: [request()], cut: false }));
-    expect(await showRequest(context(client), WG, ID)).toEqual({ request: request(), history: null });
-    // the answer of ADR-1660 is the request itself
-    client.on(`POST /v1/workgroups/${WG}/merge-requests/${ID}/cancel`, () => request({ state: 'cancelled' }));
-    expect((await cancelRequest(context(client), WG, ID)).state).toBe('cancelled');
-    client.on(`GET /v1/workgroups/${WG}/merge-requests`, () => ({ requests: [], cut: false }));
-    await expect(showRequest(context(client), WG, ID)).rejects.toThrow('not_found');
+    const rows = [
+      auditRow(ID, { event: 'merged', state: 'merged', attempts: 1 }, { at: '2026-12-18T17:00:02.000Z' }),
+      auditRow(PERSON, { event: 'claimed', state: 'running' }),
+      auditRow(ID, {}, { actor_kind: 'user', actor_id: PERSON, at: '2026-12-18T17:00:01.000Z' }),
+    ];
+    client.on(`GET /v1/orgs/${ORG}/audit`, () => ({ rows }));
+    const history = await loadHistory(context(client), ORG, WG, ID);
+    expect(history.kind === 'events' && history.events.map((event) => event.state)).toEqual(['queued', 'merged']);
+    const [call] = client.of(`GET /v1/orgs/${ORG}/audit`);
+    expect(new URLSearchParams(call!.target.split('?')[1]).toString()).toBe(
+      `action=pr.merge_request&wg=${WG}&limit=200`,
+    );
+    for (const code of ['forbidden', 'not_found']) {
+      client.on(`GET /v1/orgs/${ORG}/audit`, () => {
+        throw new HubError(code, code === 'forbidden' ? 403 : 404);
+      });
+      expect(await loadHistory(context(client), ORG, WG, ID)).toEqual({ kind: 'refused', code });
+    }
+    client.on(`GET /v1/orgs/${ORG}/audit`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    await expect(loadHistory(context(client), ORG, WG, ID)).rejects.toThrow('unavailable');
+    for (const bad of [{ rows: 'x' }, { rows: [auditRow(ID, { state: 'x' })] }]) {
+      client.on(`GET /v1/orgs/${ORG}/audit`, () => bad);
+      await expect(loadHistory(context(client), ORG, WG, ID)).rejects.toThrow('unavailable');
+    }
+    expect(onlyHub(client)).toBe(true);
   });
 
   it('lists, sets and revokes grants and sets the freeze', async () => {

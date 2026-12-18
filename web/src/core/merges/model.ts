@@ -84,40 +84,64 @@ export function isMergeRequest(value: unknown): value is MergeRequest {
     isSha(value.head_sha) &&
     oneOf(ACTORS, actor) &&
     // a person's request names the person, the hub's names none
-    (actor === 'user' ? isId(value.actor_id) : value.actor_id === null) &&
+    (actor === 'user' ? isId(value.actor_id) : (value.actor_id ?? null) === null) &&
     oneOf(ORIGINS, value.origin) &&
     oneOf(REQUEST_STATES, value.state) &&
-    orNull(value.reason, isCode) &&
-    typeof value.cancel_requested === 'boolean' &&
+    orNull(value.reason ?? null, isCode) &&
+    typeof (value.cancel_requested ?? false) === 'boolean' &&
     isTime(value.created_at) &&
     isTime(value.updated_at) &&
-    orNull(value.merge_sha, isSha) &&
+    orNull(value.merge_sha ?? null, isSha) &&
     // only a merged request names its merge commit
-    (value.merge_sha === null || value.state === 'merged')
+    ((value.merge_sha ?? null) === null || value.state === 'merged')
   );
 }
 
-/** One transition of a request's decision history (the audit `pr.merge_request`, ADR-1660 section 4). */
+/** The audit action of a request's transitions (ADR-1660 section 4, `contracts/audit/pr.merge_request.json`). */
+export const AUDIT_ACTION = 'pr.merge_request';
+
+/** One transition of a request's decision history: an audit row `pr.merge_request`. */
 export interface MergeEvent {
   readonly at: string;
+  readonly event: string;
   readonly state: RequestState;
-  readonly actor_kind: (typeof ACTORS)[number];
-  readonly actor_id: string | null;
+  readonly origin: (typeof ORIGINS)[number];
+  /** `user` for a person, else the hub's own kind of actor (`hub`). */
+  readonly actorKind: string;
+  readonly actorId: string | null;
   readonly reason: string | null;
-  readonly attempt: number | null;
+  readonly attempts: number;
 }
 
-export function isMergeEvent(value: unknown): value is MergeEvent {
-  if (!isRecord(value)) return false;
-  const actor = value.actor_kind;
-  return (
-    isTime(value.at) &&
-    oneOf(REQUEST_STATES, value.state) &&
-    oneOf(ACTORS, actor) &&
-    (actor === 'user' ? isId(value.actor_id) : value.actor_id === null) &&
-    orNull(value.reason, isCode) &&
-    (value.attempt === null || value.attempt === undefined || Number.isSafeInteger(value.attempt))
-  );
+/** The transition of an audit row `pr.merge_request`, or null for a row out of the contract's form. */
+export function eventOfAuditRow(row: unknown): MergeEvent | null {
+  if (!isRecord(row) || row.action !== AUDIT_ACTION || !isRecord(row.detail)) return null;
+  const { detail } = row;
+  const actor = row.actor_kind;
+  const actorId = row.actor_id ?? null;
+  const attempts = detail.attempts;
+  const ok =
+    isTime(row.at) &&
+    isCode(actor) &&
+    // a person's transition names the person
+    (actor === 'user' ? isId(actorId) : orNull(actorId, isId)) &&
+    isCode(detail.event) &&
+    oneOf(REQUEST_STATES, detail.state) &&
+    oneOf(ORIGINS, detail.origin) &&
+    orNull(detail.reason ?? null, isCode) &&
+    Number.isSafeInteger(attempts) &&
+    (attempts as number) >= 0;
+  if (!ok) return null;
+  return {
+    at: row.at as string,
+    event: detail.event as string,
+    state: detail.state as RequestState,
+    origin: detail.origin as (typeof ORIGINS)[number],
+    actorKind: actor as string,
+    actorId: actorId as string | null,
+    reason: (detail.reason as string | null | undefined) ?? null,
+    attempts: attempts as number,
+  };
 }
 
 /** A merge grant (ADR-1660 section 1): one person, one repository, one base. */
@@ -144,12 +168,12 @@ export function isMergeGrant(value: unknown): value is MergeGrant {
     typeof value.release === 'boolean' &&
     // a release grant names only a release base, and a release base needs a release grant
     value.release === RELEASE_BASES.includes(value.base) &&
-    orNull(value.until, isTime) &&
+    orNull(value.until ?? null, isTime) &&
     isId(value.set_by) &&
     isTime(value.set_at) &&
-    orNull(value.revoked_by, isId) &&
-    orNull(value.revoked_at, isTime) &&
-    (value.revoked_by === null) === (value.revoked_at === null)
+    orNull(value.revoked_by ?? null, isId) &&
+    orNull(value.revoked_at ?? null, isTime) &&
+    ((value.revoked_by ?? null) === null) === ((value.revoked_at ?? null) === null)
   );
 }
 

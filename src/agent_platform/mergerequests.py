@@ -34,6 +34,7 @@ import re
 import time
 from collections.abc import Callable
 from typing import Any
+from urllib.parse import urlencode
 
 from agent_platform import pulls, pullstate
 from agent_platform.account import Account, unverified
@@ -64,6 +65,10 @@ BRANCH = re.compile(r"[A-Za-z0-9._/-]{1,255}")
 TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z")
 FREEZE_REASON_MAX = 200
 """The longest reason of a freeze (`merge_freeze.reason` of ADR-1660 section 6)."""
+AUDIT_ACTION = "pr.merge_request"
+HISTORY_ROWS = 200
+"""The audit rows a history reads: one page of the hub's most (`q_limit_list`), the newest transitions of the
+workgroup's requests."""
 CONFLICT_REASONS = ("stale_head", "base_mismatch", "not_open", "frozen", "duplicate", "idempotency_mismatch")
 
 SLEEP: Callable[[float], None] = time.sleep
@@ -175,23 +180,40 @@ def request_of(answer: object) -> dict[str, Any]:
     return dict(answer)
 
 
-def event_of(answer: object) -> dict[str, Any]:
-    """One transition of a request's history (`pr.merge_request` of ADR-1660 section 4), else `response_invalid`."""
-    if not isinstance(answer, dict):
+def _is_count(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def event_of(row: object) -> dict[str, Any]:
+    """One transition of a request's decision history: an audit row `pr.merge_request` (ADR-1660 section 4,
+    `contracts/audit/pr.merge_request.json`) as `{at, event, state, origin, reason, attempts, actor_kind, actor_id}`,
+    else `response_invalid`."""
+    if not isinstance(row, dict) or not isinstance(row.get("detail"), dict):
         raise unverified("response_invalid")
-    get = answer.get
-    actor = get("actor_kind")
+    detail, actor = row["detail"], row.get("actor_kind")
     ok = (
-        _is_time(get("at"))
-        and get("state") in STATES
-        and actor in ACTORS
-        and (_is_id(get("actor_id")) if actor == "user" else get("actor_id") is None)
-        and (get("reason") is None or _is_code(get("reason")))
-        and (get("attempt") is None or (isinstance(get("attempt"), int) and not isinstance(get("attempt"), bool)))
+        _is_time(row.get("at"))
+        and _is_code(actor)
+        # a person's transition names the person
+        and (_is_id(row.get("actor_id")) if actor == "user" else row.get("actor_id") is None or _is_id(row["actor_id"]))
+        and _is_code(detail.get("event"))
+        and detail.get("state") in STATES
+        and detail.get("origin") in ORIGINS
+        and (detail.get("reason") is None or _is_code(detail.get("reason")))
+        and _is_count(detail.get("attempts"))
     )
     if not ok:
         raise unverified("response_invalid")
-    return dict(answer)
+    return {
+        "at": row["at"],
+        "event": detail["event"],
+        "state": detail["state"],
+        "origin": detail["origin"],
+        "reason": detail.get("reason"),
+        "attempts": detail["attempts"],
+        "actor_kind": actor,
+        "actor_id": row.get("actor_id"),
+    }
 
 
 def grant_of(answer: object) -> dict[str, Any]:
@@ -320,24 +342,49 @@ def merge_list(account: Account, wg: str) -> dict[str, Any]:
     return {"wg_id": wg, "requests": _list_of(answer, "requests", request_of), "cut": answer["cut"]}
 
 
-def _shown(account: Account, wg: str, request: str) -> dict[str, Any]:
+def _listed(account: Account, wg: str, request: str) -> dict[str, Any]:
+    """The request from the workgroup's list (ADR-1660 has no route of one request); `not_found` without it."""
+    listed = [item for item in merge_list(account, wg)["requests"] if item["id"] == request]
+    if not listed:
+        raise PlatformError("hub_refused", hub_error="not_found", reason="request_not_listed")
+    found: dict[str, Any] = listed[0]
+    return found
+
+
+def _history(account: Account, wg: str, request: str) -> tuple[list[dict[str, Any]] | None, str | None]:
+    """The decision history of a request, oldest first: the newest `HISTORY_ROWS` audit rows `pr.merge_request` of
+    the workgroup that name it (`GET /v1/orgs/{org}/audit`, the audit the hub writes for every transition). A refusal
+    of the audit (a reader without the right) gives no history and its code; the request itself stays shown."""
+    org = find_org(account, wg)
+    query = urlencode({"action": AUDIT_ACTION, "wg": wg, "limit": HISTORY_ROWS})
+    try:
+        answer = account.call("GET", f"/v1/orgs/{segment(org)}/audit?{query}")
+    except PlatformError as error:
+        code = error.fields.get("hub_error")
+        if error.code != "hub_refused" or code not in ("forbidden", "not_found"):
+            raise
+        return None, str(code)
+    rows = answer.get("rows")
+    if not isinstance(rows, list):
+        raise unverified("response_invalid")
+    mine = [row for row in rows if isinstance(row, dict) and row.get("target_id") == request]
+    if not all(row.get("action") == AUDIT_ACTION for row in mine):
+        raise unverified("response_invalid")
+    events = [event_of(row) for row in mine]
+    return sorted(events, key=lambda item: str(item["at"])), None
+
+
+def _shown(account: Account, wg: str, request: str, *, history: bool = True) -> dict[str, Any]:
     if not is_uuid7(request):
         raise PlatformError("invalid_argument", reason="request")
-    try:
-        answer = call(account, "GET", f"{_requests(wg)}/{segment(request)}")
-    except PlatformError as error:
-        if error.fields.get("hub_error") != "not_found":
-            raise
-        # a hub without the route of one request (ADR-1660 as first built): the request from the list, no history
-        listed = [item for item in merge_list(account, wg)["requests"] if item["id"] == request]
-        if not listed:
-            raise
-        return {"wg_id": wg, "request": listed[0], "history": None}
-    found = request_of(answer.get("request"))
-    history = answer.get("history")
-    if found["id"] != request or not isinstance(history, list):
-        raise unverified("response_invalid")
-    return {"wg_id": wg, "request": found, "history": [event_of(row) for row in history]}
+    found = _listed(account, _wg(wg), request)
+    if not history:
+        return {"wg_id": wg, "request": found}
+    events, refused = _history(account, wg, request)
+    shown: dict[str, Any] = {"wg_id": wg, "request": found, "history": events}
+    if refused is not None:
+        shown["history_refused"] = refused
+    return shown
 
 
 def merge_show(account: Account, wg: str, request: str, *, follow: bool, timeout: int | None) -> dict[str, Any]:
@@ -345,16 +392,19 @@ def merge_show(account: Account, wg: str, request: str, *, follow: bool, timeout
     limit = FOLLOW_DEFAULT if timeout is None else timeout
     if not 1 <= limit <= FOLLOW_MAX or (timeout is not None and not follow):
         raise PlatformError("invalid_argument", reason="timeout")
-    shown = _shown(account, wg, request)
     if not follow:
-        return shown
+        return _shown(account, wg, request)
+    shown = _shown(account, wg, request, history=False)
     ends = CLOCK() + limit
     seen = [shown["request"]["state"]]
     while shown["request"]["state"] in LIVE and CLOCK() < ends:
         SLEEP(FOLLOW_SECONDS)
-        shown = _shown(account, wg, request)
+        shown = _shown(account, wg, request, history=False)
         if shown["request"]["state"] != seen[-1]:
             seen.append(shown["request"]["state"])
+    # the history once, when following ended
+    events, refused = _history(account, wg, request)
+    shown = {**shown, "history": events, **({} if refused is None else {"history_refused": refused})}
     return {**shown, "followed": seen, "ended": shown["request"]["state"] in ENDED}
 
 
@@ -592,4 +642,6 @@ def register(tree: Tree) -> None:
     switch = sub.add_mutually_exclusive_group()
     switch.add_argument("--on", action="store_true", help="freeze every merge of the organization at once")
     switch.add_argument("--off", action="store_true", help="thaw: queued requests go on")
-    sub.add_argument("--reason", help=f"with --on or --off: why, shown to the members (at most {FREEZE_REASON_MAX} characters)")
+    sub.add_argument(
+        "--reason", help=f"with --on or --off: why, shown to the members (at most {FREEZE_REASON_MAX} characters)"
+    )

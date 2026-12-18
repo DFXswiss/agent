@@ -1,31 +1,35 @@
 // "Merge through the hub" and the merge grants in jsdom (ADR-1660, contracts/changes/HUB-MERGE-REQUESTS.md): an
 // employee (with GitHub's Triage role only, which the view never asks about) confirms the exact head and base, a
 // release is confirmed once more, the hub's refusals are said in words (no grant, a stale head that is read again, a
-// duplicate, a freeze), an outage keeps the idempotency key so asking again is the same request, the progress is read
-// again while the request lives, automatic decisions are named as such, the requester cancels, a person without write
-// access gets no control, the grants are managed only by whom the hub allows, the switch hides everything, and every
-// call is one of the hub's routes - never GitHub. Accessibility: named sections, labelled checkboxes, the state as a
-// polite status and refusals as alerts.
+// duplicate that shows the open request, a failed cancel), an outage keeps the idempotency key so asking again is the
+// same request, the progress is read again while the request lives and the page is visible, automatic decisions are
+// named as such, the decision history comes from the audit, the requester cancels, a person without write access gets
+// no control, the grants and the freeze are managed only by whom the hub allows, the switch hides everything, one
+// section per workgroup on the pull request's page, and every call is one of the hub's routes - never GitHub.
+// Accessibility: sections named with their workgroup, labelled checkboxes and fields, the state as a polite status,
+// refusals as alerts, and times with their words.
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Prefs } from '../../src/core/account/prefs';
+import type { PlatformConfig } from '../../src/core/config/check';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setConfig } from '../../src/core/store/slices/config';
-import type { PlatformConfig } from '../../src/core/config/check';
 import { I18nProvider } from '../../src/ui/i18n';
 import { MergeGrantsSection } from '../../src/ui/merges/MergeGrantsSection';
 import { MergeRequestSection } from '../../src/ui/merges/MergeRequestSection';
+import { MergeSections } from '../../src/ui/screens/github-pull/PullDeepLinkScreen';
 import { routes as settingsRoutes } from '../../src/ui/screens/wg-settings/routes';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
 import { emptyBrowser, mount } from './chat-world';
-import { Prefs } from '../../src/core/account/prefs';
 
 const HEAD = 'a'.repeat(40);
 const NEW_HEAD = 'b'.repeat(40);
 const TIME = '2026-12-18T17:00:00.000Z';
 const REQUEST_ID = '0193002d-0000-7000-8000-0000000000a1';
+const OTHER_ID = '0193002d-0000-7000-8000-0000000000a2';
 
 const row = (changes: Record<string, unknown> = {}) => ({
   repo: 'dfxswiss/agent',
@@ -57,10 +61,24 @@ const request = (t: TaskWorld, changes: Record<string, unknown> = {}) => ({
   ...changes,
 });
 
+const auditRow = (target: string, detail: Record<string, unknown> = {}, changes: Record<string, unknown> = {}) => ({
+  seq: 1,
+  at: TIME,
+  actor_id: null,
+  actor_kind: 'hub',
+  action: 'pr.merge_request',
+  result: 'ok',
+  target_kind: 'merge_request',
+  target_id: target,
+  detail: { event: 'queued', origin: 'api', state: 'queued', reason: null, attempts: 0, ...detail },
+  ...changes,
+});
+
 const pullPath = (t: TaskWorld, number = 42) => `GET /v1/orgs/${t.org}/pulls/DFXswiss/agent/${number}`;
 const requestsPath = (t: TaskWorld) => `/v1/workgroups/${t.wg}/merge-requests`;
+const auditPath = (t: TaskWorld) => `GET /v1/orgs/${t.org}/audit`;
 
-function renderSection(t: TaskWorld, number = 42, wg = t.wg) {
+function inProviders(t: TaskWorld, children: React.ReactNode) {
   const app = appStandIn({
     store: t.store,
     tasks: t.context,
@@ -71,22 +89,25 @@ function renderSection(t: TaskWorld, number = 42, wg = t.wg) {
   });
   return render(
     <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
-      <I18nProvider value={createI18n('en')}>
-        <MergeRequestSection org={t.org} wg={wg} repo="DFXswiss/agent" number={number} />
-      </I18nProvider>
+      <I18nProvider value={createI18n('en')}>{children}</I18nProvider>
     </AppEnvProvider>,
   );
 }
 
+const renderSection = (t: TaskWorld, number = 42, wg = t.wg) =>
+  inProviders(t, <MergeRequestSection org={t.org} wg={wg} repo="DFXswiss/agent" number={number} />);
+
 function serveEmpty(t: TaskWorld) {
   t.client.on(pullPath(t), () => row());
   t.client.on(`GET ${requestsPath(t)}`, () => ({ requests: [], cut: false }));
+  t.client.on(auditPath(t), () => ({ rows: [] }));
 }
 
 const onlyHub = (t: TaskWorld) => t.client.calls.every((call) => call.target.startsWith('/v1/'));
 
 afterEach(() => {
   vi.useRealTimers();
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
 });
 
 describe('merge through the hub', () => {
@@ -96,19 +117,22 @@ describe('merge through the hub', () => {
     let stored: Record<string, unknown> | null = null;
     t.client.on(`POST ${requestsPath(t)}`, () => {
       stored = request(t);
-      return { request: stored };
+      // ADR-1660 answers the request itself
+      return stored;
     });
-    t.client.on(`GET ${requestsPath(t)}/${REQUEST_ID}`, () => ({
-      request: stored,
-      history: [{ at: TIME, state: 'queued', actor_kind: 'user', actor_id: t.me.id, reason: null, attempt: null }],
+    t.client.on(`GET ${requestsPath(t)}`, () => ({ requests: stored === null ? [] : [stored], cut: false }));
+    t.client.on(auditPath(t), () => ({
+      rows: stored === null ? [] : [auditRow(REQUEST_ID, {}, { actor_kind: 'user', actor_id: t.me.id })],
     }));
     renderSection(t);
-    const section = await screen.findByRole('region', { name: 'Merge through the hub' });
+    const section = await screen.findByRole('region', { name: /Merge through the hub/ });
     await within(section).findByTestId('merge.target');
     expect(screen.getByTestId('merge.target.pull')).toHaveTextContent('dfxswiss/agent#42');
     expect(screen.getByTestId('merge.target.base')).toHaveTextContent('develop');
     expect(screen.getByTestId('merge.target.head')).toHaveTextContent(HEAD.slice(0, 12));
     expect(screen.getByTestId('merge.target.head.full')).toHaveTextContent(HEAD);
+    // the hub's read time has its words
+    expect(within(screen.getByTestId('merge.target')).getByText('Read by the hub')).toBeVisible();
     // the view never offers GitHub's merge
     expect(screen.getByTestId('merge.github_note')).toHaveTextContent('GitHub');
     expect(section.querySelector('a[href*="github.com"]')).toBeNull();
@@ -119,10 +143,14 @@ describe('merge through the hub', () => {
     expect(ask).toBeEnabled();
     fireEvent.click(ask);
     expect(await screen.findByTestId('merge.request.state')).toHaveAttribute('data-state', 'queued');
+    expect(screen.getByTestId('merge.request')).toHaveTextContent('Merge request of this pull request');
     const [sent] = t.client.of(`POST ${requestsPath(t)}`);
     expect(sent!.body).toMatchObject({ repo: 'dfxswiss/agent', number: 42, base: 'develop', head_sha: HEAD });
     expect((sent!.body as { idempotency_key: string }).idempotency_key).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
-    expect(screen.getAllByTestId('merge.history.row')).toHaveLength(1);
+    // the decision history from the audit of the workgroup
+    await waitFor(() => expect(screen.getAllByTestId('merge.history.row')).toHaveLength(1));
+    const [audit] = t.client.of(auditPath(t));
+    expect(audit!.target).toContain('action=pr.merge_request');
     expect(onlyHub(t)).toBe(true);
   });
 
@@ -138,7 +166,7 @@ describe('merge through the hub', () => {
     expect(screen.getByTestId('merge.ask')).toBeEnabled();
   });
 
-  it('says a missing grant, and a person without write access gets no control', async () => {
+  it('says a missing grant in words, the code on request', async () => {
     const t = await taskWorld();
     serveEmpty(t);
     t.client.on(`POST ${requestsPath(t)}`, () => {
@@ -153,7 +181,6 @@ describe('merge through the hub', () => {
     expect(within(alert).getByTestId('merge.refusal.reason')).toHaveTextContent(
       'You hold no merge grant for this repository and base.',
     );
-    // the code only on request
     expect(within(alert).getByTestId('merge.refusal.reason')).toHaveAttribute('data-reason', 'no_grant');
   });
 
@@ -187,6 +214,23 @@ describe('merge through the hub', () => {
     expect(screen.getByTestId('merge.ask')).toBeDisabled();
   });
 
+  it('shows the open request of a duplicate', async () => {
+    const t = await taskWorld();
+    serveEmpty(t);
+    let listed: Record<string, unknown>[] = [];
+    t.client.on(`GET ${requestsPath(t)}`, () => ({ requests: listed, cut: false }));
+    t.client.on(`POST ${requestsPath(t)}`, () => {
+      listed = [request(t, { id: OTHER_ID, actor_kind: 'hub', actor_id: null, origin: 'auto_merge' })];
+      throw new HubError('conflict', 409, { reason: 'duplicate' });
+    });
+    renderSection(t);
+    await screen.findByTestId('merge.target');
+    fireEvent.click(screen.getByTestId('merge.confirm.exact'));
+    fireEvent.click(screen.getByTestId('merge.ask'));
+    expect(await screen.findByTestId('merge.refusal.reason')).toHaveAttribute('data-reason', 'duplicate');
+    expect(await screen.findByTestId('merge.request.state')).toHaveAttribute('data-origin', 'auto_merge');
+  });
+
   it('keeps the key after a lost answer, so asking again is the same request', async () => {
     const t = await taskWorld();
     serveEmpty(t);
@@ -209,64 +253,99 @@ describe('merge through the hub', () => {
     expect(keys[0]).toBe(keys[1]);
   });
 
-  it('follows a live request until the hub merged it, and names an automatic decision', async () => {
+  it('follows a live request until the hub merged it, names an automatic decision, and stops', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const t = await taskWorld();
     const states = ['queued', 'running', 'merged'];
     let read = 0;
     t.client.on(pullPath(t), () => row());
-    t.client.on(`GET ${requestsPath(t)}`, () => ({
-      requests: [request(t, { actor_kind: 'hub', actor_id: null, origin: 'merge_order' })],
-      cut: false,
-    }));
-    t.client.on(`GET ${requestsPath(t)}/${REQUEST_ID}`, () => {
+    t.client.on(`GET ${requestsPath(t)}`, () => {
       const state = states[Math.min(read, states.length - 1)]!;
       read += 1;
       return {
-        request: request(t, {
-          actor_kind: 'hub',
-          actor_id: null,
-          origin: 'merge_order',
-          state,
-          merge_sha: state === 'merged' ? 'c'.repeat(40) : null,
-        }),
-        history: [],
+        requests: [
+          request(t, {
+            actor_kind: 'hub',
+            actor_id: null,
+            origin: 'merge_order',
+            state,
+            merge_sha: state === 'merged' ? 'c'.repeat(40) : null,
+          }),
+        ],
+        cut: false,
       };
     });
+    t.client.on(auditPath(t), () => ({ rows: [auditRow(REQUEST_ID, { origin: 'merge_order' })] }));
     renderSection(t);
     const status = await screen.findByTestId('merge.request.state');
     expect(status).toHaveAttribute('aria-live', 'polite');
     expect(status).toHaveTextContent('decided automatically by a merge order');
-    // an automatic request names no person and offers its cancel only to the admin
+    // the admin may cancel an automatic request
+    expect(screen.getByTestId('merge.cancel')).toBeVisible();
     await act(() => vi.advanceTimersByTimeAsync(5000));
     await waitFor(() => expect(screen.getByTestId('merge.request.state')).toHaveAttribute('data-state', 'running'));
     await act(() => vi.advanceTimersByTimeAsync(5000));
     await waitFor(() => expect(screen.getByTestId('merge.request.state')).toHaveAttribute('data-state', 'merged'));
     expect(screen.getByTestId('merge.request.merge_sha')).toHaveTextContent('cccccccccccc');
-    const reads = t.client.of(`GET ${requestsPath(t)}/${REQUEST_ID}`).length;
+    // the history is read again for every new state
+    await waitFor(() => expect(t.client.of(auditPath(t))).toHaveLength(3));
+    const reads = t.client.of(`GET ${requestsPath(t)}`).length;
     await act(() => vi.advanceTimersByTimeAsync(15000));
     // an ended request is read no more
-    expect(t.client.of(`GET ${requestsPath(t)}/${REQUEST_ID}`)).toHaveLength(reads);
+    expect(t.client.of(`GET ${requestsPath(t)}`)).toHaveLength(reads);
     expect(onlyHub(t)).toBe(true);
   });
 
-  it('lets the requester cancel and shows the hub reason of a waiting request', async () => {
+  it('reads nothing while the page is hidden', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const t = await taskWorld();
+    serveEmpty(t);
+    t.client.on(`GET ${requestsPath(t)}`, () => ({ requests: [request(t)], cut: false }));
+    renderSection(t);
+    await screen.findByTestId('merge.request.state');
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    const reads = t.client.of(`GET ${requestsPath(t)}`).length;
+    await act(() => vi.advanceTimersByTimeAsync(20000));
+    expect(t.client.of(`GET ${requestsPath(t)}`)).toHaveLength(reads);
+  });
+
+  it('lets the requester cancel, says a refused cancel, and shows the reason of a waiting request', async () => {
     const t = await taskWorld();
     let state = request(t, { reason: 'executor_unavailable' });
+    let refuse = true;
     t.client.on(pullPath(t), () => row());
     t.client.on(`GET ${requestsPath(t)}`, () => ({ requests: [state], cut: false }));
-    t.client.on(`GET ${requestsPath(t)}/${REQUEST_ID}`, () => ({ request: state, history: [] }));
+    t.client.on(auditPath(t), () => ({ rows: [] }));
     t.client.on(`POST ${requestsPath(t)}/${REQUEST_ID}/cancel`, () => {
+      if (refuse) throw new HubError('forbidden', 403);
       state = request(t, { state: 'cancelled', reason: 'cancelled' });
-      return { request: state };
+      return state;
     });
     renderSection(t);
     expect(await screen.findByTestId('merge.request.reason')).toHaveTextContent('not switched on yet');
     // a live request: no second request is offered
     expect(screen.queryByTestId('merge.form')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel request' }));
+    expect(await screen.findByTestId('merge.refusal')).toHaveAttribute('data-code', 'forbidden');
+    refuse = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel request' }));
     await waitFor(() => expect(screen.getByTestId('merge.request.state')).toHaveAttribute('data-state', 'cancelled'));
     expect(screen.queryByTestId('merge.cancel')).toBeNull();
+  });
+
+  it('keeps the request when the audit is not readable for the person', async () => {
+    const t = await taskWorld();
+    serveEmpty(t);
+    t.client.on(`GET ${requestsPath(t)}`, () => ({ requests: [request(t, { state: 'refused' })], cut: false }));
+    t.client.on(auditPath(t), () => {
+      throw new HubError('forbidden', 403);
+    });
+    renderSection(t);
+    expect(await screen.findByTestId('merge.history.unavailable')).toHaveAttribute('data-code', 'forbidden');
+    expect(screen.getByTestId('merge.request.state')).toHaveAttribute('data-state', 'refused');
   });
 
   it('says when the hub cannot be read and reads again on request', async () => {
@@ -282,6 +361,23 @@ describe('merge through the hub', () => {
     up = true;
     fireEvent.click(screen.getByTestId('merge.target.retry'));
     expect(await screen.findByTestId('merge.target')).toBeVisible();
+  });
+});
+
+describe('the sections of a pull request page', () => {
+  it('shows one section per workgroup, named with it, only while the switch is on', async () => {
+    const t = await taskWorld();
+    serveEmpty(t);
+    const hit = { org: t.org, link: { wg: t.wg } };
+    const hits = [hit, { ...hit }] as never;
+    const { unmount } = inProviders(t, <MergeSections pull={{ repo: 'DFXswiss/agent', number: 42 }} hits={hits} />);
+    await waitFor(() => expect(screen.queryByTestId('merge.section')).toBeNull());
+    expect(t.client.of(`GET ${requestsPath(t)}`)).toHaveLength(0);
+    unmount();
+    setConfig(t.store, { features: { merge_requests: true } } as unknown as PlatformConfig);
+    inProviders(t, <MergeSections pull={{ repo: 'DFXswiss/agent', number: 42 }} hits={hits} />);
+    await waitFor(() => expect(screen.getAllByTestId('merge.section')).toHaveLength(1));
+    expect(screen.getByTestId('merge.workgroup')).toHaveTextContent('Workgroup');
   });
 });
 
@@ -301,58 +397,47 @@ describe('merge grants', () => {
     ...changes,
   });
 
-  function renderGrants(t: TaskWorld, manage: boolean) {
-    const app = appStandIn({
-      store: t.store,
-      tasks: t.context,
-      browser: emptyBrowser(t),
-      prefs: new Prefs(null),
-      userId: null,
-      config: {},
-    });
-    return render(
-      <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
-        <I18nProvider value={createI18n('en')}>
-          <MergeGrantsSection org={t.org} wg={t.wg} manage={manage} candidates={[t.me.id]} />
-        </I18nProvider>
-      </AppEnvProvider>,
-    );
-  }
+  const renderGrants = (t: TaskWorld, manage: boolean) =>
+    inProviders(t, <MergeGrantsSection org={t.org} wg={t.wg} manage={manage} candidates={[t.me.id]} />);
 
-  it('lists the grants, grants a release only as a release and revokes', async () => {
+  const thawed = { frozen: false, reason: null, set_by: null, set_at: null };
+
+  it('lists the grants, grants a release with its end only as a release, and revokes', async () => {
     const t = await taskWorld();
     let grants = [grant(t)];
-    t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => ({ grants, cut: false }));
+    t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => ({ grants, cut: true }));
     t.client.on(`POST /v1/workgroups/${t.wg}/merge-grants`, () => {
-      const added = grant(t, { id: '0193002d-0000-7000-8000-0000000000b2', base: 'main', release: true });
+      const added = grant(t, {
+        id: '0193002d-0000-7000-8000-0000000000b2',
+        base: 'main',
+        release: true,
+        until: '2027-01-31T23:00:00.000Z',
+      });
       grants = [...grants, added];
-      return { grant: added };
+      return added;
     });
     t.client.on(`POST /v1/workgroups/${t.wg}/merge-grants/${GRANT}/revoke`, () => {
       grants = grants.map((item) => (item.id === GRANT ? { ...item, revoked_by: t.me.id, revoked_at: TIME } : item));
-      return { grant: grants[0] };
+      return grants[0];
     });
-    t.client.on(`GET /v1/orgs/${t.org}/merge-freeze`, () => ({
-      frozen: false,
-      reason: null,
-      set_by: null,
-      set_at: null,
-    }));
+    t.client.on(`GET /v1/orgs/${t.org}/merge-freeze`, () => thawed);
     renderGrants(t, true);
     expect(await screen.findAllByTestId('merge.grants.row')).toHaveLength(1);
+    expect(screen.getByText('Older revoked grants are not shown.')).toBeVisible();
     fireEvent.change(screen.getByLabelText('Repository (owner/name)'), { target: { value: 'DFXswiss/agent' } });
     fireEvent.change(screen.getByLabelText('Base'), { target: { value: 'main' } });
+    fireEvent.change(screen.getByLabelText('Until (optional)'), { target: { value: '2027-02-01T00:00' } });
     expect(screen.getByTestId('merge.grants.release')).toBeVisible();
     fireEvent.click(screen.getByTestId('merge.grants.save'));
     await waitFor(() => expect(screen.getAllByTestId('merge.grants.row')).toHaveLength(2));
-    expect(t.client.of(`POST /v1/workgroups/${t.wg}/merge-grants`)[0]!.body).toEqual({
-      person_id: t.me.id,
-      repo: 'dfxswiss/agent',
-      base: 'main',
-      release: true,
-    });
+    const body = t.client.of(`POST /v1/workgroups/${t.wg}/merge-grants`)[0]!.body as Record<string, unknown>;
+    expect(body).toMatchObject({ person_id: t.me.id, repo: 'dfxswiss/agent', base: 'main', release: true });
+    expect(body.until).toBe(new Date('2027-02-01T00:00').toISOString());
+    // the end and the revocation are said in words
+    expect(screen.getByTestId('merge.grants.until.line')).toHaveTextContent('until');
     fireEvent.click(screen.getAllByTestId('merge.grants.revoke')[0]!);
     await waitFor(() => expect(screen.getAllByTestId('merge.grants.row')[0]).toHaveAttribute('data-revoked', 'true'));
+    expect(screen.getByTestId('merge.grants.revoked.line')).toHaveTextContent('Revoked');
   });
 
   it('shows no control to whom the hub does not allow it, and the hub refusal to whom it does', async () => {
@@ -365,10 +450,10 @@ describe('merge grants', () => {
       set_at: TIME,
     }));
     const { unmount } = renderGrants(t, false);
-    // the freeze is said to every reader
     expect(await screen.findByTestId('merge.grants.none')).toBeVisible();
     expect(screen.getByTestId('merge.grants.read_only')).toBeVisible();
     expect(screen.queryByTestId('merge.grants.form')).toBeNull();
+    // the freeze is said to every reader
     expect(await screen.findByTestId('merge.freeze.reason')).toHaveTextContent('incident');
     expect(screen.queryByTestId('merge.freeze.toggle')).toBeNull();
     unmount();
@@ -380,16 +465,50 @@ describe('merge grants', () => {
     expect(await screen.findByTestId('merge.freeze.failed')).toHaveAttribute('data-code', 'forbidden');
   });
 
+  it('freezes and thaws with a reason', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => ({ grants: [], cut: false }));
+    t.client.on(`GET /v1/orgs/${t.org}/merge-freeze`, () => thawed);
+    t.client.on(`PUT /v1/orgs/${t.org}/merge-freeze`, (body) => ({
+      ...thawed,
+      ...(body as object),
+      set_by: t.me.id,
+      set_at: TIME,
+    }));
+    renderGrants(t, true);
+    fireEvent.change(await screen.findByLabelText('Reason (shown to the members)'), {
+      target: { value: 'incident' },
+    });
+    fireEvent.click(screen.getByTestId('merge.freeze.toggle'));
+    await waitFor(() => expect(screen.getByTestId('merge.freeze')).toHaveAttribute('data-frozen', 'true'));
+    expect(t.client.of(`PUT /v1/orgs/${t.org}/merge-freeze`)[0]!.body).toEqual({ frozen: true, reason: 'incident' });
+    fireEvent.click(screen.getByTestId('merge.freeze.toggle'));
+    await waitFor(() => expect(screen.getByTestId('merge.freeze')).toHaveAttribute('data-frozen', 'false'));
+  });
+
+  it('says a failed read of the grants and of the freeze, and reads the freeze again', async () => {
+    const t = await taskWorld();
+    let up = false;
+    t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    t.client.on(`GET /v1/orgs/${t.org}/merge-freeze`, () => {
+      if (!up) throw new HubError('unavailable', 503);
+      return thawed;
+    });
+    renderGrants(t, true);
+    expect(await screen.findByTestId('merge.grants.failed')).toHaveAttribute('role', 'alert');
+    expect(await screen.findByTestId('merge.freeze.read_failed')).toHaveAttribute('role', 'alert');
+    up = true;
+    fireEvent.click(screen.getByTestId('merge.freeze.retry'));
+    expect(await screen.findByTestId('merge.freeze')).toHaveAttribute('data-frozen', 'false');
+  });
+
   it('is in the workgroup settings only while the hub has the switch on', async () => {
     const t = await taskWorld();
     t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null }));
     t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => ({ grants: [], cut: false }));
-    t.client.on(`GET /v1/orgs/${t.org}/merge-freeze`, () => ({
-      frozen: false,
-      reason: null,
-      set_by: null,
-      set_at: null,
-    }));
+    t.client.on(`GET /v1/orgs/${t.org}/merge-freeze`, () => thawed);
     mount(t, settingsRoutes as never, `/o/${t.org}/w/${t.wg}/settings`);
     await screen.findByTestId('wg-settings.screen');
     expect(screen.queryByTestId('merge.grants')).toBeNull();
