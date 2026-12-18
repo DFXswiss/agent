@@ -217,7 +217,8 @@ The second review of this ADR's first pull request found seven defects; the foll
 - Ready needs `ready_allowed`, a draft hold a hold, a dispatch or recovery a clean Review 1 and missing light checks, and a re-run failed light checks; an assessment of exactly the head that refuses makes the write `stale`.
 - Without an assessment of exactly the head (facts not fresh, an assessor that failed) nothing is recorded and the next pass tries the write again, until its hour is over (`deferred`).
 - A pass reads the pending writes in pages of 100 after the last one it read, the next page while a page was full and fewer than 100 writes got an outcome, at most ten pages, so deferred writes never starve newer ones.
-- A `live` Ready or draft hold holds as the head's last transition only while it was claimed or done, or can still run; one recorded `stale`, refused, failed or expired never ran, so the planner records the next attempt under a new key.
+- A `live` Ready or draft hold holds as the head's last transition once it was claimed, whatever GitHub answered, so a refused or failed write is not retried on every pass; it also holds while it can still run.
+- Only one that never reached GitHub - recorded `stale`, or never run before its hour was over - releases the transition, so the planner records the next attempt under a new key.
 - A stale write is recorded at once; any other is claimed (`claimed`) and that transaction commits before the GitHub call.
 - The GitHub call runs outside every database transaction, and a second transaction records its outcome (`done`, `refused:<code>`, `failed`).
 - A write with a claim is never run again, also when the hub stopped after the call or the second transaction failed: a write happens at most once.

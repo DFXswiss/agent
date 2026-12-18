@@ -668,6 +668,49 @@ def test_a_live_ready_that_never_ran_lets_the_next_attempt_be_recorded(
     assert (held.transitions, held.last_transition) == (2, "ready")
 
 
+class RefusingReady(Kept):
+    """A writer GitHub refuses every Ready for, as it would for good (a permission it lacks)."""
+
+    def write(self, write: live.Write) -> None:
+        if write.kind == "ready":
+            raise live.WriteRefused("github_403")
+        super().write(write)
+
+
+def test_a_live_ready_github_refused_is_not_planned_again(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """A claimed Ready reached GitHub: refused or failed, it keeps holding as the head's last transition, so the next
+    pass records no new attempt and makes no new GitHub call (the bound of the intents of a head holds)."""
+    repo = _repo(owner)
+    _pull(owner, repo, 7)  # a draft
+    with hub_pool.connection() as connection:
+        jobs.decide(connection, repo, 7, now=FIXED, known=CHAINS, budget=10, assessor=Fixed(), mode=store.LIVE)
+    writer = RefusingReady()
+    assert live.run_pass(hub_pool, FIXED, writer, Fixed()) == {"done": 1, "refused:github_403": 1}
+    outcomes = owner.execute("SELECT outcome FROM hub.core_pull_intent_run ORDER BY outcome").fetchall()
+    assert [row[0] for row in outcomes] == ["claimed", "claimed", "done", "refused:github_403"]
+    for minutes in (1, 2):
+        with hub_pool.connection() as connection:
+            jobs.decide(
+                connection,
+                repo,
+                7,
+                now=FIXED + timedelta(minutes=minutes),
+                known=CHAINS,
+                budget=10,
+                assessor=Fixed(),
+                mode=store.LIVE,
+            )
+    ready = owner.execute("SELECT count(*) FROM hub.core_pull_intent WHERE kind = 'ready'").fetchone()
+    assert ready == (1,)
+    pull = store.read_pull(owner, repo, 7)
+    assert pull is not None
+    done = store.read_done(owner, pull, FIXED + timedelta(minutes=2))
+    assert (done.transitions, done.last_transition) == (1, "ready")
+    assert live.run_pass(hub_pool, FIXED + timedelta(minutes=2), writer, Fixed()) == {}
+
+
 def test_the_writer_may_only_read_and_insert(writer: psycopg.Connection[Any], owner: psycopg.Connection[Any]) -> None:
     repo = _repo(owner)
     owner.execute(

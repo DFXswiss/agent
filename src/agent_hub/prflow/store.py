@@ -22,8 +22,9 @@
   intent's detail `cycle`, `0` for an intent without one); the statuses count as recorded, so a write that failed is
   not planned again for the same head. `transitions` counts every recorded `ready` and `draft_hold` of the head (the
   attempt of the next one), but `last_transition` is the newest that holds: a `shadow` one, or a `live` one that was
-  claimed or done, or has not run and can still run within `LIVE_WINDOW`; a `live` one recorded `stale`, refused,
-  failed or expired never ran, so the planner records the next attempt under a new key. `transition_shown`: the
+  claimed - whatever GitHub answered, so a refused or failed write is not retried - or has not run and can still run
+  within `LIVE_WINDOW`; a `live` one that never reached GitHub, recorded `stale` or expired unrun, releases the
+  transition, so the planner records the next attempt under a new key. `transition_shown`: the
   reader showed the result of that newest holding `ready` or `draft_hold` of the head - the view is a draft after a
   hold or Ready after a Ready, or the reader recorded that `draft` change after the intent (`hub.core_pull_change`),
   so a person's next Ready click on a held head is held back again. `light_seen`: the reader keeps a check run of the
@@ -103,14 +104,14 @@ _DONE = (
     " i.mode = 'shadow' OR COALESCE(r.good,"
     "   %(expired)s::timestamptz IS NULL OR i.recorded_at > %(expired)s::timestamptz)"
     " FROM hub.core_pull_intent i"
-    " LEFT JOIN LATERAL (SELECT min(x.ran_at) AS ran_at, bool_and(x.outcome IN ('claimed', 'done')) AS good"
+    " LEFT JOIN LATERAL (SELECT min(x.ran_at) AS ran_at, bool_or(x.outcome = 'claimed') AS good"
     "   FROM hub.core_pull_intent_run x WHERE x.org_id = i.org_id AND x.key = i.key) r ON true"
     " WHERE i.repo_id = %(repo)s AND i.number = %(number)s AND i.head_sha = ANY(%(heads)s) AND i.org_id = %(org)s"
     " ORDER BY i.recorded_at, i.id LIMIT %(limit)s"
 )
 """What the hub recorded for the heads: per intent its time of record, the time it counts as carried out (module
-docstring) and whether it holds as a transition - a `shadow` one always, a `live` one while it was only claimed or
-done, or has not run and can still run."""
+docstring) and whether it holds as a transition - a `shadow` one always, a `live` one once it was claimed (whatever
+its outcome), or while it has not run and can still run; a `stale` one never holds."""
 _RECORD = (
     "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
     " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (org_id, key) DO NOTHING"
