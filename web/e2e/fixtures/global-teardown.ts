@@ -1,34 +1,38 @@
-// After the Playwright suite: write the browser coverage, merge it with the Vitest data and fail below 100 %
-// lines or branches over all of src/ (07-testing.md section 3; branches of src/ui from Vitest alone, decision WEB-03
-// 18d); when the volume data set was seeded in this run, fail unless every id a volume spec covers was measured in both
-// volume projects (ADR-086 §4, KOR-35); print the table of the calm-page guard (ADR-796: heights, largest list,
-// findings of every checked route) and fail while an allow-listed route passes (`e2e/volume/calm-allow.ts`: the list
-// only shrinks).
-import { CoverageReport } from 'monocart-coverage-reports';
-import { calmTable, readCalm, stalePasses } from '../volume/calm-allow.ts';
-import { runtimeGaps, unseedable } from '../volume/completeness.ts';
-import { UNSEEDABLE } from '../volume/gaps.ts';
-import { e2eCoverage, REQUIRED_PCT } from './coverage-options.ts';
-import { mergedGate } from './coverage.ts';
+// After the Playwright suite: write the browser coverage, then run the gates of a whole run (`gates.ts`): the volume
+// gate, the calm-page guard and the merged coverage gate (07-testing.md sections 3 and 8; ADR-086 §4, ADR-796). A run
+// that is one shard of CI (`WEB_E2E_SHARD`, `e2e/shards/plan.ts`) holds only a part of the suite: it keeps its browser
+// coverage and volume files for the job `merge`, which runs the same gates over every shard's data.
+import { CoverageReport, type CoverageReportOptions } from 'monocart-coverage-reports';
+import { SHARD_VARIABLE } from '../shards/plan.ts';
+import { e2eCoverage } from './coverage-options.ts';
 import { WEB_DIR } from './env.ts';
+import { runGates } from './gates.ts';
 
-export default async function globalTeardown() {
+/** Writes the raw browser coverage of the run from the coverage cache of its pages (`fixtures/test.ts`). */
+export async function writeBrowserCoverage(options: CoverageReportOptions = e2eCoverage): Promise<void> {
+  await new CoverageReport(options).generate();
+}
+
+/** Writes the run's browser coverage (`write`), then runs the gates unless the run is the shard `shard`. */
+export async function finishRun(
+  shard: string | undefined,
+  write: () => Promise<void> = writeBrowserCoverage,
+  gates: (webDir: string) => Promise<void> = runGates,
+): Promise<void> {
+  await write();
+  if (shard) {
+    console.log(`shard ${shard}: coverage and volume files kept; the gates run in the job merge over every shard`);
+    return;
+  }
+  await gates(WEB_DIR);
+}
+
+/** Playwright's global teardown (its argument, the configuration, is not needed). */
+export default async function globalTeardown(
+  _config?: unknown,
+  env: NodeJS.ProcessEnv = process.env,
+  finish: (shard: string | undefined) => Promise<void> = finishRun,
+): Promise<void> {
   process.chdir(WEB_DIR);
-  const unmeasured = runtimeGaps(WEB_DIR, UNSEEDABLE);
-  for (const [id, reason] of Object.entries(unseedable(WEB_DIR)))
-    console.log(`volume gate: known gap ${id} – the data set cannot contain it: ${reason}`);
-  if (unmeasured.length) console.log(`volume gate: covered but not measured:\n  ${unmeasured.join('\n  ')}`);
-  const calm = readCalm(WEB_DIR);
-  const stale = stalePasses(calm);
-  if (calm.length) console.log(`calm pages (ADR-796):\n  ${calmTable(calm).join('\n  ')}`);
-  if (stale.length) console.log(`calm pages: allow-listed but passing:\n  ${stale.join('\n  ')}`);
-  await new CoverageReport(e2eCoverage).generate();
-  const { lines, branches, missing, passed } = await mergedGate();
-  console.log(
-    `merged web coverage: lines ${lines} %, branches ${branches} % (src/ui branches from Vitest alone; required ${REQUIRED_PCT} %)`,
-  );
-  if (missing.length) console.log(`sources without any coverage data: ${missing.join(', ')}`);
-  if (unmeasured.length) throw new Error(`volume gate: ${unmeasured.length} covered ids not measured in both projects`);
-  if (stale.length) throw new Error(`calm pages: ${stale.length} allow-listed routes pass now – remove them`);
-  if (!passed) throw new Error(`merged web coverage below ${REQUIRED_PCT} %`);
+  await finish(env[SHARD_VARIABLE]);
 }

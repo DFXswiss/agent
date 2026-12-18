@@ -217,8 +217,18 @@
     },
     {
       "workflow": ".github/workflows/platform-web-e2e.yml",
-      "job": "e2e",
-      "reason": "Playwright suite of the platform web client against the real hub with the merged browser coverage gate; a heavy suite that runs only on an explicit manual start (workflow_dispatch), never on a pull request, a label, a push but to staging or a schedule (ADR-552, ADR-863); on the newest staging head the release suites or the release gate start it (ADR-1065 sections 9 and 8); not a pull-request test."
+      "job": "vitest",
+      "reason": "The raw Vitest coverage for the merged browser coverage gate of the Playwright suite (its job merge); part of a heavy suite that runs only on an explicit manual start (workflow_dispatch), never on a pull request, a label, a push but to staging or a schedule (ADR-552, ADR-863); on the newest staging head the release suites or the release gate start it (ADR-1065 sections 9 and 8); not a pull-request test."
+    },
+    {
+      "workflow": ".github/workflows/platform-web-e2e.yml",
+      "job": "shard",
+      "reason": "One shard of the Playwright suite of the platform web client against the real hub (web/e2e/shards/plan.ts), a runner of its own per shard; a heavy suite that runs only on an explicit manual start (workflow_dispatch), never on a pull request, a label, a push but to staging or a schedule (ADR-552, ADR-863); on the newest staging head the release suites or the release gate start it (ADR-1065 sections 9 and 8); not a pull-request test."
+    },
+    {
+      "workflow": ".github/workflows/platform-web-e2e.yml",
+      "job": "merge",
+      "reason": "After the shards of the Playwright suite: proves that every test of the whole suite ran exactly once and runs the merged browser coverage gate and the volume gate over every shard's data; part of a heavy suite that runs only on an explicit manual start (workflow_dispatch), never on a pull request, a label, a push but to staging or a schedule (ADR-552, ADR-863); on the newest staging head the release suites or the release gate start it (ADR-1065 sections 9 and 8); not a pull-request test."
     },
     {
       "workflow": ".github/workflows/test.yml",

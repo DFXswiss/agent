@@ -1,8 +1,10 @@
 """The merge freeze of an organization (ADR-1660 section 6): the emergency stop of every merge at once.
 
 While frozen the executor claims nothing, a new merge request is refused `409 conflict` with the reason `frozen`, and
-queued requests wait; a running request checks the freeze right before its write. An admin of the organization freezes
-and thaws, never a session (`403 mode_needs_instruction`); both are audited (`AUDIT`). The row is updated, never
+queued requests wait; a running request checks the freeze right before its write. A live merge manager of the
+organization freezes and thaws (`managers`, owner decision of 2026-12-18; an admin who is no manager is refused
+`403 forbidden` with the reason `not_merge_manager`), never a session (`403 mode_needs_instruction`); both are audited
+(`AUDIT`). The row is updated, never
 deleted (rule E-66). It holds no text: why it was frozen is said where people talk, not in a plaintext column.
 """
 
@@ -17,7 +19,7 @@ import psycopg
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.encoding import format_time
-from agent_hub.errors import HubError
+from agent_hub.merging import managers
 from agent_hub.orgs import rights
 
 Connection = psycopg.Connection[Any]
@@ -39,19 +41,19 @@ def frozen(connection: Connection, org: UUID) -> bool:
 
 
 def get(connection: Connection, user: UUID, org: UUID) -> dict[str, Any]:
-    """`GET /v1/orgs/{org}/merge-freeze` (`org:member`)."""
+    """`GET /v1/orgs/{org}/merge-freeze` (`org:member`); `can_manage` says whether the caller is a live merge manager
+    of the organization (`managers.is_manager`)."""
     rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
     row = connection.execute(f"SELECT {_COLUMNS} FROM hub.merge_freeze WHERE org_id = %s", (org,)).fetchone()
-    return _view(row)
+    return {**_view(row), "can_manage": managers.is_manager(connection, org, user)}
 
 
 def put(
     connection: Connection, user: UUID, org: UUID, *, frozen_: bool, now: datetime, session: bool = False
 ) -> dict[str, Any]:
-    """`PUT /v1/orgs/{org}/merge-freeze` (`org:admin`, never a session); the same state again changes nothing."""
-    rights.require(connection, user, rights.ORG_ADMIN, org_id=org, write=True)
-    if session:
-        raise HubError("mode_needs_instruction")
+    """`PUT /v1/orgs/{org}/merge-freeze` (an active member who is a live merge manager, `managers.require`; never a
+    session); the same state again changes nothing."""
+    managers.require(connection, user, org, session=session)
     row = connection.execute(f"SELECT {_COLUMNS} FROM hub.merge_freeze WHERE org_id = %s FOR UPDATE", (org,)).fetchone()
     if (row is None and not frozen_) or (row is not None and bool(row[0]) == frozen_):
         unchanged()

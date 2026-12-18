@@ -12,6 +12,7 @@ import pytest
 
 from agent_hub.prflow.routes import Chain
 from agent_hub.prflow.writepath import Branch, Commit, Compare, Decision, Grant, WriteRequest, check, ref_valid
+from agent_runner.operations import rules
 
 NOW = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
 ACTOR = UUID(int=1)
@@ -147,7 +148,7 @@ def test_cross_tenant_requests_are_refused(field: str) -> None:
 
 @pytest.mark.parametrize(
     "branch",
-    ["develop", "staging", "main", "Develop", "MAIN", "master", "HEAD", "gh-readonly-queue/develop/pr-1", "release/1"],
+    ["develop", "staging", "main", "Develop", "MAIN", "master", "head", "gh-readonly-queue/develop/pr-1", "release/1"],
 )
 def test_protected_refs_are_never_written(branch: str) -> None:
     assert decide(request(branch=branch)) == "protected_ref"
@@ -155,6 +156,26 @@ def test_protected_refs_are_never_written(branch: str) -> None:
 
 def test_a_branch_the_repository_protects_is_never_written() -> None:
     assert decide(request(branch="hotfix"), protected=("HotFix",)) == "protected_ref"
+
+
+@pytest.mark.parametrize(
+    ("pattern", "branch", "code"),
+    [
+        ("hotfix/*", "hotfix/1", "protected_ref"),
+        ("hotfix/*", "HotFix/urgent", "protected_ref"),
+        ("hotfix/*", "hotfix/a/b", "allowed"),
+        ("*-stable", "v2-stable", "protected_ref"),
+        ("*-stable", "team/v2-stable", "allowed"),
+        ("v1.*", "v1.2", "protected_ref"),
+        ("v1.*", "v1x2", "allowed"),
+        ("hotfix", "hotfix-2", "allowed"),
+    ],
+)
+def test_protected_patterns_match_like_the_runner(pattern: str, branch: str, code: str) -> None:
+    """`*` matches any characters except `/`, everything else literally (`agent_runner.operations.rules.protected`)."""
+    assert decide(request(branch=branch), protected=(pattern,)) == code
+    if code == "protected_ref":
+        assert rules.protected(branch.lower(), (pattern.lower(),))
 
 
 @pytest.mark.parametrize(
@@ -179,11 +200,55 @@ def test_a_branch_the_repository_protects_is_never_written() -> None:
         "x" * 201,
         "a\\b",
         "a//b",
+        ".x",
+        "x/.",
+        "x.",
+        "a.lock/b",
+        "a/b.lock/c",
+        "@",
+        "HEAD",
+        "x\x7f",
+        "x\ty",
     ],
 )
 def test_invalid_ref_names(branch: str) -> None:
     assert not ref_valid(branch)
     assert decide(request(branch=branch)) == "ref_invalid"
+
+
+@pytest.mark.parametrize(
+    "branch",
+    [
+        "feature/x",
+        "a.b",
+        "a@b",
+        "x/lock",
+        "x.locked",
+        "@a",
+        "head",
+        "01a28a0c-fix",
+        "x" * 200,
+        ".x",
+        "x.lock",
+        "a.lock/b",
+        "@",
+        "HEAD",
+        "a//b",
+        "x@{1}",
+        "a b",
+        "a/.b",
+        "-x",
+        "x/",
+    ],
+)
+def test_ref_rules_match_the_runner(branch: str) -> None:
+    """The write path applies `agent_runner.operations.rules.branch_valid` to every name without `refs/`."""
+    assert ref_valid(branch) == rules.branch_valid(branch)
+
+
+def test_a_full_ref_is_refused_rather_than_normalised() -> None:
+    assert rules.branch_valid("refs/heads/feature")
+    assert not ref_valid("refs/heads/feature")
 
 
 def test_a_fork_head_is_never_pushed_into_the_repository() -> None:

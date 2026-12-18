@@ -274,6 +274,10 @@
         "merge_executor": {
           "type": "boolean",
           "description": "ADR-1660 sections 4 and 7: the hub's single merge executor; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "hub_pr_orchestration": {
+          "type": "boolean",
+          "description": "ADR-1661 step 2: the shadow of the hub's pull request orchestration - the job prflow.shadow records the planned intents of the core pull requests in the hub and writes nothing on GitHub; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [

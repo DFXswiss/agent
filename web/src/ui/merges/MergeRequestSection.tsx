@@ -16,7 +16,7 @@
 //   decision history from the audit the hub writes (`core/merges/api.ts` `loadHistory`); read again every few seconds
 //   while it waits or runs and the page is visible (`core/merges/live.ts`), the history again when its state changed.
 //   Its requester or an admin cancels it.
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { uuid7 } from '../../core/encoding/ids';
 import {
   cancelRequest,
@@ -39,7 +39,8 @@ import type { RowProps } from '../lists/WindowedList';
 import { useI18n } from '../i18n';
 import { useDirectory, useOrgView } from '../screens/tasks/hooks';
 import { useAppEnv } from '../shell/context';
-import { PersonName } from './MergeGrantsSection';
+import { ConfirmDanger } from './ConfirmDanger';
+import { PersonName } from './parts';
 import '../../core/i18n/lazy/merge';
 
 const BUTTON =
@@ -276,9 +277,14 @@ function Current({
       <h4 className="text-sm font-semibold">{t('merge.history')}</h4>
       <HistoryView org={org} history={history} onRetry={onRetryHistory} />
       {live && mayCancel && !request.cancel_requested && (
-        <button type="button" className={BUTTON} onClick={onCancel} disabled={busy} data-testid="merge.cancel">
-          {busy ? t('merge.cancelling') : t('merge.cancel')}
-        </button>
+        <ConfirmDanger
+          label={t('merge.cancel')}
+          menuLabel={`${t('merge.cancel')}: ${request.repo}#${request.number}`}
+          question={t('merge.cancel.question', { pull: `${request.repo}#${request.number}`, base: request.base })}
+          busy={busy}
+          onConfirm={onCancel}
+          testId="merge.cancel"
+        />
       )}
     </section>
   );
@@ -318,6 +324,8 @@ export function MergeRequestSection({
   const [reads, setReads] = useState(0);
   // the request and ended state the target was read again for
   const [targetAfter, setTargetAfter] = useState<string | null>(null);
+  // the request this page saw waiting or running
+  const [followed, setFollowed] = useState<string | null>(null);
   const [exact, setExact] = useState(false);
   const [release, setRelease] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -351,6 +359,7 @@ export function MergeRequestSection({
       ).then(
         (found) => {
           setCurrent(found);
+          if (found !== null && isLive(found)) setFollowed(found.id);
           setReadFailed(null);
           setReads((value) => value + 1);
         },
@@ -399,19 +408,35 @@ export function MergeRequestSection({
   }, [wait, current, readRequest, reads]);
 
   // an ended request changed the pull request (merged, or a new head may follow): read the target again once
-  const endedKey = current !== null && !isLive(current) ? `${current.id} ${current.state}` : null;
+  // only a request this page followed while it waited or ran: a request that had ended before the page opened changes
+  // nothing the first read of the target did not see
+  const endedKey =
+    current !== null && !isLive(current) && followed === current.id ? `${current.id} ${current.state}` : null;
+  // the target the person sees and confirms, for the read after an ended request
+  const shownTarget = useRef<MergeTarget | null>(null);
+  useEffect(() => {
+    shownTarget.current = target.kind === 'ready' ? target.value : null;
+  }, [target]);
   useEffect(() => {
     if (endedKey === null || endedKey === targetAfter) return undefined;
     let live = true;
     loadTarget(app.tasks, org, wg, repo, number).then(
       (value) => {
         if (!live) return;
+        // another base or head than the one shown: a confirmation of the one shown never counts for it
+        const shown = shownTarget.current;
+        if (shown === null || shown.base !== value.base || shown.headSha !== value.headSha) {
+          setExact(false);
+          setRelease(false);
+          setKey(undefined);
+        }
         setTarget({ kind: 'ready', value });
         setTargetAfter(endedKey);
       },
       (caught: unknown) => {
         if (!live) return;
-        setTarget({ kind: 'failed', code: requestErrorCode(caught) });
+        // a target read fine stays; the failure is said only where there is none
+        if (shownTarget.current === null) setTarget({ kind: 'failed', code: requestErrorCode(caught) });
         setTargetAfter(endedKey);
       },
     );
@@ -420,14 +445,14 @@ export function MergeRequestSection({
     };
   }, [app, org, wg, repo, number, endedKey, targetAfter]);
 
-  const ask = async () => {
-    if (target.kind !== 'ready') return;
+  const ask = async (value: MergeTarget) => {
     setBusy(true);
     setRefusal(null);
     const chosen = key ?? uuid7(app.tasks.now());
     setKey(chosen);
     try {
-      const request = await requestMerge(app.tasks, target.value, chosen);
+      const request = await requestMerge(app.tasks, value, chosen);
+      setFollowed(request.id);
       setKey(undefined);
       setExact(false);
       setRelease(false);
@@ -447,12 +472,11 @@ export function MergeRequestSection({
     }
   };
 
-  const cancel = async () => {
-    if (current === null) return;
+  const cancel = async (id: string) => {
     setBusy(true);
     setRefusal(null);
     try {
-      setCurrent(await cancelRequest(app.tasks, wg, current.id));
+      setCurrent(await cancelRequest(app.tasks, wg, id));
     } catch (caught) {
       setRefusal({ reason: mergeErrorReason(caught), code: requestErrorCode(caught) });
     } finally {
@@ -462,9 +486,9 @@ export function MergeRequestSection({
 
   const liveRequest = current !== null && isLive(current);
   const ready = target.kind === 'ready' ? target.value : null;
-  const canAsk = writer && ready !== null && ready.state === 'open' && !liveRequest;
+  // the target a new request may be asked for: an open pull request without a live request, for a writer
+  const askable = writer && ready !== null && ready.state === 'open' && !liveRequest ? ready : null;
   const confirmed = exact && (ready === null || !ready.release || release);
-  const mayCancel = admin || (current !== null && current.actor_id !== null && current.actor_id === userId);
   const workgroup = directory.workgroups.get(wg) ?? t('pulls.wg.unnamed');
 
   return (
@@ -518,13 +542,13 @@ export function MergeRequestSection({
           {t('merge.no_write')}
         </p>
       )}
-      {canAsk && (
+      {askable !== null && (
         <form
           className="flex flex-col gap-2"
           data-testid="merge.form"
           onSubmit={(event) => {
             event.preventDefault();
-            if (confirmed && !busy) void ask();
+            if (confirmed && !busy) void ask(askable);
           }}
         >
           <label className="flex min-h-11 items-start gap-2 text-sm">
@@ -537,7 +561,7 @@ export function MergeRequestSection({
             />
             <span>{t('merge.confirm.exact')}</span>
           </label>
-          {ready.release && (
+          {askable.release && (
             <>
               <label className="flex min-h-11 items-start gap-2 text-sm">
                 <input
@@ -547,7 +571,7 @@ export function MergeRequestSection({
                   onChange={(event) => setRelease(event.target.checked)}
                   data-testid="merge.confirm.release"
                 />
-                <span>{t('merge.confirm.release', { base: ready.base })}</span>
+                <span>{t('merge.confirm.release', { base: askable.base })}</span>
               </label>
               <p className="text-xs text-gray-700">{t('merge.confirm.release.note')}</p>
             </>
@@ -575,7 +599,7 @@ export function MergeRequestSection({
           data-testid="merge.request.read_failed"
           data-code={readFailed}
         >
-          {t('merge.unavailable')}
+          {t('merge.request.read_failed')}
         </p>
       )}
       {current === null ? (
@@ -588,8 +612,9 @@ export function MergeRequestSection({
           request={current}
           history={history}
           onRetryHistory={() => setHistoryAttempt((value) => value + 1)}
-          mayCancel={mayCancel}
-          onCancel={() => void cancel()}
+          // the requester or an admin; a request of the hub names no person
+          mayCancel={admin || (current.actor_id !== null && current.actor_id === userId)}
+          onCancel={() => void cancel(current.id)}
           busy={busy}
         />
       )}

@@ -516,6 +516,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "at most one per pull request, head, kind and session the guard of open pull requests ordered, and one"
             " `gave_up` per pull request and head (ADR-1517)",
         ),
+        "core_pull_intent": (
+            "record",
+            "at most one per organization and intent key: per pull request and head a few dozen intents of the shadow"
+            " of the hub's pull request orchestration (ADR-1661)",
+        ),
         "auto_merge_release": ("entity", "one per workgroup with an auto-merge switch (ADR-695)"),
         "auto_merge_order": ("entity", "the merge orders a person set for a workgroup, at most 50 open (ADR-1433)"),
         "merge_grant": ("entity", "the merge grants an admin set for a workgroup, at most 200 open (ADR-1660)"),
@@ -528,6 +533,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "latest",
             "one per occasion, subject and trigger: an owner, a task, a session, an access key or a credential record,"
             " made open again by the next change (models.pending, 20261218193348_access_pending)",
+        ),
+        "merge_manager": (
+            "entity",
+            "the merge managers an admin appointed for an organization, at most 100 live (ADR-1660, 2026-12-18)",
         ),
         "pr_involvement": (
             "entity",
