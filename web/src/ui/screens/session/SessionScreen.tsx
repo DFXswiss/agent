@@ -62,7 +62,7 @@ function SessionServed({ org, session }: { readonly org: string; readonly sessio
   // the times of the uses read relative to now ("12:10"), refreshed each minute
   const now = useNow(true, 60_000);
   return (
-    <p className="text-sm text-gray-700" data-testid="session.subscriptions" data-current={found?.current ?? ''}>
+    <p className="text-sm text-gray-600" data-testid="session.subscriptions" data-current={found?.current ?? ''}>
       {servedText(t, locale, found, name, now)}
     </p>
   );
@@ -83,12 +83,14 @@ function SessionView({ entry }: { readonly entry: SessionEntry }) {
   }, [app, org, wg, task]);
   return (
     <main
-      className="mx-auto flex w-full max-w-5xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8"
+      // the design's page frame, as on the task page: 16 px on a phone, 24 px from a tablet, 32 px on a wide screen
+      className="mx-auto flex w-full min-w-0 max-w-6xl flex-col gap-6 p-4 md:p-6 lg:px-8"
       data-testid="session.screen"
     >
-      <header className="flex flex-col gap-2">
+      {/* the design's page head: the session's name with its state ring on the right, its facts below */}
+      <header className="grid min-w-0 grid-cols-1 items-start gap-x-4 gap-y-2 md:grid-cols-[minmax(0,1fr)_auto]">
         <h1
-          className="flex flex-wrap items-center gap-4 text-[26px] leading-8 font-bold tracking-tight"
+          className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 text-[26px] font-bold leading-8 tracking-tight text-gray-900 [overflow-wrap:anywhere]"
           data-testid="session.title"
         >
           {node !== undefined && node.depth > 0
@@ -96,30 +98,39 @@ function SessionView({ entry }: { readonly entry: SessionEntry }) {
             : t('session.title')}
           <SessionState state={entry.row.state} />
         </h1>
-        <SessionFacts node={{ entry }} />
-        <SessionServed org={org} session={session} />
-        <SessionAccess session={session} />
-        <WorkvmRuntime wg={wg} task={task} session={session} />
-        <OrchestratorAction entry={entry} depth={node?.depth ?? 0} />
+        <div className="md:col-start-2 md:row-start-1">
+          <OrchestratorAction entry={entry} depth={node?.depth ?? 0} />
+        </div>
+        <div className="flex min-w-0 flex-col gap-2 text-sm text-gray-600 md:col-span-2">
+          <SessionFacts node={{ entry }} />
+          <SessionServed org={org} session={session} />
+          <SessionAccess session={session} />
+          <WorkvmRuntime wg={wg} task={task} session={session} />
+        </div>
       </header>
       <SessionGraph entry={entry} />
       <WorkvmPanel wg={wg} task={task} session={session} />
-      <Tabs tabs={tabs} label={t('session.tabs.label')} testId="session.tabs" />
-      {active === 'chat' && <SessionChat entry={entry} />}
-      {active === 'children' && <ChildrenTab entry={entry} />}
-      {active === 'browser' && (
-        <ChunkBoundary
-          fallback={
-            <p className="text-sm text-red-800" role="alert" data-testid="browser.chunk-unavailable">
-              {t('app.screen-unavailable.title')}
-            </p>
-          }
-        >
-          <Suspense fallback={<p data-testid="browser.loading">{t('app.loading')}</p>}>
-            <BrowserTab org={org} wg={wg} task={task} session={session} />
-          </Suspense>
-        </ChunkBoundary>
-      )}
+      {/* the conversation card: the session's views as the card's tabs, the open view below them */}
+      <section className="flex min-w-0 flex-col gap-4 rounded-xl border border-gray-200 bg-white pb-4">
+        <Tabs tabs={tabs} label={t('session.tabs.label')} testId="session.tabs" />
+        <div className="flex min-w-0 flex-col gap-4 px-4">
+          {active === 'chat' && <SessionChat entry={entry} />}
+          {active === 'children' && <ChildrenTab entry={entry} />}
+          {active === 'browser' && (
+            <ChunkBoundary
+              fallback={
+                <p className="text-sm text-red-800" role="alert" data-testid="browser.chunk-unavailable">
+                  {t('app.screen-unavailable.title')}
+                </p>
+              }
+            >
+              <Suspense fallback={<p data-testid="browser.loading">{t('app.loading')}</p>}>
+                <BrowserTab org={org} wg={wg} task={task} session={session} />
+              </Suspense>
+            </ChunkBoundary>
+          )}
+        </div>
+      </section>
     </main>
   );
 }

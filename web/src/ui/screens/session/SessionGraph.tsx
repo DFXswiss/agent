@@ -16,7 +16,7 @@ import { useAppEnv } from '../../shell/context';
 import { sessionName } from '../../task-tabs/sessions/SessionsTab';
 
 const ACT =
-  'inline-flex min-h-11 items-center rounded px-2 text-sm font-medium text-blue-800 hover:underline md:min-h-8';
+  'inline-flex min-h-11 items-center rounded-lg px-2 text-sm font-medium text-blue-800 hover:underline md:min-h-8';
 
 /** The path from the main session to `current` in the task's tree (empty while `current` is not in the tree). The
  *  nodes come from `sessionTree`, which is built from the roots down, so every parent chain ends at a root. */
@@ -49,12 +49,12 @@ export function SessionGraph({ entry }: { readonly entry: SessionEntry }) {
   const taskPath = `/o/${encodeURIComponent(org)}/t/${encodeURIComponent(task)}`;
   return (
     <section
-      className="flex min-w-0 flex-col gap-2 rounded-lg border border-gray-200 bg-white p-4"
+      className="flex min-w-0 flex-col gap-4 rounded-xl border border-gray-200 bg-white p-4"
       aria-labelledby={titleId}
       data-testid="session.graph"
     >
       <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
-        <h2 id={titleId} className="text-base font-semibold">
+        <h2 id={titleId} className="text-lg font-bold tracking-tight text-gray-900">
           {t('session.graph.title')}
         </h2>
         <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -74,7 +74,7 @@ export function SessionGraph({ entry }: { readonly entry: SessionEntry }) {
             {ancestors.map((node) => (
               <li key={node.entry.row.session_id} className="flex min-w-0 items-center gap-2">
                 <Link
-                  className="text-gray-900 hover:underline"
+                  className="inline-flex min-h-11 items-center text-gray-600 hover:text-blue-800 md:min-h-8"
                   to={`/o/${encodeURIComponent(org)}/s/${encodeURIComponent(node.entry.row.session_id)}`}
                   data-testid="session.graph.step"
                 >
