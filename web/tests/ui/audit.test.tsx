@@ -132,16 +132,23 @@ describe('audit view', () => {
     expect(first.getByTestId('audit.row.target')).toHaveTextContent('event e1');
     expect(first.getByTestId('audit.row.wg')).toHaveTextContent(/^Default$/);
     expect(first.getByTestId('audit.row.task')).toHaveTextContent('Fix the build');
+    // the details and the referenced event in the row's dialog (the design: no column of code)
+    expect(first.queryByTestId('audit.row.detail')).toBeNull();
+    fireEvent.click(first.getByTestId('audit.row.detail.open'));
     expect(first.getByTestId('audit.row.event')).toHaveAttribute('href', `/o/${w.org}/s/${SESSION}`);
     expect(first.getByTestId('audit.row.detail')).toHaveTextContent('kind=session.output scope_seq=4');
+    fireEvent.click(first.getByTestId('audit.row.dialog.dismiss'));
+    expect(first.queryByTestId('audit.row.dialog')).toBeNull();
+    // the action on one line, its whole code on hover
+    expect(first.getByTestId('audit.row.action')).toHaveClass('truncate');
+    expect(first.getByTestId('audit.row.action')).toHaveAttribute('title');
     const second = within(row(8));
     expect(second.getByTestId('audit.row.actor')).toHaveTextContent('Mac Studio');
     expect(second.getByTestId('audit.row.result')).toHaveAttribute('data-result', 'failed');
     expect(second.getByTestId('audit.row.device')).toHaveTextContent('Device: Mac Studio');
     expect(second.getByTestId('audit.row.wg')).toHaveTextContent('Workgroup without a name');
     expect(second.getByTestId('audit.row.task')).toHaveTextContent('Task without a readable title');
-    expect(second.queryByTestId('audit.row.event')).toBeNull();
-    expect(second.queryByTestId('audit.row.detail')).toBeNull();
+    expect(second.queryByTestId('audit.row.detail.open')).toBeNull();
     expect(second.queryByTestId('audit.row.target')).toBeNull();
     expect(within(row(7)).getByTestId('audit.row.actor')).toHaveTextContent('Hub');
     expect(within(row(7)).getByTestId('audit.row.target')).toHaveTextContent('invite inv-1');
@@ -184,6 +191,7 @@ describe('audit view', () => {
     expect(short).toHaveTextContent(/^01a1ee56$/);
     expect(short).toHaveAttribute('title', id);
     expect(short).toHaveClass('font-mono');
+    fireEvent.click(screen.getByTestId('audit.row.detail.open'));
     expect(screen.getByTestId('audit.row.detail')).toHaveTextContent(/^session=01a1ee56$/);
     expect(screen.getByTestId('audit.rows')).not.toHaveTextContent(id);
     expect(screen.getByTestId('audit.rows')).not.toHaveTextContent(other);

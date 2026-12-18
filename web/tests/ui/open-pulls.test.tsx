@@ -90,6 +90,8 @@ describe('the page "Open pull requests"', () => {
         .getAllByRole('columnheader')
         .map((cell) => cell.textContent),
     ).toEqual(['Repository', 'Open']);
+    // the prototype's "Manage the list": the organization's setting of this page
+    expect(screen.getByTestId('open-pulls.manage')).toHaveAttribute('href', `/o/${t.org}/settings/pull-overview`);
     // three rows: no way to a sub-page, nothing to show beyond them
     expect(screen.queryByTestId('open-pulls.overview.show-all')).toBeNull();
     // the search card filters the rows while typing; the tile of the repositories without a count filters to them

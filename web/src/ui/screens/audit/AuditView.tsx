@@ -62,6 +62,7 @@ import { StateLabel } from '../../calm/StateLabel';
 import type { Tone } from '../../calm/tone';
 import { useTableSort } from '../../calm/useTableSort';
 import { BUTTON } from '../members/ActionDialog';
+import { Dialog } from '../members/Dialog';
 import { useRowWindow } from '../members/lists';
 import { WindowMoves } from '../members/WindowMoves';
 import { useDirectory, useOrgView } from '../tasks/hooks';
@@ -517,6 +518,47 @@ export function detailText(detail: readonly (readonly [string, unknown])[], shor
     .join(' ');
 }
 
+/** The details of a row: "Details" in the row, the details themselves and the referenced event in a dialog (the
+ *  design: no column of code in the table). */
+function AuditDetail({ org, row }: { readonly org: string; readonly row: AuditRow }) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const detail = Object.entries(row.detail);
+  const link = eventLink(org, row);
+  if (detail.length === 0 && link === null) return null;
+  return (
+    <>
+      <button
+        type="button"
+        className="inline-flex min-h-11 items-center whitespace-nowrap text-sm font-medium text-blue-800 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 md:min-h-8"
+        aria-haspopup="dialog"
+        onClick={() => setOpen(true)}
+        data-testid="audit.row.detail.open"
+      >
+        {t('audit.row.details')}
+      </button>
+      {open && (
+        <Dialog title={row.action} testId="audit.row.dialog" onClose={() => setOpen(false)} dismiss={t('audit.close')}>
+          {detail.length > 0 && (
+            <p
+              className="text-sm text-gray-700 [overflow-wrap:anywhere]"
+              title={detailText(detail, false)}
+              data-testid="audit.row.detail"
+            >
+              {detailText(detail, true)}
+            </p>
+          )}
+          {link !== null && (
+            <Link className="self-start text-sm text-blue-800 hover:underline" to={link} data-testid="audit.row.event">
+              {t('audit.row.event')}
+            </Link>
+          )}
+        </Dialog>
+      )}
+    </>
+  );
+}
+
 /** The columns of the audit's card table (module comment): the action as the row's title, its result as the ring with
  *  its word, the time, then the actor (with the agent marker), the target (with the task and the device), the workgroup
  *  and the details (with the referenced event), each left out on a phone. */
@@ -530,7 +572,16 @@ function useAuditColumns(org: string, now: () => number): readonly Column<AuditI
         kind: 'title',
         sortable: true,
         sortValue: (item) => item.row.action,
-        cell: (item) => <span data-testid="audit.row.action">{item.row.action}</span>,
+        // one line: the action's code (the app has no words for the actions), cut with the whole code on hover
+        cell: (item) => (
+          <span
+            className="block min-w-0 truncate whitespace-nowrap md:max-w-[18rem]"
+            title={item.row.action}
+            data-testid="audit.row.action"
+          >
+            {item.row.action}
+          </span>
+        ),
       },
       {
         id: 'result',
@@ -587,9 +638,10 @@ function useAuditColumns(org: string, now: () => number): readonly Column<AuditI
           const { row } = item;
           const task = row.task_id;
           return (
-            <span className="flex min-w-0 flex-col gap-1">
+            // one line: the target with its short ID, the task and the device beside it, each cut where it is long
+            <span className="flex min-w-0 items-center gap-x-2 whitespace-nowrap [&>*]:min-w-0 [&>*]:truncate">
               {row.target_kind !== null && (
-                <span className="inline-flex min-w-0 flex-wrap items-center gap-x-2" data-testid="audit.row.target">
+                <span className="inline-flex min-w-0 flex-nowrap items-center gap-x-2" data-testid="audit.row.target">
                   {item.target ?? (
                     <>
                       <span>{row.target_kind}</span>
@@ -636,29 +688,7 @@ function useAuditColumns(org: string, now: () => number): readonly Column<AuditI
         id: 'detail',
         header: t('audit.column.detail'),
         kind: 'extra',
-        cell: (item) => {
-          const detail = Object.entries(item.row.detail);
-          const link = eventLink(org, item.row);
-          if (detail.length === 0 && link === null) return null;
-          return (
-            <span className="flex min-w-0 flex-col gap-1">
-              {detail.length > 0 && (
-                <span
-                  className="min-w-0 font-mono text-xs text-gray-600 [overflow-wrap:anywhere]"
-                  title={detailText(detail, false)}
-                  data-testid="audit.row.detail"
-                >
-                  {detailText(detail, true)}
-                </span>
-              )}
-              {link !== null && (
-                <Link className="min-w-0 hover:underline" to={link} data-testid="audit.row.event">
-                  {t('audit.row.event')}
-                </Link>
-              )}
-            </span>
-          );
-        },
+        cell: (item) => <AuditDetail org={org} row={item.row} />,
       },
     ],
     [t, locale, org, now],

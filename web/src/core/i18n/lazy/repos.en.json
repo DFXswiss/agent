@@ -72,6 +72,7 @@
   "open.column.open": "Open",
   "open.title": "Open pull requests",
   "open.all.open": "All repositories",
+  "open.manage": "Manage the list",
   "open.repos": "Repositories",
   "open.clear": "Clear",
   "open.none": "No repository matches.",

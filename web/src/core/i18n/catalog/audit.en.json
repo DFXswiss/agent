@@ -68,5 +68,7 @@
   "filter.period.day": "Day",
   "filter.period.week": "Week",
   "filter.period.month": "Month",
-  "filter.more": "More filters"
+  "filter.more": "More filters",
+  "row.details": "Details",
+  "close": "Close"
 }

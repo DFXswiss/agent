@@ -185,9 +185,19 @@ function Landing({ org }: { readonly org: string }) {
           title={t('repos.open.title')}
           testId="open-pulls"
           tools={
-            <Link className={BUTTON} to={all} data-testid="open-pulls.all.open">
-              {t('repos.open.all.open')}
-            </Link>
+            // the prototype's pair: "Manage the list" (the organization's setting of this page) and the full list
+            <>
+              <Link
+                className={BUTTON}
+                to={`/o/${encodeURIComponent(org)}/settings/pull-overview`}
+                data-testid="open-pulls.manage"
+              >
+                {t('repos.open.manage')}
+              </Link>
+              <Link className={BUTTON} to={all} data-testid="open-pulls.all.open">
+                {t('repos.open.all.open')}
+              </Link>
+            </>
           }
         />
       }
