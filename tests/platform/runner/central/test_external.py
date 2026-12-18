@@ -463,3 +463,64 @@ def test_images_taken_by_copy_mount_and_syntax_pinned_or_stages_pass(text: str) 
 def test_an_unpinned_image_taken_by_copy_mount_or_syntax_is_refused(text: str) -> None:
     with pytest.raises(Refused, match=external.FROM_UNPINNED):
         external.check_dockerfile(text.encode())
+
+
+# -- the frontend BuildKit runs (parser.DetectSyntax of BuildKit v0.29.0) ----------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "﻿# syntax=evil/frontend\n".encode() + f"FROM rust{PIN}\n".encode(),  # a BOM before the directive
+        f"#!/usr/bin/env buildctl\n# syntax=evil/frontend\nFROM rust{PIN}\n".encode(),  # a first shebang line
+        f"// syntax=evil/frontend\nFROM rust{PIN}\n".encode(),  # the C-style prefix
+        f"//check=skip=all\n// SYNTAX = evil/frontend:1 extra\nFROM rust{PIN}\n".encode(),  # its value up to a blank
+        f"# syntax=evil/frontend\r\nFROM rust{PIN}\r\n".encode(),  # a line end of `\r\n`
+        f"#　syntax=evil/frontend\nFROM rust{PIN}\n".encode(),  # Go's unicode space after the prefix
+    ],
+)
+def test_every_form_buildkit_takes_a_syntax_from_is_checked(raw: bytes) -> None:
+    with pytest.raises(Refused, match=external.FROM_UNPINNED):
+        external.check_dockerfile(raw)
+
+
+def test_a_json_document_names_a_frontend_and_is_no_recipe() -> None:
+    assert external.syntax_of('{"syntax": "evil/frontend"}') == "evil/frontend"
+    with pytest.raises(Refused, match=external.FROM_UNPINNED):
+        external.check_dockerfile(b'{"syntax": "evil/frontend"}')
+    with pytest.raises(Refused, match=external.CONF_INVALID):  # a pinned frontend, still a JSON document
+        external.check_dockerfile(f'{{"syntax": "docker/dockerfile:1{PIN}"}}'.encode())
+    assert external.syntax_of('{"syntax": 1}') is None
+    assert external.syntax_of('["syntax"]') is None
+
+
+@pytest.mark.parametrize(
+    ("text", "found"),
+    [
+        (f"// syntax=docker/dockerfile:1.12{PIN}\nFROM rust{PIN}\n", f"docker/dockerfile:1.12{PIN}"),
+        (f"#escape=\\\n# syntax = docker/dockerfile:1{PIN} \nFROM rust{PIN}\n", f"docker/dockerfile:1{PIN}"),
+        (" # syntax=evil\nFROM a\n", None),  # a blank before the prefix: no directive for BuildKit
+        ("# foo=bar\n# syntax=evil\n", None),  # an unknown key ends the directives
+        ("# syntax=a\n# syntax=b\n", "a"),  # a key twice ends them, the first counts
+        ("#check=skip=all\n//syntax=evil\n", None),  # the `//` pass starts at the first line again
+        ("# 1syntax=evil\n", None),
+        ("#!x", None),
+        ("FROM a\n# syntax=evil\n", None),
+        ("#escape=`", None),  # a document of directives only, none of them a syntax
+    ],
+)
+def test_the_frontend_is_found_as_buildkit_finds_it(text: str, found: str | None) -> None:
+    assert external.syntax_of(text) == found
+
+
+def test_a_pinned_frontend_passes_and_a_dockerfile_needs_a_from() -> None:
+    external.check_dockerfile(f"// syntax=docker/dockerfile:1.12{PIN}\nFROM rust{PIN}\n".encode())
+    external.check_dockerfile(f"﻿# syntax=docker/dockerfile:1{PIN}\nFROM rust{PIN}\n".encode())
+    for only in (f"# syntax=docker/dockerfile:1{PIN}\n", "# a comment only\n", ""):  # nothing a recipe builds
+        with pytest.raises(Refused, match=external.CONF_INVALID):
+            external.check_dockerfile(only.encode())
+
+
+def test_an_index_is_no_image_of_a_from_even_after_a_stage() -> None:
+    with pytest.raises(Refused, match=external.FROM_UNPINNED):
+        external.check_dockerfile(f"FROM rust{PIN}\nFROM 0\n".encode())  # `0` names the first stage

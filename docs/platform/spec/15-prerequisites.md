@@ -97,8 +97,8 @@ packages that add them.
 - Code: `build_conf_invalid`
   - Where: step of a central image build (`POST /v1/device/central-builds/steps`, reason of `error`, or of `failed` for a check of the built image)
   - Class: `technical`
-  - Why it is needed: the recipe's `build.conf` is not exactly `REPO`, `TAG`, `COMMIT` (40 hex), `REVISION`, `IMAGE` in their form (ADR-538 §4c point 11)
-  - Handling: the step the platform starts (E-05): the recipe's owner corrects `build.conf`; the next head is built
+  - Why it is needed: the recipe's `build.conf` is not exactly `REPO`, `TAG`, `COMMIT` (40 hex), `REVISION`, `IMAGE` in their form, or its Dockerfile is no text of a recipe (too large, no UTF-8, a JSON document, no `FROM`) (ADR-538 §4c point 11)
+  - Handling: the step the platform starts (E-05): the recipe's owner corrects `build.conf` or the Dockerfile; the next head is built
   - Started by: operator
 - Code: `build_secret_recipients`
   - Where: `agent-hub platform secret --kind registry|github-app|image-signing`, the result of an item of `POST /v1/platform/central-secrets`, and the refusal of such a record at the central executor
@@ -390,7 +390,7 @@ packages that add them.
 - Code: `from_unpinned`
   - Where: step of a central image build (`POST /v1/device/central-builds/steps`, reason of `error`, or of `failed` for a check of the built image)
   - Class: `technical`
-  - Why it is needed: an image the recipe's Dockerfile builds on or copies from (`FROM`, `COPY --from`, `ADD --from`, `RUN --mount=...,from=`, `# syntax=`) is neither pinned by `@sha256:` digest nor an earlier stage (ADR-538 §4c point 11)
+  - Why it is needed: an image the recipe's Dockerfile builds on or copies from (`FROM`, `COPY --from`, `ADD --from`, `RUN --mount=...,from=`, the frontend of a `#` or `//` syntax directive or of a JSON document, as BuildKit v0.29.0 detects it) is neither pinned by `@sha256:` digest nor an earlier stage (ADR-538 §4c point 11)
   - Handling: the step the platform starts (E-05): the recipe's owner pins every such image by digest; the next head is built
   - Started by: operator
 - Code: `github_connection`

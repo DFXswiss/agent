@@ -354,7 +354,7 @@ shred -u "$key"
 - Check: `secret image_signing <signing name> version <n>: <executor id>:stored`, one executor exactly (see **One recipient** below).
 - The public key `image-signing.pub` is no secret and goes to every consumer: a P-256 public key in PEM form, `SubjectPublicKeyInfo` (`-----BEGIN PUBLIC KEY-----`), as `openssl pkey -pubout` writes it.
 - A consumer verifies an image the executor signed by the digest and the revision tag that `published` of `GET /v1/platform/build-rules` (or `agent-hub platform central-builds`) names, with the key only and no transparency log, because the executor signs with this key and writes no log entry (`agent_runner.ci.signing`).
-  The command is `cosign verify --key image-signing.pub --insecure-ignore-tlog=true docker.io/<namespace>/<image>@sha256:<digest>`.
+  The command is `cosign verify --key image-signing.pub --insecure-ignore-tlog=true docker.io/<namespace>/<image>@sha256:<digest>` (cosign 2.x, verified with 2.6.1); cosign 3.x deprecates `--insecure-ignore-tlog` in favour of `--rekor-threshold=0`.
   It checks the signature under the tag `sha256-<digest hex>.sig` of the same repository and that the signed payload names exactly that digest; a consumer pins the digest, never the tag.
 - Without the record the executor publishes no image of a rule that names it (`signing_key_missing`): it refuses already in the step `judge`, so nothing is built that could not be signed.
 - Way back: `agent-hub platform secret --key-file <root key file> --hub <hub> --kind image-signing --name <signing name> --remove`; the rules that name it then build nothing, and images already signed keep their signatures.
@@ -390,7 +390,8 @@ agent-hub platform build-rule --key-file <root key file> --hub <hub> --label <la
 - The command and the hub refuse as in step 5, and `build_rule_invalid` also for a `--path` with `..`, a `--source` that is no `https` URL without credential, port or query, more than 16 sources, a `--fail-on` other than `low`, `medium`, `high` or `critical` (default `critical`), and `--tag`.
 - `build_rule_conflict` also when another rule names the image (an external image is built by one rule only), or another external rule names the same recipe directory of the same branch.
 - The executor refuses a build in the step `judge` or `fetch` with: `recipe_missing`, `build_conf_invalid` (a key missing or twice, a short SHA, a value out of form), `source_not_allowed` (`REPO` is no `--source`), `build_conf_image` (`IMAGE` is not `--image`), `from_unpinned`, `cargo_unlocked` (a cargo build without `--locked`).
-  `from_unpinned` is an image of a `FROM`, `COPY --from`, `ADD --from`, `RUN --mount` or `# syntax=` that is neither pinned by digest nor an earlier stage.
+  `from_unpinned` is an image of a `FROM`, `COPY --from`, `ADD --from`, `RUN --mount` or the frontend that is neither pinned by digest nor an earlier stage.
+  The frontend is found as BuildKit v0.29.0 finds it: after a BOM and a `#!` line, a `#` or `//` syntax directive, or the `syntax` of a JSON document; a JSON document or a Dockerfile without `FROM` is `build_conf_invalid`.
   It also refuses with `source_tag_missing`, `source_tag_moved` (the tag no longer names `COMMIT` on the source remote), `source_commit_mismatch`, `signing_key_missing`.
 - It refuses the built image in the step `publish` with: the archive checks of `publish.check_archive` (one manifest, `linux/arm64`), `image_user_root` (no user or `root`/`0`), `image_label_mismatch` (the labels `org.opencontainers.image.revision`, `.version`, `.source` are not `COMMIT`, `TAG`, `REPO`), `sbom_missing`, `scan_missing`, `scan_finding` (a finding of `--fail-on` or above).
   It also refuses with `revision_tag_bound`, `signature_invalid`, `digest_mismatch`.

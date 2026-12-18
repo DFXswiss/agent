@@ -10,8 +10,10 @@ checks everything before it builds and after the build, and every check fails cl
   a number from 1, `IMAGE` the image repository `<namespace>/<name>` (`build_conf_invalid`). `REPO` must be one of the
   rule's signed `sources` (`source_not_allowed`) and `IMAGE` the rule's `image` (`build_conf_image`).
 - **The Dockerfile** (`check_dockerfile`): every `FROM`, `COPY --from`, `ADD --from`, `RUN --mount=...,from=` and
-  the parser directive `# syntax=` names its image by digest (`@sha256:<64 hex>`, no variable) or an earlier stage
-  (`from_unpinned`); every `cargo build` or `cargo install` passes `--locked` or `--frozen`
+  the frontend a syntax directive names - found as BuildKit v0.29.0 finds it (`syntax_of`: after a BOM and a `#!`
+  line, `#` and `//` directives, a JSON object's `syntax`) - names its image by digest (`@sha256:<64 hex>`, no
+  variable) or an earlier stage (`from_unpinned`); a JSON object or a Dockerfile without `FROM` is refused
+  (`build_conf_invalid`); every `cargo build` or `cargo install` passes `--locked` or `--frozen`
   (`cargo_unlocked`).
 - **The source** (`Git`): the tag `TAG` on the source remote resolves - peeled, as `git ls-remote` names an annotated
   tag's commit - to exactly `COMMIT` (`source_tag_moved`; a tag that does not exist is `source_tag_missing`); the source
@@ -69,8 +71,19 @@ TAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 REVISION_RE = re.compile(r"^[1-9][0-9]{0,5}$")
 DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
-DIRECTIVE_RE = re.compile(r"^#\s*([A-Za-z]+)\s*=\s*(.*)$")
-"""A parser directive of a Dockerfile (`# syntax=...`, `# escape=...`), only before the first other line."""
+DIRECTIVE_RE = re.compile(r"([a-zA-Z][a-zA-Z0-9]*)[\t\n\f\r ]*=[\t\n\f\r ]*(.+?)[\t\n\f\r ]*")
+"""BuildKit's directive after its comment prefix: `directiveRegexp` of `frontend/dockerfile/parser/directives.go` at
+v0.29.0, `^([a-zA-Z][a-zA-Z0-9]*)\\s*=\\s*(.+?)\\s*$`, where Go's `\\s` is `[\\t\\n\\f\\r ]`."""
+DIRECTIVES = frozenset({"syntax", "escape", "check"})
+"""BuildKit's `validDirectives`: any other key ends the directives."""
+DIRECTIVE_PREFIXES = ("#", "//")
+"""BuildKit's comment prefixes of `DetectSyntax`, in its order: `#`, then the C-style `//` (`anyFormat`)."""
+GO_SPACE = (
+    "\t\n\v\f\r \x85\xa0\u1680"
+    + "".join(chr(code) for code in range(0x2000, 0x200B))
+    + "\u2028\u2029\u202f\u205f\u3000"
+)
+"""The characters Go's `unicode.IsSpace` takes (`bytes.TrimLeftFunc` after the prefix)."""
 FROM_IMAGE_RE = re.compile(r"^[a-z0-9][a-z0-9._/:-]*@sha256:[0-9a-f]{64}$")
 CARGO_RE = re.compile(r"\bcargo\s+(?:\+\S+\s+)?(?:build|install|b)\b")
 LOCKED_RE = re.compile(r"(?:^|\s)--(?:locked|frozen)(?:\s|$)")
@@ -183,16 +196,51 @@ def _check_mount(spec: str, stages: set[str]) -> None:
             _check_source(value.strip(), stages)
 
 
+def _directives(text: str, prefix: str) -> list[tuple[str, str]]:
+    """The directives BuildKit's `DirectiveParser.ParseAll` reads with the comment `prefix`: lines split as Go's
+    `bufio.ScanLines` does (at `\n`, a trailing `\r` dropped); each line must start with exactly the prefix, then Go's
+    space is trimmed and `DIRECTIVE_RE` must match a known key (`DIRECTIVES`, any case); the first other line ends them,
+    and a key seen before ends them too (BuildKit's error, whose directives so far count)."""
+    found: list[tuple[str, str]] = []
+    for raw_line in text.split("\n"):
+        line = raw_line.removesuffix("\r")
+        if not line.startswith(prefix):
+            break
+        match = DIRECTIVE_RE.fullmatch(line.removeprefix(prefix).lstrip(GO_SPACE))
+        key = match.group(1).lower() if match is not None else None
+        if match is None or key not in DIRECTIVES or any(key == seen for seen, _ in found):
+            break
+        found.append((str(key), match.group(2)))
+    return found
+
+
+def syntax_of(text: str) -> str | None:
+    """The frontend image BuildKit v0.29.0 runs for a Dockerfile, as `parser.DetectSyntax` finds it
+    (`frontend/dockerfile/parser/directives.go`, `parseDirective(keySyntax, dt, anyFormat=true)`, called by
+    `frontend/dockerfile/builder/build.go`): a leading UTF-8 BOM is dropped (`discardBOM`, done by the `utf-8-sig`
+    decode of `check_dockerfile`), a first line starting with `#!` is skipped (`discardShebang`), then the `syntax`
+    directive of the `#` prefix, else of the `//` prefix - its value up to the first blank -, else the string `syntax`
+    of a JSON object document, taken whole; None without one."""
+    first, _newline, rest = text.partition("\n")
+    body = rest if first.startswith("#!") else text
+    for prefix in DIRECTIVE_PREFIXES:
+        for key, value in _directives(body, prefix):
+            if key == "syntax":
+                return value.split(" ", 1)[0]
+    document = _json(body.encode("utf-8"))
+    if isinstance(document, dict) and isinstance(document.get("syntax"), str):
+        return str(document["syntax"])
+    return None
+
+
 def _check_syntax(text: str) -> None:
-    """The parser directive `# syntax=<image>` before the first instruction names the frontend BuildKit runs: pinned by
-    digest (`from_unpinned` otherwise); a directive after a comment or an instruction is no directive."""
-    for line in text.splitlines():
-        stripped = line.strip()
-        directive = DIRECTIVE_RE.fullmatch(stripped)
-        if directive is None:
-            return  # the first line that is no directive ends them (a comment, a blank line or an instruction)
-        if directive.group(1).casefold() == "syntax" and FROM_IMAGE_RE.fullmatch(directive.group(2).strip()) is None:
-            raise Refused(FROM_UNPINNED)
+    """The frontend a Dockerfile names (`syntax_of`) is pinned by digest (`from_unpinned` otherwise), and a JSON
+    object is no Dockerfile of a recipe (`build_conf_invalid`): BuildKit would read its `syntax` and nothing else."""
+    frontend = syntax_of(text)
+    if frontend is not None and FROM_IMAGE_RE.fullmatch(frontend) is None:
+        raise Refused(FROM_UNPINNED)
+    if isinstance(_json(text.encode("utf-8")), dict):
+        raise Refused(CONF_INVALID)
 
 
 def check_dockerfile(raw: bytes) -> None:
@@ -202,7 +250,7 @@ def check_dockerfile(raw: bytes) -> None:
     if len(raw) > DOCKERFILE_BYTES:
         raise Refused(CONF_INVALID)
     try:
-        text = raw.decode("utf-8")
+        text = raw.decode("utf-8-sig")  # BuildKit's `discardBOM`: one leading BOM is no part of the text
     except UnicodeDecodeError:
         raise Refused(CONF_INVALID) from None
     _check_syntax(text)
@@ -214,6 +262,8 @@ def check_dockerfile(raw: bytes) -> None:
             count += 1
         else:
             _check_instruction(word, rest, stages)
+    if count == 0:
+        raise Refused(CONF_INVALID)  # no FROM: nothing a recipe builds
 
 
 def _check_from(rest: str, stages: set[str], count: int) -> None:
