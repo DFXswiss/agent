@@ -5,6 +5,7 @@ a silenced timing logger fails, and every `hub.statement` line of a hub process'
 from __future__ import annotations
 
 import logging
+import logging.config
 from unittest.mock import patch
 
 import pytest
@@ -52,6 +53,44 @@ def test_a_real_slow_statement_is_collected_and_named(slow_statements: statement
     slow_statements.take(lambda text: text == written)
 
 
+def test_the_collector_outlives_a_log_configuration_of_the_test(
+    slow_statements: statement_budget.SlowStatements,
+) -> None:
+    """A hub served in the test's process applies its log configuration (`logging.config.dictConfig` through
+    `uvicorn.Config` with `agent_hub.cli.log_config`): it replaces the handlers of `agent_hub.timing` and stops its
+    propagation, but keeps its filters, so the collector still sees every slow statement. The configuration here names
+    only the timing logger, as the hub's does it, so no other logger of this process changes."""
+    own = {
+        "version": 1,
+        "disable_existing_loggers": False,
+        "handlers": {"stderr": {"class": "logging.StreamHandler", "stream": "ext://sys.stderr"}},
+        "loggers": {timing.LOGGER: {"handlers": ["stderr"], "level": "INFO", "propagate": False}},
+    }
+    kept = (list(timing.LOG.handlers), timing.LOG.propagate, timing.LOG.level, timing.LOG.disabled)
+    try:
+        logging.config.dictConfig(own)
+        assert [type(handler) for handler in timing.LOG.handlers] == [logging.StreamHandler]
+        assert slow_statements in timing.LOG.filters
+        assert timing.LOG.propagate is False
+        timing.LOG.warning(WRITTEN)
+    finally:
+        timing.LOG.handlers[:] = kept[0]
+        timing.LOG.propagate, timing.LOG.disabled = kept[1], kept[3]
+        timing.LOG.setLevel(kept[2])
+    assert slow_statements.take(lambda text: text == WRITTEN) == [WRITTEN]
+
+
+def test_a_removed_collector_fails_the_test() -> None:
+    collector = statement_budget.attach()
+    timing.LOG.removeFilter(collector)  # what a test that reset the logger's filters would do
+    assert statement_budget.detach(collector) is False
+    with pytest.raises(pytest.fail.Exception, match=r"was removed from agent_hub\.timing"):
+        statement_budget.fail_on(collector, attached=False)
+    attached = statement_budget.attach()
+    assert statement_budget.detach(attached) is True
+    assert attached not in timing.LOG.filters
+
+
 def test_take_fails_without_the_record_it_names() -> None:
     collector = statement_budget.SlowStatements()
     with pytest.raises(AssertionError, match="expected 1 induced slow statement"):
@@ -60,7 +99,7 @@ def test_take_fails_without_the_record_it_names() -> None:
 
 def test_a_slow_statement_fails_the_test_with_its_statement_owner_and_duration() -> None:
     collector = statement_budget.SlowStatements()
-    collector.handle(logging.LogRecord(timing.LOGGER, logging.WARNING, __file__, 0, WRITTEN, None, None))
+    assert collector.filter(logging.LogRecord(timing.LOGGER, logging.WARNING, __file__, 0, WRITTEN, None, None))
     with pytest.raises(pytest.fail.Exception) as failed:
         statement_budget.fail_on(collector)
     assert str(failed.value) == (

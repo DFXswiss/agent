@@ -36,18 +36,24 @@ def slow(record: logging.LogRecord) -> bool:
     return record.name == timing.LOGGER and record.getMessage().startswith(MARK)
 
 
-class SlowStatements(logging.Handler):
-    """The `hub.statement` records of the timing logger while a test runs (module docstring)."""
+class SlowStatements(logging.Filter):
+    """The `hub.statement` records of the timing logger while a test runs (module docstring).
+
+    A filter of the logger itself, not a handler: the logger runs it for every record it writes, whatever its handlers
+    and `propagate` are, and a log configuration a test applies in its process (`logging.config.dictConfig`, as
+    `uvicorn.Config` does with `agent_hub.cli.log_config` for a hub served in the test's process) replaces the logger's
+    handlers but keeps its filters. It lets every record through."""
 
     def __init__(self) -> None:
-        super().__init__(logging.NOTSET)
+        super().__init__()
         self._lock_records = threading.Lock()
         self._records: list[logging.LogRecord] = []
 
-    def emit(self, record: logging.LogRecord) -> None:
+    def filter(self, record: logging.LogRecord) -> bool:
         if slow(record):
             with self._lock_records:
                 self._records.append(record)
+        return True
 
     @property
     def records(self) -> list[logging.LogRecord]:
@@ -67,14 +73,18 @@ class SlowStatements(logging.Handler):
 
 
 def attach() -> SlowStatements:
-    """A collector on the timing logger, which lets every record of `WARNING` and above reach it."""
+    """A collector as a filter of the timing logger (`SlowStatements`)."""
     collector = SlowStatements()
-    timing.LOG.addHandler(collector)
+    timing.LOG.addFilter(collector)
     return collector
 
 
-def detach(collector: SlowStatements) -> None:
-    timing.LOG.removeHandler(collector)
+def detach(collector: SlowStatements) -> bool:
+    """Remove the collector; whether it was still a filter of the timing logger (else a test removed it, and an overrun
+    after that would have gone unseen)."""
+    attached = collector in timing.LOG.filters
+    timing.LOG.removeFilter(collector)
+    return attached
 
 
 def report(messages: Iterable[str]) -> str:
@@ -88,12 +98,15 @@ def report(messages: Iterable[str]) -> str:
     )
 
 
-def fail_on(collector: SlowStatements) -> None:
-    """Fail the running test when the collector holds a slow statement, or when the timing logger no longer writes its
-    warnings (a level or `logging.disable` set by the test would hide every overrun)."""
+def fail_on(collector: SlowStatements, *, attached: bool = True) -> None:
+    """Fail the running test when the collector holds a slow statement, when it was no longer attached at the test's
+    end (`detach`), or when the timing logger no longer writes its warnings (a level, `disabled` or `logging.disable`
+    set by the test): each of the last two would hide every later overrun."""
     left = [record.getMessage() for record in collector.records]
     if left:
         pytest.fail(report(left), pytrace=False)
+    if not attached:
+        pytest.fail(f"the collector of slow statements was removed from {timing.LOGGER}: an overrun would be hidden")
     if not timing.LOG.isEnabledFor(logging.WARNING):
         pytest.fail(f"the logger {timing.LOGGER} no longer writes its WARNING lines: an overrun would be hidden")
 

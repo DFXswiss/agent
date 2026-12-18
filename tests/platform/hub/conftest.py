@@ -220,11 +220,12 @@ def every_statement_within_budget() -> Iterator[statement_budget.SlowStatements]
     fixtures, its call or their teardown, in any thread - fails it, naming each statement, owner and duration
     (`tests/platform/hub/statement_budget.py`). No tolerance and no retry."""
     collector = statement_budget.attach()
+    attached = False
     try:
         yield collector
     finally:
-        statement_budget.detach(collector)
-    statement_budget.fail_on(collector)
+        attached = statement_budget.detach(collector)
+    statement_budget.fail_on(collector, attached=attached)
 
 
 @pytest.fixture
