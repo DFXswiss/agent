@@ -2,9 +2,11 @@
 
 A grant of a workgroup lets exactly one person request merges of pull requests of exactly one repository into exactly
 one base until its optional end. No role, membership, GitHub permission, wildcard or other grant grants it. A release
-base (`staging`, `main`) needs `release` true, and `release` true names only a release base. An admin of the
-organization sets and revokes a grant, never a session (`403 mode_needs_instruction`); a grant is revoked, never
-deleted (rule E-66), and both steps are audited (`AUDIT_SET`, `AUDIT_REVOKE`).
+base (`staging`, `main`) needs `release` true, and `release` true names only a release base. A live merge manager of
+the organization sets and revokes a grant (`managers`, owner decision of 2026-12-18; an admin who is no manager is
+refused `403 forbidden` with the reason `not_merge_manager`), never a session (`403 mode_needs_instruction`); a grant is
+revoked, never deleted (rule E-66), and both steps are audited (`AUDIT_SET`, `AUDIT_REVOKE`). A grant stays valid when
+its setter stops being a manager.
 """
 
 from __future__ import annotations
@@ -20,7 +22,7 @@ from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
-from agent_hub.merging import ENDED_SHOWN, MERGE_REPOS, is_release
+from agent_hub.merging import ENDED_SHOWN, MERGE_REPOS, is_release, managers
 from agent_hub.orgs import rights
 
 Connection = psycopg.Connection[Any]
@@ -61,24 +63,25 @@ def _view(row: tuple[Any, ...]) -> dict[str, Any]:
 
 
 def list_grants(connection: Connection, user: UUID, wg: UUID) -> dict[str, Any]:
-    """`GET /v1/workgroups/{wg}/merge-grants` (`wg:read`): every open grant and the newest revoked ones."""
+    """`GET /v1/workgroups/{wg}/merge-grants` (`wg:read`): every open grant and the newest revoked ones; `can_manage`
+    says whether the caller is a live merge manager of the workgroup's organization (`managers.is_manager`)."""
     rights.require(connection, user, rights.WG_READ, wg_id=wg)
     rows = connection.execute(_LIST, {"wg": wg, "ended": ENDED_SHOWN + 1}).fetchall()
     ended = [row for row in rows if row[-1] is not None]
     cut = len(ended) > ENDED_SHOWN
     dropped = ended[-1] if cut else None
-    return {"grants": [_view(row) for row in rows if row is not dropped], "cut": cut}
+    org = rights.wg_org(connection, wg)
+    can_manage = org is not None and managers.is_manager(connection, org, user)
+    return {"grants": [_view(row) for row in rows if row is not dropped], "cut": cut, "can_manage": can_manage}
 
 
-def admin_of(connection: Connection, user: UUID, wg: UUID, *, session: bool) -> UUID:
-    """The organization of the workgroup after the checks every change of a grant passes: an admin of it, a person and
-    no session, a workgroup that is not archived."""
+def manager_of(connection: Connection, user: UUID, wg: UUID, *, session: bool) -> UUID:
+    """The organization of the workgroup after the checks every change of a grant passes: an active member of it, a
+    person and no session, a live merge manager of it (`managers.require`), a workgroup that is not archived."""
     org = rights.wg_org(connection, wg)
     if org is None:
         raise HubError("not_found")
-    rights.require(connection, user, rights.ORG_ADMIN, org_id=org, write=True)
-    if session:
-        raise HubError("mode_needs_instruction")
+    managers.require(connection, user, org, session=session)
     if rights.wg_archived(connection, wg):
         raise HubError("forbidden")
     return org
@@ -128,7 +131,7 @@ def create(
     session: bool = False,
 ) -> dict[str, Any]:
     """`POST /v1/workgroups/{wg}/merge-grants` (module docstring); the same open grant again changes nothing."""
-    org = admin_of(connection, user, wg, session=session)
+    org = manager_of(connection, user, wg, session=session)
     name = repo.lower()
     if name not in MERGE_REPOS:
         raise HubError("request_invalid", detail={"pointers": ["/repo"]})
@@ -170,7 +173,7 @@ def revoke(
 ) -> dict[str, Any]:
     """`POST /v1/workgroups/{wg}/merge-grants/{grant}/revoke`: a revoked grant stays revoked. A queued request it
     covered is refused by the executor before its write (`grant_revoked`, ADR-1660 section 4)."""
-    org = admin_of(connection, user, wg, session=session)
+    org = manager_of(connection, user, wg, session=session)
     row = connection.execute(
         f"SELECT {_COLUMNS} FROM hub.merge_grant WHERE id = %s AND wg_id = %s FOR UPDATE", (grant_id, wg)
     ).fetchone()

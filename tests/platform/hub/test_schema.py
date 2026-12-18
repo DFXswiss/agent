@@ -1242,6 +1242,16 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("set_by", U),
         ("set_at", TS),
     ],
+    # the merge managers of an organization (ADR-1660 amendment of 2026-12-18, migration 20261218190121_merge_managers)
+    "merge_manager": [
+        ("id", U),
+        ("org_id", U),
+        ("person_id", U),
+        ("set_by", U),
+        ("set_at", TS),
+        ("ended_by", U),
+        ("ended_at", TS),
+    ],
     # auto-fix of conflicts (ADR-1088 as reworked, migration 20261214082911_pr_auto_fix): a person's setting of a pull
     # request of the central state, the hub's orders and blocked conflicts, and the newest version decided
     "pr_fix_setting": [("pull_id", U), ("org_id", U), ("setting", T), ("set_by", U), ("set_at", TS)],
@@ -4034,6 +4044,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "merge_grant",  # revoked, never deleted (E-66, migration 20261218170000_merge_requests)
             "merge_request",  # ended, never deleted (E-66, migration 20261218170000_merge_requests)
             "merge_freeze",  # overwritten, never deleted (E-66, migration 20261218170000_merge_requests)
+            "merge_manager",  # ended, never deleted (E-66, migration 20261218190121_merge_managers)
             "core_pull_facts",  # never deleted (E-66, migration 20261215213012_core_pull_facts)
             "pr_fix_setting",
             "pr_fix",
