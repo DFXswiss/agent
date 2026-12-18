@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/me-telegram-test.request.json",
+  "title": "POST /v1/me/telegram/test request",
+  "description": "Body of POST /v1/me/telegram/test (03-api.md section 4.8, ADR-1495 section 4): empty; the hub orders one test message, which the caller's hosted orchestrator passes on to the caller's own Telegram chats.",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}

@@ -5,6 +5,7 @@
     "computed": false,
     "mode": "kanban",
     "swimlane": "assignee",
+    "estimate_unit": "tasks",
     "position": 0,
     "version": 1,
     "created_by": "0193a000-0000-7000-8000-000000000053",
@@ -27,6 +28,7 @@
       "completed"
     ]
   },
+  "sprint": null,
   "columns": [
     {
       "column_id": "0193a000-0000-7000-8000-000000000052",
@@ -35,6 +37,7 @@
       ],
       "wip_max": 1,
       "count": 2,
+      "estimate": 2,
       "wip_count": 3,
       "over_limit": true,
       "cards": []
@@ -42,11 +45,13 @@
   ],
   "summary": {
     "total": 2,
+    "estimate": 2,
     "by_category": {
       "todo": 2,
       "inProgress": 0,
       "completed": 0
-    }
+    },
+    "sprint": null
   },
   "readers": [],
   "lanes": [

@@ -7,6 +7,7 @@ Changed 2026-12-02 by [ADR-484](484-cloud-task-window.md): the local session of 
 Changed 2026-12-04 (HOME-TOTALS, rule E-58 of the owner: a business figure is computed once, by the hub): the summary carries `open_total`, and `GET /v1/me/attention/summary` gives the counters of every org of the caller with their sums; clients show them and add nothing up (section 4).
 Amended 2026-12-14 by [ADR-1189](1189-start-page-net-free.md): while the feature `start_net_free` is on, the start page `/o/:org` shows net free of DFX Workspace instead of the situation view; the situations are reached from its numbers and their sub-pages, and the badge of `needs_decision_mine` stands on "Tasks".
 Of the situation view that start page shows the numbers of the situations without their tasks (ADR-1189 §9).
+Amended 2026-12-17 by [ADR-1490](1490-the-hub-supervises-unfinished-pull-request-work.md) §4: rule 6 gets the reason `blocked/pulls_unfinished` (ref: the main session), after `conflict_untold` and before `needs_decision/merge`, for an idle task whose newest supervision row is an escalation under the newest input of a person.
 
 - [KONZEPT](../KONZEPT.md): [§6](../KONZEPT.md#k-6), [§12](../KONZEPT.md#k-12), [Idee 31](../KONZEPT.md#k-idee-31), [Idee 32](../KONZEPT.md#k-idee-32)
 - Deviates from DESIGN.md: no
@@ -285,7 +286,8 @@ The session row keeps `failed` and its reason: the hub does not rewrite what a d
 A prompt to such a task starts a new main session restored from the newest context checkpoint, as after every ended main session (ADR-072).
 A conflict notice of the pull request watch starts one as well (`agent_hub.contexts.watch`, ADR-608).
 A due run of the task's monitor starts one as well while the mode `monitor` is on (`agent_hub.monitorops.placement`, job `monitor.sweep`, ADR-940 section 3).
-The monitor starts none after a person's stop sent to the session, and none when the resting session is one the monitor itself started (no loop); its monitor then goes `stale` and its owner is told, as ADR-940 says.
+The monitor starts none after a person's stop sent to the session.
+After a session the monitor itself started that `failed`, it starts the next one only after a backoff (30 s, 120 s, then 600 s, the spacing of the hub's automatic next attempt) and at most three of its own within an hour ([ADR-1495](1495-monitor-self-heal-deadman.md) section 1); at that cap its monitor goes `stale` and its owner is told, as ADR-940 and ADR-1495 section 2 say.
 A stop sent to a session that had already failed moves nothing: the task stays `idle` and its next prompt still starts a new main session.
 Its audit row `session.control` makes the pull request watch read the session as stopped by a person (`agent_hub.sessions.failover.held`), so a conflict notice then waits for a person instead of starting one.
 A live session is told of new things by three ping kinds (`agent_guest.pings.KINDS`); for a resting task each goes as follows:

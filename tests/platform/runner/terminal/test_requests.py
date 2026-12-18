@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import os
 import stat
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
@@ -20,6 +21,7 @@ from typing import Any
 import pytest
 
 from agent_hub.vnc.relay import CLIENT, DEVICE, Tunnels
+from agent_runner import spawner
 from agent_runner.crypto.encoding import b64u_decode
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
@@ -364,16 +366,94 @@ def test_the_requests_time_running_out_is_timeout(monkeypatch: pytest.MonkeyPatc
 
 
 def test_an_sshd_that_does_not_end_with_its_input_is_killed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`_end` waits `END_WAIT` for the `sshd`, then hands it to `spawner.end` and returns: it ignores SIGTERM, so it is
+    killed after the grace."""
     monkeypatch.setattr(terminal, "END_WAIT", 0.2)
+    monkeypatch.setattr(spawner, "END_GRACE_S", 0.2)
 
-    async def main() -> int | None:
+    async def main() -> tuple[float, int | None]:
         process = await asyncio.create_subprocess_exec(
-            "sh", "-c", "trap '' TERM; sleep 30", stdin=asyncio.subprocess.PIPE
+            "sh", "-c", "trap '' TERM; exec sleep 30", stdin=asyncio.subprocess.PIPE
         )
+        loop = asyncio.get_running_loop()
+        began = loop.time()
         await terminal._end(process)
-        return process.returncode
+        took = loop.time() - began
+        while spawner._ends:  # its end: the kill after the grace, then the reap (it has no stdout to read)
+            await asyncio.sleep(0.02)
+        return took, process.returncode
 
-    assert asyncio.run(main()) == -9
+    took, returncode = asyncio.run(main())
+    assert took < 1.0
+    assert returncode == -9
+
+
+def test_a_cancelled_helper_and_a_cancelled_sshd_end_do_not_stay_behind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A flow closed while the helper runs (`vm_shell`) or while the `sshd` is awaited (`_end`): the process gets
+    SIGTERM at once and SIGKILL after the grace (`spawner.abandon`), the cancellation goes on."""
+    monkeypatch.setattr(spawner, "END_GRACE_S", 0.2)
+    monkeypatch.setattr(terminal, "END_WAIT", 30.0)
+    helper = tmp_path / "helper.pid"
+    context = _limactl(tmp_path, f'echo "$$" > "{helper}"; exec /bin/sleep 30')
+
+    def ended(pid: int) -> bool:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        return False
+
+    async def main() -> tuple[bool, bool, int | None]:
+        task = asyncio.ensure_future(terminal.vm_shell(context, "agent-vm-1", ["hostkey"], 30))
+        while not helper.exists() or not helper.read_text(encoding="utf-8").strip():
+            await asyncio.sleep(0.02)
+        pid = int(helper.read_text(encoding="utf-8"))
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            cancelled = True
+        else:
+            cancelled = False
+        for _ in range(250):  # the helper ends on SIGTERM and is reaped
+            if ended(pid):
+                break
+            await asyncio.sleep(0.02)
+        sshd = await asyncio.create_subprocess_exec(
+            "sh", "-c", "trap '' TERM; exec sleep 30", stdin=asyncio.subprocess.PIPE
+        )
+        ending = asyncio.ensure_future(terminal._end(sshd))
+        await asyncio.sleep(0.1)
+        ending.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await ending
+        await asyncio.wait_for(sshd.wait(), 5)
+        await asyncio.sleep(0.3)  # the timer of the helper's end runs as well
+        return cancelled, ended(pid), sshd.returncode
+
+    assert asyncio.run(main()) == (True, True, -9)
+
+
+def test_a_helper_whose_descendant_keeps_stdout_does_not_hold_the_request(tmp_path: Path) -> None:
+    """Seen 2026-12-17 for the work VMs, the same `limactl shell` here: the `ssh` waiting for the banner of a guest that
+    does not answer keeps stdout open after the command was killed; the answer comes at the time limit all the same."""
+    context = _limactl(tmp_path, f'/bin/sleep 30 & echo "$!" > "{tmp_path}/descendant"; exec /bin/sleep 30')
+
+    async def main() -> tuple[tuple[int, bytes], float]:
+        loop = asyncio.get_running_loop()
+        began = loop.time()
+        answer = await terminal.vm_shell(context, "agent-vm-1", ["hostkey"], 0.3)
+        took = loop.time() - began
+        os.kill(int((tmp_path / "descendant").read_text(encoding="utf-8")), 9)  # the guest goes
+        while spawner._ends:
+            await asyncio.sleep(0.02)
+        return answer, took
+
+    answer, took = asyncio.run(main())
+    assert answer == (124, b"")
+    assert took < 2.0  # the time limit, not the descendant's 30 s
 
 
 def test_a_paused_session_is_woken_and_its_pane_awaited() -> None:

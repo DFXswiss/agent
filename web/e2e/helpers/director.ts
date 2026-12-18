@@ -21,7 +21,11 @@ async function call(method: string, path: string, body?: unknown): Promise<unkno
  *  memory as a current runner does, CAPACITY-STATE and E-71; `cores` false: without its cores; `queued`: VMs of 8 GiB
  *  waiting in its queue; `promisedFull`: every VM place promised while the RAM is free). Every online device of the
  *  double reports a load measurement with each heartbeat - this CPU use, else 10 %, and the used share of its VM
- *  memory - because the hub places no session on a device without a fresh load score (ADR-819). */
+ *  memory - because the hub places no session on a device without a fresh load score (ADR-819). Every device of the
+ *  double runs a current runner: it reports the hub's minimum runner version (`MINIMUM` of
+ *  src/agent_hub/device/runner_version.py), because the hub gives no work to a device below it or with none (KONZEPT
+ *  E-89). It also has the device class sold (`SOLD` of src/agent_hub/vm_size.py): a device without a class takes no
+ *  work (ADR-1085 D15). */
 export async function newDevice(
   options: {
     online?: boolean;

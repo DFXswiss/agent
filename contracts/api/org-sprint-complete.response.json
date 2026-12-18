@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-sprint-complete.response.json",
+  "title": "POST /v1/orgs/{org}/sprints/{sprint}/complete response",
+  "description": "The closed sprint; moved and to_backlog: the numbers of the tasks the caller reads that went to the named sprint and to the backlog (a task the caller cannot read is counted in neither, ADR-906 section 12, invariant 2).",
+  "type": "object",
+  "properties": {
+    "sprint": {
+      "$ref": "objects.json#/$defs/sprint"
+    },
+    "moved": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "to_backlog": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    }
+  },
+  "required": [
+    "sprint",
+    "moved",
+    "to_backlog"
+  ],
+  "additionalProperties": false
+}

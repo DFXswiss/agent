@@ -635,7 +635,10 @@ Its GitHub workflows no longer hand anything over: since ADR-863 their heavy sui
 no pull request trigger and run only on a manual start, so there is no gate that holds or delegates a head and no
 release workflow (`platform-review-hold.yml` is gone; `CONFIG.platform_ci` of `scripts/review_hold.py` no longer
 exists).
-It is built switched off; switching it on would run the suites on every pull request head again, which ADR-863
+On the newest staging head the push to `staging` runs them as the called workflows of `release suites`
+([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 9), with the release gate's start as the fallback
+(section 8); no pull request event starts them.
+The platform CI of the repository is built switched off; switching it on would run the suites on every pull request head again, which ADR-863
 leaves to an explicit start, and narrows KONZEPT E-54 for the repository: both are the owner's decision (ADR-817
 section 6).
 After that decision:

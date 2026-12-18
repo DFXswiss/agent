@@ -52,6 +52,8 @@
   "page.tasks": "Alle Tasks",
   "page.starts": "Wer hat wen gestartet",
   "page.repos": "Repositories",
+  "page.open-pulls": "Offene Pull Requests",
+  "page.pull-overview": "Übersicht offener Pull Requests",
   "page.subscriptions": "Meine Abos",
   "page.usage": "Wer hat wie viel genutzt",
   "page.manage": "Abos verwalten",

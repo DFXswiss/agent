@@ -285,7 +285,7 @@ def settle(item: ItemContext, body: SessionReleaseBody) -> None:
     answered = format_time(moment(body.requested_at))
     _org, _wg, task_id, session_id = session_on_device(item, body.session_id)
     task = cast(TaskRow, lock_task(item.connection, task_id))
-    item.connection.execute("SELECT id FROM hub.session WHERE id = %s FOR UPDATE", (session_id,))
+    item.connection.execute("SELECT id FROM hub.session WHERE id = %s FOR NO KEY UPDATE", (session_id,))
     found = mark_of(item.connection, session_id)
     if found.requested_at is None or found.outcome is not None or format_time(found.requested_at) != answered:
         # no request, the request was answered already (an answer is sent once per request), or the answer belongs to
@@ -321,12 +321,13 @@ def expire(connection: Connection, session_id: UUID, now: datetime, effects: Eff
     if found is None:
         return False
     task = connection.execute(
-        "SELECT id, org_id, wg_id, owner_id, state, state_reason FROM hub.task WHERE id = %s FOR UPDATE SKIP LOCKED",
+        "SELECT id, org_id, wg_id, owner_id, state, state_reason FROM hub.task WHERE id = %s"
+        " FOR NO KEY UPDATE SKIP LOCKED",
         (found[0],),
     ).fetchone()
     locked = connection.execute(
         f"SELECT s.id FROM hub.session s WHERE s.id = %s AND {OPEN_SQL} AND s.release_outcome IS NULL"
-        f" AND NOT {STOPPING_SHORT_SQL} AND s.release_requested_at <= %s FOR UPDATE OF s SKIP LOCKED",
+        f" AND NOT {STOPPING_SHORT_SQL} AND s.release_requested_at <= %s FOR NO KEY UPDATE OF s SKIP LOCKED",
         (session_id, now - timedelta(seconds=RELEASE_TIMEOUT + DELIVERY_WINDOW)),
     ).fetchone()
     if task is None or locked is None:

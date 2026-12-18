@@ -294,4 +294,51 @@ describe('ResponsiveTable', () => {
     expect(table.className).toContain('block');
     expect(screen.getAllByTestId('wide.table.row')).toHaveLength(2);
   });
+
+  it('ends with a footer row in its own row group that no order moves, a card of its filled cells below md', () => {
+    const footer = { label: 'Total', cells: { name: 'All', share: '3 subscriptions', id: 'KEYS' } };
+    const view = mount(
+      <ResponsiveTable label="Subscriptions" columns={COLUMNS} rows={subs(3)} getKey={getKey} footer={footer} />,
+    );
+    const row = () => screen.getByTestId('calm.table.footer');
+    expect(row()).toHaveAttribute('role', 'row');
+    expect(row()).toHaveAccessibleName('Total');
+    expect(row().closest('tfoot')).toHaveAttribute('role', 'rowgroup');
+    // after every row, also a reversed order; a footer row is no item of the bounded list
+    view.update(
+      <ResponsiveTable
+        label="Subscriptions"
+        columns={COLUMNS}
+        rows={[...subs(3)].reverse()}
+        getKey={getKey}
+        footer={{
+          ...footer,
+          cells: { share: '3 subscriptions' },
+          attributes: { className: 'foot-extra', 'data-sum': '3' },
+        }}
+        sort={{ column: 'name', direction: 'desc' }}
+        onSort={() => undefined}
+      />,
+    );
+    const all = screen.getAllByRole('row');
+    expect(all[all.length - 1]).toBe(row());
+    expect(row()).not.toHaveAttribute('data-calm-item');
+    expect(row()).toHaveAttribute('data-sum', '3');
+    expect(row().className).toContain('foot-extra');
+    // a filled cell of priority 2 is a line of the card; an empty one is none; one of priority 3 waits for lg
+    const [name, share, id] = within(row()).getAllByTestId('calm.table.footer.cell');
+    expect(share).toHaveTextContent(/^3 subscriptions$/);
+    expect(share).toHaveAttribute('data-label', 'Used');
+    expect(share!.className).toContain('before:content-[attr(data-label)]');
+    expect(share!.classList.contains('hidden')).toBe(false);
+    expect(share!.className).toContain('md:text-right');
+    expect(name).toBeEmptyDOMElement();
+    expect(name!.className).toContain('hidden md:table-cell');
+    expect(id!.className).toContain('hidden lg:table-cell');
+    view.update(
+      <ResponsiveTable label="Subscriptions" columns={COLUMNS} rows={subs(3)} getKey={getKey} footer={footer} />,
+    );
+    expect(within(row()).getAllByTestId('calm.table.footer.cell')[2]).toHaveTextContent(/^KEYS$/);
+    expect(within(row()).getAllByTestId('calm.table.footer.cell')[2]!.className).toContain('hidden lg:table-cell');
+  });
 });

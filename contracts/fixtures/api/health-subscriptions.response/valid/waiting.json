@@ -1,0 +1,18 @@
+{
+  "status": "waiting",
+  "checked_at": "2026-12-18T00:00:00.000Z",
+  "waiting": 2,
+  "causes": [
+    {
+      "cause": "renewal_failed",
+      "blocker": "human_check",
+      "count": 1
+    },
+    {
+      "cause": "unreadable",
+      "blocker": "manual",
+      "count": 1
+    }
+  ],
+  "oldest_since": "2026-12-17T19:00:00.000Z"
+}

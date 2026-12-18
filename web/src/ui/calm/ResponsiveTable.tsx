@@ -36,6 +36,16 @@ export interface TableSort {
   readonly direction: 'asc' | 'desc';
 }
 
+/** A last row below the rows (a total), never ordered with them: its cells by column ID, a column without one stays
+ *  empty. Below `md` it is a card of its own after the cards of the rows, whose lines are exactly its filled cells,
+ *  also those of a column of priority 2 the rows' cards leave out (a column of priority 3 stays out of the card). */
+export interface TableFooter {
+  /** The accessible name of the row. */
+  readonly label: string;
+  readonly cells: Readonly<Record<string, ReactNode>>;
+  readonly attributes?: RowAttributes;
+}
+
 export interface ResponsiveTableProps<T> {
   /** The accessible name of the table. */
   readonly label: string;
@@ -50,6 +60,8 @@ export interface ResponsiveTableProps<T> {
   readonly rowAttributes?: (row: T) => RowAttributes;
   /** From `md` the table takes the width of its cells and scrolls sideways inside its frame `<testId>.frame`. */
   readonly scroll?: boolean;
+  /** The last row, after every row whatever their order (`TableFooter`). */
+  readonly footer?: TableFooter;
   /** The test id of the table; its rows are `<testId>.row`, cells `<testId>.cell`, sort buttons `<testId>.sort`. */
   readonly testId?: string;
 }
@@ -67,6 +79,10 @@ const CELL: Readonly<Record<Priority, string>> = {
   3: 'hidden lg:table-cell',
 };
 const HEAD: Readonly<Record<Priority, string>> = { 1: '', 2: '', 3: 'hidden lg:table-cell' };
+/** A cell of the footer row: below `md` a filled one is a line of its card (as a cell of priority 1) and an empty one is
+ *  no line (as a cell of priority 2); from its breakpoint each stays in its column, a column of priority 3 from `lg`. */
+const footCell = (priority: Priority, filled: boolean): string =>
+  priority === 3 ? CELL[3] : filled ? CELL[1] : CELL[2];
 const ARIA_SORT = { asc: 'ascending', desc: 'descending' } as const;
 
 /** The one arrow of a sortable column header (06-web.md section 12.3a, "Tables"): both chevrons while the column does
@@ -93,9 +109,48 @@ export function SortArrow({ direction }: { readonly direction: 'asc' | 'desc' | 
   );
 }
 
+/** The footer row (`TableFooter`) in a row group of its own after the body, so no order of the rows moves it. */
+function Footer<T>(props: {
+  readonly footer: TableFooter;
+  readonly columns: readonly Column<T>[];
+  readonly testId: string;
+}) {
+  const { footer, columns, testId } = props;
+  const { className = '', ...data } = footer.attributes ?? {};
+  return (
+    <tfoot role="rowgroup" className="mt-2 flex min-w-0 flex-col md:mt-0 md:table-footer-group">
+      <tr
+        role="row"
+        aria-label={footer.label}
+        className={`flex min-w-0 flex-col rounded-lg border border-gray-300 bg-gray-50 px-4 py-2 md:table-row md:rounded-none md:border-0 md:bg-transparent md:p-0 ${className}`}
+        data-testid={`${testId}.footer`}
+        {...data}
+      >
+        {columns.map((column) => {
+          const filled = column.id in footer.cells;
+          return (
+            <td
+              key={column.id}
+              role="cell"
+              className={`min-w-0 align-middle [overflow-wrap:anywhere] md:border-t-2 md:border-gray-300 md:px-4 md:py-2 ${
+                column.align === 'end' ? 'md:text-right' : ''
+              } ${footCell(column.priority ?? 1, filled)}`}
+              data-testid={`${testId}.footer.cell`}
+              data-column={column.id}
+              data-label={column.header}
+            >
+              {footer.cells[column.id]}
+            </td>
+          );
+        })}
+      </tr>
+    </tfoot>
+  );
+}
+
 export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
   const { label, columns, rows, getKey, limit = OVERVIEW_LIMIT, sort, onSort, scroll = false } = props;
-  const { testId = 'calm.table' } = props;
+  const { testId = 'calm.table', footer } = props;
   const { t } = useI18n();
   const table = (
     <table
@@ -169,6 +224,7 @@ export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
           );
         })}
       </tbody>
+      {footer !== undefined && <Footer footer={footer} columns={columns} testId={testId} />}
     </table>
   );
   if (!scroll) return table;

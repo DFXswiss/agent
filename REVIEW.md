@@ -125,6 +125,7 @@ For a change of the web client each of these is a defect:
   section 8 point 6, `C2_ACCEPTED` of `web/e2e/volume/calm.ts`); that is no defect.
 - A list on a landing page shows more than 10 items, or shows 10 of more without the link "Show all {n}" (C3), or a
   landing page does not open with its summary of at most six figures (C14).
+  The open pull request overview `/o/:org/open-pulls` has no exception to C2, C3 or C14: the owner's decision of 2026-12-18 withdrew it ([ADR-1516](docs/platform/adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 4).
 - A full list is not on a sub-page of its own: it has no route below its landing page, no back link, no search or
   sort, does not use the shared `WindowedList`, or loses its state on reload (C4).
 - Filters are not in the pattern: more than three visible controls, hidden filters without the one "More filters"

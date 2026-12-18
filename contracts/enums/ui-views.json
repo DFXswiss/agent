@@ -127,7 +127,8 @@
       "/subscriptions/access",
       "/o/:org/billing",
       "/o/:org/skills",
-      "/o/:org/settings/task-handling"
+      "/o/:org/settings/task-handling",
+      "/o/:org/settings/pull-overview"
     ],
     "platform-invites": ["/platform/invites"],
     "platform-fleet": [
@@ -150,6 +151,8 @@
       "/app",
       "/o/:org/repos",
       "/o/:org/repos/all",
+      "/o/:org/open-pulls",
+      "/o/:org/open-pulls/all",
       "/o/:org/repos/:owner/:name",
       "/o/:org/repos/:former",
       "/o/:org/messages",

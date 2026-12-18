@@ -756,7 +756,7 @@ def notify_waiting(connection: Connection, event_id: str, now: datetime) -> list
 def _main(connection: Connection, task_id: UUID) -> SessionRow | None:
     row = connection.execute(
         "SELECT id, task_id, device_id, state FROM hub.session WHERE task_id = %s AND depth = 0"
-        " ORDER BY created_at DESC, id DESC LIMIT 1 FOR UPDATE",
+        " ORDER BY created_at DESC, id DESC LIMIT 1 FOR NO KEY UPDATE",
         (task_id,),
     ).fetchone()
     return None if row is None else SessionRow(*row)
@@ -857,7 +857,13 @@ def _start_progress(
         handling_task.on_first_start(connection, task, actor=actor, now=now, switches=told[0], catalog=catalog)
     reopen = task.state == "closed"
     if fields.start_progress(connection, task.id) or reopen:
-        audit(connection, actor, "task.fields", task, now, detail={"status": fields.IN_PROGRESS})
+        detail: dict[str, Any] = {"status": fields.IN_PROGRESS}
+        if reopen:
+            # a task reopened in a closed sprint leaves it (ADR-906 section 4, the trigger `task_reopen_sprint`)
+            from agent_hub.workplan.task_fields import reopened  # noqa: PLC0415 - the sprints area imports this one
+
+            detail.update(reopened(connection, task.id))
+        audit(connection, actor, "task.fields", task, now, detail=detail)
         watched.status_moved(connection, told[0], task, user=cast(UUID, actor.id), now=now, effects=told[1])
     return reopen
 
@@ -1027,7 +1033,7 @@ def stop_sessions_all(
     ids = [task.id for task in tasks]
     found = connection.execute(
         "SELECT id, task_id, device_id, state FROM hub.session WHERE task_id = ANY(%s::uuid[])"
-        " ORDER BY array_position(%s::uuid[], task_id), id FOR UPDATE",
+        " ORDER BY array_position(%s::uuid[], task_id), id FOR NO KEY UPDATE",
         (ids, ids),
     ).fetchall()
     live: dict[UUID, list[SessionRow]] = {task_id: [] for task_id in ids}

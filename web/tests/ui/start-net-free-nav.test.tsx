@@ -175,14 +175,14 @@ describe('the badge of the decisions waiting for the user', () => {
     );
     act(() => putSummary(t.store, t.org, SUMMARY));
     const badgeIn = (id: string) => within(screen.getByTestId(id)).queryByTestId('shell.badge.attention');
-    await waitFor(() => expect(badgeIn('shell.nav.home')).toHaveAttribute('data-count', '3'));
+    await waitFor(() => expect(badgeIn('shell.nav.home.badges')).toHaveAttribute('data-count', '3'));
     expect(badgeIn('shell.bottom.home')).toHaveTextContent('33 waiting for your decision');
-    expect(badgeIn('shell.nav.work')).toBeNull();
+    expect(badgeIn('shell.nav.work.badges')).toBeNull();
     expect(badgeIn('shell.bottom.tasks')).toBeNull();
     act(() => switchTo(t, true));
-    expect(badgeIn('shell.nav.home')).toBeNull();
+    expect(badgeIn('shell.nav.home.badges')).toBeNull();
     expect(badgeIn('shell.bottom.home')).toBeNull();
-    expect(badgeIn('shell.nav.work')).toHaveAttribute('data-count', '3');
+    expect(badgeIn('shell.nav.work.badges')).toHaveAttribute('data-count', '3');
     expect(badgeIn('shell.bottom.tasks')).toHaveTextContent('33 waiting for your decision');
     expect(screen.getAllByTestId('shell.badge.attention')).toHaveLength(2);
     // the description of the link names it, as on Home

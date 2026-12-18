@@ -1,0 +1,152 @@
+# The heavy suites of the newest staging head as the jobs of one run (ADR-1065 section 9, addendum of 2026-12-17): a
+# push to staging - the merge of the release pull request develop -> staging - starts this workflow on exactly the
+# pushed commit, and each heavy suite (test, platform-runner with platform-guest-linux, platform-web, platform-web-e2e)
+# runs inside it as a called workflow. GitHub shows the push runs of a head commit in the Checks of the pull request
+# whose head it is, so every job of every suite shows in the release pull request staging -> main itself: queued,
+# running, its duration, its result (cancelled included) and its log. A run the workflow token dispatched shows on the
+# commit but in no pull request's Checks, and it starts no `workflow_run` event for the release gate, which left the
+# gate's statuses standing at "running" after the suites had ended (DFXswiss/agent#1434, head fa7047f).
+#
+# The release gate (platform-release-gate.yml) counts this run for each suite, next to a run of the suite's own
+# workflow at the same head; the newest decides. It dispatches this workflow on staging only when no run of it shows at
+# the staging head in time (a push GitHub started no workflow for, such as one made with the workflow token), so no
+# suite starts twice for one head. A newer push to staging replaces the older run in the group
+# `release suites-refs/heads/staging`; each called suite keeps its own group `<suite>-<ref>`, so a newer run of the same
+# suite on staging - called here or started by hand - replaces the older one, and no two suites cancel each other.
+#
+# After each suite the job `report <suite>` dispatches the release gate on main, so the gate judges that suite as soon
+# as it ended, not only when the whole run ended: a dispatch with the workflow token starts a run, no other event of
+# this run would. It dispatches only when the release gate file of main names this workflow: an older gate of main
+# would dispatch each suite's own workflow, which would cancel the called suite in its group and run it again (the
+# release that brings this workflow). It reads only that file, checks out nothing and runs no code of the commit; a
+# failed read or dispatch is a notice or a warning, never a red check, since the run's own `workflow_run` events and
+# the gate's schedule (both from the default branch's file) judge it as well.
+# One path of main's older gate remains on the release that brings this workflow: the release pull request's
+# required `pull_request` run of the gate, which with main's ruleset runs main's file. That gate does not count the
+# called suites, dispatches each suite's own workflow on staging, and that run cancels the called suite in its group
+# and runs it again, outside the pull request's Checks; the release gate's statuses count the newer run, so nothing
+# is to be done. Once this workflow is on main, every gate run counts the called suites and no suite runs twice.
+#
+# No pull request, label, comment or push of another branch starts it, so an ordinary pull request gets no run; a person
+# may start it by hand on staging (Actions -> release suites -> Run workflow, branch staging), and on any other branch
+# its suites are skipped. No job name is the name of a release gate status or of a required check.
+name: release suites
+
+on:
+  push:
+    branches: [staging]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# one group per branch: a newer push to staging replaces the older run
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: test
+    if: github.ref == 'refs/heads/staging'
+    uses: ./.github/workflows/test.yml
+  platform-runner:
+    name: platform-runner
+    if: github.ref == 'refs/heads/staging'
+    uses: ./.github/workflows/platform-runner.yml
+  platform-web:
+    name: platform-web
+    if: github.ref == 'refs/heads/staging'
+    uses: ./.github/workflows/platform-web.yml
+  platform-web-e2e:
+    name: platform-web-e2e
+    if: github.ref == 'refs/heads/staging'
+    uses: ./.github/workflows/platform-web-e2e.yml
+  report-test:
+    name: report test
+    needs: [test]
+    if: ${{ always() && github.ref == 'refs/heads/staging' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Let the release gate judge the suite
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          if gh api "repos/$REPO/contents/.github/workflows/platform-release-gate.yml?ref=main" --jq .content |
+            base64 -d | grep -q platform-release-suites.yml; then
+            gh api -X POST "repos/$REPO/actions/workflows/platform-release-gate.yml/dispatches" -f ref=main ||
+              echo "::warning::release gate not dispatched; the run's events and its schedule judge the suite"
+          else
+            echo "::notice::not dispatched: the gate of main does not name the release suites or was not read"
+          fi
+  report-platform-runner:
+    name: report platform-runner
+    needs: [platform-runner]
+    if: ${{ always() && github.ref == 'refs/heads/staging' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Let the release gate judge the suite
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          if gh api "repos/$REPO/contents/.github/workflows/platform-release-gate.yml?ref=main" --jq .content |
+            base64 -d | grep -q platform-release-suites.yml; then
+            gh api -X POST "repos/$REPO/actions/workflows/platform-release-gate.yml/dispatches" -f ref=main ||
+              echo "::warning::release gate not dispatched; the run's events and its schedule judge the suite"
+          else
+            echo "::notice::not dispatched: the gate of main does not name the release suites or was not read"
+          fi
+  report-platform-web:
+    name: report platform-web
+    needs: [platform-web]
+    if: ${{ always() && github.ref == 'refs/heads/staging' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Let the release gate judge the suite
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          if gh api "repos/$REPO/contents/.github/workflows/platform-release-gate.yml?ref=main" --jq .content |
+            base64 -d | grep -q platform-release-suites.yml; then
+            gh api -X POST "repos/$REPO/actions/workflows/platform-release-gate.yml/dispatches" -f ref=main ||
+              echo "::warning::release gate not dispatched; the run's events and its schedule judge the suite"
+          else
+            echo "::notice::not dispatched: the gate of main does not name the release suites or was not read"
+          fi
+  report-platform-web-e2e:
+    name: report platform-web-e2e
+    needs: [platform-web-e2e]
+    if: ${{ always() && github.ref == 'refs/heads/staging' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Let the release gate judge the suite
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          if gh api "repos/$REPO/contents/.github/workflows/platform-release-gate.yml?ref=main" --jq .content |
+            base64 -d | grep -q platform-release-suites.yml; then
+            gh api -X POST "repos/$REPO/actions/workflows/platform-release-gate.yml/dispatches" -f ref=main ||
+              echo "::warning::release gate not dispatched; the run's events and its schedule judge the suite"
+          else
+            echo "::notice::not dispatched: the gate of main does not name the release suites or was not read"
+          fi

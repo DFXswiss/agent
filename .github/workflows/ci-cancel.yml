@@ -23,14 +23,28 @@
 # The groups stay one per target and never shared between targets: a heavy suite a person started is cancelled only by
 # a newer commit of its feature branch or the close of that branch's pull request, or by a newer manual run of the same
 # suite on that branch (develop, staging and main included), never by the start of another suite or of a light check.
+#
+# A run's checks land on the commit it ran for, and a skipped job is still a check there. So no run should start for a
+# commit that is or becomes the head of a release pull request (ADR-957, addendum "No canceller run on a release
+# commit"): the push trigger has a paths filter, and GitHub starts no run for a push that changes no file - above all
+# the creation of a branch at an existing commit, such as the tip of develop, by hand or by the platform. A push with a
+# change still runs on the commit it moves the branch to; that is a release head only when an existing feature branch
+# is moved onto one (a fast-forward to the tip of develop, a forced reset), which no trigger can tell apart and which
+# stays (ADR-957, same addendum, "What stays"). The close of a pull request into staging
+# or main (a release pull request, whose head is develop or staging) starts no run either; its keys matched no
+# target's run.
 name: ci cancel
 
 on:
   push:
     # every branch but develop, staging, main and the merge queue's own (ADR-957, ADR-1458); no tag
     branches: ["**", "!develop", "!staging", "!main", "!gh-readonly-queue/**"]
+    # only a push that changes at least one file, dot files included; never a new branch without a new commit
+    paths: ["**", ".*", ".*/**", "**/.*", "**/.*/**"]
   pull_request:
     types: [closed]
+    # every base but the release bases (ADR-957, addendum "No canceller run on a release commit")
+    branches-ignore: [staging, main]
 
 permissions: {}
 

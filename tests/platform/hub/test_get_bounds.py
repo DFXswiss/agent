@@ -140,6 +140,8 @@ BOUNDS: dict[str, str] = {
     "/v1/health": ONE,
     # 200: at most the 2 reasons space_unknown and space_low; the 503 detail: at most the 9 reasons of its closed list
     "/v1/health/backup": "structural: one object (at most 2 reasons in the 200 body, at most 9 in the 503 detail)",
+    # one line per pair of the hub's fixed words of cause and blocker (`agent_hub.health.subscriptions`)
+    "/v1/health/subscriptions": "structural: one object (one count per cause and blocker of the hub's fixed words)",
     "/v1/me": "structural: the user's memberships and passkeys (administrative actions)",
     "/v1/me/agents": "structural: the user's agents (each one a confirmed pairing)",
     # HOME-TOTALS: one entry per membership, complete like the memberships of `GET /v1/me`
@@ -256,6 +258,14 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/boards/{board}/view": "capped:100",  # LIVE_COLUMNS columns of CARDS cards (the window's LIMIT)
     "/v1/orgs/{org}/boards/{board}/columns/{column}/cards": "paged",
     "/v1/orgs/{org}/boards/{board}/lanes": "paged",
+    # ADR-906 section 4 (WM-07), agent_hub.workplan: the sprints of a board by `before` and `limit` (LIST_MAX 200); one
+    # sprint; its health (three categories); the backlog: LIVE_SPRINTS sprints of SPRINT_ROWS tasks and BACKLOG_ROWS
+    # tasks (the LIMITs of its statements); a part of it by `cursor` and `limit` (PAGE_MAX 200)
+    "/v1/orgs/{org}/boards/{board}/sprints": "paged",
+    "/v1/orgs/{org}/sprints/{sprint}": ONE,
+    "/v1/orgs/{org}/sprints/{sprint}/health": "structural: the figures of one sprint per category (closed list)",
+    "/v1/orgs/{org}/boards/{board}/backlog": "capped:110",
+    "/v1/orgs/{org}/boards/{board}/backlog/tasks": "paged",
     # ADR-1049 section 7, agent_hub.milestones.service: `cursor` and `limit` 1..50 (PAGE_MAX)
     "/v1/orgs/{org}/milestones": "paged",
     # one milestone with its live scope: PRS_MAX 100 pull requests, TASKS_MAX 100 tasks, ITEMS_MAX 50 items

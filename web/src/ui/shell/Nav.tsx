@@ -3,7 +3,8 @@
 // `md` the bottom navigation (`ui/responsive/BottomNav.tsx`) replaces it; from `md` to `lg` it is a narrow icon rail at
 // the left, one column that never wraps: each entry is its icon in a 44 px target, the label (visually hidden) is the
 // link's accessible name, exactly, and its tooltip (`title`, as the account entry of the header), and a badge sits on
-// the icon's top-right corner, its phrase for screen readers the link's description; from `lg` the same column is the full left sidebar with the labels, the entries first (Home and
+// the icon's top-right corner, its phrase for screen readers the link's description (the badges lie in a layer over the
+// link, not in it, so their visible number never contradicts the name: WCAG 2.5.3); from `lg` the same column is the full left sidebar with the labels, the entries first (Home and
 // Tasks on top, KOR-32) and the workgroups of the active org below them. The main navigation is the top level of the navigation tree (ADR-642): the entries without a category
 // and each category of the menu once (`menuItems`), which leads to its first visible page and is the current item on
 // every page of it; the pages of a category are its sub-navigation (`CategoryNav.tsx`). An entry is marked as the
@@ -75,6 +76,10 @@ export function useMenuLinks(entries: readonly NavEntry[], org: string | null): 
   });
 }
 
+/** The row of an entry: a 44 px target with the icon centred in the rail, the full row from `lg`; the link and the layer
+ *  of its badges share it, so a badge lies exactly where it would inside the link. */
+const ROW = 'flex min-h-11 min-w-11 items-center justify-center gap-4 lg:justify-start lg:px-4';
+
 export function Nav({ entries = navEntries() }: { readonly entries?: readonly NavEntry[] }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
@@ -95,9 +100,9 @@ export function Nav({ entries = navEntries() }: { readonly entries?: readonly Na
           // second description that repeats the name
           const badges = `${ids}-${link.id}-badges`;
           return (
-            <li key={link.id}>
+            <li key={link.id} className="relative">
               <Link
-                className="flex min-h-11 min-w-11 items-center justify-center gap-4 rounded font-medium text-gray-600 hover:text-gray-900 aria-[current=page]:bg-blue-50 aria-[current=page]:text-blue-800 lg:justify-start lg:px-4"
+                className={`${ROW} rounded font-medium text-gray-600 hover:text-gray-900 aria-[current=page]:bg-blue-50 aria-[current=page]:text-blue-800`}
                 to={link.to}
                 title={link.label}
                 aria-labelledby={label}
@@ -105,10 +110,22 @@ export function Nav({ entries = navEntries() }: { readonly entries?: readonly Na
                 aria-current={link.current ? 'page' : undefined}
                 data-testid={`shell.nav.${link.id}`}
               >
-                {/* below `lg` the badges sit on the icon's top-right corner; from `lg` this wrapper dissolves and the
-                    badges follow the label (`lg:order-last`) */}
+                <ShellIcon id={link.id} />
+                <span id={label} className="sr-only lg:not-sr-only" data-testid={`shell.nav.${link.id}.label`}>
+                  {link.label}
+                </span>
+              </Link>
+              {/* the badges lie over the link, not in it: a badge's number is visible text, and visible text inside a
+                  link named by `aria-labelledby` must be part of its name (WCAG 2.5.3, axe
+                  `label-content-name-mismatch`), while the name is the label, exactly. The layer repeats the link's row
+                  without taking a pointer: below `lg` the badges sit on the top-right corner of a slot of the icon's
+                  size and place; from `lg` the anchor dissolves and the badges stand at the row's end, after the label */}
+              <span
+                className={`${ROW} pointer-events-none absolute inset-0`}
+                data-testid={`shell.nav.${link.id}.overlay`}
+              >
                 <span className="relative inline-flex lg:contents" data-testid={`shell.nav.${link.id}.anchor`}>
-                  <ShellIcon id={link.id} />
+                  <span className="h-5 w-5 shrink-0" data-testid={`shell.nav.${link.id}.slot`} />
                   <span
                     id={badges}
                     className="absolute -top-2 left-3 flex items-center max-lg:[&>span]:ml-0 lg:static lg:order-last lg:ml-auto"
@@ -118,10 +135,7 @@ export function Nav({ entries = navEntries() }: { readonly entries?: readonly Na
                     {link.Badge !== undefined && org !== null && <link.Badge org={org} />}
                   </span>
                 </span>
-                <span id={label} className="sr-only lg:not-sr-only" data-testid={`shell.nav.${link.id}.label`}>
-                  {link.label}
-                </span>
-              </Link>
+              </span>
             </li>
           );
         })}

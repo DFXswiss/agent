@@ -1,4 +1,4 @@
-"""`telegram status|connect|link|unlink|disconnect` against the hub double (ADR-706, rules E-04/E-19: the settings
+"""`telegram status|connect|link|unlink|disconnect|test` against the hub double (ADR-706, rules E-04/E-19: the settings
 section "Telegram" of the web): the record `telegram_bot` sealed under the user's `CK` with the plaintext `bot_id`, the
 hub's state of the bot, the link of a Telegram account through `telegram.link` to the hosted orchestrator's device,
 and the canary: the bot token never in an answer, an error, stderr, the command line or a request body in plaintext."""
@@ -617,6 +617,44 @@ def test_disconnect_reports_another_refusal() -> None:
     assert refused.value.fields["hub_error"] == "forbidden"
 
 
+class Answering:
+    """An account whose hub answers `POST /v1/me/telegram/test` with `answer`, or refuses it."""
+
+    def __init__(self, answer: dict[str, Any] | PlatformError) -> None:
+        self.answer = answer
+        self.calls: list[tuple[str, str, object]] = []
+
+    def call(self, method: str, path: str, body: object = None) -> dict[str, Any]:
+        self.calls.append((method, path, body))
+        if isinstance(self.answer, PlatformError):
+            raise self.answer
+        return self.answer
+
+
+def test_test_orders_one_test_message() -> None:
+    """ADR-1495 section 4: `telegram test` is `POST /v1/me/telegram/test` with an empty body."""
+    key = str(uuid7())
+    account = Answering({"message_id": key, "ordered": True})
+    assert telegrambot.test(account, None, None) == {"message_id": key, "ordered": True}  # type: ignore[arg-type]
+    assert account.calls == [("POST", "/v1/me/telegram/test", {})]
+    kept = Answering({"message_id": key, "ordered": False})
+    assert telegrambot.test(kept, None, None)["ordered"] is False  # type: ignore[arg-type]
+
+
+def test_test_without_an_orchestrator_and_other_refusals() -> None:
+    conflict = PlatformError("hub_refused", hub_error="conflict")
+    conflict.detail = {"reason": "no_orchestrator"}
+    with pytest.raises(PlatformError) as refused:
+        telegrambot.test(Answering(conflict), None, None)  # type: ignore[arg-type]
+    assert (refused.value.code, refused.value.fields["reason"]) == ("no_device", "no_orchestrator")
+    with pytest.raises(PlatformError) as other:
+        telegrambot.test(Answering(PlatformError("hub_refused", hub_error="forbidden")), None, None)  # type: ignore[arg-type]
+    assert other.value.fields["hub_error"] == "forbidden"
+    with pytest.raises(PlatformError) as invalid:
+        telegrambot.test(Answering({"message_id": 3}), None, None)  # type: ignore[arg-type]
+    assert invalid.value.fields["reason"] == "response_invalid"
+
+
 # --- link -----------------------------------------------------------------------------------------------------------
 
 
@@ -871,11 +909,12 @@ def test_the_device_answer_of_a_link_is_checked() -> None:
 # --- the hosted orchestrator ----------------------------------------------------------------------------------------
 
 
-def test_the_hosted_orchestrator_runs_none_of_these_commands() -> None:
-    for command in ("status", "connect", "link", "unlink", "disconnect"):
-        assert relay.refused_in_session(["telegram", command]) is True
-    # the only Telegram command of session mode builds a question block and calls nobody (ADR-993)
-    assert [allowed for allowed in relay.SESSION_ALLOWED if allowed[:1] == ("telegram",)] == [("telegram", "ask")]
+def test_the_hosted_orchestrator_runs_these_commands_for_its_user() -> None:
+    """ADR-1528: the orchestrator runs every command its user may run, also its own Telegram channel's; only the
+    guest's own command for a Telegram text stays the guest's."""
+    for command in ("status", "connect", "link", "unlink", "disconnect", "test", "ask"):
+        assert relay.refused_in_session(["telegram", command]) is False
+    assert [refused for refused in relay.SESSION_REFUSED if refused[0].startswith("telegram")] == [("telegram-prompt",)]
 
 
 def test_the_form_helpers() -> None:

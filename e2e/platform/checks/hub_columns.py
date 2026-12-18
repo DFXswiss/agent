@@ -77,6 +77,8 @@ CATEGORIES: dict[str, str] = {
     "which event of which task by whom and when; a person's notification preferences per kind (switches)",
     "worklogs": "Time logging and estimates of a task (ADR-906 section 9): who logged how many seconds of whose work "
     "on which task from when, who voided or replaced a log when; a task's original and remaining estimate in seconds",
+    "sprints": "Sprints of a board (ADR-906 section 4): the board, number, state and UTC days of a sprint, who "
+    "created, started, completed and archived it when; the sprint a task is in and its story points",
     "dates": "Start and due dates of a task (ADR-906 section 5): the two calendar days of a task, and on which UTC day "
     "the due day of which task was reached (the record of the due-day job)",
 }
@@ -326,7 +328,8 @@ task: tasks | id:uuid org_id:uuid wg_id:uuid owner_id:uuid state:code state_reas
   github_identity:uuid model_consent:flag agent_profile:json@profiles analysis:json
   number:number@mainagents status:code urgency:code assignee_id:uuid topic_id:uuid request_operation_id:uuid
   completed_by:code moved_at:time move_after_turn:time estimate_seconds:number@worklogs
-  remaining_seconds:number@worklogs start_date:time@dates due_date:time@dates
+  remaining_seconds:number@worklogs start_date:time@dates due_date:time@dates sprint_id:uuid@sprints
+  points:number@sprints
 task_link: tasks | id:uuid org_id:uuid from_task_id:uuid to_task_id:uuid kind:code created_by:uuid created_at:time
 task_pin: tasks | id:uuid user_id:uuid task_id:uuid org_id:uuid pinned_at:time unpinned_at:time
 task_watcher: watchers | id:uuid task_id:uuid org_id:uuid user_id:uuid since:time source:code ended_at:time
@@ -334,6 +337,9 @@ task_watcher: watchers | id:uuid task_id:uuid org_id:uuid user_id:uuid since:tim
 task_mention: watchers | id:uuid org_id:uuid task_id:uuid event_id:uuid user_id:uuid by_id:uuid at:time
 work_log: worklogs | id:uuid org_id:uuid task_id:uuid user_id:uuid started_at:time seconds:number created_at:time
   created_by:uuid voided_at:time voided_by:uuid replaces_id:uuid
+sprint: sprints | id:uuid org_id:uuid board_id:uuid number:number state:code start_date:time end_date:time
+  started_at:time started_by:uuid completed_at:time completed_by:uuid created_by:uuid created_at:time
+  archived_at:time archived_by:uuid
 task_due_day: dates | task_id:uuid day:time org_id:uuid wg_id:uuid at:time
 task_mode: modes | task_id:uuid mode:code version:number state:code chosen_by:uuid way:code op_id:uuid
   origin_task:uuid changed_at:time changed_by:uuid reason:code driver_state:json settings_sealed:json@ciphertext

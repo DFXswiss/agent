@@ -2,12 +2,14 @@
 // 08-monitoring.md section 6.2), as a calm page with its sub-pages (ADR-796):
 //
 // - `/platform/fleet` (`PlatformFleetScreen`), the landing page: the figures – devices, online (with the paused ones),
-//   active sessions (with the active VMs), every VM (the inventory, with reserve, stopped and set aside), VMs that need
-//   attention (the hub's count of memory alarms), devices with low capacity – and at most ten devices as one row each
-//   (name; the hardware in columns of their own – type, model, chip and variant of the hardware name, the logical CPUs,
-//   the installed RAM and the size of the VM volume, `fleet-view.ts` "the hardware of a device" –; online and paused
-//   state in words, active work, every VM with its groups, warning, CPU and memory use as bars), ordered by a click on
-//   a column; the table scrolls sideways inside its frame from `md` on;
+//   active sessions (with the active VMs), every VM (the inventory, with reserve, stopped and set aside), devices with
+//   low capacity – and at most ten devices as one row each, the live values first (the short name, online and paused
+//   state in words, active work, CPU, memory and disk use of the host as bars), then every VM with its groups in
+//   neutral words and the notice of the host, then the hardware in columns of their own (type, model, chip and variant
+//   of the hardware name, the logical CPUs, the installed RAM and the size of the VM volume, `fleet-view.ts` "the
+//   hardware of a device"), ordered by a click on a column; the table scrolls sideways inside its frame from `md` on,
+//   so only the hardware lies beyond its right edge; a last row "Total" holds the hub's sums of the logical CPUs and
+//   the installed RAM of the listed devices (`hardware_total`) whatever the order;
 // - `/platform/fleet/all` (`PlatformFleetAllScreen`), every device with search, order and filters, its hardware in a
 //   line of its row;
 // - `/platform/fleet/:device` (`PlatformFleetDeviceScreen`), one device: its values (kind, state, reachability,
@@ -16,6 +18,13 @@
 //   (`runner.vm_broken`) –, each group closed unless it needs attention, with a search and a filter by state. Each VM
 //   shows its state in words, size (vCPU / RAM / disk), actual CPU and memory, uptime, organization and workgroup,
 //   its sessions or, for a work VM, its session.
+//
+// Device monitoring judges the physical host only (08-monitoring.md section 1.2): what these pages say about a device -
+// its figures, notice, bars, "needs attention", order and filters - comes from its host. A VM's memory light and alarms
+// and a VM set aside are VM monitoring: they show only on the page of one device, in the VM's group and line (the
+// drill-down), never on the landing page or the full list, never as a value of the device. The page of one device
+// names each host value as measured on the host, the macOS memory pressure and the host's swap as not measured (no
+// runner reports them), and the room for VMs apart from what the hub promised and queued for them (`hostValues`).
 //
 // Platform admins – the verified platform log grants them the role `operator` or `inviter` – see every device of the
 // platform (platform and org devices of every org). Anyone else gets the neutral "not available" page (06-web.md
@@ -40,9 +49,9 @@ import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'rea
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { meOrgs } from '../../../core/account/session';
 import { SEARCH_KEY, searchMatches } from '../../../core/calm/query';
-import { netRates } from '../../../core/monitoring/overview';
+import { freshness, netRates } from '../../../core/monitoring/overview';
 import { actionErrorCode } from '../../../core/org/batch';
-import { DEVICE_PROFILE } from '../../../core/org/devices';
+import { DEVICE_PROFILE, memoryFigures } from '../../../core/org/devices';
 import {
   decertifyCommand,
   DEVICE_RETIREMENT,
@@ -51,6 +60,7 @@ import {
   type FleetVm,
   GROUPS,
   groupsOf,
+  type HardwareTotal,
   type KnownNames,
   orgName,
   readFleet,
@@ -74,6 +84,7 @@ import {
   hardwareOf,
   hardwareTotals,
   type HardwareTotals,
+  hostValues,
   NUMERIC_SORTS,
   vmCount,
   vmStateKey,
@@ -90,7 +101,7 @@ import { FilterBar, type FilterDef } from '../../calm/FilterBar';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { NameWithId } from '../../calm/NameWithId';
 import { type Figure, Overview } from '../../calm/Overview';
-import { type Column, ResponsiveTable, type TableSort } from '../../calm/ResponsiveTable';
+import { type Column, ResponsiveTable, type TableFooter, type TableSort } from '../../calm/ResponsiveTable';
 import { StateLabel } from '../../calm/StateLabel';
 import { TimeLabel } from '../../calm/TimeLabel';
 import type { Tone } from '../../calm/tone';
@@ -105,6 +116,7 @@ import { LoadFigure } from '../devices/LoadFigure';
 import { NotAvailable } from '../errors/pages';
 import { ActionDialog, BUTTON, DANGER } from '../members/ActionDialog';
 import { MemoryBadge, MemoryInside } from '../monitoring/memory';
+import { useSecond } from '../monitoring/clock';
 import { Age, Metric, orNone } from '../monitoring/parts';
 import { type Units, useUnits } from '../monitoring/units';
 import { usePlatformAdmin, usePlatformOperator } from './usePlatformAdmin';
@@ -278,36 +290,87 @@ function usedOf(
   return part === null ? text : t('platform-fleet.share', { value: text, percent: units.percent(part) });
 }
 
-function Network({ item, testId }: { readonly item: FleetDevice | FleetVm; readonly testId: string }) {
+/** The network of a device or VM; of a device (`host`) a host value, greyed as the last report while it is no longer
+ *  current (`HostValue`). */
+function Network(props: {
+  readonly item: FleetDevice | FleetVm;
+  readonly testId: string;
+  readonly host?: FleetDevice;
+}) {
+  const { item, testId, host } = props;
   const { t } = useI18n();
   const units = useUnits();
   const rates = netRates(item);
   const latest = item.latest;
+  const rx = latest?.net_rx_bytes ?? null;
+  const tx = latest?.net_tx_bytes ?? null;
+  const text =
+    rates === null
+      ? t('monitoring.network.total', { rx: orNone(rx, units.bytes), tx: orNone(tx, units.bytes) })
+      : t('monitoring.network.rate', { rx: units.rate(rates.rx), tx: units.rate(rates.tx) });
   return (
     <Metric label={t('monitoring.network')} testId={testId}>
-      {rates === null
-        ? t('monitoring.network.total', {
-            rx: orNone(latest?.net_rx_bytes ?? null, units.bytes),
-            tx: orNone(latest?.net_tx_bytes ?? null, units.bytes),
-          })
-        : t('monitoring.network.rate', { rx: units.rate(rates.rx), tx: units.rate(rates.tx) })}
+      {host === undefined ? (
+        text
+      ) : (
+        <HostValue device={host} shown={rates !== null || rx !== null || tx !== null}>
+          {text}
+        </HostValue>
+      )}
     </Metric>
   );
 }
 
-/** A share as a bar, a dash where the hub gives none. One colour: the page has no level of its own (rule E-58) – what
- *  is tight the hub says with `capacity_low`, shown as the notice of the device. */
+/** A share of the host as a bar, a dash where the hub gives none. One colour: the page has no level of its own (rule
+ *  E-58) – what is tight the hub says with `capacity_low`, shown as the notice of the device. A share of a sample that
+ *  is no longer current is greyed as the last report (`HostValue`). */
 function ShareBar({
+  device,
   share,
   label,
   testId,
 }: {
+  readonly device: FleetDevice;
   readonly share: number | null;
   readonly label: string;
   readonly testId: string;
 }) {
   if (share === null) return <span data-testid={testId}>–</span>;
-  return <UsageBar share={share} label={label} tone="neutral" testId={testId} />;
+  return (
+    <HostValue device={device} shown>
+      <UsageBar share={share} label={label} tone="neutral" testId={testId} />
+    </HostValue>
+  );
+}
+
+/** A value of the host that may no longer be current (08-monitoring.md section 1.2, "Missing data"): greyed with the
+ *  words "last report" while the device is offline or, for a value of its sample (`sampled`), while the sample is past
+ *  the hub's `stale_at` (§6) – never an older value shown as current. Nothing is added to a value the device never
+ *  reported (`shown` false: a dash stays a dash). The only part of a row that counts the second. */
+function HostValue(props: {
+  readonly device: FleetDevice;
+  readonly shown: boolean;
+  readonly sampled?: boolean;
+  /** The colour of the value while it is current (a red notice); greyed like every value once it is old. */
+  readonly current?: string;
+  readonly children: ReactNode;
+}) {
+  const { device, shown, sampled = true, current = '', children } = props;
+  const { t } = useI18n();
+  const now = useSecond();
+  const old = shown && (!device.online || (sampled && freshness(device, now).stale));
+  return (
+    <span
+      // greyed like the stale values of the monitoring pages: the text colour and a grey bar fill, no opacity, so the
+      // words keep their contrast (06-web.md section 12.3)
+      className={`flex min-w-0 grow flex-wrap items-center gap-x-2 ${old ? 'text-gray-600 [&_[role=meter]>span]:!bg-gray-400' : current}`}
+      data-testid="platform-fleet.host-value"
+      data-stale={String(old)}
+    >
+      {children}
+      {old && <span className="text-xs">{t('platform-fleet.host.last-report')}</span>}
+    </span>
+  );
 }
 
 const DEVICE_STATES: readonly string[] = ['pending_certification', 'active', 'decertified'];
@@ -341,22 +404,24 @@ function DeviceState({ device }: { readonly device: FleetDevice }) {
   );
 }
 
-/** What is wrong with a device, in words: its hub cannot reach it, its capacity is low, VMs were set aside. Nothing
- *  for a device without any of them, so its card on a phone has no line "Notice" with nothing beside it. */
+/** What is wrong with the host of a device, in words: its hub cannot reach it, its capacity is low. Nothing for a
+ *  device without either, so its card on a phone has no line "Notice" with nothing beside it. A VM set aside is no
+ *  notice of its device (08-monitoring.md section 1.2): the row counts it among its VMs in neutral words (`VmTotal`). */
 function DeviceWarnings({ device }: { readonly device: FleetDevice }) {
   const { t } = useI18n();
-  const units = useUnits();
-  const broken = device.group_counts.broken;
   const reachable = device.latest?.reachable ?? null;
-  if (reachable !== false && !device.capacity_low && broken === 0) return null;
+  if (reachable !== false && !device.capacity_low) return null;
   return (
     <span
       className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-sm"
       data-testid="platform-fleet.device.warnings"
     >
       {reachable === false && (
-        <span className="text-red-800" data-testid="platform-fleet.device.unreachable">
-          {t('monitoring.unreachable')}
+        // a value of the sample: red while current, greyed as the last report once the sample is old
+        <span data-testid="platform-fleet.device.unreachable">
+          <HostValue device={device} shown current="text-red-800">
+            {t('monitoring.unreachable')}
+          </HostValue>
         </span>
       )}
       {device.capacity_low && (
@@ -367,14 +432,18 @@ function DeviceWarnings({ device }: { readonly device: FleetDevice }) {
           testId="platform-fleet.device.capacity-low"
         />
       )}
-      {broken > 0 && (
-        <span className="text-red-800" data-testid="platform-fleet.device.broken">
-          {broken === 1
-            ? t('platform-fleet.broken.one')
-            : t('platform-fleet.broken.many', { count: units.number(broken) })}
-        </span>
-      )}
     </span>
+  );
+}
+
+/** Where the values of the device lists come from (08-monitoring.md section 1.2): the state, notice and bars of a row
+ *  are its host's, measured by its runner; a VM's own values are on the page of its device. */
+function HostSource() {
+  const { t } = useI18n();
+  return (
+    <p className="text-sm text-gray-700" data-testid="platform-fleet.devices.source">
+      {t('platform-fleet.devices.source')}
+    </p>
   );
 }
 
@@ -428,8 +497,10 @@ function useDeviceItems(fleet: Fleet | null, names: KnownNames): readonly Device
   }, [fleet, names, t, units]);
 }
 
-/** The name of a device as the way to its page, with the copy control of its ID. */
+/** The name of a device as the way to its page, with the copy control of its ID. A label shown without the hardware it
+ *  also writes (`shortLabel`) keeps its whole text as the link's title. */
 function DeviceName({ item }: { readonly item: DeviceItem }) {
+  const { full } = item.shown;
   return (
     <NameWithId name={item.name} id={item.device.device_id} testId="platform-fleet.device.name">
       <Link
@@ -438,6 +509,7 @@ function DeviceName({ item }: { readonly item: DeviceItem }) {
         data-testid="platform-fleet.device.link"
         data-source={item.shown.source}
         {...(item.shown.number !== null && { 'data-number': item.shown.number })}
+        {...(full !== undefined && { title: full })}
       >
         {item.name}
       </Link>
@@ -573,12 +645,141 @@ function HardwareLine({ item }: { readonly item: DeviceItem }) {
   );
 }
 
+/** A live share of the device table in a cell of fixed width, so the bars of CPU, memory and disk stay side by side in
+ *  sight however wide the hardware columns after them are. */
+function LiveBar(props: {
+  readonly device: FleetDevice;
+  readonly share: number | null;
+  readonly label: string;
+  readonly testId: string;
+}) {
+  return (
+    <span className="flex w-32 min-w-0">
+      <ShareBar {...props} />
+    </span>
+  );
+}
+
+/** Installed RAM in MiB as GiB, the unit the devices are bought in ("1,376 GiB"), rounded to one decimal. */
+const gibOf = (mib: number, number: (value: number) => string): string =>
+  `${number(Math.round((mib / 1024) * 10) / 10)} GiB`;
+
+/** While not every listed device reported a figure of a sum, the hub's two counts as they came ("reported by 8 of 9
+ *  devices", rule E-58: no difference of the page's own); nothing otherwise. */
+function Reported(props: { readonly reported: number; readonly devices: number; readonly testId: string }) {
+  const { t } = useI18n();
+  const units = useUnits();
+  const { reported, devices, testId } = props;
+  if (reported >= devices) return null;
+  return (
+    <span className="text-xs font-normal text-gray-600" data-testid={testId}>
+      {t('platform-fleet.total.reported', { reported: units.number(reported), devices: units.number(devices) })}
+    </span>
+  );
+}
+
+/** A sum of the hub's `hardware_total` as a line of the total's card on a phone; from `md` on a known sum stands below
+ *  the word "Total" instead, so each sum is shown once per width (06-web.md §12.3b). A sum no device reported is not
+ *  below the word: its dash stays in its column at every width. */
+function TotalFigure(props: {
+  readonly value: string | null;
+  readonly reported: number;
+  readonly devices: number;
+  readonly testId: string;
+}) {
+  const { value, reported, devices, testId } = props;
+  return (
+    <span
+      className={`inline-flex min-w-0 flex-col items-end${value === null ? '' : ' md:hidden'}`}
+      data-testid={testId}
+      data-reported={reported}
+    >
+      <span className="whitespace-nowrap font-semibold tabular-nums">{value ?? '–'}</span>
+      {value !== null && <Reported reported={reported} devices={devices} testId={`${testId}.reported`} />}
+    </span>
+  );
+}
+
+/** One known sum below the word "Total" from `md` on, with the hub's counts below it while not every device reported
+ *  it; nothing for a sum no device reported (its dash stays in its column, `TotalFigure`). */
+function GlanceSum(props: {
+  readonly id: 'cores' | 'ram';
+  readonly text: string | null;
+  readonly reported: number;
+  readonly devices: number;
+}) {
+  const { id, text, reported, devices } = props;
+  if (text === null) return null;
+  return (
+    <span className="flex flex-col" data-testid={`platform-fleet.total.glance.${id}`}>
+      <span className="whitespace-nowrap">{text}</span>
+      <Reported reported={reported} devices={devices} testId={`platform-fleet.total.glance.${id}.reported`} />
+    </span>
+  );
+}
+
+/** The last row of the device table (`ResponsiveTable` footer): the hub's sums of the logical CPUs and the installed
+ *  RAM of the listed devices (`hardware_total`, rule E-58: no sum of the page's own), never a share. It stays last
+ *  whatever the order of the rows, is read again with every refresh of the overview, and is a card of its own on a
+ *  phone. Nothing from an older hub that sends no sums. */
+function useHardwareFooter(total: HardwareTotal | null): TableFooter | undefined {
+  const { t } = useI18n();
+  const units = useUnits();
+  if (total === null) return undefined;
+  const cores = total.cpus === null ? null : units.number(total.cpus);
+  const ram = total.memory_total_mib === null ? null : gibOf(total.memory_total_mib, units.number);
+  // from `md` on the sums stand below the word "Total", in sight without scrolling to their columns, whose cells then stay
+  // empty; a phone's card has a line of each instead (`TotalFigure`)
+  const glanceCores = cores === null ? null : t('platform-fleet.total.cores', { count: cores });
+  const glanceRam = ram === null ? null : t('platform-fleet.total.ram', { value: ram });
+  return {
+    label: t('platform-fleet.total'),
+    cells: {
+      name: (
+        <span className="flex min-w-0 flex-col" data-testid="platform-fleet.total.name">
+          <span className="font-semibold">{t('platform-fleet.total')}</span>
+          <span className="text-xs font-normal text-gray-600">
+            {total.devices === 1
+              ? t('platform-fleet.total.devices.one')
+              : t('platform-fleet.total.devices.many', { count: units.number(total.devices) })}
+          </span>
+          {(glanceCores !== null || glanceRam !== null) && (
+            // one sum per line, so the name column keeps the width of the names; the two fixed sums, no list
+            <span className="hidden text-sm font-medium md:flex md:flex-col" data-testid="platform-fleet.total.glance">
+              <GlanceSum id="cores" text={glanceCores} reported={total.cpus_devices} devices={total.devices} />
+              <GlanceSum id="ram" text={glanceRam} reported={total.memory_devices} devices={total.devices} />
+            </span>
+          )}
+        </span>
+      ),
+      cores: (
+        <TotalFigure
+          value={cores}
+          reported={total.cpus_devices}
+          devices={total.devices}
+          testId="platform-fleet.total.cores"
+        />
+      ),
+      ram: (
+        <TotalFigure
+          value={ram}
+          reported={total.memory_devices}
+          devices={total.devices}
+          testId="platform-fleet.total.ram"
+        />
+      ),
+    },
+    attributes: { 'data-testid': 'platform-fleet.total' },
+  };
+}
+
 // --- the landing page ---
 
 function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: KnownNames }) {
   const { t, locale } = useI18n();
   const units = useUnits();
   const items = useDeviceItems(fleet, names);
+  const footer = useHardwareFooter(fleet.hardware_total);
   // the hub's order until a column is chosen; a second click on the column turns it round
   const [sort, setSort] = useState<TableSort | null>(null);
   const rows = useMemo(() => {
@@ -618,13 +819,8 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
       value: units.number(counts.vms),
       hint: t('platform-fleet.figure.vms.hint'),
     },
-    // rule E-58: the hub's count of the VMs with a memory alarm, the one the warning below names – no sum of the page
-    {
-      id: 'attention',
-      label: t('platform-fleet.figure.attention'),
-      value: units.number(counts.alarms),
-      ...(counts.alarms > 0 && { tone: 'bad' as const }),
-    },
+    // no figure of VMs with a memory alarm: that is VM monitoring, shown at the VM on the device's page (08-monitoring.md
+    // section 1.2)
     {
       id: 'low',
       label: t('platform-fleet.figure.low'),
@@ -653,12 +849,11 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
     priority: 2,
     sortable: true,
   });
+  // the live values first, so they stand in sight without scrolling at every width from `md` on (06-web.md §7.6): the
+  // short name, the state, the active work and the host's CPU, memory and disk use; then the inventory and the notice;
+  // the hardware in its own columns after them, reached by scrolling the table's frame
   const columns: Column<DeviceItem>[] = [
     { id: 'name', header: t('platform-fleet.col.device'), cell: (item) => <DeviceName item={item} />, sortable: true },
-    ...parts,
-    figuresOf('cores', (totals) => totals.cores, units.number),
-    figuresOf('ram', (totals) => totals.memoryBytes, units.bytes),
-    figuresOf('disk', (totals) => totals.diskBytes, units.bytes),
     {
       id: 'state',
       header: t('platform-fleet.col.state'),
@@ -673,18 +868,11 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
       sortable: true,
     },
     {
-      id: 'vms',
-      header: t('platform-fleet.col.vms'),
-      cell: (item) => <VmTotal device={item.device} />,
-      align: 'end',
-      sortable: true,
-    },
-    { id: 'warning', header: t('platform-fleet.col.warning'), cell: (item) => <DeviceWarnings device={item.device} /> },
-    {
       id: 'cpu',
       header: t('monitoring.cpu'),
       cell: (item) => (
-        <ShareBar
+        <LiveBar
+          device={item.device}
           share={item.device.cpu_share}
           label={t('platform-fleet.bar.cpu', { name: item.name })}
           testId="platform-fleet.device.cpu"
@@ -697,7 +885,8 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
       id: 'memory',
       header: t('monitoring.memory'),
       cell: (item) => (
-        <ShareBar
+        <LiveBar
+          device={item.device}
           share={item.device.latest?.mem_share ?? null}
           label={t('platform-fleet.bar.memory', { name: item.name })}
           testId="platform-fleet.device.memory"
@@ -706,16 +895,35 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
       priority: 2,
       sortable: true,
     },
+    {
+      id: 'disk_use',
+      header: t('monitoring.disk'),
+      cell: (item) => (
+        <LiveBar
+          device={item.device}
+          share={item.device.latest?.disk_share ?? null}
+          label={t('platform-fleet.bar.disk', { name: item.name })}
+          testId="platform-fleet.device.disk-use"
+        />
+      ),
+      priority: 2,
+      sortable: true,
+    },
+    {
+      id: 'vms',
+      header: t('platform-fleet.col.vms'),
+      cell: (item) => <VmTotal device={item.device} />,
+      align: 'end',
+      sortable: true,
+    },
+    { id: 'warning', header: t('platform-fleet.col.warning'), cell: (item) => <DeviceWarnings device={item.device} /> },
+    ...parts,
+    figuresOf('cores', (totals) => totals.cores, units.number),
+    figuresOf('ram', (totals) => totals.memoryBytes, units.bytes),
+    figuresOf('disk', (totals) => totals.diskBytes, units.bytes),
   ];
   return (
     <>
-      {counts.alarms > 0 && (
-        <p className="rounded bg-red-50 p-4 text-red-900" role="status" data-testid="platform-fleet.memory-warning">
-          {counts.alarms === 1
-            ? t('platform-fleet.alarms.one')
-            : t('platform-fleet.alarms.many', { count: units.number(counts.alarms) })}
-        </p>
-      )}
       <Truncated fleet={fleet} />
       {items.length === 0 ? (
         <p className="text-gray-600" data-testid="platform-fleet.empty">
@@ -725,15 +933,17 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
         <Overview figures={figures} total={items.length} allTo={`${FLEET}/all`} testId="platform-fleet.overview">
           {/* the devices as a collapsible monitoring section with its lock (`calm/Disclosure.tsx`): the figures above
               and the way to every device stay in sight; closed while every device is calm, open by itself while one
-              needs attention (`deviceNeedsAttention`, the hub's states) or a VM has a memory alarm */}
+              needs attention for its host (`deviceNeedsAttention`, the hub's states); a VM's memory alarm opens only its
+              group on the device's page (08-monitoring.md section 1.2) */}
           <Disclosure
             summary={t('platform-fleet.devices')}
             hint={units.number(items.length)}
             heading={2}
-            attention={counts.alarms > 0 || items.some((item) => deviceNeedsAttention(item.device))}
+            attention={items.some((item) => deviceNeedsAttention(item.device))}
             lockId="platform.fleet.devices"
             testId="platform-fleet.devices.section"
           >
+            <HostSource />
             <ResponsiveTable
               label={t('platform-fleet.devices')}
               columns={columns}
@@ -741,6 +951,7 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
               getKey={deviceKey}
               rowAttributes={deviceAttributes}
               scroll
+              {...(footer !== undefined && { footer })}
               {...(sort !== null && { sort })}
               onSort={(column) => {
                 // a number is asked for with the most first, a name or a state from its start; a second click turns it
@@ -907,7 +1118,7 @@ function DeviceLine({ item }: RowProps<DeviceItem>) {
   const { t } = useI18n();
   const { device } = item;
   return (
-    <div className="grid min-w-0 grid-cols-1 items-center gap-x-4 gap-y-1 md:grid-cols-[minmax(0,4fr)_minmax(0,3fr)_minmax(0,2fr)_minmax(0,3fr)_minmax(8rem,3fr)_minmax(8rem,3fr)]">
+    <div className="grid min-w-0 grid-cols-1 items-center gap-x-4 gap-y-1 md:grid-cols-[minmax(0,4fr)_minmax(0,3fr)_minmax(0,2fr)_minmax(0,3fr)_minmax(7rem,3fr)_minmax(7rem,3fr)_minmax(7rem,3fr)]">
       <DeviceName item={item} />
       <DeviceState device={device} />
       <span className="flex min-w-0 items-start gap-1 text-sm text-gray-700">
@@ -919,6 +1130,7 @@ function DeviceLine({ item }: RowProps<DeviceItem>) {
       <span className="flex min-w-0 items-center gap-2 text-sm text-gray-700">
         {t('monitoring.cpu')}
         <ShareBar
+          device={device}
           share={device.cpu_share}
           label={t('platform-fleet.bar.cpu', { name: item.name })}
           testId="platform-fleet.device.cpu"
@@ -927,24 +1139,35 @@ function DeviceLine({ item }: RowProps<DeviceItem>) {
       <span className="flex min-w-0 items-center gap-2 text-sm text-gray-700">
         {t('monitoring.memory')}
         <ShareBar
+          device={device}
           share={device.latest?.mem_share ?? null}
           label={t('platform-fleet.bar.memory', { name: item.name })}
           testId="platform-fleet.device.memory"
         />
       </span>
-      <span className="md:col-span-6">
+      <span className="flex min-w-0 items-center gap-2 text-sm text-gray-700">
+        {t('monitoring.disk')}
+        <ShareBar
+          device={device}
+          share={device.latest?.disk_share ?? null}
+          label={t('platform-fleet.bar.disk', { name: item.name })}
+          testId="platform-fleet.device.disk-use"
+        />
+      </span>
+      <span className="md:col-span-7">
         <HardwareLine item={item} />
       </span>
-      <span className="md:col-span-6">
+      <span className="md:col-span-7">
         <DeviceWarnings device={device} />
       </span>
     </div>
   );
 }
 
-/** What the search of the full list matches: the shown name, the hardware name and the whole ID of the device. */
+/** What the search of the full list matches: the shown name, the whole label, the hardware name and the whole ID of
+ *  the device. */
 const deviceText = (item: DeviceItem): string =>
-  [item.name, item.device.name_hint ?? '', item.device.device_id].join(' ');
+  [item.name, item.shown.full ?? '', item.device.name_hint ?? '', item.device.device_id].join(' ');
 const matchesDevice = (item: DeviceItem, values: Readonly<Record<string, string>>): boolean =>
   (values.online === '' ||
     (values.online === 'paused' ? item.device.pause !== null : (values.online === 'online') === item.device.online)) &&
@@ -1020,6 +1243,7 @@ export function PlatformFleetAllScreen() {
         <>
           <Status page={page} />
           {fleet !== null && <Truncated fleet={fleet} />}
+          {fleet !== null && <HostSource />}
         </>
       }
       empty={
@@ -1210,6 +1434,105 @@ function Group(props: {
 
 const DEVICE_KEYS = [SEARCH_KEY, 'state'];
 
+/** The host values beside CPU, memory and disk (`hostValues`, 08-monitoring.md section 1.2): the free disk of the VM
+ *  volume the runner reports, only while the sample names no disk (the volume shows once), and the macOS memory
+ *  pressure and the host's swap as not measured – never a value of a VM in their place. */
+function HostOnly({ device }: { readonly device: FleetDevice }) {
+  const { t } = useI18n();
+  const units = useUnits();
+  const host = hostValues(device);
+  return (
+    <>
+      {host.diskFreeBytes !== null && (
+        <Metric label={t('platform-fleet.host.disk-free')} testId="platform-fleet.device.disk-free">
+          {/* a figure of the runner's last heartbeat, not of the sample: old only while the device is offline */}
+          <HostValue device={device} shown sampled={false}>
+            {units.bytes(host.diskFreeBytes)}
+          </HostValue>
+        </Metric>
+      )}
+      <Metric label={t('platform-fleet.host.pressure')} testId="platform-fleet.device.pressure">
+        <span className="text-gray-600" data-measured="false">
+          {t('platform-fleet.host.not-measured')}
+        </span>
+      </Metric>
+      <Metric label={t('platform-fleet.host.swap')} testId="platform-fleet.device.swap">
+        <span className="text-gray-600" data-measured="false">
+          {t('platform-fleet.host.not-measured')}
+        </span>
+      </Metric>
+    </>
+  );
+}
+
+/** MiB of the hub's capacity figures as bytes. */
+const mibBytes = (mib: number): number => mib * 1024 * 1024;
+
+/** The room for VMs on the host as the runner reports it and the hub judges it (CAPACITY-STATE): the RAM really free
+ *  for VMs (a measurement) apart from the RAM promised to the VMs and the VMs waiting in the queue (reservations, not
+ *  use). A runner before CAPACITY-STATE reports one figure instead of the measured free RAM: the room for new VMs
+ *  already less its queue, shown under its own name and never as a measurement. Each figure only where the runner
+ *  reports it; nothing at all for a runner that reports none. An offline device's figures are its last report, and
+ *  the block says so. */
+function VmRoom({ device }: { readonly device: FleetDevice }) {
+  const { t } = useI18n();
+  const units = useUnits();
+  const headingId = useId();
+  const figures = memoryFigures(device.capacity);
+  const { measuredFree, roomFree } = figures;
+  if (measuredFree === null && roomFree === null && figures.promised === null && figures.queued === null) return null;
+  return (
+    <section
+      className="flex min-w-0 flex-col gap-2"
+      aria-labelledby={headingId}
+      data-testid="platform-fleet.device.room"
+    >
+      <h3 id={headingId} className="text-sm font-semibold">
+        {t('platform-fleet.room.title')}
+      </h3>
+      {!device.online && (
+        <p className="text-sm text-gray-700" data-testid="platform-fleet.device.room.offline">
+          {t('platform-fleet.room.offline')}
+        </p>
+      )}
+      <dl className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-4">
+        {measuredFree !== null && (
+          <Metric label={t('platform-fleet.room.free')} testId="platform-fleet.device.room.free">
+            <span data-kind="measured">{units.bytes(mibBytes(measuredFree))}</span>
+          </Metric>
+        )}
+        {roomFree !== null && (
+          // a runner before CAPACITY-STATE: its one figure is the room for new VMs already less its queue, no
+          // measurement of the free RAM
+          <Metric label={t('platform-fleet.room.left')} testId="platform-fleet.device.room.left">
+            <span data-kind="room">{units.bytes(mibBytes(roomFree))}</span>
+          </Metric>
+        )}
+        {figures.promised !== null && (
+          <Metric label={t('platform-fleet.room.promised')} testId="platform-fleet.device.room.promised">
+            <span data-kind="reserved">
+              {t('platform-fleet.memory.value', {
+                used: units.bytes(mibBytes(figures.promised.used)),
+                total: units.bytes(mibBytes(figures.promised.max)),
+              })}
+            </span>
+          </Metric>
+        )}
+        {figures.queued !== null && (
+          <Metric label={t('platform-fleet.room.queued')} testId="platform-fleet.device.room.queued">
+            <span data-kind="reserved">
+              {t('platform-fleet.room.queued.value', {
+                count: units.number(figures.queued.vms),
+                memory: units.bytes(mibBytes(figures.queued.memory)),
+              })}
+            </span>
+          </Metric>
+        )}
+      </dl>
+    </section>
+  );
+}
+
 /** The values of a device (what its card showed) and its VMs in their groups. */
 function DeviceDetail({
   device,
@@ -1278,8 +1601,11 @@ function DeviceDetail({
           </span>
           <DeviceState device={device} />
           {reachable !== null && (
+            // the reachability of the newest sample: greyed as the last report like the other host values
             <span className="text-sm" data-testid="platform-fleet.device.reachable" data-reachable={String(reachable)}>
-              {t(reachable ? 'monitoring.reachable' : 'monitoring.unreachable')}
+              <HostValue device={device} shown>
+                {t(reachable ? 'monitoring.reachable' : 'monitoring.unreachable')}
+              </HostValue>
             </span>
           )}
           {device.capacity_low && (
@@ -1303,6 +1629,9 @@ function DeviceDetail({
           lockId={deviceSection(device.device_id, 'values')}
           testId="platform-fleet.device.values"
         >
+          <p className="text-sm text-gray-700" data-testid="platform-fleet.device.host-note">
+            {t('platform-fleet.host.note')}
+          </p>
           <dl className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-4">
             <Metric label={t('platform-fleet.col.active')} testId="platform-fleet.device.work">
               <ActiveWork device={device} />
@@ -1314,6 +1643,12 @@ function DeviceDetail({
             {shown.source === 'label' && device.name_hint !== undefined && (
               <Metric label={t('platform-fleet.hardware')} testId="platform-fleet.device.hardware">
                 {device.name_hint}
+              </Metric>
+            )}
+            {/* the whole label where the title shows it without the hardware it also writes (`shortLabel`) */}
+            {shown.full !== undefined && (
+              <Metric label={t('platform-fleet.label')} testId="platform-fleet.device.label">
+                <span className="[overflow-wrap:anywhere]">{shown.full}</span>
               </Metric>
             )}
             {device.pause !== null && (
@@ -1330,7 +1665,9 @@ function DeviceDetail({
               {device.agent_version}
             </Metric>
             <Metric label={t('monitoring.uptime')} testId="platform-fleet.device.uptime">
-              {orNone(latest?.uptime_seconds ?? null, units.duration)}
+              <HostValue device={device} shown={latest?.uptime_seconds != null}>
+                {orNone(latest?.uptime_seconds ?? null, units.duration)}
+              </HostValue>
             </Metric>
             <Metric label={t('platform-fleet.last-seen')} testId="platform-fleet.device.last-seen">
               {device.last_seen_at === null ? (
@@ -1340,27 +1677,34 @@ function DeviceDetail({
               )}
             </Metric>
             <Metric label={t('monitoring.cpu')} testId="platform-fleet.device.cpu">
-              {cpu === null ? cpuText : t('platform-fleet.share', { value: cpuText, percent: units.percent(cpu) })}
+              <HostValue device={device} shown={latest?.cpu_ratio != null}>
+                {cpu === null ? cpuText : t('platform-fleet.share', { value: cpuText, percent: units.percent(cpu) })}
+              </HostValue>
             </Metric>
             <Metric label={t('monitoring.memory')} testId="platform-fleet.device.memory">
-              {usedOf(
-                units,
-                t,
-                latest?.mem_used_bytes ?? null,
-                latest?.mem_limit_bytes ?? null,
-                latest?.mem_share ?? null,
-              )}
+              <HostValue device={device} shown={latest?.mem_used_bytes != null || latest?.mem_limit_bytes != null}>
+                {usedOf(
+                  units,
+                  t,
+                  latest?.mem_used_bytes ?? null,
+                  latest?.mem_limit_bytes ?? null,
+                  latest?.mem_share ?? null,
+                )}
+              </HostValue>
             </Metric>
             <Metric label={t('monitoring.disk')} testId="platform-fleet.device.disk">
-              {usedOf(
-                units,
-                t,
-                latest?.disk_used_bytes ?? null,
-                latest?.disk_limit_bytes ?? null,
-                latest?.disk_share ?? null,
-              )}
+              <HostValue device={device} shown={latest?.disk_used_bytes != null || latest?.disk_limit_bytes != null}>
+                {usedOf(
+                  units,
+                  t,
+                  latest?.disk_used_bytes ?? null,
+                  latest?.disk_limit_bytes ?? null,
+                  latest?.disk_share ?? null,
+                )}
+              </HostValue>
             </Metric>
-            <Network item={device} testId="platform-fleet.device.network" />
+            <HostOnly device={device} />
+            <Network item={device} host={device} testId="platform-fleet.device.network" />
             <Metric
               label={t(device.owner_org === null ? 'platform-fleet.orgs' : 'platform-fleet.owner')}
               testId="platform-fleet.device.orgs"
@@ -1383,6 +1727,7 @@ function DeviceDetail({
               )}
             </Metric>
           </dl>
+          <VmRoom device={device} />
         </Disclosure>
       </section>
       <h2 className="font-semibold">{t('platform-fleet.vms')}</h2>

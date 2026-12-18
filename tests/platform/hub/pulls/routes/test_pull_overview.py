@@ -1,0 +1,361 @@
+"""U-HUB-pull-overview (ADR-1516): the organization's setting of the open pull request overview and the counts of its
+page - read by every member, written whole by an admin, audited, kept on change, refused for a stranger and for a
+malformed list; the counts are GitHub's open pull requests of the organization's own rows in the setting's order, null
+where no current read holds them; a change of the core organization's setting reaches the reader's list at once and
+every change sends the frame `pulls`."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from dataclasses import replace
+from datetime import timedelta
+from types import SimpleNamespace
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from agent_hub.glance import read as glance_read
+from agent_hub.pulls import overview, tasks
+from agent_hub.stream import publish
+from tests.platform.hub.contexts.support import NOT_CONTRACT
+from tests.platform.hub.credentials.support import Desk
+from tests.platform.hub.pulls.routes.support import Seed
+from tests.platform.hub.test_volume_cache import Director, script
+
+Json = dict[str, Any]
+SETTING = ["Example-Org/App", "example-org/backend", "example-org/agent", "example-org/docs"]
+
+
+def setting_path(desk: Desk) -> str:
+    return f"/v1/orgs/{desk.scene.org}/pull-overview"
+
+
+def counts_path(desk: Desk) -> str:
+    return f"/v1/orgs/{desk.scene.org}/pulls/open-counts"
+
+
+def get(desk: Desk, path: str, status: int = 200, actor: Any = None) -> Json:
+    response = (actor or desk.scene.reader).browser.get(path)
+    assert response.status_code == status, response.text
+    return dict(response.json())
+
+
+def put(desk: Desk, repos: Any, status: int = 200, actor: Any = None) -> Json:
+    extensions = NOT_CONTRACT if status != 200 else {}
+    response = (actor or desk.scene.admin).browser.put(setting_path(desk), json={"repos": repos}, extensions=extensions)
+    assert response.status_code == status, response.text
+    return dict(response.json())
+
+
+def audit(desk: Desk) -> list[tuple[str, Any]]:
+    rows = desk.fleet.rows("SELECT actor_id, detail FROM hub.audit WHERE action = 'org.pull_overview' ORDER BY seq")
+    return [(str(row[0]), row[1]) for row in rows]
+
+
+@pytest.fixture
+def seed(desk: Desk) -> Seed:
+    return Seed(desk.hub.pool, desk.scene.org, desk.hub.clock())
+
+
+@pytest.fixture
+def core_org(desk: Desk) -> Iterator[None]:
+    """The hub with the scene's organization as `AGENT_HUB_CORE_REPOS_ORG`."""
+    state = desk.hub.app.state
+    original = state.hub
+    state.hub = replace(original, config=replace(original.config, core_repos_org=str(desk.scene.org)))
+    yield
+    state.hub = original
+
+
+def frames(published: publish.MemoryPublisher) -> list[Any]:
+    return [item for item in published.items() if item.frame == "pulls"]
+
+
+def test_an_organization_without_a_setting_has_no_repository_and_no_count(desk: Desk) -> None:
+    assert get(desk, setting_path(desk)) == {"repos": [], "set_at": None}
+    # no repository: no total (a dash, never a false zero) and none uncounted
+    assert get(desk, counts_path(desk)) == {"repos": [], "total": None, "uncounted": 0}
+    assert desk.fleet.rows("SELECT count(*) FROM hub.core_pull_overview") == [(0,)]
+
+
+def test_an_admin_sets_the_list_every_member_reads_it_and_a_change_is_audited_and_kept(
+    desk: Desk, published: publish.MemoryPublisher
+) -> None:
+    answer = put(desk, SETTING)
+    assert answer["repos"] == SETTING
+    assert answer["set_at"] is not None
+    for actor in (desk.scene.reader, desk.scene.writer, desk.scene.admin):
+        assert get(desk, setting_path(desk), actor=actor) == answer
+    admin = str(desk.scene.admin.id)
+    assert audit(desk) == [(admin, {"before_count": 0, "count": 4})]
+    assert len(frames(published)) == 1
+    # unchanged: nothing written, no audit row, no frame
+    assert put(desk, SETTING) == answer
+    assert len(audit(desk)) == 1
+    assert len(frames(published)) == 1
+    # a new order is a change; the old row is kept (E-66)
+    reordered = put(desk, list(reversed(SETTING)))
+    assert reordered["repos"] == list(reversed(SETTING))
+    assert audit(desk)[-1] == (admin, {"before_count": 4, "count": 4})
+    assert desk.fleet.rows("SELECT count(*) FROM hub.row_history WHERE table_name = 'core_pull_overview'") == [(1,)]
+    assert len(frames(published)) == 2
+    # the empty list is a setting too
+    assert put(desk, [])["repos"] == []
+    assert get(desk, counts_path(desk)) == {"repos": [], "total": None, "uncounted": 0}
+
+
+def test_only_an_admin_writes_and_a_stranger_reads_nothing(desk: Desk) -> None:
+    put(desk, ["example-org/app"], status=403, actor=desk.scene.writer)
+    put(desk, ["example-org/app"], status=403, actor=desk.scene.reader)
+    response = desk.scene.stranger.browser.put(setting_path(desk), json={"repos": []}, extensions=NOT_CONTRACT)
+    assert response.status_code in (403, 404)
+    for path in (setting_path(desk), counts_path(desk)):
+        assert desk.scene.stranger.browser.get(path).status_code == 404
+    assert desk.fleet.rows("SELECT count(*) FROM hub.core_pull_overview") == [(0,)]
+
+
+def test_a_malformed_or_repeated_entry_and_a_long_list_are_refused(desk: Desk) -> None:
+    refused = put(desk, ["example-org/app", "no slash", "Example-Org/APP", "a/b/c"], status=400)
+    assert refused == {"error": "params_invalid", "detail": {"pointers": ["/repos/1", "/repos/2", "/repos/3"]}}
+    # more than 50 entries break the request's shape (`max_length` of the model), as 03-api.md says (Review 1 of #1516)
+    assert put(desk, [f"example-org/r{index}" for index in range(51)], status=400)["error"] == "request_invalid"
+    assert put(desk, "example-org/app", status=400)["error"] == "request_invalid"
+    response = desk.scene.admin.browser.put(setting_path(desk), json={"repos": [], "more": 1}, extensions=NOT_CONTRACT)
+    assert response.status_code == 400
+    assert desk.fleet.rows("SELECT count(*) FROM hub.core_pull_overview") == [(0,)]
+    with pytest.raises(Exception, match="params_invalid"):
+        overview.check([f"example-org/r{index}" for index in range(overview.MAX_REPOS + 1)])
+
+
+def test_the_counts_are_githubs_open_pull_requests_in_the_settings_order_and_a_dash_where_no_read_holds_them(
+    desk: Desk, seed: Seed
+) -> None:
+    app = seed.repo("example-org/app")
+    seed.pull(app, 1)
+    seed.pull(app, 2, draft=True, **{"class": "draft"})
+    seed.pull(app, 3, author="another", base="main", counted=False)
+    seed.pull(app, 4, head="develop", base="staging", counted=False, release=True, **{"class": "release"})
+    seed.pull(app, 5, state="merged", merged_by="someone", merged_at=seed.now, closed_at=seed.now)
+    seed.pull(app, 6, state="closed", closed_at=seed.now)
+    ignored = seed.pull(app, 7)
+    seed.insert(
+        "core_pull_ignore",
+        {
+            "id": seed.id(),
+            "org_id": seed.org,
+            "user_id": str(desk.scene.reader.id),
+            "core_pull_id": ignored,
+            "created_at": seed.now,
+        },
+    )
+    seed.repo("example-org/docs", read_at=seed.now)  # read, no open pull request: a real zero
+    seed.repo("example-org/never")  # listed, never read
+    failed = seed.repo("example-org/failed", read_at=seed.now, read_error="not_installed")
+    seed.pull(failed, 1)
+    # a failed reconciliation records `read_failure` and keeps `read_error` null and the old `read_at` (Review 2 of
+    # #1516): its stored count is no current one
+    unread = seed.repo("example-org/unread", read_at=seed.now, read_failure="unavailable", read_failure_at=seed.now)
+    seed.pull(unread, 1)
+    stale = seed.repo("example-org/stale", read_at=seed.now - timedelta(seconds=overview.STALE_SECONDS + 1))
+    seed.pull(stale, 1)
+    fresh = seed.repo("example-org/fresh", read_at=seed.now - timedelta(seconds=overview.STALE_SECONDS))
+    seed.pull(fresh, 1)
+    gone = seed.repo("example-org/gone", read_at=seed.now, unlisted_at=seed.now)
+    seed.pull(gone, 1)
+    elsewhere = seed.repo("example-org/elsewhere", org=seed.id(), read_at=seed.now)
+    seed.pull(elsewhere, 1)
+    desk.fleet.rows("UPDATE hub.core_repo SET read_at = %s WHERE id = %s RETURNING id", seed.now, app)
+    put(
+        desk,
+        [
+            "example-org/docs",
+            "Example-Org/App",
+            "example-org/never",
+            "example-org/failed",
+            "example-org/unread",
+            "example-org/stale",
+            "example-org/fresh",
+            "example-org/gone",
+            "example-org/elsewhere",
+            "example-org/unknown",
+        ],
+    )
+    assert get(desk, counts_path(desk)) == {
+        "repos": [
+            {"repo": "example-org/docs", "open": 0},
+            # drafts, another author, another base, a release pull request and an ignored one: GitHub's open ones
+            {"repo": "Example-Org/App", "open": 5},
+            {"repo": "example-org/never", "open": None},
+            {"repo": "example-org/failed", "open": None},
+            {"repo": "example-org/unread", "open": None},
+            {"repo": "example-org/stale", "open": None},
+            {"repo": "example-org/fresh", "open": 1},
+            {"repo": "example-org/gone", "open": None},
+            # another organization's row of that name is no row of this one (isolation)
+            {"repo": "example-org/elsewhere", "open": None},
+            {"repo": "example-org/unknown", "open": None},
+        ],
+        # the summary of the page (owner decision of 2026-12-18): the sum of the counts the hub holds and how many it
+        # does not hold
+        "total": 6,
+        "uncounted": 7,
+    }
+    # every member reads the same counts; the ignore list of a person changes nothing
+    assert get(desk, counts_path(desk), actor=desk.scene.writer) == get(desk, counts_path(desk))
+
+
+def test_the_core_organizations_setting_reaches_the_readers_list_at_once(
+    desk: Desk, core_org: None, published: publish.MemoryPublisher
+) -> None:
+    del core_org
+    put(desk, ["example-org/extra", "DFXswiss/agent"])
+    rows = desk.fleet.rows(
+        "SELECT full_name, coordinated, unlisted_at IS NULL FROM hub.core_repo WHERE org_id = %s"
+        " AND full_name IN ('example-org/extra', 'dfxswiss/agent') ORDER BY full_name",
+        desk.scene.org,
+    )
+    # a core repository of the file stays coordinated; the additional one is read only for the overview
+    assert rows == [("dfxswiss/agent", True, True), ("example-org/extra", False, True)]
+    assert desk.fleet.rows(
+        "SELECT count(*) FROM hub.core_branch b JOIN hub.core_repo r ON r.id = b.repo_id"
+        " WHERE r.full_name = 'example-org/extra'"
+    ) == [(0,)]
+    assert len(frames(published)) == 1
+    # the repositories page of ADR-1137 stays the core repositories' (the existing view is unchanged)
+    summary = get(desk, f"/v1/orgs/{desk.scene.org}/pulls/summary")
+    shown = [repo["repo"] for repo in summary["repos"]]
+    assert "dfxswiss/agent" in shown
+    assert "example-org/extra" not in shown
+    # dropped from the setting: unlisted, never deleted
+    put(desk, ["DFXswiss/agent"])
+    assert desk.fleet.rows(
+        "SELECT coordinated, unlisted_at IS NULL FROM hub.core_repo WHERE full_name = 'example-org/extra'"
+    ) == [(False, False)]
+
+
+def test_a_repository_read_only_for_the_overview_stays_out_of_every_existing_view(desk: Desk, seed: Seed) -> None:
+    """Review 1 of #1516: a pull request of a repository the hub reads only for the overview (`coordinated` false) is
+    no row of the list, of `task=none`, of one pull request, of the change feed or of the ignore list, its title names
+    no task (`tasks.responsible_join`, `tasks.none_where`) and it is none of the task's own pull requests
+    (`glance.read.pulls_of`); only the counts of the overview take it."""
+    task = seed.task(desk.scene.wg, str(desk.scene.writer.id))
+    title = f"{task[:8]} - the task's change"
+    core = seed.repo("example-org/core", read_at=seed.now)
+    extra = seed.repo("example-org/extra", read_at=seed.now, coordinated=False)
+    core_one = seed.pull(core, 1, title=title)
+    seed.pull(core, 2)
+    extra_one = seed.pull(extra, 1, title=title)
+    seed.pull(extra, 2)
+    # ignore rows of number 1 of both, as one of a repository that moved from `core_repos.json` into the setting keeps
+    # (E-66); number 2 of both stays not ignored, so the default feed and list show what the filter leaves out
+    for pull_id in (core_one, extra_one):
+        seed.insert(
+            "core_pull_ignore",
+            {
+                "id": seed.id(),
+                "org_id": seed.org,
+                "user_id": str(desk.scene.reader.id),
+                "core_pull_id": pull_id,
+                "created_at": seed.now,
+            },
+        )
+    for repo, number in ((core, 1), (extra, 1), (core, 2), (extra, 2)):
+        seed.insert(
+            "core_pull_change",
+            {
+                "id": seed.id(),
+                "org_id": seed.org,
+                "repo_id": repo,
+                "number": number,
+                "at": seed.now,
+                "kind": "opened",
+                "to_value": "open",
+                "cause": "reconcile",
+            },
+        )
+    pulls = f"/v1/orgs/{desk.scene.org}/pulls"
+
+    def listed(**params: str) -> dict[tuple[str, int], Any]:
+        response = desk.scene.reader.browser.get(pulls, params=params)
+        assert response.status_code == 200, response.text
+        return {(item["repo"], item["number"]): item["task"] for item in response.json()["pulls"]}
+
+    found = listed(ignored="1")
+    assert set(found) == {("example-org/core", 1)}
+    assert (found[("example-org/core", 1)]["id"], found[("example-org/core", 1)]["via"]) == (task, "title")
+    assert set(listed()) == {("example-org/core", 2)}
+    assert set(listed(task="none")) == {("example-org/core", 2)}
+    assert set(listed(repo="example-org/extra")) == set()
+    assert desk.scene.reader.browser.get(f"{pulls}/example-org/extra/1").status_code == 404
+    # the feed leaves the caller's ignored pull requests out by default and lists them alone with `ignored=1`
+    for params, shown in (({}, {("example-org/core", 2)}), ({"ignored": "1"}, {("example-org/core", 1)})):
+        feed = desk.scene.reader.browser.get(f"{pulls}/changes", params=params)
+        assert feed.status_code == 200, feed.text
+        assert {(item["repo"], item["number"]) for item in feed.json()["changes"]} == shown
+    ignores = desk.scene.reader.browser.get(f"{pulls}/ignores")
+    assert ignores.status_code == 200, ignores.text
+    assert [(item["repo"], item["number"]) for item in ignores.json()["ignores"]] == [("example-org/core", 1)]
+    refused = desk.scene.reader.browser.post(
+        f"{pulls}/ignores", json={"repo": "example-org/extra", "number": 1}, extensions=NOT_CONTRACT
+    )
+    assert refused.status_code == 404
+    with desk.hub.pool.connection() as connection:
+        own, total = glance_read.pulls_of(connection, UUID(task), UUID(str(desk.scene.org)))
+        # the title match itself, also where a read reaches the row of such a repository directly
+        title_task = connection.execute(
+            "SELECT t.id FROM hub.core_pull p"
+            + tasks.responsible_join(repo="p.repo_id", number="p.number", title="p.title")
+            + " WHERE p.repo_id = %(repo)s AND p.number = 1",
+            {"org": seed.org, "repo": extra},
+        ).fetchone()
+        unclaimed = connection.execute(
+            "SELECT " + tasks.none_where("p") + " FROM hub.core_pull p WHERE p.repo_id = %(repo)s AND p.number = 1",
+            {"org": seed.org, "repo": extra},
+        ).fetchone()
+    assert [(item["repo"], item["number"]) for item in own] == [("example-org/core", 1)]
+    assert total == 1
+    assert title_task == (None,)
+    assert unclaimed == (True,)
+    put(desk, ["example-org/extra", "example-org/core"])
+    assert get(desk, counts_path(desk)) == {
+        "repos": [{"repo": "example-org/extra", "open": 2}, {"repo": "example-org/core", "open": 2}],
+        "total": 4,
+        "uncounted": 0,
+    }
+
+
+@pytest.mark.parametrize(("count", "stored"), [(0, None), (3, 3), (overview.MAX_REPOS + 5, overview.MAX_REPOS)])
+def test_the_volume_seed_writes_the_setting_within_its_bound(desk: Desk, count: int, stored: int | None) -> None:
+    """`Seeder.pull_overview` of `scripts/hub_test_volume.py` (Review 1 of #1587): a shrunken data set of 0 writes no
+    row, and more than the setting holds is held to `MAX_REPOS`; the page then answers every repository."""
+    volume: Any = script("hub_test_volume")
+    seeder = volume.Seeder(Director(desk.hub.pool))
+    founder = SimpleNamespace(id=str(desk.scene.admin.id))
+    seeder.pull_overview(SimpleNamespace(id=str(desk.scene.org)), founder, count)
+    rows = desk.fleet.rows("SELECT cardinality(repos) FROM hub.core_pull_overview WHERE org_id = %s", desk.scene.org)
+    assert rows == ([] if stored is None else [(stored,)])
+    answer = get(desk, counts_path(desk))
+    assert (len(answer["repos"]), answer["total"], answer["uncounted"]) == (stored or 0, None, stored or 0)
+    if stored:
+        assert answer["repos"][0]["repo"] == "DFXswiss/agent"
+
+
+def test_another_organizations_setting_lists_nothing_for_the_reader(desk: Desk, seed: Seed) -> None:
+    # the hub's core organization is another one (or none): the setting is stored, the reader's list stays as it is
+    state = desk.hub.app.state
+    original = state.hub
+    state.hub = replace(original, config=replace(original.config, core_repos_org=seed.id()))
+    try:
+        put(desk, ["example-org/extra"])
+    finally:
+        state.hub = original
+    put(desk, ["example-org/extra", "example-org/more"])
+    assert desk.fleet.rows("SELECT count(*) FROM hub.core_repo") == [(0,)]
+    answer = get(desk, counts_path(desk))
+    assert answer["repos"] == [
+        {"repo": "example-org/extra", "open": None},
+        {"repo": "example-org/more", "open": None},
+    ]
+    # no count at all: the total is no false zero
+    assert (answer["total"], answer["uncounted"]) == (None, 2)

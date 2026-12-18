@@ -3,6 +3,7 @@
 Status: Accepted (2026-12-11; the owner took the decisions of §9 as proposed, built as §10 says)
 Amended by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (2026-12-15, rule E-88): "the hub decides and the watching device carries the merge out" (§5, §10) becomes "the hub decides and merges itself"; the facts are read on the hub (work package P5), and the hub merges itself once it holds a write credential (P6, which waits for the owner's open decision D-1).
 The condition `criteria` is checked right before the merge call, by the pre-merge check under the merge lock (decision D-7 of ADR-1316).
+Amended by [ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md) (2026-12-17, the owner's decision): the user's hosted orchestrator sets a pull request's auto-merge for its user like the user (§1); every other session may only set `off`.
 Amended by [ADR-1471](1471-a-merge-queue-on-develop.md) (2026-12-17, section 3): a `merge_queue` rule active on the base allows no merge method, so the hub orders no direct merge there.
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-59](../KONZEPT.md#e-59), [E-32](../KONZEPT.md#e-32), [E-11](../KONZEPT.md#e-11), [E-05](../KONZEPT.md#e-05), [A2](../KONZEPT.md#a-2)
@@ -76,7 +77,7 @@ What exists and what this concept builds on:
   It wins
   over the task.
   A person sets it in the task's "Pull requests" tab, in the workgroup's pull request view or with the
-  agent tool (`pr auto-merge --task <t> --pr <n> on|off|inherit`); a session may only set `off`.
+  agent tool (`pr auto-merge --task <t> --pr <n> on|off|inherit`); a session may only set `off` (the hosted orchestrator sets it for its user, ADR-1528).
 - **Workgroup switch:** a workgroup setting `auto_merge_enabled` stops every auto-merge of the workgroup at once; task
   and pull request settings stay as they are.
 - The setting is a record of the platform, not a GitHub label: anyone with triage rights sets a label, also the

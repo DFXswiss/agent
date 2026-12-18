@@ -158,6 +158,12 @@ OPEN_PULL_GUARD = "open_pull_guard"
 the responsible task of an open pull request of a core repository whose session ended its turn or ended, unless the pull
 request waits for a named person (its label `waits-for:<login>`), and the device hands the hub's notice of the kind
 `pull`. Off, the job orders nothing and no notice of the kind is listed. No route is behind it."""
+PULL_SUPERVISION = "pull_supervision"
+"""The hub's supervision of unfinished pull request work (ADR-1490, `agent_hub.supervision`): the job
+`supervision.sweep` wakes a main session that ended its turn normally while a pull request its task changed after the
+newest input of a person lacks a clean review of its head, and shows the task as `blocked/pulls_unfinished` when that
+does not help. Off, the job reads and writes nothing; a wake ordered before is still listed and an escalation still
+shows until its task's next input of a person."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -185,6 +191,7 @@ FEATURES = (
     COORDINATOR_CHECK_TRIAGE,
     COORDINATOR_LIGHT_ON_PUSH,
     OPEN_PULL_GUARD,
+    PULL_SUPERVISION,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(
@@ -198,6 +205,7 @@ KIND_FEATURES: Mapping[str, str] = MappingProxyType(
         "milestone.profile": MILESTONES,
         "milestone.item": MILESTONES,
         "task.worklog": WORK_MANAGEMENT,
+        "sprint.profile": WORK_MANAGEMENT,
         "pr.fix_instruction": AUTO_FIX_CONFLICTS,
     }
 )

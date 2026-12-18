@@ -90,6 +90,11 @@ describe('the icon rail between md and lg', () => {
       expect(link).toHaveAttribute('title', label(id));
       // the name is exactly the label: a badge's number never joins it
       expect(link).toHaveAccessibleName(label(id)!);
+      // and the link's own text is exactly its label: a badge's number is visible text, which a link named by
+      // `aria-labelledby` must carry in its name (WCAG 2.5.3, axe `label-content-name-mismatch`), so the badges lie
+      // in a layer over the link, never in it
+      expect(link).toHaveTextContent(new RegExp(`^${label(id)}$`));
+      expect(within(link).queryByTestId(`shell.nav.${id}.badges`)).toBeNull();
       // a 44 px target, centred in the rail, the full row from `lg`
       expect(link).toHaveClass('min-h-11', 'min-w-11', 'justify-center', 'lg:justify-start', 'lg:px-4');
     }
@@ -98,12 +103,22 @@ describe('the icon rail between md and lg', () => {
   it('keeps the badges on the corner of the icon, from `lg` after the label', () => {
     rail('/o/o1/tasks');
     const community = screen.getByTestId('shell.nav.community.badges');
-    // anchored to the icon's wrapper (the icon's size), not to the whole link; from `lg` the wrapper dissolves
+    // anchored to a slot of the icon's size and place, not to the whole link; from `lg` the wrapper dissolves
     const anchor = screen.getByTestId('shell.nav.community.anchor');
     expect(anchor).toHaveClass('relative', 'inline-flex', 'lg:contents');
     expect(community.parentElement).toBe(anchor);
-    expect(within(anchor).getByTestId('shell.icon.community')).toBeInTheDocument();
+    expect(within(anchor).getByTestId('shell.nav.community.slot')).toHaveClass('h-5', 'w-5', 'shrink-0');
     expect(screen.getByTestId('shell.nav.community')).not.toHaveClass('relative');
+    // the slot's layer repeats the link's row over it, without taking a pointer, as a sibling of the link in its item
+    const link = screen.getByTestId('shell.nav.community');
+    const overlay = screen.getByTestId('shell.nav.community.overlay');
+    expect(overlay.parentElement).toBe(link.parentElement);
+    expect(link.parentElement).toHaveClass('relative');
+    expect(overlay).toHaveClass('pointer-events-none', 'absolute', 'inset-0', 'lg:px-3');
+    const row = ['flex', 'min-h-11', 'min-w-11', 'items-center', 'justify-center', 'gap-3', 'lg:justify-start'];
+    expect(link).toHaveClass(...row);
+    expect(overlay).toHaveClass(...row);
+    expect(within(overlay).getByTestId('shell.nav.community.anchor')).toBe(anchor);
     expect(community).toHaveClass('absolute', '-top-2', 'left-3', 'lg:static', 'lg:order-last', 'lg:ml-auto');
     // the number for the eye only, its phrase as the link's description
     const badge = within(community).getByTestId('shell.nav.community.badge');

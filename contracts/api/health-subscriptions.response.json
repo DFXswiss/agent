@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/health-subscriptions.response.json",
+  "title": "GET /v1/health/subscriptions response",
+  "description": "How many subscriptions of the one organization of the hub's setting AGENT_HUB_HEALTH_SUBSCRIPTION_ORG wait for their owner's login or check (03-api.md section 4.1, contracts/changes/HEALTH-SUBSCRIPTIONS.md): only the subscriptions released for that organization, never another organization's or a member's private one. Only for the internal monitor holding the dedicated read-only bearer token (AGENT_HUB_HEALTH_SUBSCRIPTION_TOKEN_SHA256); any other request is 401 unauthorized. Counts and fixed words only: no name, label, record ID, owner, device or organization ID. No fresh state is the error 503 unavailable.",
+  "type": "object",
+  "properties": {
+    "status": {
+      "enum": [
+        "ok",
+        "waiting"
+      ]
+    },
+    "checked_at": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "waiting": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "causes": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "properties": {
+          "cause": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$"
+          },
+          "blocker": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "cause",
+          "blocker",
+          "count"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "oldest_since": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "status",
+    "checked_at",
+    "waiting",
+    "causes",
+    "oldest_since"
+  ],
+  "additionalProperties": false
+}

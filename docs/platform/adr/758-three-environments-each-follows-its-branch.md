@@ -16,6 +16,7 @@ or two persons.
 Extended by [ADR-1065](1065-a38-test-and-review-protocol.md) (2026-12-12, decision of the owner): before every merge of
 the release pull request `staging` -> `main`, every heavy suite (started by hand or, in `DFXswiss/agent`, by the release gate, ADR-1065 section 8), a release review and the Cloudflare
 security review have passed on its head.
+In `DFXswiss/agent` the push to `staging` runs those heavy suites as one run of `release suites`, with the release gate's start as the fallback ([ADR-1065](1065-a38-test-and-review-protocol.md) section 9).
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no

@@ -10,7 +10,8 @@
 #
 # The states of an item, on the head and with the deciding run (or comment) as its link: a heavy suite without a counted
 # run is `pending` ("not started - the release gate starts it on the next event"), its newest counted run queued,
-# waiting or in progress is `pending` ("running (attempt N)"), a newest run that succeeded with every job of its latest
+# waiting or in progress is `pending` ("running (attempt N)"; for a suite the release suites call: "queued (attempt N)"
+# or "running (attempt N): D of J jobs done, F not passed"), a newest run that succeeded with every job of its latest
 # attempt succeeded is `success`, anything else (failure, cancelled, timed out, skipped, a job that did not succeed) is
 # `failure` ("failed: <conclusion>; start a new run by hand"). A record kind without any entry is `pending` ("not
 # recorded yet"), one that passes the record rule below is `success`, a `fail` or a blocked entry is `failure` with its
@@ -40,21 +41,32 @@
 # stays forgeable by a workflow a branch adds, as above.
 #
 # It starts the heavy suites (owner's words of 2026-12-16, overriding ADR-863 and ADR-902 for the newest staging head:
-# "das scheint mir ein fehler zu sein" on suites that wait for a person): every judging run reads the head of staging
-# and dispatches each heavy suite that has no counted run at that head yet (`POST .../dispatches`, ref staging, with
-# the workflow token, whose dispatches GitHub runs), then waits until that run shows at the head, so the next judging
-# run sees it and no suite starts twice for one head. A newer staging head gets its own runs, and a suite run of an
-# older head is cancelled by the newer run of the same suite in its group `<suite>-refs/heads/staging`. It reads the
-# release pull request, the workflow runs of the head, the statuses of the head and the comments through the API,
-# checks out nothing and runs no code of the pull request. Each suite runs as its own workflow run, so no two suites
-# share a group and none cancels another.
+# "das scheint mir ein fehler zu sein" on suites that wait for a person). A staging head that holds
+# platform-release-suites.yml (`release suites`) gets them from the push run of that workflow, which calls each heavy
+# suite as a reusable workflow on exactly the pushed commit: a push run of the head commit shows in the Checks of the
+# release pull request, so every job of every suite is seen there natively - queued, running, its duration, its result
+# (cancelled included) and its log - and a push by a person starts `workflow_run` events, so the gate judges at once.
+# A run the workflow token dispatched shows in no pull request's Checks and starts no such event (DFXswiss/agent#1434,
+# head fa7047f: seven statuses stood pending after the suites had ended). Every judging run reads the head of staging;
+# with that workflow it waits up to APPEAR_SECONDS for its run at the head and dispatches it (`POST .../dispatches`,
+# ref staging) only when none shows, so no suite starts twice for one head. A head without that workflow (from before
+# it) gets each heavy suite without a counted run dispatched on its own, as before. After each dispatch it waits until
+# that run shows at the head, so the next judging run sees it. A newer staging head gets its own runs: the newer run of
+# the release suites replaces the older in its group `release suites-refs/heads/staging`, and each called or own run of
+# a suite replaces the older run of that suite in its group `<suite>-refs/heads/staging`. It reads the release pull
+# request, the workflow runs of the head and their jobs, the statuses of the head, the comments and whether the head
+# holds the release suites' file through the API, checks out nothing and runs no code of the pull request. No two
+# suites share a group, so none cancels another.
 #
 # When it judges: (a) the release pull request staging -> main of this repository is opened, reopened, synchronized,
 # edited or marked ready; (b) a comment on a pull request is created, edited or deleted whose body holds the record
 # marker, or held it before the edit (`changes.body.from`, so editing the marker out of a record judges again); (c) a
-# run of one of the six workflows on staging of this repository is requested, in progress or completed, also a run that
-# names no pull request (a manual run), so a suite shows `running` while it runs; (d) a person dispatches it on main
-# (Actions -> release gate -> Run workflow, branch main); (e) the schedule, four times an hour off the full hour on the
+# run of one of the seven workflows (the six it judges and the release suites) on staging of this repository is
+# requested, in progress or completed, also a run that names no pull request (a manual run), so a suite shows `running`
+# while it runs; (d) a dispatch on main - by a person (Actions -> release gate -> Run workflow, branch main), or by the
+# job `report <suite>` of the release suites right after that suite ended, only when the file of main names the
+# release suites, so its status follows at once; (e) the
+# schedule, four times an hour off the full hour on the
 # default branch, because GitHub does not promise a `workflow_run` event for a run that the workflow token dispatched,
 # so a suite the gate started is normally judged within about 15 minutes after it ended; GitHub may delay or drop a
 # scheduled run (the status then stays pending), and a dispatch of the gate on main judges at once. Every other event
@@ -81,8 +93,8 @@
 # compared with the newest status of the context on the head; the link of an item is its deciding run, its comment or
 # the workflow's page, so a newer run that now decides is posted even with the same text, while the overall status
 # links this evaluation's own run and compares no link), so no run re-posts an unchanged status; their texts are
-# built from fixed words, workflow names, conclusions, attempt numbers and comment IDs only, never from a comment, a
-# title or a branch name. A judging run that breaks sets the overall `release gate` to `pending` ("could
+# built from fixed words, workflow names, conclusions, attempt numbers, job counts and comment IDs only, never from a
+# comment, a title or a branch name. A judging run that breaks sets the overall `release gate` to `pending` ("could
 # not judge this head"), which blocks the merge (fail closed). The status belongs to the commit, so a newer head starts
 # without one: a missing required status blocks the merge as well.
 #
@@ -90,7 +102,12 @@
 # platform-runner with platform-guest-linux, platform-web, platform-web-e2e) the newest run of the workflow file at
 # that head SHA among the runs of event `push` or `workflow_dispatch` of this repository decides (a `pull_request` run
 # runs the workflow file of another branch and never counts; a newer queued, running or cancelled run is never passed
-# over for an older green one). The head must be staging of this repository (compared with case).
+# over for an older green one). The head must be staging of this repository (compared with case). For a heavy suite a
+# run of the release suites at that head (push or dispatch of this repository on staging, compared with case) counts as
+# well, and the newest of both decides: there the suite's jobs `<suite> / ...` of the latest attempt decide once the
+# suite ended (its job `report <suite>` started, or the run ended) - while it runs the status shows `queued` or how many
+# of its jobs are done and how many did not pass - and a failed or cancelled job links its own log. A re-run of failed
+# jobs is a new attempt of the same run and is judged again.
 #
 # Records: a record is a comment on the pull request that holds exactly one `<!-- A38-RELEASE-RECORD:v1
 # {"kind":"release-review"|"cloudflare-security-review","head":"<40-char sha>","result":"pass"|"fail"} -->` with exactly
@@ -122,7 +139,7 @@ on:
   issue_comment:
     types: [created, edited, deleted]
   workflow_run:
-    workflows: [platform-static, platform-pr-check, test, platform-runner, platform-web, platform-web-e2e]
+    workflows: [platform-static, platform-pr-check, test, platform-runner, platform-web, platform-web-e2e, release suites]
     types: [requested, in_progress, completed]
   workflow_dispatch:
   schedule:
@@ -198,6 +215,12 @@ jobs:
           SELF = "platform-release-gate.yml"
           JOB = "release gate run"
           BRANCH = "staging"
+          # the heavy suites of a staging head as called workflows of one push run (platform-release-suites.yml): its
+          # jobs show in the Checks of the release pull request; a suite's jobs are `<suite> / ...`, and the job
+          # `report <suite>` starts only after the suite ended
+          SUITES = "platform-release-suites.yml"
+          SUITES_PATH = ".github/workflows/platform-release-suites.yml"
+          BEGUN = ("in_progress", "completed")
           POLL_SECONDS = 15
           APPEAR_SECONDS = 120
           PASSED_OVER = ("skipped", "cancelled")
@@ -351,6 +374,18 @@ jobs:
               ]
 
 
+          def release_runs(repo, head):
+              """The runs of the release suites that count at `head`: a push or a dispatch of this repository on staging
+              (compared with case) at exactly that commit."""
+              return [run for run in counted_runs(repo, SUITES, head) if run.get("head_branch") == BRANCH]
+
+
+          def suite_runs(repo, workflow, head, release):
+              """Every run that counts for a heavy suite at `head`: a run of its own workflow, or a run of the release
+              suites (`release`, read once per head), which calls it and is marked `called`."""
+              return counted_runs(repo, workflow, head) + [{**run, "called": True} for run in release]
+
+
           def own_run():
               run_id = os.environ.get("RUN_ID", "")
               if not run_id.isdigit():
@@ -418,36 +453,83 @@ jobs:
                   check_superseded(repo)
 
 
+          def has_suites_file(repo, head):
+              """Whether the staging head holds the release suites' workflow (a head from before it has none: its
+              suites are started one by one, as before)."""
+              try:
+                  api(f"repos/{repo}/contents/{SUITES_PATH}?ref={head}")
+              except subprocess.CalledProcessError as error:
+                  if not NOT_FOUND.search(error.stderr or ""):
+                      raise
+                  return False
+              return True
+
+
+          def appear_deadline():
+              return time.monotonic() + int(os.environ.get("APPEAR_SECONDS", str(APPEAR_SECONDS)))
+
+
+          def start(repo, workflow, head, shows):
+              """Dispatch `workflow` on staging and wait until its run shows at the head (`shows`), so the next judging
+              run sees it; False when staging moved meanwhile (the next judging run starts the newer head's runs)."""
+              check_superseded(repo)
+              print(f"release gate: starting {workflow} on {BRANCH} {head}")
+              gh("api", "-X", "POST", f"repos/{repo}/actions/workflows/{workflow}/dispatches", "-f", f"ref={BRANCH}")
+              deadline = appear_deadline()
+              while not shows():
+                  if api(f"repos/{repo}/branches/{BRANCH}")["commit"]["sha"] != head:
+                      print(f"release gate: {BRANCH} moved after the start of {workflow}; the next run judges")
+                      return False
+                  if time.monotonic() >= deadline:
+                      raise RuntimeError(f"the started run of {workflow} does not show at {head}")
+                  time.sleep(poll_seconds())
+              return True
+
+
           def start_suites(repo):
               """Start every heavy suite that has no counted run at the newest staging head (owner's words of
-              2026-12-16), once per head: after the dispatch wait until its run shows at the head, so the next judging
-              run sees it; a staging head that moved meanwhile gets its runs from the next judging run."""
+              2026-12-16), once per head. A head with the release suites' workflow gets them from the push run of that
+              workflow, which shows every job in the release pull request's Checks: the gate waits for that run and
+              dispatches the workflow only when no run of it shows in time (a push GitHub started no workflow for). A
+              head without it gets each missing suite's own workflow, as before."""
               head = api(f"repos/{repo}/branches/{BRANCH}")["commit"]["sha"]
               if not SHA.fullmatch(head or ""):
                   raise RuntimeError(f"the head of {BRANCH} is no commit")
+              if release_runs(repo, head) or all(counted_runs(repo, workflow, head) for workflow in HEAVY):
+                  return
+              if has_suites_file(repo, head):
+                  deadline = appear_deadline()
+                  while not release_runs(repo, head):
+                      if time.monotonic() >= deadline:
+                          start(repo, SUITES, head, lambda: release_runs(repo, head))
+                          return
+                      time.sleep(poll_seconds())
+                      check_superseded(repo)
+                  return
               for workflow in HEAVY:
                   if counted_runs(repo, workflow, head):
                       continue
-                  check_superseded(repo)
-                  print(f"release gate: starting {workflow} on {BRANCH} {head}")
-                  gh("api", "-X", "POST", f"repos/{repo}/actions/workflows/{workflow}/dispatches", "-f", f"ref={BRANCH}")
-                  deadline = time.monotonic() + int(os.environ.get("APPEAR_SECONDS", str(APPEAR_SECONDS)))
-                  while not counted_runs(repo, workflow, head):
-                      if api(f"repos/{repo}/branches/{BRANCH}")["commit"]["sha"] != head:
-                          print(f"release gate: {BRANCH} moved after the start of {workflow}; the next run judges")
-                          return
-                      if time.monotonic() >= deadline:
-                          raise RuntimeError(f"the started run of {workflow} does not show at {head}")
-                      time.sleep(poll_seconds())
+                  if not start(repo, workflow, head, lambda: counted_runs(repo, workflow, head)):
+                      return
 
 
-          def suite_item(repo, workflow, name, context, head):
+          def jobs_of(repo, run, cache):
+              """The jobs of the latest attempt of a run, read once per run and evaluation."""
+              key = (run["id"], run.get("run_attempt"))
+              if key not in cache:
+                  cache[key] = lines(f"repos/{repo}/actions/runs/{run['id']}/jobs?filter=latest&per_page=100", ".jobs[] | tojson")
+              return cache[key]
+
+
+          def suite_item(repo, workflow, name, context, head, release, cache):
               """The item of a light workflow or heavy suite at `head`: the newest counted run decides."""
               page = f"{os.environ.get('SERVER', 'https://github.com')}/{repo}/actions/workflows/{workflow}"
-              runs = counted_runs(repo, workflow, head)
+              runs = suite_runs(repo, workflow, head, release)
               if not runs:
                   return item(name, context, "pending", NOT_STARTED, page)
               run = max(runs, key=lambda entry: entry["id"])
+              if run.get("called"):
+                  return called_item(repo, run, name, context, cache)
               url = run.get("html_url") or page
               attempt = run.get("run_attempt") or 1
               if run.get("status") != "completed":
@@ -460,6 +542,32 @@ jobs:
               for job in jobs:
                   if job.get("conclusion") != "success":
                       return item(name, context, "failure", f"failed: {job.get('conclusion')}; {RERUN}", url)
+              return item(name, context, "success", f"passed (attempt {attempt})", url)
+
+
+          def called_item(repo, run, name, context, cache):
+              """The item of a heavy suite that the release suites' run calls: its jobs `<name> / ...` decide once the
+              suite ended - the job `report <name>`, which needs the suite, started, or the run ended - and a failed
+              job links its own log."""
+              url = run.get("html_url") or ""
+              attempt = run.get("run_attempt") or 1
+              jobs = jobs_of(repo, run, cache)
+              mine = [job for job in jobs if str(job.get("name") or "").startswith(f"{name} / ")]
+              reported = [job for job in jobs if job.get("name") == f"report {name}" and job.get("status") in BEGUN]
+              if run.get("status") != "completed" and not reported:
+                  started = [job for job in mine if job.get("status") in BEGUN]
+                  if not started:
+                      return item(name, context, "pending", f"queued (attempt {attempt})", url)
+                  done = [job for job in mine if job.get("status") == "completed"]
+                  failed = [job for job in done if job.get("conclusion") != "success"]
+                  text = f"running (attempt {attempt}): {len(done)} of {len(mine)} jobs done, {len(failed)} not passed"
+                  return item(name, context, "pending", text, url)
+              if not mine:
+                  return item(name, context, "failure", f"failed: {run.get('conclusion') or 'no job'}; {RERUN}", url)
+              for job in mine:
+                  if job.get("conclusion") != "success":
+                      text = f"failed: {job.get('conclusion')}; {RERUN}"
+                      return item(name, context, "failure", text, job.get("html_url") or url)
               return item(name, context, "success", f"passed (attempt {attempt})", url)
 
 
@@ -539,8 +647,12 @@ jobs:
           def judge(repo, pull, allowed):
               """Every item of the head and the overall verdict."""
               head = pull["head"]["sha"]
-              items = [suite_item(repo, workflow, name, None, head) for workflow, name in LIGHT.items()]
-              items += [suite_item(repo, workflow, name, f"{CONTEXT} / {name}", head) for workflow, name in HEAVY.items()]
+              release, cache = release_runs(repo, head), {}
+              items = [suite_item(repo, workflow, name, None, head, (), cache) for workflow, name in LIGHT.items()]
+              items += [
+                  suite_item(repo, workflow, name, f"{CONTEXT} / {name}", head, release, cache)
+                  for workflow, name in HEAVY.items()
+              ]
               items += record_items(repo, pull, allowed)
               verdict = overall(repo, pull, items)
               for entry in [*items, verdict]:

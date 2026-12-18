@@ -262,16 +262,18 @@ RULES: tuple[TableRule, ...] = (
     # own type refers to them
     TableRule("issue_type", ORG_ROWS),
     TableRule("topic_type", ORG_ROWS),
+    # the boards of the org's topics (ADR-906 section 3): a column refers to its board, a status of a column to both and
+    # to the workflow's status; before the task rows, because a task's sprint refers to a sprint of a board
+    TableRule("board", ORG_ROWS),
+    TableRule("board_column", ORG_ROWS),
+    TableRule("board_column_status", ORG_ROWS),
+    # the sprints of the org's boards (ADR-906 section 4): after their board, before the task rows that name them
+    TableRule("sprint", ORG_ROWS),
     TableRule("task", ORG_ROWS),
     # the keys of the org's topics (ADR-906 section 2): after the task rows they name; exported keys keep their
     # numbers, so each topic's counter continues
     TableRule("topic_key_counter", ORG_ROWS),
     TableRule("task_key", ORG_ROWS),
-    # the boards of the org's topics (ADR-906 section 3): a column refers to its board, a status of a column to both and
-    # to the workflow's status
-    TableRule("board", ORG_ROWS),
-    TableRule("board_column", ORG_ROWS),
-    TableRule("board_column_status", ORG_ROWS),
     # the numbering of the org's tasks (ADR-095 section 1): exported rows keep their numbers, so the counter continues
     TableRule("task_counter", ORG_ROWS),
     # the combination each task of the org was created with (ADR-1027): it stays the task's for its whole life
@@ -297,6 +299,9 @@ RULES: tuple[TableRule, ...] = (
     # the notices of the org's monitors to their owner's hosted orchestrator (ADR-940 section 7, migration
     # 20261211195311_monitor_notice)
     TableRule("monitor_notice", TASK_ROWS),
+    # the restart prompts and dead-man messages of the org's monitors (ADR-1495, migration
+    # 20261217171500_monitor_message); a person's test message has no task and belongs to no organization's export
+    TableRule("monitor_message", TASK_ROWS),
     # the links between the org's tasks (ADR-455 section 4): both tasks are the org's, after the task rows
     TableRule("task_link", ORG_ROWS),
     # the tasks a person pinned to the top of "Who started whom" (ADR-715), open and ended ones: the org's rows
@@ -343,6 +348,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("merge_obligation", WG_ROWS, append_only=True),
     TableRule("merge_obligation_step", OBLIGATION_ROWS, append_only=True),
     TableRule("merge_review", WG_ROWS, append_only=True),
+    # the hub's supervision of a task's unfinished pull request work: every wake, delivery, escalation and clearing
+    # (ADR-1490, migration 20261217164326_task_supervision), append-only (E-66)
+    TableRule("task_supervision", ORG_ROWS, append_only=True),
     # the dedicated Macs the org's workgroups booked and who held them (ADR-1106, migration 20261214091252_mac_booking):
     # the booking before its holders (foreign key); a holder is a session and task of the booking's workgroup, so it is
     # selected by its task. Ended and void bookings and every past holder are rows too (E-66).
@@ -416,6 +424,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("agent_profile", "org_id = %(org)s"),
     # the org's role models and preselected task handling (ADR-1012 section 4)
     TableRule("org_task_handling", "org_id = %(org)s"),
+    # the org's list of repositories of the open pull request overview (ADR-1516 section 1)
+    TableRule("core_pull_overview", "org_id = %(org)s"),
     TableRule("credential_notice", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     TableRule("device_request", USER_ROWS),
     TableRule("device_response", "request_id IN (SELECT id FROM hub.device_request WHERE user_id = ANY(%(users)s))"),

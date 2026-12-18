@@ -1,0 +1,9 @@
+{
+  "repos": [
+    { "repo": "example-org/app", "open": 12 },
+    { "repo": "example-org/docs", "open": 0 },
+    { "repo": "example-org/unread", "open": null }
+  ],
+  "total": 12,
+  "uncounted": 1
+}

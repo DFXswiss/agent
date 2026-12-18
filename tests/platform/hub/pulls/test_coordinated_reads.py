@@ -1,0 +1,112 @@
+"""ADR-1516 section 2: for coordination a repository the hub reads only for the overview (`hub.core_repo.coordinated`
+false) is what an unlisted one is. So every statement of the hub that takes a listed core repository
+(`unlisted_at IS NULL` on a `hub.core_repo` row) also reads `coordinated` - except the reader's own modules, which list,
+read and count exactly those repositories too (`READER`).
+
+A net, not a proof: it reads the string constants of each statement of every module of `agent_hub` (an assignment, a
+return or an expression, with its f-strings and concatenations), so a new coordination reader that `develop` brings in
+fails here until it reads `coordinated` as well, or is named here with its reason."""
+
+from __future__ import annotations
+
+import ast
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[4] / "src" / "agent_hub"
+READER = {
+    "pulls/store.py": "the reader's list of the repositories it reads, every listed one (ADR-1137 sections 2 and 3)",
+    "pulls/handoff.py": "the webhook hand-off writes every listed repository the reader reads (ADR-1137 section 3)",
+    "pulls/sync.py": "the job that writes the reader's list itself, with `coordinated` (ADR-1516 section 2)",
+    "pulls/overview.py": "the counts of the overview, which take the repositories of the setting (ADR-1516 section 3)",
+}
+"""The modules that take every listed repository on purpose, with their reason."""
+
+
+ALIAS = re.compile(r"\bhub\.core_repo\s+(?:AS\s+)?([A-Za-z_]\w*)", re.IGNORECASE)
+"""The alias a statement gives a `hub.core_repo` row (`hub.core_repo r`, `hub.core_repo AS repo`)."""
+
+
+def _own_parts(node: ast.stmt) -> list[ast.AST]:
+    """The expressions of a statement itself, without the statements of its body: the target and value of an
+    assignment, and the header of a compound statement (`for row in c.execute(...)`, `with ...`, `if ...`, `while`)."""
+    parts: list[ast.AST] = []
+    for _, value in ast.iter_fields(node):
+        for item in value if isinstance(value, list) else [value]:
+            if isinstance(item, ast.AST) and not isinstance(item, ast.stmt):
+                parts.append(item)
+    return parts
+
+
+def _strings(node: ast.stmt) -> str:
+    return " ".join(
+        item.value
+        for part in _own_parts(node)
+        for item in ast.walk(part)
+        if isinstance(item, ast.Constant) and isinstance(item.value, str)
+    )
+
+
+def takes_listed_rows(text: str) -> bool:
+    """Whether the strings of one statement take a listed `hub.core_repo` row without reading `coordinated`."""
+    if "core_repo" not in text or "coordinated" in text:
+        return False
+    aliases = {alias.lower() for alias in ALIAS.findall(text)} | {"r"}
+    for alias in re.findall(r"\b([A-Za-z_]\w*)\.unlisted_at\s+IS\s+NULL", text, re.IGNORECASE):
+        if alias.lower() in aliases:
+            return True
+    bare = re.search(r"(?<![\w.])unlisted_at\s+IS\s+NULL", text, re.IGNORECASE) is not None
+    selects = re.search(r"\bFROM\s+hub\.core_repo\b", text, re.IGNORECASE) is not None
+    return bare and selects and "core_branch" not in text
+
+
+def statements_without_coordinated(root: Path = ROOT) -> list[str]:
+    """`module:line` of every statement that takes a listed `hub.core_repo` row without reading `coordinated`."""
+    found: list[str] = []
+    for path in sorted(root.rglob("*.py")):
+        module = path.relative_to(root).as_posix()
+        if module in READER:
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.stmt) and takes_listed_rows(_strings(node)):
+                found.append(f"{module}:{node.lineno}")
+    return sorted(set(found))
+
+
+def test_every_reader_of_listed_core_repositories_reads_coordinated() -> None:
+    assert statements_without_coordinated() == []
+
+
+def test_the_reader_modules_exist() -> None:
+    assert sorted(module for module in READER if not (ROOT / module).is_file()) == []
+
+
+def test_the_scan_finds_a_statement_without_coordinated(tmp_path: Path) -> None:
+    (tmp_path / "late.py").write_text(
+        'A = "SELECT p.id FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id WHERE r.unlisted_at IS NULL"\n'
+        'B = "SELECT id FROM hub.core_repo WHERE unlisted_at IS NULL AND coordinated"\n'
+        'C = "SELECT id FROM hub.core_branch b WHERE b.unlisted_at IS NULL"\n'
+        'def f(c):\n    return c.execute(f"SELECT id FROM hub.core_repo WHERE org_id = {1} AND unlisted_at IS NULL")\n',
+        encoding="utf-8",
+    )
+    assert statements_without_coordinated(tmp_path) == ["late.py:1", "late.py:5"]
+
+
+def test_the_scan_reads_headers_of_compound_statements_and_every_alias(tmp_path: Path) -> None:
+    """Review 1 of the merged #1516: a statement in the header of `for`, `with`, `if` or `while`, and an alias other
+    than `r` (also next to `hub.core_branch`), are found too; a statement inside the body is found once, at its line."""
+    (tmp_path / "late.py").write_text(
+        "def f(c):\n"
+        '    for row in c.execute("SELECT id FROM hub.core_repo WHERE unlisted_at IS NULL"):\n'
+        "        pass\n"
+        '    with c.execute("SELECT 1 FROM hub.core_repo repo WHERE repo.unlisted_at IS NULL") as cur:\n'
+        "        pass\n"
+        '    if c.execute("SELECT 1 FROM hub.core_repo AS cr JOIN hub.core_branch b ON b.repo_id = cr.id"\n'
+        '                 " WHERE cr.unlisted_at IS NULL"):\n'
+        '        x = "SELECT 1 FROM hub.core_repo r WHERE r.unlisted_at IS NULL AND r.coordinated"\n'
+        '    while c.execute("SELECT 1 FROM hub.core_branch b WHERE b.unlisted_at IS NULL"):\n'
+        "        pass\n",
+        encoding="utf-8",
+    )
+    assert statements_without_coordinated(tmp_path) == ["late.py:2", "late.py:4", "late.py:6"]

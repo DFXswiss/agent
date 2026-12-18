@@ -1,6 +1,7 @@
 # ADR-1517: No open pull request without a working session
 
 Status: Proposed (2026-12-17); amends [ADR-320](320-hosted-orchestrator.md) §3 (two reads more for the orchestrator), [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) P4 (a third kind of the hub's notices) and [ADR-1299](1299-no-work-for-a-device-below-the-minimum-runner-version.md) (runner version 4).
+Amended by [ADR-1490](1490-the-hub-supervises-unfinished-pull-request-work.md) §5: a head the supervision woke or escalated is skipped (section 5).
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-76](../KONZEPT.md#e-76), [E-83](../KONZEPT.md#e-83), [E-88](../KONZEPT.md#e-88), [E-89](../KONZEPT.md#e-89)
 - Deviates from DESIGN.md: no
@@ -60,7 +61,19 @@ The owner answered the orchestrator's finding that open draft pull requests of D
 ### 4. The orchestrator reads which task answers for a pull request
 
 - `pr show` and `pr list` run in a session (`agent_platform.relay.SESSION_ALLOWED`): both only read (`GET`), which the hub and the runner already admit for the orchestrator's agent; `pr link`, `unlink`, `fix-conflicts` and `auto-fix` stay refused.
+  Since [ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md) the session's deny-list `relay.SESSION_REFUSED` replaces that allow-list, and the hosted orchestrator runs every `pr` command its user may run.
 - `task list --org` with a filter the tool applies (`--search`, a sealed field such as `--repo`, a custom field) reads every page of each workgroup's list (`agent_platform.sessions.filtered_here`); a list without one keeps its bound.
+
+### 5. Amendment by ADR-1490: a head the supervision woke or escalated is the supervision's
+
+- The owner's decision of 2026-12-17 (option A) keeps this guard and the supervision of unfinished pull request work of [ADR-1490](1490-the-hub-supervises-unfinished-pull-request-work.md) with both switches, and lets neither wake a session twice for one head.
+- While the switch `pull_supervision` is on, the guard leaves a pull request alone at a head for which the supervision of any task has a `woken` or `escalated` row naming that pull request's row at exactly that head (`hub.task_supervision`), whatever row is that task's newest; the step is `left` with the reason `supervision`, and no order and no audit row is written for it.
+- Any task, not only the responsible one: the supervision wakes the task that moved the head after a person's input, which may be another task than the one that created the pull request (section 1).
+- The skip is per head: a new head is decided again, unless the supervision woke or escalated that head too.
+- The guard reads those rows only under the pull request's lock (`PULL_LOCK` of `agent_hub.supervision.facts`, a transaction-level advisory lock keyed by the pull request's row), which it tries after the task's row and never waits for; the supervision takes the same lock before it reads the guard's orders, so two decisions of one pull request for different tasks never both wake a session.
+  A held lock makes the step `busy`, decided on the next pass; ADR-1490 §5 describes the lock order and the converse rule of the supervision.
+- With the switch `pull_supervision` off the guard reads no row of the supervision and acts as this ADR describes, whatever rows exist.
+- With the switch `pull_supervision` off the guard takes no lock of the pull request (`PULL_LOCK`) either.
 
 ## Consequences
 

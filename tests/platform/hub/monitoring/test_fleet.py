@@ -289,6 +289,14 @@ def test_the_fleet_serves_the_figures_of_the_shared_fixture(watch: Watch, monkey
     }
     assert (summary["active_vms"], summary["active_sessions"]) == (3, 1)
     assert found["summary"] == summary
+    # the hardware of the listed devices: sums of what each reported, never a share
+    reported = [item["capacity"]["cpus"] for item in found["devices"] if item["capacity"].get("cpus", 0) > 0]
+    assert found["hardware_total"]["devices"] == len(found["devices"])
+    assert (found["hardware_total"]["cpus"], found["hardware_total"]["cpus_devices"]) == (
+        sum(reported) or None,
+        len(reported),
+    )
+    assert set(fixture["hardware_total"]) == set(found["hardware_total"])
     assert ids["removed"] not in devices
     # the agent VM's fresh memory sample raised an alarm; the foreign VM's is stale and counts no more
     watch.sample("vm", ids["agent"], watch.own, age=1, memory=MEMORY)
@@ -298,7 +306,46 @@ def test_the_fleet_serves_the_figures_of_the_shared_fixture(watch: Watch, monkey
     cut = read(reader)
     assert (len(cut["devices"]), len(cut["vms"])) == (1, 1)
     assert cut["summary"] == {**summary, "memory_alarms": 1}
+    assert cut["hardware_total"]["devices"] == 1  # the listed devices after the cap, unlike the summary
     assert fixture["summary"]["memory_alarms"] == 1
+
+
+def test_the_hardware_total_sums_the_cores_and_ram_of_the_listed_devices() -> None:
+    """`hardware_total`: the logical CPUs and the installed RAM of the listed devices, each summed over the devices that
+    reported it above zero; a device without a figure (or a malformed one, which `Capacity.of` makes 0) adds nothing
+    and is not counted, and a sum is null while no device reported it. The owner's nine devices: 212 logical cores and
+    1376 GiB."""
+    pairs = [(28, 96), (28, 96), (18, 64), (18, 64), (18, 128), (18, 128), (12, 32), (36, 256), (36, 512)]
+    nine = [{"capacity": {"cpus": cpus, "memory_total_mib": gib * 1024}} for cpus, gib in pairs]
+    assert fleet.hardware_total(nine) == {
+        "devices": 9,
+        "cpus": 212,
+        "cpus_devices": 9,
+        "memory_total_mib": 1376 * 1024,
+        "memory_devices": 9,
+    }
+    unknown: list[dict[str, Any]] = [{"capacity": {}}, {"capacity": {"cpus": 0, "memory_total_mib": 0}}]
+    assert fleet.hardware_total([*nine[:2], *unknown]) == {
+        "devices": 4,
+        "cpus": 56,
+        "cpus_devices": 2,
+        "memory_total_mib": 192 * 1024,
+        "memory_devices": 2,
+    }
+    assert fleet.hardware_total(unknown) == {
+        "devices": 2,
+        "cpus": None,
+        "cpus_devices": 0,
+        "memory_total_mib": None,
+        "memory_devices": 0,
+    }
+    assert fleet.hardware_total([]) == {
+        "devices": 0,
+        "cpus": None,
+        "cpus_devices": 0,
+        "memory_total_mib": None,
+        "memory_devices": 0,
+    }
 
 
 def test_active_work_is_apart_from_the_inventory(watch: Watch) -> None:

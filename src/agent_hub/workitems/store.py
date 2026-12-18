@@ -48,6 +48,7 @@ from agent_hub.errors import HubError
 from agent_hub.orgs import rights
 from agent_hub.tasks.fields import topic_known
 from agent_hub.workitems.codes import BUILT_IN, COLORS, CUSTOM, ICONS, LEVELS
+from agent_hub.workplan.locks import lock_sprints
 
 Connection = psycopg.Connection[Any]
 LIVE_TYPES, STORED_TYPES = 50, 100
@@ -81,6 +82,11 @@ RANK_FIELD = "rank"
 KEY_FIELDS = frozenset({"topic_id", "parent_id"})
 """The fields whose write can give the task another topic - its own, or its parent's that a sub-task follows - and so
 end or assign a key (the trigger `task_key_assign`): only a request that names one of them takes `KEY_LOCK`."""
+SPRINT_FIELDS = frozenset({"sprint_id", "parent_id", "issue_type", "type_id"})
+"""The fields whose write can put a task into a sprint - its own sprint, the parent whose sprint a sub-task follows, or
+the type that makes a task with a parent a sub-task (ADR-906 section 4, WM-07): only a request that names one of them
+takes `SPRINT_LOCK` (`agent_hub.workplan.locks`). A reopen puts no task into a sprint (the trigger
+`task_reopen_sprint` takes a sub-task too to the backlog), so a write of the status takes no lock of the sprints."""
 LOCK_ORDER = """The one order of the locks of every writer of a task's hierarchy and keys (ADR-906 section 2,
 "Concurrent writes"); the routes, the triggers and the migration cite it here.
 
@@ -91,12 +97,17 @@ LOCK_ORDER = """The one order of the locks of every writer of a task's hierarchy
 2b. `RANK_LOCK` of the task's organization (`agent_hub.boards.ranks`, ADR-906 section 3) - only for a move: a write of
    `rank` and a move of many tasks (`POST /v1/tasks/rank`, before the rows it moves); no insert takes it (the trigger
    `task_rank_assign` ranks a new task on its organization's task counter row, which the insert locks already);
+2c. `SPRINT_LOCK` of the task's organization (`agent_hub.workplan.locks`, ADR-906 section 4) - only for a write of a
+   field of `SPRINT_FIELDS` and for every act on a sprint (create, start, complete, archive, unarchive: before the
+   sprint's row and the rows of the tasks it moves); a board write that settles its board's sprints takes it after the
+   configuration lock (`CONFIG_LOCK`) and before the board's row; no insert of a task takes it;
 3. the base's own order of `agent_hub.events.store.append_events`: organization rows (`FOR SHARE`), the creation lock of
-   a task, `scope_head` rows; then the rows of tasks (`FOR UPDATE`, the task first, the sub-tasks the trigger
+   a task, `scope_head` rows; then the rows of tasks (`taskstate.ROW_LOCK`, the task first, the sub-tasks the trigger
    `task_subtask_topic` moves after it);
 4. the global audit lock (`agent_hub.audit.chain.AUDIT_LOCK`), always last: `append_audit` takes it for every audit row.
 
-A path takes 1, 2 and 2b first in its transaction, before anything of 3 and 4: the fields route (`lock_fields`, before
+A path takes 1, 2, 2b and 2c first in its transaction, before anything of 3 and 4 (a sprint act's own rows - the
+sprint, then the tasks it moves, in the order of their IDs - are rows of 3): the fields route (`lock_fields`, before
 the task's row), the create of a task with a topic (`lock_create`, before `append_events`), a start of keys
 (`lock_keys`, before its reads and its audit row) and a move of many tasks (`agent_hub.boards.ranks.move_many`, before
 the rows it moves). The triggers `task_tree` and `task_key_assign` take 1 and 2 as well, for every writer; for a path
@@ -486,6 +497,10 @@ def concurrent() -> Iterator[None]:
         name = error.diag.constraint_name or ""
         if name == "task_key_exhausted":
             raise HubError("conflict", detail={"reason": KEYS_EXHAUSTED}) from None
+        if name == "task_sprint_closed":
+            # the guard of last resort of the trigger `task_tree_sprint` (ADR-906 section 4, WM-07): a sprint that
+            # takes no tasks; the routes refuse it before, under the organization's lock of its sprints
+            raise HubError("conflict", detail={"reason": "state"}) from None
         if name.startswith("task_tree"):
             raise HubError("conflict", detail={"reason": "hierarchy"}) from None
         raise
@@ -500,7 +515,7 @@ def lock_fields(connection: Connection, names: Iterable[str], place: tuple[UUID,
     so no caller without the right takes a lock of a foreign workgroup or organization. `place` is the task's
     `(workgroup, organization)` as that check read it (`writable`; neither ever changes), not read again."""
     named = set(names)
-    if not named & (HIERARCHY_FIELDS | {RANK_FIELD}):
+    if not named & (HIERARCHY_FIELDS | {RANK_FIELD} | SPRINT_FIELDS):
         return
     wg, org = place
     if named & HIERARCHY_FIELDS:
@@ -509,6 +524,8 @@ def lock_fields(connection: Connection, names: Iterable[str], place: tuple[UUID,
         lock_keys(connection, org)
     if RANK_FIELD in named:
         lock_ranks(connection, org)
+    if named & SPRINT_FIELDS:
+        lock_sprints(connection, org)
 
 
 def lock_create(connection: Connection, org: UUID, topic: UUID | None) -> None:
