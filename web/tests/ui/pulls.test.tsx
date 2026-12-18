@@ -129,10 +129,12 @@ const item = (ref: PullRef | null) =>
     .getAllByTestId('pulls.item')
     .find((node) => node.dataset.pull === (ref === null ? '' : `${ref.repo}#${ref.number}`))!;
 
-/** Opens the details of a row (calm pages WP-6: who opened it, the migration check in full, "Who worked on it"). */
+/** Opens the details of a row (calm pages WP-6: who opened it, the migration check in full, "Who worked on it"): the
+ *  row's dialog in a list, the disclosure on the deep link. */
 function details(row: HTMLElement) {
   const toggle = within(row).getByTestId('pulls.details.toggle');
-  if (toggle.getAttribute('aria-expanded') !== 'true') fireEvent.click(toggle);
+  if (toggle.getAttribute('aria-expanded') !== 'true' && within(row).queryByRole('dialog') === null)
+    fireEvent.click(toggle);
 }
 
 /** Opens the action menu of a row ("Check again", and "Unlink" apart). */
@@ -250,6 +252,14 @@ describe('Pull requests screen', () => {
     details(item(B));
     expect(within(first).getByTestId('pulls.opened-by')).toHaveTextContent('Opened by the GitHub account acme-bot');
     expect(within(item(B)).queryByTestId('pulls.opened-by')).toBeNull();
+    // the details are the row's one dialog (the prototype's `pullDialog`), opened by the row's title; the row keeps
+    // only its cells, and "Close" ends the dialog
+    expect(within(first).getByRole('dialog')).toContainElement(within(first).getByTestId('pulls.opened-by'));
+    expect(within(first).getByTestId('pulls.details.toggle')).toHaveAttribute('aria-haspopup', 'dialog');
+    fireEvent.click(within(item(B)).getByTestId('pulls.details.dismiss'));
+    expect(within(item(B)).queryByRole('dialog')).toBeNull();
+    expect(within(item(B)).queryByTestId('pulls.details.panel')).toBeNull();
+    details(item(B));
     // the pull request's address is the link to GitHub, with its name
     expect(within(first).getByTestId('pulls.github')).toHaveAttribute('href', 'https://github.com/Org/App/pull/7');
     expect(within(first).getByTestId('pulls.github')).toHaveTextContent('Org/App#7');

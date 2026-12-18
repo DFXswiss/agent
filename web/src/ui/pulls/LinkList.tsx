@@ -26,7 +26,8 @@ import { BUTTON } from './look';
 import { CARD } from '../calm/Card';
 import { PullHead, PullRow } from './PullRow';
 
-const ROW = 'min-w-0 px-4 py-2 [&:has([role=menu])]:[content-visibility:visible]';
+const ROW =
+  'min-w-0 px-4 py-2 [&:has([role=dialog])]:[content-visibility:visible] [&:has([role=menu])]:[content-visibility:visible]';
 
 /** The links of a list in its order (the same array while neither the list nor the links changed). */
 export function selectLinks(key: string) {

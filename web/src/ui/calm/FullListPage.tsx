@@ -300,7 +300,7 @@ function Listed<T>(
           }
           // a row whose action menu is open (`ActionGroup`) must paint beyond its own box: the list's rows skip layout
           // and paint off screen (`content-visibility: auto`), which would cut the menu at the row's edge
-          rowClassName="min-w-0 px-4 py-2 [&:has([role=menu])]:[content-visibility:visible]"
+          rowClassName="min-w-0 px-4 py-2 [&:has([role=dialog])]:[content-visibility:visible] [&:has([role=menu])]:[content-visibility:visible]"
           {...(props.hasMore !== undefined && { hasMore: props.hasMore })}
           {...(props.loading !== undefined && { loading: props.loading })}
           {...(props.onLoadMore !== undefined && { onLoadMore: props.onLoadMore })}

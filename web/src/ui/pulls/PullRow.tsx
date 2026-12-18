@@ -39,7 +39,8 @@
 // "Fix conflicts" and everything else of the row stay.
 //
 // In the lists (`table`: the workgroup's pages and the task's tab "Pull requests") the same parts stand in the columns
-// of the design's card table under `PullHead` (the prototype's `pullTable`): the pull request with "Details" and what
+// of the design's card table under `PullHead` (the prototype's `pullTable`): the pull request – its title the row's
+// target that opens the content of "Details" in the one dialog (`Sheet`, the prototype's `pullDialog`) – and what
 // asks for a step, "State" (with the auto-merge and auto-fix lines), "Checks" (the reader, the migration check, the
 // verdict), "Task", "Author" (the GitHub account that opened it) with the responsible person, "Updated" (the time the
 // link knows: opened or linked, the hub sends no time of a later change) and every action – "Fix conflicts", "Check
@@ -62,6 +63,7 @@ import { sendErrorCode } from '../../core/tasks/send';
 import { type Action as RowAction, ActionGroup } from '../calm/ActionGroup';
 import { Disclosure } from '../calm/Disclosure';
 import { RowMenu } from '../calm/RowMenu';
+import { Sheet } from '../responsive/Sheet';
 import { StateLabel } from '../calm/StateLabel';
 import type { Tone } from '../calm/tone';
 import { useI18n } from '../i18n';
@@ -112,7 +114,7 @@ function TaskLink({ org, task }: { readonly org: string; readonly task: string }
     <Link
       // one line: a long title is cut, the whole stands on the task's page; on a phone it leaves room for "Details"
       // beside it (5.5rem: its toggle and the gap)
-      className="inline-flex min-h-11 min-w-0 max-w-full items-center text-blue-800 underline max-sm:max-w-[calc(100%-5.5rem)] sm:-my-3"
+      className="relative z-[1] inline-flex min-h-11 min-w-0 max-w-full items-center text-blue-800 underline max-sm:max-w-[calc(100%-5.5rem)] sm:-my-3"
       to={`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(task)}`}
       data-testid="pulls.task"
     >
@@ -267,7 +269,8 @@ export function PullName({
         name
       ) : (
         <a
-          className={`-my-3 ${LINK}`}
+          // above a row's own target (`ROW_DETAILS`), so the link to GitHub stays the link's
+          className={`relative z-[1] -my-3 ${LINK}`}
           href={url}
           target="_blank"
           rel="noopener noreferrer"
@@ -308,6 +311,8 @@ export function PullRow({
   const { pull, wg, taskId: task } = link;
   const { display, fixed, verdict, head } = usePull({ org, wg, task }, pull, endedOf(link), link.watch ?? null);
   const [action, setAction] = useState<Action>({ kind: 'idle' });
+  // the details of a row of a list, in the one dialog (`table`)
+  const [detail, setDetail] = useState(false);
   const busy = action.kind === 'busy';
   // offered only for a link whose pull request is known ("Check again", Connect GitHub after a failed read)
   const recheck = () => checkPulls(app.tasks, { org, wg, task }, [pull!], { force: true });
@@ -416,26 +421,30 @@ export function PullRow({
       )}
     </>
   );
+  const detailsContent = (
+    <div className="flex min-w-0 flex-col gap-2 text-sm text-gray-900">
+      {display.kind === 'failed' && (
+        <p className="[overflow-wrap:anywhere]" data-testid="pulls.state.reason" data-code={display.code}>
+          {t('pulls.state.failed', { reason: reason(display.code) })}
+        </p>
+      )}
+      {display.kind === 'found' && display.openedBy !== null && (
+        <p className="break-all text-gray-700" data-testid="pulls.opened-by">
+          {t('pulls.opened-by', { login: display.openedBy })}
+        </p>
+      )}
+      {writer && <PersonChange org={org} link={link} />}
+      <AutoMergeBlock link={link} writer={writer} part="settings" />
+      <AutoFixBlock org={org} link={link} writer={writer} part="details" />
+      <Involved org={org} link={link} />
+    </div>
+  );
   const details = (
     <Disclosure inline summary={t('pulls.details')} testId="pulls.details">
-      <div className="flex min-w-0 flex-col gap-2 text-sm text-gray-900">
-        {display.kind === 'failed' && (
-          <p className="[overflow-wrap:anywhere]" data-testid="pulls.state.reason" data-code={display.code}>
-            {t('pulls.state.failed', { reason: reason(display.code) })}
-          </p>
-        )}
-        {display.kind === 'found' && display.openedBy !== null && (
-          <p className="break-all text-gray-700" data-testid="pulls.opened-by">
-            {t('pulls.opened-by', { login: display.openedBy })}
-          </p>
-        )}
-        {writer && <PersonChange org={org} link={link} />}
-        <AutoMergeBlock link={link} writer={writer} part="settings" />
-        <AutoFixBlock org={org} link={link} writer={writer} part="details" />
-        <Involved org={org} link={link} />
-      </div>
+      {detailsContent}
     </Disclosure>
   );
+  const label = pull === null ? t('pulls.unavailable') : pullLabel(pull);
   const checks = (
     <>
       {display.kind === 'found' && display.reader !== null && <ReaderLine reader={display.reader} />}
@@ -474,17 +483,29 @@ export function PullRow({
     </>
   );
   if (table)
-    // the design's card table (`PullHead` names the columns, the prototype's `pullTable`): the pull request with
-    // "Details" and what asks for a step, the state, the checks, the task, the author and the responsible person, the
-    // time, and every action of the row ("Fix conflicts", "Check again", "Unlink") in the row's menu
+    // the design's card table (`PullHead` names the columns, the prototype's `pullTable`): the pull request and what
+    // asks for a step, the state, the checks, the task, the author and the responsible person, the time, and every
+    // action of the row ("Fix conflicts", "Check again", "Unlink") in the row's menu. The row is the target that opens
+    // its details in the one dialog (the prototype's `pullDialog`); its links and its menu stay their own.
     return (
       <div className={`${TABLE_ROW} ${PULL_GRID}`} {...attributes}>
         <div className={`${CELL_TITLE} flex flex-col gap-1`}>
-          {name}
-          <div className="flex min-w-0 flex-wrap items-center gap-x-4 text-sm text-gray-700 md:[&>div>button]:-my-3">
-            {details}
-          </div>
-          {notes}
+          <PullName pull={pull} url={urlOf(display)} title={null} />
+          <button
+            type="button"
+            className={ROW_DETAILS}
+            aria-haspopup="dialog"
+            aria-label={t('pulls.details.of', { name: label })}
+            onClick={() => setDetail(true)}
+            data-testid="pulls.details.toggle"
+          >
+            {display.kind === 'found' && display.title !== null ? (
+              <span data-testid="pulls.title">{display.title}</span>
+            ) : (
+              <span className="font-normal text-gray-700">{t('pulls.details')}</span>
+            )}
+          </button>
+          <div className="relative z-[1] flex min-w-0 flex-col gap-1 empty:hidden">{notes}</div>
         </div>
         <div className={`${CELL} flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-gray-700`}>
           {stateWords}
@@ -510,7 +531,7 @@ export function PullRow({
         </div>
         <div className={CELL_MENU}>
           <RowMenu
-            name={pull === null ? t('pulls.unavailable') : pullLabel(pull)}
+            name={label}
             items={[
               ...(primary === undefined ? [] : [primary]),
               ...more,
@@ -519,6 +540,12 @@ export function PullRow({
             testId="pulls.actions"
           />
         </div>
+        {detail && (
+          // the one dialog of the row (in the row, so a list's row paints it: `[&:has([role=dialog])]`)
+          <Sheet title={label} testId="pulls.details" onClose={() => setDetail(false)} dismiss={t('pulls.link.close')}>
+            <div data-testid="pulls.details.panel">{detailsContent}</div>
+          </Sheet>
+        )}
       </div>
     );
   return (
@@ -554,13 +581,17 @@ export function PullRow({
 
 // the card table of the pull requests (the design's `pullTable`): below `md` two lines – the pull request beside the
 // actions, then the state and the further cells –, from `md` one grid row per pull request under `PullHead`
-const TABLE_ROW = 'flex min-w-0 flex-wrap items-start gap-x-4 gap-y-1 md:grid md:items-start';
+const TABLE_ROW = 'relative flex min-w-0 flex-wrap items-start gap-x-4 gap-y-1 md:grid md:items-start';
+/** The title of a row as the row's own target: it opens the details, its hit area covers the whole row. */
+const ROW_DETAILS =
+  'min-h-11 min-w-0 self-start text-left text-sm font-semibold text-gray-900 [overflow-wrap:anywhere] hover:underline ' +
+  'after:absolute after:inset-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 md:min-h-0';
 /** The columns: pull request, state, checks, task, author, updated, the row's menu. */
 export const PULL_GRID =
   'md:grid-cols-[minmax(0,2.2fr)_minmax(0,1.3fr)_minmax(0,1.1fr)_minmax(0,1.4fr)_minmax(0,1.1fr)_minmax(0,1fr)_2.75rem]';
 const CELL_TITLE = 'order-1 min-w-0 flex-1 basis-[calc(100%-60px)] md:order-none md:basis-auto';
 const CELL = 'order-3 min-w-0 basis-full empty:hidden md:order-none md:basis-auto md:empty:block';
-const CELL_MENU = 'order-2 ml-auto flex shrink-0 justify-end md:order-none md:ml-0';
+const CELL_MENU = 'relative z-[1] order-2 ml-auto flex shrink-0 justify-end md:order-none md:ml-0';
 
 /** The head of the card table of the pull requests (the columns of a `PullRow` with `table`), from `md`: the
  *  workgroup's lists and the task's tab alike. */

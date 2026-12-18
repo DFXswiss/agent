@@ -61,6 +61,7 @@
   "person.task": "Wie der Task",
   "person.saved": "Gespeichert",
   "details": "Details",
+  "details.of": "Details zu {name}",
   "actions": "Aktionen für {name}",
   "levels": "Workgroups",
   "wg.unnamed": "Unbenannte Workgroup",
