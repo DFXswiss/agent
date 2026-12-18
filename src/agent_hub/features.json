@@ -240,6 +240,14 @@
         "prd": false,
         "local": false
       }
+    },
+    "hub_pr_orchestration": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
     }
   }
 }

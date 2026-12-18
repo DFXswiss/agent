@@ -577,6 +577,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "pr_fix": (Kept(ORG, ("id",), bumped=("checked_at",)),),
         # the orders of the guard of open pull requests (ADR-1517, 20261217203000_core_pull_orders): delivered once
         "core_pull_order": (Kept(ORG, ("id",)),),
+        # the intents of the shadow of the hub's pull request orchestration (ADR-1661, 20261218175158_pr_flow_intent):
+        # the writer only inserts; a change of the owner is kept
+        "core_pull_intent": (Kept(ORG, ("id",)),),
         "pr_involvement": (Kept(WG, ("id",)),),
         # the pull requests of the core repositories (ADR-1137 section 4, 20261214110324_core_pulls): the sync job and
         # the reader overwrite the current rows; a re-read that changes nothing but its time and source keeps nothing;
