@@ -1815,6 +1815,7 @@
   "tool/test_mainagents.py": 24.6,
   "tool/test_mcp.py": 3.6,
   "tool/test_membership.py": 37.4,
+  "tool/test_merge_requests.py": 20.6,
   "tool/test_milestones.py": 0.0,
   "tool/test_modelaccess.py": 9.5,
   "tool/test_modelcreds.py": 18.7,
