@@ -685,14 +685,7 @@ function GlanceSum(props: {
 type Presence = 'online' | 'limited' | 'offline';
 const PRESENCE_TONE: Readonly<Record<Presence, Tone>> = { online: 'good', limited: 'warn', offline: 'bad' };
 export const presenceOf = (device: FleetDevice): Presence =>
-  !device.online ? 'offline' : device.capacity_low || nearlyFull(device) ? 'limited' : 'online';
-
-/** The prototype's threshold of a device that needs attention (used / total at 80 % or more, as on the devices page,
- *  `devices/DeviceCard.tsx` `LIMITED_SHARE`), on the hub's figures: the occupied VM slots or the memory share. */
-const nearlyFull = (device: FleetDevice): boolean => {
-  const { vm_slots_total: total, vm_slots_free: free } = device.capacity;
-  return (total > 0 && (total - free) / total >= 0.8) || device.memory_use.share >= 0.8;
-};
+  !device.online ? 'offline' : device.capacity_low ? 'limited' : 'online';
 
 const TILE =
   'grid min-h-11 min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-lg border border-gray-200 ' +
@@ -1030,6 +1023,7 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
                 setSearch('');
                 setKind('');
                 setAttention('');
+                setSort(null);
               }}
               data-testid="platform-fleet.filter.reset"
             >

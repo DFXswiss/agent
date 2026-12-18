@@ -64,7 +64,7 @@
   "invites.status.open": "Noch nicht geöffnet",
   "invites.status.opened": "Link geöffnet – noch nicht beigetreten",
   "invites.status.registered": "Konto angelegt – noch nicht beigetreten",
-  "invites.status.accepted": "Angenommen – {name} ist Mitglied",
+  "invites.status.accepted": "Angenommen",
   "invites.someone": "die eingeladene Person",
   "admit.unnamed": "Der Name konnte nicht gespeichert werden – trage ihn am Eintrag mit „Namen eintragen“ nach.",
   "invite.name": "Name der eingeladenen Person",

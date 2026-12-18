@@ -70,13 +70,10 @@ describe("devicePresence (the design's rings: online, limited, offline)", () => 
       memory_use: { share, short: false },
     }) as unknown as HubDevice;
 
-  it('is limited from 80 % of the occupied slots or the memory on, also where the hub does not mark it low', () => {
-    // the build runner of the screenshot: 56 of 64 slots taken
-    expect(devicePresence(hub([64, 8], 0.3))).toBe('limited');
-    expect(devicePresence(hub([10, 2], 0.3))).toBe('limited');
-    expect(devicePresence(hub([10, 3], 0.3))).toBe('online');
-    expect(devicePresence(hub([0, 0], 0.8))).toBe('limited');
-    expect(devicePresence(hub([64, 64], 0.79))).toBe('online');
+  it("is limited only while the hub marks the capacity low, never by a threshold of the client's own", () => {
+    // the build runner of the screenshot: 56 of 64 slots taken, the hub does not mark it low
+    expect(devicePresence(hub([64, 8], 0.3))).toBe('online');
+    expect(devicePresence(hub([10, 2], 0.9))).toBe('online');
     expect(devicePresence(hub([64, 64], 0, true))).toBe('limited');
     expect(devicePresence(hub([64, 8], 0.9, true, false))).toBe('offline');
     expect(devicePresence(null)).toBe('unknown');

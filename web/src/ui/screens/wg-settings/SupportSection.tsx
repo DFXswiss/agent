@@ -7,7 +7,6 @@
 // the screens chunk would be refused by the integrity loader, build/chunks.ts). An archived workgroup cannot be released (only revoked).
 import '../../../core/i18n/lazy/support';
 import { useEffect, useId, useState } from 'react';
-import { formatEventTime, localTimeZone } from '../../../core/i18n';
 import { actionErrorCode } from '../../../core/org/batch';
 import type { Directory } from '../../../core/tasks/directory';
 import type { OrgState } from '../../../core/log/state';
@@ -22,6 +21,7 @@ import { useAppEnv } from '../../shell/context';
 import { BUTTON } from '../members/ActionDialog';
 import { type SupportChange, SupportDialog } from './SupportDialog';
 import { CARD_SECTION, CARD_TITLE } from '../../calm/Card';
+import { TimeSentence } from '../../calm/TimeSentence';
 
 type Status =
   | { readonly kind: 'idle' }
@@ -62,7 +62,7 @@ export function SupportSection({
 }) {
   const titleId = useId();
   const { app } = useAppEnv();
-  const { t, error, locale } = useI18n();
+  const { t, error } = useI18n();
   const people = usePeople(org);
   const granted = useStore(
     (s) => s.support.orgs[org]?.releases.find((release) => release.wg_id === wg)?.granted_at ?? null,
@@ -91,10 +91,16 @@ export function SupportSection({
     setStatus({ kind: 'idle' });
     setOpen(change);
   };
-  const since =
-    granted === null
-      ? null
-      : formatEventTime(Date.parse(granted), { locale, timeZone: localTimeZone(), now: app.tasks.now() });
+  // since when, as the kit's exact time with its look of a time
+  const since = (access: Access, at: string) => (
+    <TimeSentence
+      text={(time) => t(`support.section.${access}`, { since: time })}
+      at={Date.parse(at)}
+      variant="exact"
+      now={app.tasks.now()}
+      testId="support.section.since"
+    />
+  );
   const busy = status.kind === 'saving';
   const action = (testId: string, label: string, change: SupportChange) => (
     <button type="button" className={BUTTON} disabled={busy} onClick={() => ask(change)} data-testid={testId}>
@@ -110,9 +116,9 @@ export function SupportSection({
       <p data-testid="support.section.state" data-release={release ?? 'none'}>
         {release === null
           ? t('support.section.none')
-          : since === null
+          : granted === null
             ? t(`support.section.${release}.now`)
-            : t(`support.section.${release}`, { since })}
+            : since(release, granted)}
       </p>
       <p className="text-sm" data-testid="support.section.people">
         {people}

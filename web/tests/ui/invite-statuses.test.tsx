@@ -128,9 +128,14 @@ describe('the inviter’s invitation list at volume', () => {
     for (let i = 0; i < 20 && screen.queryByTestId('members.invites.below') !== null; i += 1)
       fireEvent.click(screen.getByTestId('members.invites.below'));
     const accepted = await screen.findAllByTestId('members.invites.accepted');
+    // as the prototype words them: the member who joined in the title (where the page knows it), the status one word
+    expect(accepted.map((row) => within(row).getByTestId('members.invites.for').textContent)).toEqual([
+      'Invitation without a name',
+      'Invitation for Bob',
+    ]);
     expect(accepted.map((row) => within(row).getByTestId('members.invites.status').textContent)).toEqual([
-      'Accepted – the invited person is a member',
-      'Accepted – Bob is a member',
+      'Accepted',
+      'Accepted',
     ]);
     expect(rows().length).toBeLessThanOrEqual(MAX_ROWS);
     expect(screen.getByTestId('members.invites.above')).toHaveTextContent(`${COUNT + 2 - MAX_ROWS} invitations above`);

@@ -251,6 +251,9 @@ interface StatusEntry {
   readonly row: InviteStatusRow;
   /** "Invitation for <name>" (or without a name) of an invitation that is not accepted. */
   readonly invited: string;
+  /** The row's title, as the prototype's column "Invitation": "Invitation for <name>", for an accepted invitation the
+   *  name of the member who joined with it where the page knows it. */
+  readonly title: string;
   /** Whether the invitation has a name (else it can be entered). */
   readonly named: boolean;
   /** The person who joined with it (`accepted`) or was admitted directly (`settled`). */
@@ -265,10 +268,11 @@ const statusAttributes = (entry: StatusEntry) => ({
 const hintKey = (row: InviteRow) => row.invite_id;
 const NO_HINTS: readonly InviteRow[] = [];
 
-/** The status of an invitation in words: who joined for an accepted or settled one. */
+/** The status of an invitation in words, as the prototype's column "Status" ("Accepted"): who joined only for a
+ *  settled one, whose title names the invited person. */
 function statusText(t: (key: string, params?: Record<string, string>) => string, entry: StatusEntry): string {
   const { status } = entry.row;
-  return status === 'accepted' || status === 'settled'
+  return status === 'settled'
     ? t(`members.invites.status.${status}`, { name: entry.joined })
     : t(`members.invites.status.${status}`);
 }
@@ -316,14 +320,19 @@ export function InviteStatuses({
     () =>
       rows.map((row): StatusEntry => {
         const named = directory.invitations.get(row.inviteId)?.name;
+        const invited =
+          named === undefined ? t('members.invites.for-unnamed') : t('members.invites.for', { name: named });
+        const member =
+          row.acceptedBy === undefined || !directory.members.has(row.acceptedBy)
+            ? null
+            : personName(t, directory, row.acceptedBy);
         return {
           row,
-          invited: named === undefined ? t('members.invites.for-unnamed') : t('members.invites.for', { name: named }),
+          invited,
+          title:
+            row.status === 'accepted' && member !== null ? t('members.invites.for', { name: member }) : invited,
           named: named !== undefined,
-          joined:
-            row.acceptedBy === undefined || !directory.members.has(row.acceptedBy)
-              ? (named ?? t('members.invites.someone'))
-              : personName(t, directory, row.acceptedBy),
+          joined: member ?? named ?? t('members.invites.someone'),
         };
       }),
     [rows, directory, t],
@@ -335,26 +344,20 @@ export function InviteStatuses({
         header: t('members.invites.column.invitation'),
         kind: 'title',
         sortable: true,
-        sortValue: (entry) => (entry.row.status === 'accepted' ? statusText(t, entry) : entry.invited),
-        cell: (entry) =>
-          entry.row.status === 'accepted' ? (
-            <span data-testid="members.invites.status">{statusText(t, entry)}</span>
-          ) : (
-            <span data-testid="members.invites.for">{entry.invited}</span>
-          ),
+        sortValue: (entry) => entry.title,
+        cell: (entry) => <span data-testid="members.invites.for">{entry.title}</span>,
       },
       {
         id: 'status',
         header: t('members.invites.column.status'),
         kind: 'status',
         sortable: true,
-        sortValue: (entry) => (entry.row.status === 'accepted' ? null : statusText(t, entry)),
-        cell: (entry) =>
-          entry.row.status === 'accepted' ? null : (
-            <span className="text-sm text-gray-600" data-testid="members.invites.status">
-              {statusText(t, entry)}
-            </span>
-          ),
+        sortValue: (entry) => statusText(t, entry),
+        cell: (entry) => (
+          <span className="text-sm text-gray-600" data-testid="members.invites.status">
+            {statusText(t, entry)}
+          </span>
+        ),
       },
       {
         id: 'expires',

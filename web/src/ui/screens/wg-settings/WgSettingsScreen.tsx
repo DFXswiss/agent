@@ -17,7 +17,7 @@
 // workgroup for production logs and the record of its log queries (`ProductionLogsSection.tsx`, ADR-775), switched by
 // the organization's admins.
 import { type FormEvent, useEffect, useId, useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
 import { WG } from '../../../core/log/state';
 import { pullOnce } from '../../../core/tasks/pull';
 import {
@@ -301,28 +301,11 @@ export function WgSettingsScreen() {
         {t('wg-settings.not-found')}
       </p>
     );
-  // the design's page of the workgroup's settings: its name as the heading (the page's word where it has none yet), the
-  // way back as the head's tool, each setting a card
+  // the design's page of the workgroup's settings (the prototype's `renderSettings`): its name as the heading (the page's
+  // word where it has none yet) without a tool - the workgroup's tab bar is the way to its other pages -, each setting a card
   const name = directory.workgroups.get(wg);
   return (
-    <Page
-      head={
-        <PageHead
-          title={name ?? t('wg-settings.title')}
-          testId="wg-settings"
-          tools={
-            <Link
-              className={BUTTON}
-              to={`/o/${encodeURIComponent(org)}/w/${encodeURIComponent(wg)}`}
-              data-testid="wg-settings.back"
-            >
-              {t('wg-settings.back')}
-            </Link>
-          }
-        />
-      }
-      testId="wg-settings.screen"
-    >
+    <Page head={<PageHead title={name ?? t('wg-settings.title')} testId="wg-settings" />} testId="wg-settings.screen">
       {/* the workgroup's own tab bar (the prototype's `wgTabs`), Settings current */}
       <WorkgroupTabs org={org} wg={wg} current="settings" />
       <section className={CARD_SECTION} aria-labelledby={`${titleId}-repos`} data-testid="wg-settings.repos">

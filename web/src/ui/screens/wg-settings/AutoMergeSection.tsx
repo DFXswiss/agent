@@ -6,7 +6,6 @@
 // sets the same record.
 import { useEffect, useId, useState } from 'react';
 import { type CompanyIdentity, usableIn } from '../../../core/github/identities';
-import { formatEventTime, localTimeZone } from '../../../core/i18n';
 import { requestErrorCode } from '../../../core/requests/client';
 import { type AutoMergeRelease, loadAutoMerge, setAutoMerge } from '../../../core/wg-settings/autoMerge';
 import { useI18n } from '../../i18n';
@@ -16,6 +15,7 @@ import '../../../core/i18n/lazy/wg-settings';
 import '../../../core/i18n/lazy/identities';
 import { BUTTON as KIT_BUTTON } from '../members/ActionDialog';
 import { CARD_SECTION, CARD_TITLE, FORM_FIELD } from '../../calm/Card';
+import { TimeSentence } from '../../calm/TimeSentence';
 
 const BUTTON = `${KIT_BUTTON} self-start`;
 const NONE = '';
@@ -30,7 +30,7 @@ export function AutoMergeSection({
   readonly admin: boolean;
 }) {
   const { app } = useAppEnv();
-  const { t, error, locale } = useI18n();
+  const { t, error } = useI18n();
   const id = useId();
   const { state } = useIdentities();
   const text = useIdentityText(orgName);
@@ -72,8 +72,15 @@ export function AutoMergeSection({
         ? t('wg-settings.auto-merge.account.other')
         : text(chosen);
   // only for a switch set at a known time: without one the state says "on" without a time (`on-default`)
-  const since = (time: string) =>
-    formatEventTime(Date.parse(time), { locale, timeZone: localTimeZone(), now: app.tasks.now() });
+  const since = (time: string) => (
+    <TimeSentence
+      text={(at) => t('wg-settings.auto-merge.on', { since: at })}
+      at={Date.parse(time)}
+      variant="exact"
+      now={app.tasks.now()}
+      testId="wg-settings.auto-merge.since"
+    />
+  );
   return (
     <section className={CARD_SECTION} data-testid="wg-settings.auto-merge" aria-labelledby={`${id}-title`}>
       <h2 id={`${id}-title`} className={CARD_TITLE}>
@@ -91,7 +98,7 @@ export function AutoMergeSection({
               ? t('wg-settings.auto-merge.off')
               : release.setAt === null
                 ? t('wg-settings.auto-merge.on-default')
-                : t('wg-settings.auto-merge.on', { since: since(release.setAt) })}
+                : since(release.setAt)}
           </p>
           {release.enabled && release.identityId === null && (
             <p className="text-sm text-amber-900" data-testid="wg-settings.auto-merge.no-account">

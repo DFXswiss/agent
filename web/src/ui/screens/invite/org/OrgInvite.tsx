@@ -39,10 +39,10 @@ import { meOrgs } from '../../../../core/account/session';
 import type { PairingLink } from '../../../../core/agents/link';
 import type { Identity } from '../../../../core/crypto/keys';
 import { parseTime } from '../../../../core/encoding/time';
-import { formatEventTime } from '../../../../core/i18n';
 import { queueSelfWraps } from '../../../../core/jobs/self-wraps';
 import { verifiedPlatform } from '../../../../core/org/batch';
 import { noteJoined } from '../../../../core/store/slices/joined';
+import { TimeSentence } from '../../../calm/TimeSentence';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
 import { errorCode } from '../../../shell/errors';
@@ -79,7 +79,7 @@ export function OrgInvite({
   proposedName = null,
 }: OrgInviteProps) {
   const { app, credentials, origin } = useAppEnv();
-  const { t, error, locale } = useI18n();
+  const { t, error } = useI18n();
   const [step, setStep] = useState<OrgStep>({ step: 'org_verify' });
   const [name, setName] = useState(proposedName ?? '');
   /** The agent's pairing; dropped when it expired before a sign-in (the invitation is then accepted without it). */
@@ -376,14 +376,12 @@ export function OrgInvite({
         ))}
       </ul>
       <p className="text-sm text-gray-700" data-testid="invite.expires">
-        {t('invite.intro.expires', {
-          time: formatEventTime(parseTime(invitation.expires), {
-            locale,
-            timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-            // an expiry always shows its date
-            now: 0,
-          }),
-        })}
+        <TimeSentence
+          text={(time) => t('invite.intro.expires', { time })}
+          at={parseTime(invitation.expires)}
+          variant="exact"
+          testId="invite.expires.time"
+        />
       </p>
     </div>
   );

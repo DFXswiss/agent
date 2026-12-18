@@ -20,23 +20,16 @@ import {
   type InviteRow,
 } from '../../../core/org/invites';
 import type { Directory } from '../../../core/tasks/directory';
-import { formatEventTime, localTimeZone } from '../../../core/i18n';
 import { CopyButton } from '../../calm/CopyButton';
 import { StateLabel } from '../../calm/StateLabel';
+import { TimeSentence } from '../../calm/TimeSentence';
 import { useI18n } from '../../i18n';
 import { DialogActions } from '../../responsive/Sheet';
 import { useAppEnv } from '../../shell/context';
-import { useNow } from '../../countdown/useNow';
 import { BUTTON, PRIMARY } from '../members/ActionDialog';
 import { Dialog } from '../members/Dialog';
 import { OpenInvites } from '../members/OpenInvites';
 import { ExpirySelect } from './parts';
-
-function useTime() {
-  const { locale } = useI18n();
-  const now = useNow(false);
-  return (text: string) => formatEventTime(Date.parse(text), { locale, timeZone: localTimeZone(), now });
-}
 
 function AddForm(props: {
   readonly org: string;
@@ -138,7 +131,6 @@ function AddResult(props: { readonly created: CreatedInvite; readonly state: Org
   const { created, state } = props;
   const { t } = useI18n();
   const { origin } = useAppEnv();
-  const time = useTime();
   const command = enrollCommand(origin, created.code);
   const download = useMacDownload();
   const enrolled = (state.invites.get(created.inviteId)?.acceptedSeq ?? null) !== null;
@@ -188,8 +180,13 @@ function AddResult(props: { readonly created: CreatedInvite; readonly state: Org
           testId="devices.add.copy-command"
         />
       </div>
-      <p className="font-mono text-xs text-gray-500" data-testid="devices.add.expires">
-        {t('devices.add.expires', { time: time(created.expires) })}
+      <p className="text-sm text-gray-600" data-testid="devices.add.expires">
+        <TimeSentence
+          text={(time) => t('devices.add.expires', { time })}
+          at={Date.parse(created.expires)}
+          variant="exact"
+          testId="devices.add.expires.time"
+        />
       </p>
       <StateLabel
         label={enrolled ? t('devices.add.enrolled') : t('devices.add.waiting')}

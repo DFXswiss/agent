@@ -54,7 +54,10 @@ describe('workgroup settings', () => {
     expect(await screen.findByTestId('wg-settings.defaults')).toBeVisible();
     expect(screen.getByTestId('wg-settings.protected')).toHaveValue('');
     expect(screen.getByTestId('wg-settings.draft')).toBeChecked();
-    expect(screen.getByTestId('wg-settings.back')).toHaveAttribute('href', `/o/${t.org}/w/${t.wg}`);
+    // the workgroup's tab bar is the way to its other pages (the prototype's page has no tool of its own)
+    expect(screen.getByTestId('workgroup.tabs.tasks')).toHaveAttribute('href', `/o/${t.org}/w/${t.wg}`);
+    expect(screen.getByTestId('workgroup.tabs.settings')).toHaveAttribute('aria-current', 'page');
+    expect(screen.queryByTestId('wg-settings.back')).toBeNull();
     fireEvent.change(screen.getByTestId('wg-settings.repositories'), { target: { value: 'DFX/Agent\nnot a repo' } });
     fireEvent.change(screen.getByTestId('wg-settings.protected'), { target: { value: 'main\nbad pattern' } });
     fireEvent.click(screen.getByTestId('wg-settings.save'));

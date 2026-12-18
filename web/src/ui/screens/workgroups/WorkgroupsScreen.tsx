@@ -17,7 +17,7 @@ import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { actionErrorCode } from '../../../core/org/batch';
 import { setWorkgroupPlacement, type WorkgroupDevices } from '../../../core/tasks/placement';
 import { type OutdatedVm, outdatedVms, requestVmSwitch, shortId } from '../../../core/tasks/vmswitch';
-import { formatEventTime, localTimeZone } from '../../../core/i18n';
+import { TimeSentence } from '../../calm/TimeSentence';
 import { useNow } from '../../countdown/useNow';
 import { useWorkgroupDevices } from '../../composer/DeviceChoice';
 import { Dialog } from '../members/Dialog';
@@ -442,23 +442,27 @@ function PlacementLine({ org, devices }: { readonly org: string; readonly device
 
 /** In the confirmation of "Switch now": the sessions that continue without the state of the old VM (HOT-24). */
 function WithoutStateList({ upgrade }: { readonly upgrade: OutdatedVm['upgrade'] }) {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const now = useNow(false);
   const items = upgrade.without_state;
   if (items.length === 0) return null;
-  const time = (text: string) => formatEventTime(Date.parse(text), { locale, timeZone: localTimeZone(), now });
   return (
     <div className="text-amber-800" data-testid="workgroups.vm-switch.dialog.without">
       <p>{t('workgroups.vm-switch.without')}</p>
       <ul className="list-disc pl-6">
         {items.map((item) => (
           <li key={item.session_id} data-testid="workgroups.vm-switch.dialog.without.item">
-            {item.checkpoint_at === null
-              ? t('workgroups.vm-switch.without.fresh', { session: shortId(item.session_id) })
-              : t('workgroups.vm-switch.without.saved', {
-                  session: shortId(item.session_id),
-                  time: time(item.checkpoint_at),
-                })}
+            {item.checkpoint_at === null ? (
+              t('workgroups.vm-switch.without.fresh', { session: shortId(item.session_id) })
+            ) : (
+              <TimeSentence
+                text={(time) => t('workgroups.vm-switch.without.saved', { session: shortId(item.session_id), time })}
+                at={Date.parse(item.checkpoint_at)}
+                variant="exact"
+                now={now}
+                testId="workgroups.vm-switch.dialog.without.time"
+              />
+            )}
           </li>
         ))}
       </ul>
@@ -472,9 +476,12 @@ function VmSwitchList(props: {
   readonly requested: Readonly<Record<string, string>>;
 }) {
   const { devices, requested } = props;
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const now = useNow(false);
-  const time = (text: string) => formatEventTime(Date.parse(text), { locale, timeZone: localTimeZone(), now });
+  // a time in a sentence: the exact local time ("since", "at"), the kit's look of a time
+  const timeIn = (at: string, testId: string, text: (time: string) => string) => (
+    <TimeSentence text={text} at={Date.parse(at)} variant="exact" now={now} testId={testId} />
+  );
   const vms = outdatedVms(devices.devices);
   if (vms.length === 0) return null;
   return (
@@ -501,16 +508,20 @@ function VmSwitchList(props: {
                   data-testid="workgroups.vm-switch.hold"
                   data-reason={hold.reason}
                 >
-                  {t(`workgroups.vm-switch.hold.${hold.reason}`, {
-                    session:
-                      hold.session_id === null ? t('workgroups.vm-switch.session.none') : shortId(hold.session_id),
-                    time: time(hold.since),
-                  })}
+                  {timeIn(hold.since, 'workgroups.vm-switch.hold.time', (time) =>
+                    t(`workgroups.vm-switch.hold.${hold.reason}`, {
+                      session:
+                        hold.session_id === null ? t('workgroups.vm-switch.session.none') : shortId(hold.session_id),
+                      time,
+                    }),
+                  )}
                 </span>
               ))}
             {at !== undefined && (
               <span data-testid="workgroups.vm-switch.requested">
-                {t('workgroups.vm-switch.requested', { time: time(at) })}
+                {timeIn(at, 'workgroups.vm-switch.requested.time', (time) =>
+                  t('workgroups.vm-switch.requested', { time }),
+                )}
               </span>
             )}
           </li>
@@ -715,7 +726,7 @@ export function WorkgroupList(props: {
   const window = useRowWindow(sorted.rows);
   return (
     <>
-      <Card testId="workgroups.card">
+      <Card title={t('workgroups.title')} count={rows.length} testId="workgroups.card">
         <ResponsiveTable
           label={t('workgroups.title')}
           columns={columns}
@@ -772,17 +783,9 @@ export function WorkgroupsScreen() {
   }
   const admin = canManage(state, userId);
   const close = () => setOpen(null);
-  // the prototype's head: "Rename organization" and "Create workgroup" as its outlined pair of buttons
+  // the prototype's head: "Create workgroup" and "Rename organization" as its outlined pair of buttons
   const tools = admin ? (
     <>
-      <button
-        type="button"
-        className={BUTTON}
-        onClick={() => setOpen({ kind: 'org-rename' })}
-        data-testid="workgroups.org-rename.open"
-      >
-        {t('workgroups.org-rename.open')}
-      </button>
       <button
         type="button"
         className={BUTTON}
@@ -791,6 +794,14 @@ export function WorkgroupsScreen() {
         data-testid="workgroups.create.open"
       >
         {t('workgroups.create.open')}
+      </button>
+      <button
+        type="button"
+        className={BUTTON}
+        onClick={() => setOpen({ kind: 'org-rename' })}
+        data-testid="workgroups.org-rename.open"
+      >
+        {t('workgroups.org-rename.open')}
       </button>
     </>
   ) : undefined;

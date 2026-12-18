@@ -287,9 +287,14 @@ describe('invitations', () => {
     w.hub.listAccepted(w.me.id);
     mount(w, at('/x'), `/o/${w.org}/members`);
     const accepted = await screen.findAllByTestId('members.invites.accepted');
-    expect(accepted.map((item) => item.textContent)).toEqual([
-      'Accepted – the invited person is a member',
-      'Accepted – Bob is a member',
+    // as the prototype words them: the member who joined in the title (where the page knows it), the status one word
+    expect(accepted.map((item) => within(item).getByTestId('members.invites.for').textContent)).toEqual([
+      'Invitation without a name',
+      'Invitation for Bob',
+    ]);
+    expect(accepted.map((item) => within(item).getByTestId('members.invites.status').textContent)).toEqual([
+      'Accepted',
+      'Accepted',
     ]);
     // only accepted ones: "no open invitations"
     expect(screen.getByTestId('members.invites.empty')).toBeInTheDocument();

@@ -1,5 +1,5 @@
 // The audit screen (06-web.md section 9.2, 03-api.md section 4.11) against the real hub: the admin of a private org
-// sees the org's rows newest first with times as HH:MM:SS.mmm and the actor's display name, filters by action group,
+// sees the org's rows newest first with the kit's relative times and the actor's display name, filters by action group,
 // actor and time (the hub applies the time window `from`/`to`, rule E-58) and verifies the audit chain.
 // Paging is covered by the task tab (e2e/devices/audit.spec.ts), where the device double writes many rows.
 import { expect, test } from './fixtures/test.ts';
@@ -8,7 +8,6 @@ import { onboard } from './helpers/onboard.ts';
 import { PageUser } from './helpers/user.ts';
 import { openPage } from './helpers/nav.ts';
 
-const TIME_FORMAT = /^(\d{2}\.\d{2}\.\d{4} |\d{2}\/\d{2}\/\d{4} )?\d{2}:\d{2}:\d{2}\.\d{3}$/;
 
 test('lists, filters, pages and verifies the audit rows of the org @R-7.6', async ({ page, baseURL }) => {
   await addAuthenticator(page);
@@ -21,7 +20,9 @@ test('lists, filters, pages and verifies the audit rows of the org @R-7.6', asyn
   await expect(page.locator('[data-testid="audit.row"][data-action="log.genesis"]')).toBeVisible();
   const seqs = await rows.evaluateAll((items) => items.map((item) => Number(item.getAttribute('data-seq'))));
   expect(seqs).toEqual([...seqs].sort((a, b) => b - a));
-  await expect(rows.first().getByTestId('audit.row.time')).toHaveText(TIME_FORMAT);
+  // the kit's relative time, the exact local time on hover
+  await expect(rows.first().getByTestId('audit.row.time')).toHaveAttribute('data-variant', 'relative');
+  await expect(rows.first().getByTestId('audit.row.time.toggle')).toHaveAttribute('title', /\d{2}:\d{2}/);
   await expect(page.getByTestId('audit.more')).toHaveCount(0);
 
   // the action group "log": only membership-log rows, with the founder's name

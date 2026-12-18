@@ -112,6 +112,8 @@ describe('the shared invitation-status fixture in the browser', () => {
     const text = (row: HTMLElement) => within(row).getByTestId('members.invites.status').textContent;
     // the member the hub names as having joined (`accepted_by`) is shown by name
     expect(text(rows[3]!)).toContain('Sam');
-    expect(text(rows[4]!)).toBe('Accepted – Cleo is a member');
+    // an accepted one as the prototype words it: the member in the title, the status one word
+    expect(text(rows[4]!)).toBe('Accepted');
+    expect(within(rows[4]!).getByTestId('members.invites.for')).toHaveTextContent('Invitation for Cleo');
   });
 });

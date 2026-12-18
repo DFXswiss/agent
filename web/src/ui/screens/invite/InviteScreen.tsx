@@ -25,8 +25,8 @@ import { signIn } from '../../../core/account/login';
 import { codeToSecrets, lookupInvite, register } from '../../../core/account/register';
 import { parseInviteFragment } from '../../../core/agents/link';
 import { lookupPairing } from '../../../core/agents/lookup';
-import { formatEventTime } from '../../../core/i18n';
 import { HubError } from '../../../core/net/signedFetch';
+import { TimeSentence } from '../../calm/TimeSentence';
 import { useStore } from '../../hooks/useStore';
 import { parseTime } from '../../../core/encoding/time';
 import { useI18n } from '../../i18n';
@@ -249,14 +249,12 @@ export function InviteScreen() {
             </Link>
           </p>
           <p className="text-sm text-gray-700" data-testid="invite.expires">
-            {t('invite.intro.expires', {
-              time: formatEventTime(parseTime(step.lookup.expiresAt), {
-                locale,
-                timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-                // an expiry always shows its date
-                now: 0,
-              }),
-            })}
+            <TimeSentence
+              text={(time) => t('invite.intro.expires', { time })}
+              at={parseTime(step.lookup.expiresAt)}
+              variant="exact"
+              testId="invite.expires.time"
+            />
           </p>
           {pairing !== null && (
             <AgentNotice pairing={pairing} code={agentCode} disabled={step.step === 'create_passkey'} />

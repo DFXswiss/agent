@@ -64,7 +64,7 @@
   "invites.status.open": "Not opened yet",
   "invites.status.opened": "Link opened – not joined yet",
   "invites.status.registered": "Account created – not joined yet",
-  "invites.status.accepted": "Accepted – {name} is a member",
+  "invites.status.accepted": "Accepted",
   "invites.someone": "the invited person",
   "admit.unnamed": "The name could not be saved – add it at the entry with \"Enter name\".",
   "invite.name": "The invited person's name",

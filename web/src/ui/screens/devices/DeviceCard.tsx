@@ -21,7 +21,6 @@
 import '../../../core/i18n/lazy/devices';
 import '../../../core/i18n/lazy/device-card';
 import { deviceSection } from '../../../core/calm/collapse';
-import { formatEventTime, localTimeZone } from '../../../core/i18n';
 import { type MonitoredDevice, netRates } from '../../../core/monitoring/overview';
 import { capacityDetails, type DeviceRow, type HubDevice, runnerBelow } from '../../../core/org/devices';
 import { Disclosure } from '../../calm/Disclosure';
@@ -30,6 +29,7 @@ import { useI18n } from '../../i18n';
 import type { RowAttributes } from '../../lists/WindowedList';
 import { RowMenu, type RowMenuItem } from '../../calm/RowMenu';
 import { StateLabel } from '../../calm/StateLabel';
+import { TimeSentence } from '../../calm/TimeSentence';
 import type { Tone } from '../../calm/tone';
 import { Age, Toggle } from '../monitoring/parts';
 import { Charts, Reachable, useTree } from '../monitoring/rows';
@@ -234,7 +234,7 @@ export function cardNeedsAttention(card: CardRow): boolean {
 export function DeviceCard({ card }: { readonly card: CardRow }) {
   const { row, context, monitored } = card;
   const { names } = context;
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const { flip } = useTree();
   const now = useNow(false);
   const name = deviceName(t, row);
@@ -289,11 +289,16 @@ export function DeviceCard({ card }: { readonly card: CardRow }) {
         <div className="flex flex-wrap items-center gap-4 text-sm text-gray-700">
           {hub !== null && (
             <span data-testid="devices.item.last-seen">
-              {hub.last_seen_at === null
-                ? t('devices.never-seen')
-                : t('devices.last-seen', {
-                    time: formatEventTime(Date.parse(hub.last_seen_at), { locale, timeZone: localTimeZone(), now }),
-                  })}
+              {hub.last_seen_at === null ? (
+                t('devices.never-seen')
+              ) : (
+                <TimeSentence
+                  text={(time) => t('devices.last-seen', { time })}
+                  at={Date.parse(hub.last_seen_at)}
+                  now={now}
+                  testId="devices.item.last-seen.time"
+                />
+              )}
             </span>
           )}
           {hub !== null && (
@@ -407,17 +412,9 @@ export type Presence = 'online' | 'limited' | 'offline' | 'unknown';
 export function devicePresence(hub: HubDevice | null): Presence {
   if (hub === null) return 'unknown';
   if (!hub.online) return 'offline';
-  return hub.capacity_low || hub.memory_use.short || nearlyFull(hub) ? 'limited' : 'online';
+  // the hub decides: limited only while it marks the capacity low (`capacity_low`), no threshold of the client's own
+  return hub.capacity_low ? 'limited' : 'online';
 }
-
-/** The prototype's threshold of a device that needs attention (`needsAttention`: used / total at 80 % or more), on the
- *  hub's own figures, also where the hub does not mark the capacity low: the occupied VM slots of the device
- *  (`capacity.vm_slots_total` less `vm_slots_free`) or its memory share (`memory_use.share`, the capacity column). */
-export const LIMITED_SHARE = 0.8;
-const nearlyFull = (hub: HubDevice): boolean => {
-  const { vm_slots_total: total, vm_slots_free: free } = hub.capacity;
-  return (total > 0 && (total - free) / total >= LIMITED_SHARE) || hub.memory_use.share >= LIMITED_SHARE;
-};
 
 /** The ring of each presence: ok, wait, bad (the design's device rings), idle while unknown. */
 export const PRESENCE_TONE: Readonly<Record<Presence, Tone>> = {

@@ -2,7 +2,7 @@
 // Filters action (an action or a group), actor, workgroup, task, session, "On behalf of" (the person whose instruction
 // an agent followed) and time live in the URL query, so a view can be linked; they apply on "Apply" and the hub
 // applies every one of them, the time window too (rule E-58). Rows are newest
-// first with the time as `HH:MM:SS.mmm` (section 12.4), the actor's display name – an agent actor as "Main agent
+// first with the kit's relative time, the exact one on hover and on demand (`TimeLabel`), the actor's display name – an agent actor as "Main agent
 // <name> #42 on behalf of <person>" / "Subagent #42.1 of <name> #42 on behalf of <person>" (section 4.0a; the name when
 // the task's name is in the store, else the handle) –, action, result, the decrypted names of target, workgroup, task and device where the client has them,
 // and a link to the referenced event. "Load more" pages with the hub's cursor. Admins verify the chain
@@ -19,7 +19,7 @@
 // copy), never a raw UUID in the text. "Verify chain" is the tool of the card's head, its answer above the rows.
 import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { formatEventTime, formatNumber, localTimeZone } from '../../../core/i18n';
+import { formatNumber } from '../../../core/i18n';
 import { loadAgents } from '../../../core/agents/list';
 import { type AgentActor, agentActor } from '../../../core/monitoring/actors';
 import type { ListPaging } from '../../../core/lists/window';
@@ -59,6 +59,8 @@ import { Card } from '../../calm/Card';
 import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
 import { SHORT_ID, ShortId } from '../../calm/ShortId';
 import { StateLabel } from '../../calm/StateLabel';
+import { TimeLabel } from '../../calm/TimeLabel';
+import { TimeSentence } from '../../calm/TimeSentence';
 import type { Tone } from '../../calm/tone';
 import { useTableSort } from '../../calm/useTableSort';
 import { BUTTON } from '../members/ActionDialog';
@@ -382,12 +384,18 @@ function VerifyResultBlock({ org }: { readonly org: string }) {
 function VerifyAnswer({ result, at }: { readonly result: VerifyResult; readonly at: number }) {
   const { t, locale } = useI18n();
   const number = (value: number) => formatNumber(value, locale);
-  const time = (text: string) => formatEventTime(Date.parse(text), { locale, timeZone: localTimeZone(), now: at });
+  // a sentence with its time as the kit's exact local time (`TimeSentence`), its clock the time the answer arrived
+  const timeIn = (text: string, sentence: (time: string) => string) => (
+    <TimeSentence text={sentence} at={Date.parse(text)} variant="exact" now={at} testId="audit.verify.time" />
+  );
   const state = shownState(result);
   // `parseVerify` refuses a `broken_row` without `broken_seq`, so the row is there whenever the state names one
   const row = result.stored === null ? null : result.stored.brokenSeq;
   // `parseVerify` gives an anchor exactly when the hub proves the chain from it (`proof` `from_anchor`)
   const anchor = result.anchor;
+  const swept = result.stored?.swept ?? null;
+  const verifiedSeq = result.stored?.verified.seq ?? 0;
+  const checkpoint = result.checkpoint;
   return (
     <div
       role="status"
@@ -406,7 +414,7 @@ function VerifyAnswer({ result, at }: { readonly result: VerifyResult; readonly 
       />
       {anchor !== null && (
         <span data-testid="audit.verify.anchor">
-          {t('audit.verify.anchor', { seq: number(anchor.seq), time: time(anchor.published_at) })}
+          {timeIn(anchor.published_at, (time) => t('audit.verify.anchor', { seq: number(anchor.seq), time }))}
         </span>
       )}
       {result.stored !== null && (
@@ -414,10 +422,9 @@ function VerifyAnswer({ result, at }: { readonly result: VerifyResult; readonly 
           <span data-testid="audit.verify.verified">
             {result.stored.verified.at === null
               ? t('audit.verify.verified.none')
-              : t('audit.verify.verified', {
-                  seq: number(result.stored.verified.seq),
-                  time: time(result.stored.verified.at),
-                })}
+              : timeIn(result.stored.verified.at, (time) =>
+                  t('audit.verify.verified', { seq: number(verifiedSeq), time }),
+                )}
           </span>
           <span data-testid="audit.verify.unverified">
             {result.stored.unverified === 0
@@ -427,20 +434,15 @@ function VerifyAnswer({ result, at }: { readonly result: VerifyResult; readonly 
                 : t('audit.verify.unverified', { count: number(result.stored.unverified) })}
           </span>
           <span data-testid="audit.verify.swept">
-            {anchor === null
-              ? result.stored.swept === null
+            {swept === null
+              ? anchor === null
                 ? t('audit.verify.swept.none')
-                : t('audit.verify.swept', {
-                    seq: number(result.stored.swept.seq),
-                    time: time(result.stored.swept.startedAt),
-                  })
-              : result.stored.swept === null
-                ? t('audit.verify.swept.anchor.none', { anchor: number(anchor.seq) })
-                : t('audit.verify.swept.anchor', {
-                    anchor: number(anchor.seq),
-                    seq: number(result.stored.swept.seq),
-                    time: time(result.stored.swept.startedAt),
-                  })}
+                : t('audit.verify.swept.anchor.none', { anchor: number(anchor.seq) })
+              : timeIn(swept.startedAt, (time) =>
+                  anchor === null
+                    ? t('audit.verify.swept', { seq: number(swept.seq), time })
+                    : t('audit.verify.swept.anchor', { anchor: number(anchor.seq), seq: number(swept.seq), time }),
+                )}
           </span>
         </>
       )}
@@ -448,13 +450,11 @@ function VerifyAnswer({ result, at }: { readonly result: VerifyResult; readonly 
         {t('audit.verify.head', { seq: result.head.seq, hash: result.head.hash.slice(0, 16) })}
       </span>
       <span data-testid="audit.verify.checkpoint">
-        {result.checkpoint === null
+        {checkpoint === null
           ? t('audit.verify.no-checkpoint')
-          : t('audit.verify.checkpoint', {
-              seq: result.checkpoint.seq,
-              time: time(result.checkpoint.published_at),
-              key: result.checkpoint.hub_key_id,
-            })}
+          : timeIn(checkpoint.published_at, (time) =>
+              t('audit.verify.checkpoint', { seq: checkpoint.seq, time, key: checkpoint.hub_key_id }),
+            )}
       </span>
     </div>
   );
@@ -563,7 +563,7 @@ function AuditDetail({ org, row }: { readonly org: string; readonly row: AuditRo
  *  its word, the time, then the actor (with the agent marker), the target (with the task and the device), the workgroup
  *  and the details (with the referenced event), each left out on a phone. */
 function useAuditColumns(org: string, now: () => number): readonly Column<AuditItem>[] {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   return useMemo(
     (): readonly Column<AuditItem>[] => [
       {
@@ -605,11 +605,8 @@ function useAuditColumns(org: string, now: () => number): readonly Column<AuditI
         sortable: true,
         numeric: true,
         sortValue: (item) => Date.parse(item.row.at),
-        cell: (item) => (
-          <time dateTime={item.row.at} data-testid="audit.row.time">
-            {formatEventTime(Date.parse(item.row.at), { locale, timeZone: localTimeZone(), now: now() })}
-          </time>
-        ),
+        // the kit's relative time in one line, the exact one on hover and on demand
+        cell: (item) => <TimeLabel at={Date.parse(item.row.at)} now={now()} testId="audit.row.time" />,
       },
       {
         id: 'actor',
@@ -691,7 +688,7 @@ function useAuditColumns(org: string, now: () => number): readonly Column<AuditI
         cell: (item) => <AuditDetail org={org} row={item.row} />,
       },
     ],
-    [t, locale, org, now],
+    [t, org, now],
   );
 }
 

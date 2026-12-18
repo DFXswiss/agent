@@ -9,7 +9,6 @@
 // `wg mac-booking` reads and changes the same booking.
 import { useEffect, useId, useState } from 'react';
 import { formatUsd } from '../../../core/billing/billing';
-import { formatEventTime, localTimeZone } from '../../../core/i18n';
 import { requestErrorCode } from '../../../core/requests/client';
 import {
   type MacAgent,
@@ -23,6 +22,8 @@ import {
 } from '../../../core/wg-settings/macBooking';
 import { ActionGroup } from '../../calm/ActionGroup';
 import { NameWithId } from '../../calm/NameWithId';
+import { TimeLabel } from '../../calm/TimeLabel';
+import { TimeSentence } from '../../calm/TimeSentence';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
@@ -106,8 +107,19 @@ function Section({ wg, writer }: SectionProps) {
     }
   };
 
-  const time = (value: string) =>
-    formatEventTime(Date.parse(value), { locale, timeZone: localTimeZone(), now: app.tasks.now() });
+  // the kit's relative time, the exact one on demand (`TimeLabel`); in a sentence of the catalog `TimeSentence`
+  const time = (value: string, testId: string) => (
+    <TimeLabel at={Date.parse(value)} now={app.tasks.now()} testId={testId} />
+  );
+  const timeIn = (value: string, testId: string, text: (at: string) => string, exact = false) => (
+    <TimeSentence
+      text={text}
+      at={Date.parse(value)}
+      now={app.tasks.now()}
+      testId={testId}
+      {...(exact && { variant: 'exact' as const })}
+    />
+  );
   const usd = (micro: number | null) => (micro === null ? t('wg-settings.mac.no-price') : formatUsd(micro, locale));
   const message = (code: string) => (code.startsWith('mac.') ? t(`wg-settings.${code}`) : error(code).title);
 
@@ -223,16 +235,17 @@ function Section({ wg, writer }: SectionProps) {
               )}
             </dd>
             <dt>{t('wg-settings.mac.booked')}</dt>
-            <dd data-testid="wg-settings.mac.booked">{time(booking.startedAt ?? booking.createdAt)}</dd>
+            <dd data-testid="wg-settings.mac.booked">
+              {time(booking.startedAt ?? booking.createdAt, 'wg-settings.mac.booked.time')}
+            </dd>
             <dt>{t('wg-settings.mac.minimum-until')}</dt>
             <dd data-testid="wg-settings.mac.minimum-until">
-              {t('wg-settings.mac.minimum-until.value', {
-                time: time(booking.minimumUntil),
-                hours: booking.minimumHours,
-              })}
+              {timeIn(booking.minimumUntil, 'wg-settings.mac.minimum-until.time', (at) =>
+                t('wg-settings.mac.minimum-until.value', { time: at, hours: booking.minimumHours }),
+              )}
             </dd>
             <dt>{t('wg-settings.mac.ends')}</dt>
-            <dd data-testid="wg-settings.mac.ends">{time(booking.endsAt)}</dd>
+            <dd data-testid="wg-settings.mac.ends">{time(booking.endsAt, 'wg-settings.mac.ends.time')}</dd>
             <dt>{t('wg-settings.mac.minimum-charge')}</dt>
             <dd data-testid="wg-settings.mac.minimum-charge">
               {booking.minimumCharged || booking.state === 'pending'
@@ -289,7 +302,12 @@ function Section({ wg, writer }: SectionProps) {
               />
               {!view.canEnd && (
                 <p className="text-sm text-gray-700" data-testid="wg-settings.mac.end.hint">
-                  {t('wg-settings.mac.end.hint', { time: time(booking.minimumUntil) })}
+                  {timeIn(
+                    booking.minimumUntil,
+                    'wg-settings.mac.end.hint.time',
+                    (at) => t('wg-settings.mac.end.hint', { time: at }),
+                    true,
+                  )}
                 </p>
               )}
               {ending && (
@@ -306,7 +324,12 @@ function Section({ wg, writer }: SectionProps) {
                   onClose={() => setEnding(false)}
                 >
                   <p data-testid="wg-settings.mac.end.text">
-                    {t('wg-settings.mac.end.confirm', { time: time(booking.endsAt) })}
+                    {timeIn(
+                      booking.endsAt,
+                      'wg-settings.mac.end.text.time',
+                      (at) => t('wg-settings.mac.end.confirm', { time: at }),
+                      true,
+                    )}
                   </p>
                 </ActionDialog>
               )}
