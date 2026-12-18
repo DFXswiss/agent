@@ -515,7 +515,8 @@ The hub measures it itself (`agent_hub.http.timing`); how an operator reads it i
   The figures of a `stream` and a `websocket` therefore end at the response start, accept or close: they are narrower than the measure of ADR-1191 section 2 (to the last byte of the answer) and say nothing about how long such a call stays open after it.
   The histogram `agent_hub_pulls_read_seconds` (ADR-1137 §7) is a different measure: it times only the read of a core pull request route, while `agent_hub_request_duration_seconds` times the whole request as above, so a call of such a route counts in both.
 - **Log** on the logger `agent_hub.timing`: one INFO line per request and one WARNING line per statement over 100 ms.
-  - `hub.request method= route= kind= status= ms= budget=ok|over statements= db_ms=`
+  - `hub.request method= route= kind= status= ms= budget=ok|over statements= db_ms= pool_wait_ms= thread_wait_ms=`
+  - `pool_wait_ms` and `thread_wait_ms` are the waits `hub.slow` names (below), on every request, so a request over 100 ms but under `AGENT_HUB_SLOW_REQUEST_MS` shows where its time outside `db_ms` went.
   - `hub.statement owner="<owner>" ms= statement=<hash> sql="<start of the statement's shape>"`
 - **Slow requests** on the same logger: one WARNING line per request over `AGENT_HUB_SLOW_REQUEST_MS` (default 1000 ms; a long poll writes none), with where its time went.
   - `hub.slow method= route= kind= status= ms= db_ms= statements= pool_wait_ms= thread_wait_ms= outbound_ms= outbound= in_flight=`

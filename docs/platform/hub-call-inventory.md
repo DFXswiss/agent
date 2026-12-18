@@ -844,6 +844,9 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Call: `GET /v1/orgs/{org}/pulls/open-counts` (ADR-1516), with the summary figures `total` and `uncounted` since #1587: 200 requests, p95 5.6 ms, slowest 9.2 ms; 0 of 200 over 100 ms.
 - Volume and measurement: 50 repositories with 1,000 pull requests each (900 open), the setting at its 50 entries, more than production's 8 core repositories with about 280 open pull requests; each request whole through the hub's application (signature, rights, audit, statement, encoding), `tests/platform/hub/pulls/routes/test_pull_overview_timing.py`.
 - Measured: 2026-12-18 by #1587 at its head `ed553a4` in a work VM with 4 cores and PostgreSQL 16 (before: 2026-12-17 by #1516, p95 9.2 ms, slowest 10.7 ms, on the answer without the two figures).
+- Production, 2026-12-18 at `d70a751f`, three `hub.request` lines over 100 ms: 686.9 ms (14 statements, `db_ms=492`), 154.1 ms (9, 21.5) and 312 ms (14, 33.4).
+  The route's own transaction is the 9 statements of a repeated read (21.5 ms in all); the 5 more are the read log's first row of its key (`agent_hub.http.readlog.ReadLog.admit`), which takes the global audit lock (`append_audit`) and commits a write. The two 14-statement lines ran the same statements; the 459 ms between them lie in that shared part - most likely the wait for the audit lock, the only lock wait among them, else the write's commit - not in the route's statement. The `hub.statement` line of that request names which.
+  Every line also has 130 to 280 ms outside its statements, which that line did not break down; since #1653 it names `pool_wait_ms` and `thread_wait_ms`.
 
 ### M42
 
