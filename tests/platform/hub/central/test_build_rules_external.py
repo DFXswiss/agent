@@ -283,3 +283,34 @@ def test_the_operator_reads_the_signing_key_only_from_a_file_or_standard_input(t
     assert cli.secret_body(secretformat.IMAGE_SIGNING, args) == {"secret": pem(P256), "recipients": 1}
     assert cli.SECRET_KINDS["image-signing"] == secretformat.IMAGE_SIGNING
     assert secretformat.IMAGE_SIGNING in cli.NAMED_KINDS
+
+
+class Secrets:
+    def __init__(self, secrets: list[dict[str, Any]]) -> None:
+        self.secrets = secrets
+
+    def request(self, method: str, target: str, body: Any = None) -> Any:
+        assert (method, target) == ("GET", "/v1/platform/central-secrets")
+        return {"secrets": self.secrets}
+
+
+def test_the_operator_lists_the_secrets_and_their_recipients() -> None:
+    """The read-only check before and after the release: every version with its recipients; a version of the builds
+    for several recipients is marked, since no executor of this release takes it."""
+    one, two = "01a27e33-0000-7000-8000-0000000000f1", "01a27e33-0000-7000-8000-0000000000f2"
+    listed = [
+        {"id": OTHER_ID, "kind": "registry_token", "name": "registry-1.docker.io", "version": 3, "devices": [one, two]},
+        {"id": OTHER_ID, "kind": "image_signing", "name": "images", "version": 1, "devices": [one]},
+        {"id": OTHER_ID, "kind": "platform_model_key", "name": "platform", "version": 2, "devices": [one, two]},
+    ]
+    out = io.StringIO()
+    cli.central_command(Secrets(listed), argparse.Namespace(platform_command="central-secrets"), out)  # type: ignore[arg-type]
+    assert out.getvalue().splitlines() == [
+        f"registry_token registry-1.docker.io version 3 recipients {one} {two}"
+        " - several recipients: store again for one",
+        f"image_signing images version 1 recipients {one}",
+        f"platform_model_key platform version 2 recipients {one} {two}",
+    ]
+    out = io.StringIO()
+    cli.show_secrets(Secrets([]), out)  # type: ignore[arg-type]
+    assert out.getvalue() == "no central secret\n"

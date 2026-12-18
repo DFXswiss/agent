@@ -268,7 +268,7 @@ Plan a second executor before the first one is the only way.
 The image builds of branch heads for DEV and STG are to be scheduled by the hub, with their credential steps at the central executor ([ADR-538](../adr/538-a-runner-is-only-hardware.md) section 4c, spec 16 §18.8).
 This section holds the records: the two central secrets and the build rules (ADR-538 section 4c point 1); the hub's loop, the executor's steps, the build VM and the archives (section 4c points 2 to 5) are section 10.
 The CI controller on a pool device builds nothing and refuses build rules and registry tokens (`build_rule_central`, [ci-controller.md, "Build rule"](ci-controller.md#build-rule-the-container-images-of-dev-and-stg)).
-The operator writes two kinds of central secret with `agent-hub platform secret`, each signed by the platform root and sealed to every valid central executor, and the build rules with `agent-hub platform build-rule`, each signed by the platform root and stored in clear at the hub; one command per record.
+The operator writes three kinds of central secret with `agent-hub platform secret` (`registry`, `github-app`, `image-signing`), each signed by the platform root and sealed to the one valid central executor (**One recipient** after step 6), and the build rules with `agent-hub platform build-rule`, each signed by the platform root and stored in clear at the hub; one command per record.
 A token or a key is read only from standard input (`--file -`) or from a file, never from an argument, so it is in no shell history or process list.
 Run the commands where the root key lies (`--key-file`); `<hub>` is the hub's address.
 
@@ -389,7 +389,8 @@ agent-hub platform build-rule --key-file <root key file> --hub <hub> --label <la
 - A new image of the recipe needs a new `REVISION` (or a new `TAG` and `COMMIT`) in `build.conf`: a head whose revision tag exists already is `unchanged` and builds nothing.
 - The command and the hub refuse as in step 5, and `build_rule_invalid` also for a `--path` with `..`, a `--source` that is no `https` URL without credential, port or query, more than 16 sources, a `--fail-on` other than `low`, `medium`, `high` or `critical` (default `critical`), and `--tag`.
 - `build_rule_conflict` also when another rule names the image (an external image is built by one rule only), or another external rule names the same recipe directory of the same branch.
-- The executor refuses a build in the step `judge` or `fetch` with: `recipe_missing`, `build_conf_invalid` (a key missing or twice, a short SHA, a value out of form), `source_not_allowed` (`REPO` is no `--source`), `build_conf_image` (`IMAGE` is not `--image`), `from_unpinned` (a `FROM` without `@sha256:` digest), `cargo_unlocked` (a cargo build without `--locked`).
+- The executor refuses a build in the step `judge` or `fetch` with: `recipe_missing`, `build_conf_invalid` (a key missing or twice, a short SHA, a value out of form), `source_not_allowed` (`REPO` is no `--source`), `build_conf_image` (`IMAGE` is not `--image`), `from_unpinned`, `cargo_unlocked` (a cargo build without `--locked`).
+  `from_unpinned` is an image of a `FROM`, `COPY --from`, `ADD --from`, `RUN --mount` or `# syntax=` that is neither pinned by digest nor an earlier stage.
   It also refuses with `source_tag_missing`, `source_tag_moved` (the tag no longer names `COMMIT` on the source remote), `source_commit_mismatch`, `signing_key_missing`.
 - It refuses the built image in the step `publish` with: the archive checks of `publish.check_archive` (one manifest, `linux/arm64`), `image_user_root` (no user or `root`/`0`), `image_label_mismatch` (the labels `org.opencontainers.image.revision`, `.version`, `.source` are not `COMMIT`, `TAG`, `REPO`), `sbom_missing`, `scan_missing`, `scan_finding` (a finding of `--fail-on` or above).
   It also refuses with `revision_tag_bound`, `signature_invalid`, `digest_mismatch`.
@@ -437,6 +438,19 @@ Way back: the setting removed and the runner restarted; the executor stops annou
 
 Release order of pull request #1632: the hub first (hub migration `20261218133619_central_build_external`: the kind `image_signing` and the columns `digest` and `tag`), then the runner devices (they announce `ci.central_build` and run the external build command), then the central executor.
 Its way back: a release without it; the hub's columns stay NULL and unread, and nothing is built while no executor announces `central.builds`.
+
+**Records stored before pull request #1632.**
+A `registry_token` or `github_app` version stored before this release has no `recipients` in its sealed body, and an executor of this release refuses it (`body_invalid`, log line `central_secret_refused ... reason=body_invalid`); so its rules build nothing until it is stored again.
+Whether production holds such a version is not known to this pull request; the read-only check, after the hub release and before the executor's:
+
+```sh
+agent-hub platform central-secrets --key-file <root key file> --hub <hub>
+```
+
+- It prints the newest version of every central secret with its kind, name and recipients (metadata of `GET /v1/platform/central-secrets`, nothing opened).
+- Every `registry_token` or `github_app` line there was stored before this release: store it again with steps 1 and 3 of section 9 and this release's command line, which writes a new version with `recipients: 1` for the one executor.
+- A line marked `several recipients` cannot be taken at all: keep exactly one valid central executor first (**One recipient**), then store it again.
+- Check: after the executor's release its log shows no `central_secret_refused` for these records, and the listing names one recipient each.
 
 Checks after the hub release, each read-only:
 

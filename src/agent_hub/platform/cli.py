@@ -51,10 +51,14 @@ Commands (entries they append):
   form: the operator names every account;
 - `decertify-user --user ID`: `user_decertify`;
 - `secret --kind K ...` (ADR-538 sections 4c and 5): appends nothing; seals one of the operator's secrets to every
-  central executor (`put_secret`);
+  central executor, a secret of the image builds (`registry`, `github-app`, `image-signing`) to the one central
+  executor only, refused while not exactly one exists (`put_secret`, `build_secret_recipients`);
 - `build-rule --label L ...` (ADR-538 section 4c point 1): appends nothing; signs and stores one version of a build
   rule of the image builds (`put_build_rule`), a branch rule or with `--kind external` an external image rule
   (`--path`, `--source` once per allowed source, `--fail-on`, `--signing`, amendment of #1632);
+- `central-secrets`: appends nothing; lists the newest version of every central secret with its kind, name and
+  recipients, metadata only (`GET /v1/platform/central-secrets`, `show_secrets`), and marks a version of the image
+  builds that no executor of this release takes (stored before pull request #1632, or for several recipients);
 - `central-builds`: appends nothing; lists the newest image every external rule published with its signed digest and
   revision tag (`published` of `GET /v1/platform/build-rules`, `show_published`);
 - `waiting`: appends nothing; lists the workgroups whose tasks wait for the operator (`GET /v1/platform/waiting`,
@@ -730,8 +734,9 @@ def seal_secret(
     name: str,
     body: dict[str, object],
 ) -> tuple[list[dict[str, Any]], int]:
-    """The items of the next version of the secret `(kind, name)` for every central executor (module docstring of
-    `agent_hub.central.secretformat`) and that version."""
+    """The items of the next version of the secret `(kind, name)` for every central executor - for a kind of the image
+    builds for the one central executor, refused (`BUILD_SECRET_RECIPIENTS`) while not exactly one exists (module
+    docstring of `agent_hub.central.secretformat`) and that version."""
     log, _pending = operator.snapshot()
     if log is None:
         raise Refused("log_empty")
@@ -764,14 +769,17 @@ def seal_secret(
 
 
 def put_secret(operator: Operator, args: argparse.Namespace, out: TextIO) -> None:
-    """`secret`: import one of the operator's secrets sealed to every central executor (ADR-538 sections 2, 4c and 5):
+    """`secret`: import one of the operator's secrets sealed to every central executor, or a secret of the image builds
+    sealed to the one central executor only (ADR-538 sections 2, 4c and 5; the DFX credential policy):
     the platform key, the management key of the DFX key issuer, a token of the operator's pool (`--name` its label,
     `--owner` the operator's account its `use: pool` record belongs to), the token of a registry (`--name` its host,
     `--username`, `--token-host`), the private key of a GitHub App (`--name` its slug, `--app-id`) or the image signing
     key of the external image rules (`--name` the rules' `signing`, an ECDSA P-256 key in PKCS#8 PEM form); `--remove`
     ends it. A token or a key is read only from `--file`, `-` for standard input, never from an argument, and a body
     that does not fit is refused before anything is sealed (`secretformat.body_refusal`). Repeating it writes a new
-    version; after a new central executor is named it seals the newest value for it as well."""
+    version; after a new central executor is named it seals the newest value for it as well, except a secret of the
+    image builds, which is never copied to a second executor: it is refused (`build_secret_recipients`) until exactly
+    one valid executor remains, and the operator issues a new value for it (central-executor.md section 9)."""
     kind = SECRET_KINDS[args.kind]
     if (kind == "operator_subscription") != (args.owner is not None):
         raise UsageError("--owner with --kind pool only, and then required")
@@ -863,6 +871,25 @@ def put_build_rule(operator: Operator, args: argparse.Namespace, out: TextIO) ->
     print(f"build-rule {args.label} version {fields['version']}: {answer['result']}{reason}", file=out)
     if answer["result"] == "refused":
         raise Refused(str(answer["reason"]))
+
+
+def show_secrets(operator: Operator, out: TextIO) -> None:
+    """Print the newest version of every central secret, one line each (module docstring): kind, name, version and its
+    recipients, metadata only - the hub opens no seal. A version of a kind of the image builds sealed to several
+    recipients is marked: no executor of this release takes it (`build_secret_recipients`). Whether a version names
+    `recipients` at all lies in its seal: a version stored before the hub release of pull request #1632 does not, and
+    the executor refuses it (`body_invalid`); the operator compares the versions listed with the ones stored since and
+    stores every older one again (central-executor.md section 9, release order)."""
+    entries = list(operator.request("GET", "/v1/platform/central-secrets")["secrets"])
+    if not entries:
+        print("no central secret", file=out)
+    for entry in entries:
+        devices = list(entry["devices"])
+        several = entry["kind"] in secretformat.BUILD_KINDS and len(devices) != 1
+        mark = " - several recipients: store again for one" if several else ""
+        print(
+            f"{entry['kind']} {entry['name']} version {entry['version']} recipients {' '.join(devices)}{mark}", file=out
+        )
 
 
 def show_published(operator: Operator, out: TextIO) -> None:
@@ -986,7 +1013,7 @@ def dispatch(args: argparse.Namespace, http: httpx.Client | None, clock: Clock, 
         simple(operator, {"type": "platform_policy", "name": args.name, "on": args.value == "on"}, out)
     elif command == "grant-operator-subscriptions":
         simple(operator, {"type": "org_operator_subscriptions", "org": args.org, "granted": not args.revoke}, out)
-    elif command in ("central", "secret", "build-rule", "central-builds"):
+    elif command in ("central", "secret", "build-rule", "central-builds", "central-secrets"):
         central_command(operator, args, out)
     else:
         roles(operator, args, out)
@@ -994,13 +1021,15 @@ def dispatch(args: argparse.Namespace, http: httpx.Client | None, clock: Clock, 
 
 
 def central_command(operator: Operator, args: argparse.Namespace, out: TextIO) -> None:
-    """`central`, `secret`, `build-rule` and `central-builds` (ADR-538 sections 1, 4c and 5)."""
+    """`central`, `secret`, `build-rule`, `central-builds` and `central-secrets` (ADR-538 sections 1, 4c and 5)."""
     if args.platform_command == "central":
         certify_central(operator, args.device, out)
     elif args.platform_command == "build-rule":
         put_build_rule(operator, args, out)
     elif args.platform_command == "central-builds":
         show_published(operator, out)
+    elif args.platform_command == "central-secrets":
+        show_secrets(operator, out)
     else:
         put_secret(operator, args, out)
 
@@ -1102,6 +1131,7 @@ def register(subparsers: argparse._SubParsersAction[Any]) -> None:
     named.add_argument("--user", type=uuid_text, required=True)
     named.add_argument("--name", required=True)
     command("central-builds", "list the signed digest of the newest image of every external image rule")
+    command("central-secrets", "list the newest version of every central secret with its recipients (metadata only)")
     command("waiting", "list the organizations and workgroups whose tasks wait for the operator (device, credit)")
     command("settings", "print the switches and the operator-subscription list of the verified platform log")
     policy = command("set-policy", "turn a switch of the platform log on or off (ADR-079)")
@@ -1115,7 +1145,12 @@ def register(subparsers: argparse._SubParsersAction[Any]) -> None:
     command("key", "create or renew the platform key and wrap it for every certified platform device (ADR-470)")
     named_central = command("central", "name a certified platform device a central executor (ADR-538)")
     named_central.add_argument("--device", type=uuid_text, required=True)
-    _secret_command(command("secret", "import a secret of the operator sealed to every central executor (ADR-538 §5)"))
+    _secret_command(
+        command(
+            "secret",
+            "import a secret of the operator sealed to every central executor; a build credential to the one executor",
+        )
+    )
     _rule_command(command("build-rule", "sign and store a build rule of the image builds (ADR-538 section 4c)"))
     decertify = command("decertify", "decertify a platform device")
     decertify.add_argument("--device", type=uuid_text, required=True)

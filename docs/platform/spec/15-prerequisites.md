@@ -390,8 +390,8 @@ packages that add them.
 - Code: `from_unpinned`
   - Where: step of a central image build (`POST /v1/device/central-builds/steps`, reason of `error`, or of `failed` for a check of the built image)
   - Class: `technical`
-  - Why it is needed: a `FROM` of the recipe's Dockerfile is not pinned by `@sha256:` digest (ADR-538 §4c point 11)
-  - Handling: the step the platform starts (E-05): the recipe's owner pins every base image by digest; the next head is built
+  - Why it is needed: an image the recipe's Dockerfile builds on or copies from (`FROM`, `COPY --from`, `ADD --from`, `RUN --mount=...,from=`, `# syntax=`) is neither pinned by `@sha256:` digest nor an earlier stage (ADR-538 §4c point 11)
+  - Handling: the step the platform starts (E-05): the recipe's owner pins every such image by digest; the next head is built
   - Started by: operator
 - Code: `github_connection`
   - Where: held operation (session.status waiting)

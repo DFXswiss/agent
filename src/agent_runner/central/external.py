@@ -9,8 +9,9 @@ checks everything before it builds and after the build, and every check fails cl
   of the rule's `sources`, `TAG` a tag name, `COMMIT` the full 40 hex of a commit (a short SHA is refused), `REVISION`
   a number from 1, `IMAGE` the image repository `<namespace>/<name>` (`build_conf_invalid`). `REPO` must be one of the
   rule's signed `sources` (`source_not_allowed`) and `IMAGE` the rule's `image` (`build_conf_image`).
-- **The Dockerfile** (`check_dockerfile`): every `FROM` names its image by digest (`@sha256:<64 hex>`, no variable)
-  or an earlier stage (`from_unpinned`); every `cargo build` or `cargo install` passes `--locked` or `--frozen`
+- **The Dockerfile** (`check_dockerfile`): every `FROM`, `COPY --from`, `ADD --from`, `RUN --mount=...,from=` and
+  the parser directive `# syntax=` names its image by digest (`@sha256:<64 hex>`, no variable) or an earlier stage
+  (`from_unpinned`); every `cargo build` or `cargo install` passes `--locked` or `--frozen`
   (`cargo_unlocked`).
 - **The source** (`Git`): the tag `TAG` on the source remote resolves - peeled, as `git ls-remote` names an annotated
   tag's commit - to exactly `COMMIT` (`source_tag_moved`; a tag that does not exist is `source_tag_missing`); the source
@@ -68,6 +69,8 @@ TAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 REVISION_RE = re.compile(r"^[1-9][0-9]{0,5}$")
 DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+DIRECTIVE_RE = re.compile(r"^#\s*([A-Za-z]+)\s*=\s*(.*)$")
+"""A parser directive of a Dockerfile (`# syntax=...`, `# escape=...`), only before the first other line."""
 FROM_IMAGE_RE = re.compile(r"^[a-z0-9][a-z0-9._/:-]*@sha256:[0-9a-f]{64}$")
 CARGO_RE = re.compile(r"\bcargo\s+(?:\+\S+\s+)?(?:build|install|b)\b")
 LOCKED_RE = re.compile(r"(?:^|\s)--(?:locked|frozen)(?:\s|$)")
@@ -163,31 +166,81 @@ def instructions(text: str) -> Iterator[tuple[str, str]]:
         yield word.upper(), rest.strip()
 
 
+def _check_source(image: str, stages: set[str], *, index: bool = True) -> None:
+    """An image a Dockerfile builds on or copies from: pinned by digest, or an earlier stage by its name (or, where
+    `index`, its index); `from_unpinned` otherwise, also for a variable."""
+    if "$" in image or (FROM_IMAGE_RE.fullmatch(image) is None and image.casefold() not in stages):
+        raise Refused(FROM_UNPINNED)
+    if not index and image.isdigit():
+        raise Refused(FROM_UNPINNED)
+
+
+def _check_mount(spec: str, stages: set[str]) -> None:
+    """`RUN --mount=...,from=<image>`: the image a mount takes its files from (`_check_source`)."""
+    for option in spec.split(","):
+        key, sign, value = option.partition("=")
+        if sign and key.strip().casefold() == "from":
+            _check_source(value.strip(), stages)
+
+
+def _check_syntax(text: str) -> None:
+    """The parser directive `# syntax=<image>` before the first instruction names the frontend BuildKit runs: pinned by
+    digest (`from_unpinned` otherwise); a directive after a comment or an instruction is no directive."""
+    for line in text.splitlines():
+        stripped = line.strip()
+        directive = DIRECTIVE_RE.fullmatch(stripped)
+        if directive is None:
+            return  # the first line that is no directive ends them (a comment, a blank line or an instruction)
+        if directive.group(1).casefold() == "syntax" and FROM_IMAGE_RE.fullmatch(directive.group(2).strip()) is None:
+            raise Refused(FROM_UNPINNED)
+
+
 def check_dockerfile(raw: bytes) -> None:
-    """Every `FROM` pinned by digest or an earlier stage, every cargo build `--locked` (module docstring)."""
+    """Every image the Dockerfile builds on or copies from - `FROM`, `COPY --from`, `ADD --from`, `RUN --mount=from=`
+    and the parser directive `# syntax=` - pinned by digest or an earlier stage, every cargo build `--locked` (module
+    docstring)."""
     if len(raw) > DOCKERFILE_BYTES:
         raise Refused(CONF_INVALID)
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
         raise Refused(CONF_INVALID) from None
+    _check_syntax(text)
     stages: set[str] = set()
+    count = 0
     for word, rest in instructions(text):
         if word == "FROM":
-            parts = [part for part in rest.split() if not part.startswith("--platform=")]
-            if not parts or "$" in parts[0]:
-                raise Refused(FROM_UNPINNED)
-            image = parts[0]
-            if FROM_IMAGE_RE.fullmatch(image) is None and image.casefold() not in stages:
-                raise Refused(FROM_UNPINNED)
-            if len(parts) == 3 and parts[1].casefold() == "as":
-                stages.add(parts[2].casefold())
-            elif len(parts) != 1:
-                raise Refused(FROM_UNPINNED)
-        elif word == "RUN" and CARGO_RE.search(rest) is not None:
-            for command in re.split(r"&&|;|\|\|", rest):
-                if CARGO_RE.search(command) is not None and LOCKED_RE.search(command) is None:
-                    raise Refused(CARGO_UNLOCKED)
+            _check_from(rest, stages, count)
+            count += 1
+        else:
+            _check_instruction(word, rest, stages)
+
+
+def _check_from(rest: str, stages: set[str], count: int) -> None:
+    """A `FROM` (`check_dockerfile`): its image, then its stage named by `AS <name>` and by its index `count`."""
+    parts = [part for part in rest.split() if not part.startswith("--platform=")]
+    if not parts:
+        raise Refused(FROM_UNPINNED)
+    _check_source(parts[0], stages, index=False)
+    if len(parts) == 3 and parts[1].casefold() == "as":
+        stages.add(parts[2].casefold())
+    elif len(parts) != 1:
+        raise Refused(FROM_UNPINNED)
+    stages.add(str(count))  # `COPY --from=0` names the first stage
+
+
+def _check_instruction(word: str, rest: str, stages: set[str]) -> None:
+    """Every other instruction (`check_dockerfile`): the images `COPY --from`, `ADD --from` and `RUN --mount=...,from=`
+    take files from, and the cargo builds of a `RUN`."""
+    for flag in rest.split():
+        if word in ("COPY", "ADD") and flag.startswith("--from="):
+            _check_source(flag.removeprefix("--from="), stages)
+        if word == "RUN" and flag.startswith("--mount="):
+            _check_mount(flag.removeprefix("--mount="), stages)
+    if word == "RUN" and CARGO_RE.search(rest) is not None:
+        for command in re.split(r"&&|;|\|\|", rest):
+            if CARGO_RE.search(command) is not None and LOCKED_RE.search(command) is None:
+                raise Refused(CARGO_UNLOCKED)
 
 
 def check_recipe(conf_raw: bytes | None, dockerfile_raw: bytes | None, rule: Mapping[str, Any]) -> Conf:

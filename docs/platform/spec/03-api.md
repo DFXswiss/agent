@@ -3795,7 +3795,7 @@ judges only the newest of each device, the one with the highest `seq`.
   - Answer: body `{items}` (1-100 items of 04-crypto.md §4.15e) → `{results: [{id, device, version, result}]}`: `stored`, `kept`, `not_central`, `stale`, `conflict` or `build_secret_recipients` (below); a bad signature `400 params_invalid`; audit `central_secret.put` `{stored, kept, refused}` when one was stored; hint `reconcile` to every executor that got one
 - Method and path: `GET /v1/platform/build-rules` **(step P4)**
   - Auth, right: root
-  - Answer: `{rules: [item]}`: the newest version of every build rule as its root-signed item of 04-crypto.md §4.15i, removed rules included, by label (ADR-538 §4c; read resource `platform.build_rules`)
+  - Answer: `{rules: [item], published: [{rule_id, label, image, head, digest, tag, at}]}`: the newest version of every build rule as its root-signed item of 04-crypto.md §4.15i, removed rules included, by label, and the newest image every external image rule published with its signed digest and revision tag (ADR-538 §4c; read resource `platform.build_rules`)
 - Method and path: `POST /v1/platform/build-rules` **(step P4)**
   - Auth, right: root
   - Answer: body `{item}` (04-crypto.md §4.15i) → `{id, version, result, reason?}`: `stored`, `kept`, `stale`, `conflict` or `refused` with its reason (below); a bad signature `400 params_invalid`; audit `build_rule.put` `{result, version}` when it was stored

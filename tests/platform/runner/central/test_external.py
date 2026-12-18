@@ -426,3 +426,40 @@ def test_a_config_out_of_form_names_no_user(tmp_path: Path) -> None:
             tmp_path / "i.tar", publish.Image(b"", "", "", (publish.Blob("sha256:" + "0" * 64, 1),)), FOUND, "critical"
         )
     assert checked.blobs
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"FROM rust{PIN} AS builder\nCOPY --from=builder /x /x\n",
+        f"FROM rust{PIN}\nFROM debian{PIN}\nCOPY --from=0 /x /x\n",  # a stage by its index
+        f"FROM rust{PIN}\nCOPY --from=busybox{PIN} /bin/sh /bin/sh\n",
+        f"FROM rust{PIN} AS b\nADD --from=b /x /x\n",
+        f"FROM rust{PIN} AS b\nRUN --mount=type=bind,from=b,target=/s true\n",
+        f"FROM rust{PIN}\nRUN --mount=type=cache,target=/root/.cargo true\n",  # a mount of no image
+        f"# syntax=docker/dockerfile:1.12@sha256:{'e' * 64}\nFROM rust{PIN}\n",
+        f"# a comment first\n# syntax=docker/dockerfile:1\nFROM rust{PIN}\n",  # no directive after a comment
+        f"#escape=\\\\\nFROM rust{PIN}\n",
+    ],
+)
+def test_images_taken_by_copy_mount_and_syntax_pinned_or_stages_pass(text: str) -> None:
+    external.check_dockerfile(text.encode())
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"FROM rust{PIN}\nCOPY --from=busybox:latest /bin/sh /bin/sh\n",
+        f"FROM rust{PIN}\nCOPY --from=$IMAGE /x /x\n",
+        f"FROM rust{PIN}\nCOPY --from=1 /x /x\n",  # no stage of that index yet
+        f"FROM rust{PIN}\nADD --from=alpine /x /x\n",
+        f"FROM rust{PIN}\nRUN --mount=type=bind,from=alpine:3,target=/s true\n",
+        f"FROM rust{PIN}\nRUN --mount=from=other,type=bind,target=/s true\n",
+        "# syntax=docker/dockerfile:1\n" + f"FROM rust{PIN}\n",
+        "# Syntax = docker/dockerfile:1.12\n" + f"FROM rust{PIN}\n",
+        "FROM 0\n",  # an index is no image of a FROM
+    ],
+)
+def test_an_unpinned_image_taken_by_copy_mount_or_syntax_is_refused(text: str) -> None:
+    with pytest.raises(Refused, match=external.FROM_UNPINNED):
+        external.check_dockerfile(text.encode())
