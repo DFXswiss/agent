@@ -81,13 +81,14 @@ _EXPIRED = (
     f" WHERE state = 'running' AND lease_until < %(now)s RETURNING {C}"
 )
 _DUE = (
-    "q.state = 'queued' AND (q.enqueued_at IS NULL OR q.looked_at < %(recheck)s OR q.cancel_requested)"
+    "q.state = 'queued' AND (q.looked_at IS NULL OR q.looked_at < %(recheck)s"
+    " OR (q.cancel_requested AND q.looked_at < q.updated_at))"
     " AND (q.enqueued_at IS NOT NULL OR NOT EXISTS (SELECT 1 FROM hub.merge_freeze f WHERE f.org_id = q.org_id"
     " AND f.frozen))"
 )
-"""A queued request a pass may take: not one that waits in the merge queue and was looked at within `RECHECK_SECONDS`
-(unless a cancel was asked), and none of a frozen organization but those in the merge queue, which the pass takes out
-of it (module docstring, "In the merge queue")."""
+"""A queued request a pass may take: not one looked at within `RECHECK_SECONDS` - one waiting in the merge queue, or
+one whose writer could not begin (`UNWRITTEN`) - unless a cancel came after that look, and none of a frozen
+organization but those in the merge queue, which the pass takes out of it (module docstring, "In the merge queue")."""
 _SINCE = "CASE WHEN q.enqueued_at IS NULL THEN q.created_at ELSE q.looked_at END"
 _RANK = f"(q.enqueued_at IS NOT NULL), {_SINCE}"
 """The order of the queue: the oldest request that does not wait in the merge queue, else the enqueued one looked at
@@ -348,11 +349,18 @@ def _exhausted(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) 
 
 
 def _wait_in_queue(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) -> str:
-    """Back to `queued`, still in the merge queue, without an attempt and without an audit row (nothing changed)."""
+    """Back to `queued`, still in the merge queue, without an attempt: GitHub did not say it left the queue, so the
+    request is looked at again after `RECHECK_SECONDS` (`looked_at`), and the return is audited after its claim."""
     with pool.connection() as connection, connection.transaction():
+        now = clock()
         done = _update(
-            connection, row, "state = 'queued', lease_until = NULL, claim_id = NULL, updated_at = %s", (clock(),)
+            connection,
+            row,
+            "state = 'queued', lease_until = NULL, claim_id = NULL, updated_at = %s, looked_at = %s",
+            (now, now),
         )
+        if done is not None:
+            requests.audit(connection, done, "requeued", now=now, actor=None)
     return "lost" if done is None else ENQUEUED
 
 
@@ -497,8 +505,14 @@ def _back(connection: Connection, fresh: tuple[Any, ...], written: Written, now:
         )
         requests.audit(connection, cast(tuple[Any, ...], done), "requeued", now=now, actor=None)
         return ENQUEUED
-    if written.outcome == UNWRITTEN:
-        _requeue(connection, fresh, UNWRITTEN, now, attempt=False)
+    if written.outcome == UNWRITTEN:  # back after `RECHECK_SECONDS` (`_DUE`), so a writer that keeps failing loops not
+        done = _update(
+            connection,
+            fresh,
+            "state = 'queued', reason = %s, lease_until = NULL, claim_id = NULL, updated_at = %s, looked_at = %s",
+            (UNWRITTEN, now, now),
+        )
+        requests.audit(connection, cast(tuple[Any, ...], done), "requeued", now=now, actor=None)
         return UNWRITTEN
     _requeue(connection, fresh, "unclear", now, attempt=True)
     return "unclear"

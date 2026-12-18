@@ -569,7 +569,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # merge grants, merge requests and the merge freeze (ADR-1660, 20261218170000_merge_requests): a grant is
         # revoked and a request ends, never deleted; the freeze of an organization is overwritten by its next change
         "merge_grant": (Kept(WG, ("id",)),),
-        "merge_request": (Kept(WG, ("id",)),),
+        # a look at a request in the merge queue moves only `looked_at` (20261218192545_merge_request_enqueued)
+        "merge_request": (Kept(WG, ("id",), bumped=("looked_at",)),),
         "merge_freeze": (Kept(ORG, ("org_id",)),),
         # auto-fix of conflicts (ADR-1088, 20261214082911_pr_auto_fix): the setting of a pull request, overwritten by
         # a person's next change, and the hub's orders, which end by their state (autofix/store.py)

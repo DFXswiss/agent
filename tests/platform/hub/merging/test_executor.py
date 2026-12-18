@@ -692,7 +692,8 @@ def test_a_cancel_of_an_enqueued_request_takes_it_out_of_the_merge_queue_first(c
     assert state(checkpoints, ident)[:2] == ("queued", "enqueued")
     writer.leaves = True
     hub = checkpoints.outbox.hub
-    hub.clock.advance(1)  # a cancel is due at once
+    assert run(checkpoints, engine, writer) == 0  # GitHub did not say it left: looked at again after a while
+    hub.clock.advance(executor.RECHECK_SECONDS + 1)
     run(checkpoints, engine, writer)
     assert state(checkpoints, ident)[:2] == ("cancelled", "cancelled")
     assert writer.dequeued == [ident, ident]
@@ -768,6 +769,11 @@ def test_a_writer_without_its_token_costs_no_attempt(checkpoints: Checkpoints) -
     writer.merge = down  # type: ignore[method-assign]
     run(checkpoints, engine, writer)
     assert state(checkpoints, ident)[:3] == ("queued", executor.UNWRITTEN, 0)
+    assert run(checkpoints, engine, writer) == 0  # not again at once: a writer that keeps failing loops not
+    checkpoints.outbox.hub.clock.advance(executor.RECHECK_SECONDS + 1)
+    writer.merge = Writer().merge  # type: ignore[method-assign]
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[0] == "merged"
 
 
 def test_a_look_whose_request_changed_meanwhile_writes_nothing(checkpoints: Checkpoints) -> None:
