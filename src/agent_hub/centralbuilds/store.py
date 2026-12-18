@@ -4,10 +4,12 @@ The hub keeps every state of a build as one row of `hub.central_build` (appended
 decides each next row in one transaction (`decide`, the job `centralbuilds.loop`, `agent_hub.centralbuilds.jobs`):
 
 1. **Losses** (`_losses`). A running build whose executor is no valid central executor any more
-   (`agent_hub.central.store.is_executor`) or not present (`present`: a live connection with a recent heartbeat, the
-   plain presence rule without the minimum runner version, E-89) ends `error` with `executor_lost`; a build whose
-   device is not present while it builds or uploads is `lost` and placed again, at most four times per head. A
-   running build is never stopped for a feature or a channel its executor no longer announces.
+   (`agent_hub.central.store.executors`) or not present (`presence.online_devices`: a live connection with a recent
+   heartbeat, the plain presence rule without the minimum runner version, E-89) ends `error` with `executor_lost`; a
+   build whose device is not present while it builds or uploads is `lost` and placed again, at most four times per
+   head. A running build is never stopped for a feature or a channel its executor no longer announces. Both are read
+   once per pass for all builds, as the newest record of every rule's reads (`last_reads`): a pass holds the lock every
+   report takes (`lock`), so it stays within the bound of 100 ms at the volume of V18 (`test_loop_timing.py`).
 2. **Heads.** For every rule in force the job read the head of the rule's branch with the hub's read-only App
    (ADR-1137); what the read gave is recorded in `hub.central_build_read` when it differs from the newest record (a
    failed read with GitHub's code, message and HTTP status and the App account's quota, a branch that does not exist
@@ -112,9 +114,13 @@ INSERT = (
     " SELECT %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
     " coalesce(max(seq), 0) + 1, %s FROM hub.central_build WHERE id = %s"
 )
-LAST_READ = (
-    "SELECT head, failure, failure_text, status FROM hub.central_build_read WHERE rule_id = %s ORDER BY id DESC LIMIT 1"
+LAST_READS = (
+    "SELECT r.id, l.head, l.failure, l.failure_text, l.status FROM unnest(%s::uuid[]) AS r(id) CROSS JOIN LATERAL"
+    " (SELECT head, failure, failure_text, status FROM hub.central_build_read WHERE rule_id = r.id"
+    " ORDER BY id DESC LIMIT 1) AS l"
 )
+"""The newest record of the reads of every rule of a pass in one statement (`last_reads`; the index of
+`hub.central_build_read` by rule, newest first)."""
 READ_INSERT = (
     "INSERT INTO hub.central_build_read"
     " (rule_id, head, failure, failure_text, status, quota_remaining, quota_limit, quota_reset, at)"
@@ -271,14 +277,25 @@ def lock(connection: Connection) -> None:
     connection.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK,))
 
 
-def record_read(connection: Connection, rule: RuleView, found: Read, now: datetime) -> bool:
+def last_reads(connection: Connection, rule_ids: Iterable[str]) -> dict[str, tuple[Any, ...]]:
+    """The newest record of each rule's reads, by rule ID, in one statement (`LAST_READS`): a pass compares every
+    rule's read with it without a statement per rule."""
+    wanted = sorted(set(rule_ids))
+    if not wanted:
+        return {}
+    return {str(row[0]): tuple(row[1:]) for row in connection.execute(LAST_READS, (wanted,)).fetchall()}
+
+
+def record_read(
+    connection: Connection, rule: RuleView, found: Read, now: datetime, last: tuple[Any, ...] | None
+) -> bool:
     """Keep what the read gave when it differs from the newest record of the rule (head, code, message and status; the
     quota alone makes no new record), with a log line and the audit row `central_build.read`, so a failed read is shown
     without a query (ADR-1316 section 4): the log line names GitHub's code, status, message and the quota, the audit
-    row the same without the message, which stays in the table (an audit detail carries no text of a third party)."""
-    last = connection.execute(LAST_READ, (rule.id,)).fetchone()
+    row the same without the message, which stays in the table (an audit detail carries no text of a third party).
+    `last` is the rule's newest record, which the pass read for all its rules at once (`last_reads`; None: none)."""
     value = (found.head, found.code, found.message, found.status)
-    if last is not None and tuple(last) == value:
+    if last is not None and last == value:
         return False
     reset = None if found.reset is None else datetime.fromtimestamp(found.reset, UTC)
     connection.execute(READ_INSERT, (rule.id, *value, found.remaining, found.limit, reset, now))
@@ -305,14 +322,6 @@ def record_read(connection: Connection, rule: RuleView, found: Read, now: dateti
     }
     append_audit(connection, AuditRow(at=now, actor_kind="hub", action=READ_AUDIT, result="ok", detail=detail))
     return True
-
-
-def present(connection: Connection, device: str, now: datetime, online_seconds: int) -> bool:
-    """The device has a live connection with a recent heartbeat (the plain presence rule of
-    `agent_hub.stream.presence`, without the minimum runner version: running work is never stopped for it, E-89)."""
-    from agent_hub.stream import presence  # noqa: PLC0415 - the stream area imports the device areas
-
-    return bool(presence.online_devices(connection, [UUID(device)], now, online_seconds))
 
 
 def serving(connection: Connection, root_key: bytes, now: datetime, online_seconds: int) -> list[UUID]:
@@ -440,21 +449,23 @@ def _losses(
     changes: Changes,
 ) -> None:
     """A running build whose executor is no valid central executor any more or not present, or whose device is not
-    present while it builds or uploads (the plain presence rule: never the minimum runner version, E-89)."""
+    present while it builds or uploads (the plain presence rule: never the minimum runner version, E-89). The valid
+    executors and the present devices are read once for every build of the pass (`central.executors`,
+    `presence.online_devices`), never per build: a pass at the volume of V18 held the lock of the builds over 100 ms."""
+    from agent_hub.stream import presence  # noqa: PLC0415 - the stream area imports the device areas
+
+    running = [build for build in builds.values() if build.running and build.executor is not None]
+    placed = [build for build in builds.values() if build.state in loop.ON_DEVICE and build.device is not None]
+    valid = {str(found) for found in central.executors(connection, root_key)} if running else set()
+    wanted = {str(build.executor) for build in running} | {str(build.device) for build in placed}
+    here = {str(found) for found in presence.online_devices(connection, wanted, now, online_seconds)}
     for rule_id, build in sorted(builds.items()):
         changed = None
         executor = build.executor
-        if (
-            build.running
-            and executor is not None
-            and not (
-                central.is_executor(connection, UUID(executor), root_key)
-                and present(connection, executor, now, online_seconds)
-            )
-        ):
+        if build.running and executor is not None and not (executor in valid and executor in here):
             changed = loop.on_executor_lost(build)
         elif build.state in loop.ON_DEVICE and build.device is not None:
-            changed = None if present(connection, build.device, now, online_seconds) else loop.on_device_lost(build)
+            changed = None if build.device in here else loop.on_device_lost(build)
         if changed is not None:
             builds[rule_id] = changes.add(connection, changed, now)
 
@@ -469,11 +480,12 @@ def decide(
     builds = newest(connection, rules)
     executors = serving(connection, root_key, now, online_seconds)
     _losses(connection, builds, root_key, now=now, online_seconds=online_seconds, changes=changes)
+    lasts = last_reads(connection, (rule.id for rule in rules.values() if not rule.removed and rule.id in heads))
     for rule in sorted(rules.values(), key=lambda view: view.id):
         found = heads.get(rule.id)
         if rule.removed or found is None:
             continue
-        record_read(connection, rule, found, now)
+        record_read(connection, rule, found, now, lasts.get(rule.id))
         if found.head is None:
             continue
         current = builds.get(rule.id)
@@ -743,21 +755,32 @@ def step_report(
     now: datetime,
     digest: str | None = None,
     tag: str | None = None,
+    seen: list[loop.Build] | None = None,
 ) -> dict[str, Any]:
     """The executor's report of a step (module docstring); `404 not_found` for a build that is not its own. `digest`
-    and `tag` name the image an external rule's build published (`loop.on_step`)."""
+    and `tag` name the image an external rule's build published (`loop.on_step`); `seen` receives the build's newest
+    row, so the route names its executor and device without a second read."""
     lock(connection)
     build = build_of(connection, build_id)
     if build is None or build.executor != str(executor):
         raise HubError("not_found")
     changed = loop.on_step(build, step, outcome, reason, digest=digest, tag=tag)
+    if seen is not None:
+        seen.append(build if changed is None else changed)
     return _reported(connection, build, now, changed, executor)
 
 
 def device_report(
-    connection: Connection, device: UUID, build_id: str, body: Mapping[str, Any], now: datetime
+    connection: Connection,
+    device: UUID,
+    build_id: str,
+    body: Mapping[str, Any],
+    now: datetime,
+    *,
+    seen: list[loop.Build] | None = None,
 ) -> dict[str, Any]:
-    """The device's report (module docstring); `404 not_found` for a build not placed on it."""
+    """The device's report (module docstring); `404 not_found` for a build not placed on it. `seen` receives the
+    build's newest row, so the route names its executor and device without a second read."""
     lock(connection)
     build = build_of(connection, build_id)
     if build is None or build.device != str(device):
@@ -770,4 +793,6 @@ def device_report(
         size=body.get("size"),
         sha256=body.get("sha256"),
     )
+    if seen is not None:
+        seen.append(build if changed is None else changed)
     return _reported(connection, build, now, changed, device)

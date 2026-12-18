@@ -82,14 +82,18 @@ class DeviceReport(Closed):
 
 
 async def _run(
-    context: HubContext, work: Callable[[Any], dict[str, Any]], build_id: str, *, tell: bool = True
+    context: HubContext, work: Callable[[Any, list[loop.Build]], dict[str, Any]], *, tell: bool = True
 ) -> dict[str, Any]:
-    def run() -> tuple[dict[str, Any], loop.Build | None]:
-        with transaction(context.pool) as connection:
-            return work(connection), store.build_of(connection, build_id)
+    """One transaction per report with its one commit; the report hands back the build's newest row (`seen`), so no
+    statement reads it again (E-87, V18 of the hub call inventory)."""
 
-    answer, build = await asyncio.to_thread(run)
-    for who in () if build is None or not tell else (build.executor, build.device):
+    def run() -> tuple[dict[str, Any], list[loop.Build]]:
+        seen: list[loop.Build] = []
+        with transaction(context.pool) as connection:
+            return work(connection, seen), seen
+
+    answer, seen = await asyncio.to_thread(run)
+    for who in () if not seen or not tell else (seen[0].executor, seen[0].device):
         if who is not None:
             hint(UUID(who), "reconcile")
     return answer
@@ -101,7 +105,7 @@ async def post_step(context: Context, principal: ActiveDevice, body: StepReport)
     now, executor = context.clock(), device_id(principal)
     return await _run(
         context,
-        lambda connection: store.step_report(
+        lambda connection, seen: store.step_report(
             connection,
             executor,
             body.build_id,
@@ -111,8 +115,8 @@ async def post_step(context: Context, principal: ActiveDevice, body: StepReport)
             now=now,
             digest=body.digest,
             tag=body.tag,
+            seen=seen,
         ),
-        body.build_id,
         tell=body.outcome != "unreachable",  # the step is ordered again at the job's next poll, not at once
     )
 
@@ -123,6 +127,7 @@ async def post_report(context: Context, principal: ActiveDevice, body: DeviceRep
     now, device = context.clock(), device_id(principal)
     return await _run(
         context,
-        lambda connection: store.device_report(connection, device, body.build_id, body.model_dump(), now),
-        body.build_id,
+        lambda connection, seen: store.device_report(
+            connection, device, body.build_id, body.model_dump(), now, seen=seen
+        ),
     )
