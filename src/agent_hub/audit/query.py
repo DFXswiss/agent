@@ -261,6 +261,10 @@ def _leaf(action: str) -> bool:
     return action in AUDIT_ACTIONS and not any(known.startswith(action + ".") for known in AUDIT_ACTIONS)
 
 
+_PAGE_COLUMNS = ", ".join(f"page.{name.strip()}" for name in COLUMNS.split(","))
+"""`COLUMNS` of the page of a target window, named one by one (no `*`, `tests/platform/migrations/test_positions`)."""
+
+
 def target_window_statement(
     org: UUID,
     *,
@@ -292,7 +296,7 @@ def target_window_statement(
         " ORDER BY (- seq) LIMIT %s),"
         " stats AS (SELECT count(*) AS n, min(seq) AS low FROM scanned),"
         f" page AS (SELECT {COLUMNS} FROM scanned WHERE {' AND '.join(clauses)} ORDER BY seq DESC LIMIT %s)"
-        " SELECT stats.n, stats.low, page.* FROM stats LEFT JOIN page ON true ORDER BY page.seq DESC"
+        f" SELECT stats.n, stats.low, {_PAGE_COLUMNS} FROM stats LEFT JOIN page ON true ORDER BY page.seq DESC"
     )
     return statement, [*scan_params, TARGET_SCAN, *params, limit + 1]
 
