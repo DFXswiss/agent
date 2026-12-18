@@ -10,8 +10,10 @@
   session or a work VM.
 
 Both ship fail-closed: `Unassessed` passes nothing (`assessment_unavailable`), `Unconfigured` is unavailable, so the
-executor claims nothing. `configure` is the one place that sets others: the executor's job at the hub's start
-(`agent_hub.merging.jobs`) when the hub holds its merge App, and the tests.
+executor claims nothing. `configure` is the one place that sets others, for the hub's start and for tests. The hub's
+start sets the decision engine, `agent_hub.mergepolicy.engine.HubAssessor` (ADR-1688), while it runs its jobs with the
+switch `merge_executor` on; the executor's job sets the writer (`agent_hub.merging.jobs`) when the hub holds its
+merge App (the owner's decision D-1 of ADR-1316).
 """
 
 from __future__ import annotations

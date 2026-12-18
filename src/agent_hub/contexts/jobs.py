@@ -4,8 +4,9 @@ restore never sees such an object (only complete checkpoints are read), so remov
 
 `contexts.pr_watch_untold` (ADR-608, "Bound") audits, every `UNTOLD_INTERVAL_SECONDS`, each link of an open task whose
 current conflict no session of the task was told of, or that no report read, for longer than `watch.BOUND_S`, with
-its reason, once per reason (`watch.untold_pass`): also when no device reports any more, which no report could show;
-and it derives the attention record of those tasks again (`blocked/conflict_untold`, which notifies the owner).
+its reason, once per reason (`watch.untold_scan`, then each link in a transaction of its own, `watch.untold_link`):
+also when no device reports any more, which no report could show; and it derives the attention record of those tasks
+again (`blocked/conflict_untold`, which notifies the owner).
 
 `contexts.pr_watch_outcomes` (ADR-608, "Outcomes the watch settles"), every `UNTOLD_INTERVAL_SECONDS`, books the outcome
 of a session's link from the watch's kept state - of a link a device's `github.merge_base` made, which no device reports
@@ -62,20 +63,29 @@ def _isolated(what: str, step: Callable[[], None]) -> None:
 
 
 def pr_watch_untold(context: Any) -> int:
-    """One pass of `watch.untold_pass`; the number of links audited (logged when there were some). Then the attention
-    record of every task it names is derived again, each in its own transaction (`attention.store.refresh` takes the
-    audit lock): an idle task with a link past the bound becomes `blocked/conflict_untold`, whose signal
-    `task.attention` notifies its owner (`agent_hub.notifications.rules.attention_rule`), and a record whose link was
-    told or settled meanwhile leaves it. The pass names these tasks from the stored state (`watch._refresh_tasks`), so
-    a refresh that fails is made up by the next pass; a failure of the frames or of one task's refresh is logged and
-    the other tasks are refreshed all the same."""
+    """One pass: the scan (`watch.untold_scan`), then each link it names in a transaction of its own
+    (`watch.untold_link`, its `pr_watch` frame sent after that commit), so a report waits at most for one link of the
+    pass (ADR-1191); the number of links audited (logged when there were some). Then the attention record of every
+    task the pass names is derived again, each in its own transaction (`attention.store.refresh` takes the audit lock):
+    an idle task with a link past the bound becomes `blocked/conflict_untold`, whose signal `task.attention` notifies
+    its owner (`agent_hub.notifications.rules.attention_rule`), and a record whose link was told or settled meanwhile
+    leaves it. The scan names these tasks from the stored state (`watch._refresh_tasks`), so a refresh that fails is
+    made up by the next pass; a failure of a frame or of one task's refresh is logged and the other tasks are refreshed
+    all the same."""
     now = context.clock()
-    frames = Effects()
+    online = context.config.device_online_seconds
     with transaction(context.pool) as connection:
-        online = context.config.device_online_seconds
-        audited, tasks = watch.untold_pass(connection, now=now, online_seconds=online, effects=frames)
-    _isolated("frames", frames.flush)  # the `pr_watch` frames of the links audited (ADR-608)
-    for task_id in tasks:
+        scanned, tasks = watch.untold_scan(connection, now=now, online_seconds=online)
+    audited = 0
+    for link in scanned:
+        frames = Effects()
+        with transaction(context.pool) as connection:
+            task_id = watch.untold_link(connection, link, now=now, online_seconds=online, effects=frames)
+        _isolated("frames", frames.flush)  # the `pr_watch` frame of the link audited (ADR-608)
+        if task_id is not None:
+            audited += 1
+            tasks.append(task_id)
+    for task_id in dict.fromkeys(tasks):
         _isolated(f"task {task_id}", partial(_refresh, context, task_id, now))
     if audited:
         LOG.info("contexts.pr_watch_untold audited=%d", audited)

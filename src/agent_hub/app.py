@@ -14,7 +14,8 @@ The lifespan opens the writer pool (unless one is given), verifies the stored pl
 (`agent_hub.orgs.logs.warm_platform_state`), starts the read-log writer, the live service of the process
 (`agent_hub.stream.service`, `app.state.stream`: browser streams, device sockets, the LISTEN/NOTIFY bus) and the job
 runner, and on shutdown closes the live channels, stops the jobs, writes the remaining read-log rows and closes the
-pool it opened.
+pool it opened. A hub that runs its jobs with the switch `merge_executor` on puts the merge assessment in place as the
+merge executor's assessor (`agent_hub.mergepolicy.engine.install`, ADR-1688) and restores the fail-closed one at stop.
 """
 
 from __future__ import annotations
@@ -45,6 +46,7 @@ from agent_hub.http.pipeline import HubPipeline
 from agent_hub.http.readlog import READ_WINDOW_SECONDS, ReadLog
 from agent_hub.http.routing import HubRouter, route_spec, served_routes
 from agent_hub.jobs import Job, JobRunner, check_jobs
+from agent_hub.mergepolicy import engine as merge_engine
 from agent_hub.notifications import kinds as notification_kinds
 from agent_hub.notifications import preferences
 from agent_hub.orgs import logs as org_logs
@@ -190,6 +192,8 @@ def create_app(
         app.state.stream = stream
         await read_log.start()
         await stream.start()
+        # the merge executor's job decides with the merge assessment while its switch is on (ADR-1688)
+        installed = run_jobs and merge_engine.install(context)
         if run_jobs:
             runner.start()
         if freeze_heap:
@@ -199,6 +203,8 @@ def create_app(
         finally:
             await stream.stop()
             await runner.stop()
+            if installed:
+                merge_engine.uninstall()
             await read_log.stop()
             if own_pool:
                 await asyncio.to_thread(active.close)

@@ -13,11 +13,14 @@ installation writes only the one ref this check allowed, as a fast-forward to ex
   revalidated at every request) is missing, revoked or ended.
 - `tenant_mismatch`: actor, organization or workgroup of the request differ from the grant's.
 - `repo_not_granted`, `action_not_granted`: the grant does not name the repository or the action.
-- `ref_invalid`: the branch is no plain branch name (`..`, `@{`, `refs/`, a leading `-` or `/`, `.lock`, a control
-  character or more than `MAX_REF_CHARS`).
-- `protected_ref`: a branch of the repository's chain (`routes.Chain`) or a case variant of one, a branch the
-  repository protects (`protected`, compared without case), a merge queue branch (`gh-readonly-queue/`) or a release
-  branch (`release/`). No grant and no setting lifts it: there is no ref bypass on this path.
+- `ref_invalid`: the branch is no plain branch name by the rules of `git check-ref-format --branch`, as
+  `agent_runner.operations.rules.branch_valid` applies them (`..`, `@{`, `//`, `/.`, a space, a control character or
+  one of `~^:?*[\\`; a leading `-`, `/` or `.`; a trailing `/` or `.`; a component ending in `.lock`; the names `@`
+  and `HEAD`; more than `MAX_REF_CHARS`), and a leading `refs/`.
+- `protected_ref`: a branch of the repository's chain (`routes.Chain`) or a case variant of one, a branch that matches
+  a pattern the repository protects (`protected`, fnmatch-style as `agent_runner.operations.rules.protected` reads
+  it: `*` matches any characters except `/`; compared without case), a merge queue branch (`gh-readonly-queue/`) or
+  a release branch (`release/`). No grant and no setting lifts it: there is no ref bypass on this path.
 - `prefix_not_granted`: the branch does not start with a prefix the grant names.
 - `fork_head`: the commits come from another repository; a fork's head is never pushed into a branch of the repository,
   where its workflow files would run with the repository's secrets.
@@ -71,7 +74,16 @@ PROTECTED_PATHS = (
 )
 """Paths an employee's scoped write never changes: the workflows, actions and trusted configuration of the
 repository (`.github/pr-guard.json`, `.github/a38.json`, `.github/auto-merge.json` are below `.github/`)."""
-_REF_FORBIDDEN = re.compile(r"\.\.|@\{|//|\\|[\x00-\x20\x7f~^:?*\[]")
+BRANCH_FORBIDDEN_RE = re.compile(r"[\x00-\x1f\x7f ~^:?*\[\\]")
+BRANCH_FORBIDDEN_SUBSTRINGS = ("..", "@{", "//", "/.")
+BRANCH_FORBIDDEN_PREFIXES = ("-", "/", ".", "refs/")
+BRANCH_FORBIDDEN_SUFFIXES = ("/", ".", ".lock")
+BRANCH_FORBIDDEN_COMPONENT_SUFFIXES = (".lock",)
+BRANCH_FORBIDDEN_NAMES = ("@", "HEAD")
+"""The rules of `agent_runner.operations.rules.branch_valid` (`git check-ref-format --branch` without git), repeated
+here because the hub image does not ship `agent_runner` (`tests/platform/test_import_boundaries.py`);
+`tests/platform/hub/prflow/test_writepath.py` compares both. One rule is stricter: a name that starts with `refs/` is
+refused instead of normalised, so the installation never writes a ref the employee spelled out."""
 
 
 @dataclass(frozen=True)
@@ -154,21 +166,29 @@ def _denied(code: str) -> Decision:
 
 
 def ref_valid(branch: str) -> bool:
-    """A plain branch name (module docstring, `ref_invalid`)."""
-    return (
-        0 < len(branch) <= MAX_REF_CHARS
-        and _REF_FORBIDDEN.search(branch) is None
-        and not branch.startswith(("-", "/", "refs/"))
-        and not branch.endswith(("/", ".", ".lock"))
-        and "/." not in branch
-    )
+    """A plain branch name (module docstring, `ref_invalid`; the rules of `BRANCH_FORBIDDEN_RE` and the constants
+    after it)."""
+    if not 0 < len(branch) <= MAX_REF_CHARS or BRANCH_FORBIDDEN_RE.search(branch) or branch in BRANCH_FORBIDDEN_NAMES:
+        return False
+    if any(part in branch for part in BRANCH_FORBIDDEN_SUBSTRINGS):
+        return False
+    if branch.startswith(BRANCH_FORBIDDEN_PREFIXES) or branch.endswith(BRANCH_FORBIDDEN_SUFFIXES):
+        return False
+    return not any(component.endswith(BRANCH_FORBIDDEN_COMPONENT_SUFFIXES) for component in branch.split("/"))
+
+
+def _pattern(pattern: str) -> re.Pattern[str]:
+    """A protected-branch pattern as `agent_runner.operations.rules.protected` reads it: `*` matches any characters
+    except `/`, everything else literally; compared without case here."""
+    return re.compile("".join("[^/]*" if char == "*" else re.escape(char) for char in pattern.lower()))
 
 
 def protected_ref(branch: str, chain: Chain, protected: Sequence[str]) -> bool:
+    """A ref no employee writes (module docstring, `protected_ref`); `protected` holds the repository's patterns."""
     lowered = branch.lower()
     return (
         chain.is_long_lived(branch)
-        or lowered in {name.lower() for name in protected}
+        or any(_pattern(pattern).fullmatch(lowered) is not None for pattern in protected)
         or lowered.startswith(PROTECTED_PREFIXES)
         or lowered in {"master", "head"}
     )

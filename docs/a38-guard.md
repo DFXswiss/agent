@@ -8,16 +8,20 @@ A valid report is a consistent author declaration, not cryptographic proof of ex
 ## The platform judges the same rules (ADR-871)
 
 agent.dfx.swiss approves a pull request with the check run `agent/approval` ([ADR-871](platform/adr/871-agent-dfx-swiss-the-only-approval-authority.md)).
-For a repository its approval policy names in `a38.inline` (today `DFXswiss/agent`), the platform makes this guard's assessment itself, read only, and `agent/approval` turns green only when it passes.
+For a repository its approval policy names in `a38.inline` (since 2026-12-18 `DFXswiss/agent`, `app`, `backend`, `front-api`, `wallet-api`, `packages` and `docs`), the platform makes this guard's assessment itself, read only, and `agent/approval` turns green only when it passes.
 It judges against the tip of the base branch now, not the base GitHub recorded when the head was pushed, so a policy error already repaired on the base branch does not block; a local CI report may name either of the two bases for the platform, but the guard accepts only the recorded one, so while both judge, name the recorded base.
 When the base branch adds or removes a workflow job its `a38.json` classifies after the branch point, the head fails until it takes the base branch in; this is a known limit that waits for the owner's decision (ADR-871 addendum), not a new reason to merge the base.
 Until the repository is also in `a38.guard_removed`, the guard's status `A38 / report (<base>)` stays required as well: both judge, and a disagreement shows as a red `agent/approval`.
+
+**`DFXswiss/app`, `backend`, `front-api`, `wallet-api`, `packages` and `docs` are in `a38.guard_removed`** since the owner retired their guard on 2026-12-18 ([ADR-871](platform/adr/871-agent-dfx-swiss-the-only-approval-authority.md), addendum of 2026-12-18): what the next paragraph says of `DFXswiss/agent` holds there as well.
+Their `.github/pr-guard.json` sets `workflow_approval.enabled` false (or names none): the platform's gate approves their held fork runs after the review rule, and only in a repository whose guard is removed, so it never becomes a second approver beside a guard that still runs.
 
 **`DFXswiss/agent` itself is in `a38.guard_removed`** (ADR-871 section 7, phase 3): it runs neither `a38-guard.yml` nor `a38-pr-event.yml` any more, and no guard status is required there.
 The platform's own assessment is the A38 judgment of its pull requests, and a report may name the tip of the base branch or the recorded base.
 This guard posts no status there, moves no pull request between Draft and Ready and writes no comment; Draft and Ready are the author's ([pull request lifecycle](pull-request-lifecycle.md), without auto-ready), and auto-merge (ADR-695) takes the platform's `agent/approval` from its App (`check_app_id` of the approval policy) where it took the guard's status.
 Until the gate has posted `agent/approval` on that repository's pull requests into `develop` (not yet on 2026-12-12), nothing judges these rules there: the person who merges checks the review comments valid for the head and its light checks by hand, and auto-merge waits (ADR-871, phase-3 addendum).
 The composite action `.github/actions/a38-guard`, the examples and this guide stay unchanged for the repositories that still run the guard.
+A repository whose guard and gate `ci-after-review-1.yml` are retired gets its light checks from the platform's CI controller once its `.github/pr-guard.json` names `lifecycle.light_workflows` ([Optional continuous readiness](#optional-continuous-readiness); [ADR-902](platform/adr/902-no-ci-before-review-1.md), addendum of 2026-12-18).
 
 ## Installation
 
@@ -737,8 +741,13 @@ The same trusted repository configuration can enable CI and conflict monitoring:
 }
 ```
 
-All fields except `conditional_workflows` and `required_checks` are required when `lifecycle` is
+All fields except `conditional_workflows`, `required_checks` and `light_workflows` are required when `lifecycle` is
 present.
+`light_workflows` (optional, 1 to 16 unique workflow paths, none of them ignored) is read by the platform's CI
+controller only, never by this guard: in a repository without the gate `ci-after-review-1.yml` it names the light
+workflows the controller dispatches itself after the defect-free Review 1 comment of the current head
+([ADR-902](platform/adr/902-no-ci-before-review-1.md), addendum of 2026-12-18).
+The guard's schema refused this key before that addendum, so a repository adds it only once the platform with it runs.
 Omission disables lifecycle writes.
 `auto_ready` requires enabled
 workflow approval and a nonempty required-workflow list.

@@ -7,19 +7,54 @@ import re
 from pathlib import Path
 
 import pytest
+import yaml
 
 from agent_hub.prflow import triggers
 from agent_hub.prflow.triggers import authority, classify_comment, classify_label, has_skip_marker
 
 ROOT = Path(__file__).resolve().parents[4]
 WORKFLOWS = ROOT / ".github" / "workflows"
-AUTHORITY_EVENTS = re.compile(
-    r"^\s*-?\s*(issue_comment|pull_request_review|pull_request_review_comment|pull_request_target|repository_dispatch"
-    r"|workflow_run|workflow_dispatch)\s*:?\s*$",
-    re.MULTILINE,
-)
-LABEL_TYPES = re.compile(r"^\s*types\s*:.*\b(?:un)?labeled\b", re.MULTILINE)
+CLI = ROOT / "src" / "agent_cli"
+EXEMPT_EVENTS = frozenset({"push", "merge_group", "workflow_call"})
+"""Events that carry no authority of their own: a push runs the light checks of the pushed commit (a person without
+write access cannot push), the merge queue is driven by the single merge executor, and a called workflow is started by
+the workflow that calls it, which the scan reads itself. Every other event must be named by its `event:` trigger."""
+LABEL_EVENT_TYPES = frozenset({"labeled", "unlabeled"})
 MARKER = re.compile(r"<!--\s*((?:A38|DFX|PR-GUARD)[A-Z0-9:-]*:v[0-9]+)")
+
+
+def workflow_events(text: str) -> dict[str, tuple[str, ...]]:
+    """The events of a workflow's `on` with their `types`, in every form YAML and GitHub allow: a scalar, a flow or
+    block sequence, or a mapping whose values are null, a scalar `types` or a list of them (inline or block).
+
+    YAML 1.1 reads the key `on` as the boolean true, so both keys are looked up."""
+    document = yaml.safe_load(text)
+    if not isinstance(document, dict):
+        return {}
+    on = document.get("on", document.get(True))
+    if isinstance(on, str):
+        return {on: ()}
+    if isinstance(on, list):
+        return {str(name): () for name in on}
+    if not isinstance(on, dict):
+        return {}
+    events: dict[str, tuple[str, ...]] = {}
+    for name, config in on.items():
+        types = config.get("types") if isinstance(config, dict) else None
+        if isinstance(types, str):
+            events[str(name)] = (types,)
+        elif isinstance(types, list):
+            events[str(name)] = tuple(str(item) for item in types)
+        else:
+            events[str(name)] = ()
+    return events
+
+
+def workflows() -> list[tuple[str, dict[str, tuple[str, ...]]]]:
+    return [
+        (f".github/workflows/{path.name}", workflow_events(path.read_text(encoding="utf-8")))
+        for path in sorted(WORKFLOWS.glob("*.y*ml"))
+    ]
 
 
 def test_every_trigger_names_existing_places() -> None:
@@ -40,36 +75,71 @@ def test_names_are_unique_and_kinds_match() -> None:
             assert trigger.migrated == "ignored", trigger.name
 
 
-def test_every_workflow_with_an_authority_trigger_is_inventoried() -> None:
-    """A workflow that a comment, a review, a label, a dispatch or another run starts is named by a trigger."""
-    named = {place for trigger in triggers.TRIGGERS for place in trigger.where}
+def test_every_event_of_every_workflow_is_inventoried() -> None:
+    """Each event that starts a workflow is named by its `event:` trigger, and a label type by `label:ci`."""
     label_named = set(triggers.BY_NAME["label:ci"].where)
     missing = []
-    for path in sorted(WORKFLOWS.glob("*.y*ml")):
-        text = path.read_text(encoding="utf-8")
-        place = f".github/workflows/{path.name}"
-        if AUTHORITY_EVENTS.search(text) and place not in named:
-            missing.append(path.name)
-        if LABEL_TYPES.search(text) and place not in label_named:
-            missing.append(f"{path.name} (label)")
+    for place, events in workflows():
+        for name, types in events.items():
+            trigger = triggers.BY_NAME.get(f"event:{name}")
+            if name not in EXEMPT_EVENTS and (trigger is None or place not in trigger.where):
+                missing.append(f"{place}: {name}")
+            if LABEL_EVENT_TYPES & set(types) and place not in label_named:
+                missing.append(f"{place}: {name} (label)")
     assert missing == []
 
 
+def test_every_workflow_an_event_trigger_names_is_started_by_that_event() -> None:
+    """The inventory names no workflow that its event does not start, so it cannot drift away from the files."""
+    started = dict(workflows())
+    for trigger in triggers.TRIGGERS:
+        if trigger.kind != "event":
+            continue
+        event = trigger.name.split(":", 1)[1]
+        for place in trigger.where:
+            if place.startswith(".github/workflows/"):
+                assert event in started[place], f"{trigger.name} names {place}"
+
+
 def test_the_scan_finds_what_it_looks_for() -> None:
-    """The patterns of the scan match the forms GitHub reads, so an empty result is no vacuous pass."""
-    assert AUTHORITY_EVENTS.search("on:\n  workflow_dispatch:\n")
-    assert AUTHORITY_EVENTS.search("on:\n  - issue_comment\n")
-    assert LABEL_TYPES.search("  pull_request:\n    types: [opened, labeled]\n")
-    assert not LABEL_TYPES.search("# there is no `labeled` trigger\n")
+    """The parse of the scan reads every form GitHub reads, so an empty result is no vacuous pass."""
+    assert workflow_events("on:\n  workflow_dispatch:\n") == {"workflow_dispatch": ()}
+    assert workflow_events("on:\n  - issue_comment\n") == {"issue_comment": ()}
+    assert workflow_events("on: issue_comment\n") == {"issue_comment": ()}
+    assert workflow_events("on: [push, workflow_run]\n") == {"push": (), "workflow_run": ()}
+    assert workflow_events("'on':\n  pull_request:\n    types: [opened, labeled]\n") == {
+        "pull_request": ("opened", "labeled")
+    }
+    assert workflow_events("on:\n  pull_request:\n    types:\n      - opened\n      - labeled\n") == {
+        "pull_request": ("opened", "labeled")
+    }
+    assert workflow_events("on:\n  issues:\n    types: unlabeled\n") == {"issues": ("unlabeled",)}
+    assert workflow_events("on:\n  schedule:\n    - cron: '0 * * * *'\n") == {"schedule": ()}
+    assert workflow_events("# there is no `labeled` trigger\non: push\n") == {"push": ()}
+    assert workflow_events("name: no trigger\n") == {}
+    assert workflow_events("- a list\n") == {}
+    assert dict(workflows())[".github/workflows/ci-after-review-1.yml"]["issue_comment"] == ("created",)
 
 
-def test_every_marker_a_workflow_reads_is_inventoried() -> None:
+def markers(paths: list[Path]) -> dict[str, str]:
+    """Every record marker the files hold, with the first file that holds it."""
+    found: dict[str, str] = {}
+    for path in paths:
+        for marker in MARKER.findall(path.read_text(encoding="utf-8")):
+            found.setdefault(marker.rstrip(":"), str(path.relative_to(ROOT)))
+    return found
+
+
+def test_the_inventoried_records_match_the_markers_of_the_workflows_and_the_cli() -> None:
+    """Every marker a workflow or `src/agent_cli` writes or reads is a trigger, and every record trigger is a marker
+    one of them holds."""
     known = {
         trigger.name.split(":", 1)[1] for trigger in triggers.TRIGGERS if trigger.kind in {"evidence", "bot_record"}
     }
-    for path in sorted(WORKFLOWS.glob("*.y*ml")):
-        for marker in MARKER.findall(path.read_text(encoding="utf-8")):
-            assert marker.rstrip(":") in known or marker.split(" ")[0] in known, f"{path.name}: {marker}"
+    found = markers(sorted(WORKFLOWS.glob("*.y*ml")) + sorted(CLI.rglob("*.py")))
+    assert {marker: place for marker, place in found.items() if marker not in known} == {}
+    assert known - set(found) == set()
+    assert {"PR-GUARD:APPROVAL:v1", "PR-GUARD:CI-RESULT:v1", "A38-RELEASE-RECORD:v1"} <= set(found)
 
 
 @pytest.mark.parametrize(
@@ -174,6 +244,43 @@ def test_records_holds_and_approvals_do_not_act_today() -> None:
 def test_today_commands_still_act_while_not_migrated() -> None:
     assert authority(classify_comment("/agent-ci run " + "a" * 40), migrated=False).acts
     assert authority(classify_label("ci"), migrated=False).acts
+
+
+def test_migrated_events_only_make_the_hub_read_again() -> None:
+    for name in ("event:pull_request", "event:issue_comment", "event:workflow_dispatch", "event:schedule"):
+        result = authority(triggers.Classified(triggers.BY_NAME[name]), migrated=True)
+        assert (result.acts, result.evidence, result.restricts, result.explanation) == (
+            False,
+            False,
+            False,
+            "hub_reads_again",
+        )
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ("<!-- A38-UNKNOWN:v1 -->", None),
+        ("<!-- PR-GUARD:INVENTED:v9 -->\n/agent-ci run " + "d" * 40, "command:/agent-ci"),
+        ("<!-- DFX-OTHER:v2 -->\n/approve", "command:unknown"),
+    ],
+)
+def test_a_marker_the_inventory_does_not_name_falls_back_to_the_command(body: str, expected: str | None) -> None:
+    """The marker pattern matches, the inventory names no record of it: the body is read as text."""
+    assert triggers._MARKER.search(body) is not None
+    trigger = classify_comment(body).trigger
+    assert (trigger.name if trigger is not None else None) == expected
+
+
+@pytest.mark.parametrize(
+    "name", ["PR-GUARD:APPROVAL:v1", "PR-GUARD:CI-CANCEL:v1", "PR-GUARD:CI-MANUAL:v1", "PR-GUARD:CI-RESULT:v1"]
+)
+def test_the_guards_reporting_records_do_not_act_today_and_grant_nothing_once_migrated(name: str) -> None:
+    classified = classify_comment(f"<!-- {name} -->\nreport")
+    assert classified.trigger is not None
+    assert classified.trigger.name == f"bot:{name}"
+    assert not authority(classified, migrated=False).acts
+    assert authority(classified, migrated=True).explanation == "command_without_authority"
 
 
 def test_no_trigger_has_no_authority() -> None:

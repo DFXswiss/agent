@@ -195,6 +195,16 @@ class FakeGitHub:
         self.due = True
         """Whether the comment's gate cannot have started the light checks (`AppGitHub.gate_due`)."""
         self.due_asked: list[tuple[int, str, bool]] = []
+        self.light: tuple[str, ...] | None = None
+        """`lifecycle.light_workflows` of the trusted `.github/pr-guard.json` (None: the repository keeps the gate)."""
+        self.light_reads = 0
+        self.light_runs: set[tuple[str, str]] = set()
+        """`(workflow, head)` with a run on the head."""
+        self.inputs: dict[str, frozenset[str] | None] = {}
+        """The inputs a light workflow's file at the head declares (absent: `pr`, `head` and `base`)."""
+        self.light_dispatches: list[tuple[str, str, dict[str, str]]] = []
+        """Every dispatch of a light workflow: `(workflow, ref, inputs)`."""
+        self.light_answer = "dispatched"
 
     def _fail(self, call: str) -> None:
         failing = self.fail.get(call)
@@ -228,6 +238,26 @@ class FakeGitHub:
         self._fail("dispatch_gate")
         self.gates.append((number, ref))
         return self.gate_outcome
+
+    async def light_workflows(self, repository: Repository) -> tuple[str, ...] | None:
+        self._fail("light_workflows")
+        self.light_reads += 1
+        return self.light
+
+    async def light_started(self, repository: Repository, workflow: str, sha: str) -> bool:
+        self._fail("light_started")
+        return (workflow, sha) in self.light_runs
+
+    async def workflow_inputs(self, repository: Repository, workflow: str, sha: str) -> frozenset[str] | None:
+        self._fail("workflow_inputs")
+        return self.inputs.get(workflow, frozenset({"pr", "head", "base"}))
+
+    async def dispatch_light(self, repository: Repository, workflow: str, ref: str, inputs: dict[str, str]) -> str:
+        self._fail("dispatch_light")
+        self.light_dispatches.append((workflow, ref, dict(inputs)))
+        if self.light_answer == "dispatched":
+            self.light_runs.add((workflow, inputs.get("head", "")))
+        return self.light_answer
 
     async def archive(self, repository: Repository, sha: str, target: Path) -> int:
         self._fail("archive")
