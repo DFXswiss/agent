@@ -361,18 +361,12 @@ export function AgentsSection() {
   );
 }
 
-/** The number of connected orchestrators beside the card's title (nothing before the list is read). */
-export function AgentsCount() {
-  const { app } = useAppEnv();
-  const entries = useStore((state) => state.agents.entries, app.store);
-  return entries === null ? null : <>{activeOrchestrators(entries).length}</>;
-}
-
+// no number beside the card's title: the connected orchestrators are a filter of the listed agents by their state,
+// and the hub sends no such figure (rule E-58)
 export const section: SettingsSection = {
   id: 'agents',
   page: 'account',
   order: 20,
   titleKey: 'agents.title',
   Component: AgentsSection,
-  Count: AgentsCount,
 };

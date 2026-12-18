@@ -87,6 +87,9 @@ async function world(routes: Record<string, Handler>) {
 describe('AgentsSection', () => {
   it('is registered in the settings', () => {
     expect(section).toMatchObject({ id: 'agents', titleKey: 'agents.title' });
+    // no number beside the title: the connected orchestrators would be a count of the listed agents by their state,
+    // a figure the hub does not send (rule E-58)
+    expect(section.Count).toBeUndefined();
   });
 
   it('reads the agents again while the section is open (owner rule 2026-12-10)', async () => {
