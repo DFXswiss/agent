@@ -5,7 +5,9 @@
   current `cred` epoch of the user (newest `scope_epoch`, null before the first) and the devices holding a wrap of it
   (IDs only, the user's own self-wrap left out; KOR-04). Wraps of the `cred` scope stay when a device leaves an org, so
   the user's browser can tell from this list that a device it cannot see in any verified log still holds the `CK` and
-  rotate it (AUD-01 A-07).
+  rotate it (AUD-01 A-07). `access_decisions`: how many model access decisions of the user's own changes the hub
+  makes right after their answers are still open and when the oldest one's change was made
+  (`agent_hub.models.pending.open_count`, ADR-1191 section 4).
 - `GET /v1/me/bundles/recovery`: the recovery slot (unlock without PRF, 04-crypto.md section 5.4).
 - `PUT /v1/me/bundles/{slot}`: `passkey:<own active credential>` (marks the passkey `prf_seen`: the browser could
   derive `KEK_i` from its PRF output) or `recovery` together with `new_recovery_id` (a new recovery code replaces
@@ -17,7 +19,9 @@
   access kind; `auto` allows every listed model) and `locale` (02-data-model.md section 2.1); optionally `fallback`
   `{own_to_dfx, operator_to_platform}` (ADR-081 section 1, KOR-50), without it the stored fallback settings stay. The
   settings of `GET /v1/me` and the answer of the PUT always carry `fallback` (defaults false/true). A changed
-  fallback sends `reconcile {}` to the devices running the user's live sessions after the commit. While the feature
+  fallback sends `reconcile {}` to the devices running the user's live sessions after the commit. A changed access
+  setting, fallback or model is decided for the user's live sessions right after the answer
+  (`agent_hub.models.pending`; `GET /v1/me` counts it under `access_decisions` until it is made). While the feature
   `work_management` is on (ADR-906 sections 10 and 11, work package WM-04) the body optionally takes `theme`
   (`system`, `light` or `dark`: the theme the person chose for the web client; `system` follows the device and is the
   value of a person who chose nothing), without it the stored theme stays, and the settings of `GET /v1/me`, the
@@ -66,7 +70,7 @@ from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.me import recovery_code
 from agent_hub.me.recovery_code import RecoveryAssertion
-from agent_hub.models import occasions
+from agent_hub.models import pending
 from agent_hub.notifications import preferences
 from agent_hub.notifications.rules import Notification, publish_rows
 from agent_hub.push.store import unread as unread_count
@@ -213,6 +217,8 @@ def load_me(context: HubContext, user_id: uuid.UUID) -> dict[str, Any]:
         holders = cred_holders(connection, user_id)
         # the notification preferences of work management, read by name and only while the feature is on
         notified = preferences.answer(connection, user_id, context.config.features)
+        # the decisions of the person's changes the hub makes right after their answers, still open (ADR-1191)
+        decisions = pending.open_count(connection, user_id)
     return {
         "user_id": str(user_id),
         "identity": {"kem_pub": b64url_encode(bytes(identity[0])), "sig_pub": b64url_encode(bytes(identity[1]))},
@@ -239,6 +245,7 @@ def load_me(context: HubContext, user_id: uuid.UUID) -> dict[str, Any]:
             for credential_id, created_at, last_used_at, prf_seen in passkeys
         ],
         "cred_holders": holders,
+        "access_decisions": decisions,
     }
 
 
@@ -379,7 +386,7 @@ def put_settings(context: HubContext, user_id: uuid.UUID, settings: Settings) ->
     theme = settings.theme
     # the subagents' model: a body that names it sets or clears it, a body without it keeps the stored one (ADR-1032)
     subagents = "subagent_model_id" in settings.model_fields_set
-    effects, notices = Effects(), list[Notification]()
+    effects = Effects()
     with transaction(context.pool) as connection:
         before = connection.execute(
             "SELECT fallback_own_to_dfx, fallback_operator_to_platform, model_access, model_id"
@@ -426,8 +433,9 @@ def put_settings(context: HubContext, user_id: uuid.UUID, settings: Settings) ->
         after = (body["fallback"]["own_to_dfx"], body["fallback"]["operator_to_platform"])
         former = (*DEFAULT_FALLBACK, DEFAULT_ACCESS, None) if before is None else tuple(before)
         if former != (*after, body["model_access"], body["model_id"]):
-            # the hub decides the model access of the owner's live sessions again (ADR-818 section 6)
-            occasions.settings(connection, user_id, now, config=context.config, effects=effects, notices=notices)
+            # the hub decides the model access of the owner's live sessions again (ADR-818 section 6), right after the
+            # answer: the request keeps the open decision with its time (`agent_hub.models.pending`, ADR-1191)
+            pending.owner(connection, effects, user_id, now)
         devices = (
             []
             if former[:2] == after
@@ -464,7 +472,6 @@ def put_settings(context: HubContext, user_id: uuid.UUID, settings: Settings) ->
     for device in devices:  # the runners deliver the new fallback with the owner's sessions (KOR-50)
         hint(device, "reconcile")
     effects.flush()
-    publish_rows(notices, context.pool)
     return body
 
 

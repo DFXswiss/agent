@@ -1242,6 +1242,20 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("set_by", U),
         ("set_at", TS),
     ],
+    # the model access decisions a request or a device push leaves for just after its answer (ADR-1191 section 4,
+    # migration 20261218193348_access_pending)
+    "access_pending": [
+        ("occasion", T),
+        ("subject", T),
+        ("trigger", T),
+        ("user_id", U),
+        ("kind", T),
+        ("record_id", U),
+        ("removed", BOOL),
+        ("seq", BI),
+        ("requested_at", TS),
+        ("decided_at", TS),
+    ],
     # auto-fix of conflicts (ADR-1088 as reworked, migration 20261214082911_pr_auto_fix): a person's setting of a pull
     # request of the central state, the hub's orders and blocked conflicts, and the newest version decided
     "pr_fix_setting": [("pull_id", U), ("org_id", U), ("setting", T), ("set_by", U), ("set_at", TS)],
@@ -4034,6 +4048,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "merge_grant",  # revoked, never deleted (E-66, migration 20261218170000_merge_requests)
             "merge_request",  # ended, never deleted (E-66, migration 20261218170000_merge_requests)
             "merge_freeze",  # overwritten, never deleted (E-66, migration 20261218170000_merge_requests)
+            "access_pending",  # opened and closed again, never deleted (migration 20261218193348_access_pending)
             "core_pull_facts",  # never deleted (E-66, migration 20261215213012_core_pull_facts)
             "pr_fix_setting",
             "pr_fix",

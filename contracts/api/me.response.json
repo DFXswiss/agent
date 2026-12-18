@@ -135,6 +135,30 @@
         "devices"
       ],
       "additionalProperties": false
+    },
+    "access_decisions": {
+      "description": "The model access decisions of the user's own changes that the hub makes right after their answers and has not made yet, and the time of the oldest one's change (null while none is open; ADR-1191 section 4).",
+      "type": "object",
+      "properties": {
+        "pending": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "oldest_requested_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "pending",
+        "oldest_requested_at"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [
