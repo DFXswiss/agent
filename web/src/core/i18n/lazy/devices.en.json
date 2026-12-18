@@ -112,5 +112,16 @@
   "retired.column.device": "Device",
   "retired.column.reason": "Reason",
   "retired.column.when": "Retired",
-  "retired.column.actions": "Actions"
+  "retired.column.actions": "Actions",
+  "column.name": "Name",
+  "column.state": "Status",
+  "column.capacity": "Capacity",
+  "column.capacity.unit": "GiB memory in use",
+  "column.cpu": "CPU",
+  "column.memory": "Memory",
+  "column.vms": "VMs",
+  "column.sessions": "Sessions",
+  "column.seen": "Last seen",
+  "column.actions": "Actions",
+  "close": "Close"
 }

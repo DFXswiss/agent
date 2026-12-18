@@ -1,8 +1,10 @@
 // Devices of an organization (06-web.md section 7.3, route `/o/:org/devices`, right org:member, edit: admin): the one
 // place of a device (ADR-760, ADR-642). The list is the verified log's (labels from `device.profile`, kind, assigned
-// workgroups) with what the hub reports and what the monitoring overview measured, each device as its one card
-// (`DeviceCard.tsx`): online, last seen, agent version, the memory, CPU and disk bars, the capacity-low badge with its
-// reason and its (i) (`Capacity.tsx`, 03-api.md section 4.6.2), network, uptime, the prepared VMs, the drill-down to the
+// workgroups) with what the hub reports and what the monitoring overview measured. In the DFX Work design the devices
+// are a card table (`DeviceTable.tsx`: name, the ring Online / Limited / Offline, the capacity meter, CPU, memory, VMs,
+// sessions, last seen, the row menu); a device's name opens its detail, the dialog with its one card
+// (`DeviceCard.tsx`): online, last seen, agent version, the memory, CPU and disk bars, the Limited ring's reason and its
+// (i) (`Capacity.tsx`, 03-api.md section 4.6.2), network, uptime, the prepared VMs, the drill-down to the
 // VMs of the user's workgroups with their sessions and work VMs, and the charts. The hub list is read again whenever the
 // verified log changes (a device enrolled live, an assignment) and every `POLL_MS` for presence – only while the tab is
 // visible (a hidden tab spends no requests of the rate limit); it reads again when it is shown. The overview is read and
@@ -22,9 +24,8 @@
 // A device a platform operator retired (ADR-1006) is in no card and no count; for an admin a notice above the list
 // names each retired org device that is still a member, with "Remove from the organization" - the unpair dialog.
 //
-// The cards and the rows of an open card's VMs are one `WindowedList` (ADR-086 section 1: at most `DEVICE_MAX_ROWS`
-// rendered), rebuilt when their inputs change and memoized on their content, so a presence poll re-renders only the
-// rows whose content changed. The hub's list is read page by page (pages of 200, newest enrolment first): while older pages exist
+// The table renders at most `MAX_ROWS` rows (ADR-086 section 1); the detail's card and the rows of its open VMs are one
+// `WindowedList` (at most `DEVICE_MAX_ROWS`), memoized on their content. The hub's list is read page by page (pages of 200, newest enrolment first): while older pages exist
 // the rows end with the last device the loaded pages name and "Load more" reads the next page (`listedRows`); the log
 // change and the presence poll read the whole loaded range again (one request per loaded page), so every shown row has
 // current presence. A capped answer of an old hub says so.
@@ -79,7 +80,9 @@ import {
 import { useUnits } from '../monitoring/units';
 import { OverviewNotes, useMonitoringData } from '../monitoring/view';
 import { useDirectory, useOrgView } from '../tasks/hooks';
+import { Dialog } from '../members/Dialog';
 import { AddDeviceDialog, DeviceInvites } from './AddDevice';
+import { DeviceTable } from './DeviceTable';
 import { cardAttributes, type CardContext, type CardRow, DeviceCard, type Open } from './DeviceCard';
 import { AssignOrgDialog, AssignPlatformDialog, AssignToWorkgroupDialog, RenameDialog } from './dialogs';
 import { deviceName } from './parts';
@@ -352,7 +355,14 @@ export function DevicesScreen() {
   const names = directory.workgroups;
   const context = useMemo((): CardContext => ({ admin, toOrg, names, onOpen: setOpen }), [admin, toOrg, names]);
   const input = monitoring.input;
-  const items = useMemo(() => deviceListRows(rows, context, input), [rows, context, input]);
+  // the device whose detail is open (the dialog the table's name opens): its card and the rows of its open VMs
+  const [detail, setDetail] = useState<string | null>(null);
+  const detailRow = detail === null ? null : (rows.find((row) => row.id === detail) ?? null);
+  const items = useMemo(
+    () => (detailRow === null ? [] : deviceListRows([detailRow], { ...context, detail: true }, input)),
+    [detailRow, context, input],
+  );
+  const onDetail = useCallback((row: DeviceRow) => setDetail(row.id), []);
   if (state === null)
     return (
       <p className="p-4" data-testid="devices.loading">
@@ -408,15 +418,18 @@ export function DevicesScreen() {
         </p>
       )}
       <PagedNotes list={hub} note="devices.truncated" testId="devices" />
-      {(items.length > 0 || hub.more) && (
-        <Card testId="devices.card">
-          <DeviceList
-            items={items}
-            actions={monitoring.actions}
-            paging={hub.paging}
-            {...(hub.more && { total: listTotal(all.length, rows.length, items.length) })}
-          />
-        </Card>
+      {(rows.length > 0 || hub.more) && (
+        <DeviceTable rows={rows} context={context} onDetail={onDetail} paging={hub.paging} />
+      )}
+      {detailRow !== null && (
+        <Dialog
+          title={deviceName(t, detailRow)}
+          testId="devices.detail"
+          onClose={() => setDetail(null)}
+          dismiss={t('devices.close')}
+        >
+          <DeviceList items={items} actions={monitoring.actions} />
+        </Dialog>
       )}
       {admin && <DeviceInvites org={org} state={state} directory={directory} />}
       {open?.kind === 'add' && <AddDeviceDialog org={org} state={state} directory={directory} onClose={close} />}

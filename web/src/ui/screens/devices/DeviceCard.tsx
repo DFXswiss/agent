@@ -56,6 +56,9 @@ export interface CardContext {
   readonly toOrg: boolean;
   readonly names: ReadonlyMap<string, string>;
   readonly onOpen: (open: Open) => void;
+  /** The card is the device's detail (the dialog the device table opens, titled by the device's name): no name line of
+   *  its own; its actions are the same menu as the table's row. */
+  readonly detail?: boolean;
 }
 
 /** The card of a device as a row of the page's windowed list (its VMs follow it while it is open). */
@@ -230,7 +233,7 @@ export function cardNeedsAttention(card: CardRow): boolean {
 /** The card of one device (module comment). */
 export function DeviceCard({ card }: { readonly card: CardRow }) {
   const { row, context, monitored } = card;
-  const { admin, toOrg, names, onOpen } = context;
+  const { names } = context;
   const { t, locale } = useI18n();
   const { flip } = useTree();
   const now = useNow(false);
@@ -241,61 +244,17 @@ export function DeviceCard({ card }: { readonly card: CardRow }) {
   // the capacity the measured values show: the hub's device list, else the overview's; none without either
   const capacity = hub?.capacity ?? monitored?.capacity ?? null;
   const presence = devicePresence(hub);
-  const items: RowMenuItem[] = [];
-  if (admin) {
-    if (row.kind === 'org' && !row.org)
-      items.push({
-        id: 'to-wg',
-        label: t('devices.to-wg.open'),
-        onSelect: () => onOpen({ kind: 'to-wg', row }),
-        testId: 'devices.item.to-wg',
-      });
-    if (!row.org && toOrg && !row.decertified)
-      items.push({
-        id: 'assign-org',
-        label: t('devices.assign-org.open'),
-        onSelect: () => onOpen({ kind: 'assign-org', row }),
-        testId: 'devices.item.assign-org',
-      });
-    items.push({
-      id: 'rename',
-      label: t('devices.rename.open'),
-      onSelect: () => onOpen({ kind: 'rename', row }),
-      testId: 'devices.item.rename',
-    });
-    // a device that joined by itself would join again (ADR-471): "Unpair" keeps it out
-    if (row.org && !row.selfJoined)
-      items.push({
-        id: 'unassign-org',
-        label: t('devices.unassign-org.open'),
-        onSelect: () => onOpen({ kind: 'unassign-org', row }),
-        danger: true,
-        testId: 'devices.unassign-org',
-      });
-    for (const wg of row.explicit)
-      items.push({
-        id: `unassign-${wg}`,
-        label: t('devices.unassign.item', { wg: wgName(wg) }),
-        onSelect: () => onOpen({ kind: 'unassign', row, wg }),
-        danger: true,
-        testId: 'devices.item.unassign',
-      });
-    items.push({
-      id: 'unpair',
-      label: t('devices.unpair.open'),
-      onSelect: () => onOpen({ kind: 'unpair', row }),
-      danger: true,
-      testId: 'devices.item.unpair',
-    });
-  }
+  const items = deviceActions(t, row, context);
   const wgs = row.explicit.map(wgName);
   return (
     <>
       <div className="flex min-w-0 items-start gap-2">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1">
-          <h2 className="min-w-0 font-semibold [overflow-wrap:anywhere]" data-testid="devices.item.name">
-            {name}
-          </h2>
+          {context.detail !== true && (
+            <h2 className="min-w-0 font-semibold [overflow-wrap:anywhere]" data-testid="devices.item.name">
+              {name}
+            </h2>
+          )}
           <StateLabel
             label={t(`devices.presence.${presence}`)}
             tone={PRESENCE_TONE[presence]}
@@ -384,6 +343,63 @@ export function DeviceCard({ card }: { readonly card: CardRow }) {
   );
 }
 
+type T = (key: string, params?: Record<string, string>) => string;
+
+/** The admin's actions on a device (its row menu): assign to a workgroup or the organization, rename, and the
+ *  destructive ones - remove from the organization or a workgroup, unpair. None for a member who is no admin. */
+export function deviceActions(t: T, row: DeviceRow, context: CardContext): RowMenuItem[] {
+  const { admin, toOrg, names, onOpen } = context;
+  const wgName = (wg: string) => names.get(wg) ?? t('devices.wg.unnamed');
+  const items: RowMenuItem[] = [];
+  if (admin) {
+    if (row.kind === 'org' && !row.org)
+      items.push({
+        id: 'to-wg',
+        label: t('devices.to-wg.open'),
+        onSelect: () => onOpen({ kind: 'to-wg', row }),
+        testId: 'devices.item.to-wg',
+      });
+    if (!row.org && toOrg && !row.decertified)
+      items.push({
+        id: 'assign-org',
+        label: t('devices.assign-org.open'),
+        onSelect: () => onOpen({ kind: 'assign-org', row }),
+        testId: 'devices.item.assign-org',
+      });
+    items.push({
+      id: 'rename',
+      label: t('devices.rename.open'),
+      onSelect: () => onOpen({ kind: 'rename', row }),
+      testId: 'devices.item.rename',
+    });
+    // a device that joined by itself would join again (ADR-471): "Unpair" keeps it out
+    if (row.org && !row.selfJoined)
+      items.push({
+        id: 'unassign-org',
+        label: t('devices.unassign-org.open'),
+        onSelect: () => onOpen({ kind: 'unassign-org', row }),
+        danger: true,
+        testId: 'devices.unassign-org',
+      });
+    for (const wg of row.explicit)
+      items.push({
+        id: `unassign-${wg}`,
+        label: t('devices.unassign.item', { wg: wgName(wg) }),
+        onSelect: () => onOpen({ kind: 'unassign', row, wg }),
+        danger: true,
+        testId: 'devices.item.unassign',
+      });
+    items.push({
+      id: 'unpair',
+      label: t('devices.unpair.open'),
+      onSelect: () => onOpen({ kind: 'unpair', row }),
+      danger: true,
+      testId: 'devices.item.unpair',
+    });
+  }
+  return items;
+}
+
 /** The presence of a device in the design's words (README of the prototype, `deviceRing`): online, limited (online
  *  while the hub finds its capacity low), offline, or unknown before the hub's list is read. */
 export type Presence = 'online' | 'limited' | 'offline' | 'unknown';
@@ -409,4 +425,5 @@ export const cardAttributes = (card: CardRow): RowAttributes => ({
   'data-device': card.row.id,
   'data-assigned-org': String(card.row.org),
   'data-stale': String(card.stale),
+  'data-detail': String(card.context.detail === true),
 });

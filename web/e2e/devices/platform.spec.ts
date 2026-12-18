@@ -14,8 +14,7 @@ import { freshUser } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
 import { openPage } from '../helpers/nav.ts';
 import { openSection } from '../helpers/collapse.ts';
-
-const device = (page: Page, id: string) => page.locator(`[data-testid="devices.item"][data-device="${id}"]`);
+import { device, openDevice } from '../helpers/device-detail.ts';
 
 /** Assigns the device `id` to the workgroup `wg` through the dialog. */
 async function assign(page: Page, wg: string, id: string): Promise<void> {
@@ -40,7 +39,7 @@ test('a platform device is assigned from the verified candidates; access follows
   await openPage(page, 'devices');
   await expect(page.getByTestId('devices.empty')).toBeVisible();
   await assign(page, defaultWg, ada.device);
-  const item = device(page, ada.device);
+  const item = await openDevice(page, ada.device);
   await expect(item.getByTestId('devices.item.kind')).toHaveText('Platform device');
   await expect(item.getByTestId('devices.item.online')).toHaveText('Online');
   await expect(item.getByTestId('devices.item.capacity-low')).toBeVisible();
@@ -87,7 +86,7 @@ test('a platform device is assigned from the verified candidates; access follows
   const acmeWg = (await user.log(acme)).state.defaultWg;
   await assign(page, acmeWg, second);
   // a calm card: its measured values open on request
-  await openSection(device(page, second), 'devices.item.values');
+  await openSection(await openDevice(page, second), 'devices.item.values');
   await expect(device(page, second).getByTestId('devices.item.capacity')).toContainText(/GiB memory in use/);
   await expect(device(page, second).getByTestId('devices.item.capacity-low')).toHaveCount(0);
   log = await user.log(acme);

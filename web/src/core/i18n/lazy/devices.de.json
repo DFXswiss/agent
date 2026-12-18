@@ -112,5 +112,16 @@
   "retired.column.device": "Gerät",
   "retired.column.reason": "Grund",
   "retired.column.when": "Stillgelegt",
-  "retired.column.actions": "Aktionen"
+  "retired.column.actions": "Aktionen",
+  "column.name": "Name",
+  "column.state": "Status",
+  "column.capacity": "Kapazität",
+  "column.capacity.unit": "GiB Speicher belegt",
+  "column.cpu": "CPU",
+  "column.memory": "Speicher",
+  "column.vms": "VMs",
+  "column.sessions": "Sessions",
+  "column.seen": "Zuletzt gesehen",
+  "column.actions": "Aktionen",
+  "close": "Schliessen"
 }

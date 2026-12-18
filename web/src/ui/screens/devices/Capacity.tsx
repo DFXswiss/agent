@@ -13,10 +13,11 @@ import { useEffect, useRef, useState } from 'react';
 import '../../../core/i18n/lazy/capacity';
 import { useI18n } from '../../i18n';
 import { formatPercent } from '../../../core/monitoring/units';
-import { capacityReasons, count } from '../../../core/org/capacity';
+import { capacityReasons, count, hostShort } from '../../../core/org/capacity';
 import { type HubDevice, memoryFigures } from '../../../core/org/devices';
+import { StateLabel } from '../../calm/StateLabel';
 import { Explain } from '../../responsive/Explain';
-import { CapacityBadge, useCapacityText } from './CapacityBadge';
+import { useCapacityText } from './CapacityBadge';
 import { LoadFigure } from './LoadFigure';
 
 /** One meter of the card in the design's look (`calm/Meter.tsx`): a 96 px track 4 px high with the busy share of a
@@ -206,12 +207,14 @@ function LowBadge({ hub, onOpenChange }: { readonly hub: HubDevice; readonly onO
       onBlur={() => (focused.current = false)}
     >
       {hub.capacity_low && (
-        <CapacityBadge
-          capacity={hub.capacity}
-          reasons={reasons}
-          plain="devices.capacity-low"
+        // what the hub found short, as the ring with its words beside the device's Limited ring (no chip): the bad ring
+        // while the host itself is short, the waiting ring while RAM is free but promised or queued
+        <StateLabel
+          label={badge}
+          tone={hostShort(reasons) ? 'bad' : 'warn'}
+          wrap
           testId="devices.item.capacity-low"
-          counted={false}
+          data={{ 'data-reasons': named.join(' ') }}
         />
       )}
       <Explain
