@@ -247,11 +247,7 @@ function Landing({ scope }: { readonly scope: PullsScope }) {
           </div>
         </Card>
         <Filters all={all} />
-        <Card
-          title={t('pulls.heading')}
-          {...(!partial && { count: entries.length })}
-          testId="pulls.table"
-        >
+        <Card title={t('pulls.heading')} {...(!partial && { count: entries.length })} testId="pulls.table">
           <div className="flex min-w-0 flex-col gap-2">
             {(list.status !== 'ready' || entries.length === 0) && (
               <div className="px-4 pb-4">
