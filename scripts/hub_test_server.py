@@ -128,8 +128,11 @@ WAIT_SECONDS = 2.0
 STARTED = time.monotonic()
 """When this process started: the caller's wait for the hub (`--ready-within`) runs from its spawn."""
 RESTORE_RESERVE = 240.0
-"""Seconds of a lane's start deadline (`--ready-within`) kept for restoring an entry and starting the hub: a lane waits
-for another lane's entry only until `deadline - RESTORE_RESERVE`, then seeds its own data set."""
+"""Seconds of a lane's start deadline (`--ready-within`) kept for noticing the entry, restoring it and starting the hub:
+a lane waits for another lane's entry only until `deadline - RESTORE_RESERVE`, then seeds its own data set. Measured
+with the two volume lanes alone on four cores (#1641): the entry seen 2 s after the lock went, its restore 11 s, the
+hub spawned at once; the full suite's load (15 to 20 on four cores) slows that about fivefold, so 240 s keeps more
+than three times that."""
 
 
 def deadline_of(ready_within: float | None) -> float | None:
