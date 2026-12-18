@@ -81,12 +81,7 @@ function CreateForm(props: { readonly onCreated: (created: PreparedPlatformInvit
           testId="platform-invites.expiry"
         />
         {/* the design's form: the button left below the fields, as wide as its word */}
-        <button
-          type="submit"
-          className={`${PRIMARY} self-start`}
-          disabled={busy}
-          data-testid="platform-invites.submit"
-        >
+        <button type="submit" className={`${PRIMARY} self-start`} disabled={busy} data-testid="platform-invites.submit">
           {t('platform-invites.create.submit')}
         </button>
         {code !== null && (

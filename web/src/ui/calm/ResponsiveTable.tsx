@@ -244,9 +244,7 @@ function cellClass<T>(column: Column<T>, kit: boolean, menu: boolean, rounded: b
   // a title beside the row's menu takes the rest of the first line instead of the whole line (never both bases: the
   // whole line would win and push the menu down to the second line)
   const beside = column.kind === 'title' && menu;
-  const kind = beside
-    ? KIND_CELL.title.replace('basis-full', TITLE_BESIDE_MENU)
-    : KIND_CELL[column.kind ?? 'plain'];
+  const kind = beside ? KIND_CELL.title.replace('basis-full', TITLE_BESIDE_MENU) : KIND_CELL[column.kind ?? 'plain'];
   const wide = column.priority === 3 && column.kind !== 'menu' ? ' hidden lg:table-cell' : '';
   const corner = rounded ? ` ${INNER.lastCells}` : '';
   const fill = column.fill === true ? ' md:w-full md:max-w-0' : '';

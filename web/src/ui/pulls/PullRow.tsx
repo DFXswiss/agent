@@ -594,8 +594,7 @@ const ROW_DETAILS =
   'min-h-11 min-w-0 self-start text-left text-sm font-semibold text-gray-900 [overflow-wrap:anywhere] hover:underline ' +
   'after:absolute after:inset-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 md:min-h-0';
 /** The row as the target of a row without a title: the whole row, no line of its own. */
-const ROW_TARGET =
-  'absolute inset-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700';
+const ROW_TARGET = 'absolute inset-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700';
 /** The columns: pull request, state, checks, task, author, updated, the row's menu. */
 export const PULL_GRID =
   'md:grid-cols-[minmax(0,2.2fr)_minmax(0,1.3fr)_minmax(0,1.1fr)_minmax(0,1.4fr)_minmax(0,1.1fr)_minmax(0,1fr)_2.75rem]';
