@@ -20,7 +20,9 @@ own suite).
 With `--volume-cache DIR` (a lane of the volume gate, decisions/HOT-21.md) the volume data set comes from the cache
 of `scripts/hub_test_volume_cache.py`: a usable entry is restored into the migrated database before the hub starts
 (with the entry's hub signing key, its state handed to the device double); without one, the lane that takes the
-seeding lock lets its device double seed at once and store a new entry, and the other lanes wait for it.
+seeding lock lets its device double seed at once and store a new entry, and the other lanes wait for it - with
+`--ready-within SECONDS` (the caller's wait for the hub) only while a restore still fits before that deadline; then
+such a lane seeds its own data set without storing it (`volume_data`).
 
 The lanes of a run start side by side on one PostgreSQL server, and each migration applies every file in one
 transaction that holds a lock on each object it creates until it commits. Several such transactions at once overflow
@@ -30,6 +32,7 @@ while it holds the advisory lock MIGRATE_LANES_LOCK of the superuser connection 
 lanes wait for it, and the hub and its data set still start side by side.
 
     python scripts/hub_test_server.py --port 20262 --root-key <b64u> [--director-port 20264] [--volume-cache DIR]
+        [--ready-within SECONDS]
 """
 
 from __future__ import annotations
@@ -122,18 +125,34 @@ def volume_cache() -> Any:
 
 WAIT_SECONDS = 2.0
 """How often a lane waiting for another lane's seed looks for the entry."""
+RESTORE_RESERVE = 240.0
+"""Seconds of a lane's start deadline (`--ready-within`) kept for restoring an entry and starting the hub: a lane waits
+for another lane's entry only until `deadline - RESTORE_RESERVE`, then seeds its own data set."""
 
 
-def volume_data(cache: Path, admin_url: str, signing_key: str, renew: Callable[[], None]) -> tuple[str, dict[str, str]]:
+def volume_data(
+    cache: Path,
+    admin_url: str,
+    signing_key: str,
+    renew: Callable[[], None],
+    deadline: float | None = None,
+    clock: Callable[[], float] = time.monotonic,
+) -> tuple[str, dict[str, str]]:
     """The cached volume data set restored into the database at `admin_url`, or how the device double seeds and stores
     a new one: the hub's signing key and the device double's environment. Without a usable entry one lane takes the
     seeding lock and seeds; the others wait for its entry (or take the lock over when its holder ended without one).
-    An entry that cannot be restored is removed, the database made anew (`renew`) and the data set seeded instead."""
+    An entry that cannot be restored is removed, the database made anew (`renew`) and the data set seeded instead.
+
+    `deadline` (on `clock`) is the moment the lane's hub must answer: once a restore no longer fits before it
+    (`RESTORE_RESERVE`), the lane stops waiting and takes no entry any more; it returns no environment, so its device
+    double seeds when the lane's first volume worker asks for the data set (`POST /volume/seed`), and that seed is not
+    stored. Waiting longer could only make the lane miss its start; the other lane's seed runs on untouched until then."""
     module = volume_cache()
     name = module.key(server_major=module.server_major(admin_url))
     waiting = False
     while True:
-        entry = module.usable(cache, name)
+        late = deadline is not None and clock() + RESTORE_RESERVE >= deadline
+        entry = None if late else module.usable(cache, name)
         if entry is not None:
             try:
                 module.restore(admin_url, entry)
@@ -148,6 +167,9 @@ def volume_data(cache: Path, admin_url: str, signing_key: str, renew: Callable[[
         lock = module.claim(cache, name)
         if lock is not None:
             break
+        if late:
+            print(f"volume data set {name}: the other lane's entry would come too late, seeding its own", flush=True)
+            return signing_key, {}
         if not waiting:
             print(f"volume data set {name}: another lane seeds it, waiting for its entry", flush=True)
             waiting = True
@@ -175,11 +197,14 @@ def arguments(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--root-key", required=True)
     parser.add_argument("--director-port", type=int, default=None)
     parser.add_argument("--volume-cache", type=Path, default=None)
+    # seconds from the start until the hub must answer (the caller's wait); bounds the wait for another lane's entry
+    parser.add_argument("--ready-within", type=float, default=None)
     return parser.parse_args(argv)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = arguments(argv)
+    deadline = None if args.ready_within is None else time.monotonic() + args.ready_within
     environ = dict(os.environ)
     params = admin_params(environ)
     suffix = secrets.token_hex(6)
@@ -222,7 +247,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         signing_key = secrets.token_hex(32)
         if args.volume_cache is not None:
             admin_url = make_conninfo(**{**params, "dbname": name})
-            signing_key, volume_env = volume_data(args.volume_cache, admin_url, signing_key, renew)
+            signing_key, volume_env = volume_data(args.volume_cache, admin_url, signing_key, renew, deadline)
         hub_env = {
             **base,
             "AGENT_HUB_PUBLIC_URL": f"http://localhost:{args.port}",

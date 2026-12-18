@@ -306,6 +306,41 @@ def test_the_hub_test_server_restores_seeds_waits_or_falls_back(
     cache_module.release(lock)
 
 
+def test_a_waiting_lane_seeds_its_own_once_a_restore_no_longer_fits_its_start(
+    cache_module: ModuleType, migrated_db: HubDatabase, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server = script("hub_test_server")
+    monkeypatch.setattr(server, "WAIT_SECONDS", 0.01)
+    admin_url = admin_url_of(migrated_db)
+    renewed: list[bool] = []
+    name = cache_module.key(server_major=cache_module.server_major(admin_url))
+    lock = tmp_path / f".seeding-{name}"
+    lock.write_text(str(os.getppid()))  # another lane seeds and keeps seeding
+    now = [0.0]
+
+    def clock() -> float:
+        now[0] += 1.0
+        return now[0]
+
+    def data(deadline: float) -> tuple[str, dict[str, str]]:
+        now[0] = 0.0
+        return server.volume_data(tmp_path, admin_url, "11" * 32, lambda: renewed.append(True), deadline, clock)
+
+    # it waits while a restore would still fit, then seeds its own data set: no snapshot, no lock of its own
+    assert data(server.RESTORE_RESERVE + 5) == ("11" * 32, {})
+    assert now[0] == 5.0
+    assert lock.read_text() == str(os.getppid())
+    # an entry that comes when a restore no longer fits is not taken
+    cache_module.store(tmp_path, name, admin_url, {"state": {"state": "done"}}, "22" * 32)
+    assert data(server.RESTORE_RESERVE) == ("11" * 32, {})
+    # one that comes in time is restored
+    restored = {"WEB_E2E_VOLUME_STATE": json.dumps({"state": {"state": "done"}})}
+    assert data(server.RESTORE_RESERVE + 5) == ("22" * 32, restored)
+    assert now[0] == 1.0
+    assert not renewed
+    lock.unlink()
+
+
 class Director:
     """What the seeder uses of the device double in these tests."""
 
