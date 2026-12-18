@@ -323,6 +323,34 @@ describe('own accounts in the settings', () => {
     await waitFor(() => expect(screen.queryByTestId('github.accounts.load-failed')).toBeNull());
     expect(screen.queryByTestId('github.accounts')).toBeNull();
   });
+
+  it('sets no state of a view that closed before its load ended', async () => {
+    const { t } = await setup();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let asked = 0;
+    t.client.on('GET /v1/me/github-identities', async () => {
+      asked += 1;
+      await held;
+      throw new HubError('unavailable', 503);
+    });
+    const { router } = settings(t);
+    await waitFor(() => expect(asked).toBeGreaterThan(0));
+    await act(async () => {
+      await router.navigate('/elsewhere');
+    });
+    expect(screen.getByTestId('elsewhere')).toBeVisible();
+    // the load of the closed view fails only now: nothing of the view is set or shown again
+    await act(async () => {
+      release();
+      await held;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(screen.queryByTestId('github.accounts.load-failed')).toBeNull();
+    expect(screen.getByTestId('elsewhere')).toBeVisible();
+  });
 });
 
 const companyPage = (t: CredWorld) => mount(t, companyRoutes as never, `/o/${t.org}/github`);
@@ -899,6 +927,9 @@ describe('the identity of a task', () => {
 
   it('names a GitHub App of the task by its bot login (ADR-681)', async () => {
     const { t, hub } = await taskPage({ github_identity: COMPANY });
+    // the page's own load has named the company account before the App is registered
+    await waitFor(() => expect(screen.getByTestId('identities.name')).toHaveAttribute('data-kind', 'company'));
+    expect(screen.getByTestId('identities.name')).not.toHaveTextContent('acme-agent[bot]');
     company(hub, COMPANY, { app: { app_id: 4242, slug: 'acme-agent' } });
     await act(async () => {
       await loadIdentities(t.context); // the identities as the next view loads them
