@@ -596,6 +596,7 @@
   "hub/models/test_access.py": 17.0,
   "hub/models/test_access_none.py": 25.2,
   "hub/models/test_access_none_timing.py": 0.0,
+  "hub/models/test_access_pass.py": 5.2,
   "hub/models/test_access_urgency.py": 33.5,
   "hub/models/test_binding.py": 7.7,
   "hub/models/test_choice.py": 10.4,
