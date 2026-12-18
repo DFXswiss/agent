@@ -46,6 +46,7 @@ import threading
 import time
 import warnings
 from collections.abc import Callable, Iterable, Iterator
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from contextvars import ContextVar
 from pathlib import Path
 
@@ -307,45 +308,84 @@ def install() -> None:
         atexit.register(at_exit)
 
 
-def executor_busy(thread: threading.Thread) -> bool | None:
-    """Whether the `ThreadPoolExecutor` that `thread` works for still has work: None for a thread of no executor. An
-    executor is idle only when its queue is empty and every one of its workers waits for work (its idle semaphore counts
-    them; a worker that took a job releases it only when the job is done), so a worker busy with a job taken from the
-    queue counts as busy. An executor no longer referenced has nothing to run."""
+def executor_of(thread: threading.Thread) -> ThreadPoolExecutor | None:
+    """The `ThreadPoolExecutor` `thread` is a worker of (its target is the executor's `_worker`, its first argument a
+    weak reference to the executor); None for any other thread or an executor no longer referenced."""
     target = getattr(thread, "_target", None)
     if getattr(target, "__module__", "") != "concurrent.futures.thread":
         return None
     args: tuple[object, ...] = tuple(getattr(thread, "_args", ()))
     reference = args[0] if args else None
     executor = reference() if callable(reference) else None
-    if executor is None:
-        return False
-    queue = getattr(executor, "_work_queue", None)
-    idle = getattr(getattr(executor, "_idle_semaphore", None), "_value", None)
-    workers = len(getattr(executor, "_threads", ()))
-    if queue is None or idle is None:
-        return True  # an executor of another shape: waited for like any thread
-    return not (queue.empty() and idle >= workers)
+    return executor if isinstance(executor, ThreadPoolExecutor) else None
+
+
+def drained(
+    executors: dict[ThreadPoolExecutor, int], deadline: float, meanwhile: Callable[[], None] = lambda: None
+) -> set[ThreadPoolExecutor]:
+    """The executors (each with the number of no-ops it gets) of which not every job submitted before now has finished
+    by `deadline`. Per executor one no-op per worker joins a barrier of all of them, so each worker must take one, and
+    the queue hands them out after every earlier job; all executors are drained at once. Reads no counter of an
+    executor. An executor shut down meanwhile takes no no-op: its workers end after its queued jobs, and the caller
+    joins them. `meanwhile` runs after the no-ops are submitted, before the wait (the joins of the other threads)."""
+    started: dict[ThreadPoolExecutor, tuple[threading.Barrier, list[Future[None]]]] = {}
+    for executor, workers in executors.items():
+        barrier = threading.Barrier(workers)
+
+        def meet(barrier: threading.Barrier = barrier) -> None:
+            barrier.wait(max(0.0, deadline - time.monotonic()))
+
+        try:
+            started[executor] = (barrier, [executor.submit(meet) for _ in range(workers)])
+        except RuntimeError:
+            continue
+    meanwhile()
+    every = [future for _, futures in started.values() for future in futures]
+    wait(every, timeout=max(0.0, deadline - time.monotonic()))
+    late: set[ThreadPoolExecutor] = set()
+    for executor, (barrier, futures) in started.items():
+        if not all(future.done() and future.exception() is None for future in futures):
+            barrier.abort()
+            late.add(executor)
+    return late
 
 
 def settle() -> list[str]:
-    """Wait up to `GRACE_SECONDS` in all for every thread started during the run that still runs (not a daemon; a worker
-    of an executor until its executor is idle); the names of those still running after it: a slow statement they make
-    later would be seen only at the process's exit, which an xdist controller does not read."""
+    """Wait up to `GRACE_SECONDS` in all for the threads started during the run (not daemons): a plain thread until it
+    ends, the workers of an executor until every job submitted before has finished (`drained`); the names of those still
+    running after it: a slow statement they make later would be seen only at the process's exit, which an xdist
+    controller does not read."""
     deadline = time.monotonic() + GRACE_SECONDS
     alive: list[str] = []
+    executors: dict[ThreadPoolExecutor, list[threading.Thread]] = {}
+    plain: list[threading.Thread] = []
     for thread in threading.enumerate():
         if thread is threading.current_thread() or thread in _BASELINE or thread.daemon:
             continue
-        if executor_busy(thread) is None:
+        executor = executor_of(thread)
+        if executor is not None:
+            executors.setdefault(executor, []).append(thread)
+        else:
+            plain.append(thread)
+
+    def join_plain() -> None:
+        for thread in plain:
             thread.join(max(0.0, deadline - time.monotonic()))
             if thread.is_alive():
                 alive.append(thread.name)
-            continue
-        while executor_busy(thread) and thread.is_alive() and time.monotonic() < deadline:
-            time.sleep(0.01)
-        if executor_busy(thread) and thread.is_alive():
-            alive.append(thread.name)
+
+    for thread in threading.enumerate():  # every worker of those executors, also one alive before the run
+        executor = executor_of(thread)
+        if executor in executors and thread not in executors[executor]:
+            executors[executor].append(thread)
+    # as many no-ops as an executor may have workers: a submit that finds no idle worker starts a new one, so fewer
+    # could meet on new workers while an old one is still busy
+    sizes = {
+        executor: max(len(workers), int(getattr(executor, "_max_workers", len(workers))))
+        for executor, workers in executors.items()
+    }
+    for executor in drained(sizes, deadline, join_plain):
+        alive.extend(thread.name for thread in executors[executor] if thread.is_alive())
     return alive
 
 

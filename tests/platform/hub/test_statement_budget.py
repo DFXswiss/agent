@@ -363,7 +363,9 @@ def test_the_end_of_the_run_waits_for_its_threads_and_names_one_that_still_runs(
 
 def test_the_end_of_the_run_waits_for_a_busy_executor_and_names_one_still_busy(monkeypatch: pytest.MonkeyPatch) -> None:
     """A worker of an executor (the scheduler's signal workers, for example) that took its job from the queue has an
-    empty queue but is busy: the end of the run waits for its executor to be idle, and names a worker still busy."""
+    empty queue but is busy: the end of the run waits until every job submitted before has finished, proven by no-ops
+    that every worker must run (`drained`), not by a counter of the executor - here its idle semaphore is pushed above
+    its workers, as a race of CPython's `_worker` can leave it - and names a worker still busy."""
     router = statement_budget.Router()
     monkeypatch.setattr(statement_budget, "ROUTER", router)
     monkeypatch.setattr(statement_budget, "GRACE_SECONDS", 2.0)
@@ -376,26 +378,28 @@ def test_the_end_of_the_run_waits_for_a_busy_executor_and_names_one_still_busy(m
     with (
         ThreadPoolExecutor(1, thread_name_prefix="late executor") as late,
         ThreadPoolExecutor(1, thread_name_prefix="stuck executor") as stuck,
+        ThreadPoolExecutor(3, thread_name_prefix="wide executor") as wide,
     ):
         late.submit(late_job)
         blocked = stuck.submit(release.wait)
-        time.sleep(0.05)  # both workers took their job: their queues are empty
+        wide.submit(late_job)  # one of three workers busy: the no-ops may start the other two
+        for executor in (late, stuck):
+            executor._idle_semaphore.release()  # drifted: an idle count above the real one decides nothing
+        time.sleep(0.05)  # every worker took its job: the queues are empty
         try:
             lines = statement_budget.finish(SimpleNamespace())  # type: ignore[arg-type]
         finally:
             release.set()
             blocked.result()
-    assert WRITTEN in lines
+    assert lines.count(WRITTEN) == 2
     assert "thread 'stuck executor_0' still runs after the last test" in "\n".join(lines)
     assert "late executor" not in "\n".join(lines)
-    idle = ThreadPoolExecutor(1)
-    try:
-        idle.submit(int).result()
-        (worker,) = idle._threads
-        assert statement_budget.executor_busy(worker) is False
-    finally:
-        idle.shutdown()
-    assert statement_budget.executor_busy(threading.current_thread()) is None
+    assert "wide executor" not in "\n".join(lines)
+    with ThreadPoolExecutor(1) as one:
+        one.submit(int).result()
+        (worker,) = one._threads
+        assert statement_budget.executor_of(worker) is one
+    assert statement_budget.executor_of(threading.current_thread()) is None
 
 
 def test_a_slow_statement_after_the_end_of_the_run_ends_the_process_with_status_1(
