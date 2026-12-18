@@ -206,8 +206,27 @@ describe('boot', () => {
       longTasks: () => undefined,
     });
     expect(result.ok).toBe(true);
-    expect(close).toHaveBeenCalledOnce();
+    await waitFor(() => expect(close).toHaveBeenCalledOnce());
     await waitFor(() => expect(container.querySelector('[data-testid="unsupported.browsers"]')).not.toBeNull());
     close.mockRestore();
+  });
+
+  it('shows the unsupported page without waiting for a storage that does not answer', async () => {
+    const container = document.createElement('div');
+    // an IndexedDB whose open never answers
+    const silent = { open: () => ({}) } as unknown as IDBFactory;
+    const result = await boot({
+      container,
+      fetch: vi.fn<typeof globalThis.fetch>(async () => Response.json(config)),
+      rootKey: config.platform_root_key,
+      origin,
+      languages: ['en'],
+      ...platform,
+      indexedDB: silent,
+      missing: async () => ['webauthn'],
+      longTasks: () => undefined,
+    });
+    expect(result.ok).toBe(true);
+    await waitFor(() => expect(container.querySelector('[data-testid="unsupported.browsers"]')).not.toBeNull());
   });
 });

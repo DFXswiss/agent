@@ -82,18 +82,22 @@ export async function boot(input: BootInput): Promise<ConfigResult> {
   // the browser's support and its storage are asked while the configuration is verified: each of them waits for the
   // browser (WebCrypto, IndexedDB), not for the page, so one after another they only added their waits to the first
   // screen (06-web.md section 12.2); a storage the start does not use is closed again
-  const support = Promise.all([(input.missing ?? missingFeatures)(), Persist.open(input.indexedDB).catch(() => null)]);
+  const asked = (input.missing ?? missingFeatures)();
+  const opening = Persist.open(input.indexedDB).catch(() => null);
+  const unused = () => void opening.then((opened) => opened?.close());
   const result = await checkConfig({ fetch, rootKey, origin });
   if (!result.ok) {
-    void support.then(([, opened]) => opened?.close());
+    unused();
+    void asked.catch(() => undefined);
     await errorTexts;
     page(<ErrorPage code={result.code} />);
     return result;
   }
   (input.longTasks ?? pageLongTasks)({ origin: result.config.origin, version: result.config.version, fetch });
-  const [missing, opened] = await support;
-  if (missing.length > 0) opened?.close();
-  const persist = missing.length === 0 ? opened : null;
+  const missing = await asked;
+  // a browser that lacks a feature gets its page at once, without waiting for the storage it will not use
+  if (missing.length > 0) unused();
+  const persist = missing.length === 0 ? await opening : null;
   if (persist === null) {
     page(<Unsupported missing={missing.length === 0 ? ['indexeddb'] : missing} />);
     return result;
