@@ -79,6 +79,7 @@ export function Tabs({
   testId,
   tone = 'light',
   activeId,
+  className = '',
 }: {
   readonly tabs: readonly TabLink[];
   readonly label: string;
@@ -86,6 +87,8 @@ export function Tabs({
   readonly tone?: keyof typeof TONES;
   /** The tab the page shows when it is not the one the address names (absent: the address decides). */
   readonly activeId?: string;
+  /** Further classes of the bar (the task page lets it span its whole column). */
+  readonly className?: string;
 }) {
   const location = useLocation();
   const active = activeId ?? activeTab(location.search, tabs);
@@ -93,7 +96,13 @@ export function Tabs({
   const bar = useRef<HTMLElement>(null);
   const more = useScrollCue(bar, active);
   return (
-    <nav ref={bar} aria-label={label} className={`${look.bar} ${SCROLL_CUE}`} data-more={more} data-testid={testId}>
+    <nav
+      ref={bar}
+      aria-label={label}
+      className={`${look.bar} ${SCROLL_CUE} ${className}`}
+      data-more={more}
+      data-testid={testId}
+    >
       {tabs.map((tab, index) => (
         <Link
           key={tab.id}

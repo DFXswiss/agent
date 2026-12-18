@@ -348,7 +348,15 @@ function TaskView({ row, back }: { readonly row: TaskRow; readonly back: string 
       <TaskMoveNote row={row} />
       <ModelSwitchLine row={row} />
       <UrgencyHoldLine row={row} />
-      <Tabs tabs={tabs} label={t('task.tabs.label')} testId="task.tabs" activeId={selected} />
+      {/* the design's tab bar spans the whole content column, its line from edge to edge and its tabs 16 px from the
+          column's edge (out of the page's inset), so the task's tabs fit at 1470 px */}
+      <Tabs
+        tabs={tabs}
+        label={t('task.tabs.label')}
+        testId="task.tabs"
+        activeId={selected}
+        className="-mx-4 px-4 md:-mx-6 lg:-mx-8"
+      />
       {/* the fields and the agent of the task are the tab "Details" (its cards "About this task", "Activity", "Agent"
           and "Labels"): the other tabs show their own content only, as the design does */}
       <GlanceNow.Provider value={now}>
