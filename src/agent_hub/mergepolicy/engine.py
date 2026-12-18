@@ -40,7 +40,7 @@ from agent_hub.mergepolicy.inputs import KEY
 from agent_hub.merging import policy
 from agent_hub.merging.policy import Assessment, Pinned
 
-ENGINE = "1"
+ENGINE = "2"
 """The revision of the assessment's rules: raise it in the change that changes what a verdict means."""
 PERSON = "api"
 """The origin of a person's own request (`agent_hub.merging.requests.create`)."""

@@ -103,8 +103,23 @@ def set_pull(checkpoints: Checkpoints, number: int, **values: Any) -> None:
         )
 
 
+def managers_path(checkpoints: Checkpoints) -> str:
+    return f"/v1/orgs/{checkpoints.scene.org}/merge-managers"
+
+
+def manage(checkpoints: Checkpoints, person: str | None = None) -> dict[str, Any]:
+    """`POST .../merge-managers` by the admin: `person` (the admin by default) becomes a live merge manager (the owner
+    decision of 2026-12-18: only a manager sets grants and freezes); the manager."""
+    body = {"person_id": person or checkpoints.scene.admin.id}
+    status, made = error(checkpoints.scene.admin.browser.post(managers_path(checkpoints), json=body))
+    assert status == 200, made
+    return dict(made)
+
+
 def grant(checkpoints: Checkpoints, person: str, base: str = "develop", **extra: Any) -> tuple[int, Any]:
-    """`POST .../merge-grants` by the admin for `person`."""
+    """`POST .../merge-grants` by the admin for `person`, the admin made a merge manager first (`manage`; the same live
+    manager again changes nothing)."""
+    manage(checkpoints)
     body = {"person_id": person, "repo": REPO, "base": base, **extra}
     return error(checkpoints.scene.admin.browser.post(grants_path(checkpoints), json=body))
 

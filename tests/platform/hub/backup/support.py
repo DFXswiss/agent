@@ -853,6 +853,12 @@ class Estate:
                 (org, writer.id, now),
             ),
             (
+                # an ended merge manager, every column filled (ADR-1660 amendment of 2026-12-18)
+                "INSERT INTO hub.merge_manager (id, org_id, person_id, set_by, set_at, ended_by, ended_at)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                (new_id(), org, writer.id, writer.id, now, writer.id, now),
+            ),
+            (
                 # the organization's role models and preselected handling (ADR-1012 section 4)
                 "INSERT INTO hub.org_task_handling (org_id, orchestrator_model, executor_model, session_model,"
                 " default_handling, set_by, set_at) VALUES (%s, 'claude-fable-5-2', 'claude-opus-5-5',"

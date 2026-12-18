@@ -19,6 +19,7 @@ from tests.platform.hub.merging.support import (
     freeze_path,
     grant,
     grants_path,
+    manage,
     pull,
     requests_path,
     session_client,
@@ -139,11 +140,15 @@ def test_a_revoked_or_ended_grant_covers_nothing(checkpoints: Checkpoints) -> No
     assert grant(checkpoints, writer.id, until="2000-01-01T00:00:00.000Z")[1]["detail"] == {"pointers": ["/until"]}
 
 
-def test_only_an_admin_grants_and_no_session_grants_or_requests(checkpoints: Checkpoints) -> None:
+def test_only_a_merge_manager_grants_and_no_session_grants_or_requests(checkpoints: Checkpoints) -> None:
+    """Since the owner decision of 2026-12-18 a live merge manager sets grants, not every admin
+    (`test_merge_managers.py`)."""
     scene_ = checkpoints.scene
     pull(checkpoints, 19)
     body = {"person_id": scene_.writer.id, "repo": REPO, "base": "develop"}
-    assert error(scene_.writer.browser.post(grants_path(checkpoints), json=body))[0] == 403
+    not_manager = (403, {"error": "forbidden", "detail": {"reason": "not_merge_manager"}})
+    assert error(scene_.writer.browser.post(grants_path(checkpoints), json=body)) == not_manager
+    assert error(scene_.admin.browser.post(grants_path(checkpoints), json=body)) == not_manager
     agent = session_client(checkpoints, scene_.admin.id)
     assert error(agent.post(grants_path(checkpoints), json=body)) == (403, {"error": "mode_needs_instruction"})
     assert grant(checkpoints, scene_.admin.id)[0] == 200
@@ -174,8 +179,11 @@ def test_the_freeze_stops_new_requests_and_is_audited(checkpoints: Checkpoints) 
     pull(checkpoints, 21)
     assert grant(checkpoints, scene_.writer.id)[0] == 200
     shown = error(scene_.reader.browser.get(freeze_path(checkpoints)))
-    assert shown == (200, {"frozen": False, "set_by": None, "set_at": None})
-    assert error(scene_.writer.browser.put(freeze_path(checkpoints), json={"frozen": True}))[0] == 403
+    assert shown == (200, {"frozen": False, "set_by": None, "set_at": None, "can_manage": False})
+    assert error(scene_.writer.browser.put(freeze_path(checkpoints), json={"frozen": True})) == (
+        403,
+        {"error": "forbidden", "detail": {"reason": "not_merge_manager"}},
+    )
     status, frozen = error(scene_.admin.browser.put(freeze_path(checkpoints), json={"frozen": True}))
     assert (status, frozen["frozen"], frozen["set_by"]) == (200, True, scene_.admin.id)
     unknown = {"frozen": True, "reason": "x"}  # the freeze holds no text: an unknown field is refused
@@ -247,6 +255,7 @@ def test_a_session_cannot_cancel_and_an_unknown_request_is_not_found(checkpoints
 
 def test_thawing_an_organization_that_was_never_frozen_changes_nothing(checkpoints: Checkpoints) -> None:
     desk, admin = checkpoints.outbox.desk, checkpoints.scene.admin.browser
+    manage(checkpoints)
     assert error(admin.put(freeze_path(checkpoints), json={"frozen": False})) == (
         200,
         {"frozen": False, "set_by": None, "set_at": None},

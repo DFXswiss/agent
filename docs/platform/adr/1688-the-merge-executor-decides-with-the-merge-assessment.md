@@ -7,7 +7,7 @@ It weakens no condition of [ADR-695](695-auto-merge-per-task-and-pull-request.md
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
 - Summary: The hub's merge executor takes its decision from the merge assessment of ADR-1658 through the executor's seam `Assessor`, instead of the fail-closed placeholder that passed nothing.
-  The hub's reader keeps, beside auto-merge's facts of a head, the trusted profile of the repository and the state of every check the rulesets of the base require, such as `release gate` of `main`, so a release waits until its gate passed.
+  The hub's reader keeps, beside auto-merge's facts of a head, the trusted profile of the repository and the state of the release gate the hub declares for the base, such as `release gate` of `main`, and of every check its rulesets require, so a release waits until its gate passed.
   The writer stays fail-closed until the owner decides the hub's write credential (ADR-1316 D-1), so nothing is merged by this change alone.
   Amended by ADR-1660 sections 5 and 7 (pull request #1682): the owner decided D-1 for the merge on 2026-12-18, so the executor's job sets the hub's merge App writer when the hub holds it, and the assessor refuses every request with `merge_criteria` until the owner's switch `merge_criteria_hub` (ADR-1316 D-7).
 
@@ -41,7 +41,10 @@ It weakens no condition of [ADR-695](695-auto-merge-per-task-and-pull-request.md
 ### 3. The release gate is a fact of the hub (closes ADR-1658 D-6)
 
 - While the switch `merge_executor` is on, the reader adds to every build the key `merge_policy` (`agent_hub.mergepolicy.inputs`): the part of the trusted `.github/pr-guard.json` the profile reads, and `release_gate`.
-- `release_gate` is the state of every context the `required_status_checks` rules of the base name (`GET /repos/{r}/rules/branches/{base}`) on the head: `success`, `none`, `pending`, `missing` or `failure`, or null when it did not read.
+- `release_gate` is the state on the head of every context a release into the base needs: `success`, `none`, `pending`, `missing` or `failure`, or null when it did not read.
+- Those contexts are the release gates the hub ships (`inputs.DECLARED_GATES`: the status `release gate` on `main` of agent, app and wallet-api, the overall status of each repository's gate workflow, ADR-1065) and every context the `required_status_checks` rules of the base name (`GET /repos/{r}/rules/branches/{base}`, every page).
+- The declaration is the trusted source; a ruleset is only added to it: on 2026-12-18 the ruleset of `main` of this repository requires no status, contrary to ADR-1065, so a gate read from the ruleset alone would be `none` and let a release through.
+- A run and a status of the same context count the worse of the two.
 - The release stages of the assessment have the rule `release_gate`: `success` passes, `none` does not apply, a state that did not read is `unknown`, every other fails.
 - The reader also builds the facts of every pull request a live merge request names (`hubfacts._REQUESTED`), so a release pull request no task link names gets its facts.
 
@@ -55,5 +58,7 @@ It weakens no condition of [ADR-695](695-auto-merge-per-task-and-pull-request.md
 ## Consequences
 
 - The executor of ADR-1660 is complete on the decision side; the pieces of an actual merge that only a person provides are the hub's merge App with its key (ADR-1316 D-1, decided by the owner on 2026-12-18) and the decision D-7 behind the switch `merge_criteria_hub` (ADR-1660 section 5).
-- ADR-1658 D-6 is closed: a release waits until every check its base requires passed.
+- ADR-1658 D-6 is closed: a release waits until its declared gate and every check its base's rulesets require passed.
+- Open for a person with admin rights: the ruleset of `main` of this repository does not require `release gate` as ADR-1065 says, so GitHub itself would not refuse a write without it; the hub's assessment holds such a release anyway.
+- A new release gate of a repository is a change of `inputs.DECLARED_GATES`, a protected path, reviewed like every rule of the gate.
 - The reader reads, per built head while the switch is on, the repository, the trusted file and the rules of the base again (mostly answered `304`) and the checks of the head when the base requires any.
