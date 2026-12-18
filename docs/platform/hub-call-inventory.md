@@ -453,6 +453,9 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Unchanged by #1679, one necessary durable commit each: the first `handed` (slow disk 33.1, 32.9, 20.1 before, 30.7, 30.7, 19.0 after).
 - Likewise a `PUT .../auto-fix` that changes the setting (95.9, 37.6, 19.1 before, 32.8, 30.0, 19.3 after; the 95.9 ms request's COMMIT took 90.7 ms, a flush of the disk).
 - Likewise `POST /v1/device/pr-watch`, which writes the time of every report it receives (`checked_at`, `polled_at`; 32.6, 30.8, 18.9 before, 29.7, 20.5, 18.1 after).
+- Since #1689 (auto-merge's hand-over to the hub's merge executor, ADR-1660 section 3) `POST /v1/device/pr-watch` reads `Link.handed` in one statement only for links whose outcome is pending, so a report without such a link runs develop's statements unchanged; work VM with 4 cores, PostgreSQL 16, slowest / p99 / median in ms.
+- With 50 candidates, three runs each: #1682 without the hand-over 156.7, 154.0, 127.9; 159.7, 155.4, 127.2; 159.4, 156.7, 127.4; with it 151.9, 147.7, 127.4; 157.0, 155.6, 127.1; 154.4, 149.1, 127.0 (a fourth run 271.6, 206.3, 127.1, its outliers not repeated in the three others); the call stays over 100 ms as before (#1707).
+- With the hand-over on, 35 reports each after 5 warm ones: a report that hands an attempt over 34.7, 11.7, 8.9; one that stops and marks a running handed request 11.0, 9.4, 7.1; one whose pull request is busy and waits its one lock timeout of 20 ms 38.7, 38.2, 36.6.
 
 ### V18
 

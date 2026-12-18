@@ -305,6 +305,7 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
         "automerge.store._EXECUTED": (automerge_store._EXECUTED, (scene_.wg, "auto-" + str(uuid7()))),
         "automerge.store._PULL_OF": (automerge_store._PULL_OF, (500, agent_repo(owner, org))),
         # the report's stops of a handed attempt (`_stopped`) and the hand-over's lock timeout (`_hand_over`)
+        "automerge.store._HANDED": (automerge_store._HANDED, ([scene_.wg], ["auto-" + str(uuid7())])),
         "automerge.store._STOP_QUEUED": (automerge_store._STOP_QUEUED, stop),
         "automerge.store._STOP_LIVE": (automerge_store._STOP_LIVE, stop),
         "automerge.store._hand_over (current_setting)": ("SELECT current_setting('lock_timeout')", None),

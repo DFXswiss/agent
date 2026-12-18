@@ -13,9 +13,8 @@ from typing import Any
 import pytest
 
 from agent_hub.automerge import store as automerge_store
-from agent_hub.errors import HubError
+from agent_hub.crypto.ids import uuid7
 from agent_hub.merging import policy
-from agent_hub.merging import requests as merge_requests
 from tests.platform.hub.automerge.support import NUMBER
 from tests.platform.hub.automerge.test_decision import (
     OTHER_FACTS,
@@ -206,25 +205,44 @@ def test_a_busy_pull_request_is_not_handed_over_this_round(checkpoints: Checkpoi
     assert len(desk.rows("SELECT 1 FROM hub.merge_request")) == 1
 
 
-def test_a_live_request_of_another_side_orders_nothing_this_round(
-    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A person's live request (or another workgroup's) on the pull request is `duplicate`: nothing is ordered or
-    counted, so the link never stops for a request that is not its own."""
+def test_a_live_request_of_another_side_orders_nothing_this_round(checkpoints: Checkpoints) -> None:
+    """Another live request on the pull request (here one of the coordinator's) makes the hub's queue answer
+    `duplicate`: nothing is ordered or counted, so the link never stops for a request that is not its own."""
     ready(checkpoints)
     core_repo(checkpoints)
-
-    def duplicate(*_args: Any, **_kwargs: Any) -> None:
-        raise HubError("conflict", detail={"reason": "duplicate"})
-
-    with monkeypatch.context() as patched:
-        patched.setattr(merge_requests, "enqueue_automatic", duplicate)
-        for _ in range(4):
-            assert decided(checkpoints, merge_item(facts())) == [
-                {"state": "waiting", "reason": "outdated", "attempt": None}
-            ]
+    desk = checkpoints.outbox.desk
+    desk.execute(
+        "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin,"
+        " idempotency_key, state, created_at, updated_at) VALUES (%s, %s, %s, 'dfxswiss/agent', %s, 'develop', %s,"
+        " 'hub', 'coordinator', 'coordinator-live-1', 'queued', now(), now())",
+        str(uuid7()),
+        desk.org,
+        desk.wg,
+        NUMBER,
+        "a" * 40,
+    )
+    for _ in range(4):
+        assert decided(checkpoints, merge_item(facts())) == [
+            {"state": "waiting", "reason": "outdated", "attempt": None}
+        ]
     assert [name for name, _reason, _code in events(checkpoints)] == ["waiting"]
+    assert len(desk.rows("SELECT 1 FROM hub.merge_request")) == 1
+    desk.execute("UPDATE hub.merge_request SET state = 'cancelled', reason = 'cancelled', ended_at = now()")
     assert decided(checkpoints, merge_item(facts()))[0]["state"] == "merging"
+
+
+def test_another_refusal_of_the_hubs_queue_is_counted_as_unclear(checkpoints: Checkpoints) -> None:
+    """A refusal of the hub's queue that is neither a freeze nor another live request (here a release base the queue
+    never takes) is counted as unclear against the head and never handed to the device."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    desk = checkpoints.outbox.desk
+    desk.execute("UPDATE hub.core_pull SET base = 'main' WHERE number = %s", NUMBER)
+    [found] = decided(checkpoints, merge_item(facts()))
+    assert found["attempt"] is None
+    assert desk.rows("SELECT 1 FROM hub.merge_request") == []
+    assert assignment(checkpoints)["attempt"] is None
+    assert desk.rows("SELECT refusals FROM hub.auto_merge_state") == [(1,)]  # counted against the head
 
 
 def test_a_stop_of_the_hub_honoured_by_the_executor_is_no_refusal(checkpoints: Checkpoints) -> None:
@@ -271,20 +289,44 @@ def test_a_report_that_waited_once_hands_nothing_else_over(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A report waits for a busy pull request at most once (`Prefetched.waited`): its later hand-overs order nothing
-    and are decided again at the next report, so the report route keeps ADR-1191's bound."""
+    and wait for nothing, so the report route keeps ADR-1191's bound. A report naming the busy link twice waits once;
+    the report's own `Prefetched` is only observed."""
     ready(checkpoints)
     core_repo(checkpoints)
+    desk, hub = checkpoints.outbox.desk, checkpoints.outbox.hub
+    seen: list[automerge_store.Prefetched] = []
     prefetch = automerge_store.prefetch
 
-    def waited_once(*args: Any, **kwargs: Any) -> automerge_store.Prefetched:
-        found = prefetch(*args, **kwargs)
-        found.waited.append(True)
-        return found
+    def observed(*args: Any, **kwargs: Any) -> automerge_store.Prefetched:
+        seen.append(prefetch(*args, **kwargs))
+        return seen[-1]
 
-    with monkeypatch.context() as patched:
-        patched.setattr(automerge_store, "prefetch", waited_once)
-        assert decided(checkpoints, merge_item(facts())) == [
-            {"state": "waiting", "reason": "outdated", "attempt": None}
-        ]
-    assert checkpoints.outbox.desk.rows("SELECT 1 FROM hub.merge_request") == []
+    monkeypatch.setattr(automerge_store, "prefetch", observed)
+    key = f"{desk.org}:dfxswiss/agent#{NUMBER}"
+    with hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT pg_catalog.pg_advisory_xact_lock(hashtextextended(%s::text, 1660))", (key,))
+        found = decided(checkpoints, merge_item(facts()), merge_item(facts()))
+    assert [entry["attempt"] for entry in found] == [None, None]
+    assert [entry.waited for entry in seen] == [[True]]
+    assert desk.rows("SELECT 1 FROM hub.merge_request") == []
     assert decided(checkpoints, merge_item(facts()))[0]["state"] == "merging"
+
+
+def test_a_marked_request_is_marked_once(checkpoints: Checkpoints) -> None:
+    """A later report while the executor still holds the marked request marks nothing again and audits nothing."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    decided(checkpoints, merge_item(facts()))
+    ident = request_of(checkpoints)[0]
+    desk = checkpoints.outbox.desk
+    desk.execute(
+        "UPDATE hub.merge_request SET state = 'running', lease_until = now() + interval '1 minute', claim_id = %s"
+        " WHERE id = %s",
+        ident,
+        ident,
+    )
+    decided(checkpoints, merge_item(facts(facts_key=OTHER_FACTS)))
+    before = desk.rows("SELECT updated_at, cancel_requested FROM hub.merge_request WHERE id = %s", ident)
+    [found] = decided(checkpoints, merge_item(facts(facts_key=OTHER_FACTS)))
+    assert (found["state"], found["attempt"]) == ("merging", None)
+    assert desk.rows("SELECT updated_at, cancel_requested FROM hub.merge_request WHERE id = %s", ident) == before
