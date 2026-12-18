@@ -938,7 +938,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - State: done
 - Action: merge-freeze
   - Screen: screens/wg-settings (the merge freeze of the organization, shown to every reader, set as the hub allows, ADR-1660 section 6)
-  - Command: `merge freeze --org --on|--off --reason`
+  - Command: `merge freeze --org --on|--off`
   - State: done
 - Action: whiteboard-list
   - Screen: screens/whiteboard

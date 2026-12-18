@@ -55,7 +55,7 @@ const enc = encodeURIComponent;
 const requests = (wg: string): string => `/v1/workgroups/${enc(wg)}/merge-requests`;
 const grants = (wg: string): string => `/v1/workgroups/${enc(wg)}/merge-grants`;
 
-/** The object of an answer under `key`, or the answer itself (the hub's schemas of ADR-1660 are not final). */
+/** The object of an answer under `key`, or the answer itself (the hub of ADR-1660 answers the object itself). */
 const under = (answer: unknown, key: string): unknown => (isRecord(answer) && key in answer ? answer[key] : answer);
 
 export async function loadTarget(
@@ -244,15 +244,9 @@ export async function loadFreeze(context: Client, org: string): Promise<MergeFre
   return isMergeFreeze(answer) ? answer : invalid();
 }
 
-export async function setFreeze(
-  context: Client,
-  org: string,
-  frozen: boolean,
-  reason: string | null,
-): Promise<MergeFreeze> {
-  const answer = await context.client.request('PUT', `/v1/orgs/${enc(org)}/merge-freeze`, {
-    body: { frozen, ...(reason !== null && reason !== '' && { reason }) },
-  });
+/** Freezes or thaws every merge of the organization; the freeze holds no text (ADR-1660 section 6). */
+export async function setFreeze(context: Client, org: string, frozen: boolean): Promise<MergeFreeze> {
+  const answer = await context.client.request('PUT', `/v1/orgs/${enc(org)}/merge-freeze`, { body: { frozen } });
   return isMergeFreeze(answer) ? answer : invalid();
 }
 

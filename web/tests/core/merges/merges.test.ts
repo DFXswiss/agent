@@ -155,7 +155,7 @@ describe('forms', () => {
     expect(isMergeGrant(grant({ release: true }))).toBe(false);
     expect(isMergeGrant(grant({ base: 'staging' }))).toBe(false);
     expect(isMergeGrant(grant({ revoked_by: PERSON }))).toBe(false);
-    expect(isMergeFreeze({ frozen: true, reason: 'incident', set_by: PERSON, set_at: TIME })).toBe(true);
+    expect(isMergeFreeze({ frozen: true, set_by: PERSON, set_at: TIME })).toBe(true);
     expect(isMergeFreeze({ frozen: 'yes' })).toBe(false);
   });
 
@@ -289,7 +289,7 @@ describe('calls', () => {
     client.on(`POST /v1/workgroups/${WG}/merge-grants/${ID}/revoke`, () => ({
       grant: grant({ revoked_by: PERSON, revoked_at: TIME }),
     }));
-    client.on(`GET /v1/orgs/${ORG}/merge-freeze`, () => ({ frozen: false, reason: null, set_by: null, set_at: null }));
+    client.on(`GET /v1/orgs/${ORG}/merge-freeze`, () => ({ frozen: false, set_by: null, set_at: null }));
     client.on(`PUT /v1/orgs/${ORG}/merge-freeze`, (body) => ({ ...(body as object), set_by: PERSON, set_at: TIME }));
     expect(await listGrants(context(client), WG)).toEqual({ grants: [grant()], cut: true });
     await setGrant(context(client), WG, { personId: PERSON, repo: 'DFXswiss/agent', base: 'main', until: null });
@@ -301,8 +301,8 @@ describe('calls', () => {
     });
     expect((await revokeGrant(context(client), WG, ID)).revoked_at).toBe(TIME);
     expect((await loadFreeze(context(client), ORG)).frozen).toBe(false);
-    expect((await setFreeze(context(client), ORG, true, 'incident')).frozen).toBe(true);
-    expect(client.of(`PUT /v1/orgs/${ORG}/merge-freeze`)[0]!.body).toEqual({ frozen: true, reason: 'incident' });
+    expect((await setFreeze(context(client), ORG, true)).frozen).toBe(true);
+    expect(client.of(`PUT /v1/orgs/${ORG}/merge-freeze`)[0]!.body).toEqual({ frozen: true });
     expect(onlyHub(client)).toBe(true);
   });
 
@@ -324,7 +324,7 @@ describe('calls', () => {
       () => setGrant(context(client), WG, draft),
       () => revokeGrant(context(client), WG, ID),
       () => loadFreeze(context(client), ORG),
-      () => setFreeze(context(client), ORG, true, null),
+      () => setFreeze(context(client), ORG, true),
     ]) {
       await expect(call()).rejects.toThrow('unavailable');
     }
