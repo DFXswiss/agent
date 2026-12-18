@@ -119,7 +119,7 @@
   "state.sandbox_ready": "Startet",
   "state.agent_starting": "Startet",
   "state.prompt_delivering": "Startet",
-  "state.working": "Arbeitet",
+  "state.working": "Läuft",
   "state.idle": "Wartet",
   "state.suspended": "Pausiert",
   "state.resuming": "Wird fortgesetzt",

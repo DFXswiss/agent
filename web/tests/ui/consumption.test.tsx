@@ -107,12 +107,12 @@ describe('the tab Consumption', () => {
     expect(within(sessions[1]!).getByTestId('consumption.session.name')).toHaveTextContent('Main session');
     expect(within(sessions[1]!).getByTestId('consumption.session.tokens')).toHaveTextContent('6,500');
     expect(within(sessions[1]!).getByTestId('consumption.session.runtime')).toHaveTextContent('1 h');
-    expect(within(sessions[1]!).getByTestId('session.state')).toHaveTextContent('Working');
+    expect(within(sessions[1]!).getByTestId('session.state')).toHaveTextContent('Running');
     const sub = sessionText(sessions[0]!.dataset.session!);
-    expect(sub).toHaveTextContent('Subagent (level 1) 0190f000 · no model · Ended');
+    expect(sub).toHaveTextContent('Subagent (level 1) 0190f000 · no model · Finished');
     expect(sub).toHaveTextContent('CPU not measured · memory not measured');
     const main = sessionText(sessions[1]!.dataset.session!);
-    expect(main).toHaveTextContent('Main session 0190f000 · claude-opus-5-5 · Working · 1 h');
+    expect(main).toHaveTextContent('Main session 0190f000 · claude-opus-5-5 · Running · 1 h');
     expect(main).toHaveTextContent('USD equivalent $2.12 · tokens: 6,500');
     expect(main).toHaveTextContent('CPU 1 min 30 s (peak 2.00 cores) · memory peak 4.0 KiB');
     expect(main).not.toHaveTextContent('charged');

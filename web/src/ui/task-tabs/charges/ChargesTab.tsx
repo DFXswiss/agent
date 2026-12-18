@@ -65,20 +65,28 @@ export function ChargesTab({ orgId, taskId }: TaskTabProps) {
   const rows = list.rows ?? NO_ROWS;
   return (
     <div className="flex min-w-0 flex-col gap-6" data-testid="charges.tab">
-      {/* the design's card "Costs": its total in its head, the sessions as its rows */}
+      {/* the design's card "Costs": "Reload" in its head, the total as a quiet line below it, the sessions as its rows */}
       <Card
         title={t('billing.tab')}
         titleId={`${orgId}-charges`}
-        headBelow={16}
+        headBelow={8}
         tools={
-          rows.length > 0 ? (
-            <span className="font-mono text-xs text-gray-500" data-testid="charges.total">
-              {t('billing.task.total', { amount: formatUsd(total, locale) })}
-            </span>
-          ) : undefined
+          <button
+            type="button"
+            className={`${BUTTON} min-h-11 md:min-h-8`}
+            onClick={() => setReload((n) => n + 1)}
+            data-testid="charges.reload"
+          >
+            {t('billing.reload')}
+          </button>
         }
       >
         <div className={CARD_BODY}>
+          {rows.length > 0 && (
+            <p className="font-mono text-xs text-gray-500" data-testid="charges.total">
+              {t('billing.task.total', { amount: formatUsd(total, locale) })}
+            </p>
+          )}
           {list.code !== null && (
             <p role="alert" className="text-sm text-red-800" data-testid="charges.load-failed" data-code={list.code}>
               {t('billing.load-failed', { reason: reason(list.code) })}
@@ -116,14 +124,6 @@ export function ChargesTab({ orgId, taskId }: TaskTabProps) {
           </div>
         </Card>
       )}
-      <button
-        type="button"
-        className={`${BUTTON} self-start`}
-        onClick={() => setReload((n) => n + 1)}
-        data-testid="charges.reload"
-      >
-        {t('billing.reload')}
-      </button>
     </div>
   );
 }

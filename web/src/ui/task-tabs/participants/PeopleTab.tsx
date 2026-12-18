@@ -104,7 +104,7 @@ export function PeopleTab({ orgId, taskId }: TaskTabProps) {
   return (
     <ResponsiveTable
       label={t('task.people.label')}
-      title={t('task.people.label')}
+      title={t('task.tab.people')}
       count={formatNumber(rows.length, locale)}
       card
       columns={columns}

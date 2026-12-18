@@ -128,7 +128,7 @@ describe('audit view', () => {
     expect(first.getByTestId('audit.row.time')).toHaveAttribute('data-variant', 'log');
     expect(first.getByTestId('audit.row.time')).toHaveTextContent(/\d{2}:\d{2}:\d{2}$/);
     expect(first.getByTestId('audit.row.actor')).toHaveTextContent('Ada');
-    expect(first.getByTestId('audit.row.result')).toHaveTextContent('OK');
+    expect(first.getByTestId('audit.row.result')).toHaveTextContent('Passed');
     expect(first.getByTestId('audit.row.target')).toHaveTextContent('event e1');
     expect(first.getByTestId('audit.row.wg')).toHaveTextContent(/^Default$/);
     expect(first.getByTestId('audit.row.task')).toHaveTextContent('Fix the build');

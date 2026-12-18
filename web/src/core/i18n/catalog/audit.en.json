@@ -42,7 +42,7 @@
   "actor.hub": "Hub",
   "actor.operator": "DFX",
   "actor.anonymous": "Anonymous",
-  "result.ok": "OK",
+  "result.ok": "Passed",
   "result.denied": "Denied",
   "result.rejected": "Rejected",
   "result.duplicate": "Duplicate",

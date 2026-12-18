@@ -115,7 +115,7 @@ export function ChatComposer({ task, main }: { readonly task: TaskRow; readonly 
   return (
     <form
       ref={form}
-      className="flex flex-col gap-2 border-t border-gray-200 pt-4"
+      className="flex flex-col gap-2"
       onSubmit={(event) => {
         event.preventDefault();
         void send();
@@ -127,55 +127,60 @@ export function ChatComposer({ task, main }: { readonly task: TaskRow; readonly 
       <label htmlFor={label} className="sr-only">
         {t('task.chat.prompt.label')}
       </label>
-      <textarea
-        id={label}
-        className="min-h-20 w-full rounded border border-gray-300 p-2"
-        placeholder={t('task.chat.prompt.placeholder')}
-        value={text}
-        onChange={(event) => setText(event.target.value)}
-        onKeyDown={onKeyDown}
-        onPaste={handlers.onPaste}
-        data-testid="chat.composer.prompt"
-      />
-      <AttachmentList attachments={attachments} disabled={sending} testId="chat.composer.attachments" />
-      <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="submit"
-          className="min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-50"
-          disabled={disabled}
-          data-testid="chat.composer.send"
-        >
-          {online ? t('task.chat.send') : t('task.chat.offline')}
-        </button>
-        <AttachButton attachments={attachments} disabled={sending} testId="chat.composer.attach" />
-        {working && (
+      {/* the design's composer: one box with the field and a bar below it - the shortcut on the left, the actions on
+          the right, "Send" the last, primary one */}
+      <div className="flex min-w-0 flex-col rounded-xl border border-gray-200 bg-white" data-testid="chat.composer.box">
+        <textarea
+          id={label}
+          className="min-h-24 w-full resize-y rounded-t-xl border-0 bg-transparent p-4 text-sm text-gray-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700"
+          placeholder={t('task.chat.prompt.placeholder')}
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          onKeyDown={onKeyDown}
+          onPaste={handlers.onPaste}
+          data-testid="chat.composer.prompt"
+        />
+        <AttachmentList attachments={attachments} disabled={sending} testId="chat.composer.attachments" />
+        <div className="flex flex-wrap items-center gap-2 border-t border-gray-200 px-4 py-2">
+          <span className="hidden text-xs text-gray-500 md:inline">{t('task.chat.send.shortcut')}</span>
+          <span className="flex-1" aria-hidden="true" />
+          <AttachButton attachments={attachments} disabled={sending} testId="chat.composer.attach" />
+          {alive && (
+            <details className="relative" data-testid="chat.control.menu">
+              <summary className="flex min-h-11 cursor-pointer items-center rounded-lg border border-gray-300 px-4 text-sm font-medium md:min-h-8">
+                {t('task.chat.more')}
+              </summary>
+              <div className="absolute bottom-12 right-0 z-10 rounded-lg border border-gray-200 bg-white p-1">
+                <button
+                  type="button"
+                  className="min-h-11 whitespace-nowrap px-4 text-left text-red-800"
+                  onClick={() => void control('stop')}
+                  data-testid="chat.control.end"
+                >
+                  {t('task.chat.end')}
+                </button>
+              </div>
+            </details>
+          )}
+          {working && (
+            <button
+              type="button"
+              className="inline-flex min-h-11 items-center rounded-lg border border-gray-300 bg-white px-4 text-sm font-medium text-gray-900 hover:bg-gray-50 md:min-h-8"
+              onClick={() => void control('interrupt')}
+              data-testid="chat.control.stop"
+            >
+              {t('task.chat.stop')}
+            </button>
+          )}
           <button
-            type="button"
-            className="min-h-11 rounded border border-red-700 px-4 text-red-800"
-            onClick={() => void control('interrupt')}
-            data-testid="chat.control.stop"
+            type="submit"
+            className="inline-flex min-h-11 items-center rounded-lg bg-blue-700 px-4 text-sm font-medium text-white disabled:opacity-50 md:min-h-8"
+            disabled={disabled}
+            data-testid="chat.composer.send"
           >
-            {t('task.chat.stop')}
+            {online ? t('task.chat.send') : t('task.chat.offline')}
           </button>
-        )}
-        {alive && (
-          <details className="relative" data-testid="chat.control.menu">
-            <summary className="flex min-h-11 cursor-pointer items-center rounded border border-gray-300 px-4">
-              {t('task.chat.more')}
-            </summary>
-            <div className="absolute bottom-12 left-0 z-10 rounded border border-gray-200 bg-white p-1 shadow">
-              <button
-                type="button"
-                className="min-h-11 whitespace-nowrap px-4 text-left text-red-800"
-                onClick={() => void control('stop')}
-                data-testid="chat.control.end"
-              >
-                {t('task.chat.end')}
-              </button>
-            </div>
-          </details>
-        )}
-        <span className="hidden text-xs text-gray-600 md:inline">{t('task.chat.send.shortcut')}</span>
+        </div>
       </div>
       {failure !== null && (
         <p className="text-sm text-red-800" role="alert" data-testid="chat.composer.error" data-code={failure.code}>

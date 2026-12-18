@@ -6,7 +6,8 @@
 // `SessionFacts`), as the prototype names them. The head is the design's head: the task's title, below it the session's
 // name as its sub-line ("Main session", "Subagent 1.2 · started by subagent 1"), on its right the session's state ring
 // and "Make this session an orchestrator" for the task owner where the hub allows it (`OrchestratorAction`, ADR-082
-// section 6). The session page has no composer: a prompt goes to the task (its tab "Chat"). The session row comes from
+// section 6). The page of the task's main session has the task's composer on top of its chat for writers, as the
+// design's session page (a prompt goes to the task and so to its main session); a subagent's page has none. The session row comes from
 // `GET /v1/sessions/{id}`, the task (title, sibling and child rows) from `GET /v1/tasks/{task}`; the chat events of the
 // session are read newest page first, older pages on "Load more" (`useChatPaging`). In the DFX Work design the page is
 // a stack of cards below its head: "Sessions" (`SessionGraph`), "Overview" (the session's facts as tiles,
@@ -47,6 +48,8 @@ import { CARD_BODY, FACT_LABEL, FACT_VALUE, FACTS, PAGE } from '../task/look';
 import { PAGE_TITLE } from '../../calm/Page';
 import { Timeline } from '../../task-tabs/chat/Timeline';
 import { useChatPaging } from '../../task-tabs/chat/useChatPaging';
+import { ChatComposer } from '../../task-tabs/chat/ChatComposer';
+import { useOrgView } from '../tasks/hooks';
 import { activeTab, Tabs } from '../task/Tabs';
 
 const BrowserTab = lazy(() => import('../../browser/BrowserTab'));
@@ -127,8 +130,18 @@ function SessionChat({ entry }: { readonly entry: SessionEntry }) {
   const select = useMemo(() => selectTimeline(wg, task, session), [wg, task, session]);
   const items = useStore(select, app.store);
   const paging = useChatPaging(org, wg, task, session);
-  // newest first, as the conversation card of the design (the task tab "Chat" reads the same way)
-  return <Timeline listId="session.chat" items={items} paging={paging} newestFirst empty={t('session.chat.empty')} />;
+  const row = useStore((state) => state.tasks.tasks[task] ?? null, app.store);
+  const { state, userId } = useOrgView(org);
+  const writer = state !== null && userId !== null && state.canWriteWg(userId, wg);
+  // newest first, as the conversation card of the design (the task tab "Chat" reads the same way); the composer on
+  // top for a writer on the page of the task's main session, where a prompt goes (`POST /v1/tasks/{task}/prompts`) -
+  // a subagent takes no prompt of a person, its page has none
+  return (
+    <>
+      {writer && row !== null && row.main_session_id === session && <ChatComposer task={row} main={entry} />}
+      <Timeline listId="session.chat" items={items} paging={paging} newestFirst empty={t('session.chat.empty')} />
+    </>
+  );
 }
 
 const NO_BLOCKS: readonly (SessionSubscriptions | null)[] = [];

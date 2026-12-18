@@ -80,7 +80,7 @@ export const KNOWN_TYPES: ReadonlySet<string> = new Set([
 /** The ring of an operation's state (the design's ring and word); a state that waits (received, accepted) has the idle
  *  ring. */
 export const STATE_RING: Readonly<Record<string, RingKind>> = {
-  succeeded: 'ok',
+  succeeded: 'done',
   executing: 'work',
   failed: 'bad',
   rejected: 'bad',

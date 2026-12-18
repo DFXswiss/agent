@@ -49,7 +49,7 @@ describe('the cards of the session page (the DFX Work design)', () => {
     for (const tile of ['state', 'device', 'model', 'tokens', 'cost', 'runtime']) {
       expect(screen.getByTestId(`session.tile.${tile}`)).toBeInTheDocument();
     }
-    expect(screen.getByTestId('session.tile.state')).toHaveTextContent('Working');
+    expect(screen.getByTestId('session.tile.state')).toHaveTextContent('Running');
     const card = screen.getByTestId('session.subscriptions.card');
     expect(card).toHaveAccessibleName('Subscriptions');
     expect(card).toContainElement(screen.getByTestId('session.subscriptions'));

@@ -24,6 +24,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { taskNumber } from '../../../core/agents/name';
+import { modelName } from '../../../core/chat/claude';
 import { OPERATION_KINDS } from '../../../core/operations/load';
 import { pullOnce } from '../../../core/tasks/pull';
 import { formatMoney, formatNumber, type I18n } from '../../../core/i18n';
@@ -395,7 +396,7 @@ function columns(t: I18n['t'], rows: Rows): readonly Column<Item>[] {
       kind: 'extra',
       cell: (item) => (
         <span className="whitespace-nowrap font-normal" data-testid="sessions.model">
-          {sessionMeta(item.node.entry).modelId ?? '–'}
+          {modelText(sessionMeta(item.node.entry).modelId)}
         </span>
       ),
     },
@@ -419,6 +420,9 @@ function columns(t: I18n['t'], rows: Rows): readonly Column<Item>[] {
     },
   ];
 }
+
+/** A session's model by its name, as the conversation's head names it ("Opus 5.5"), "–" without one. */
+const modelText = (id: string | null): string => (id === null ? '–' : modelName(id));
 
 function key(item: Item): string {
   return item.node.entry.row.session_id;

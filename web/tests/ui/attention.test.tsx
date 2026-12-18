@@ -1208,10 +1208,10 @@ describe('agent tree', () => {
     expect(screen.getByTestId('attention.tree')).toHaveTextContent('Loading the agents…');
     await waitFor(() => expect(screen.getAllByTestId('attention.tree.node')).toHaveLength(4));
     expect(screen.getAllByTestId('attention.tree.node').map((node) => [node.textContent, node.dataset.depth])).toEqual([
-      ['Main agentWorking', '0'],
-      ['Subagent 1Working', '1'],
-      ['Subagent 1.1Idle', '2'],
-      ['Subagent 2Ended', '1'],
+      ['Main agentRunning', '0'],
+      ['Subagent 1Running', '1'],
+      ['Subagent 1.1Waiting', '2'],
+      ['Subagent 2Finished', '1'],
     ]);
     expect(screen.getByTestId('attention.tree.more')).toHaveTextContent('147 more');
     fireEvent.click(toggle);

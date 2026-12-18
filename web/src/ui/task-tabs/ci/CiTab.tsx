@@ -8,6 +8,7 @@
 // the contract (`core/ci/checks`); React renders it as text, so nothing from a pull request becomes markup or a link.
 // The live channel adds new states while the tab is open; a log exists only after its check ended. A red check shows
 // its failure tail, the last 8 KiB of its output with secrets masked (ADR-080 clarification of 2026-12-16), as text.
+import { Card } from '../../calm/Card';
 import '../../../core/i18n/lazy/ci';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
@@ -291,9 +292,12 @@ export function CiTab({ orgId, taskId }: TaskTabProps) {
         </p>
       )}
       {shown.length === 0 && load.status === 'ready' && (
-        <p className="text-sm text-gray-600" data-testid="ci.empty">
-          {t(run === null ? 'ci.empty' : 'ci.run.missing')}
-        </p>
+        // the design's card "CI checks" with its one sentence in place of the rows
+        <Card title={t('ci.title')} titleId={`${taskId}-ci`} headBelow={8} testId="ci.empty.card">
+          <p className="px-4 pb-4 text-sm text-gray-600" data-testid="ci.empty">
+            {t(run === null ? 'ci.empty' : 'ci.run.missing')}
+          </p>
+        </Card>
       )}
       {run !== null && shown.length > 0 && <RunView run={shown[0]!} single />}
       {run === null && (

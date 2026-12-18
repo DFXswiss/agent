@@ -116,7 +116,7 @@ test('shows device, VM and session with units, live values, charts and the capac
   await expect(vmItem.getByTestId('monitoring.vm.age')).toContainText(/Stale – last value 2 min/);
   await vmItem.getByTestId('monitoring.vm.sessions-toggle').click();
   const sessionItem = session(page, user.session);
-  await expect(sessionItem.getByTestId('monitoring.session.state')).toHaveText('Working');
+  await expect(sessionItem.getByTestId('monitoring.session.state')).toHaveText('Running');
   await expect(sessionItem.getByTestId('monitoring.session.cpu')).toContainText('0.25 cores');
   await expect(sessionItem.getByTestId('monitoring.session.disk')).toContainText('3.0 GiB');
   await expect(sessionItem.getByTestId('monitoring.session.tokens')).toContainText('1,000 in / 200 out');
@@ -217,7 +217,7 @@ test('shows a session without a VM only on the subpage of the unassigned entries
   await expect(page.getByTestId('devices.item')).toHaveCount(0);
   await expect(page.getByTestId('monitoring.session')).toHaveCount(1);
   const item = session(page, main.session_id);
-  await expect(item.getByTestId('monitoring.session.state')).toHaveText('Working');
+  await expect(item.getByTestId('monitoring.session.state')).toHaveText('Running');
   await expect(item.getByTestId('monitoring.session.cpu')).toContainText('0.25 cores');
   await expect(item.getByTestId('monitoring.session.task')).toHaveAttribute('href', `/o/${user.org}/t/${task}`);
   await expect.poll(() => urls.at(-1) ?? '').toContain('monitoring=1');
