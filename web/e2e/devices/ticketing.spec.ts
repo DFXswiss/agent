@@ -48,6 +48,9 @@ async function capture(
   await page.getByTestId('tickets.capture.open').click();
   const form = page.getByTestId('tickets.capture');
   await form.getByTestId('tickets.capture.title').fill(title);
+  // a to-do: the form preselects the organization's handling once read, and the default is "One session", which starts
+  // an agent (ADR-1012 section 4, 06-web.md "The dialog New task"); these tasks are captured to-dos, so say so
+  await form.getByTestId('tickets.capture.handling.todo').check();
   if (typeof options.topic === 'string') {
     await form.getByTestId('tickets.capture.topic').selectOption({ label: options.topic });
   } else if (options.topic !== undefined) {
