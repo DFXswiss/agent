@@ -1,0 +1,78 @@
+"""Every table the hub's migrations leave in the schema `hub` has an export rule or an `EXCLUDED` reason, without
+PostgreSQL (02-data-model.md section 3, `agent_hub.backup.tables`).
+
+`export_tables` compares the migrated schema with `RULE_BY_TABLE` and `EXCLUDED` and refuses every export when they
+differ (`failed value_unwritable`); the tests of `tests/platform/hub/backup` check that on a migrated database, but they
+belong to the heavy suite, which runs only by hand before a release. On 2026-12-17 the migration
+`20261217193407_work_start_queue` (#1515) added `hub.work_start` without a rule, reached `main` and the production hub
+that evening, and the nightly backup of 2026-12-18 ended with `failed value_unwritable` for the first org and without
+any org export (#1600 added the rule). This light test reads the same fact from the migration files: it replays the
+`CREATE TABLE`, `DROP TABLE` and `ALTER TABLE ... RENAME TO` statements of the schema `hub` in the order of
+`load_migrations` (comments removed) and compares the tables that remain with the rules, so such a migration fails the
+required check of its own pull request.
+
+A migration that creates a table of the schema `hub` in a form this reader does not see (dynamic SQL in a `DO` block)
+makes the two sides differ as well: then the reader learns that form, or the table its rule.
+"""
+
+from __future__ import annotations
+
+import re
+
+from agent_hub.backup.tables import EXCLUDED, RULE_BY_TABLE
+from agent_hub.db.migrate import load_migrations
+
+COMMENT = re.compile(r"--[^\n]*|/\*.*?\*/", re.S)
+CREATE = re.compile(
+    r"\bCREATE\s+(?:UNLOGGED\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?hub\s*\.\s*\"?(\w+)\"?", re.IGNORECASE
+)
+DROP = re.compile(r"\bDROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?((?:hub\s*\.\s*\w+\s*,\s*)*hub\s*\.\s*\w+)", re.IGNORECASE)
+RENAME = re.compile(
+    r"\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?hub\s*\.\s*(\w+)\s+RENAME\s+TO\s+\"?(\w+)\"?", re.IGNORECASE
+)
+NAME = re.compile(r"hub\s*\.\s*(\w+)", re.IGNORECASE)
+
+
+def replay(texts: list[str]) -> set[str]:
+    """The tables of the schema `hub` that the migration texts, applied in this order, leave."""
+    tables: set[str] = set()
+    for text in texts:
+        plain = COMMENT.sub("", text)
+        steps: list[tuple[int, str, tuple[str, ...]]] = []
+        steps += [(found.start(), "create", (found.group(1),)) for found in CREATE.finditer(plain)]
+        steps += [(found.start(), "drop", tuple(NAME.findall(found.group(1)))) for found in DROP.finditer(plain)]
+        steps += [(found.start(), "rename", (found.group(1), found.group(2))) for found in RENAME.finditer(plain)]
+        for _position, kind, names in sorted(steps):
+            lowered = tuple(name.lower() for name in names)
+            if kind == "create":
+                tables.add(lowered[0])
+            elif kind == "drop":
+                tables.difference_update(lowered)
+            else:
+                tables.discard(lowered[0])
+                tables.add(lowered[1])
+    return tables
+
+
+def test_every_table_of_the_migrations_has_an_export_rule() -> None:
+    tables = replay([migration.text for migration in load_migrations()])
+    known = set(RULE_BY_TABLE) | set(EXCLUDED)
+    assert sorted(tables - known) == [], "give each table a rule in RULES or a reason in EXCLUDED (backup/tables.py)"
+    assert sorted(known - tables) == [], "remove the rule of a table no migration leaves (backup/tables.py)"
+
+
+def test_the_replay_follows_create_drop_and_rename() -> None:
+    texts = [
+        "CREATE TABLE hub.a (id uuid);\n-- CREATE TABLE hub.commented (id uuid);\n/* DROP TABLE hub.a; */",
+        'CREATE TABLE IF NOT EXISTS hub."b" (id uuid); create unlogged table hub.c (id uuid);',
+        "ALTER TABLE hub.b RENAME TO d; DROP TABLE IF EXISTS hub.c, hub.missing;",
+        "ALTER TABLE hub.a RENAME COLUMN id TO key; CREATE TABLE other.e (id uuid);",
+    ]
+    assert replay(texts) == {"a", "d"}
+
+
+def test_a_new_table_without_a_rule_is_found() -> None:
+    """The case of 2026-12-17: the migrations of the release plus one that creates a table no rule names."""
+    texts = [migration.text for migration in load_migrations()]
+    texts.append("CREATE TABLE hub.work_start_without_rule (id uuid PRIMARY KEY);")
+    assert replay(texts) - (set(RULE_BY_TABLE) | set(EXCLUDED)) == {"work_start_without_rule"}

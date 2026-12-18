@@ -72,6 +72,7 @@ LISTED = {
         "tests/platform/images/test_no_auto_updates.py",
         "tests/platform/images/test_provisioning.py",
         "tests/platform/images/test_workvm_attribution.py",
+        "tests/platform/migrations/test_export_rules.py",
         "tests/platform/migrations/test_positions.py",
         "tests/platform/migrations/test_released.py",
         "tests/platform/monitoring/test_assets.py",
