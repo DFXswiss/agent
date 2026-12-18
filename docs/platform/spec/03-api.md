@@ -3874,7 +3874,7 @@ judges only the newest of each device, the one with the highest `seq`.
     `result_gone` carries no signature, because it carries no sealed bytes and the hub decides `gone` itself through `peek`, so a forged `result_gone` gains nothing beyond what the hub can do anyway (an `answer_lost`).
   - Large result: a sealed result above 256 KiB is no such value: its `result` is the seal to the boot key whose body names only the chunked form (`{"result": {"large": {"bytes", "parts", "sha256"}}, "type"}`, 04-crypto.md §4.15f kind `result`), next to the key item of its data key, and its parts travel over the archive channel (below).
     Both are ciphertext: nothing the relay holds names the size or the `sha256` of the result.
-    A result is at most 64 MiB, so every result type has a path (`github.get_pull_request` with `brief: false`, `web.request`, `dfx.debug`, `mail.find` with bodies).
+    A result is at most 64 MiB, so every result type has a path (`web.request`, `dfx.debug`, `mail.find` with bodies).
   - Effect: the hub records that the value came (metadata only, `hub.central_transfer`), keeps it in the transfer relay for the session's device, names it in that device's `central.transfers` and hints `reconcile` to it.
     The session's device is the one that asked for a re-delivery last, else the one that registered the operation; for `check` the device of the route.
     The device reads the value's entry in `central.transfers` of its desired state (§6.1) after the hint `reconcile`, and `peek` answers it.
@@ -5667,7 +5667,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     a commit GitHub does not serve from `repo` (`ERR not our ref`) is `not_found` (HOT-58, 05-runner.md section 12.1)
 - Type: `github.get_pull_request`
   - Params: `{repo,number,brief?,body_offset?}`
-  - Formal checks (runner): allow-list (when set); number ≥ 1; `body_offset` 0-262144
+  - Formal checks (runner): allow-list (when set); number ≥ 1; `body_offset` 0-262144, not with `brief: true`
   - Dedupe fields: –
   - Window: –
   - Result: `brief` true or absent (HOT-52; the default since 2026-12-09, PR 844): `{number,title,body:null,state,draft,mergeable,mergeable_state,head,base,url,files:[],comments:[],truncated,brief:true,checks?:{state}}` - the header and the state of the head's checks (as `github.get_checks`), no body, files or comments; `truncated` names a cut title only;

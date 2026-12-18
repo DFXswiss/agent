@@ -240,7 +240,7 @@ PULL_KEYS = ("body", "comments", "files", "title")
 """The order `fit` cuts a full answer of `github.get_pull_request` in: the body first, as it is continued."""
 OLDER_PULL_KEYS = ("comments", "body", "files", "title")
 """The former order, for a guest without `guest_features.READABLE`: it cannot continue the body, so comments give way
-first and the body keeps what fits (`truncated`)."""
+first and the body keeps the most of it that fits the answer (at least one character, `truncated`)."""
 
 
 def fit(
@@ -251,32 +251,57 @@ def fit(
 ) -> int:
     """Shrink a result without patches to `RESULT_BUDGET` bytes of body JSON in the order of `keys` - by default the
     body first, then the newest comments, then the last files, then the title (`github.get_issue` passes its own
-    `keys`); each step sets `truncated` - and return its size. Each cut keeps the longest prefix that fits
-    (`_prefix`, measured in bytes of JSON). The text `continued` (the body of a full answer) keeps at least one
-    character and is cut without `truncated`: `follow` names where the next answer continues it. Of `comments` the
-    last one is never left out but cut, to at least one character: `truncated`, unless `comment_continued` (a page of
-    one comment of `github.get_issue`, which `comment_next_offset` continues)."""
+    `keys`) - and return its size. Each cut is exact and done once per key: a text keeps its longest prefix that fits
+    (`_prefix`), a list its longest head that fits (`_head`), both found by binary search on the bytes of JSON, so a
+    large answer costs a few measurements per key, not one per entry. Every cut sets `truncated`, except the cut of
+    the text `continued` (the body of a full answer, which `follow` continues) and, with `comment_continued`, of the
+    comment of a page of one (which `comment_next_offset` continues). The body keeps at least one character in every
+    order, so `body_next_offset` always names a later character; of `comments` the last one is never left out but cut,
+    to at least one character."""
     used = len(body_json(result))
     for key in keys:
-        floor = 1 if key == continued else 0
-        while used > RESULT_BUDGET and _shrinkable(result[key], floor):
-            value = result[key]
-            if key == "comments" and len(value) == 1:
-                text = value[0]["body"]
-                if len(text) <= 1:
-                    break
-                value[0] = {**value[0], "body": _prefix(text, used - RESULT_BUDGET, 1)}
-                cut_continues = comment_continued
-            elif isinstance(value, list):
-                value.pop()
-                cut_continues = False
-            else:
+        value = result[key]
+        if used <= RESULT_BUDGET:
+            break
+        if isinstance(value, list):
+            minimum = 1 if key == "comments" else 0
+            if len(value) > minimum:
+                keep = _head(result, key, minimum)
+                if keep < len(value):
+                    del value[keep:]
+                    result["truncated"] = True
+                    used = len(body_json(result))
+            if key == "comments" and value and used > RESULT_BUDGET and len(value[0]["body"]) > 1:
+                value[0] = {**value[0], "body": _prefix(value[0]["body"], used - RESULT_BUDGET, 1)}
+                if not comment_continued:
+                    result["truncated"] = True
+                used = len(body_json(result))
+        elif isinstance(value, str):
+            floor = 1 if key == "body" else 0
+            if len(value) > floor:
                 result[key] = _prefix(value, used - RESULT_BUDGET, floor)
-                cut_continues = key == continued
-            if not cut_continues:
-                result["truncated"] = True
-            used = len(body_json(result))
+                if key != continued:
+                    result["truncated"] = True
+                used = len(body_json(result))
     return used
+
+
+def _head(result: dict[str, Any], key: str, minimum: int) -> int:
+    """The most leading entries of the list `result[key]`, at least `minimum`, with which `result` stays within
+    `RESULT_BUDGET` bytes of JSON (a binary search; `result[key]` is the same list afterwards)."""
+    value = result[key]
+    low, high = minimum, len(value) - 1
+    try:
+        while low < high:
+            middle = (low + high + 1) // 2
+            result[key] = value[:middle]
+            if len(body_json(result)) <= RESULT_BUDGET:
+                low = middle
+            else:
+                high = middle - 1
+    finally:
+        result[key] = value
+    return low
 
 
 def _prefix(text: str, excess: int, floor: int) -> str:
@@ -291,13 +316,6 @@ def _prefix(text: str, excess: int, floor: int) -> str:
         else:
             high = middle - 1
     return text[: max(low, min(floor, len(text)))]
-
-
-def _shrinkable(value: object, floor: int) -> bool:
-    """A list with an entry, or a text longer than `floor` characters (`fit`)."""
-    if isinstance(value, str):
-        return len(value) > floor
-    return bool(value)
 
 
 async def readable(ctx: OperationContext) -> bool:
@@ -318,10 +336,12 @@ def window(text: str | None, offset: int) -> str | None:
 
 def follow(result: dict[str, Any], text: str | None) -> dict[str, Any]:
     """Name in `result` where its body continues: `body_next_offset`, the character after the part the answer holds,
-    or null when the answer reaches the end of `text` (or there is no body)."""
+    or null when the answer reaches the end of `text` (or there is no body). It names only a character after
+    `body_offset`: `fit` keeps at least one character of a body that goes on."""
     part = result["body"]
-    end = result["body_offset"] + len(part) if isinstance(part, str) else 0
-    result["body_next_offset"] = end if text is not None and end < len(text) else None
+    start = result["body_offset"]
+    end = start + len(part) if isinstance(part, str) else 0
+    result["body_next_offset"] = end if text is not None and start < end < len(text) else None
     return result
 
 

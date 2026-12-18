@@ -2570,7 +2570,7 @@
     },
     "result_github_get_issue": {
       "type": "object",
-      "description": "an issue with one page of its comments (oldest first); the result stays within 48 KiB of JSON, what a session reads in one answer: the body is cut first, to a part that body_next_offset continues (not truncated), then the newest comments of the page are left out (truncated, note)",
+      "description": "an issue with one page of its comments (oldest first); the result stays within 48 KiB of JSON, what a session reads in one answer: the body is cut first, to a part that body_next_offset continues (not truncated), then the newest comments of the page are left out (truncated, note) and the last one is cut instead of left out (truncated; on a page of one comment it starts at comment_offset and goes on with comment_next_offset, not truncated)",
       "properties": {
         "number": {
           "$ref": "#/$defs/number"

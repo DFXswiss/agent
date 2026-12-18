@@ -509,7 +509,8 @@ BOT_SUFFIX = "[bot]"
 
 READABLE = Change("READABLE-GITHUB-ANSWERS")
 """The guest change that knows `body_offset` and `body_next_offset` in the full results of `github.get_issue` and
-`github.get_pull_request`, and `note` in the result of `github.get_issue` (incident of 2026-12-18, task 01a27edc)."""
+`github.get_pull_request`, and `comment_offset`, `comment_next_offset` and `note` in the result of `github.get_issue`
+(incident of 2026-12-18, task 01a27edc)."""
 BODY_FIELDS = frozenset({"body_offset", "body_next_offset", "comment_offset", "comment_next_offset", "note"})
 """The fields of `READABLE` in a full answer of `github.get_issue` or `github.get_pull_request`."""
 

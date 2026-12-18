@@ -303,6 +303,51 @@ def test_a_comment_is_never_cut_to_nothing() -> None:
     assert result["truncated"] is True
 
 
+@pytest.mark.parametrize("keys", [pulls.PULL_KEYS, pulls.OLDER_PULL_KEYS])
+def test_a_body_that_goes_on_keeps_a_character_in_every_order(keys: tuple[str, ...]) -> None:
+    """A long body next to 3,000 files: in the current and in the former order the body keeps at least one character,
+    so `body_next_offset` names a later character, and the result and its stored form keep the contract."""
+    result: dict[str, Any] = {
+        "number": 5,
+        "title": "t",
+        "body": "b" * 60_000,
+        "state": "open",
+        "draft": False,
+        "mergeable": None,
+        "mergeable_state": "unknown",
+        "head": {"ref": "h", "sha": "a" * 40},
+        "base": {"ref": "main", "sha": "b" * 40},
+        "url": "https://github.com/o/r/pull/5",
+        "files": [{"path": "x" * 200 + str(n), "status": "added", "additions": 1, "deletions": 0} for n in range(3000)],
+        "comments": [],
+        "truncated": False,
+        "body_offset": 0,
+        "body_next_offset": pulls.MAX_TEXT,
+    }
+    continued = "body" if keys == pulls.PULL_KEYS else None
+    pulls.fit(result, keys, continued)
+    pulls.follow(result, "b" * 60_000)
+    assert len(body_json(result)) <= pulls.RESULT_BUDGET
+    assert result["body"]
+    assert result["body_next_offset"] == len(result["body"]) >= 1
+    assert SCHEMAS.errors("ops/github.get_pull_request.result.json", result) == []
+    assert SCHEMAS.errors("ops/objects.json#/$defs/stored_result_github_get_pull_request", result) == []
+
+
+def test_a_page_of_one_past_the_last_comment(store_dsn: str) -> None:
+    """A page of one comment beyond the last: no comment, `comment_offset` as asked, nothing to continue."""
+
+    async def main() -> None:
+        async with mocked(store_dsn, github_double(Budget(), "Short text.", review_comments(1, 10))) as env:
+            params = {**ISSUE, "comments_per_page": 1, "comments_page": 5, "comment_offset": 7}
+            checks.BETWEEN["github.get_issue"](params)
+            past = await execute(env, "github.get_issue", params)
+            assert (past["comments"], past["comment_offset"], past["comment_next_offset"]) == ([], 7, None)
+            assert (past["truncated"], past["comments_next_page"], "note" in past) == (False, None, False)
+
+    asyncio.run(main())
+
+
 def test_comment_offset_is_checked_by_the_contract_and_the_runner() -> None:
     between = checks.BETWEEN["github.get_issue"]
     base = {"repo": "o/app", "number": 1}
@@ -384,9 +429,10 @@ def test_an_older_guest_gets_a_valid_answer_without_the_new_fields(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A guest before `READABLE` cannot continue a body and refuses fields its contracts do not know. The executors
-    cut its answer in the former order - the comments give way before the body, so it keeps the text it had before
-    this change - and `answer_for` (the path of every operation answer and of `get_operation`) leaves the new fields
-    out and marks a body that goes on `truncated`; a guest with the change gets the answer as it is."""
+    cut its answer in the former order - the comments give way before the body, so it keeps the most of its body that
+    fits the answer (the former 200 KiB answer was the one a session could not read) - and `answer_for` (the path of
+    every operation answer and of `get_operation`) leaves the new fields out and marks a body that goes on
+    `truncated`; a guest with the change gets the answer as it is."""
     budget = Budget()
 
     async def current_guest(_db: Any, vm_id: str | None, feature: Any = None) -> bool:
