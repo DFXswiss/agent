@@ -85,6 +85,12 @@ GITHUB_APP_ID = "AGENT_HUB_GITHUB_APP_ID"
 GITHUB_APP_INSTALLATION_ID = "AGENT_HUB_GITHUB_APP_INSTALLATION_ID"
 GITHUB_APP_KEY = "AGENT_HUB_GITHUB_APP_KEY"
 """The hub's read-only GitHub App of ADR-1137 section 2; read by `agent_hub.pulls.github_app.credentials`."""
+MERGE_APP_ID = "AGENT_HUB_MERGE_APP_ID"
+MERGE_APP_INSTALLATION_ID = "AGENT_HUB_MERGE_APP_INSTALLATION_ID"
+MERGE_APP_KEY = "AGENT_HUB_MERGE_APP_KEY"
+"""The hub's own GitHub App that merges (ADR-1660 section 7, ADR-1316 D-1), held only by the hub: its ID, its
+installation's ID and its private key (the PEM in base64), all three or none; read like the reader's
+(`agent_hub.pulls.github_app.credentials`) and used only by `agent_hub.merging.github_writer`."""
 SLOW_REQUEST_MS = "AGENT_HUB_SLOW_REQUEST_MS"
 """The bound of a slow request's line `hub.slow` and of a stalled event loop's line `hub.stall`."""
 
@@ -138,6 +144,9 @@ KNOWN_VARIABLES = frozenset(
         GITHUB_APP_ID,
         GITHUB_APP_INSTALLATION_ID,
         GITHUB_APP_KEY,
+        MERGE_APP_ID,
+        MERGE_APP_INSTALLATION_ID,
+        MERGE_APP_KEY,
         SLOW_REQUEST_MS,
     }
 )
@@ -431,6 +440,9 @@ class HubConfig:
     """`AGENT_HUB_GITHUB_APP_ID`, `…_INSTALLATION_ID` and `…_KEY`: the hub's read-only GitHub App (ADR-1137 section 2),
     checked at the start (`agent_hub.pulls.github_app.credentials`: all three or none, a malformed value stops the
     start without naming it); None = the pull reader does not run and every repository says `not_configured`."""
+    merge_app: AppCredentials | None = field(default=None, repr=False)
+    """`AGENT_HUB_MERGE_APP_ID`, `…_INSTALLATION_ID` and `…_KEY`: the hub's own GitHub App that merges (ADR-1660
+    section 7), checked at the start like `github_app`; None = the merge executor has no writer and claims nothing."""
     slow_request_ms: int = DEFAULT_SLOW_REQUEST_MS
     """`AGENT_HUB_SLOW_REQUEST_MS`: the bound of a slow request's line `hub.slow` and of a stalled event loop's line
     `hub.stall` (1 to 600000 ms; default 1000)."""
@@ -978,10 +990,18 @@ def load_config(
             _value(environ, CORE_REPO_ALIASES), _core_repo_names(core_repos_path)
         ),
         github_app=_github_app(environ),
+        merge_app=_merge_app(environ),
         slow_request_ms=_bounded_int(
             environ, SLOW_REQUEST_MS, DEFAULT_SLOW_REQUEST_MS, _SECONDS_RE, MAX_SLOW_REQUEST_MS
         ),
     )
+
+
+def _merge_app(environ: Mapping[str, str]) -> AppCredentials | None:
+    """The merge App's credentials, checked at the start (ADR-1660 section 7), with the parser of the reader's."""
+    from agent_hub.pulls.github_app import credentials  # noqa: PLC0415
+
+    return credentials(environ, (MERGE_APP_ID, MERGE_APP_INSTALLATION_ID, MERGE_APP_KEY))
 
 
 def _github_app(environ: Mapping[str, str]) -> AppCredentials | None:
