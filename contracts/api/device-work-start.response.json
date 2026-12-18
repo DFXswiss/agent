@@ -29,18 +29,27 @@
           "const": "impossible"
         },
         "reason": {
-          "const": "disk"
+          "type": "string",
+          "enum": [
+            "disk",
+            "wait"
+          ],
+          "description": "disk: no device the session may use can ever hold the disk of the size; wait: the start waited for the disk or the move of its task longer than the hub's backstop"
         },
         "need_mib": {
           "type": "integer",
           "minimum": 1
         },
         "max_mib": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "minimum": 0
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "message": {
           "type": "string",

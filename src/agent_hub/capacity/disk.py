@@ -30,8 +30,10 @@ RECLAIM = "workvm_disk_reclaim_mib"
 MAX = "workvm_disk_max_mib"
 KEYS = (ROOM, RECLAIM, MAX)
 """The disk figures of a heartbeat's capacity (contracts/common.json `capacity`)."""
-FITS, LATER, NEVER = "fits", "later", "never"
 Fit = Literal["fits", "later", "never"]
+FITS: Fit = "fits"
+LATER: Fit = "later"
+NEVER: Fit = "never"
 
 
 def need_mib(cpus: int, vm_class: str) -> int:

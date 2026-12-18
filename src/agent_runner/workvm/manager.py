@@ -2520,7 +2520,7 @@ class WorkVms:
         return used + need <= settings.disk_quota_gib
 
     async def disk_figures(self) -> dict[str, int]:
-        """The disk figures of the heartbeat's capacity (contracts/changes/WORK-DISK.md, `vm.lifecycle.VmManager.report`),
+        """The disk figures of the heartbeat's capacity (contracts/changes/WORK-DISK.md, `VmManager.report`),
         measured as `_disk_fits` counts them and judged only by the hub (rule E-76): `workvm_disk_room_mib` the disk a
         new work VM may still be promised now (`Deps.disk_room_gib`, at most what `WORKVM_DISK_QUOTA_GIB` leaves when it
         is set), `workvm_disk_reclaim_mib` the disk of the ready pool entries, which a start gives back when its disk is

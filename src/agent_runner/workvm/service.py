@@ -56,7 +56,6 @@ from agent_runner.sessions.records import LocalSession
 from agent_runner.sync import lease
 from agent_runner.sync.http import HubClient, HubRefusal, HubTransportError
 from agent_runner.vm import records as vm_records
-from agent_runner.vm.capacity import SLOT_STATES as VM_SLOT_STATES
 from agent_runner.vm.capacity import (
     HOST_DISK_RESERVE_GIB,
     Usage,
@@ -67,6 +66,7 @@ from agent_runner.vm.capacity import (
     measured_used_mib,
     physical_memory_mib,
 )
+from agent_runner.vm.capacity import SLOT_STATES as VM_SLOT_STATES
 from agent_runner.vm.lima import LimaError, blocking
 from agent_runner.workvm import accounts, firewall, image, records, volume
 from agent_runner.workvm.browser import Browsers, BrowserSettings

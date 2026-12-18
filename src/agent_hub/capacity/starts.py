@@ -13,6 +13,11 @@ poll waits for it. A start of a session that cannot leave its device (a CI check
 move of `capacity.move`) is impossible as soon as its device can never hold the disk; a main session that may move is
 impossible only while no other candidate of its task could ever hold it. Each ticket without a grant keeps the reason
 of its latest judgement (`REASONS`), which the device monitoring counts (`waiting`).
+
+Every wait for the disk or for a move has an end (`BACKSTOP`): a ticket that waited that long for either ends with
+`impossible` and the reason `wait`, also while another device could hold it later or while its task's release is
+answered `busy` again and again; after a `busy` the hub asks no new release for `BUSY_HOLD`. The answer is final for
+the ticket only: the session decides whether it asks again, for the same or a smaller size.
 """
 
 from __future__ import annotations
@@ -44,6 +49,22 @@ REASONS = (TURN, BUSY, DISK, MOVING, REFUSED)
 ticket of the device goes first (`turn`), the device holds another open grant (`busy`), the disk does not fit now
 (`disk`), the task's release to another device was asked (`moving`), or the device refused its grant physically
 (`refused`). A ticket not judged yet has none."""
+WAIT = "wait"
+"""The reason of the answer `impossible` when the backstop ended a wait (`BACKSTOP`); `disk` when no device can ever
+hold the size."""
+BACKSTOP = timedelta(seconds=300)
+"""The longest a ticket waits for the disk or for the move of its task (`BOUNDED`) from its first poll: then the hub
+ends it with `impossible` and the reason `wait`, whatever another device might give later or however often a move is
+answered `busy` - a wait without an end is a bug (owner, 2026-12-03). It ends the ticket well before the runner's own
+deadline (`WORKVM_QUEUE_SECONDS`, 900 s), so the session learns why at once and asks for less or again on its own
+decision, never by a silent repetition."""
+BOUNDED = frozenset({DISK, MOVING})
+"""The reasons the backstop bounds: a wait for room that only ending VMs or a move can give. The queue of a device
+with room (`turn`, `busy`) and the runner's physical refusal (`refused`) keep the runner's deadline."""
+BUSY_HOLD = timedelta(seconds=60)
+"""After the device answered a release of the session `busy` (`hub.session.release_outcome`, a turn or an operation of
+the task runs, `agent_hub.capacity.marks.settle`), the start asks no new release for this long: the hub does not ask the
+same busy device again every retry interval, and the backstop ends the wait if the task stays busy."""
 Verdict = tuple[str, str | None]
 """The state of a judged ticket and the reason it has no grant (None with a grant)."""
 WEIGHED = 4
@@ -61,7 +82,7 @@ class Request(BaseModel):
     action: Literal["poll", "refuse", "close"]
 
 
-def _admit(  # noqa: PLR0913 - the inputs of one judgement, each named
+def _admit(
     db: room.Connection,
     task: TaskRow,
     device: UUID,
@@ -102,8 +123,10 @@ def _admit(  # noqa: PLR0913 - the inputs of one judgement, each named
         # A CI check runs on its controller and a subagent's work VM starts on its session's device: only the caller's
         # device is judged, without the filters of a session placement - and a disk it can never hold ends the start.
         return (IMPOSSIBLE, DISK) if local_disk == disk.NEVER else stay()
-    if cooling:
-        return stay()  # a session moved a moment ago stays until its cooldown ends (ADR-631); then it may move again
+    if cooling or _answered_busy(db, req.session_id, now):
+        # a session moved a moment ago stays until its cooldown ends (ADR-631), one whose release the device answered
+        # `busy` a moment ago is not asked again yet (`BUSY_HOLD`); then it may move again, and the backstop bounds it
+        return stay()
     found = load.inputs(db, task.wg_id, now, online, owner=task.owner_id, task=task.id)
     candidates = load.with_model(db, found.candidates, load.task_model(db, task.id))
     allowed = _offering(db, [item.device_id for item in candidates if item.device_id != caller], req.cpus, now)
@@ -118,22 +141,56 @@ def _admit(  # noqa: PLR0913 - the inputs of one judgement, each named
         )
     ]
     ranked = judge(load.refreshed(db, available), now, strain=True)
+    if _move(
+        db,
+        task,
+        req=req,
+        now=now,
+        source=source,
+        eligible=ranked.eligible,
+        stays=local_disk == disk.FITS,
+        need=need,
+        online=online,
+        effects=effects,
+    ):
+        return "moving", MOVING
+    if local_disk == disk.NEVER and not _ever_elsewhere(db, caller, candidates, req.cpus, disk_need):
+        return IMPOSSIBLE, DISK
+    return stay()
+
+
+def _move(
+    db: room.Connection,
+    task: TaskRow,
+    *,
+    req: Request,
+    now: datetime,
+    source: room.Device,
+    eligible: tuple[tuple[int, Candidate, Any], ...],
+    stays: bool,
+    need: int,
+    online: int,
+    effects: Effects,
+) -> bool:
+    """Whether the task's release to a target of `eligible` was asked; `stays`: the caller's own device holds the
+    start's disk now, so it comes first where it ranks.
+
+    ADR-1452: the order `judge` returns (the smallest occupancy first, the load score only between equal devices).
+    A target without room by its reported RAM is passed in memory. The bookings of a device are read only once it is
+    weighed as the target of a move, for at most `WEIGHED` devices (ADR-1191: a bounded number of statements, never
+    one per candidate of the workgroup); without any target of a move, or once that many targets had no room after
+    their bookings, the search ends and the start stays where it is."""
     plan = None
-    # ADR-1452: the order `judge` returns (the smallest occupancy first, the load score only between equal devices).
-    # A target without room by its reported RAM is passed in memory. The bookings of a device are read only once it is
-    # weighed as the target of a move, for at most `WEIGHED` devices (ADR-1191: a bounded number of statements, never
-    # one per candidate of the workgroup); without any target of a move, or once that many targets had no room after
-    # their bookings, the search ends and the start stays where it is.
     weighed = 0
-    for _, item, _fit in ranked.eligible:
-        if item.device_id == caller:
-            if local_disk == disk.FITS:
-                break  # the caller's own device comes first: the start stays there
+    for _, item, _fit in eligible:
+        if item.device_id == source.device_id:
+            if stays:
+                return False  # the caller's own device comes first: the start stays there
             continue  # its disk does not fit there now: the devices after it are weighed as targets as well
         if plan is None:
             plan = room.for_moves(db, room.plan(db, task, source, now, online))
         if not plan.candidates:
-            break  # no device may take a move of this task (`capacity.move`, room): it starts where it is
+            return False  # no device may take a move of this task (`capacity.move`, room): it starts where it is
         matches = [(p, c) for p, c in zip(plan.candidates, plan.judged, strict=True) if p.device_id == item.device_id]
         if not matches:
             continue
@@ -141,27 +198,30 @@ def _admit(  # noqa: PLR0913 - the inputs of one judgement, each named
         if not room.has_room(item, need, 0) or not room.has_room(candidate, plan.need_mib + need, 0):
             continue  # no room even before its bookings (a test in memory, no statement): the next target
         if weighed == WEIGHED:
-            break  # that many targets had room only before their bookings: the start stays here, and the next
-            # judgement of this ticket (it waits again after a `refuse`) or the rebalance job weighs again
+            return False  # that many targets had room only before their bookings: the start stays here, and the
+            # next judgement of this ticket (it waits again after a `refuse`) or the rebalance job weighs again
         weighed += 1
         booked = room.booked_mib(db, item.device_id, now)
         if not room.has_room(item, need, booked) or not room.has_room(candidate, plan.need_mib + need, booked):
             continue
         chosen = replace(plan, candidates=(placement,), judged=(candidate,), need_mib=plan.need_mib + need)
-        if rebalance.consider(
-            db, source, (task.id, req.session_id), now, online=online, effects=effects, chosen=chosen
-        ):
-            return "moving", MOVING
         # A busy task cannot be moved by dispatching another copy of its command: it starts where it is.
-        break
-    if local_disk == disk.NEVER and not _ever_elsewhere(db, caller, candidates, req.cpus, disk_need):
-        return IMPOSSIBLE, DISK
-    return stay()
+        return rebalance.consider(
+            db, source, (task.id, req.session_id), now, online=online, effects=effects, chosen=chosen
+        )
+    return False
 
 
-def _ever_elsewhere(
-    db: room.Connection, caller: str, candidates: list[Candidate], cpus: int, disk_need: int
-) -> bool:
+def _answered_busy(db: room.Connection, session: UUID, now: datetime) -> bool:
+    """The session's newest release was asked within `BUSY_HOLD` and its device answered it `busy`."""
+    row = db.execute(
+        "SELECT 1 FROM hub.session WHERE id=%s AND release_outcome='busy' AND release_requested_at > %s",
+        (session, now - BUSY_HOLD),
+    ).fetchone()
+    return row is not None
+
+
+def _ever_elsewhere(db: room.Connection, caller: str, candidates: list[Candidate], cpus: int, disk_need: int) -> bool:
     """Whether a start the caller's device can never hold may still go elsewhere one day: the caller announced the
     move of `capacity.move` (else no release of its session is ever asked, `room.for_moves`) and another candidate of
     the task, online or not, offers the size and could ever hold the disk (`disk.judge` not `NEVER`)."""
@@ -218,7 +278,7 @@ def _lock_owner(db: room.Connection, device: UUID, req: Request) -> tuple[TaskRo
     return task, session, owner[1]
 
 
-def dispatch(  # noqa: PLR0911 - terminal, leased and waiting tickets have separate outcomes
+def dispatch(  # noqa: PLR0911, PLR0912 - terminal, leased, waiting and ended tickets have separate outcomes
     db: room.Connection, device: UUID, req: Request, now: datetime, online: int, *, effects: Effects
 ) -> dict[str, Any]:
     task, session, vm_class = _lock_owner(db, device, req)
@@ -242,7 +302,7 @@ def dispatch(  # noqa: PLR0911 - terminal, leased and waiting tickets have separ
     need = memory_mib(req.cpus, vm_class)
     disk_need = disk.need_mib(req.cpus, vm_class)
     row = db.execute(
-        "SELECT seq,cpus,memory_mib,kind,target,closed_at,expires_at,retry_at FROM hub.work_start"
+        "SELECT seq,cpus,memory_mib,kind,target,closed_at,expires_at,retry_at,created_at FROM hub.work_start"
         " WHERE session_id=%s AND ticket=%s AND caller=%s AND kind=%s FOR UPDATE",
         key,
     ).fetchone()
@@ -255,9 +315,9 @@ def dispatch(  # noqa: PLR0911 - terminal, leased and waiting tickets have separ
             (*key, req.cpus, need, disk_need, now, now + LEASE, now),
         ).fetchone()
         assert inserted is not None
-        seq, retry = inserted[0], now
+        seq, retry, created = inserted[0], now, now
     else:
-        seq, cpus, memory, kind, target, closed, expires, retry = row
+        seq, cpus, memory, kind, target, closed, expires, retry, created = row
         if (cpus, memory, kind) != (req.cpus, need, req.kind):
             raise HubError("request_invalid")
         if closed is not None:
@@ -273,6 +333,9 @@ def dispatch(  # noqa: PLR0911 - terminal, leased and waiting tickets have separ
         "UPDATE hub.work_start SET target=NULL,expires_at=%s,disk_mib=%s WHERE seq=%s", (now + LEASE, disk_need, seq)
     )
     if held:
+        if now - created >= BACKSTOP:
+            answer = waited(source_max(db, device), disk_need, req.cpus, now - created, MOVING)
+            return _end(db, seq, MOVING, answer, now)
         db.execute("UPDATE hub.work_start SET retry_at=%s,reason=%s WHERE seq=%s", (now + RETRY, MOVING, seq))
         return {"state": "moving"}
     if retry > now and req.action != "refuse":
@@ -304,14 +367,20 @@ def dispatch(  # noqa: PLR0911 - terminal, leased and waiting tickets have separ
         turn=ahead is not None,
     )
     if result == IMPOSSIBLE:
-        # final: the ticket is closed, so no poll waits for it and the monitoring no longer counts it
-        db.execute("UPDATE hub.work_start SET closed_at=%s,reason=%s WHERE seq=%s", (now, reason, seq))
-        return impossible(source_max(db, device), disk_need, req.cpus)
+        return _end(db, seq, reason, impossible(source_max(db, device), disk_need, req.cpus), now)
+    if result != "grant" and reason in BOUNDED and now - created >= BACKSTOP:
+        return _end(db, seq, reason, waited(source_max(db, device), disk_need, req.cpus, now - created, reason), now)
     db.execute(
         "UPDATE hub.work_start SET target=%s,retry_at=%s,reason=%s WHERE seq=%s",
         (device if result == "grant" else None, now + RETRY, reason, seq),
     )
     return {"state": result}
+
+
+def _end(db: room.Connection, seq: int, reason: str | None, answer: dict[str, Any], now: datetime) -> dict[str, Any]:
+    """A final answer: the ticket is closed, so no poll waits for it and the monitoring no longer counts it."""
+    db.execute("UPDATE hub.work_start SET closed_at=%s,reason=%s WHERE seq=%s", (now, reason, seq))
+    return answer
 
 
 def source_max(db: room.Connection, device: UUID) -> int | None:
@@ -321,8 +390,8 @@ def source_max(db: room.Connection, device: UUID) -> int | None:
 
 
 def impossible(max_mib: int | None, need: int, cpus: int) -> dict[str, Any]:
-    """The answer `impossible` (module docstring): the disk the size needs and the most the session's device gives one
-    VM, and a message that says what the requester can do."""
+    """The answer `impossible` with the reason `disk` (module docstring): the disk the size needs and the most the
+    session's device gives one VM, and a message that says what the requester can do."""
     most = "" if max_mib is None else f"; its device gives one VM at most {max_mib // 1024} GiB"
     return {
         "state": IMPOSSIBLE,
@@ -331,6 +400,21 @@ def impossible(max_mib: int | None, need: int, cpus: int) -> dict[str, Any]:
         "max_mib": max_mib,
         "message": f"A work VM of {cpus} cores needs {need // 1024} GiB of disk, which no device this session may use"
         f" can ever hold{most}. Ask for fewer cores.",
+    }
+
+
+def waited(max_mib: int | None, need: int, cpus: int, age: timedelta, reason: str | None) -> dict[str, Any]:
+    """The answer `impossible` with the reason `wait` (module docstring, `BACKSTOP`): the ticket waited for the disk
+    or for the move of its task longer than the backstop allows; the message names what it waited for and what the
+    requester can do."""
+    what = "the move of its task to a device with room" if reason == MOVING else f"{need // 1024} GiB of disk"
+    return {
+        "state": IMPOSSIBLE,
+        "reason": WAIT,
+        "need_mib": need,
+        "max_mib": max_mib,
+        "message": f"A work VM of {cpus} cores waited {int(age.total_seconds())} s for {what} and no device this"
+        " session may use came free. Ask for fewer cores, end work VMs you no longer need, or ask again later.",
     }
 
 
