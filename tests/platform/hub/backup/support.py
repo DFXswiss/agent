@@ -967,6 +967,13 @@ class Estate:
                 " VALUES (%s, 1800, '2026-11-21T12:00:00Z', 0.25, NULL, 4096.5)",
                 (device.id,),
             ),
+            # a read's first row that waited for its place in the audit chain (ADR-063 section 3 amendment of
+            # 2026-12-18): hub-wide; already chained, so no sweeper of the scene appends it while the suite reads
+            (
+                "INSERT INTO hub.audit_read_wait (at, actor_id, actor_kind, action, result, org_id, target_kind,"
+                " target_id, detail, chained_seq) VALUES (%s, %s, 'user', 'read.org', 'ok', %s, 'org', %s, %s, 1)",
+                (now, writer.id, org, str(org), Jsonb({})),
+            ),
             # the community (ADR-069): hub-wide, one row in every table
             (
                 "INSERT INTO hub.community_epoch (epoch, key_check, created_by, created_at) VALUES (1, %s, %s, %s)",

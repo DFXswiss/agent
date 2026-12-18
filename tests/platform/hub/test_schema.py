@@ -2860,6 +2860,28 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("swept_started_at", TS),
         ("swept_seq", BI),
     ],
+    # the first rows of reads that wait for their place in the audit chain (ADR-063 section 3 amendment of 2026-12-18,
+    # migration 20261218173012_audit_read_wait)
+    "audit_read_wait": [
+        ("id", BI),
+        ("at", TS),
+        ("actor_id", U),
+        ("actor_kind", T),
+        ("action", T),
+        ("result", T),
+        ("org_id", U),
+        ("wg_id", U),
+        ("task_id", U),
+        ("session_id", U),
+        ("device_id", U),
+        ("target_kind", T),
+        ("target_id", T),
+        ("detail", J),
+        ("event_id", U),
+        ("agent_id", U),
+        ("on_behalf_of", U),
+        ("chained_seq", BI),
+    ],
     # the starts of the prompt routing: a main session whose predecessor ended and hands it nothing (ADR-1191,
     # migration 20261215234412_prompt_route_start)
     "prompt_route_start": [
@@ -3076,6 +3098,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "audit_checkpoint": ("hub_key_id", "seq"),
     "audit_anchor": ("seq",),
     "audit_verify": ("id",),
+    "audit_read_wait": ("id",),  # ADR-063 section 3 amendment of 2026-12-18 (20261218173012_audit_read_wait)
     "community_wrap": ("epoch", "user_id"),
     "community_reject": ("wrapper_id", "user_id"),
     "platform_key_wrap": ("epoch", "device_id"),
@@ -4151,10 +4174,11 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         elif table == "task_link":
             # a link is created or deleted, never changed (ADR-455 section 4, migration 0082_task_links)
             assert granted == {"SELECT", "INSERT", "DELETE"}, table
-        elif table in ("ci_handover", "audit_verify"):
+        elif table in ("ci_handover", "audit_verify", "audit_read_wait"):
             # a handed CI check is kept after it ended (KONZEPT E-66, migration 0105_handed_runs); the stored
             # verification of the audit chain is only moved by the job's steps, never deleted (ADR-1191, migration
-            # 20261215151724_audit_verify)
+            # 20261215151724_audit_verify); a read's first row that waited for its place in the chain is kept, its
+            # chained_seq set once (ADR-063 section 3 amendment of 2026-12-18, migration 20261218173012_audit_read_wait)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         else:
             assert granted == {"SELECT", "INSERT", "UPDATE", "DELETE"}, table

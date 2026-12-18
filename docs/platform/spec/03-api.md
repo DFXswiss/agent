@@ -85,6 +85,7 @@ places and their reasons are listed there.
     the position parameters a feed route declares (`read_cursor`: `cursor` of `GET /v1/device/pull`, `after` of `GET /v1/device/github-events`, `after` of `GET /v1/scopes/{scope_id}/events`) are no part of the query in the key, so the polls of one feed by one reader repeat one key (ADR-063 §3, addendum of 2026-12-14);
     `before`, which pages back through history, stays part of the key;
     `GET /v1/stream` writes `read.stream` and `read.stream.terminal` per watched session (ADR-063 §3).
+    While another transaction holds the global audit lock, the read does not wait for it: its row is committed to `hub.audit_read_wait` before the answer leaves and appended to `audit` by the read log's sweeper within seconds (ADR-063 §3, amendment of 2026-12-18; `02-data-model.md` §2.9).
 - Topic: Write audit
   - Rule: Every `POST`/`PUT`/`PATCH`/`DELETE` that reached its route leaves a committed audit row: the route's own, else `request.write` (generic routes, unchanged repeats); a refusal without an own refusal row gets `request.refused` in a transaction of its own, after the rollback; refusals before a principal is known and `429` are not audited per request (ADR-063 §1).
 - Topic: Rate limits

@@ -7,13 +7,19 @@ device, organization, workgroup, task, session, target and detail - plus a finge
 reading many pages or filters is many rows. A polled feed's position parameters (the route's `read_cursor`: `after`,
 `cursor`; never `before`, which pages back through history) are left out of the fingerprint: a reader polling one feed
 with a moving position repeats one key (ADR-063 section 3, addendum of 2026-12-14). The first read of a key opens a
-window of `window` seconds (300 by default) and is appended at once (`ReadLog.admit`, a worker thread of the request;
-the request pipeline answers `503 unavailable` when that fails, so no read leaves without its row). Every further read
+window of `window` seconds (300 by default) and is stored at once (`ReadLog.admit`, a worker thread of the request;
+the request pipeline answers `503 unavailable` when that fails, so no read leaves without its committed row). A read's
+first row is appended to the chain at once when the global audit lock is free; while another transaction holds it, the
+row waits in `hub.audit_read_wait` for its place (`agent_hub.audit.readwait`, ADR-063 section 3 amendment of
+2026-12-18), so a read never waits for a writer of the chain (ADR-1191). The sweeper appends the waiting rows first
+(`readwait.chain`, without waiting for the lock) and so learns the `first_seq` of a waiting window; a window ends only
+once its first row has its `seq`. The write log's rows are appended at once as before. Every further read
 of the key inside the window waits until the first row is stored and only counts. When the window ends - the sweeper
 runs every `sweep` seconds, `flush` and `stop` end all windows - a key with repeats gets one row `audit.repeat` with the
 IDs of the first row and the detail `{action, repeats, first_seq, window_s}`. At most `max_keys` windows are open:
 beyond that the oldest are ended early. Nothing is dropped; a process that is killed (not stopped) loses the repeat
-counts of its open windows, never the first row of a key.
+counts of its open windows, never the first row of a key; so does a stop while a first row still waits for its place
+(the row itself is appended by the next pass of any process).
 
 The reads a runner reports through its outbox (`read.session.<tool>`, `agent_hub.outbox.handlers_audit`) go through
 the same windows: the push appends the first row of a key in its own transaction, and after its commit opens the
@@ -47,7 +53,8 @@ from uuid import UUID
 import psycopg
 from psycopg_pool import ConnectionPool
 
-from agent_hub.audit.chain import AuditRow, StoredAudit, append_audit, validate_row
+from agent_hub.audit import readwait
+from agent_hub.audit.chain import AuditRow, StoredAudit, append_audit, prepare, try_append_audits, validate_row
 from agent_hub.audit.placement import named_ids, place, target
 from agent_hub.auth.keys import Principal
 from agent_hub.clock import Clock, system_clock
@@ -60,6 +67,9 @@ SWEEP_SECONDS = 5.0
 MAX_KEYS = 50_000
 FIRST_WAIT_SECONDS = 30.0
 REPEAT_ACTION = "audit.repeat"
+DEFERRABLE = "read."
+"""The actions whose first row waits in `hub.audit_read_wait` instead of waiting for the audit lock (the reads; the
+write log's `request.write` and `request.refused` are appended as before)."""
 
 
 def _result(status: int) -> str:
@@ -160,9 +170,17 @@ class _Window:
     opened: float
     first: AuditRow
     first_seq: int | None = None
+    waiting: int | None = None
+    """The `id` of the first row in `hub.audit_read_wait` while it waits for its place in the chain
+    (`agent_hub.audit.readwait`); `first_seq` is set once a pass appended it."""
     repeats: int = 0
     failed: bool = False
     stored: threading.Event = field(default_factory=threading.Event)
+
+
+def _settled(window: _Window) -> bool:
+    """The first row of the window is stored and failed, or has its place in the chain (`first_seq`)."""
+    return window.stored.is_set() and (window.failed or window.first_seq is not None)
 
 
 class ReadLog:
@@ -224,8 +242,7 @@ class ReadLog:
                 raise ReadNotStored(row.action)
             return
         try:
-            with transaction(self._pool) as connection:
-                stored = append_audit(connection, place(connection, row))
+            first, first_seq, waiting = self._store_first(row)
         except BaseException:
             with self._lock:
                 mine.failed = True
@@ -233,9 +250,27 @@ class ReadLog:
                     del self._open[key]
             mine.stored.set()
             raise
-        mine.first = stored.row  # placed: the repeats carry exactly the IDs of the first row (review M1)
-        mine.first_seq = stored.seq
+        with self._lock:
+            mine.first = first  # placed: the repeats carry exactly the IDs of the first row (review M1)
+            mine.first_seq = first_seq if mine.first_seq is None else mine.first_seq
+            mine.waiting = waiting
         mine.stored.set()
+
+    def _store_first(self, row: AuditRow) -> tuple[AuditRow, int | None, int | None]:
+        """Store the first row of a key in a transaction of its own, committed before the read's answer leaves: a read
+        (`read.*`) is appended to the chain at once when the audit lock is free, else stored to wait for its place
+        (`agent_hub.audit.readwait`), so it never waits for a writer of the chain (ADR-1191); every other row (the
+        write log's) is appended as before. The stored row, its `seq` when appended, its waiting `id` when not."""
+        with transaction(self._pool) as connection:
+            placed = place(connection, row)
+            if not placed.action.startswith(DEFERRABLE):
+                stored = append_audit(connection, placed)
+                return stored.row, stored.seq, None
+            appended = try_append_audits(connection, [placed])
+            if appended is not None:
+                return appended[0].row, appended[0].seq, None
+            prepared = prepare(placed)  # in the request's context: its acting agent (`chain.ACTING_AGENT`)
+            return prepared, None, readwait.store(connection, prepared)
 
     def repeat_window(self, row: AuditRow, query: str = "") -> _Window | None:
         """For a read whose row the caller appends inside a transaction of its own (the reads a runner reports through
@@ -311,16 +346,43 @@ class ReadLog:
         with self._flushing:
             return self._flush(all_windows=all_windows)
 
+    def _chain_waiting(self) -> None:
+        """Append the first rows that wait for their place (`readwait.chain`, any process's, without waiting for the
+        audit lock) and give this process's waiting windows their `first_seq`, also where another process's pass
+        appended the row. A failure is logged; the rows and windows wait for the next sweep."""
+        with self._lock:
+            mine = {
+                window.waiting: window
+                for window in (*self._open.values(), *self._ended)
+                if window.waiting is not None and window.first_seq is None
+            }
+        try:
+            seqs = readwait.chain(self._pool)
+            missing = [waiting for waiting in mine if waiting not in seqs]
+            if missing:
+                seqs = {**seqs, **readwait.chained(self._pool, missing)}
+        except Exception:
+            LOG.error(
+                "read log: appending the waiting first rows failed; %d windows wait for the next sweep", len(mine)
+            )
+            return
+        with self._lock:
+            for waiting, window in mine.items():
+                if waiting in seqs:
+                    window.first_seq = seqs[waiting]
+
     def _flush(self, *, all_windows: bool) -> int:
+        self._chain_waiting()
         now = self._monotonic()
         with self._lock:
             for key, window in list(self._open.items()):
                 if window.first_seq is not None and (all_windows or now - window.opened >= self.window):
                     self._end(key, window)
-            # a window ended (beyond `max_keys`) while its first row was still being written waits for that write; one
-            # whose first row failed has nothing to repeat (its repeats were refused)
-            settled = [window for window in self._ended if window.stored.is_set()]
-            self._ended = [window for window in self._ended if not window.stored.is_set()]
+            # a window ended (beyond `max_keys`) while its first row was still being written waits for that write, and
+            # one whose first row waits for its place in the chain waits for its `first_seq`; one whose first row
+            # failed has nothing to repeat (its repeats were refused)
+            settled = [window for window in self._ended if _settled(window)]
+            self._ended = [window for window in self._ended if not _settled(window)]
             batch = [window for window in settled if not window.failed and window.repeats]
         if not batch:
             return 0

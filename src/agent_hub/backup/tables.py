@@ -606,6 +606,9 @@ RULES: tuple[TableRule, ...] = (
     # what the hub deleted or overwrote (rule E-66, `HISTORY_ROWS`)
     TableRule("row_history", HISTORY_ROWS, append_only=True, columns=HISTORY_EXPORT),
     TableRule("audit", ALL_ROWS, append_only=True),
+    # the first rows of reads that wait for their place in the chain (ADR-063 section 3 amendment of 2026-12-18): a
+    # restored hub appends the ones that still wait
+    TableRule("audit_read_wait", ALL_ROWS),
     TableRule("audit_checkpoint", ALL_ROWS, append_only=True),
     # the signed anchor after the removal of the legacy read rows (ADR-063 addendum of 2026-12-15), at most one
     TableRule("audit_anchor", ALL_ROWS, append_only=True),

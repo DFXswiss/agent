@@ -136,6 +136,23 @@ The contracts change additively (`contracts/changes/KOR-40.md`).
   watched session (its terminal output).
   The route declaration allows `read_resource` on streaming `GET` routes; the
   rows are written when the stream is accepted, before the first frame; the watched set is fixed for the stream.
+- Amendment of 2026-12-18 (task 01a28a00, pull request #1653, ADR-1191): a read never waits for a writer of the chain.
+  The first row of a read key took the global audit lock (`AUDIT_LOCK`), which every writer of the chain holds until
+  its commit; in production a `GET /v1/orgs/{org}/pulls/open-counts` waited 3558 ms for it in that one statement.
+  The first row of a read (`read.*`) is now appended at once only when the lock is free
+  (`agent_hub.audit.chain.try_append_audits`); while it is held, the prepared row - the same row, with the acting agent
+  and the placement filled in and `at` the time of the read - is stored in `hub.audit_read_wait` in the read's own
+  transaction, which commits before the answer leaves (`agent_hub.audit.readwait`).
+  The read log's sweeper of every hub process appends the waiting rows to the chain within a sweep of 5 s once the lock
+  is free, in their order, without waiting for the lock, and sets `chained_seq` once.
+  What holds as before: no read leaves without a committed record (a failed store is `503`); the chain stays gapless
+  and hash-linked, and every row in it is appended under the lock; the row is exactly the row the read would have
+  appended; a repeat row's `first_seq` names the first row's place (the window ends only once it has one).
+  What changes: under contention the row's place in the chain comes after rows of writers that committed meanwhile,
+  so its `seq` order can differ from its `at` order by the seconds the lock was held, and between the answer and that
+  pass the record is a committed row of `hub.audit_read_wait`, outside the hash chain.
+  The write log's rows (`request.write`, `request.refused`) and the reads a runner reports through its outbox are
+  appended as before.
 
 ### 4. Events: the session's own output is summarised by a job
 `event.append` stays one row per event for every kind except the high-volume session kinds `session.output`,
