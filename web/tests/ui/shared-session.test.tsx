@@ -246,7 +246,7 @@ describe('triggered by', () => {
       ...(triggered !== undefined && { triggered_by: triggered }),
     }) as OperationRow;
 
-  it('names the person on operation cards and in the detail drawer', async () => {
+  it("names the person in each operation's Details dialog of the tab Operations", async () => {
     const { t } = await page('?tab=operations');
     act(() =>
       putOperations(t.store, [

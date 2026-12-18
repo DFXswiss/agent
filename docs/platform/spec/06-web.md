@@ -2820,98 +2820,64 @@ blocks (§12.3c).
 
 ### 5.2c Consumption (`/o/:org/t/:task?tab=consumption`, tab Consumption, [ADR-477](../adr/477-what-every-task-has-consumed.md))
 
-What the task has consumed, one presentation in three levels (§12.3b), read from `GET /v1/tasks/{task}/consumption`
-when the tab opens, when the task changes its state, every minute while it works (the figures grow), after a reconnect
-and with "Reload" (a failed read is an alert, also a re-read: the figures of an earlier read are not shown as current,
-owner rule 2026-12-10):
+What the task has consumed, read from `GET /v1/tasks/{task}/consumption` when the tab opens, when the task changes its state, every minute while it works (the figures grow), after a reconnect and with "Reload".
+A failed read is an alert, also a re-read: the figures of an earlier read are not shown as current (owner rule 2026-12-10).
+The tab is the design's card "What this task has consumed" (the prototype's `pages/task.js`), with "Reload" in its head, and below it the card of the machines.
 
-- **Summary** (`consumption.summary`): first the USD equivalent at market prices (`consumption.equivalent`, ADR-477
-  section 7) - the total named "a comparison value at market prices, not money spent", the part of the AI tokens, per
-  resource the reserved quantity (vCPU-hours, GiB-hours, GiB-months, Mac hours) and the network egress in GiB, each
-  with its amount, a quantity without a price named "without a price – not in the total", the VM time held, and what
-  the egress counts (the sessions' model requests and what their work VMs sent; other traffic of the workgroup VMs,
-  dedicated Macs and work VMs without a counter are not measured); then AI
-  tokens (input, output, cache read, cache write; thinking) and requests; the comparison value with its bases
-  ("provider price", "list price", "subscription equivalent") named as a comparison value, not charged (the real
-  charges are on the tab "Costs" only, ADR-642); the runtime of the sessions, of the work VMs and of the dedicated
-  Macs (the last two from their sealed
-  `workvm.state` and `mac.state` events, which the tab pulls for the task - "loading" until they are read, never 0 -,
-  `core/consumption/runtime.ts`, ticking while one runs); CPU (core time, mean and peak in cores) and memory (mean,
-  peak, GiB-hours), each "not measured" when it never was; the time of the last measurement.
-  The measured CPU and
-  memory are never shown in money (the equivalent prices the reservation).
-  Test runs and work VM jobs (ADR-477
-  section 6, `core/consumption/machines.ts`, from the sealed `test.run`, `workvm.run` and `workvm.state` events the
-  tab pulls with the others): their number by result (lost named "lost"), the summed waiting time for a VM apart from
-  the summed run time (a running test run or job grows), and "Reserved capacity" (`consumption.reserved`): a note
-  without numbers that the reserved vCPUs and memory of the USD equivalent - the one place their vCPU-hours and
-  GiB-hours stand, the hub's `vcpu` and `memory` quantities, never computed by the web - are a reservation, not use,
-  with "not measured" for the use inside test VMs and unmeasured work VMs; "loading" or "could not be read" until the
-  events are known, never 0.
-  A test run's size shows the cores and memory of the hub's `sizes` (the size's name alone when they do not
-  name it; "dedicated Mac" only for a job of a Mac).
-  The tab
-  reads at most ten pages of these events (`consumption.machines-cut`): when older ones remain, a line says that
-  the figures of the test runs, the jobs and the work VM and Mac runtime miss them.
-  While it is open the tab shows its task and these events as a paged list (section 2.3), so
-  live test runs and jobs reach it and the event store keeps them before everything else; when the store drops some
-  all the same, a line says so (`consumption.machines-evicted`, "Reload" reads them again).
-  Each opening, "Reload"
-  and a resync read anew.
-  A count whose noun changes with the number names it first ("requests: 4", "test VMs: 1",
-  "error: 2"), so any number reads right.
-- **Per model** (`consumption.models`): tokens, requests and comparison value of each model; "Model not reported" for
-  what no model was reported for.
-- **Per session, work VM, test run and job** (`consumption.breakdown`, windowed list `task.consumption`, one order
-  newest first: a session by its creation, a work VM by its newest measurement, a test run and a job by its request,
-  the key breaking a tie): role (main session or subagent and its level), model, state, runtime, USD equivalent,
-  tokens, comparison value, CPU and memory per session, and the Claude subscriptions that served it
-  (`consumption.session.subscriptions`, ADR-103 §5): each named - an own record as "My subscriptions" names it (the
-  records are opened once, only when an own record served a session), a further one of another owner
-  "Shared subscription (ID: …)" (ADR-703 §6, ADR-754 §9, by its `primary` flag, no list read), another person's own one "Subscription of <person>", never by its ID - with its tokens and the four counts, requests, its share of the session's tokens, its first and
-  last use and "(in use now)" for the current one;
-  "now on no subscription (<access>)" for a session on an API key, the platform or not started; the tokens no
-  subscription holds; "not reported by the hub" from an older hub; measured runtime, CPU and memory per work VM; per
-  test run and per job requested at, waiting, run time, result and reserved size (cores, memory; "dedicated Mac" for a
-  job of a Mac).
-  When the hub cut the list (1000 rows) a line says so; the summary covers all.
+- **Figures** (`consumption.summary`): the design's facts list, each label beside its value from a small screen and a hairline between the facts.
+  - The USD equivalent at market prices (`consumption.equivalent`, ADR-477 section 7): the total named "a comparison value at market prices, not money spent", the part of the AI tokens, per resource the reserved quantity (vCPU-hours, GiB-hours, GiB-months, Mac hours) and the network egress in GiB, each with its amount.
+    A quantity without a price is named "without a price – not in the total"; the VM time held and what the egress counts follow (the sessions' model requests and what their work VMs sent; other traffic of the workgroup VMs, dedicated Macs and work VMs without a counter are not measured).
+  - AI tokens (input, output, cache read, cache write; thinking) and requests.
+  - The comparison value with its bases ("provider price", "list price", "subscription equivalent"), named as a comparison value, not charged.
+  - The runtime of the sessions, of the work VMs and of the dedicated Macs.
+    The last two come from their sealed `workvm.state` and `mac.state` events, which the tab pulls for the task (`core/consumption/runtime.ts`): "loading" until they are read, never 0, ticking while one runs.
+  - CPU (core time, mean and peak in cores) and memory (mean, peak, GiB-hours), each "not measured" when it never was.
+    The measured CPU and memory are never shown in money (the equivalent prices the reservation).
+  - Test runs and work VM jobs (ADR-477 section 6, `core/consumption/machines.ts`, from the sealed `test.run`, `workvm.run` and `workvm.state` events the tab pulls with the others): their number by result (lost named "lost"), the summed waiting time for a VM apart from the summed run time (a running test run or job grows).
+  - "Reserved capacity" (`consumption.reserved`): a note without numbers that the reserved vCPUs and memory of the USD equivalent are a reservation, not use, with "not measured" for the use inside test VMs and unmeasured work VMs.
+    The USD equivalent is the one place of their vCPU-hours and GiB-hours, the hub's `vcpu` and `memory` quantities, never computed by the web.
+    It reads "loading" or "could not be read" until the events are known, never 0.
+  - The time of the last measurement, as the kit's relative time with the exact time on demand.
+- **Per model** (`consumption.models`): tokens, requests and comparison value of each model, in the same facts list; "Model not reported" for what no model was reported for.
+- **Sessions** (`consumption.sessions`, in the same card, windowed list `task.sessions`, newest first by creation): the design's card table with the columns Session (main session or subagent and its level, with its short ID), Model, State (ring and word), Tokens and Runtime, capped at 480 px from `md` with every row reachable.
+  The row menu's "Details" opens a sheet with every figure of the session in words (`consumption.session`): role, model, state, runtime, USD equivalent, tokens, comparison value, CPU and memory.
+  The sheet also names the Claude subscriptions that served the session (`consumption.session.subscriptions`, ADR-103 §5).
+  An own record is named as "My subscriptions" names it (the records are opened once, only when an own record served a session), a further one of another owner "Shared subscription (ID: …)" (ADR-703 §6, ADR-754 §9, by its `primary` flag, no list read), another person's own one "Subscription of <person>", never by its ID.
+  Each comes with its tokens and the four counts, requests, its share of the session's tokens, its first and last use and "(in use now)" for the current one.
+  A session on an API key, the platform or not started reads "now on no subscription (<access>)"; the tokens no subscription holds are named; an older hub's answer reads "not reported by the hub".
+  While the task row is not known yet, the sessions stand in a card of their own without the figures.
+- **Per work VM, test run and job** (`consumption.breakdown`, windowed list `task.consumption`, one order newest first: a work VM by its newest measurement, a test run and a job by its request, the key breaking a tie): measured runtime, CPU and memory per work VM; per test run and per job requested at (the log time), waiting, run time, result and reserved size.
+  A test run's size shows the cores and memory of the hub's `sizes` (the size's name alone when they do not name it; "dedicated Mac" only for a job of a Mac).
+- When the hub cut the list (1000 rows) a line says so; the figures cover all.
 
-The tab "Costs" is the one place of the charges (their total, per session the token and runtime charges, per
-person; [ADR-642](../adr/642-every-view-in-one-place.md)).
+The tab reads at most ten pages of the machine events (`consumption.machines-cut`): when older ones remain, a line says that the figures of the test runs, the jobs and the work VM and Mac runtime miss them.
+While it is open the tab shows its task and these events as a paged list (section 2.3), so live test runs and jobs reach it and the event store keeps them before everything else.
+When the store drops some all the same, a line says so (`consumption.machines-evicted`, "Reload" reads them again).
+Each opening, "Reload" and a resync read anew.
+A count whose noun changes with the number names it first ("requests: 4", "test VMs: 1", "error: 2"), so any number reads right.
+
+The tab "Costs" is the one place of the charges (their total, per session the token and runtime charges, per person; [ADR-642](../adr/642-every-view-in-one-place.md)).
 
 ### 5.2d History (`/o/:org/t/:task?tab=history`, tab History, ADR-455 §1)
 
 Who changed which field of the task when, old → new, oldest first (`ui/task-tabs/history/`, `core/tasks/history.ts`).
-Not a store of its own: the join of the task's audit rows (`GET /v1/orgs/{org}/audit?task=`, paged back to the start, at
-most 20 pages of 200 rows) and its verified `task.meta` and `task.fields` events
-(`GET /v1/scopes/{wg}/events?kinds=task.meta,task.fields&task=`, at most 20 pages).
-When a source has more pages than
-are read, the tab names it and how far it read: "Only the newest N audit rows of this task were read …" and/or "Only
-the newest N sealed field events of this task were read …".
-The entries are a windowed list (list `task.history`,
-ADR-086).
+The tab is the design's card "History" with a capped card table (at most 480 px from `md`, the head of its columns sticky at its top, every row reachable): When (the kit's relative time with the exact local time on demand), Who and Change, the change in bold as the table's title column.
+On a phone the time and who stand on one line and the change below.
+Not a store of its own: the join of the task's audit rows (`GET /v1/orgs/{org}/audit?task=`, paged back to the start, at most 20 pages of 200 rows) and its verified `task.meta` and `task.fields` events (`GET /v1/scopes/{wg}/events?kinds=task.meta,task.fields&task=`, at most 20 pages).
+When a source has more pages than are read, the tab names it and how far it read: "Only the newest N audit rows of this task were read …" and/or "Only the newest N sealed field events of this task were read …".
+The entries are a windowed list (list `task.history`, ADR-086).
 A refused audit read (for example `403`) is the reason with "Try again".
-Entries: created, captured or imported
-(`task.create`, with the initial status – to do when captured, else in progress – and the initial urgency, person and
-topic of a newer hub; an older task shows them as "not recorded"),
-status, urgency, person and topic (`task.fields` rows: the new value, the old one is the previous value), closed (the
-status becomes completed unless it was already), reopened (a status leaving completed), links added and removed (`task.link`, `task.unlink`), and from the events title, description, GitHub
-organisation and repository, every custom value (named by the topic's definitions) and the labels.
-Each entry names
-who (a person from the member directory – for an agent account the person behind it, marked "by agent" –, for an agent
-session the person whose instruction it followed when the hub names one (`on_behalf_of`, marked "by agent"), else "An
-agent", a device, the platform) and when; entries of the same moment keep the order of their sources, the initial
-values of a creation first.
-An event the browser holds no key for, or whose body does not fit the contract whole,
-shows as "locked", never as empty, and the next readable event of its kind names "locked" as the old value of what it
-holds.
-A live change of the task reads the audit again without throwing away the reading that runs: each one answers,
-and the newest started one wins.
-The hub's own status changes
-(a prompt that starts or reopens a task) arrive as `task.fields` rows and read like any change.
-A link names the other task by its number; the other task
-of a link row that the browser has not loaded is looked up once (`GET /v1/tasks/{task}`, at most 50 per history), and
-one the hub refuses (`not_found`, `forbidden`) reads "a task you cannot read".
+Entries: created, captured or imported (`task.create`, with the initial status – to do when captured, else in progress – and the initial urgency, person and topic of a newer hub; an older task shows them as "not recorded").
+Further entries: status, urgency, person and topic (`task.fields` rows: the new value, the old one is the previous value), closed (the status becomes completed unless it was already), reopened (a status leaving completed), links added and removed (`task.link`, `task.unlink`).
+From the events come title, description, GitHub organisation and repository, every custom value (named by the topic's definitions) and the labels.
+Each entry names who and when.
+Who is a person from the member directory (for an agent account the person behind it, marked "by agent"), for an agent session the person whose instruction it followed when the hub names one (`on_behalf_of`, marked "by agent"), else "An agent", a device or the platform.
+Entries of the same moment keep the order of their sources, the initial values of a creation first.
+An event the browser holds no key for, or whose body does not fit the contract whole, shows as "locked", never as empty, and the next readable event of its kind names "locked" as the old value of what it holds.
+A live change of the task reads the audit again without throwing away the reading that runs: each one answers, and the newest started one wins.
+The hub's own status changes (a prompt that starts or reopens a task) arrive as `task.fields` rows and read like any change.
+A link names the other task by its number.
+The other task of a link row that the browser has not loaded is looked up once (`GET /v1/tasks/{task}`, at most 50 per history), and one the hub refuses (`not_found`, `forbidden`) reads "a task you cannot read".
 
 ### 5.2 Chat (`/o/:org/t/:task?tab=chat`, tab Chat)
 
