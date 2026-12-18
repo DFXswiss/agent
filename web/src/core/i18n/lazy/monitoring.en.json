@@ -119,5 +119,22 @@
   "hours.total": "Total",
   "hours.failed": "The used device capacity per hour could not be read: {reason}",
   "hours.pending": "The hours before {time} are still being computed and stay empty until then.",
-  "hours.pending.all": "The hours of this range are still being computed and stay empty until then."
+  "hours.pending.all": "The hours of this range are still being computed and stay empty until then.",
+  "devices.title": "Devices",
+  "devices.tiles": "Show the devices of one state",
+  "devices.clear": "Clear",
+  "devices.sessions": "Sessions running",
+  "devices.unassigned": "Tasks not assigned",
+  "devices.none": "No device is in this situation.",
+  "devices.col.device": "Device",
+  "devices.col.state": "State",
+  "devices.col.capacity": "Capacity",
+  "devices.col.cpu": "CPU",
+  "devices.col.memory": "Memory",
+  "devices.col.vms": "VMs",
+  "devices.col.sessions": "Sessions",
+  "devices.col.seen": "Last seen",
+  "devices.capacity": "Memory budget of {name} in use",
+  "devices.cpu": "CPU of {name} busy",
+  "devices.gib": "{value} GiB"
 }

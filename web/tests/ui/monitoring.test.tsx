@@ -257,6 +257,34 @@ describe('monitoring screen', () => {
     await waitFor(() => expect(titleReads()).toBeGreaterThan(0));
   });
 
+  it('shows the devices as the prototype: tiles by presence that filter the card table, sessions and unassigned', async () => {
+    await setup();
+    const card = await screen.findByTestId('monitoring.devices');
+    // one device online but short of capacity (limited), one offline
+    expect(within(card).getByTestId('monitoring.devices.tile.online')).toHaveTextContent('Online0');
+    expect(within(card).getByTestId('monitoring.devices.tile.limited')).toHaveTextContent('Limited1');
+    expect(within(card).getByTestId('monitoring.devices.tile.offline')).toHaveTextContent('Offline1');
+    expect(within(card).getByTestId('monitoring.devices.tile.unassigned')).toHaveAttribute(
+      'href',
+      expect.stringContaining('/monitoring/unassigned'),
+    );
+    const presences = () =>
+      within(card)
+        .getAllByTestId('monitoring.devices.table.row')
+        .map((row) => row.dataset.presence);
+    expect(presences()).toEqual(['limited', 'offline']);
+    expect(
+      within(card)
+        .getAllByTestId('monitoring.devices.state')
+        .map((state) => state.textContent),
+    ).toEqual(['Limited', 'Offline']);
+    fireEvent.click(within(card).getByTestId('monitoring.devices.tile.offline'));
+    expect(within(card).getByTestId('monitoring.devices.tile.offline')).toHaveAttribute('aria-pressed', 'true');
+    expect(presences()).toEqual(['offline']);
+    fireEvent.click(within(card).getByTestId('monitoring.devices.clear'));
+    expect(presences()).toEqual(['limited', 'offline']);
+  });
+
   it('says that nothing needs attention while the hub counts no warning', async () => {
     await setup({
       body: (w) => ({ ...overview(w, Date.now()), summary: { capacity_low: 0, memory_alarms: 0, unassigned: 0 } }),
