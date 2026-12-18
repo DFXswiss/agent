@@ -432,7 +432,19 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Repair: in part #1499 (the replay nonce's flush, see [V17](#v17)) and #1509 (the measurement quiets its seed); a run on GitHub's runners decides.
 - #1632 adds the report `published` of an external rule with `digest` and `tag` (one more row and its audit row, as before) and measures it at the same volume, 1,000 of the seeded rows with a digest and a tag.
 - #1632 figures, 2026-12-18 on a work VM with 8 cores (warm, plain disk): 200 requests of `steps` (100 `judge` to `fetch`, 100 `published` with digest and tag), median 5.82 ms, p99 11.95 ms, slowest 13.44 ms; `reports` median 4.40 ms, slowest 6.10 ms; 0 over 100 ms.
-- The entry stays a violation until a run on GitHub's runners decides, as above.
+- #1632, the root cause looked for (the owner's order of 2026-12-18, P1):
+  - A report is one transaction with one commit: the device's check and the replay nonce come first (the nonce's commit without the wait for its flush, #1499), then the lock of the builds, the build's newest row, the new row and its audit row, and the one commit that waits for a flush.
+  - The route read the build's newest row a second time after the report to tell its executor and device; #1632 hands the row back from the report (`seen`), one statement fewer per request (300 reads of `hub.central_build` for 300 requests instead of 600).
+  - Every report takes the transaction lock of the builds (`store.LOCK`), which each pass of the job `centralbuilds.loop` (`store.decide`, no API call) holds to its commit, so a report arriving during a pass waits for it.
+    At V18's volume (200 rules in 2,000 versions, half of them external rules, 10 rules with a new head per pass) a pass held it 101.3 to 223.9 ms, 33 of 40 passes over 100 ms: two statements per running build and one per rule.
+    #1632 reads the valid executors, the present devices and every rule's newest read once per pass (`_losses`, `last_reads`), measured in `tests/platform/hub/centralbuilds/test_loop_timing.py` from a pass's first statement to its commit, the bound asserted for every pass.
+    Slowest of 20 passes each: new heads 74.85 ms (median 38.18 ms) on the plain disk and 70.78 ms (median 58.51 ms) on the 10 ms flush disk; the same heads again 7.66 and 8.99 ms; every statement of a pass under 2.1 ms.
+    The job reads the rules' heads at GitHub outside any transaction (`jobs.Heads.read`), its only operations outside the hub.
+  - Every statement of a report stays under 0.3 ms at this volume (PostgreSQL's `pg_stat_statements`, `max_exec_time`; the wait of a commit for its flush is not counted there, it is in the request's time).
+  - Each request also checks out a pooled connection four times (`RESET ALL`, `SET ROLE NONE`, `SET search_path`, `SET TIME ZONE` each 1,200 times for 300 requests, all under 0.04 ms): the hub's pool, not a path #1632 changes.
+- #1632 figures after the repair, 2026-12-18 on a work VM with 8 cores, V18's volume, the seed quieted, slowest of every request: plain disk `steps` 9.65 ms (200 requests, median 6.40 ms), `reports` 9.56 ms (100, median 7.01 ms); on a device-mapper `delay` disk (3 ms per write, 10 ms per flush, a commit 13 ms) `steps` 37.04 ms (median 20.20 ms), `reports` 30.01 ms (median 19.86 ms); 0 over 100 ms.
+- Gap: no run of this head on GitHub's runners, where the violation was seen (105.3 to 165.9 ms); the work VM cannot reproduce that runner's disk, and its heavy suites start only by a person's hand.
+- The entry stays a violation until such a run decides, as above.
 
 ### V19
 
@@ -668,7 +680,8 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 
 - Call: `POST /v1/platform/build-rules` with one new version of a rule (stored, with its audit row): 100 requests, median 13.0 ms, p99 18.3 ms, slowest 23.4 ms; 0 of 100 over 100 ms.
 - Volume and measurement: as M23; the reads of a label's versions use the index `build_rule_label`, those of an ID's versions the primary key.
-
+- #1632 again on its final head, 2026-12-18 on a work VM with 8 cores, the volume of M23 plus V18's builds, slowest of 100 requests each, plain disk and 10 ms flush disk: `POST /v1/platform/build-rules` 15.83 and 31.82 ms; `GET /v1/platform/build-rules` ([M23](#m23)) 11.00 and 26.55 ms; `POST /v1/platform/central-secrets` ([M22](#m22)) 11.39 and 31.97 ms.
+- Every statement of the three under 1.5 ms (`pg_stat_statements`: the newest version of every rule 1.45 ms, `PUBLISHED_ROWS` 0.92 ms).
 ### M37
 
 - Call: `POST /v1/device/central-transfers/take` (the receiver took a value of the relay), at the volume of [V19](#v19), 300 requests per run.
