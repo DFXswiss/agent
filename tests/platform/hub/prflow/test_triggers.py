@@ -159,6 +159,23 @@ def test_holds_restrict_in_both_modes() -> None:
         assert not result.acts
 
 
+def test_an_unknown_marker_of_a_known_family_falls_back_to_the_command_rule() -> None:
+    assert classify_comment("<!-- A38-OTHER:v1 -->").trigger is None
+    found = classify_comment("<!-- A38-OTHER:v1 -->\n/agent-ci run " + "a" * 40).trigger
+    assert found is not None
+    assert found.name == "command:/agent-ci"
+
+
+def test_a_migrated_event_only_makes_the_hub_read_again() -> None:
+    result = authority(triggers.Classified(triggers.BY_NAME["event:workflow_run"]), migrated=True)
+    assert (result.acts, result.evidence, result.restricts, result.explanation) == (
+        False,
+        False,
+        False,
+        "hub_reads_again",
+    )
+
+
 def test_bot_records_carry_no_authority_once_migrated() -> None:
     result = authority(classify_comment("<!-- PR-GUARD:CI-AUTH:v1 -->"), migrated=True)
     assert (result.acts, result.evidence, result.restricts) == (False, False, False)

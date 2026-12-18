@@ -27,6 +27,7 @@ from agent_hub.prflow import jobs, store
 from agent_hub.prflow.assessors import Unassessed
 from agent_hub.prflow.plan import Assessment
 from agent_hub.prflow.routes import Chain
+from agent_hub.pulls.core_repos import CoreRepo
 from tests.platform.hub.conftest import FixedClock
 
 REPO = "invented-org/invented-core"
@@ -38,6 +39,8 @@ OFF = features.Switches("dev", frozenset())
 CHAINS = {REPO: Chain.of(["develop", "staging", "main"]), OTHER: Chain.of(["develop", "main"])}
 
 Pool = ConnectionPool[psycopg.Connection[Any]]
+REAL_CHAINS = jobs.chains
+"""`jobs.chains` itself, kept before the autouse fixture replaces it with the invented chains."""
 
 
 @pytest.fixture(autouse=True)
@@ -291,6 +294,57 @@ def test_unlisted_and_unchained_repositories_are_skipped(
             0,
         )
     assert (gone, 9) in opened
+
+
+def test_the_chains_come_from_the_core_repositories_by_name_and_by_alias() -> None:
+    entries = (
+        CoreRepo(repo="Invented-Org/Named", alias=None, branches=("develop", "main"), heavy_suites=()),
+        CoreRepo(repo=None, alias="internal", branches=("main",), heavy_suites=()),
+        CoreRepo(repo="invented-org/branchless", alias=None, branches=(), heavy_suites=()),
+    )
+    found = REAL_CHAINS(entries)
+    assert found == {"invented-org/named": Chain.of(["develop", "main"]), "alias:internal": Chain.of(["main"])}
+    shipped = REAL_CHAINS()
+    assert shipped["dfxswiss/agent"] == Chain.of(["develop", "staging", "main"])
+
+
+def test_a_repository_listed_by_its_alias_takes_the_alias_chain(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A row of an alias entry carries the mapped name and the alias; the chain is found by the alias alone."""
+    repo = _repo(owner, "invented-org/mapped-internal")
+    owner.execute("UPDATE hub.core_repo SET alias = 'internal' WHERE id = %s", (repo,))
+    _pull(owner, repo, 7)
+    owner.execute("UPDATE hub.core_pull SET base = 'main' WHERE repo_id = %s", (repo,))
+    monkeypatch.setattr(jobs, "chains", lambda entries=None: {"alias:internal": Chain.of(["main"])})
+    jobs.ASSESSOR[0] = Fixed(review2="missing")
+    assert jobs.sweep(_context(hub_pool, clock)) == {"planned": 1, "recorded": 2}
+    assert [kind for kind, _, _ in _intents(owner)] == ["review_2", "status"]
+
+
+def test_a_full_pass_goes_on_where_it_stopped_and_a_short_one_starts_a_new_cycle(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With one pull request a pass: pass 1 plans #1 and the pull request closed within the hour, pass 2 goes on with
+    #2 alone (no closed read in the middle of a cycle), pass 3 finds no open one after #2 and so is short, and pass 4
+    starts a new cycle with #1 and the closed one again."""
+    monkeypatch.setattr(jobs, "SWEEP_LIMIT", 1)
+    repo = _repo(owner)
+    _pull(owner, repo, 1)
+    _pull(owner, repo, 2)
+    _pull(owner, repo, 3, state="closed", closed_at=FIXED - timedelta(minutes=5))
+    planned: list[list[int]] = []
+    recorded = store.record
+
+    def spy(connection: Any, pull: store.Pull, intents: Any, now: datetime) -> int:
+        planned[-1].append(pull.view.number)
+        return recorded(connection, pull, intents, now)
+
+    monkeypatch.setattr(store, "record", spy)
+    for _ in range(4):
+        planned.append([])
+        jobs.sweep(_context(hub_pool, clock))
+    assert planned == [[1, 3], [2], [], [1, 3]]
 
 
 def test_the_writer_may_only_read_and_insert(writer: psycopg.Connection[Any], owner: psycopg.Connection[Any]) -> None:

@@ -223,6 +223,11 @@ def test_the_release_step_goes_to_a_person() -> None:
     assert result.explanation == "release_needs_person"
 
 
+def test_a_release_step_waits_for_its_light_checks() -> None:
+    release = view(head_ref="develop", base="staging", draft=False)
+    assert kinds(release, assessment(light="pending")) == ["status"]
+
+
 def test_a_release_step_orders_no_review_runs_or_dispatch() -> None:
     release = view(head_ref="staging", base="main")
     assert kinds(release, assessment(review1="missing", light="missing")) == ["status"]
