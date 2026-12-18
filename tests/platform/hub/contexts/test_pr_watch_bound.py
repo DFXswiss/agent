@@ -30,6 +30,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.notifications import signals as notification_signals
 from agent_hub.stream import publish
+from tests.platform.hub import statement_budget
 from tests.platform.hub.autofix.support import without_auto_fix
 from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints, error
 from tests.platform.hub.contexts.test_pr_links import OTHER, TAG, sealed
@@ -272,8 +273,18 @@ def test_the_hub_reasons_without_any_session_or_body(checkpoints: Checkpoints) -
     assert set(hub_watch.DEVICE_REASONS).isdisjoint(hub_watch.HUB_REASONS)
 
 
+@pytest.fixture
+def online_scene(checkpoints: Checkpoints) -> tuple[str, str]:
+    """The device connected and a task with a working session and its device link, seeded before the test's call as
+    marked fixture setup (`tests/platform/hub/statement_budget.py`): a slow seed statement of the test's own is
+    reported with the test; one of the link's request, which the hub owns, still fails."""
+    with statement_budget.fixture_setup("online_scene"):
+        online(checkpoints)
+        return scene(checkpoints)
+
+
 def test_the_job_audits_each_untold_link_once_per_reason(
-    checkpoints: Checkpoints, caplog: pytest.LogCaptureFixture
+    checkpoints: Checkpoints, online_scene: tuple[str, str], caplog: pytest.LogCaptureFixture
 ) -> None:
     """The bound also holds where no device reports any more: the job `contexts.pr_watch_untold` audits a link past
     the bound on its task (`pr.conflict {epoch, event: untold, reason}`, actor the hub) once per reason since the time
@@ -283,8 +294,7 @@ def test_the_job_audits_each_untold_link_once_per_reason(
     job = jobs.JOBS[1]
     assert (job.name, job.interval_seconds, job.run) == ("contexts.pr_watch_untold", 60.0, jobs.pr_watch_untold)
     context = SimpleNamespace(pool=hub.pool, clock=hub.clock, config=SimpleNamespace(device_online_seconds=120))
-    online(checkpoints)
-    task, session = scene(checkpoints)
+    task, session = online_scene
     assert report(checkpoints, item(reason="waiting"))[0] == 200
     online(checkpoints)
     assert jobs.pr_watch_untold(context) == 0  # within the bound

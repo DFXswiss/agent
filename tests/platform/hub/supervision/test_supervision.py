@@ -477,7 +477,20 @@ def test_a_held_audit_lock_answers_the_delivery_busy_and_writes_nothing(ops: Ops
         holder.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
         report = threading.Thread(target=lambda: answers.append(_post(ops, notice["id"], scene.session)))
         report.start()
-        time.sleep(1)  # twenty times the route's lock timeout
+        # held until a wait for the audit lock has lasted longer than the route's lock timeout (50 ms): only the
+        # pipeline's `request.refused` row waits that long, so the route has answered busy by then. A fixed sleep of
+        # one second made that wait a hub statement over the budget (`tests/platform/hub/statement_budget.py`).
+        deadline = time.monotonic() + 10
+        with ops.hub.pool.connection() as probe:
+            while (
+                probe.execute(
+                    "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted"
+                    " AND waitstart < clock_timestamp() - interval '60 milliseconds'"
+                ).fetchone()
+                or (0,)
+            )[0] == 0:
+                assert time.monotonic() < deadline, "no wait for the audit lock outlasted the route's lock timeout"
+                time.sleep(0.002)
     report.join(timeout=30)
     [busy] = answers
     assert (busy.status_code, busy.headers.get("retry-after")) == (503, "1")
