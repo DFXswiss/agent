@@ -122,7 +122,7 @@ describe('central work starts on the platform overview (WORK-DISK)', () => {
     expect(within(row).getByTestId('platform-fleet.work-starts.waiting')).toHaveTextContent(/^3$/);
     expect(within(row).getByTestId('platform-fleet.work-starts.oldest')).toHaveTextContent(formatDuration(240));
     // the device's own queue of zero stands apart, and is not added to the central waits
-    expect(within(row).getByTestId('platform-fleet.work-starts.local')).toHaveTextContent(/^0$/);
+    expect(within(row).getByTestId('platform-fleet.work-starts.own-queue')).toHaveTextContent(/^0$/);
     expect(reasonsOf(row)).toEqual(['2 wait until the disk fits', '1 waits for an older start of the device']);
     expect(screen.queryByTestId('platform-fleet.work-starts.show-all')).toBeNull();
     // the device list stays a list of hosts: a wait opens nothing there, sets no notice, the five figures unchanged
@@ -181,12 +181,12 @@ describe('central work starts on the platform overview (WORK-DISK)', () => {
       '1 waits while its task moves to another device',
     ]);
     // a runner that reports no own queue: a dash, never 0
-    expect(within(first!).getByTestId('platform-fleet.work-starts.local')).toHaveTextContent(/^–$/);
+    expect(within(first!).getByTestId('platform-fleet.work-starts.own-queue')).toHaveTextContent(/^–$/);
     expect(reasonsOf(second!)).toEqual([
       '1 waits while the device holds another start',
       '1 waits after the device refused its grant',
     ]);
-    expect(within(second!).getByTestId('platform-fleet.work-starts.local')).toHaveTextContent(/^3$/);
+    expect(within(second!).getByTestId('platform-fleet.work-starts.own-queue')).toHaveTextContent(/^3$/);
   });
 
   it('says "not reported" for an older hub, never 0', async () => {
@@ -246,7 +246,7 @@ describe('central work starts on their sub-page (WORK-DISK)', () => {
     const first = rows()[1]!;
     expect(within(first).getByTestId('platform-fleet.work-starts.waiting')).toHaveTextContent(/^4$/);
     expect(within(first).getByTestId('platform-fleet.work-starts.oldest')).toHaveTextContent(formatDuration(60));
-    expect(within(first).getByTestId('platform-fleet.work-starts.local')).toHaveTextContent(/^1$/);
+    expect(within(first).getByTestId('platform-fleet.work-starts.own-queue')).toHaveTextContent(/^1$/);
     await act(async () => {
       await router.navigate('/platform/fleet/work-starts?sort=waiting');
     });
@@ -303,7 +303,7 @@ describe('central work starts on the page of one device (WORK-DISK)', () => {
     expect(within(block).getByTestId('platform-fleet.work-starts.waiting')).toHaveTextContent(/^4$/);
     expect(within(block).getByTestId('platform-fleet.work-starts.oldest')).toHaveTextContent(formatDuration(3700));
     expect(within(block).getByRole('listitem')).toHaveTextContent('4 wait until the disk fits');
-    expect(within(block).getByTestId('platform-fleet.device.work-starts.local')).toHaveTextContent(
+    expect(within(block).getByTestId('platform-fleet.device.work-starts.own-queue')).toHaveTextContent(
       "Device's own queue (reported by its runner, counted apart): 0",
     );
     // not inside the values of the host
@@ -318,7 +318,7 @@ describe('central work starts on the page of one device (WORK-DISK)', () => {
     expect(within(none).getByTestId('platform-fleet.work-starts.summary')).toHaveTextContent(
       'No central work start waits for this device.',
     );
-    expect(within(none).getByTestId('platform-fleet.device.work-starts.local')).toHaveTextContent(
+    expect(within(none).getByTestId('platform-fleet.device.work-starts.own-queue')).toHaveTextContent(
       "Device's own queue: not reported by its runner.",
     );
     cleanup();
@@ -329,7 +329,7 @@ describe('central work starts on the page of one device (WORK-DISK)', () => {
       'Not reported: this hub does not report central work-start waits yet.',
     );
     expect(older).not.toHaveTextContent(/waits: 0|^0$/);
-    expect(within(older).getByTestId('platform-fleet.device.work-starts.local')).toHaveTextContent(
+    expect(within(older).getByTestId('platform-fleet.device.work-starts.own-queue')).toHaveTextContent(
       "Device's own queue (reported by its runner, counted apart): 2",
     );
   });

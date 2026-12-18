@@ -140,7 +140,7 @@ describe('the rows of the central waits', () => {
     expect(view.reported).toBe(3);
     expect(view.unreported).toBe(0);
     // the rows as the hub sent them; the local queues (0, 5, 7) are never added to the central waits
-    expect(view.devices.map((item) => [item.device.device_id, item.starts.waiting, item.local])).toEqual([
+    expect(view.devices.map((item) => [item.device.device_id, item.starts.waiting, item.ownQueue])).toEqual([
       [OTHER, 2, 5],
       [DEVICE, 3, 0],
     ]);
@@ -161,6 +161,6 @@ describe('the rows of the central waits', () => {
     });
     expect(workStartsView([])).toMatchObject({ reported: 0, unreported: 0, devices: [] });
     // a device without its own queue reported keeps null, never 0
-    expect(workStartsView([device(DEVICE, waits(1, 5, { new: 1 }))]).devices[0]!.local).toBeNull();
+    expect(workStartsView([device(DEVICE, waits(1, 5, { new: 1 }))]).devices[0]!.ownQueue).toBeNull();
   });
 });

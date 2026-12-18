@@ -88,7 +88,7 @@ function Reasons({ reasons }: { readonly reasons: readonly WorkStartReasonCount[
 function Local({ value }: { readonly value: number | null }) {
   const units = useUnits();
   return (
-    <span data-testid="platform-fleet.work-starts.local" data-local={value ?? 'unreported'}>
+    <span data-testid="platform-fleet.work-starts.own-queue" data-own-queue={value ?? 'unreported'}>
       {value === null ? '–' : units.number(value)}
     </span>
   );
@@ -192,9 +192,9 @@ export function WorkStartsSection({ devices }: { readonly devices: readonly Name
       cell: (row) => <Reasons reasons={row.starts.reasons} />,
     },
     {
-      id: 'local',
-      header: t('platform-fleet.work-starts.col.local'),
-      cell: (row) => <Local value={row.local} />,
+      id: 'own-queue',
+      header: t('platform-fleet.work-starts.col.own-queue'),
+      cell: (row) => <Local value={row.ownQueue} />,
       align: 'end',
     },
   ];
@@ -258,7 +258,7 @@ export function WorkStartsLine({ item }: RowProps<WorkStartsRow>) {
       </span>
       <Reasons reasons={item.starts.reasons} />
       <span className="flex min-w-0 gap-1 text-sm text-gray-700">
-        {t('platform-fleet.work-starts.col.local')}: <Local value={item.local} />
+        {t('platform-fleet.work-starts.col.own-queue')}: <Local value={item.ownQueue} />
       </span>
     </div>
   );
@@ -309,10 +309,10 @@ export function DeviceWorkStarts({ device }: { readonly device: FleetDevice }) {
           </div>
         </dl>
       )}
-      <p className="text-sm text-gray-700" data-testid="platform-fleet.device.work-starts.local">
+      <p className="text-sm text-gray-700" data-testid="platform-fleet.device.work-starts.own-queue">
         {local === null
-          ? t('platform-fleet.work-starts.device.local-unreported')
-          : t('platform-fleet.work-starts.device.local', { count: units.number(local) })}
+          ? t('platform-fleet.work-starts.device.own-queue-unreported')
+          : t('platform-fleet.work-starts.device.own-queue', { count: units.number(local) })}
       </p>
     </section>
   );

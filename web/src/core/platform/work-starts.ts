@@ -86,7 +86,7 @@ export interface DeviceWorkStarts<D> {
   readonly device: D;
   readonly starts: WorkStarts;
   /** The device's own queue (`localQueued`), apart from the central waits. */
-  readonly local: number | null;
+  readonly ownQueue: number | null;
 }
 
 /** What the section shows of the listed devices: rows and counts of rows, no figure of its own. */
@@ -109,7 +109,7 @@ export function workStartsView<
     const starts = device.work_starts;
     if (starts === null) continue;
     reported += 1;
-    if (starts !== 'none') waits.push({ device, starts, local: localQueued(device.capacity) });
+    if (starts !== 'none') waits.push({ device, starts, ownQueue: localQueued(device.capacity) });
   }
   waits.sort((a, b) => b.starts.oldest_seconds - a.starts.oldest_seconds);
   return { reported, unreported: devices.length - reported, devices: waits };
