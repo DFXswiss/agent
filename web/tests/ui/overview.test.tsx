@@ -252,6 +252,18 @@ describe('task overview', () => {
     for (const heading of ['Title', 'Workgroup', 'Status', 'Last activity']) {
       expect(screen.getAllByText(heading).length).toBeGreaterThan(0);
     }
+    // the table, kept as the third view, shows the task state as ring and word in its column after the title
+    fireEvent.click(screen.getByTestId('tasks.mode.table'));
+    const tableRow = (task: string) =>
+      screen.getAllByTestId('table.row').find((row) => row.dataset.task === task) ?? null;
+    await waitFor(() => expect(tableRow('work')).not.toBeNull());
+    const stateCell = tableRow('work')!.querySelector<HTMLElement>('[data-column="work_state"]')!;
+    expect(within(stateCell).getByTestId('table.value')).toHaveTextContent(/^Running$/);
+    expect(stateCell.querySelector('svg')).not.toBeNull();
+    const heads = screen.getAllByTestId('table.header').map((item) => item.dataset.column);
+    expect(heads.indexOf('work_state')).toBe(heads.indexOf('title') + 1);
+    fireEvent.click(screen.getByTestId('tasks.mode.list'));
+    await waitFor(() => expect(screen.getByTestId('tasks.list')).toBeInTheDocument());
     const status = screen.getByTestId('tickets.filter.overview');
     expect(screen.getAllByTestId('tickets.filter.overview')).toHaveLength(1);
     await waitFor(() => expect(within(status).getByRole('option', { name: 'Running (1)' })).toBeInTheDocument());

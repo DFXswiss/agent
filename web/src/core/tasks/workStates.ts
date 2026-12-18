@@ -62,6 +62,13 @@ export function workStateOf(key: string | null): WorkState | null {
   return isWorkState(value) ? value : null;
 }
 
+/**
+ * The column of the task state in the table view of the Tasks page (the prototype's "Status": ring and word): a
+ * column of the page alone, always shown after the title, never one of a saved view - it is no `view_column` of the
+ * contract (`viewColumns` of `./handling` leaves it out, as the handling's).
+ */
+export const STATE_COLUMN = 'work_state';
+
 /** The state of a task as the hub names it on its attention record; null while no record (or no state) is known. */
 export function selectWorkState(task: string): (state: StoreState) => WorkState | null {
   return (state) => state.attention.rows[task]?.work_state ?? null;

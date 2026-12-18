@@ -109,7 +109,8 @@ export function TaskCardTable({
     };
     const person: Column<TaskItemData> = {
       id: 'owner',
-      header: t('tasks.column.owner'),
+      // the prototype's word for the column of Home's lists ("Person")
+      header: t('tasks.column.person'),
       kind: 'extra',
       sortable: true,
       sortValue: (item) => item.owner,

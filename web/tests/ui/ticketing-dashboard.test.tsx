@@ -283,7 +283,8 @@ describe('the dashboard of ADR-455', () => {
     await waitFor(() => expect(titles()).toHaveLength(2));
     chooseView(OWN);
     await waitFor(() =>
-      expect(screen.getAllByTestId('table.header').map((item) => item.textContent)).toEqual(['Name', 'Key']),
+      // the task state's column of the page after the title (never one of the view)
+      expect(screen.getAllByTestId('table.header').map((item) => item.textContent)).toEqual(['Name', 'Status', 'Key']),
     );
     // the order is the header's arrow and `aria-sort`
     expect(screen.getAllByTestId('table.header')[0]).toHaveAttribute('aria-sort', 'ascending');
@@ -650,7 +651,7 @@ describe('the dashboard of ADR-455', () => {
     expect(screen.getByTestId('tasks.dashboard')).toHaveAttribute('data-mode', 'table');
     expect(screen.getByTestId('tickets.filter.topic')).toHaveValue(TOPIC);
     await waitFor(() =>
-      expect(screen.getAllByTestId('table.header').map((item) => item.textContent)).toEqual(['Title', 'ID']),
+      expect(screen.getAllByTestId('table.header').map((item) => item.textContent)).toEqual(['Title', 'Status', 'ID']),
     );
     expect(screen.getAllByTestId('table.header')[0]).toHaveAttribute('aria-sort', 'ascending');
     expect(screen.queryByTestId('views.save')).toBeNull();
@@ -720,7 +721,7 @@ describe('the dashboard of ADR-455', () => {
     chooseView(SHARED);
     await waitFor(() => expect(appliedView()).toBe(SHARED));
     const headers = () => screen.getAllByTestId('table.header').map((item) => item.dataset.column);
-    await waitFor(() => expect(headers()).toEqual(['title', fieldColumn(FIELD)]));
+    await waitFor(() => expect(headers()).toEqual(['title', 'work_state', fieldColumn(FIELD)]));
     // the view's topic and label filters leave task A
     const shown = () => screen.getAllByTestId('table.row').map((item) => item.dataset.task);
     await waitFor(() => expect(shown()).toEqual([A]));
@@ -733,7 +734,7 @@ describe('the dashboard of ADR-455', () => {
     expect(appliedView()).toBe('');
     expect(screen.queryByTestId('views.applied')).toBeNull();
     expect(screen.getByTestId('tasks.dashboard')).toHaveAttribute('data-mode', 'table');
-    expect(headers()).toEqual(['title', fieldColumn(FIELD)]);
+    expect(headers()).toEqual(['title', 'work_state', fieldColumn(FIELD)]);
     expect(shown()).toEqual([A]);
   });
 
@@ -793,6 +794,7 @@ describe('the dashboard of ADR-455', () => {
       expect(screen.getAllByTestId('table.header').map((item) => item.dataset.column)).toEqual([
         'number',
         'title',
+        'work_state',
         'status',
         'urgency',
         'assignee',

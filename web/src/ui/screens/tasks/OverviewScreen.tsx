@@ -522,6 +522,9 @@ export function OverviewScreen() {
   };
   // the view's `workgroups`: the chosen ones (the select of the filter card, or the workgroup column's header)
   const viewWgs = picked.map((item) => item.wg);
+  // the table's order as a view keeps it: an order by a column of the contract, else none (the task state's column is
+  // the page's alone, `STATE_COLUMN`)
+  const tableSortKept = table.sort !== null && isColumn(table.sort.column) ? table.sort : null;
   // the dashboard as a saved view (ADR-455 section 6) and back: the list keeps its order as the view's order, the table
   // its sort; the table's filters of custom fields are the view's field filters
   const current: Omit<ViewBody, 'name' | 'shared'> = {
@@ -550,7 +553,8 @@ export function OverviewScreen() {
     ...viewColumns(table),
     // a list order that is no column of the contract (`view_column`: an order by consumption) is not kept: the view
     // takes the default order, and the views bar says so (`orderKept`)
-    sort: mode === 'table' ? table.sort : isColumn(order) ? { column: order, direction: 'desc' } : null,
+    // (the table's order by a column of the page alone, the task state, is not kept either)
+    sort: mode === 'table' ? tableSortKept : isColumn(order) ? { column: order, direction: 'desc' } : null,
     // the chosen grouping, also while it does not apply (definitions not loaded yet): saving keeps a stored `group_by`;
     // the grouping by responsible person is no `view_group_by` and is not kept (06-web.md section 5.1a)
     groupBy: grouping.by === PERSON ? null : grouping.by,
@@ -868,7 +872,7 @@ export function OverviewScreen() {
               active={activeView}
               onApply={apply}
               onActive={setActiveView}
-              orderKept={mode === 'table' || isColumn(order)}
+              orderKept={mode === 'table' ? tableSortKept === table.sort : isColumn(order)}
             />
             {!dialog && (
               <button

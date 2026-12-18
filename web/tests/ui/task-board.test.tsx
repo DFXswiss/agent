@@ -132,11 +132,14 @@ describe('task board presentation', () => {
     view.rerender(
       wrap(
         <MemoryRouter>
-          <TaskCardTable items={[waiting]} card={false} />
+          <TaskCardTable items={[waiting]} card={false} owner />
         </MemoryRouter>,
       ),
     );
     expect(headers()).toEqual(expect.arrayContaining(['Last activity']));
+    // the person of Home's lists under the prototype's word
+    expect(headers()).toEqual(expect.arrayContaining(['Person']));
+    expect(headers()).not.toContain('Owner');
     expect(screen.getByTestId('tasks.row.activity').querySelector('time')).toHaveAttribute(
       'datetime',
       '2026-11-21T12:00:00.000Z',

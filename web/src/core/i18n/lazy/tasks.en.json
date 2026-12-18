@@ -32,6 +32,7 @@
   "column.workgroup": "Workgroup",
   "column.status": "Status",
   "column.owner": "Owner",
+  "column.person": "Person",
   "column.activity": "Last activity",
   "column.since": "Since",
   "board.waiting": "Needs a decision",

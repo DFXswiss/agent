@@ -34,6 +34,7 @@ import { startDevicesOn } from '../../../core/monitoring/start-switch';
 import { overviewCounts } from '../../../core/subscriptions/overview-view';
 import { DEFAULT_HISTORY_RANGE } from '../../../core/subscriptions/summary';
 import { Overview } from '../../calm/Overview';
+import { formatClock, localTimeZone } from '../../../core/i18n';
 import { useChartCode } from '../../charts/Chart';
 import { newTaskTarget } from '../../../core/tasks/send';
 import { useDirectory, useOrgView } from '../tasks/hooks';
@@ -60,7 +61,7 @@ const CARD_TOOL =
 
 export function HomeNetFreeScreen() {
   const { org } = useParams() as { readonly org: string };
-  const { t } = useTexts();
+  const { t, locale } = useTexts();
   const { app } = useAppEnv();
   // the device capacity below the subscriptions, each part under its heading (ADR-1291)
   const devices = useStore(startDevicesOn, app.store);
@@ -92,6 +93,8 @@ export function HomeNetFreeScreen() {
   if (target !== null) return <Navigate to={target.to} replace />;
   if (state.locked !== null) return <Navigate to={state.locked} replace />;
   const { page } = state;
+  // when the hub computed the figures the card shows (null until they are read)
+  const computedAt = page === null ? null : (state.read.summary?.at ?? null);
   const counts = page === null ? null : overviewCounts(page.entries, page.variant, page.asking);
   const figure =
     counts === null ? null : <Overview inline figures={[free(counts.workspace)]} testId="home.netfree.overview" />;
@@ -145,6 +148,17 @@ export function HomeNetFreeScreen() {
           >
             {t('subscriptions.availability')}
           </h2>
+          {/* the time the figures stand for beside the title (the prototype's `quotaClock(0)`): the hub's clock the
+              summary was computed at (`Summary.at`), as a time of day in the reader's zone */}
+          {computedAt !== null && (
+            <time
+              className="font-mono text-xs text-gray-500"
+              dateTime={new Date(computedAt).toISOString()}
+              data-testid="home.netfree.availability.at"
+            >
+              {formatClock(computedAt, { locale, timeZone: localTimeZone(), now: state.now })}
+            </time>
+          )}
           <span className="ml-auto flex items-center gap-2">{subscriptionsLink}</span>
         </div>
         <SubscriptionsLoadState {...state.load} />

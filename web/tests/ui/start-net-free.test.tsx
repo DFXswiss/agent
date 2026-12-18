@@ -814,6 +814,12 @@ describe('the start page of net free as the owner tidied it up (2026-12-15)', ()
     expect(screen.getByTestId('home.netfree.chart.head')).toContainElement(
       screen.getByTestId('home.netfree.overview.figure.free'),
     );
+    // beside the title the time the figures stand for (the prototype's clock): the hub's `at` of the summary, as a
+    // time of day
+    const at = within(card).getByTestId('home.netfree.availability.at');
+    expect(at.tagName).toBe('TIME');
+    expect(at).toHaveAttribute('datetime', new Date(NOW).toISOString());
+    expect(at).toHaveTextContent(/^\d\d:\d\d$/);
     // "AI subscriptions" in its head; no collapse control and no lock (the prototype's `PROTO.modelAvailability`)
     expect(within(card).getByTestId('home.netfree.subscriptions')).toHaveAttribute('href', '/subscriptions');
     expect(screen.queryByTestId('home.netfree.section')).toBeNull();
