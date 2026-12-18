@@ -1,6 +1,8 @@
 {
   "title": "Workgroup settings",
+  "title.named": "{name}: settings",
   "back": "Back to the tasks",
+  "repositories.title": "Repositories",
   "link": "Settings",
   "loading": "Loading the settings…",
   "not-found": "This workgroup does not exist or you cannot read it.",

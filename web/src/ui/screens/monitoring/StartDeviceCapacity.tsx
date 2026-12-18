@@ -36,7 +36,7 @@ export function StartDeviceCapacity({ org }: { readonly org: string }) {
         defaultOpen
         aside={
           <Link
-            className="inline-flex min-h-11 items-center text-sm text-blue-800 underline"
+            className="inline-flex min-h-11 items-center text-sm font-medium text-blue-800 hover:underline md:min-h-8"
             to={`/o/${encodeURIComponent(org)}/monitoring`}
             data-testid="home.devices.link"
           >

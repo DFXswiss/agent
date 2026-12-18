@@ -28,6 +28,7 @@ import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { ActionDialog } from '../members/ActionDialog';
 import '../../../core/i18n/lazy/wg-settings';
+import { CARD_SECTION, CARD_TITLE } from '../../calm/Card';
 
 const BUTTON = 'min-h-11 self-start rounded border border-gray-400 px-4';
 const FIELD = 'min-h-11 rounded border border-gray-400 px-4';
@@ -126,8 +127,8 @@ function Section({ wg, writer }: SectionProps) {
     view !== null && Number.isInteger(wanted) && wanted >= view.hours.minimum && wanted <= view.hours.maximum;
 
   return (
-    <section className="flex flex-col gap-2" data-testid="wg-settings.mac" aria-labelledby={`${id}-title`}>
-      <h2 id={`${id}-title`} className="font-medium">
+    <section className={CARD_SECTION} data-testid="wg-settings.mac" aria-labelledby={`${id}-title`}>
+      <h2 id={`${id}-title`} className={CARD_TITLE}>
         {t('wg-settings.mac.title')}
       </h2>
       <p className="text-sm text-gray-700">{t('wg-settings.mac.intro')}</p>

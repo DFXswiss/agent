@@ -47,7 +47,9 @@ import { ProductionLogsSection } from './ProductionLogsSection';
 import { ProfilesSection } from './ProfilesSection';
 import { SupportSection } from './SupportSection';
 import '../../../core/i18n/lazy/wg-settings';
-import { PAGE } from '../../calm/Page';
+import { CARD_SECTION, CARD_TITLE } from '../../calm/Card';
+import { Page, PageHead } from '../../calm/Page';
+import { BUTTON, PRIMARY } from '../members/ActionDialog';
 
 interface Draft {
   readonly input: SettingsInput;
@@ -64,8 +66,7 @@ type Status =
   | { readonly kind: 'conflict' }
   | { readonly kind: 'failed'; readonly code: string };
 
-const AREA = 'min-h-24 rounded border border-gray-400 p-2 font-mono text-sm';
-const BUTTON = 'min-h-11 self-start rounded border border-gray-400 px-4';
+const AREA = 'min-h-24 rounded-[10px] border border-gray-300 p-2 font-mono text-sm';
 
 function ReadOnly({ settings }: { readonly settings: WorkgroupSettings }) {
   const { t } = useI18n();
@@ -230,7 +231,7 @@ function Form({ org, wg }: { readonly org: string; readonly wg: string }) {
       )}
       <button
         type="submit"
-        className="min-h-11 self-start rounded bg-blue-700 px-4 text-white"
+        className={`${PRIMARY} self-start`}
         disabled={status.kind === 'saving'}
         data-testid="wg-settings.save"
       >
@@ -290,6 +291,7 @@ export function WgSettingsScreen() {
   const { t } = useI18n();
   const { state, userId } = useOrgView(org);
   const directory = useDirectory(org, state !== null);
+  const titleId = useId();
   if (state === null)
     return (
       <p className="p-4" data-testid="wg-settings.unverified">
@@ -302,22 +304,34 @@ export function WgSettingsScreen() {
         {t('wg-settings.not-found')}
       </p>
     );
+  // the design's page of the workgroup's settings: its name as the heading (the page's word where it has none yet), the
+  // way back as the head's tool, each setting a card
+  const name = directory.workgroups.get(wg);
   return (
-    <main className={PAGE} data-testid="wg-settings.screen">
-      <Link
-        className="min-h-11 self-start py-2 text-sm text-blue-800 underline"
-        to={`/o/${encodeURIComponent(org)}/w/${encodeURIComponent(wg)}`}
-        data-testid="wg-settings.back"
-      >
-        {t('wg-settings.back')}
-      </Link>
-      <h1 className="text-[26px] leading-8 font-bold tracking-tight" data-testid="wg-settings.title">
-        {t('wg-settings.title')}
-        {directory.workgroups.has(wg) && (
-          <span className="block text-base font-normal">{directory.workgroups.get(wg)}</span>
-        )}
-      </h1>
-      <Settings key={wg} org={org} wg={wg} writer={state.canWriteWg(userId, wg)} />
+    <Page
+      head={
+        <PageHead
+          title={name === undefined ? t('wg-settings.title') : t('wg-settings.title.named', { name })}
+          testId="wg-settings"
+          tools={
+            <Link
+              className={BUTTON}
+              to={`/o/${encodeURIComponent(org)}/w/${encodeURIComponent(wg)}`}
+              data-testid="wg-settings.back"
+            >
+              {t('wg-settings.back')}
+            </Link>
+          }
+        />
+      }
+      testId="wg-settings.screen"
+    >
+      <section className={CARD_SECTION} aria-labelledby={`${titleId}-repos`} data-testid="wg-settings.repos">
+        <h2 id={`${titleId}-repos`} className={CARD_TITLE}>
+          {t('wg-settings.repositories.title')}
+        </h2>
+        <Settings key={wg} org={org} wg={wg} writer={state.canWriteWg(userId, wg)} />
+      </section>
       <GithubDefault
         org={org}
         wg={wg}
@@ -330,6 +344,6 @@ export function WgSettingsScreen() {
       <AutoMergeSection wg={wg} orgName={directory.orgName} admin={state.isAdmin(userId)} />
       <MacBookingSection wg={wg} writer={state.canWriteWg(userId, wg)} />
       <ProductionLogsSection wg={wg} admin={state.isAdmin(userId)} />
-    </main>
+    </Page>
   );
 }

@@ -23,6 +23,7 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import '../../../core/i18n/lazy/combination';
+import { CARD_SECTION, CARD_TITLE } from '../../calm/Card';
 
 const BUTTON = 'min-h-11 self-start rounded bg-blue-700 px-4 text-white disabled:opacity-50';
 const NO_MODEL = '';
@@ -178,8 +179,8 @@ function Section({ org, wg, admin }: SectionProps) {
         ? { ...read.setup, default: stored.value, currentAccess: false }
         : read.setup;
   return (
-    <section className="flex flex-col gap-2" data-testid="wg-settings.agent-default" aria-labelledby={`${id}-title`}>
-      <h2 id={`${id}-title`} className="font-medium">
+    <section className={CARD_SECTION} data-testid="wg-settings.agent-default" aria-labelledby={`${id}-title`}>
+      <h2 id={`${id}-title`} className={CARD_TITLE}>
         {t('combination.wg.title')}
       </h2>
       <p className="text-sm text-gray-700">{t('combination.wg.intro')}</p>

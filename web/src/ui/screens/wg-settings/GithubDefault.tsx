@@ -16,6 +16,7 @@ import { ChangeFailed } from '../github-accounts/Outdated';
 import { useOrgView } from '../tasks/hooks';
 import '../../../core/i18n/lazy/wg-settings';
 import '../../../core/i18n/lazy/identities';
+import { CARD_SECTION, CARD_TITLE } from '../../calm/Card';
 
 const NONE = '';
 
@@ -62,8 +63,8 @@ export function GithubDefault({
   const chosen = accounts.find((item) => item.id === current);
   const shown = chosen === undefined ? t('identities.wg-default.none') : text(chosen);
   return (
-    <section className="flex flex-col gap-2" data-testid="wg-settings.github" aria-labelledby={`${id}-title`}>
-      <h2 id={`${id}-title`} className="font-medium">
+    <section className={CARD_SECTION} data-testid="wg-settings.github" aria-labelledby={`${id}-title`}>
+      <h2 id={`${id}-title`} className={CARD_TITLE}>
         {t('identities.wg-default.title')}
       </h2>
       {log.private ? (

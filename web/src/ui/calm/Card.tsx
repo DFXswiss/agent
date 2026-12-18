@@ -11,6 +11,13 @@ export const CARD = 'min-w-0 rounded-lg border border-gray-200 bg-white';
 /** The inset of a card's body that is no table: 16 px, 16 px under the head. */
 export const CARD_BODY = 'flex min-w-0 flex-col gap-4 px-4 pb-4';
 
+/** The title of a card (its one `<h2>`). */
+export const CARD_TITLE = 'm-0 min-w-0 text-lg font-bold tracking-tight text-gray-900';
+
+/** A section that is a card by its own markup (its `<section>` with an `<h2>` of `CARD_TITLE` first): the frame with
+ *  its 16 px inset, for a settings section that keeps its own heading and landmark. */
+export const CARD_SECTION = `${CARD} flex flex-col gap-4 p-4`;
+
 /** The head of a card, as the design's section head: 16 px above and at the sides, 8 px below (`HEAD_BELOW`), at
  *  least 40 px high, its parts 8 px apart. */
 const HEAD = 'flex min-h-10 min-w-0 flex-wrap items-center gap-2 px-4 pt-4';
@@ -43,7 +50,7 @@ export function Card({ title, count, tools, headBelow = 8, titleId, children, te
       {(title !== undefined || tools !== undefined) && (
         <div className={`${HEAD} ${HEAD_BELOW[headBelow]}`} data-testid={testId && `${testId}.head`}>
           {title !== undefined && (
-            <h2 id={titleId} className="m-0 min-w-0 text-lg font-bold tracking-tight text-gray-900">
+            <h2 id={titleId} className={CARD_TITLE}>
               {title}
             </h2>
           )}

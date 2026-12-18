@@ -17,6 +17,7 @@ import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import '../../../core/i18n/lazy/profiles';
 import '../../../core/i18n/lazy/wg-settings';
+import { CARD_SECTION, CARD_TITLE } from '../../calm/Card';
 
 const BUTTON = 'min-h-11 rounded border border-gray-300 px-4 text-sm';
 
@@ -50,8 +51,8 @@ export function ProfilesSection({
   const types = Object.keys(list?.classes ?? {}).sort();
   const valid = NAME_RE.test(name) && (scope === 'wg' ? writer : admin);
   return (
-    <section className="flex flex-col gap-2" data-testid="wg-settings.profiles">
-      <h2 className="text-lg font-semibold">{t('profiles.title')}</h2>
+    <section className={CARD_SECTION} data-testid="wg-settings.profiles">
+      <h2 className={CARD_TITLE}>{t('profiles.title')}</h2>
       <p className="text-sm text-gray-600">{t('profiles.hint')}</p>
       {failed !== null && (
         <p role="alert" className="text-sm text-red-800" data-testid="wg-settings.profiles.error">

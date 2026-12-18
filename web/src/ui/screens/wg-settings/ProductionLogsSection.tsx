@@ -15,6 +15,7 @@ import { useAppEnv } from '../../shell/context';
 import { MAX_ROWS, PAGE, sameValue } from '../members/lists';
 import { usePagedList } from '../members/usePagedList';
 import '../../../core/i18n/lazy/wg-settings';
+import { CARD_SECTION, CARD_TITLE } from '../../calm/Card';
 
 const BUTTON = 'min-h-11 self-start rounded border border-gray-400 px-4';
 const NO_ROWS: readonly LogQuery[] = [];
@@ -91,8 +92,8 @@ export function ProductionLogsSection({ wg, admin }: { readonly wg: string; read
 
   const code = failed ?? list.code;
   return (
-    <section className="flex flex-col gap-2" data-testid="wg-settings.logs" aria-labelledby={`${id}-title`}>
-      <h2 id={`${id}-title`} className="font-medium">
+    <section className={CARD_SECTION} data-testid="wg-settings.logs" aria-labelledby={`${id}-title`}>
+      <h2 id={`${id}-title`} className={CARD_TITLE}>
         {t('wg-settings.logs.title')}
       </h2>
       <p className="text-sm text-gray-700">{t('wg-settings.logs.intro')}</p>

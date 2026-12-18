@@ -21,6 +21,7 @@ import { supportText } from '../../names/support';
 import { useAppEnv } from '../../shell/context';
 import { BUTTON } from '../members/ActionDialog';
 import { type SupportChange, SupportDialog } from './SupportDialog';
+import { CARD_SECTION, CARD_TITLE } from '../../calm/Card';
 
 type Status =
   | { readonly kind: 'idle' }
@@ -102,8 +103,8 @@ export function SupportSection({
   );
   const other: Access = release === 'read' ? 'write' : 'read';
   return (
-    <section className="flex flex-col gap-2" data-testid="support.section" aria-labelledby={titleId}>
-      <h2 id={titleId} className="font-medium">
+    <section className={CARD_SECTION} data-testid="support.section" aria-labelledby={titleId}>
+      <h2 id={titleId} className={CARD_TITLE}>
         {t('support.section.title')}
       </h2>
       <p className="text-sm text-gray-700">{t('support.section.intro')}</p>
