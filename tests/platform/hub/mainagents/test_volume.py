@@ -1,8 +1,16 @@
-"""U-HUB-mainagents (volume, E-02/E-19): 6 000 open and 3 000 closed tasks of 300 people in 50 workgroups, each open
+"""U-HUB-mainagents (volume, E-02/E-19): 6 000 open and 12 000 closed tasks of 300 people in 50 workgroups, each open
 task with 4 subagents (2 of them running), read page by page - the people of the caller complete and in order without
 duplicates, their counters equal to the stored records, a person's main agents complete and newest first, each page
 within a generous time bound, and the plans of both reads use the partial index `task_open_owner` (ADR-095 section 5;
-KOR-52)."""
+KOR-52).
+
+The seed is quieted before the reads (`tests/platform/hub/quiet.py`, CONTRIBUTING), so the plans are judged on fresh
+statistics, as production's analyzed tables give them. Production keeps every closed task (E-66), so most of an
+organization's tasks are closed; `CLOSED` keeps that proportion at two closed tasks for every open one. With fewer
+closed tasks the reads of the other people need so large a share of the table that a sequential scan is the cheaper
+plan on fresh statistics: with 3 000 closed tasks the planner chose one for `OTHERS` and `OTHERS_AFTER` (4.9 and 4.6 ms
+against 8.9 and 3.3 ms through the index on the stale statistics of the seed), with 6 000 it still did, from 9 000 on it
+took `task_open_owner` for all four reads (measured on a 4-core work VM, PostgreSQL 16)."""
 
 from __future__ import annotations
 
@@ -15,9 +23,14 @@ import pytest
 
 from agent_hub.mainagents import read
 from tests.platform.hub.attention.support import Situation
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.quiet import quiet
 
-OPEN, CLOSED = 6000, 3000
+OPEN, CLOSED = 6000, 12000
+"""Two closed tasks for every open one: the smallest production-like share measured with a margin (module docstring)."""
+SEEDED = ("hub.task", "hub.session", "hub.task_attention", "hub.event")
+"""The tables `_estate` fills, quieted before the first read (`tests/platform/hub/quiet.py`)."""
 PEOPLE = 300
 WORKGROUPS = 50
 CHILDREN = 4
@@ -136,8 +149,9 @@ def _plan(situation: Situation, statement: str, params: Any) -> str:
 
 
 @pytest.mark.timing
-def test_hundreds_of_people_with_thousands_of_main_agents(situation: Situation) -> None:
+def test_hundreds_of_people_with_thousands_of_main_agents(situation: Situation, migrated_db: HubDatabase) -> None:
     wgs, owners = _estate(situation)
+    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the reads; fresh statistics
     reader, org = situation.scene.reader, situation.desk.org
     readable = wgs[::2]
     expected = _expected(situation, readable)
