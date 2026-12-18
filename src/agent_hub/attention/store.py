@@ -346,12 +346,21 @@ _CLOSED_INPUTS = (
 subagents, counted as `_INPUTS` counts them."""
 
 
-def read_closed_all(connection: Connection, task_ids: Sequence[UUID], now: datetime) -> dict[UUID, Read]:
+def read_closed_all(
+    connection: Connection,
+    task_ids: Sequence[UUID],
+    now: datetime,
+    *,
+    rows: Sequence[tuple[Any, ...]] | None = None,
+) -> dict[UUID, Read]:
     """`read_inputs_all` of tasks the caller closed: the record of a closed task is `done/closed` whatever else the
     inputs hold (`derive`, rule 1), so only the state and the counters of its subagents are read, in one statement
     (ADR-1191: a page that completes 50 tasks refreshes their records once more after the close). A task that is not
-    closed after all is read in full (`read_inputs_all`)."""
-    found = {cast(UUID, row[0]): tuple(row[1:]) for row in connection.execute(_CLOSED_INPUTS, (list(task_ids),))}
+    closed after all is read in full (`read_inputs_all`). `rows`: the answer of `_CLOSED_INPUTS` for these tasks (or
+    more) that the caller read already (`refresh_all`, sent with the lock of the records)."""
+    wanted = set(task_ids)
+    answered = connection.execute(_CLOSED_INPUTS, (list(task_ids),)).fetchall() if rows is None else rows
+    found = {cast(UUID, row[0]): tuple(row[1:]) for row in answered if row[0] in wanted}
     reads = {
         task_id: Read(Inputs(task_state=state, task_reason=reason), int(total), int(active), state_at)
         for task_id, (state, reason, state_at, total, active) in found.items()
@@ -415,12 +424,16 @@ def _conflicts_untold(connection: Connection, task_ids: list[UUID], now: datetim
     return watch.tasks_untold(connection, task_ids, now=now)
 
 
-def _lock(connection: Connection, task_ids: list[UUID], now: datetime) -> dict[UUID, tuple[Stored, bool]]:
+def _lock(
+    connection: Connection, task_ids: list[UUID], now: datetime, *, then: str | None = None
+) -> tuple[dict[UUID, tuple[Stored, bool]], list[tuple[Any, ...]]]:
     """The tasks' attention rows held `FOR UPDATE` (in the order of their task IDs) and whether this call inserted
     each; an unknown task is left out. A captured task without a session gets its record too (`done/unstarted`: no
     agent works on it, ADR-107 section 6, HOT-53). The insert and the locking read go out together and are read after
     both are sent: the server runs them in that order, so the read sees the inserted rows, and in the pipeline of a
-    request (`agent_hub.tasks.completion.report`) they cost one wait instead of two (ADR-1191)."""
+    request (`agent_hub.tasks.completion.report`) they cost one wait instead of two (ADR-1191). `then`: a query of
+    the tasks (`%s` their IDs) sent right after the locking read, so the server runs it with the rows locked; its
+    answer comes second (empty without `then`)."""
     connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
     inserting = connection.execute(
         "INSERT INTO hub.task_attention (task_id, org_id, wg_id, owner_id, category, reason, since, seq,"
@@ -434,9 +447,11 @@ def _lock(connection: Connection, task_ids: list[UUID], now: datetime) -> dict[U
         " FOR UPDATE",
         (task_ids,),
     )
+    following = None if then is None else connection.execute(then, (task_ids,))
     new = {cast(UUID, row[0]) for row in inserting.fetchall()}
     found = locking.fetchall()
-    return {cast(UUID, row[0]): (Stored(*row[1:]), row[0] in new) for row in found}
+    rows = [] if following is None else following.fetchall()
+    return {cast(UUID, row[0]): (Stored(*row[1:]), row[0] in new) for row in found}, rows
 
 
 def _next(current: Stored, new: bool, derived: Attention, read: Read, now: datetime) -> Stored:
@@ -553,10 +568,14 @@ def refresh_all(
     `closed`: the caller closed the tasks in this transaction (`agent_hub.tasks.completion`), so their inputs are read
     as `read_closed_all` reads them."""
     ids = sorted(set(_ids(task_ids)))
-    locked = _lock(connection, ids, now) if ids else {}
+    # a closed task's inputs (`_CLOSED_INPUTS`) are read with the lock of the records, in the same wait
+    locked, inputs = _lock(connection, ids, now, then=_CLOSED_INPUTS if closed else None) if ids else ({}, [])
     if not locked:  # no task, or only unknown ones
         return set()
-    reads = (read_closed_all if closed else read_inputs_all)(connection, list(locked), now)
+    if closed:
+        reads = read_closed_all(connection, list(locked), now, rows=inputs)
+    else:
+        reads = read_inputs_all(connection, list(locked), now)
     changed: dict[UUID, tuple[Stored, Stored, bool, Read]] = {}
     for task_id, (current, new) in locked.items():
         read = reads[task_id]  # known: the attention row was inserted from the task row
