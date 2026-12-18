@@ -644,6 +644,36 @@ describe('review findings of the merged head 1349635', () => {
     expect(t.client.of(`POST /v1/workgroups/${t.wg}/merge-grants/${id}/revoke`)).toHaveLength(0);
   });
 
+  it('names the grants of two persons without a known name apart when revoking', async () => {
+    const t = await taskWorld();
+    const first = '0193002d-0000-7000-8000-0000000000d1';
+    const second = '0193002d-0000-7000-8000-0000000000d2';
+    const grantOf = (id: string, person: string) => ({
+      id,
+      person_id: person,
+      repo: 'dfxswiss/agent',
+      base: 'develop',
+      release: false,
+      set_by: t.me.id,
+      set_at: TIME,
+    });
+    const grants = [
+      grantOf('0193002d-0000-7000-8000-0000000000e1', first),
+      grantOf('0193002d-0000-7000-8000-0000000000e2', second),
+    ];
+    t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => ({ grants, cut: false, can_manage: true }));
+    t.client.on(`GET /v1/orgs/${t.org}/merge-freeze`, () => ({ frozen: false }));
+    inProviders(t, <MergeGrantsSection org={t.org} wg={t.wg} manage candidates={[first, second]} />);
+    const menus = await screen.findAllByTestId('merge.grants.revoke.actions.more');
+    expect(menus).toHaveLength(2);
+    expect(menus[0]).toHaveAccessibleName(new RegExp(first));
+    expect(menus[1]).toHaveAccessibleName(new RegExp(second));
+    fireEvent.click(menus[1]!);
+    fireEvent.click(screen.getByTestId('merge.grants.revoke'));
+    expect(screen.getByTestId('merge.grants.revoke.question')).toHaveTextContent(second);
+    expect(screen.getByTestId('merge.grants.revoke.question')).not.toHaveTextContent(first);
+  });
+
   it('tells two persons without a known name apart in the grant form', async () => {
     const t = await taskWorld();
     const first = '0193002d-0000-7000-8000-0000000000d1';

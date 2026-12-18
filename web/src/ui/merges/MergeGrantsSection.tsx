@@ -67,7 +67,11 @@ function GrantRow({ item }: RowProps<GrantItem>) {
   const { org, grant, manage, busy, onRevoke } = item;
   const { t } = useI18n();
   const directory = useDirectory(org, true);
-  const person = knownPersonName(t, directory, grant.person_id) ?? t('names.person.unknown');
+  // the menu and the question name the person; one without a known name by the words and the ID, so the grants of
+  // two such persons for one repository and base are never mistaken for each other
+  const person =
+    knownPersonName(t, directory, grant.person_id) ??
+    `${t('names.person.unknown')} · ${t('names.id.value', { id: grant.person_id })}`;
   const revoked = grant.revoked_at !== null;
   return (
     <div
