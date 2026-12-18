@@ -63,14 +63,16 @@ waits) and first decides every row of points 1 to 3 and 5 without a build's lock
 (`Changes.put`). At its end it claims and appends them rule by rule (`Changes.commit`): it changes a build it read only
 while it gets that build's lock at once and the build is still the row it read (`Changes.claim`, a try that never
 waits, then the build's newest `seq` read again under READ COMMITTED); a rule one of whose builds a report holds or
-changed meanwhile keeps none of the pass's rows, and the next pass decides it from its newest row. The placements of
-point 4 run last (`_place`): the first one takes the placement's lock, which is the audit lock
-(`agent_hub.scheduler.occupancy.LOCK`), and each placed build is claimed the same way. The pass keeps its audit rows and
-appends them together last (`agent_hub.audit.chain.held`). So a report of a build the pass changes waits for the pass
-only from that build's claim, at the pass's end, to its commit, and a writer of the audit chain only from the first
-placement or the audit rows on. A report takes a build's lock and then the audit lock; the pass takes `LOCK`, then the
-audit lock, and never waits for a build's lock - so no two writers wait for each other in a circle. A pass claims a
-build only where it changes it: a build it leaves as it is costs no statement.
+changed meanwhile keeps none of the pass's rows, and the next pass decides it from its newest row. Right before it
+claims, a pass that will write a row of a build or place one takes the placement's lock, which is the audit lock
+(`agent_hub.scheduler.occupancy.LOCK`, `_audit_lock`), so it waits for the hub's other audited writes while it holds no
+build's lock. The placements of point 4 run last (`_place`), and each placed build is claimed the same way. The pass
+keeps its audit rows and appends them together last (`agent_hub.audit.chain.held`). So a report of a build the pass
+changes waits for the pass only from that build's claim, at the pass's end, to its commit - never for the pass's wait
+for the audit lock -, and a writer of the audit chain only from the pass's claims or its audit rows on. A report takes
+a build's lock and then the audit lock; the pass takes `LOCK`, then the audit lock, and never waits for a build's lock -
+so no two writers wait for each other in a circle. A pass claims a build only where it changes it: a build it leaves as
+it is costs no statement.
 """
 
 from __future__ import annotations
@@ -423,7 +425,7 @@ def device_for(
         return bool(candidate.capacity.vm_slots_free - builds >= 1 and free >= cores * MIB_PER_CORE)
 
     # ADR-1452: the occupancy of now, after the placement lock (the pass holds its own lock `LOCK` first, then this one,
-    # in the order every pass takes them; the placements run last in a pass, `_place`)
+    # in the order every pass takes them, right before its claims, `_audit_lock`; the placements run last, `_place`)
     found = [
         candidate
         for candidate in load.refreshed(connection, load.candidates(connection, row[0], now, online_seconds))
@@ -603,9 +605,21 @@ def _pass(
         again = loop.retry(build)
         if again is not None:  # step 5: the step reported `unreachable` is ordered again now, not at the report
             changes.put(builds, rule_id, again)
+    _audit_lock(connection, builds, changes)
     changes.commit(connection, builds, now)  # the builds' locks from here to the commit only (module docstring)
     _place(connection, builds, own, now=now, online_seconds=online_seconds, changes=changes)
     return changes
+
+
+def _audit_lock(connection: Connection, builds: Mapping[str, loop.Build], changes: Changes) -> None:
+    """The audit lock, which is the placement's lock (`agent_hub.scheduler.occupancy.LOCK`), taken before the pass
+    claims a build when it will write a row of a build or place one: the pass waits for the hub's other audited writes
+    while it holds no build's lock, so a report of a build the pass changes never waits for that wait, only for the
+    pass's claims, appends and commit (module docstring, **Locks**; Review 2 at d73d54d5)."""
+    from agent_hub.scheduler import occupancy  # noqa: PLC0415 - the scheduler imports the central area
+
+    if changes.kept or any(build.state == loop.PLACING for build in builds.values()):
+        occupancy.lock(connection)
 
 
 def _advance(
@@ -661,9 +675,9 @@ def _place(
     online_seconds: int,
     changes: Changes,
 ) -> None:
-    """Step 4 of the module docstring, last in the pass: a placing build to a device with room. The first placement
-    takes the placement's lock, the audit lock (`device_for`), so it is held only for the pass's end (module docstring,
-    **Locks**); each placed build is claimed and appended at once (`Changes.place`)."""
+    """Step 4 of the module docstring, last in the pass: a placing build to a device with room. The pass took the
+    placement's lock, the audit lock, right before its claims (`_audit_lock`), so it is held only for the pass's end
+    (module docstring, **Locks**); each placed build is claimed and appended at once (`Changes.place`)."""
     placed: dict[str, tuple[int, int]] = {}
     for rule_id, build in builds.items():
         version = own.get(rule_id)

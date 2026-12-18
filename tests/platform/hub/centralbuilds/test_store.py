@@ -7,6 +7,8 @@ it rolls back."""
 
 from __future__ import annotations
 
+import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import replace
@@ -17,6 +19,7 @@ from uuid import UUID
 import psycopg
 import pytest
 
+from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.centralbuilds import loop, seams, store
 from agent_hub.device.features import record_features
 from agent_hub.errors import HubError
@@ -807,6 +810,157 @@ def test_a_pass_places_no_build_a_report_holds(
             other.rollback()
         assert _decide(desk, connection, {}).rows == 1
         assert _rows(connection)[-1] == ("building", None, 2)
+
+
+def test_a_device_report_waits_for_the_lock_of_its_build(
+    desk: Desk, executor: Actor, *, runner: Actor, records: Any, migrated_db: HubDatabase
+) -> None:
+    """Review 2 at d73d54d5 (a report without `lock_build` survived): a device's report takes its build's lock before
+    it reads the build, so it waits for a pass that claimed the build or another report of it, and holds the lock to its
+    commit - two reports of one build never decide from the same row."""
+    build = "01a27e33-0000-7000-8000-00000000b00d"
+    building = loop.Build(
+        build, RULE_ID, 1, "api-beta", "example-org/api", HEAD, loop.BUILDING, executor=executor.id, device=runner.id
+    )
+    with records(executor) as connection, migrated_db.admin(autocommit=False) as other:
+        store.append(connection, replace(building, placements=1), desk.hub.clock())
+        connection.execute("SET LOCAL lock_timeout = '200ms'")
+        other.execute(store.BUILD_LOCK, (store.LOCK, build))  # a pass claimed the build, or another report holds it
+        with pytest.raises(psycopg.errors.LockNotAvailable), connection.transaction():
+            store.device_report(connection, UUID(runner.id), build, BUILT, desk.hub.clock())
+        other.rollback()
+        assert store.device_report(connection, UUID(runner.id), build, BUILT, desk.hub.clock()) == {"state": "upload"}
+        assert other.execute(store.TRY_BUILD_LOCK, (store.LOCK, build)).fetchone() == (False,)  # held to its commit
+        other.rollback()
+        assert _rows(connection) == [("building", None, 1), ("upload", None, 2)]
+
+
+LOST_EXECUTOR = "01a27e33-0000-7000-8000-0000000000ea"
+"""A device that is no central executor: a build it judges is lost at the next pass (`store._losses`)."""
+
+
+def test_a_waiting_build_does_not_start_beside_a_build_the_pass_may_not_change(
+    desk: Desk, executor: Actor, wired: list[dict[str, Any]], records: Any, migrated_db: HubDatabase
+) -> None:
+    """Review 2 at d73d54d5 (`_advance` without the builds as the pass read them survived): a pass decides another
+    rule's running build of the same image and head ended, but a report holds that build, so the pass keeps none of
+    that rule's rows and the build still runs; the waiting build therefore does not start beside it in that pass. Only
+    once the ended row is the one a pass reads does the waiting build go to `judge`."""
+    other_rule = "01a27e33-0000-7000-8000-0000000000e9"
+    wired.append(item(rule_id=other_rule, label="api-stg"))  # the same image, read at the same head
+    running, waiting = "01a27e33-0000-7000-8000-00000000b00e", "01a27e33-0000-7000-8000-00000000b00f"
+    with records(executor, *BOTH) as connection:
+        now = desk.hub.clock()
+        judged = loop.Build(
+            running, RULE_ID, 1, "api-beta", "example-org/api", HEAD, loop.JUDGE, executor=LOST_EXECUTOR
+        )
+        store.append(connection, judged, now)
+        store.append(
+            connection, loop.Build(waiting, other_rule, 1, "api-stg", "example-org/api", HEAD, loop.WAITING), now
+        )
+        with migrated_db.admin(autocommit=False) as other:
+            other.execute(store.BUILD_LOCK, (store.LOCK, running))  # a report of the running build
+            changes = _decide(desk, connection, {})
+            assert (changes.rows, changes.busy) == (0, {running})  # the loss is left to the next pass
+            other.rollback()
+        newest = store.newest(connection, [RULE_ID, other_rule])
+        assert (newest[RULE_ID].state, newest[other_rule].state) == (loop.JUDGE, loop.WAITING)
+        assert _decide(desk, connection, {}).rows == 1  # the loss; the pass read the build running
+        newest = store.newest(connection, [RULE_ID, other_rule])
+        assert (newest[RULE_ID].state, newest[other_rule].state) == (loop.ERROR, loop.WAITING)
+        assert _decide(desk, connection, {}).rows == 1
+        assert store.newest(connection, [other_rule])[other_rule].state == loop.JUDGE
+
+
+def _audit_lock_free(database: HubDatabase) -> bool:
+    with database.admin(autocommit=False) as other:
+        found = other.execute("SELECT pg_try_advisory_xact_lock(%s)", (AUDIT_LOCK,)).fetchone()
+        other.rollback()
+    return found == (True,)
+
+
+def test_a_pass_takes_the_audit_lock_only_right_before_its_claims(
+    desk: Desk,
+    executor: Actor,
+    *,
+    wired: list[dict[str, Any]],
+    records: Any,
+    migrated_db: HubDatabase,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review 2 at d73d54d5 (a pass without `audit_kept` survived): a pass that records a read and decides two rows
+    keeps their audit rows (`agent_hub.audit.chain.held`), so the hub's other audited writes never wait for it while it
+    decides; it takes the audit lock only right before its claims (`store._audit_lock`) and appends the rows last."""
+    seen: list[bool] = []
+    taken = store._audit_lock
+
+    def checked(connection: psycopg.Connection[Any], builds: Any, changes: store.Changes) -> None:
+        seen.append(_audit_lock_free(migrated_db))  # the pass has recorded the read and decided `waiting` and `judge`
+        taken(connection, builds, changes)
+        seen.append(_audit_lock_free(migrated_db))
+
+    monkeypatch.setattr(store, "_audit_lock", checked)
+    with records(executor, *BOTH) as connection:
+        assert _decide(desk, connection, {RULE_ID: store.Read(HEAD)}).rows == 2
+        assert seen == [True, False]
+        actions = connection.execute(
+            "SELECT action FROM hub.audit WHERE action LIKE 'central_build.%%' ORDER BY seq"
+        ).fetchall()
+        assert [row[0] for row in actions] == [store.READ_AUDIT, store.AUDIT, store.AUDIT]
+        assert not _audit_lock_free(migrated_db)  # held to the pass's commit
+
+
+def test_a_pass_waits_for_the_audit_lock_without_a_lock_of_a_build(
+    desk: Desk,
+    executor: Actor,
+    *,
+    runner: Actor,
+    wired: list[dict[str, Any]],
+    migrated_db: HubDatabase,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review 2 at d73d54d5: a pass that will place a build takes the audit lock (the placement's lock) before it
+    claims the build, so while another audited write holds that lock the pass waits holding no build's lock, and a
+    report of the build never waits for that wait; the pass places the build once the lock is free."""
+    monkeypatch.setattr(store, "device_for", lambda connection, rule, now, seconds, placed: runner.id)
+    build = "01a27e33-0000-7000-8000-00000000b010"
+    with migrated_db.admin(autocommit=False) as connection:  # committed: the pass's own transaction reads it
+        _fixed_task(connection)
+        placing = loop.Build(build, RULE_ID, 1, "api-beta", "example-org/api", HEAD, loop.PLACING, executor=executor.id)
+        store.append(connection, placing, desk.hub.clock())
+        connection.commit()
+    answers: list[store.Changes] = []
+
+    def run_pass() -> None:
+        with desk.hub.pool.connection() as connection, connection.transaction():
+            answers.append(_decide(desk, connection, {}))
+
+    with migrated_db.admin(autocommit=False) as writer:
+        writer.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))  # another audited write of the hub
+        worker = threading.Thread(target=run_pass)
+        worker.start()
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and not _waits_for_a_lock(migrated_db):
+            time.sleep(0.01)
+        assert _waits_for_a_lock(migrated_db)  # the pass waits for the audit lock
+        with migrated_db.admin(autocommit=False) as reporter:
+            found = reporter.execute(store.TRY_BUILD_LOCK, (store.LOCK, build)).fetchone()
+            reporter.rollback()
+        assert found == (True,)  # the pass holds no lock of the build while it waits
+        writer.rollback()
+        worker.join(timeout=10)
+    assert [changes.rows for changes in answers] == [1]
+    with migrated_db.admin() as connection:
+        assert _rows(connection) == [("placing", None, 1), ("building", None, 2)]
+
+
+def _waits_for_a_lock(database: HubDatabase) -> bool:
+    with database.admin() as other:
+        found = other.execute(
+            "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND database ="
+            " (SELECT oid FROM pg_database WHERE datname = current_database())"
+        ).fetchone()
+    return found is not None and found[0] > 0
 
 
 def test_a_pass_leaves_a_build_changed_since_it_read_it(
