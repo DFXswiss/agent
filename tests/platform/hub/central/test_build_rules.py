@@ -171,8 +171,8 @@ def test_a_rule_of_another_form_is_invalid() -> None:
     assert buildrule.rule_refusal("x", SIZES) == buildrule.RULE_INVALID
     assert buildrule.rule_refusal({**RULE, "extra": 1}, SIZES) == buildrule.RULE_INVALID
     assert buildrule.rule_refusal({**OPTIONS, "extra": 1}, SIZES) == buildrule.RULE_INVALID
-    missing = {name: value for name, value in RULE.items() if name != "tag"}
-    assert buildrule.rule_refusal({**missing, **OPTIONS}, SIZES) == buildrule.RULE_INVALID  # no field may go
+    missing = {name: value for name, value in OPTIONS.items() if name != "tag"}
+    assert buildrule.rule_refusal(missing, SIZES) == buildrule.RULE_INVALID  # no field of today may go
 
 
 def test_a_rule_without_the_optional_fields_is_the_rule_of_today() -> None:
