@@ -142,6 +142,7 @@ COUNTS: dict[str, int] = {
     "value_usage_sessions": 40,
     "value_usage_foreign": 8,
     "core_pulls": 120,
+    "pull_overview": 50,
     "children": 500,
 }
 """The data set of ADR-086 section 4 (operations: one card per chat round, so `chat_per_kind` of them). Members, org
@@ -165,6 +166,9 @@ sessions of the volume org in every five-minute slot of the last `value_usage_da
 sessions of another organization; the shared subscriptions get none, so "Who used how much" keeps its data.
 `core_pulls`: the core pull requests of the big task (TASK-GLANCE), more than the hub's cap of 100 of the task at a
 glance, so its head shows ten and its full list `/o/:org/t/:task/pulls` a hundred.
+`pull_overview`: the repositories of the org's setting of the open pull request overview (ADR-1516), the most it may
+hold (`agent_hub.pulls.overview.MAX_REPOS`), so its landing page shows ten rows with "Show all" and its sub-page
+`/o/:org/open-pulls/all` all of them; the first is the core repository of `core_pulls`.
 `children`: the children of the big task, made an epic (work management, WM-08): the hub's bound of children per parent,
 so the tab "Details" shows ten of them and the full list `/o/:org/t/:task/children` all, in more than one page."""
 FLEET_ONLINE = 3
@@ -550,6 +554,8 @@ class Seeder:
         lap("ai value usage")
         self.core_pulls(org, tasks[0], counts["core_pulls"])
         lap("core pulls")
+        self.pull_overview(org, founder, counts["pull_overview"])
+        lap("pull overview")
         self.children(tasks[0], tasks[100 : 100 + counts["children"]])
         lap("children")
         self.platform_invites(counts["platform_invites"])
@@ -1444,6 +1450,17 @@ class Seeder:
                 "INSERT INTO hub.core_pull_stage (id, org_id, repo_id, number, branch, state, via, reached_at,"
                 " carrier_sha, checked_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                 stages,
+            )
+
+    def pull_overview(self, org: Org, founder: Actor, count: int) -> None:
+        """The org's setting of the open pull request overview with `count` repositories (ADR-1516 section 1), the core
+        repository of `core_pulls` first, as an admin's `PUT` stores it - one row, inserted directly like the core pull
+        requests themselves (the reader's list is the core organization's only, so nothing else follows)."""
+        repos = ["DFXswiss/agent", *(f"volume-org/volume-repo-{index}" for index in range(1, count))]
+        with self.pool.connection() as connection, connection.transaction():
+            connection.execute(
+                "INSERT INTO hub.core_pull_overview (org_id, repos, set_by, set_at) VALUES (%s, %s, %s, %s)",
+                (org.id, repos, founder.id, now()),
             )
 
     def platform_invites(self, count: int) -> None:

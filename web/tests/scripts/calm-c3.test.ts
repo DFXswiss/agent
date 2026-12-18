@@ -1,12 +1,13 @@
-// The landing pages the calm-page guard lets show more than 10 rows (C3, `e2e/volume/calm.ts`): each names a route the
-// web client registers and its decision, and for it the guard skips C3 only, at both sizes.
+// C3 of the calm-page guard (`e2e/volume/calm.ts`) holds for every landing page without exception: the owner decided
+// on 2026-12-18 (release #1560) that the open pull request overview keeps C2, C3, C14 and E-61 like every other page
+// (ADR-1516 section 4), so the guard names no route it lets show more than 10 rows, and that page is no exception to
+// C2 either. A full-list sub-page (C4) stays the only page that may list more.
 import { describe, expect, it } from 'vitest';
-import { C3_ACCEPTED, CALM, problemsOf } from '../../e2e/volume/calm.ts';
-import { discovered } from '../../e2e/volume/completeness.ts';
-import { WEB_DIR } from '../helpers';
+import * as calm from '../../e2e/volume/calm.ts';
+import { C2_ACCEPTED, CALM, problemsOf } from '../../e2e/volume/calm.ts';
 
-const raw = (height: number) => ({
-  fullList: false,
+const raw = (height: number, fullList = false) => ({
+  fullList,
   height,
   rows: 0,
   list: null,
@@ -17,26 +18,18 @@ const raw = (height: number) => ({
   uuids: [],
 });
 
-describe('calm guard: C3 accepted', () => {
-  it('names registered routes, each with its decision', () => {
-    const routes = new Set(discovered(WEB_DIR));
-    expect(Object.keys(C3_ACCEPTED)).toEqual(['route:/o/:org/open-pulls']);
-    for (const [id, reason] of Object.entries(C3_ACCEPTED)) {
-      expect(routes.has(id), id).toBe(true);
-      expect(reason).toMatch(/^ADR-\d+ /);
-    }
+describe('calm guard: C3 without exception', () => {
+  it('names no landing page that may show more than 10 rows, and the open pull request overview nowhere', () => {
+    expect(Object.keys(calm)).not.toContain('C3_ACCEPTED');
+    expect(Object.keys(C2_ACCEPTED)).not.toContain('route:/o/:org/open-pulls');
   });
 
-  it.each(['desktop', 'phone'] as const)('skips C3 only for an accepted route at %s', (size) => {
-    expect(problemsOf(size, raw(CALM[size].max), null, 'route:/o/:org/open-pulls')).toEqual([]);
-    // the page is in C2_ACCEPTED as well (ADR-1516 section 4): 50 rows may be higher
-    expect(problemsOf(size, raw(CALM[size].max + 1), null, 'route:/o/:org/open-pulls')).toEqual([]);
-    expect(problemsOf(size, raw(CALM[size].max), null, 'route:/o/:org/repos')).toEqual([
-      'C3 list list shows 50 rows > 10',
-    ]);
-    expect(problemsOf(size, raw(CALM[size].max + 1), null, 'route:/o/:org/repos')[0]).toMatch(/^C2 height /);
-    expect(problemsOf(size, { ...raw(CALM[size].max), uuids: ['x'] }, null, 'route:/o/:org/open-pulls')).toEqual([
-      'C9 UUID x',
-    ]);
+  it.each(['desktop', 'phone'] as const)('checks C3 and C2 of the open pull request overview at %s', (size) => {
+    for (const id of ['route:/o/:org/open-pulls', 'route:/o/:org/repos']) {
+      expect(problemsOf(size, raw(CALM[size].max), null, id)).toEqual(['C3 list list shows 50 rows > 10']);
+      expect(problemsOf(size, raw(CALM[size].max + 1), null, id)[0]).toMatch(/^C2 height /);
+    }
+    // its sub-page of the whole table is a full list (C4): long and with every row
+    expect(problemsOf(size, raw(CALM[size].max + 1, true), null, 'route:/o/:org/open-pulls/all')).toEqual([]);
   });
 });

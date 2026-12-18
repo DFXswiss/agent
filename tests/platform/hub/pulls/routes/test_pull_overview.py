@@ -72,7 +72,8 @@ def frames(published: publish.MemoryPublisher) -> list[Any]:
 
 def test_an_organization_without_a_setting_has_no_repository_and_no_count(desk: Desk) -> None:
     assert get(desk, setting_path(desk)) == {"repos": [], "set_at": None}
-    assert get(desk, counts_path(desk)) == {"repos": []}
+    # no repository: no total (a dash, never a false zero) and none uncounted
+    assert get(desk, counts_path(desk)) == {"repos": [], "total": None, "uncounted": 0}
     assert desk.fleet.rows("SELECT count(*) FROM hub.core_pull_overview") == [(0,)]
 
 
@@ -99,7 +100,7 @@ def test_an_admin_sets_the_list_every_member_reads_it_and_a_change_is_audited_an
     assert len(frames(published)) == 2
     # the empty list is a setting too
     assert put(desk, [])["repos"] == []
-    assert get(desk, counts_path(desk)) == {"repos": []}
+    assert get(desk, counts_path(desk)) == {"repos": [], "total": None, "uncounted": 0}
 
 
 def test_only_an_admin_writes_and_a_stranger_reads_nothing(desk: Desk) -> None:
@@ -192,7 +193,11 @@ def test_the_counts_are_githubs_open_pull_requests_in_the_settings_order_and_a_d
             # another organization's row of that name is no row of this one (isolation)
             {"repo": "example-org/elsewhere", "open": None},
             {"repo": "example-org/unknown", "open": None},
-        ]
+        ],
+        # the summary of the page (owner decision of 2026-12-18): the sum of the counts the hub holds and how many it
+        # does not hold
+        "total": 6,
+        "uncounted": 7,
     }
     # every member reads the same counts; the ignore list of a person changes nothing
     assert get(desk, counts_path(desk), actor=desk.scene.writer) == get(desk, counts_path(desk))
@@ -311,10 +316,11 @@ def test_a_repository_read_only_for_the_overview_stays_out_of_every_existing_vie
     assert title_task == (None,)
     assert unclaimed == (True,)
     put(desk, ["example-org/extra", "example-org/core"])
-    assert get(desk, counts_path(desk))["repos"] == [
-        {"repo": "example-org/extra", "open": 2},
-        {"repo": "example-org/core", "open": 2},
-    ]
+    assert get(desk, counts_path(desk)) == {
+        "repos": [{"repo": "example-org/extra", "open": 2}, {"repo": "example-org/core", "open": 2}],
+        "total": 4,
+        "uncounted": 0,
+    }
 
 
 def test_another_organizations_setting_lists_nothing_for_the_reader(desk: Desk, seed: Seed) -> None:
@@ -328,7 +334,10 @@ def test_another_organizations_setting_lists_nothing_for_the_reader(desk: Desk, 
         state.hub = original
     put(desk, ["example-org/extra", "example-org/more"])
     assert desk.fleet.rows("SELECT count(*) FROM hub.core_repo") == [(0,)]
-    assert get(desk, counts_path(desk))["repos"] == [
+    answer = get(desk, counts_path(desk))
+    assert answer["repos"] == [
         {"repo": "example-org/extra", "open": None},
         {"repo": "example-org/more", "open": None},
     ]
+    # no count at all: the total is no false zero
+    assert (answer["total"], answer["uncounted"]) == (None, 2)

@@ -1,10 +1,11 @@
 # ADR-1516: An open pull request overview whose repositories are an organization's setting
 
 Status: Proposed (2026-12-17); amends [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) sections 1 and 7 narrowly.
+Amended 2026-12-18 by the owner's decision on release #1560 (finding B2): section 4 keeps no exception; the page is a calm page under C2, C3, C14 and E-61 like every other.
 
 - [KONZEPT](../KONZEPT.md): [E-58](../KONZEPT.md#e-58), [E-61](../KONZEPT.md#e-61), [E-66](../KONZEPT.md#e-66), [E-70](../KONZEPT.md#e-70), [E-83](../KONZEPT.md#e-83), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
-- Summary: A page `/o/:org/open-pulls` shows one table with the columns "Repository" and "Open PRs" and nothing else.
+- Summary: A calm page `/o/:org/open-pulls` opens with its heading, two figures of the hub and the first ten rows of a table with the columns "Repository" and "Open PRs"; the sub-page `/o/:org/open-pulls/all` shows every row.
   Its rows are the repositories of an organization's setting, which admins edit at `/o/:org/settings/pull-overview`; the hub's pull reader of ADR-1137 also reads them.
   A count is every pull request GitHub lists as open, and a dash where the hub holds no current read.
 
@@ -22,6 +23,12 @@ The task 01a28589 passed on the order as the owner's request, in these words of 
 - "No hardcoding, seeds, defaults or fallback repo lists in source or migrations."
 - "Preserve A38 coordination rules and existing views."
 - "apply the narrow C14 and E61 exceptions for this page as needed and document them."
+
+The owner's decision of 2026-12-18 on release #1560 (finding B2) replaces the parts of that order about the page's content and its exceptions, in the words the task passed on:
+
+- "NO exceptions for open pull request overview."
+- "Apply normal C2 C3 C14 E-61 rules to /o/:org/open-pulls."
+- "Preserve distinct count semantics, settings, isolation, access to all rows, accessibility; avoid duplicate views."
 
 ## Context
 
@@ -60,25 +67,34 @@ The task 01a28589 passed on the order as the owner's request, in these words of 
 - `GET /v1/orgs/{org}/pulls/open-counts` (`org:member`) answers, per repository of the organization's setting in its order, the number of rows of `hub.core_pull` in the state `open` of that organization's listed repository of that name.
 - That number holds drafts, every author, every base, pull requests with or without a task and the ones a person ignores: it is GitHub's count of open pull requests.
 - It is null - a dash on the page, never a zero - while the organization lists no such repository, its read never ran, its newest read failed, or its newest read is older than 600 seconds (twice the reconciliation interval while GitHub's bucket runs low).
+- The same answer holds the two figures of the page's summary (section 4): `total`, the sum of the counts that are not null, null while no repository has one, and `uncounted`, the number of repositories whose count is null.
+- The hub computes both from the rows of the same statement; the page computes nothing (E-58).
 - The answer is one indexed statement; its time is observed in `agent_hub_pulls_read_seconds` under the route `open_counts`.
 - Isolation: the route requires membership of the organization in the path, and the statement reads only that organization's rows, so a setting of another organization that names a core repository answers a dash.
 
-### 4. The page and its exceptions
+### 4. The page, a calm page without exception
 
-- The page `/o/:org/open-pulls` (category "Tasks", after "Repositories") renders one `ResponsiveTable` with the columns "Repository" and "Open PRs", every repository of the setting, and nothing else.
-- It reads the counts with every visit and again on every frame `pulls` of the organization, so it follows every write of the reader and every change of the setting without a reload.
-- Exception to C14 of [06-web.md section 12.3c](../spec/06-web.md#123c-calm-pages): the page opens without a summary of figures and without a heading.
-- Exception to C3: the table shows every repository of the setting, at most 50, without "Show all" (`C3_ACCEPTED` of `web/e2e/volume/calm.ts`).
-- Exception to C2: with 50 rows the page may be higher than the bound (`C2_ACCEPTED` of the same file).
-- The exceptions are recorded where the rules live: REVIEW.md ("Every view in one place" and "Calm pages"), [E-61](../KONZEPT.md#e-61) and the amendment line of [ADR-796](796-calm-pages.md).
-- Exception to E-61: the repositories page of ADR-1137 keeps its own count "Open" (the pull requests from a feature branch into the counting base, without release pull requests and without those the reader ignores); this page shows GitHub's count of open pull requests of the setting's repositories.
-- The exceptions hold for this one page and cover nothing else.
+This section as the owner's decision of 2026-12-18 amends it; until then it held exceptions to C2, C3, C14 and E-61, which are withdrawn.
+
+- The landing page `/o/:org/open-pulls` (category "Tasks", after "Repositories") is built from the calm building blocks and keeps every criterion of [06-web.md section 12.3c](../spec/06-web.md#123c-calm-pages).
+- It opens with its heading "Open pull requests", one sentence that says what the count counts, and its summary (C14): the figures "Open pull requests" (`total` of section 3, a dash while it is null) and "Repositories without a current count" (`uncounted`).
+- Below the summary stand the first ten repositories of the setting, in its order, in one `ResponsiveTable` with the columns "Repository" and "Open PRs" (C3).
+- With more than ten, "Show all {n}" leads to the sub-page `/o/:org/open-pulls/all`, the one place of the whole table (C4): every repository of the setting in the shared sub-page shell, with the way back, the heading, the number of rows, a search over the names and the shared windowed list.
+- So every row stays reachable, and the landing page stays within the height of C2 at both sizes; neither page is in `C2_ACCEPTED` of `web/e2e/volume/calm.ts`, and the guard knows no exception to C3 any more.
+- A setting without a repository shows one sentence instead of the table; before the first answer the page says that it reads, and a failed read says so with its reason and "Reload" (role `alert`) and shows no row and no figure, so nothing looks current that is not.
+- Both pages read the counts with every visit and again on every frame `pulls` of the organization, so they follow every write of the reader and every change of the setting without a reload.
+- E-61 holds without an exception: the count of this page is GitHub's count of open pull requests of the setting's repositories, and no other page shows it.
+- The count "Open" of the repositories page of ADR-1137 is another figure (the pull requests from a feature branch into the counting base, without release pull requests and without those the reader ignores) of another list of repositories; neither page shows the other's figure, and the sentence of each page names what it counts.
+- The setting stays the one place of the list of repositories (section 1), and the counts stay the organization's own rows (section 3).
 
 ## Rejected alternatives
 
 - The setting as the reader's only list, without `core_repos.json`: it would switch off A38 coordination for every core repository the setting leaves out.
 - A second reader for the setting's repositories: it would read GitHub twice for the same repositories with the same App's budget.
 - The count "Open" of the repositories page: it leaves out release pull requests, pull requests into other bases and the ones a person ignores.
+- The page as only the table of every repository, with exceptions to C2, C3, C14 and E-61 (this ADR until 2026-12-18): the owner decided against any exception.
+- A column of GitHub's count on the repositories page instead of a page of its own: that page lists the core repositories of `core_repos.json`, not the setting's, and a second count of open pull requests beside its "Open" would be two figures of one name on one page.
+- The sum of the counts computed in the web client: the page computes no figure (E-58), so the hub answers it.
 
 ## Consequences
 
