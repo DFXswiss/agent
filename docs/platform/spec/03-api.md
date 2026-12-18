@@ -3092,8 +3092,9 @@ answered request never links again.
 Wrong codes are counted per Telegram account: an account's
 fifth wrong code bars that account from the request and never ends it, so a stranger cannot end the user's link.
 The
-user's own agent sends the same request (`agent-platform telegram link`); the hosted orchestrator's agent cannot
-(`POST /v1/device-requests` is not one of its writes).
+user's own agent sends the same request (`agent-platform telegram link`), and since ADR-1528 so does the hosted
+orchestrator's agent for its user, signing the envelope as itself: the request is stored as the user's, in the user's
+slot.
 Such a request expires after 10 minutes.
 Its one follow-up is
 `{cancel: true}` (the web's "Close" while the request is open): the device drops the open link, so the code links
@@ -4132,8 +4133,9 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - Answer: `{}` → `{id, pull_id, removed:true}` (the row stays, E-66); an unknown, ended or another person's row `404 not_found`; audit `pull_ignore.remove`
 - Method and path: `GET /v1/orgs/{org}/pulls/open-counts` **(ADR-1516)**
   - Auth, right: browser, `org:member`
-  - Answer: `{repos:[{repo, open}]}` per repository of the organization's overview setting, in its order, empty without a setting (read resource `org.pull_open_counts`; histogram label `open_counts`)
+  - Answer: `{repos:[{repo, open}], total, uncounted}` per repository of the organization's overview setting, in its order, empty without a setting (read resource `org.pull_open_counts`; histogram label `open_counts`)
   - `open` is the number of pull requests GitHub lists as open (drafts, every author and base, with or without a task, also ignored ones) of the organization's own listed repository of that name; null while none is listed, its read never ran or failed, or its newest read is older than 600 seconds.
+  - `total` is the sum of the counts that are not null, null while no repository has one; `uncounted` is the number of repositories whose count is null (the page's summary, owner decision of 2026-12-18, contract change `OPEN-PULLS-CALM`).
 - Method and path: `GET /v1/orgs/{org}/pull-overview` **(ADR-1516)**
   - Auth, right: browser, `org:member`
   - Answer: `{repos, set_at}` the organization's ordered list of `owner/name` as stored, `[]` and null without a setting (read resource `org.pull_overview`; histogram label `overview`)
@@ -4725,8 +4727,6 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     Each is one prompt with the hub's text, `id` and `covers` the order's ID, `prompt_id` derived from the order and the session.
     `kind` `supervision`: a wake of the hub's supervision of unfinished pull request work (ADR-1490 §3), listed for the task's newest main session on the device while it has ended its turn (`idle`, `suspended`).
     It is listed while the wake is the task's newest supervision row, was not delivered, is younger than a day and no input of a person came after it: one prompt per wake with the hub's text, `id` and `covers` the wake's ID, `prompt_id` derived from the wake and the session.
-    The hub sends the hint `notice_now` when it orders a notice for a session of the device (the end of a watched turn, the sweep, a new job of `coordinator.sweep`, a notice of `openpulls.sweep`); the device also fetches with the branch keeper's tick; read-logged `read.device.notices`.
-    A wake of `supervision.sweep` sends the hint `notice_now` to the device of the woken session as well (ADR-1490 §3).
     The hub sends the hint `notice_now` when it orders a notice for a session of the device (the end of a watched turn, the sweep, a new job of `coordinator.sweep`, a notice of `openpulls.sweep`, a wake of `supervision.sweep`, an open restart prompt, a new dead-man message); the device also fetches with the branch keeper's tick; read-logged `read.device.notices`.
     A notice is new work: a device whose runner is below the minimum runner version (KONZEPT E-89, ADR-1299) is listed none, and the failover sweep continues its resting orchestrator session elsewhere.
 - Endpoint: `POST /v1/device/notices/{id}` **(ADR-1316 P4)**

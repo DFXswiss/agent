@@ -270,8 +270,8 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/repos/:former`
   - Screen: none: an address of before with one segment (the watched repository `/o/:org/repos/:watch`, the retired manage page `/o/:org/repos/manage`; ADR-1137 section 9) is replaced by `/o/:org/repos`
   - Right: org:member
-- Route: `/o/:org/open-pulls`
-  - Screen: the open pull request overview: one table "Repository" / "Open PRs" of the repositories of the organization's setting and nothing else, a dash where the hub holds no count (ADR-1516 section 4, with its narrow exceptions to C3, C14 and E-61)
+- Route: `/o/:org/open-pulls` and `/o/:org/open-pulls/all`
+  - Screen: the open pull request overview, a calm page without exception (ADR-1516 section 4, owner decision of 2026-12-18): heading, the hub's two figures, the first ten rows "Repository" / "Open PRs" of the setting with "Show all {n}", and every row on the sub-page; a dash where the hub holds no count
   - Right: org:member
 - Route: `/o/:org/starts`
   - Screen: who started whom: the start tree of the sessions of the organization, pins (§5.3a, ADR-715)

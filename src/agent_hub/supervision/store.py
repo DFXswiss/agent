@@ -4,8 +4,9 @@
   newest row is `woken` or `escalated` (so an escalation is cleared also after that window), in turn by their IDs.
   The newest row of a task is always its newest row that is not `delivered` (`rules.newest`): a delivery reported
   after the hub escalated that wake is stored (E-66) and never takes the place of the escalation.
-- `step`: one decision of one task in the caller's transaction. The task row is taken `FOR UPDATE SKIP LOCKED` (a task
-  another transaction holds is decided by the next pass, nothing waits). While the switch `open_pull_guard` is on, the
+- `step`: one decision of one task in the caller's transaction. The task row is taken `FOR NO KEY UPDATE SKIP LOCKED`
+  (`taskstate.ROW_LOCK`, the lock of every writer of a task; a task another transaction holds is decided by the next
+  pass, nothing waits). While the switch `open_pull_guard` is on, the
   locks of the task's pull requests follow, tried as well (`facts.lock_pulls`): the guard of ADR-1517 takes the lock of
   a pull request the same way before it reads this table and orders for it (`agent_hub.openpulls.store`), whatever task
   it orders for, so the two never decide one pull request at once and each reads the other's committed rows (the
@@ -33,7 +34,7 @@ from psycopg.types.json import Jsonb
 from agent_hub.attention import store as attention
 from agent_hub.crypto.ids import uuid7
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.taskstate import HUB, Actor, TaskRow, audit, lock_task
+from agent_hub.sessions.taskstate import HUB, ROW_LOCK, Actor, TaskRow, audit, lock_task
 
 from . import facts as reading
 from .facts import HEAD_ROLES
@@ -126,7 +127,8 @@ def step(
     """One decision of the task (module docstring); None when nothing changed or another transaction holds the task.
     The frames of a changed attention record go to `effects`, which the caller sends after the commit. `guard` is
     whether the switch `open_pull_guard` is on: then a head the guard ordered for is its own (`facts.read`)."""
-    if connection.execute("SELECT 1 FROM hub.task WHERE id = %s FOR UPDATE SKIP LOCKED", (task_id,)).fetchone() is None:
+    tried = f"SELECT 1 FROM hub.task WHERE id = %s {ROW_LOCK} SKIP LOCKED"
+    if connection.execute(tried, (task_id,)).fetchone() is None:
         return None
     task = cast(TaskRow, lock_task(connection, task_id))
     if guard and not reading.lock_pulls(connection, task_id):

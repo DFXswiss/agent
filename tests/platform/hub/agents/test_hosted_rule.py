@@ -207,7 +207,8 @@ def test_no_id_conflict_refuses_a_hosted_orchestrator() -> None:
 
 def test_the_orchestrator_exceptions_are_pinned() -> None:
     """ADR-1528 section 3: the only routes the hosted orchestrator's agent may not call beyond every agent's
-    `EXCEPTIONS` - the passkey, the account's security, the person's approvals and the laptop bridge."""
+    `EXCEPTIONS` - the passkey, the account's security and the person's approvals; the laptop bridge's handler refuses
+    a session's agent itself (`hostbridge.service.require_personal`), so its routes are no entry."""
     assert frozenset(ORCHESTRATOR_EXCEPTIONS) == {
         ("POST", "/v1/me/agents"),
         ("DELETE", "/v1/me/agents"),
@@ -225,10 +226,6 @@ def test_the_orchestrator_exceptions_are_pinned() -> None:
         ("PUT", "/v1/mailboxes/{id}/write"),
         ("POST", "/v1/sessions/{session}/orchestrator"),
         ("POST", "/v1/agent-pairings/{pairing_id}/orchestrator-handover"),
-        ("PUT", "/v1/me/host"),
-        ("PUT", "/v1/workgroups/{wg}/host"),
-        ("POST", "/v1/me/host/poll"),
-        ("POST", "/v1/me/host/answer"),
     }
     assert all(reason.strip() for reason in ORCHESTRATOR_EXCEPTIONS.values())
     for method, path in ORCHESTRATOR_EXCEPTIONS:

@@ -104,6 +104,7 @@ export const VIEW_PATTERNS = {
     '/o/:org/repos',
     '/o/:org/repos/all',
     '/o/:org/open-pulls',
+    '/o/:org/open-pulls/all',
     '/o/:org/repos/:owner/:name',
     '/o/:org/repos/:former',
     '/o/:org/messages',

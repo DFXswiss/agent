@@ -33,9 +33,6 @@ const REASONS = [
   'base_not_listed',
 ] as const;
 
-/** The axe finding of the shell's navigation link "Home" while it shows the attention badge (src/ui/shell/Nav.tsx). */
-const SHELL_HOME_BADGE = 'label-content-name-mismatch (serious): a[title="Home"]';
-
 /** The director writes the pull requests of `scenario` for `task` and publishes the task's frame. */
 async function seed(task: string, scenario: Scenario, reason?: string): Promise<number[]> {
   const response = await fetch(`${directorOrigin()}/tasks/${task}/glance`, {
@@ -296,9 +293,8 @@ test('a question of the agent is answered right in the head', async ({ page, bas
     .locator('[data-testid]')
     .evaluateAll((nodes) => nodes.map((node) => (node as HTMLElement).dataset.testid));
   expect(order.indexOf('glance.waiting')).toBeLessThan(order.indexOf('glance.state'));
-  // the shell's "Home" link with its attention badge is a finding of the navigation outside this page (attention.spec.ts
-  // meets it as well); everything of the page itself is checked
-  expect((await layoutProblems(page)).filter((problem) => problem !== SHELL_HOME_BADGE)).toEqual([]);
+  // the shell's "Home" link with its attention badge included
+  expect(await layoutProblems(page)).toEqual([]);
   await card.getByTestId('attention.answer').fill('Version 2.4');
   await card.getByTestId('attention.answer.send').click();
   // the answer is the task's next prompt; the hub ends the wait and the head follows without a reload
