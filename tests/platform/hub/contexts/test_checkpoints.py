@@ -22,6 +22,7 @@ from tests.platform.hub.agents.support import agent_client
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, Limits, error
 from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.slow_statements import own_messages
 from tests.platform.hub.tasks.support import audit_rows
 
 
@@ -496,10 +497,11 @@ def test_abandoned_uploads_expire(checkpoints: Checkpoints, caplog: pytest.LogCa
     checkpoints.put(going_on.object_id, 0, session, going_on.chunks[0])
     clock.advance(1)
     assert jobs.expire(hub) == 0
-    assert caplog.messages == []
+    # every record but the timing logger's `hub.statement` warning of a statement over 100 ms on a slow runner disk
+    assert own_messages(caplog.records) == []
     clock.advance(1)
     assert jobs.expire(hub) == 1
-    assert caplog.messages == ["contexts.expire removed=1"]
+    assert own_messages(caplog.records) == ["contexts.expire removed=1"]
     assert set(stored(checkpoints)) == {saved.object_id, going_on.object_id}
     # the abandoned object can be uploaded again from the start
     checkpoints.upload(left, session)

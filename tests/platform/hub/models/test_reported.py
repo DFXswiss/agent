@@ -32,6 +32,7 @@ from tests.platform.hub.models.test_choice import _record
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions
 from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.outbox.support import item
+from tests.platform.hub.slow_statements import own_messages
 from tests.platform.hub.usage.support import window
 
 HELD = (
@@ -247,7 +248,8 @@ def test_a_decision_that_fails_after_the_push_keeps_the_fact_and_the_other_decis
     refusal = ("access_refused", {"session_id": other, "seq": 1, "reason": "sealed_use"})
     with caplog.at_level(logging.ERROR, logger="agent_hub.outbox"):
         assert _report(keys, keys.device, _observation(keys, one, "403"), refusal) == [("ok", None)] * 2
-    assert [record.getMessage() for record in caplog.records] == ["a write after an outbox push failed"]
+    # every record but the timing logger's `hub.statement` warning of a statement over 100 ms on a slow runner disk
+    assert own_messages(caplog.records) == ["a write after an outbox push failed"]
     # the block is kept; the decision of the observation failed, so the first session has its order still, and the
     # decision of the refusal was made: the other session moved
     with keys.hub.pool.connection() as connection:
@@ -286,7 +288,7 @@ def test_the_periodic_job_decides_for_a_refused_own_subscription_whose_decision_
     with monkeypatch.context() as patch, caplog.at_level(logging.ERROR, logger="agent_hub.outbox"):
         patch.setattr(occasions, "reported", reported)
         assert _report(keys, keys.device, refusal) == [("ok", None)]
-    assert [record.getMessage() for record in caplog.records] == ["a write after an outbox push failed"]
+    assert own_messages(caplog.records) == ["a write after an outbox push failed"]  # but `hub.statement` (above)
     # the refusal is kept, the session has the refused order still
     with keys.hub.pool.connection() as connection:
         assert limits.refused(connection, limits.own_key(writer), UUID(keys.device.id), _now(keys)) is not None
