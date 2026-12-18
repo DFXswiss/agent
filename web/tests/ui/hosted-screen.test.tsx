@@ -18,6 +18,7 @@ import {
   HELD_POLL_MS,
   OrchestratorScreen,
   OWN_REASONS,
+  withTab,
 } from '../../src/ui/screens/orchestrator/OrchestratorScreen';
 import { setActiveOrg } from '../../src/core/store/slices/session';
 import { AppEnvProvider } from '../../src/ui/shell/context';
@@ -619,5 +620,13 @@ describe('OrchestratorScreen', () => {
     await waitFor(() => expect(mocks.startHosted).toHaveBeenCalledTimes(2));
     again.view.unmount();
     await act(async () => fail(new HubError('unavailable', 0)));
+  });
+});
+
+describe('the task page of the running orchestrator', () => {
+  it("keeps a link to the task's default tab on the task page: it names the tab Details", () => {
+    expect(withTab('/orchestrator')).toBe('/orchestrator?tab=details');
+    expect(withTab('/orchestrator?op=o1#x')).toBe('/orchestrator?op=o1&tab=details#x');
+    expect(withTab('/orchestrator?tab=pulls')).toBe('/orchestrator?tab=pulls');
   });
 });

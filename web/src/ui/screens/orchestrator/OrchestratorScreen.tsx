@@ -42,7 +42,7 @@ import { useNow } from '../../countdown/useNow';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { errorCode } from '../../shell/errors';
-import { ownTaskTarget, shownOf } from '../../../core/agents/hosted-task';
+import { HOSTED_PATH, ownTaskTarget, shownOf } from '../../../core/agents/hosted-task';
 import { useStore } from '../../hooks/useStore';
 import { APP_START, startTarget } from '../login/StartRedirect';
 import { TaskScreen } from '../task/TaskScreen';
@@ -127,6 +127,18 @@ function StatusLines({ status }: { readonly status: HostedStatus }) {
     </>
   );
 }
+
+/** A link of the task page to its own default tab (no `tab`) names "Details", so it stays on the task page: the page's
+ *  own address without a tab is the orchestrator with its conversation. */
+export function withTab(to: string): string {
+  const url = new URL(to, 'https://app.invalid');
+  if (url.searchParams.has('tab')) return to;
+  url.searchParams.set('tab', 'details');
+  return `${url.pathname}${url.search}${url.hash}`;
+}
+
+/** Whether `href` is this page's own address (`/orchestrator`, with any search). */
+const isHostedPath = (href: string): boolean => new URL(href, 'https://app.invalid').pathname === HOSTED_PATH;
 
 /** The state of the page: the start, or the running orchestrator. */
 type PageState = 'starting' | 'waiting' | 'failed' | 'running';
@@ -291,20 +303,22 @@ export function OrchestratorScreen() {
 
   if (start.ready !== null) {
     const { orgId, taskId } = start.ready;
+    // an address that names a tab of the task ("Claude Code", an operation, an old link to the task) shows the task
+    // page there; the page itself is the design's: the orchestrator and its conversation (the task's chat)
+    const tabbed = new URLSearchParams(location.search).has('tab');
     // a plain click on a link to the orchestrator's own task (an operation, a tab, a figure of its page) stays here:
     // the same view at this address, without leaving the page, its start or its channel
     const stay = (event: MouseEvent<HTMLDivElement>) => {
       if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       const anchor = (event.target as Element).closest('a[href]');
       if (anchor === null || anchor.hasAttribute('target')) return;
-      const to = ownTaskTarget(anchor.getAttribute('href')!, orgId, taskId);
+      const href = anchor.getAttribute('href')!;
+      // the task page's own tab bar links to this address itself; its first tab drops `tab`
+      const to = ownTaskTarget(href, orgId, taskId) ?? (tabbed && isHostedPath(href) ? href : null);
       if (to === null) return;
       event.preventDefault();
-      navigate(to);
+      navigate(withTab(to));
     };
-    // an address that names a tab of the task ("Claude Code", an operation, an old link to the task) shows the task
-    // page there; the page itself is the design's: the orchestrator and its conversation (the task's chat)
-    const tabbed = new URLSearchParams(location.search).has('tab');
     return (
       <div className="contents" onClickCapture={stay} data-testid="hosted.task-frame">
         {tabbed ? (
@@ -312,7 +326,7 @@ export function OrchestratorScreen() {
         ) : (
           frame(
             'running',
-            <Link className={QUIET} to={{ search: '?tab=terminal' }} data-testid="hosted.terminal">
+            <Link className={QUIET} to={{ search: '?tab=terminal' }} replace data-testid="hosted.terminal">
               {t('hosted.terminal')}
             </Link>,
             <div className="min-w-0" data-testid="hosted.conversation">
