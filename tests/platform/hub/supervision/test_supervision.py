@@ -13,6 +13,8 @@ heads are invented.
 from __future__ import annotations
 
 import itertools
+import threading
+import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from types import SimpleNamespace
@@ -22,6 +24,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub import features
+from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.autofix.delivery import prompt_id
 from agent_hub.crypto.ids import uuid7
 from agent_hub.notices.routes import NOTICE_HINT
@@ -458,6 +461,104 @@ def test_a_held_task_is_decided_by_the_next_pass_and_a_held_delivery_is_reported
         assert (busy.status_code, busy.headers.get("retry-after")) == (503, "1")
     assert [row[0] for row in _rows(ops, scene.task)] == ["woken"]
     assert _post(ops, notice["id"], scene.session).json() == {"state": "delivered"}
+
+
+def test_a_held_audit_lock_answers_the_delivery_busy_and_writes_nothing(ops: Ops) -> None:
+    """Review 2 finding 8 of #1490: the audit row of `store.delivered` waits for the global audit lock as well; while
+    another transaction holds it, the report answers `503` with `Retry-After` and writes nothing, as for a held task
+    row, and the device's next report is taken. The pipeline's own `request.refused` row of the `503` waits for the
+    audit lock in a transaction of its own (`agent_hub.http.writelog.settle`), so the holder lets it go after the
+    route's 50 ms have long passed: a route that still waited would then write and answer `200`."""
+    scene = _incident(ops)
+    notice = _woken(ops, scene)
+    audits = len(audit_rows(ops.desk, "task.supervision"))
+    answers: list[Any] = []
+    with ops.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        report = threading.Thread(target=lambda: answers.append(_post(ops, notice["id"], scene.session)))
+        report.start()
+        time.sleep(1)  # twenty times the route's lock timeout
+    report.join(timeout=30)
+    [busy] = answers
+    assert (busy.status_code, busy.headers.get("retry-after")) == (503, "1")
+    assert [row[0] for row in _rows(ops, scene.task)] == ["woken"]
+    assert len(audit_rows(ops.desk, "task.supervision")) == audits
+    assert _post(ops, notice["id"], scene.session).json() == {"state": "delivered"}
+    assert [row[0] for row in _rows(ops, scene.task)] == ["woken", "delivered"]
+
+
+def test_a_cleared_escalation_is_not_escalated_again_when_its_case_comes_back(ops: Ops) -> None:
+    """Review 2 finding 6 of #1490: woken, delivered, escalated, cleared; then newer reviews with defects at the same
+    heads under the same instruction bring the same case back. One escalation per case: no second escalation, the
+    attention record does not flip, and a clean result again clears nothing more; a new head is a new case."""
+    scene = _incident(ops)
+    _deliver_and_stop(ops, scene, _woken(ops, scene))
+    assert _sweep(ops) == 0
+    _advance(ops, 5)
+    _reviewed(ops, scene)
+    _read(ops)
+    assert _sweep(ops) == 0
+    assert [row[0] for row in _rows(ops, scene.task)] == ["woken", "delivered", "escalated", "cleared"]
+    assert _record(ops, scene.task) == ("done", "idle")
+    for flip in range(2):
+        _advance(ops, 5)
+        result = "defects" if flip == 0 else "no_defect"
+        for repo, number, head in ((APP, 2184, HEAD_APP), (BACKEND, 7026, HEAD_BACKEND)):
+            _review(ops, scene.repos[repo], number, 1, result, head=head)
+        _read(ops)
+        assert _sweep(ops) == 0
+        assert [row[0] for row in _rows(ops, scene.task)] == ["woken", "delivered", "escalated", "cleared"]
+        assert _record(ops, scene.task) == ("done", "idle")
+    _advance(ops, 5)
+    _review(ops, scene.repos[APP], 2184, 1, "defects", head=HEAD_APP)
+    _push(ops, 7026, "e" * 40)  # a new head of the backend draft: a new case, the second wake of the instruction
+    _link(ops, scene.repos[BACKEND], 7026, scene.task, role="pushed", at=_now(ops))
+    _read(ops)
+    assert _sweep(ops) == 1
+    assert [row[0] for row in _rows(ops, scene.task)][-1] == "woken"
+
+
+def _mergeable(ops: Ops, value: str, *, current: bool) -> None:
+    """GitHub's stored answer for every pull request at its head: `current` false is the state after a push to the
+    base (`agent_hub.pulls.handoff`) until GitHub answers again."""
+    ops.desk.execute(
+        "UPDATE hub.core_pull SET mergeable = %s, mergeable_head_sha = head_sha, mergeable_current = %s"
+        " WHERE org_id = %s",
+        value,
+        current,
+        ops.desk.org,
+    )
+
+
+def test_a_stored_conflict_that_is_not_current_holds_the_decision_until_github_answers(ops: Ops) -> None:
+    """Review 2 finding 7 of #1490: a push to the base makes every stored answer not current; a conflict at the current
+    head then holds the decision (no wake on a conflict ADR-608 and ADR-1088 own), a current conflict leaves the pull
+    requests out, after `READ_BOUND` the stored conflict decides as a current one, and GitHub's clean answer wakes."""
+    scene = _incident(ops)
+    _advance(ops, GRACE)
+    _read(ops)
+    _mergeable(ops, "conflict", current=False)
+    with ops.hub.pool.connection() as connection:
+        found = facts.read(connection, UUID(scene.task), _now(ops))
+    assert found is not None
+    assert sorted((pull.number, pull.conflicted) for pull in found.pulls) == [(2184, True), (7026, True)]
+    assert rules.case(found, _now(ops)) == rules.WAIT
+    assert _sweep(ops) == 0
+    assert _rows(ops, scene.task) == []
+    _mergeable(ops, "conflict", current=True)  # GitHub answers: still in conflict
+    assert _sweep(ops) == 0
+    assert _rows(ops, scene.task) == []
+    _mergeable(ops, "conflict", current=False)  # the base moved again
+    _advance(ops, (scene.ended + rules.READ_BOUND - _now(ops)).total_seconds())
+    _read(ops)
+    assert _sweep(ops) == 0  # after the bound the stored conflict decides: still no wake
+    assert _rows(ops, scene.task) == []
+    _mergeable(ops, "clean", current=True)  # GitHub answers clean
+    assert _sweep(ops) == 1
+    assert [row[0] for row in _rows(ops, scene.task)] == ["woken"]
+    [notice] = _notices(ops)
+    assert f"{APP}#2184" in notice["text"]
+    assert f"{BACKEND}#7026" in notice["text"]
 
 
 def _stop(ops: Ops, scene: Scene) -> None:
