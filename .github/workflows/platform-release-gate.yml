@@ -97,7 +97,8 @@
 # older run it superseded never leaves an older `success` standing. Runs that GitHub skipped or cancelled are passed
 # over by their run conclusion without reading their jobs, which keeps the workflow token's request budget. A read that
 # GitHub answers with HTTP 502, 503 or 504 is read again a bounded number of times (RETRIES) before it counts as an API
-# error; a POST is never repeated. The jobs of a run are read 30 per page (JOBS_PAGE): GitHub answers HTTP 502 for a
+# error; a POST is never repeated. A paginated listing is read with --slurp and no --jq, so gh names the HTTP status
+# of a 5xx whatever its body. The jobs of a run are read 30 per page (JOBS_PAGE): GitHub answers HTTP 502 for a
 # page of 100 jobs of the release suites run.
 #
 # Statuses are posted only when they change (state, the description as posted - at most 140 characters - and the link
@@ -280,15 +281,17 @@ jobs:
               return json.loads(gh("api", path))
 
 
-          def lines(path, jq):
-              return [json.loads(line) for line in gh("api", "--paginate", path, "--jq", jq).splitlines() if line]
+          def lines(path, key=None):
+              """Every entry of a paginated listing: each page an array, or the array under `key`. The pages are read
+              with --slurp and no --jq: with --jq, gh parses an error body first, so a 5xx with an HTML or empty body
+              would end in a jq parse error without the `HTTP nnn` that TRANSIENT reads."""
+              pages = json.loads(gh("api", "--paginate", "--slurp", path))
+              return [entry for page in pages for entry in (page[key] if key else page)]
 
 
           def run_jobs(repo, run):
               """Every job of the latest attempt of a run, read JOBS_PAGE per page."""
-              return lines(
-                  f"repos/{repo}/actions/runs/{run['id']}/jobs?filter=latest&per_page={JOBS_PAGE}", ".jobs[] | tojson"
-              )
+              return lines(f"repos/{repo}/actions/runs/{run['id']}/jobs?filter=latest&per_page={JOBS_PAGE}", "jobs")
 
 
           def item(name, context, state, description, url, kind="heavy suite", failed=()):
@@ -651,7 +654,7 @@ jobs:
               # corrects their own mistake and lifts their own block by posting a newer clean record; another
               # recorder's `pass` never overrides a `fail` or a block.
               latest, known, links = {}, {}, {}
-              comments = lines(f"repos/{repo}/issues/{pull['number']}/comments?per_page=100", ".[] | tojson")
+              comments = lines(f"repos/{repo}/issues/{pull['number']}/comments?per_page=100")
               for comment in sorted(comments, key=lambda entry: entry["id"]):
                   links[comment["id"]] = comment.get("html_url") or pull_url
                   login = (comment.get("user") or {}).get("login")
@@ -827,7 +830,7 @@ jobs:
               owner = repo.split("/", 1)[0]
               query = f"repos/{repo}/pulls?state=open&base=main&head={owner}:staging&per_page=100"
               return [
-                  pull for pull in lines(query, ".[] | tojson")
+                  pull for pull in lines(query)
                   if pull.get("state") == "open" and (pull.get("base") or {}).get("ref") == "main"
               ]
 
