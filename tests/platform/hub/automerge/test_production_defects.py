@@ -78,6 +78,12 @@ requires the workflow `pr.yml` with the checks `Lint and Markdown format` and `B
 (`OPENER`) is not in its `one_review_authors`; since ADR-1153 the list waives no Review 2 for a merge anyway."""
 APP_CHECKS = [device.run("Lint and Markdown format"), device.run("Build and test")]
 """The check runs of `pr.yml` on a head where it ran and passed."""
+GATE_ROUTE = ("ITEMS", f"/repos/{device.REPO}/commits/{device.HEAD}/check-runs?check_name=agent/approval&filter=all")
+"""The read of the approval gate's check run on the head (`device_original.approval_state`)."""
+GATE_PASSED = [{**device.run("agent/approval"), "id": 1, "app": {"id": device.APPROVAL_APP}}]
+"""The gate's check run on the head, passed. The shipped approval policy names DFXswiss/app in `a38.guard_removed`
+(#1685), so the fact `guard` is the gate's verdict (`guard_source` `approval`) instead of the guard's status; it passes,
+as the guard's status did before, so the hub decides the condition each test is about."""
 
 
 def review_comment(head: str, defects: Any, *, user: int, created: str = "2026-12-11T11:00:00Z") -> dict[str, Any]:
@@ -141,6 +147,7 @@ def device_facts(
     client.routes[("ITEMS", f"/repos/{device.REPO}/actions/runs?head_sha={device.HEAD}")] = ran
     client.routes[("ITEMS", f"/repos/{device.REPO}/actions/runs?head_sha={device.MERGE}")] = []
     client.routes[("ITEMS", f"/repos/{device.REPO}/commits/{device.HEAD}/check-runs?filter=all")] = runs
+    client.routes[GATE_ROUTE] = GATE_PASSED
     # a head in a class (ADR-1276), so the hub decides the conditions these tests are about: the order reads no class
     # (`device.FINISHED` has no `by_class`), and the class itself is proved in the device's and the hub's own tests
     return {**device.facts_read(client, device.FINISHED).facts, "change_class": "tests"}
