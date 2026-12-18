@@ -16,11 +16,15 @@ import pytest
 
 from agent_hub.crypto.ids import uuid7
 from tests.platform.hub.autofix.test_autofix_timing import ok
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.coordinator.test_coordinator import _now, _on, _session, _sweep
-from tests.platform.hub.monitorops.test_notices_timing import _measure, _seed
+from tests.platform.hub.monitorops.test_notices_timing import SEEDED, _measure, _seed
 from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.quiet import quiet
 
 JOBS = 100
+JOBS_SEEDED = ("task_mode", "core_repo", "core_pull", "core_pull_task")
+"""The tables of schema `hub` `_jobs` fills beside those of `_seed` (`SEEDED`), quieted with them."""
 
 
 def _jobs(ops: Ops) -> None:
@@ -61,11 +65,15 @@ def _jobs(ops: Ops) -> None:
 
 @pytest.mark.timing
 def test_the_coordinator_jobs_stay_below_100_ms(
-    ops: Ops, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _seed(ops, owner, monkeypatch)
     _jobs(ops)
     owner.execute("ANALYZE hub.task_mode")
+    # the seed's checkpoints and autovacuum before the first timed call (`tests/platform/hub/quiet.py`, CONTRIBUTING):
+    # without it autovacuum of the 202,000 seeded sessions began as the measurement began (staging a97edc83 on 4
+    # cores), and the x86_64 release runners measured `delivered (repeated)` at about 109 ms where it takes 7 to 8 ms
+    quiet(migrated_db, *(f"hub.{table}" for table in (*SEEDED, *JOBS_SEEDED)))
     device = ops.fleet.client(ops.device)
     notices = ok(device.get("/v1/device/notices"))["notices"]
     listed = [item for item in notices if item["kind"] == "coordinator"]
