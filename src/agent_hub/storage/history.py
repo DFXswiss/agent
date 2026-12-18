@@ -572,6 +572,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # a look at a request in the merge queue moves only `looked_at` (20261218192545_merge_request_enqueued)
         "merge_request": (Kept(WG, ("id",), bumped=("looked_at",)),),
         "merge_freeze": (Kept(ORG, ("org_id",)),),
+        # the merge managers of an organization (ADR-1660 amendment of 2026-12-18, 20261218190121_merge_managers):
+        # ended, never deleted
+        "merge_manager": (Kept(ORG, ("id",)),),
         # auto-fix of conflicts (ADR-1088, 20261214082911_pr_auto_fix): the setting of a pull request, overwritten by
         # a person's next change, and the hub's orders, which end by their state (autofix/store.py)
         "pr_fix_setting": (Kept(ORG, ("pull_id",)),),

@@ -144,3 +144,23 @@ What existed before this decision:
 - **Reuse the merge orders for single requests**: an order covers every pull request of a person and lifts only `not_eligible`; a request is a single, pinned act with its own authority, and mixing both would blur who decided a merge.
 - **Grant by role (every write member may merge)**: an implicit grant, which the mandate excludes.
 - **Hand the merge account's token to the device for requests**: general token delegation, which the mandate excludes.
+
+## Amendment (2026-12-18): Owner decision of 2026-12-18: a dedicated right
+
+The owner, 2026-12-18, verbatim: "ich will das vollständig umgesetzt haben, nichts anderes, jetzt umsetzen! so wie ich es verlangt habe, nichts anderes!!!"
+The orchestration of the hub-only merge series read it as: who sets and revokes merge grants and freezes merges gets a dedicated right, not every admin of the organization.
+It amends sections 1 and 6; every other section stays as it is.
+
+- A merge manager (`hub.merge_manager`, migration `20261218190121_merge_managers`) names one person of an organization; at most one live row per organization and person, at most 100 live per organization.
+  A manager is ended, never deleted (rule E-66), and the table keeps its old values in `hub.row_history`.
+- `GET /v1/orgs/{org}/merge-managers` (`org:member`, read log `org.merge_managers`) answers `{managers, cut, can_manage}`: every live manager and the newest 100 ended ones, newest first; `can_manage` is true when the caller is a live manager and an active member.
+- `POST /v1/orgs/{org}/merge-managers` with `{person_id}` and `POST /v1/orgs/{org}/merge-managers/{manager}/end` (`org:admin`, never a session: `403 mode_needs_instruction`) appoint and end a manager and answer the manager.
+  The person must be an active member (`400 request_invalid` at `/person_id`); the same live manager again and ending an ended one change nothing; audit `org.merge_manager` and `org.merge_manager_end` `{person_id}`.
+- Setting and revoking a grant (section 1) and freezing and thawing (section 6) need an active member of the organization who is a live merge manager; an admin who is no manager is refused `403 forbidden` with the reason `not_merge_manager`.
+  A session stays refused (`403 mode_needs_instruction`), and every other check stays.
+- Ending a manager takes the right at once and ends no grant the manager set: the executor's checks of a queued request (section 4) do not change, so a grant stays valid when its setter stops being a manager.
+- `GET /v1/workgroups/{wg}/merge-grants` and `GET /v1/orgs/{org}/merge-freeze` gain `can_manage` (additive), so a client shows the controls exactly to whom the hub allows them.
+- `GET /v1/orgs/{org}/audit` gains the filter `target` (a `target_id`, printable ASCII up to 128 characters), combinable with every other filter, so the history of one merge request is read without paging through the workgroup's audit.
+  The index `audit_org_target` (`org_id`, `target_id`, `seq`; migration `20261218190123_audit_target`, built concurrently) serves it; combined with `action` the read walks only the target's own rows (the action filter's open point A8 of `docs/platform/hub-call-inventory.md` stays for a target with very many rows).
+- The new routes and the filter exist only while the switch `merge_requests` is on.
+- Measured in `tests/platform/hub/merging/test_merge_managers_timing.py` (ADR-1191).
