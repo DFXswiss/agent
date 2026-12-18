@@ -43,6 +43,10 @@ NS_HUB = "dfx-deploy-hub"
 NS_PROPOSAL = "dfx-deploy-proposal"
 NS_STATUS = "dfx-deploy-status"
 NS_PRD = "dfx-deploy-prd"
+NS_RELEASE = "dfx-release"
+"""The namespace of a release approval (ADR-1684, `agent_hub.merging.release_approvals`)."""
+PASSKEY_NAMESPACES = frozenset({NS_PRD, NS_RELEASE})
+"""The namespaces an approval passkey signs in: a production deploy approval and a release approval; no other."""
 
 
 def _sha512(data: bytes) -> bytes:
@@ -304,17 +308,21 @@ def wrap_assertion(
     authenticator_data: bytes,
     client_data_json: bytes,
     der_signature: bytes,
+    namespace: str = NS_PRD,
 ) -> str:
-    """The armored SSHSIG of one WebAuthn assertion over `signed_data(message, NS_PRD)`, unchanged in every byte.
+    """The armored SSHSIG of one WebAuthn assertion over `signed_data(message, namespace)`, unchanged in every byte.
 
-    Production only (ADR-849 Q5): the namespace is always `dfx-deploy-prd`.
+    A deploy approval is production only (ADR-849 Q5): `dfx-deploy-prd`, the default; a release approval is
+    `dfx-release` (ADR-1684). Any other namespace is `header_invalid`.
     """
+    if namespace not in PASSKEY_NAMESPACES:
+        fail("header_invalid")
     key_blob = sk_key_blob(point, application)
     rp_id_hash = authenticator_data[:RP_ID_HASH_BYTES]
     if len(authenticator_data) != AUTH_DATA_BYTES or rp_id_hash != _sha256(application.encode("ascii")):
         fail("header_invalid")
     flags = authenticator_data[RP_ID_HASH_BYTES]
-    _check_assertion(flags, client_data_json, signed_data(message, NS_PRD), origin, "header_invalid")
+    _check_assertion(flags, client_data_json, signed_data(message, namespace), origin, "header_invalid")
     rs: tuple[int, int] | None
     try:
         rs = decode_dss_signature(der_signature)
@@ -331,7 +339,7 @@ def wrap_assertion(
         _string(client_data_json),
         _string(b""),
     ]
-    head = [MAGIC, struct.pack(">I", VERSION), _string(key_blob), _string(NS_PRD.encode("ascii")), _string(b"")]
+    head = [MAGIC, struct.pack(">I", VERSION), _string(key_blob), _string(namespace.encode("ascii")), _string(b"")]
     return armor(b"".join([*head, _string(b"sha512"), _string(b"".join(inner))]))
 
 
@@ -353,17 +361,23 @@ def parse_webauthn(signature: bytes) -> Webauthn:
     return Webauthn(_scalar(r_raw), _scalar(s_raw), flags, counter, origin, client_data, extensions)
 
 
-def verify_webauthn(blob: bytes, message: bytes, *, point: bytes, application: str, origin: str) -> None:
+def verify_webauthn(
+    blob: bytes, message: bytes, *, point: bytes, application: str, origin: str, namespace: str = NS_PRD
+) -> None:
     """Verify a wrapped passkey approval over `message` as OpenSSH does, plus user verification and the origin.
 
     The signed bytes are `SHA-256(application) || flags || counter || SHA-256(clientDataJSON)` under the passkey's
-    P-256 key; the gate reads the same fields (T2). Production only: the namespace must be `dfx-deploy-prd`.
+    P-256 key; the gate reads the same fields (T2). The signature's namespace must be exactly `namespace`: by default
+    `dfx-deploy-prd` (production only), or `dfx-release` for a release approval (ADR-1684); any other expected namespace
+    is `signature_invalid`.
     """
+    if namespace not in PASSKEY_NAMESPACES:
+        fail("signature_invalid")
     sig = parse(blob)
-    if sig.public_key != sk_key_blob(point, application) or sig.namespace != NS_PRD or sig.hash_alg not in HASHES:
+    if sig.public_key != sk_key_blob(point, application) or sig.namespace != namespace or sig.hash_alg not in HASHES:
         fail("signature_invalid")
     inner = parse_webauthn(sig.signature)
-    challenge = signed_data(message, NS_PRD, sig.hash_alg)
+    challenge = signed_data(message, namespace, sig.hash_alg)
     _check_assertion(inner.flags, inner.client_data, challenge, origin, "signature_invalid")
     if inner.origin != origin.encode("ascii") or inner.extensions:
         fail("signature_invalid")

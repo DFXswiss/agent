@@ -148,6 +148,54 @@ def test_a_wrapped_assertion_verifies_and_binds_the_text() -> None:
     assert _code(lambda: _verify(armored, Authenticator().point)) == "signature_invalid"
 
 
+def test_a_release_approval_signs_and_verifies_in_its_own_namespace_only() -> None:
+    """ADR-1684: the same passkey signs a release approval in `dfx-release`; a signature verifies only in the namespace
+    it names, and no namespace outside the two of an approval passkey is wrapped or verified."""
+    authenticator = Authenticator()
+    assertion = authenticator.assertion(sshsig.signed_data(TEXT, sshsig.NS_RELEASE))
+    armored = sshsig.wrap_assertion(
+        message=TEXT,
+        point=authenticator.point,
+        application=RP,
+        origin=ORIGIN,
+        authenticator_data=assertion.authenticator_data,
+        client_data_json=assertion.client_data_json,
+        der_signature=assertion.der_signature,
+        namespace=sshsig.NS_RELEASE,
+    )
+    blob = sshsig.blob_of_armored(armored)
+    assert sshsig.parse(blob).namespace == "dfx-release"
+
+    def verify(namespace: str, signed: bytes = blob) -> None:
+        sshsig.verify_webauthn(
+            signed, TEXT, point=authenticator.point, application=RP, origin=ORIGIN, namespace=namespace
+        )
+
+    verify(sshsig.NS_RELEASE)
+    assert _code(lambda: verify(sshsig.NS_PRD)) == "signature_invalid"
+    assert _code(lambda: _verify(armored, authenticator.point)) == "signature_invalid"  # the default stays production
+    production = sshsig.blob_of_armored(authenticator.approve())
+    verify(sshsig.NS_PRD, production)
+    assert _code(lambda: verify(sshsig.NS_RELEASE, production)) == "signature_invalid"
+    assert _code(lambda: verify(sshsig.NS_HUB)) == "signature_invalid"
+    assert _code(lambda: wrap_in(authenticator, assertion, sshsig.NS_HUB)) == "header_invalid"
+    # an assertion over the production blob is no release approval
+    assert _code(lambda: wrap_in(authenticator, authenticator.fresh(), sshsig.NS_RELEASE)) == "header_invalid"
+
+
+def wrap_in(authenticator: Authenticator, assertion: Assertion, namespace: str) -> str:
+    return sshsig.wrap_assertion(
+        message=TEXT,
+        point=authenticator.point,
+        application=RP,
+        origin=ORIGIN,
+        authenticator_data=assertion.authenticator_data,
+        client_data_json=assertion.client_data_json,
+        der_signature=assertion.der_signature,
+        namespace=namespace,
+    )
+
+
 @pytest.mark.parametrize(("r", "length"), [(2**255, 33), (1, 1)], ids=["high_bit", "small"])
 def test_r_and_s_are_written_as_mpint(r: int, length: int) -> None:
     point = b64u_decode(VECTOR["point"])
