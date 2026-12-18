@@ -231,6 +231,28 @@ describe('slices of a long read (KOR-35)', () => {
   });
 });
 
+it('keeps a newer result a retry wrote during a direct read instead of the older one of the read', async () => {
+  // the pull reads events 1 and 2 before the epoch key is there (locked) and then waits for the next slice; the key
+  // arrives, the retry reads them again and writes them verified; the pull's older results must not overwrite that
+  let keys = false;
+  vi.mocked(reader.read).mockImplementation(async (entry: EventEntry) => {
+    // without the key a read takes 10 ms of the clock, so the pull waits for a slice after two of them
+    if (!keys) clock.time += 10;
+    const header = { id: `id-${entry.scopeSeq}` };
+    return keys ? { ...entry, status: 'verified', header, body: {} } : { ...entry, status: 'locked', header };
+  });
+  const pull = reader.ingest(ORG, SCOPE, [1, 2, 3].map(stored));
+  for (let round = 0; round < 20; round += 1) await Promise.resolve();
+  expect(vi.mocked(reader.read)).toHaveBeenCalledTimes(2);
+  keys = true;
+  // the retry reads every pending or locked entry the store holds: the pull's three, still pending there
+  await reader.retry(ORG);
+  expect(Object.fromEntries(statuses())).toEqual({ 1: 'verified', 2: 'verified', 3: 'verified' });
+  clock.advance(0);
+  await pull;
+  expect(Object.fromEntries(statuses())).toEqual({ 1: 'verified', 2: 'verified', 3: 'verified' });
+});
+
 it('drops what a direct read read when the store was signed out during it', async () => {
   vi.mocked(reader.read).mockImplementation(async (entry: EventEntry) => {
     clock.time += 10;
