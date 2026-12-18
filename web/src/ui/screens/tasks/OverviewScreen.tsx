@@ -419,11 +419,12 @@ export function OverviewScreen() {
     }) || table.notUnique;
   // the board's number per column is the hub's `by_work_state` of the counters above, only where they count exactly
   // the board's list: the same organizations, no filter of the browser, and none the counters leave out (the situation,
-  // "Finished today"); else the columns name no number - never the length of the loaded window (rule E-58)
+  // "Finished today", the chosen task state: `by_work_state` counts every state while the board then holds the cards of
+  // one); else the columns name no number - never the length of the loaded window (rule E-58)
   const keyFilter = parseFilter(key);
   const sameOrgs = countOrgs.length === listOrgs.length && countOrgs.every((id) => listOrgs.includes(id));
   const boardCounts =
-    mode === 'board' && sameOrgs && !narrowed && !keyFilter.overview && !keyFilter.done_today
+    mode === 'board' && sameOrgs && !narrowed && !keyFilter.overview && !keyFilter.done_today && !keyFilter.work_state
       ? loaded.counts?.workStates?.byWorkState
       : undefined;
   const group: GroupProps | null =

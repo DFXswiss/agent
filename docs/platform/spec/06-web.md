@@ -2167,7 +2167,7 @@ apply (a field grouping before the topic's field definitions are read).
 The board uses the same loaded, filtered rows as the list except for the situation filter.
 Its five columns are the five task states of the DFX Work design in their order (`BOARD_COLUMNS` = `WORK_STATES`: "Waiting for merge", "Waiting", "Running", "No agent", "Finished"), each the hub's `work_state` of a row's attention record.
 A row without a `work_state`, or without an attention record, stands in no column: the browser derives no state.
-A column names the hub's number of its tasks (`by_work_state` of the counters the page already reads for the same list key) only while those counters count exactly the board's list: the same organizations, no filter of the browser, and no "Finished today".
+A column names the hub's number of its tasks (`by_work_state` of the counters the page already reads for the same list key) only while those counters count exactly the board's list: the same organizations, no filter of the browser, no chosen task state and no "Finished today".
 Otherwise the columns name no number, never the number of the loaded rows (rule E-58).
 The stored situation choice and grouping remain unchanged while board mode suppresses
 them, and apply again after another mode is chosen.

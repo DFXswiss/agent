@@ -350,6 +350,29 @@ describe('task overview', () => {
     await waitFor(() => expect(screen.queryByTestId('tasks.board.count.noagent')).toBeNull());
   });
 
+  it('names no number in the board columns while a task state is chosen', async () => {
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })),
+    );
+    const t = await boardWorld();
+    mount(t, 'en', '?filters=1&work_state=noagent');
+    fireEvent.click(screen.getByTestId('tasks.mode.board'));
+    await screen.findByTestId('tasks.board.column.noagent');
+    // the counters are read for the key with the state, but `by_work_state` counts every state, while the board holds
+    // the cards of the chosen one: no column names a figure then (rule E-58)
+    await waitFor(() =>
+      expect(
+        t.client.calls.some(
+          (call) =>
+            call.target.startsWith(`/v1/orgs/${t.org}/tasks/counts`) && call.target.includes('work_state=noagent'),
+        ),
+      ).toBe(true),
+    );
+    await waitFor(() => expect(screen.getByTestId('tasks.board.column.waiting')).toBeInTheDocument());
+    expect(screen.queryAllByTestId(/^tasks\.board\.count\./)).toHaveLength(0);
+  });
+
   it('keeps list paging below the board', async () => {
     const t = await boardWorld();
     t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) =>
