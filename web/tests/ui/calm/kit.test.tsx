@@ -507,25 +507,16 @@ describe('Sheet', () => {
     expect(screen.getByRole('textbox', { name: 'Name' })).toHaveFocus();
   });
 
-  it('is a full-screen sheet on a phone by default and the bottom sheet of the prototype on request', () => {
-    const { unmount } = mount(
-      <Sheet title="Full" testId="full" onClose={() => undefined}>
-        <p>Body</p>
-      </Sheet>,
-    );
-    const full = screen.getByTestId('full');
-    expect(full).toHaveAttribute('data-placement', 'full');
-    expect(full.className.split(' ')).toEqual(expect.arrayContaining(['h-full', 'md:max-w-[560px]']));
-    unmount();
+  it("is the prototype's dialog for every caller: the bottom sheet up to 560 px, the centred card wider", () => {
     mount(
-      <Sheet title="More" testId="more" onClose={() => undefined} placement="bottom">
+      <Sheet title="Invite user" testId="invite" onClose={() => undefined}>
         <p>Body</p>
       </Sheet>,
     );
-    const sheet = screen.getByRole('dialog', { name: 'More' });
-    expect(sheet).toHaveAttribute('data-placement', 'bottom');
+    const sheet = screen.getByRole('dialog', { name: 'Invite user' });
     const classes = sheet.className.split(' ');
-    // up to 560 px: from the lower edge, the whole width, at most 85 % high, rounded above, no line below
+    // up to 560 px: from the lower edge, the whole width, at most 85 % high, rounded above, no line below; never the
+    // full screen
     expect(classes).toEqual(expect.arrayContaining(['w-full', 'max-h-[85dvh]', 'rounded-t-lg', 'border-b-0']));
     expect(classes).not.toContain('h-full');
     expect(sheet.parentElement!.className.split(' ')).toEqual(

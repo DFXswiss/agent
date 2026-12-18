@@ -5355,10 +5355,11 @@ The rules of the DFX Work design for every page of the app (the parts with a loo
   These parts keep a look of their own for a state: the lozenge of work management (`StateLabel` with `fill`, below) and the state marks of the task at a glance (`ui/screens/task/glance/marks.tsx`).
   So do the model-family badges of "Who started whom" (`ui/screens/starts/StartsScreen.tsx`), the capacity badge of a device (`ui/screens/devices/CapacityBadge.tsx`) and the role badges of people (`ui/profiles/RoleBadge.tsx`).
 - **Dialogs.**
-  Every dialog is the one sheet of `ui/responsive/Sheet.tsx`: its title in a head with a line below it, an inset of 24 px (16 px below `md`), at most 560 px wide from `md`, radius 12 and a 1 px line without a shadow.
+  Every dialog is the one sheet of `ui/responsive/Sheet.tsx`, as the prototype's dialog: up to 560 px wide it rises from the lower edge, as wide as the screen, at most 85 % of its height, rounded above and without a line below; wider it is the centred card, at most 560 px wide, radius 12 and a 1 px line without a shadow.
+  Its title stands in a head with a line below it, with an inset of 24 px (16 px below `md`).
   Its actions stand at its end, left-aligned, Cancel first and then the primary action (`DialogActions`); there is no Close link in the head.
   A dialog that only shows something is the same sheet with `dismiss`: its body, then the one button that closes it.
-  It opens centred, as the prototype's dialog, and its first field takes the focus (its first control when it has no field).
+  Its first field takes the focus when it opens (its first control when it has no field).
 - **Tables.**
   A sortable column has a header button with the arrow of its order (both chevrons while the column does not order the rows, one chevron in the direction while it does) and `aria-sort`; the head stands on the card's surface without a tinted row.
   The card table is `ResponsiveTable` with column kinds (`title`, `status`, `time`, `num`, `extra`, `menu`) and `card`: radius 12 and a 1 px line, the head in 12 px secondary text with a 1 px line below it.
@@ -5383,7 +5384,7 @@ The rules of the DFX Work design for every page of the app (the parts with a loo
   A count of an entry is a quiet monospace count, left out on the rail; Home's own badge keeps its look.
   The 64 px header stands beside it with the organization switch at its left (the ghost button with the organization's name, on the token `ghost-surface`: the surface, one step lighter in the dark theme) and the credit, the bell (from `md`) and the account entry at its right.
   The account entry opens the account menu (`ui/shell/AccountMenu.tsx`): the person (the own name and the short user ID after an "@") with the state of the live connection, Profile, Settings, AI subscriptions, the organization's devices and Sign out; the theme stays on Settings, Preferences (ADR-765).
-  Below `md` the bottom bar is 64 px high with 20 px icons and 12 px labels, and More opens the sheet of the other entries with their quiet counts: up to 560 px the bottom sheet of the prototype (from the lower edge, at most 85 % high, rounded above; `Sheet` with `placement` `bottom`), wider the centred card.
+  Below `md` the bottom bar is 64 px high with 20 px icons and 12 px labels, and More opens the sheet of the other entries with their quiet counts: the dialog of every page (`Sheet`, above).
   The tab bar of the category "Tasks" also stands above the task page and the session page, with no tab marked and "Tasks" current in the navigation, as the prototype (`NavCategory.also`).
 - **Phone table rows.**
   A row of the card table keeps 8 px above and below on a phone: the 12 px of the design's prototype is no value of the spacing rule above, which allows 2 or 4 px only inside one item.
