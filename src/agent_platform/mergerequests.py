@@ -1,6 +1,6 @@
 """Merge requests, merge grants and the merge freeze in the agent tool (ADR-1660 of the hub-only merge series, the
 client side in contracts/changes/HUB-MERGE-REQUESTS.md; the twin of the web client's merge views): `merge target|
-request|list|show|cancel` and `merge grants|grant-set|grant-revoke|freeze`.
+request|list|show|cancel`, `merge grants|grant-set|grant-revoke|freeze` and `merge approvals|approve`.
 
 The hub alone decides and carries out every merge (ADR-1433, ADR-1660). A person asks it to merge exactly one head of
 one pull request; the tool never calls GitHub, never merges and computes no state, reason or right: it prints what the
@@ -23,6 +23,9 @@ hub answered (KONZEPT E-58).
   seconds passed; it reads the hub only, never GitHub.
 - **Grants and freeze.** Who may set a grant or freeze merges is the hub's decision (ADR-1660: an admin of the
   organization, never a session); the tool refuses nothing on its own. The freeze holds no text.
+- **Release approvals.** A merge into a release base needs two approvals with passkeys of exactly its head (ADR-1684):
+  `merge approvals` shows the text a passkey signs and how many approvals count, as the hub counts them; `merge
+  approve` hands the hub an armored signature a person's approval passkey made. The tool never signs and counts nothing.
 - **Forms.** The fields the tool reads are checked; fields it does not know are kept as they came, so a later field
   of the hub breaks no client (the hub's contract: contracts/changes/ADR-1660.md).
 """
@@ -37,7 +40,7 @@ from urllib.parse import urlencode
 
 from agent_platform import pulls, pullstate
 from agent_platform.account import Account, unverified
-from agent_platform.commands import Context, Tree
+from agent_platform.commands import Context, Tree, text_argument
 from agent_platform.errors import PlatformError
 from agent_platform.hub import segment
 from agent_platform.orgs import find_org
@@ -75,6 +78,12 @@ HISTORY_ROWS = 200
 HISTORY_PAGES = 5
 """The pages a history reads at most; beyond them it says `history_cut`."""
 CONFLICT_REASONS = ("stale_head", "base_mismatch", "not_open", "frozen", "duplicate", "idempotency_mismatch")
+CREDENTIAL = re.compile(r"[A-Za-z0-9_-]{2,1364}")
+"""A credential ID of an approval passkey in base64url without padding."""
+APPROVAL_NAMESPACE = "dfx-release"
+"""The namespace of a release approval (ADR-1684): the hub answers it with the text to sign."""
+SIGNATURE_MAX = 16384
+"""The longest armored signature the hub takes."""
 
 SLEEP: Callable[[float], None] = time.sleep
 CLOCK: Callable[[], float] = time.monotonic
@@ -460,6 +469,101 @@ def merge_grant_revoke(account: Account, wg: str, grant: str) -> dict[str, Any]:
     return {"wg_id": wg, "grant": grant_of(answer.get("grant", answer))}
 
 
+def _approvals(wg: str) -> str:
+    return f"/v1/workgroups/{segment(_wg(wg))}/release-approvals"
+
+
+def approval_of(answer: object) -> dict[str, Any]:
+    """A release approval (ADR-1684), else `response_invalid`: one passkey's approval of one head into a release
+    base."""
+    if not isinstance(answer, dict):
+        raise unverified("response_invalid")
+    get = answer.get
+    ok = (
+        _is_id(get("id"))
+        and _text(get("repo"), REPO)
+        and _is_number(get("number"))
+        and is_release(get("base"))
+        and _is_sha(get("head_sha"))
+        and _text(get("credential_id"), CREDENTIAL)
+        and _is_id(get("approved_by"))
+        and _is_time(get("created_at"))
+        and isinstance(get("counts", False), bool)
+    )
+    if not ok:
+        raise unverified("response_invalid")
+    return dict(answer)
+
+
+def _counted(answer: dict[str, Any]) -> tuple[int, int]:
+    found, needed = answer.get("valid"), answer.get("required")
+    if not isinstance(found, int) or not isinstance(needed, int) or not (_is_count(found) and _is_count(needed)):
+        raise unverified("response_invalid")
+    return found, needed
+
+
+def merge_approvals(account: Account, wg: str, ref: str) -> dict[str, Any]:
+    """The release approvals of the current head of a pull request as the hub keeps them (ADR-1684): the text an
+    approval signs, the approvals of that head and how many count; the hub counts, the tool computes nothing."""
+    repo, number = pulls.parse_ref(ref)
+    answer = call(account, "GET", f"{_approvals(wg)}?{urlencode({'repo': repo, 'number': number})}")
+    message, base = answer.get("message"), answer.get("base")
+    if answer.get("namespace") != APPROVAL_NAMESPACE or not isinstance(message, str) or not _text(base, BRANCH):
+        raise unverified("response_invalid")
+    if not _is_sha(answer.get("head_sha")):
+        raise unverified("response_invalid")
+    found, needed = _counted(answer)
+    return {
+        "wg_id": wg,
+        "repo": answer.get("repo"),
+        "number": number,
+        "base": base,
+        "head_sha": answer["head_sha"],
+        "namespace": APPROVAL_NAMESPACE,
+        "message": message,
+        "approvals": _list_of(answer, "approvals", approval_of),
+        "cut": answer["cut"],
+        "valid": found,
+        "required": needed,
+    }
+
+
+def merge_approve(
+    account: Account, wg: str, ref: str, *, base: str, head: str, credential: str, signature: str
+) -> dict[str, Any]:
+    """Hand the hub one passkey approval of exactly `head` of the pull request into the release base `base`
+    (ADR-1684): `signature` is the armored SSHSIG a person's approval passkey made over the text `merge approvals`
+    shows; the tool never signs and the hub verifies."""
+    if not is_release(base) or BRANCH.fullmatch(base) is None:
+        raise PlatformError("invalid_argument", reason="base")
+    if SHA.fullmatch(head) is None:
+        raise PlatformError("invalid_argument", reason="head")
+    if CREDENTIAL.fullmatch(credential) is None:
+        raise PlatformError("invalid_argument", reason="credential")
+    if not 0 < len(signature) <= SIGNATURE_MAX:
+        raise PlatformError("invalid_argument", reason="signature")
+    repo, number = pulls.parse_ref(ref)
+    body = {
+        "repo": repo,
+        "number": number,
+        "base": base,
+        "head_sha": head,
+        "credential_id": credential,
+        "signature": signature,
+    }
+    answer = call(account, "POST", _approvals(wg), body)
+    approval = approval_of(answer.get("approval"))
+    if (approval["repo"].lower(), approval["number"], approval["base"], approval["head_sha"]) != (
+        repo.lower(),
+        number,
+        base,
+        head,
+    ):
+        raise unverified("response_invalid")
+    found, needed = _counted(answer)
+    return {"wg_id": wg, "approval": approval, "valid": found, "required": needed}
+
+
 def merge_freeze(account: Account, org: str, *, frozen: bool | None) -> dict[str, Any]:
     """The organization's merge freeze: shown, or set with `frozen` (ADR-1660 section 6); it holds no text."""
     if not is_uuid7(org):
@@ -518,6 +622,17 @@ def _grant_revoke(account: Account, args: Any, context: Context) -> dict[str, An
 def _freeze(account: Account, args: Any, context: Context) -> dict[str, Any]:
     frozen = True if args.on else False if args.off else None
     return merge_freeze(account, args.org, frozen=frozen)
+
+
+def _approvals_cmd(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return merge_approvals(account, args.wg, args.pull)
+
+
+def _approve(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    signature = text_argument(args, context, "signature")
+    return merge_approve(
+        account, args.wg, args.pull, base=args.base, head=args.head, credential=args.credential, signature=signature
+    )
 
 
 HEAD_HELP = "the full head you confirm (as `merge target` shows it); the hub merges exactly this head or nothing"
@@ -641,3 +756,33 @@ def register(tree: Tree) -> None:
     switch = sub.add_mutually_exclusive_group()
     switch.add_argument("--on", action="store_true", help="freeze every merge of the organization at once")
     switch.add_argument("--off", action="store_true", help="thaw: queued requests go on")
+    sub = tree.command(
+        group,
+        "approvals",
+        command(_approvals_cmd),
+        "the release approvals of the current head of a pull request: the text a passkey signs and how many count",
+        example="agent-platform merge approvals <owner>/<name>#<n> --wg <wg_id>",
+        words="freigabe freigaben release approvals passkey zwei schlüssel two keys",
+        then="agent-platform merge approve <owner>/<name>#<n> --wg <wg_id> --base main --head <sha> --credential <id>"
+        " --signature -",
+    )
+    sub.add_argument("pull", help=pulls.PULL_HELP)
+    sub.add_argument("--wg", required=True)
+    sub = tree.command(
+        group,
+        "approve",
+        command(_approve),
+        "hand the hub one passkey approval of exactly one head into a release base (the armored signature a person's"
+        " approval passkey made over the text of `merge approvals`); the hub verifies it",
+        writes=True,
+        example="agent-platform merge approve <owner>/<name>#<n> --wg <wg_id> --base main --head <sha>"
+        " --credential <credential_id> --signature -",
+        words="freigeben release approve passkey signatur signature",
+        then="agent-platform merge approvals <owner>/<name>#<n> --wg <wg_id>",
+    )
+    sub.add_argument("pull", help=pulls.PULL_HELP)
+    sub.add_argument("--wg", required=True)
+    sub.add_argument("--base", required=True, help="the release base (staging, main) as `merge approvals` shows it")
+    sub.add_argument("--head", required=True, help="the full head as `merge approvals` shows it")
+    sub.add_argument("--credential", required=True, help="the credential ID (base64url) of the approval passkey")
+    sub.add_argument("--signature", required=True, help="the armored signature, or - to read it from stdin")

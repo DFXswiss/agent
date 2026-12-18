@@ -1278,6 +1278,8 @@ agent-platform merge grants --wg <wg_id>                            # who may as
 agent-platform merge grant-set --wg <wg_id> --person <user_id> --repo <owner>/<name> --base develop   # --release for staging or main, --until <time>
 agent-platform merge grant-revoke <grant_id> --wg <wg_id>           # revoked, never deleted; a queued request it covered is refused
 agent-platform merge freeze --org <org_id>                          # shown; --on/--off freezes or thaws every merge of the organization
+agent-platform merge approvals <owner>/<name>#<n> --wg <wg_id>      # a release base needs two passkey approvals of exactly the head: the text to sign, how many count
+agent-platform merge approve <owner>/<name>#<n> --wg <wg_id> --base main --head <sha> --credential <credential_id> --signature -   # a person's armored passkey signature from stdin; the hub verifies
 ```
 
 **Repositories** (ADR-1035 section 8 as ADR-1137 sections 7 and 9 replace its read): the state of the

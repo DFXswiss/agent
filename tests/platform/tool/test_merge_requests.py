@@ -161,6 +161,7 @@ def test_every_command_ends_while_the_switch_is_off(tool: Tool, hub: HubFake, ac
             ("merge", "grants", "--wg", wg),
             ("merge", "grant-revoke", uuid7(), "--wg", wg),
             ("merge", "freeze", "--org", org),
+            ("merge", "approvals", PULL, "--wg", wg),
         ):
             before = len(hub.requests)
             found = tool.run(*argv)[1]
@@ -598,6 +599,111 @@ def test_freeze_is_shown_and_set(tool: Tool, hub: HubFake, account: User, wg: st
         assert tool.run("merge", "freeze", "--org", org)[1]["reason"] == "response_invalid", bad
 
 
+# --- release approvals (ADR-1684) ---
+
+CREDENTIAL = "AQIDBA"
+SIGNATURE = "-----BEGIN SSH SIGNATURE-----\nU1NIU0lH\n-----END SSH SIGNATURE-----\n"
+
+
+def approval(**changes: Any) -> dict[str, Any]:
+    found: dict[str, Any] = {
+        "id": uuid7(),
+        "repo": "dfxswiss/agent",
+        "number": 42,
+        "base": "main",
+        "head_sha": HEAD,
+        "credential_id": CREDENTIAL,
+        "approved_by": uuid7(),
+        "created_at": TIME,
+    }
+    return {**found, **changes}
+
+
+def listing(**changes: Any) -> dict[str, Any]:
+    found: dict[str, Any] = {
+        "repo": "dfxswiss/agent",
+        "number": 42,
+        "base": "main",
+        "head_sha": HEAD,
+        "state": "open",
+        "release": True,
+        "namespace": "dfx-release",
+        "message": f"dfx-release-approval/v1\nrepo dfxswiss/agent\npull 42\nbase main\nhead {HEAD}\n",
+        "approvals": [approval(counts=True)],
+        "cut": False,
+        "valid": 1,
+        "required": 2,
+    }
+    return {**found, **changes}
+
+
+def test_release_approvals_are_shown_as_the_hub_counts_them(tool: Tool, hub: HubFake, wg: str) -> None:
+    path = f"/v1/workgroups/{wg}/release-approvals"
+    shown = listing()
+    serve(hub, "GET", path, 200, shown)
+    found = tool.run("merge", "approvals", PULL, "--wg", wg)[1]
+    assert (found["ok"], found["message"], found["valid"], found["required"]) == (True, shown["message"], 1, 2)
+    assert (found["namespace"], found["head_sha"], found["approvals"]) == ("dfx-release", HEAD, shown["approvals"])
+    asked = [r for r in hub.requests if r.path == path]
+    assert asked[-1].method == "GET"
+    bad: Any
+    for bad in (
+        listing(namespace="dfx-deploy-prd"),
+        listing(message=None),
+        listing(base="no base"),
+        listing(head_sha="short"),
+        listing(valid=-1),
+        listing(required=True),
+        listing(approvals=[approval(base="develop")]),
+        listing(approvals=[approval(credential_id="=")]),
+        listing(approvals=[approval(counts="yes")]),
+        listing(approvals=["x"]),
+    ):
+        serve(hub, "GET", path, 200, bad)
+        assert tool.run("merge", "approvals", PULL, "--wg", wg)[1]["reason"] == "response_invalid", bad
+
+
+def test_an_approval_is_handed_to_the_hub_as_signed(tool: Tool, hub: HubFake, wg: str) -> None:
+    path = f"/v1/workgroups/{wg}/release-approvals"
+    given = approval()
+    serve(hub, "POST", path, 200, {"approval": given, "valid": 2, "required": 2})
+    argv = ("merge", "approve", PULL, "--wg", wg, "--base", "main", "--head", HEAD, "--credential", CREDENTIAL)
+    found = tool.run(*argv, "--signature", "-", stdin=SIGNATURE)[1]
+    assert (found["approval"], found["valid"], found["required"]) == (given, 2, 2)
+    assert tool.run(*argv, "--signature", SIGNATURE)[1]["ok"] is True
+    body = {
+        "repo": "DFXswiss/agent",
+        "number": 42,
+        "base": "main",
+        "head_sha": HEAD,
+        "credential_id": CREDENTIAL,
+        "signature": SIGNATURE,
+    }
+    assert bodies(hub, "POST", "/release-approvals") == [body, body]
+    serve(hub, "POST", path, 200, {"approval": approval(head_sha=NEW_HEAD), "valid": 1, "required": 2})
+    assert tool.run(*argv, "--signature", SIGNATURE)[1]["reason"] == "response_invalid"
+    serve(hub, "POST", path, 200, {"approval": given, "valid": "2", "required": 2})
+    assert tool.run(*argv, "--signature", SIGNATURE)[1]["reason"] == "response_invalid"
+    serve(hub, "POST", path, 200, {"approval": "x", "valid": 2, "required": 2})
+    assert tool.run(*argv, "--signature", SIGNATURE)[1]["reason"] == "response_invalid"
+    serve(hub, "POST", path, 409, conflict("stale_head"))
+    found = tool.run(*argv, "--signature", SIGNATURE)[1]
+    assert (found["error"], found["reason"]) == ("hub_refused", "stale_head")
+
+
+def test_an_approval_outside_its_form_is_never_sent(tool: Tool, hub: HubFake, wg: str) -> None:
+    base = ("merge", "approve", PULL, "--wg", wg)
+    for extra, reason in (
+        (("--base", "develop", "--head", HEAD, "--credential", CREDENTIAL, "--signature", "s"), "base"),
+        (("--base", "main", "--head", "short", "--credential", CREDENTIAL, "--signature", "s"), "head"),
+        (("--base", "main", "--head", HEAD, "--credential", "a=b", "--signature", "s"), "credential"),
+        (("--base", "main", "--head", HEAD, "--credential", CREDENTIAL, "--signature", ""), "signature"),
+    ):
+        found = tool.run(*base, *extra)[1]
+        assert (found["error"], found.get("reason")) == ("invalid_argument", reason), extra
+    assert bodies(hub, "POST", "/release-approvals") == []
+
+
 # --- a session never asks for a merge ---
 
 
@@ -609,6 +715,21 @@ def test_a_session_never_asks_for_or_grants_a_merge() -> None:
         ["merge", "grant-revoke", uuid7(), "--wg", wg],
         ["merge", "freeze", "--org", org, "--on"],
         ["merge", "freeze", "--org", org, "--off"],
+        [
+            "merge",
+            "approve",
+            PULL,
+            "--wg",
+            wg,
+            "--base",
+            "main",
+            "--head",
+            HEAD,
+            "--credential",
+            "AQ",
+            "--signature",
+            "-",
+        ],
     ):
         assert relay.refused_in_session(argv) is True, argv
     for argv in (
@@ -618,5 +739,6 @@ def test_a_session_never_asks_for_or_grants_a_merge() -> None:
         ["merge", "cancel", uuid7(), "--wg", wg],
         ["merge", "grants", "--wg", wg],
         ["merge", "freeze", "--org", org],
+        ["merge", "approvals", PULL, "--wg", wg],
     ):
         assert relay.refused_in_session(argv) is False, argv

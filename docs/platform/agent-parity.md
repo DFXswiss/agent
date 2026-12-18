@@ -940,6 +940,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: screens/wg-settings (the merge freeze of the organization, shown to every reader, set as the hub allows, ADR-1660 section 6)
   - Command: `merge freeze --org --on|--off`
   - State: done
+- Action: release-approvals
+  - Screen: screens/github-pull (the two passkey approvals a merge into a release base needs: the text to sign, the approvals of the current head and how many count; the browser signs with an approval passkey, ADR-1684; its view comes with the web client's own pull request)
+  - Command: `merge approvals --wg`, `merge approve --wg --base --head --credential --signature`
+  - State: done
 - Action: whiteboard-list
   - Screen: screens/whiteboard
   - Command: `whiteboard list`, `whiteboard history`
@@ -1851,6 +1855,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: merge-grants
 - Route: `POST /v1/workgroups/{wg}/merge-grants/{grant}/revoke`
   - Actions: merge-grants
+- Route: `GET /v1/workgroups/{wg}/release-approvals`
+  - Actions: release-approvals
+- Route: `POST /v1/workgroups/{wg}/release-approvals`
+  - Actions: release-approvals
 - Route: `GET /v1/orgs/{org}/merge-freeze`
   - Actions: merge-freeze
 - Route: `PUT /v1/orgs/{org}/merge-freeze`

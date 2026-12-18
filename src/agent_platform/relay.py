@@ -84,6 +84,8 @@ SESSION_REFUSED: dict[tuple[str, ...], str] = {
     ("merge", "request"): "asks the hub to merge a confirmed head: the person's decision, never a session's",
     ("merge", "grant-set"): "grants a person merges: the decision of a person with the right, never a session's",
     ("merge", "grant-revoke"): "revokes a merge grant: the decision of a person with the right, never a session's",
+    # a release approval (ADR-1684) is a person's passkey signature: never a session's
+    ("merge", "approve"): "hands the hub a person's release approval: the person's decision, never a session's",
     # the person's own laptop (ADR-904 section 4: only the personal agent tool there)
     ("host", "on"): "switches the bridge of the person's own laptop: only the agent tool on that laptop",
     ("host", "off"): "switches the bridge of the person's own laptop: only the agent tool on that laptop",
