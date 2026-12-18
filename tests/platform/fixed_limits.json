@@ -44,6 +44,9 @@
    "MAX_FIGURE": "integer",
    "MAX_STATUS_BYTES": "size"
   },
+  "src/agent_hub/health/subscriptions.py": {
+   "MAX_TOKEN_CHARS": "size"
+  },
   "src/agent_hub/centralbuilds/store.py": {
    "limit": "external"
   },
