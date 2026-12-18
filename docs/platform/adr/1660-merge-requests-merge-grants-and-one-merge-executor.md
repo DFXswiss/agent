@@ -86,7 +86,7 @@ What existed before this decision:
   - every other failed check ends it `refused` with its reason;
   - `rights_lost` when a person actor is no longer an active member of the organization or no longer has `wg:write`;
   - `grant_revoked` when the covering grant was revoked or ended, or no longer covers the request;
-  - `switch_off` when the workgroup's auto-merge switch of ADR-695 is off for a request of the hub's own paths, and `order_ended` when the merge order of such a request ended;
+  - `switch_off` when the workgroup's auto-merge switch of ADR-695 is off for a request of the hub's own paths (a workgroup that never set it has it on, ADR-695 "merge by default"), and `order_ended` when the merge order of such a request ended;
   - `pull_unknown` when the hub's reader no longer holds the pull request linked to the workgroup;
   - `not_open` or `base_mismatch` when the pull request closed, merged by someone else or changed its base;
   - `stale_head` when the pull request's head in the hub's reader is no longer the pinned head;

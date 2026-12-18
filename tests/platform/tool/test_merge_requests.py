@@ -434,7 +434,7 @@ def test_follow_reads_the_hub_until_the_request_ended(
 def test_follow_ends_at_its_timeout_while_the_request_waits(
     tool: Tool, hub: HubFake, account: User, wg: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    waiting = request(reason="executor_unavailable")
+    waiting = request(reason="lease_expired")
     serve(hub, "GET", f"/v1/workgroups/{wg}/merge-requests", 200, {"requests": [waiting], "cut": False})
     serve_audit(hub, account, 403, {"error": "forbidden"})
     now = [0.0]
@@ -444,7 +444,7 @@ def test_follow_ends_at_its_timeout_while_the_request_waits(
     assert (found["ended"], found["followed"], found["request"]["reason"]) == (
         False,
         ["queued"],
-        "executor_unavailable",
+        "lease_expired",
     )
     assert (found["history"], found["history_refused"]) == (None, "forbidden")
     for argv in (("--timeout", "5"), ("--follow", "--timeout", "0"), ("--follow", "--timeout", "3601")):
@@ -519,21 +519,21 @@ def test_grants_are_listed_set_and_revoked(tool: Tool, hub: HubFake, account: Us
     revoked = {**given, "revoked_by": account.id, "revoked_at": TIME}
     serve(hub, "GET", path, 200, {"grants": [given], "cut": False})
     assert tool.run("merge", "grants", "--wg", wg)[1] == {"ok": True, "wg_id": wg, "grants": [given], "cut": False}
-    serve(hub, "POST", path, 201, {"grant": given})
+    serve(hub, "POST", path, 200, given)  # the hub answers the grant itself
     person = given["person_id"]
     argv = ("merge", "grant-set", "--wg", wg, "--person", person, "--repo", "DFXswiss/agent")
     assert tool.run(*argv, "--base", "develop")[1]["grant"] == given
-    serve(hub, "POST", path, 201, {"grant": grant(base="main", release=True)})
+    serve(hub, "POST", path, 201, {"grant": grant(base="main", release=True)})  # a wrapped answer is read too
     tool.run(*argv, "--base", "main", "--release", "--until", TIME)
     assert bodies(hub, "POST", "/merge-grants") == [
         {"person_id": person, "repo": "dfxswiss/agent", "base": "develop", "release": False},
         {"person_id": person, "repo": "dfxswiss/agent", "base": "main", "release": True, "until": TIME},
     ]
-    serve(hub, "POST", f"{path}/{given['id']}/revoke", 200, {"grant": revoked})
+    serve(hub, "POST", f"{path}/{given['id']}/revoke", 200, revoked)
     assert tool.run("merge", "grant-revoke", given["id"], "--wg", wg)[1]["grant"] == revoked
     # a release base in another case is a release base, as the hub compares it
     cased = grant(base="Main", release=True)
-    serve(hub, "POST", path, 201, {"grant": cased})
+    serve(hub, "POST", path, 200, cased)
     assert tool.run(*argv, "--base", "Main", "--release")[1]["grant"] == cased
     assert bodies(hub, "POST", "/merge-grants")[-1]["release"] is True
     assert tool.run(*argv, "--base", "Main")[1]["reason"] == "release_unconfirmed"

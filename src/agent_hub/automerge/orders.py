@@ -93,15 +93,16 @@ def list_orders(connection: Connection, user: UUID, wg: UUID) -> dict[str, Any]:
     return {"orders": [_view(row) for row in rows if row is not dropped], "cut": cut}
 
 
-def _admin(connection: Connection, user: UUID, wg: UUID, *, session: bool) -> UUID:
-    """The organization of the workgroup after the checks every change of an order passes: an admin of it, a person
-    and no session, a workgroup that is not archived."""
+def admin_of(connection: Connection, user: UUID, wg: UUID, *, session: bool) -> UUID:
+    """The organization of the workgroup after the checks every change of a merge order passes, and of a merge grant
+    (`agent_hub.merging.grants`, ADR-1660): an admin of it, a person and no session, a workgroup that is not
+    archived."""
     org = rights.wg_org(connection, wg)
     if org is None:
         raise HubError("not_found")
     rights.require(connection, user, rights.ORG_ADMIN, org_id=org, write=True)
     if session:
-        raise HubError("mode_needs_instruction")  # a session never sets or ends a merge order (module docstring)
+        raise HubError("mode_needs_instruction")  # a session never sets or ends a merge order or a grant
     if rights.wg_archived(connection, wg):
         raise HubError("forbidden")
     return org
@@ -152,7 +153,7 @@ def create(
 ) -> dict[str, Any]:
     """`POST /v1/workgroups/{wg}/merge-orders` (module docstring, "Record"); the same open order again changes nothing
     and answers the open one."""
-    org = _admin(connection, user, wg, session=session)
+    org = admin_of(connection, user, wg, session=session)
     if base.lower() in RELEASE_BASES:
         raise HubError("request_invalid", detail={"pointers": ["/base"]})
     if not _member(connection, org, person):
@@ -189,7 +190,7 @@ def end(
     connection: Connection, user: UUID, wg: UUID, order_id: UUID, *, now: datetime, session: bool = False
 ) -> dict[str, Any]:
     """`POST /v1/workgroups/{wg}/merge-orders/{id}/end` (module docstring, "Record"): an ended order stays ended."""
-    org = _admin(connection, user, wg, session=session)
+    org = admin_of(connection, user, wg, session=session)
     row = connection.execute(
         f"SELECT {_COLUMNS} FROM hub.auto_merge_order WHERE id = %s AND wg_id = %s FOR UPDATE", (order_id, wg)
     ).fetchone()

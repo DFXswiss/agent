@@ -172,7 +172,7 @@ describe('calls', () => {
   it('confirms the hub row and asks exactly that target with an idempotency key', async () => {
     const client = new FakeClient();
     client.on(`GET /v1/orgs/${ORG}/pulls/DFXswiss/agent/42`, () => row());
-    client.on(`POST /v1/workgroups/${WG}/merge-requests`, () => ({ request: request() }));
+    client.on(`POST /v1/workgroups/${WG}/merge-requests`, () => request()); // the hub answers the request itself
     const target = await loadTarget(context(client), ORG, WG, 'DFXswiss/agent', 42);
     expect(target).toMatchObject({ base: 'develop', headSha: HEAD, state: 'open', release: false, readAt: TIME });
     expect(await requestMerge(context(client), target, 'replay-0001')).toEqual(request());
@@ -288,7 +288,8 @@ describe('calls', () => {
   it('lists, sets and revokes grants and sets the freeze', async () => {
     const client = new FakeClient();
     client.on(`GET /v1/workgroups/${WG}/merge-grants`, () => ({ grants: [grant()], cut: true }));
-    client.on(`POST /v1/workgroups/${WG}/merge-grants`, () => ({ grant: grant({ base: 'main', release: true }) }));
+    client.on(`POST /v1/workgroups/${WG}/merge-grants`, () => grant({ base: 'main', release: true }));
+    // a wrapped answer is read as well
     client.on(`POST /v1/workgroups/${WG}/merge-grants/${ID}/revoke`, () => ({
       grant: grant({ revoked_by: PERSON, revoked_at: TIME }),
     }));
