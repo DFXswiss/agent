@@ -2881,6 +2881,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("agent_id", U),
         ("on_behalf_of", U),
         ("chained_seq", BI),
+        ("refused_at", TS),
     ],
     # the starts of the prompt routing: a main session whose predecessor ended and hands it nothing (ADR-1191,
     # migration 20261215234412_prompt_route_start)

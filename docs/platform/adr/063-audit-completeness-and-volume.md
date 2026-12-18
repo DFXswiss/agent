@@ -151,8 +151,14 @@ The contracts change additively (`contracts/changes/KOR-40.md`).
   What changes: under contention the row's place in the chain comes after rows of writers that committed meanwhile,
   so its `seq` order can differ from its `at` order by the seconds the lock was held, and between the answer and that
   pass the record is a committed row of `hub.audit_read_wait`, outside the hash chain.
-  The write log's rows (`request.write`, `request.refused`) and the reads a runner reports through its outbox are
-  appended as before.
+  `GET /v1/orgs/{org}/audit/verify` names those rows (`reads_waiting`: how many wait, since when, how many refused).
+  A stop drops no repeat count: its final flush waits for the lock to chain the waiting rows, as its repeat rows always
+  did; a sweep with more waiting windows than `MAX_KEYS` waits too, so the windows that wait stay bounded.
+  A waiting row whose form the chain no longer accepts (an action a later release removed) gets `refused_at`, is logged
+  and stays in the table as the read's record, so it never holds up the rows after it; its repeat count is logged as
+  not written.
+  The write log's rows (`request.write`, `request.refused`) and the first rows of the reads a runner reports through
+  its outbox are appended as before; an outbox read counts in a window whose first row waits, like in any other.
 
 ### 4. Events: the session's own output is summarised by a job
 `event.append` stays one row per event for every kind except the high-volume session kinds `session.output`,

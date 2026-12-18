@@ -1,0 +1,24 @@
+{
+  "ok": true,
+  "state": "intact",
+  "head": {
+    "seq": 120,
+    "hash": "abababababababababababababababababababababababababababababababab"
+  },
+  "checkpoint": null,
+  "verified": {
+    "seq": 120,
+    "hash": "abababababababababababababababababababababababababababababababab",
+    "at": "2026-11-21T12:00:00.000Z"
+  },
+  "unverified": 0,
+  "broken_seq": null,
+  "swept": null,
+  "proof": "full",
+  "anchor": null,
+  "reads_waiting": {
+    "waiting": 3,
+    "oldest_at": "2026-11-21T11:59:58.000Z",
+    "refused": 0
+  }
+}

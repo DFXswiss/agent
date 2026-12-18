@@ -18,8 +18,10 @@ of the key inside the window waits until the first row is stored and only counts
 runs every `sweep` seconds, `flush` and `stop` end all windows - a key with repeats gets one row `audit.repeat` with the
 IDs of the first row and the detail `{action, repeats, first_seq, window_s}`. At most `max_keys` windows are open:
 beyond that the oldest are ended early. Nothing is dropped; a process that is killed (not stopped) loses the repeat
-counts of its open windows, never the first row of a key; so does a stop while a first row still waits for its place
-(the row itself is appended by the next pass of any process).
+counts of its open windows, never the first row of a key. A stop chains the waiting first rows first: its final flush
+waits for the audit lock (`flush(final=True)`), as its writes of the repeats always did. A sweep while more windows
+wait than `max_keys` waits for the lock too, so the windows that wait for their place stay bounded. The reads a runner
+reports through its outbox count in a window whose first row waits like in any other (`_recorded`).
 
 The reads a runner reports through its outbox (`read.session.<tool>`, `agent_hub.outbox.handlers_audit`) go through
 the same windows: the push appends the first row of a key in its own transaction, and after its commit opens the
@@ -183,6 +185,11 @@ def _settled(window: _Window) -> bool:
     return window.stored.is_set() and (window.failed or window.first_seq is not None)
 
 
+def _recorded(window: _Window) -> bool:
+    """The first row of the window is committed: in the chain (`first_seq`) or waiting for its place (`waiting`)."""
+    return window.stored.is_set() and not window.failed and (window.first_seq is not None or window.waiting is not None)
+
+
 class ReadLog:
     """The read log of one hub process (module docstring)."""
 
@@ -252,7 +259,7 @@ class ReadLog:
             raise
         with self._lock:
             mine.first = first  # placed: the repeats carry exactly the IDs of the first row (review M1)
-            mine.first_seq = first_seq if mine.first_seq is None else mine.first_seq
+            mine.first_seq = first_seq
             mine.waiting = waiting
         mine.stored.set()
 
@@ -274,27 +281,27 @@ class ReadLog:
 
     def repeat_window(self, row: AuditRow, query: str = "") -> _Window | None:
         """For a read whose row the caller appends inside a transaction of its own (the reads a runner reports through
-        its outbox, `agent_hub.outbox.handlers_audit`): the open window of its key whose first row is stored, else
-        None. With a window the caller appends nothing and counts the read with `count` after its commit; without one
-        it appends the row and opens the window with `opened` after its commit. Counting only after the commit keeps a
-        rolled-back read out of the counts, as appending the row in the caller's transaction keeps it out of the
-        chain."""
+        its outbox, `agent_hub.outbox.handlers_audit`): the open window of its key whose first row is recorded - in
+        the chain or waiting for its place in it (`_recorded`) -, else None. With a window the caller appends nothing
+        and counts the read with `count` after its commit; without one it appends the row and opens the window with
+        `opened` after its commit. Counting only after the commit keeps a rolled-back read out of the counts, as
+        appending the row in the caller's transaction keeps it out of the chain."""
         validate_row(row)
         key = read_key(row, query)
         now = self._monotonic()
         with self._lock:
             found = self._open.get(key)
-            if found is None or found.first_seq is None or now - found.opened >= self.window:
+            if found is None or not _recorded(found) or now - found.opened >= self.window:
                 return None
             return found
 
     def count(self, row: AuditRow, query: str = "", *, window: _Window | None = None) -> None:
-        """Count a repeated read after the caller's commit: in the open window of its key whose first row is stored,
-        else in `window` (the one `repeat_window` found) while that window ended but its `audit.repeat` row is not
-        written; else the read is admitted like a read over HTTP (its own row), so it is never lost."""
+        """Count a repeated read after the caller's commit: in the open window of its key whose first row is recorded
+        (`_recorded`), else in `window` (the one `repeat_window` found) while that window ended but its `audit.repeat`
+        row is not written; else the read is admitted like a read over HTTP (its own row), so it is never lost."""
         with self._lock:
             found = self._open.get(read_key(row, query))
-            if found is None or found.first_seq is None:
+            if found is None or not _recorded(found):
                 found = window if window is not None and any(item is window for item in self._ended) else None
             if found is not None:
                 found.repeats += 1
@@ -340,24 +347,28 @@ class ReadLog:
             },
         )
 
-    def flush(self, *, all_windows: bool = True) -> int:
+    def flush(self, *, all_windows: bool = True, final: bool = False) -> int:
         """End the windows (all, or only the expired ones) and write the `audit.repeat` rows of those with repeats in
-        one transaction; the number written. On failure the rows wait for the next call."""
+        one transaction; the number written. On failure the rows wait for the next call. `final` (the flush of `stop`)
+        waits for the audit lock to chain the waiting first rows, so a stop drops no repeat count."""
         with self._flushing:
-            return self._flush(all_windows=all_windows)
+            return self._flush(all_windows=all_windows, final=final)
 
-    def _chain_waiting(self) -> None:
-        """Append the first rows that wait for their place (`readwait.chain`, any process's, without waiting for the
-        audit lock) and give this process's waiting windows their `first_seq`, also where another process's pass
-        appended the row. A failure is logged; the rows and windows wait for the next sweep."""
+    def _chain_waiting(self, *, final: bool) -> None:
+        """Append the first rows that wait for their place (`readwait.chain`, any process's) and give this process's
+        waiting windows their `first_seq`, also where another process's pass appended the row. The sweeper does not
+        wait for the audit lock; the final flush does, and so does a sweep while more windows wait than `max_keys`, so
+        the windows that wait stay bounded (background work, never a request). A window whose first row the chain
+        refused has no place to name: its repeats are logged as lost. A failure is logged; the rows and windows wait
+        for the next sweep."""
         with self._lock:
             mine = {
                 window.waiting: window
                 for window in (*self._open.values(), *self._ended)
-                if window.waiting is not None and window.first_seq is None
+                if window.waiting is not None and window.first_seq is None and not window.failed
             }
         try:
-            seqs = readwait.chain(self._pool)
+            seqs = readwait.chain(self._pool, self._clock(), wait=final or len(mine) > self._max_keys)
             missing = [waiting for waiting in mine if waiting not in seqs]
             if missing:
                 seqs = {**seqs, **readwait.chained(self._pool, missing)}
@@ -368,15 +379,23 @@ class ReadLog:
             return
         with self._lock:
             for waiting, window in mine.items():
-                if waiting in seqs:
-                    window.first_seq = seqs[waiting]
+                if waiting not in seqs:
+                    continue
+                place = seqs[waiting]
+                if place is None:
+                    window.failed = True
+                    LOG.error("read log: %d repeats of a refused first row are not written", window.repeats)
+                else:
+                    window.first_seq = place
 
-    def _flush(self, *, all_windows: bool) -> int:
-        self._chain_waiting()
+    def _flush(self, *, all_windows: bool, final: bool = False) -> int:
+        self._chain_waiting(final=final)
         now = self._monotonic()
         with self._lock:
             for key, window in list(self._open.items()):
-                if window.first_seq is not None and (all_windows or now - window.opened >= self.window):
+                if (window.first_seq is not None or window.failed) and (
+                    all_windows or now - window.opened >= self.window
+                ):
                     self._end(key, window)
             # a window ended (beyond `max_keys`) while its first row was still being written waits for that write, and
             # one whose first row waits for its place in the chain waits for its `first_seq`; one whose first row
@@ -420,6 +439,6 @@ class ReadLog:
                 await task
         try:
             with timing.attributed("read_log", "task"):
-                await asyncio.to_thread(self.flush)
+                await asyncio.to_thread(self.flush, final=True)
         except Exception:
             LOG.error("read log: final write failed; the repeats of %d windows are lost", self.pending())

@@ -1,0 +1,13 @@
+{
+  "ok": true,
+  "head": {
+    "seq": 120,
+    "hash": "abababababababababababababababababababababababababababababababab"
+  },
+  "checkpoint": null,
+  "reads_waiting": {
+    "waiting": -1,
+    "oldest_at": null,
+    "refused": 0
+  }
+}

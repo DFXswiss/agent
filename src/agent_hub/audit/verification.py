@@ -45,6 +45,9 @@ With a signed anchor (`hub.audit_anchor`, ADR-063 section 6, `agent_hub.audit.an
 by its key in the same snapshot: `proof` is `from_anchor` (else `full`) and `anchor` the anchor (else null); `ok` also
 needs the anchor's signature under the hub key, an anchor that does not verify makes `state` `broken`, and a newest
 checkpoint whose row the anchor's removal took holds by its signature alone (`checkpoint_valid` with the anchor).
+`reads_waiting` (`agent_hub.audit.readwait.status`, read in the same snapshot) says how many first rows of reads are
+committed but still wait for their place in the chain, since when, and how many the chain refused (ADR-063 section 3,
+amendment of 2026-12-18); they are no part of `head`, `unverified` or `state` until they are appended.
 
 **Where the cursors start** (`chain_start`): at the row before `seq` 1 (`seq` 0, no hash), or at the signed anchor's
 `seq` and hash when the audit has one, so that neither cursor reaches the rows the anchor documents as removed; the rows
@@ -66,6 +69,7 @@ from typing import Any
 
 import psycopg
 
+from agent_hub.audit import readwait
 from agent_hub.audit.anchor import AuditAnchor, anchor_json, anchor_valid, read_anchor
 from agent_hub.audit.chain import ChainCheck, read_audit, verify_rows
 from agent_hub.audit.checkpoint import checkpoint_valid, newest_checkpoint
@@ -306,6 +310,7 @@ def stored_verification(connection: Connection, hub_key_id: str, hub_public_key:
         anchor = read_anchor(connection)
         checkpoint = newest_checkpoint(connection, hub_key_id)
         checkpoint_ok = checkpoint is None or checkpoint_valid(connection, checkpoint, hub_public_key, anchor)
+        reads_waiting = readwait.status(connection)
     anchor_ok = anchor is None or anchor_valid(anchor, hub_key_id, hub_public_key)
     head_seq, head_hash = (0, EMPTY_HASH) if head is None else head
     broken = [seq for seq in (state.broken_seq, state.sweep_broken_seq) if seq is not None]
@@ -328,4 +333,5 @@ def stored_verification(connection: Connection, hub_key_id: str, hub_public_key:
         "swept": swept,
         "proof": "full" if anchor is None else "from_anchor",
         "anchor": None if anchor is None else anchor_json(anchor),
+        "reads_waiting": reads_waiting,
     }
