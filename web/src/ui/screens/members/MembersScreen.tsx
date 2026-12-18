@@ -13,7 +13,7 @@
 // admin). Controls the user's verified rights do not allow are not rendered (section 1.2). The rows are windowed
 // (ADR-086 section 1: at most `MAX_ROWS` rendered, `useRowWindow`).
 import '../../../core/i18n/lazy/members';
-import { useCallback, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ASSIGNEE } from '../tasks/listAddress';
 import { directMessagesOn, workManagementOn } from '../../../core/work/features';

@@ -62,7 +62,7 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { type RowAttributes, type RowProps, WindowedList } from '../../lists/WindowedList';
-import { ActionDialog, BUTTON, PRIMARY } from '../members/ActionDialog';
+import { ActionDialog, BUTTON } from '../members/ActionDialog';
 import { PAGE, sameValue } from '../members/lists';
 import { PagedNotes } from '../members/PagedNotes';
 import { type PagedList, usePagedList } from '../members/usePagedList';
@@ -247,19 +247,19 @@ export function RetiredNotices(props: {
   const { onRemove } = props;
   const columns = useMemo(
     (): readonly Column<RetiredDevice>[] => [
+      // the prototype's columns: the device (its retirement's reason as the name's tooltip), when it was retired, menu
       {
         id: 'name',
         header: t('devices.retired.column.device'),
         kind: 'title',
-        cell: ({ row }) => <span data-testid="devices.retired.name">{deviceName(t, row)}</span>,
-      },
-      {
-        id: 'reason',
-        header: t('devices.retired.column.reason'),
-        kind: 'extra',
-        cell: ({ retired }) => (
-          <span className="text-sm text-gray-600" data-testid="devices.retired.reason">
-            {retired.reason}
+        sortable: true,
+        sortValue: ({ row }) => deviceName(t, row),
+        cell: ({ row, retired }) => (
+          <span data-testid="devices.retired.name" title={t('devices.retired.reason', { reason: retired.reason })}>
+            {deviceName(t, row)}
+            <span className="sr-only" data-testid="devices.retired.reason">
+              {` ${retired.reason}`}
+            </span>
           </span>
         ),
       },
@@ -267,6 +267,9 @@ export function RetiredNotices(props: {
         id: 'when',
         header: t('devices.retired.column.when'),
         kind: 'time',
+        sortable: true,
+        numeric: true,
+        sortValue: ({ retired }) => Date.parse(retired.at),
         cell: ({ retired }) => <TimeLabel at={Date.parse(retired.at)} testId="devices.retired.time" />,
       },
       {
@@ -378,9 +381,18 @@ export function DevicesScreen() {
   const close = () => setOpen(null);
   // a non-private org while the platform log is not verified yet: no claim either way
   const platform = !admin ? null : verified === null && !state.private ? null : hasPlatformAccess(state, verified);
-  // one primary action at the top right ("Add org device"), "Assign platform device" the secondary one beside it
+  // the prototype's head: "Add org device" and "Assign platform device" as its outlined pair of buttons
   const tools = admin ? (
     <>
+      <button
+        type="button"
+        className={BUTTON}
+        aria-haspopup="dialog"
+        onClick={() => setOpen({ kind: 'add' })}
+        data-testid="devices.add.open"
+      >
+        {t('devices.add.open')}
+      </button>
       {platform === true && (
         <button
           type="button"
@@ -391,15 +403,6 @@ export function DevicesScreen() {
           {t('devices.assign.open')}
         </button>
       )}
-      <button
-        type="button"
-        className={PRIMARY}
-        aria-haspopup="dialog"
-        onClick={() => setOpen({ kind: 'add' })}
-        data-testid="devices.add.open"
-      >
-        {t('devices.add.open')}
-      </button>
     </>
   ) : undefined;
   return (
@@ -410,7 +413,6 @@ export function DevicesScreen() {
           {error(hub.code).title}
         </p>
       )}
-      <RetiredNotices items={retired} onRemove={(row) => setOpen({ kind: 'unpair', row })} />
       {all.length === 0 && (
         <p className="text-gray-600" data-testid="devices.empty">
           {t('devices.empty')}
@@ -433,6 +435,8 @@ export function DevicesScreen() {
         </Dialog>
       )}
       {admin && <DeviceInvites org={org} state={state} directory={directory} />}
+      {/* the prototype's card "Retired devices" below the invitations */}
+      <RetiredNotices items={retired} onRemove={(row) => setOpen({ kind: 'unpair', row })} />
       {open?.kind === 'add' && <AddDeviceDialog org={org} state={state} directory={directory} onClose={close} />}
       {open?.kind === 'assign' && (
         <AssignPlatformDialog org={org} state={state} directory={directory} onClose={close} />

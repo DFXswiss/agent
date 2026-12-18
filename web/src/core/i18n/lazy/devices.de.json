@@ -106,7 +106,6 @@
   "invites.above": "{count} Einladungen darüber – anzeigen",
   "invites.more": "{count} weitere Einladungen – anzeigen",
   "retired.column.device": "Gerät",
-  "retired.column.reason": "Grund",
   "retired.column.when": "Stillgelegt",
   "retired.column.actions": "Aktionen",
   "column.name": "Name",

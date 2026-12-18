@@ -407,8 +407,17 @@ export type Presence = 'online' | 'limited' | 'offline' | 'unknown';
 export function devicePresence(hub: HubDevice | null): Presence {
   if (hub === null) return 'unknown';
   if (!hub.online) return 'offline';
-  return hub.capacity_low || hub.memory_use.short ? 'limited' : 'online';
+  return hub.capacity_low || hub.memory_use.short || nearlyFull(hub) ? 'limited' : 'online';
 }
+
+/** The prototype's threshold of a device that needs attention (`needsAttention`: used / total at 80 % or more), on the
+ *  hub's own figures, also where the hub does not mark the capacity low: the occupied VM slots of the device
+ *  (`capacity.vm_slots_total` less `vm_slots_free`) or its memory share (`memory_use.share`, the capacity column). */
+export const LIMITED_SHARE = 0.8;
+const nearlyFull = (hub: HubDevice): boolean => {
+  const { vm_slots_total: total, vm_slots_free: free } = hub.capacity;
+  return (total > 0 && (total - free) / total >= LIMITED_SHARE) || hub.memory_use.share >= LIMITED_SHARE;
+};
 
 /** The ring of each presence: ok, wait, bad (the design's device rings), idle while unknown. */
 export const PRESENCE_TONE: Readonly<Record<Presence, Tone>> = {

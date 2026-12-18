@@ -3,6 +3,8 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { HubDevice } from '../../src/core/org/devices';
+import { devicePresence } from '../../src/ui/screens/devices/DeviceCard';
 import { PRESENCE_MAX_PAGES, readPresence, useDevicePresence } from '../../src/ui/screens/devices/presence';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { FakeClient, SMALL_FIGURES } from '../core/tasks/world';
@@ -56,6 +58,28 @@ describe('readPresence', () => {
     pagedDevices(endless, Infinity);
     expect((await readPresence({ client: endless } as never, ORG_ID, ['gone'])).size).toBe(0);
     expect(endless.of(ROUTE)).toHaveLength(PRESENCE_MAX_PAGES);
+  });
+});
+
+describe("devicePresence (the design's rings: online, limited, offline)", () => {
+  const hub = (slots: [number, number], share: number, low = false, online = true) =>
+    ({
+      online,
+      capacity_low: low,
+      capacity: { vm_slots_total: slots[0], vm_slots_free: slots[1] },
+      memory_use: { share, short: false },
+    }) as unknown as HubDevice;
+
+  it('is limited from 80 % of the occupied slots or the memory on, also where the hub does not mark it low', () => {
+    // the build runner of the screenshot: 56 of 64 slots taken
+    expect(devicePresence(hub([64, 8], 0.3))).toBe('limited');
+    expect(devicePresence(hub([10, 2], 0.3))).toBe('limited');
+    expect(devicePresence(hub([10, 3], 0.3))).toBe('online');
+    expect(devicePresence(hub([0, 0], 0.8))).toBe('limited');
+    expect(devicePresence(hub([64, 64], 0.79))).toBe('online');
+    expect(devicePresence(hub([64, 64], 0, true))).toBe('limited');
+    expect(devicePresence(hub([64, 8], 0.9, true, false))).toBe('offline');
+    expect(devicePresence(null)).toBe('unknown');
   });
 });
 

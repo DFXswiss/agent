@@ -106,7 +106,6 @@
   "invites.above": "{count} invitations above – show",
   "invites.more": "{count} more invitations – show",
   "retired.column.device": "Device",
-  "retired.column.reason": "Reason",
   "retired.column.when": "Retired",
   "retired.column.actions": "Actions",
   "column.name": "Name",

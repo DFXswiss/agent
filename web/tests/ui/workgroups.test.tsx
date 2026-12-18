@@ -117,7 +117,7 @@ describe('workgroup screen', () => {
     expect(opener).toHaveTextContent('Where tasks run');
     act(() => release());
     await waitFor(() =>
-      expect(within(row()).getByTestId('workgroups.item.placement')).toHaveTextContent('Device: Automatic'),
+      expect(within(row()).getByTestId('workgroups.item.placement')).toHaveTextContent(/^Automatic/),
     );
     expect(within(row()).getByTestId('workgroups.item.placement')).toHaveAttribute('data-device', '');
     // the hub's `default_stale`: the old default is named as no longer applied
@@ -162,7 +162,7 @@ describe('workgroup screen', () => {
     const row = () => screen.getAllByTestId('workgroups.item').find((item) => item.dataset.wg === one)!;
     await waitFor(() =>
       expect(within(row()).getByTestId('workgroups.item.placement')).toHaveTextContent(
-        'Device: Device without a name · vm-1a2b3c4d',
+        'Device without a name · vm-1a2b3c4d',
       ),
     );
     expect(within(row()).getByTestId('workgroups.item.placement')).toHaveAttribute('data-device', dev1.id);
@@ -183,9 +183,7 @@ describe('workgroup screen', () => {
     mount(w, at, `/o/${w.org}/workgroups`);
     const row = () => screen.getAllByTestId('workgroups.item').find((item) => item.dataset.wg === one)!;
     await waitFor(() =>
-      expect(within(row()).getByTestId('workgroups.item.placement')).toHaveTextContent(
-        /^Device: Device without a name$/,
-      ),
+      expect(within(row()).getByTestId('workgroups.item.placement')).toHaveTextContent(/^Device without a name$/),
     );
     expect(within(row()).getByTestId('workgroups.item.placement')).toHaveAttribute('data-device', dev1.id);
   });

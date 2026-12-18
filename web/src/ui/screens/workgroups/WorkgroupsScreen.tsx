@@ -430,7 +430,8 @@ function PlacementLine({ org, devices }: { readonly org: string; readonly device
       : [name(placement.device_id, hint), ...(placement.vm_id === null ? [] : [placement.vm_id])].join(' · ');
   return (
     <span data-testid="workgroups.item.placement" data-device={placement?.device_id ?? ''}>
-      {t('workgroups.placement.line', { device: text })}
+      {/* the column's head names what the cell holds: the device (or "Automatic") without a prefix */}
+      {text}
       {devices.stale && <span data-testid="workgroups.item.stale">{` · ${t('workgroups.placement.stale')}`}</span>}
       {devices.vmPerTask && (
         <span data-testid="workgroups.item.vm_per_task">{` · ${t('workgroups.placement.vm_per_task')}`}</span>
@@ -771,7 +772,7 @@ export function WorkgroupsScreen() {
   }
   const admin = canManage(state, userId);
   const close = () => setOpen(null);
-  // the prototype's head: "Create workgroup" the one primary action, "Rename organization" the secondary one beside it
+  // the prototype's head: "Rename organization" and "Create workgroup" as its outlined pair of buttons
   const tools = admin ? (
     <>
       <button
@@ -784,7 +785,7 @@ export function WorkgroupsScreen() {
       </button>
       <button
         type="button"
-        className={PRIMARY}
+        className={BUTTON}
         aria-haspopup="dialog"
         onClick={() => setOpen({ kind: 'create' })}
         data-testid="workgroups.create.open"
