@@ -69,6 +69,7 @@ AREAS: dict[ModuleType, list[str]] = {
         "mainagents",
         "me",
         "mergepolicy",
+        "merging",
         "methods",
         "milestones",
         "model_credentials",

@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-merge-freeze-put.response.json",
+  "title": "PUT /v1/orgs/{org}/merge-freeze response",
+  "description": "Body of a successful response to PUT /v1/orgs/{org}/merge-freeze (ADR-1660): the freeze after the change.",
+  "$ref": "objects.json#/$defs/merge_freeze"
+}

@@ -566,6 +566,11 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "auto_merge_state": (Kept(WG, ("wg_id", "epoch", "tag")),),
         # the merge orders of a person (ADR-1433, 20261216200512_auto_merge_orders): ended, never deleted
         "auto_merge_order": (Kept(WG, ("id",)),),
+        # merge grants, merge requests and the merge freeze (ADR-1660, 20261218170000_merge_requests): a grant is
+        # revoked and a request ends, never deleted; the freeze of an organization is overwritten by its next change
+        "merge_grant": (Kept(WG, ("id",)),),
+        "merge_request": (Kept(WG, ("id",)),),
+        "merge_freeze": (Kept(ORG, ("org_id",)),),
         # auto-fix of conflicts (ADR-1088, 20261214082911_pr_auto_fix): the setting of a pull request, overwritten by
         # a person's next change, and the hub's orders, which end by their state (autofix/store.py)
         "pr_fix_setting": (Kept(ORG, ("pull_id",)),),

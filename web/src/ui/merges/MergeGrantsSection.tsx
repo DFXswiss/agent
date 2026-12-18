@@ -9,7 +9,7 @@
 // A grant for a release base (`staging`, `main`) is a release grant, said so beside the form.
 import { useCallback, useEffect, useId, useState } from 'react';
 import { type GrantList, listGrants, loadFreeze, revokeGrant, setFreeze, setGrant } from '../../core/merges/api';
-import { FREEZE_REASON_MAX, isBranch, isReleaseBase, type MergeFreeze, type MergeGrant } from '../../core/merges/model';
+import { isBranch, isReleaseBase, type MergeFreeze, type MergeGrant } from '../../core/merges/model';
 import { requestErrorCode } from '../../core/requests/client';
 import { NameWithId } from '../calm/NameWithId';
 import { OVERVIEW_LIMIT, OverviewList } from '../calm/Overview';
@@ -232,9 +232,7 @@ function GrantForm({
 function Freeze({ org, manage }: { readonly org: string; readonly manage: boolean }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
-  const id = useId();
   const [freeze, setFreezeState] = useState<Load<MergeFreeze>>({ kind: 'loading' });
-  const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -252,8 +250,7 @@ function Freeze({ org, manage }: { readonly org: string; readonly manage: boolea
     setBusy(true);
     setFailed(null);
     try {
-      setFreezeState({ kind: 'ready', value: await setFreeze(app.tasks, org, frozen, reason.trim() || null) });
-      setReason('');
+      setFreezeState({ kind: 'ready', value: await setFreeze(app.tasks, org, frozen) });
     } catch (caught) {
       setFailed(requestErrorCode(caught));
     } finally {
@@ -283,34 +280,16 @@ function Freeze({ org, manage }: { readonly org: string; readonly manage: boolea
       <p role="status" className={`text-sm ${frozen ? 'text-red-800' : 'text-gray-800'}`}>
         {t(frozen ? 'merge.freeze.on' : 'merge.freeze.off')}
       </p>
-      {frozen && freeze.value.reason !== null && (
-        <p className="text-sm" data-testid="merge.freeze.reason">
-          {t('merge.freeze.reason', { reason: freeze.value.reason })}
-        </p>
-      )}
       {manage && (
-        <>
-          <label className="flex flex-col gap-1 text-sm" htmlFor={`${id}-reason`}>
-            {t('merge.freeze.reason.label')}
-            <input
-              id={`${id}-reason`}
-              className={FIELD}
-              value={reason}
-              maxLength={FREEZE_REASON_MAX}
-              onChange={(event) => setReason(event.target.value)}
-              data-testid="merge.freeze.reason.input"
-            />
-          </label>
-          <button
-            type="button"
-            className={BUTTON}
-            disabled={busy}
-            onClick={() => void change(!frozen)}
-            data-testid="merge.freeze.toggle"
-          >
-            {t(frozen ? 'merge.freeze.unset' : 'merge.freeze.set')}
-          </button>
-        </>
+        <button
+          type="button"
+          className={BUTTON}
+          disabled={busy}
+          onClick={() => void change(!frozen)}
+          data-testid="merge.freeze.toggle"
+        >
+          {t(frozen ? 'merge.freeze.unset' : 'merge.freeze.set')}
+        </button>
       )}
       {failed !== null && (
         <p role="alert" className="text-sm text-red-800" data-testid="merge.freeze.failed" data-code={failed}>

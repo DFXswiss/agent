@@ -1,7 +1,8 @@
 // The forms of merge requests, merge grants and the merge freeze as the hub serves them (ADR-1660; the clients' side in
 // contracts/changes/HUB-MERGE-REQUESTS.md; the twin of `agent_platform/mergerequests.py`). Nothing here decides: a
 // state, a reason or a right is the hub's, and a value out of form is refused as a whole (`HubError('unavailable')` at
-// the call). Fields the client does not read are kept, because the hub's schemas of ADR-1660 are not final yet.
+// the call). Fields the client does not read are kept, so a later field of the hub breaks no client; the hub's
+// contract is contracts/changes/ADR-1660.md.
 import { isRecord } from '../registry';
 
 export const LIVE_STATES = ['queued', 'running'] as const;
@@ -28,7 +29,12 @@ export const REASONS = [
   'policy_changed',
   'assessment_failed',
   'assessment_unavailable',
-  'executor_unavailable',
+  'switch_off',
+  'order_ended',
+  'pull_unknown',
+  'lease_expired',
+  'unclear',
+  'github_refused',
   'attempts_exhausted',
   'cancelled',
 ] as const;
@@ -167,7 +173,7 @@ export function isMergeGrant(value: unknown): value is MergeGrant {
     isBranch(value.base) &&
     typeof value.release === 'boolean' &&
     // a release grant names only a release base, and a release base needs a release grant
-    value.release === RELEASE_BASES.includes(value.base) &&
+    value.release === isReleaseBase(value.base) &&
     orNull(value.until ?? null, isTime) &&
     isId(value.set_by) &&
     isTime(value.set_at) &&
@@ -177,26 +183,17 @@ export function isMergeGrant(value: unknown): value is MergeGrant {
   );
 }
 
-/** The merge freeze of an organization (ADR-1660 section 6). */
+/** The merge freeze of an organization (ADR-1660 section 6): on or off, who set it and when; it holds no text. */
 export interface MergeFreeze {
   readonly frozen: boolean;
-  readonly reason: string | null;
   readonly set_by: string | null;
   readonly set_at: string | null;
 }
 
 export function isMergeFreeze(value: unknown): value is MergeFreeze {
   if (!isRecord(value) || typeof value.frozen !== 'boolean') return false;
-  const reason = value.reason ?? null;
-  return (
-    (reason === null || (typeof reason === 'string' && reason.length >= 1 && reason.length <= FREEZE_REASON_MAX)) &&
-    orNull(value.set_by ?? null, isId) &&
-    orNull(value.set_at ?? null, isTime)
-  );
+  return orNull(value.set_by ?? null, isId) && orNull(value.set_at ?? null, isTime);
 }
-
-/** The longest reason of a freeze (`merge_freeze.reason` of ADR-1660 section 6). */
-export const FREEZE_REASON_MAX = 200;
 
 /** Whether a request still waits or runs (the live progress reads it again). */
 export const isLive = (request: Pick<MergeRequest, 'state'>): boolean =>
@@ -207,4 +204,5 @@ export const reasonKey = (code: string): string =>
   (REASONS as readonly string[]).includes(code) ? `merge.reason.${code}` : 'merge.reason.other';
 
 /** Whether `base` is a release base (ADR-1660 section 1): only a confirmation of the person, never a decision. */
-export const isReleaseBase = (base: string): boolean => RELEASE_BASES.includes(base);
+/** A release base, compared in lower case as the hub compares it (`agent_hub.merging.is_release`). */
+export const isReleaseBase = (base: string): boolean => RELEASE_BASES.includes(base.toLowerCase());
