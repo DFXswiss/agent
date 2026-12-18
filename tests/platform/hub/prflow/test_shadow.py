@@ -182,6 +182,29 @@ def test_a_moved_head_cancels_the_head_it_left_once(
     assert kinds == [("status", HEAD), ("ci_cancel", HEAD), ("status", NEXT)]
 
 
+def test_a_second_move_cancels_the_head_just_left_whatever_the_order_of_ids(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """A pass records the cancellation of the left head and the new head's intents at the same instant; the previous
+    head is never taken from that cancellation, so the second move still cancels the head it left."""
+    repo = _repo(owner)
+    third = "c" * 40
+    _pull(owner, repo, 7, head=NEXT)
+    for kind, head, ident in (("status", NEXT, UUID(int=1)), ("ci_cancel", HEAD, UUID(int=2))):
+        owner.execute(
+            "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail,"
+            " recorded_at) VALUES (%s, %s, %s, 7, %s, %s, %s, 'shadow', '{}', %s)",
+            (ident, ORG, repo, head, kind, f"{ident.int:064x}", FIXED),
+        )
+    _move(owner, repo, 7, third, FIXED + timedelta(minutes=1))
+    _facts(owner, repo, 7, third, fork=False)
+    pull = store.read_pull(owner, repo, 7)
+    assert pull is not None
+    assert pull.view.previous_head == NEXT
+    jobs.sweep(_context(hub_pool, clock))
+    assert ("ci_cancel", NEXT) in [(kind, head) for kind, head, _ in _intents(owner)]
+
+
 def test_an_unknown_fork_state_cancels_nothing(
     hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
 ) -> None:

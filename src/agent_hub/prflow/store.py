@@ -8,7 +8,8 @@
   never `tied`. `conflict` is GitHub's `conflict` for exactly the current head and base (`mergeable_current`). `fork`
   comes from the hub's own facts of the head (`hub.core_pull_facts`, ADR-1316 P5); without facts of exactly this head
   it is unknown and counts as a fork, so nothing is dispatched or cancelled on a guess. `previous_head` is the head of
-  the newest intent recorded for another head of the pull request.
+  the newest intent recorded for another head while it was current - every intent but a `ci_cancel`, which a pass
+  records for the head it left at the same instant as the new head's intents, so their order would be a guess.
 - `read_done`: what the hub recorded for the view's head (`plan.Done`). In the shadow a recorded intent counts as
   carried out when it was recorded, since nothing carries it out: `dispatched_at` and `rerun_at` are the times of the
   newest `ci_dispatch`/`ci_recover` and `ci_rerun`. `light_seen` is the reader's CI state of the head (any run).
@@ -62,7 +63,7 @@ _PULL = (
     " (SELECT (f.facts->>'fork')::boolean FROM hub.core_pull_facts f"
     "   WHERE f.repo_id = p.repo_id AND f.number = p.number AND f.head_sha = p.head_sha),"
     " (SELECT i.head_sha FROM hub.core_pull_intent i WHERE i.repo_id = p.repo_id AND i.number = p.number"
-    "   AND i.head_sha <> p.head_sha ORDER BY i.recorded_at DESC, i.id DESC LIMIT 1)"
+    "   AND i.head_sha <> p.head_sha AND i.kind <> 'ci_cancel' ORDER BY i.recorded_at DESC, i.id DESC LIMIT 1)"
     " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
     " WHERE p.repo_id = %s AND p.number = %s AND r.unlisted_at IS NULL AND r.coordinated AND r.full_name IS NOT NULL"
 )
