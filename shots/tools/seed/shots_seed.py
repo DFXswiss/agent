@@ -64,7 +64,8 @@ PEOPLE = (
 ORG_DEVICES = (
     # label, state, CPU use in percent, free VM slots of 8
     ("Studio desk", "online", 34, 5),
-    ("Build runner", "limited", 94, 1),
+    # limited: the hub warns below a tenth of the room (`agent_hub.scheduler.core.Capacity.low`), so no free slot
+    ("Build runner", "limited", 94, 0),
     ("Office Mini", "offline", 0, 8),
 )
 MODELS = ("claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5")
@@ -787,6 +788,15 @@ class ShotsSeeder(V.Seeder):  # type: ignore[misc,name-defined]
         their records derived again at the time of their last change."""
         answer = super().joined(user_id)
         assert self.org is not None
+        # write access to every workgroup (an admin only reads the others): the user may prompt, change labels and
+        # the task's agent everywhere, as the owner of a design review would
+        with self.lock:
+            self.reload_entries(self.org)
+            first = len(self.org.entries)
+            for wg in self.wgs.values():
+                if wg != self.org.wg:
+                    self.org.add("grant", self.org.founder, subject=user_id, wg=wg, access="write")
+            self.batch(self.org.founder, first)
         with self.pool.connection() as connection, connection.transaction():
             rows = connection.execute(
                 "SELECT t.id FROM hub.task t WHERE t.org_id = %s AND t.state <> 'closed' ORDER BY t.id", (self.org.id,)
