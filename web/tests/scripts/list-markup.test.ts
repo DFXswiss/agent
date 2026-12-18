@@ -495,8 +495,8 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/screens/home/people/PeopleView.tsx': {
     count: 1,
     reason:
-      'the five counters of one person row (closed list); the first ten rows of the start page are the calm ' +
-      'overview list (`OverviewList`), the full list of the sub-page the shared WindowedList',
+      'the five counters of one person row (closed list); the rows themselves are the shared WindowedList of the ' +
+      'sub-page `/o/:org/people`',
   },
   'src/ui/screens/home/people/AgentList.tsx': {
     count: 1,

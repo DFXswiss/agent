@@ -1,8 +1,8 @@
 // U-WEB-ui-start-net-free (06-web.md section 4.0, ADR-1189): the start page `/o/:org` while the hub has the switch
 // `start_net_free` on – the prototype's Home (owner, 2026-12-17): the head, the organization card, the compact card
 // "Model availability" (the workspace's share with its bar, the usable ones, the trend of 24 hours) from the hub answer
-// "My subscriptions" reads, "Waiting for you" and "My tasks", then the devices' part and the overview of the tasks as
-// the hub's numbers; a user without a subscription, a failed read with "Reload", the loading state and a locked session
+// "My subscriptions" reads, "Waiting for you" and "My tasks", the one link to the situations ("Situations"), then the
+// devices' part; a user without a subscription, a failed read with "Reload", the loading state and a locked session
 // as on "My subscriptions"; off, the route shows the situation view of before. The tests set the switch themselves
 // (never the shipped value). uPlot is replaced here as in `subscription-history.test.tsx`.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -17,8 +17,6 @@ import { KIND } from '../../src/core/subscriptions/subscriptions';
 import { START_DEVICE_CAPACITY } from '../../src/core/monitoring/start-switch';
 import { DEVICE_CAPACITY_CHARTS, START_NET_FREE, WORK_MANAGEMENT } from '../../src/core/work/features';
 import { preloadScreens } from '../../src/ui/lazy/screen';
-import { START_MORE, START_TILES } from '../../src/ui/screens/home/NetFreeTasks';
-import { MORE_TILES, SUMMARY_TILES } from '../../src/ui/screens/home/Overview';
 import { StartScreen } from '../../src/ui/screens/home/routes';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
@@ -96,21 +94,6 @@ const COUNTERS = {
   open_result: 7,
   open_todo: 8,
   open_total: 45,
-};
-
-/** The number each figure shows: the hub's counter of its situation, "Needs a decision" with the hub's 2 subscriptions
- *  that need their owner (`subscription_requests`). */
-const SHOWN: Readonly<Record<string, string>> = {
-  answer: '1',
-  person: '2',
-  merge: '3',
-  decision: '6',
-  stuck: '5',
-  result: '7',
-  paused: '6',
-  todo: '8',
-  working: '9',
-  done: '11',
 };
 
 /** The course the hub gives for the window asked for: every step, the newest two measured; without a figure (`null`, a
@@ -358,8 +341,8 @@ describe('the start page of net free', () => {
     for (const gone of ['overview', 'attention.compose', 'agents.switch', 'home.subscriptions'])
       expect(screen.queryByTestId(gone)).toBeNull();
     // the links of the page: "Capture task" and "New task with agent" of the head, the members of the organization
-    // card, the subscriptions of the card "Model availability", the reader's own tasks of the card "My tasks", and the numbers of the situations behind "More
-    // situations", each to its sub-page - nothing else (the rows of the cards link their tasks)
+    // card, the subscriptions of the card "Model availability", the reader's waiting and own tasks of the two cards,
+    // and "Situations" - nothing else (the rows of the cards link their tasks)
     const links = () =>
       [...page.querySelectorAll('a')].map((link) => link.getAttribute('href')!).filter((href) => !href.includes('/t/'));
     const head = [
@@ -371,13 +354,10 @@ describe('the start page of net free', () => {
       // "Waiting for you": the reader's tasks that wait or wait for the merge
       `/o/${t.org}/tasks?mine=1&overview=waiting`,
       `/o/${t.org}/tasks?mine=1`,
+      // the one way to the situations, at their sub-page
+      `/o/${t.org}/situation`,
     ];
     expect(links()).toEqual(head);
-    fireEvent.click(screen.getByTestId('home.netfree.tasks.more.toggle'));
-    expect(links()).toEqual([
-      ...head,
-      ...[...SUMMARY_TILES.slice(0, 5), ...START_MORE].map((tile) => `/o/${t.org}/situation?show=${tile}`),
-    ]);
     // "My subscriptions" shows the same share of the same answer
     await act(() => router.navigate('/subscriptions'));
     expect(await screen.findByTestId('subscriptions.overview.figure.free')).toHaveTextContent(/8,1\s%/);
@@ -619,62 +599,28 @@ describe('the card "My tasks" of the start page', () => {
 });
 
 describe('the start page of net free as the owner tidied it up (2026-12-15)', () => {
-  it('shows the overview of the tasks as the hub counted them, each number a link to its sub-page, and no task', async () => {
+  it('opens with the five task states as its one summary and leads to the situations once, showing none of them', async () => {
     const t = await world();
     start(t);
-    const tasks = await screen.findByTestId('home.netfree.tasks');
-    expect(tasks).toHaveAccessibleName('All tasks');
-    // the organization card of the DFX Work design stands above the situations: its tiles are the five task states
-    expect(screen.getByTestId('home.org-card')).toBeInTheDocument();
-    // no summary of figures on the page (net free is the compact card's); the situations stand behind one closed
-    // control, the ones that need a person first, each the hub's number of its situation as the link to its sub-page:
-    // none is left out
+    const card = await screen.findByTestId('home.org-card');
+    // the summary of the page: the five task states of the organization card (C14: at most six figures), first after
+    // the head; no other figures and no situation on the page (rule E-61: the situations have their sub-page)
+    expect(within(card).getAllByTestId(/^home\.org-card\.tile\.[a-z]+$/)).toHaveLength(5);
+    expect(screen.getByTestId('home.head').nextElementSibling).toBe(card);
     expect(screen.getByTestId('home.netfree').querySelectorAll('dl > [data-testid*=".figure."]')).toHaveLength(0);
-    expect(screen.getByTestId('home.netfree.tasks.more')).toHaveAttribute('data-open', 'false');
-    fireEvent.click(screen.getByTestId('home.netfree.tasks.more.toggle'));
-    const more = within(screen.getByTestId('home.netfree.tasks.more.panel')).getAllByTestId('home.netfree.tasks.link');
-    expect(more.map((link) => [link.dataset.tile, link.textContent])).toEqual(
-      [...START_TILES, 'result', ...MORE_TILES].map((name) => [name, SHOWN[name]]),
-    );
-    for (const name of START_TILES)
-      expect(more.find((link) => link.dataset.tile === name)).toHaveAttribute(
-        'href',
-        `/o/${t.org}/situation?show=${name}`,
-      );
-    // "Needs a decision" counts the hub's subscriptions that need their owner, as the tile of before did; a screen
-    // reader hears the situation with its number
-    expect(screen.getByRole('link', { name: 'Needs a decision: 6' })).toBeInTheDocument();
-    expect(START_MORE).toEqual(['result', ...MORE_TILES]);
-    expect(within(screen.getByTestId('home.netfree.tasks.more.panel')).getAllByRole('listitem')[5]).toHaveTextContent(
-      /^7Result ready/,
-    );
-    expect(screen.getByRole('link', { name: 'Result ready: 7' })).toHaveAttribute(
-      'href',
-      `/o/${t.org}/situation?show=result`,
-    );
-    // no single task and no list of them: no entry, no list, no person, no composer
-    for (const gone of ['attention.item', 'attention.list', 'agents.person', 'home.new', 'attention.compose'])
+    for (const gone of ['overview', 'home.netfree.tasks', 'attention.item', 'attention.list', 'agents.person'])
       expect(screen.queryAllByTestId(gone)).toHaveLength(0);
-    expect(screen.getByTestId('home.netfree').querySelectorAll('[data-calm-list]')).toHaveLength(0);
-    // a number leads to the sub-page that lists the tasks of its situation
-    fireEvent.click(screen.getByRole('link', { name: 'Stuck: 5' }));
+    for (const gone of ['home.new', 'attention.compose']) expect(screen.queryAllByTestId(gone)).toHaveLength(0);
+    // "Situations": the one quiet link to them, after the cards
+    const situations = screen.getByTestId('home.situations');
+    expect(situations).toHaveTextContent(/^Situations$/);
+    expect(situations).toHaveAttribute('href', `/o/${t.org}/situation`);
+    expect(screen.getAllByTestId('home.situations')).toHaveLength(1);
+    expect(
+      screen.getByTestId('home.card.mine').compareDocumentPosition(situations) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    fireEvent.click(situations);
     expect(await screen.findByTestId('situation')).toBeInTheDocument();
-  });
-
-  it('says "–" and the scope while the counters of the tasks are not there', async () => {
-    const t = await world();
-    t.client.on(ACROSS, () => {
-      throw new HubError('unavailable', 503);
-    });
-    start(t);
-    await screen.findByTestId('home.availability.free');
-    await waitFor(() => expect(t.client.of(ACROSS).length).toBeGreaterThan(0));
-    fireEvent.click(screen.getByTestId('home.netfree.tasks.more.toggle'));
-    for (const link of screen.getAllByTestId('home.netfree.tasks.link')) {
-      expect(link).toHaveTextContent(/^–$/);
-      expect(link).toHaveAttribute('data-count', '');
-    }
-    expect(screen.getByRole('link', { name: 'Waiting for an answer: –' })).toBeInTheDocument();
   });
 
   it('leaves the chart with its range, preview, milestones and data table to "My subscriptions"', async () => {
@@ -780,16 +726,13 @@ describe('the start page of net free as the owner tidied it up (2026-12-15)', ()
 });
 
 describe('the switch of the start page', () => {
-  it('shows the situation view of before while the hub has it off, and follows the hub', async () => {
+  it('shows Home with its composer while the hub has it off, and follows the hub', async () => {
     const t = await world({ on: false });
     start(t);
     expect(await screen.findByTestId('home.screen')).toBeInTheDocument();
     expect(screen.queryByTestId('home.netfree')).toBeNull();
-    // the page of before as it was: its overview with the tiles as switches, its heading in sight, its link to "My
-    // subscriptions", and none of the start page of net free
-    expect(await screen.findByTestId('overview')).toBeInTheDocument();
-    // the organization card of the design, then the situations as switches behind "More situations", "Result ready"
-    // among them
+    // Home with its composer ("New task with agent" opens it on the page), the organization card first
+    expect(screen.getByTestId('home.new')).toBeInTheDocument();
     expect(screen.getByTestId('home.org-card')).toBeInTheDocument();
     // the prototype's Home always shows "Model availability": here as well, after the organization card
     const availability = await screen.findByTestId('home.availability');
@@ -797,13 +740,13 @@ describe('the switch of the start page', () => {
       screen.getByTestId('home.org-card').compareDocumentPosition(availability) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(await within(availability).findByTestId('home.availability.free')).toHaveTextContent('8.1% free');
-    fireEvent.click(screen.getByTestId('overview.more.toggle'));
-    expect(screen.getByTestId('overview.count.answer').tagName).toBe('BUTTON');
-    expect(screen.getByTestId('overview.count.result').tagName).toBe('BUTTON');
+    // the situations at their sub-page, linked once, as on the start page of net free
+    expect(screen.queryByTestId('overview')).toBeNull();
+    expect(screen.getByTestId('home.situations')).toHaveAttribute('href', `/o/${t.org}/situation`);
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Home$/);
     expect(screen.getByRole('heading', { level: 1 })).not.toHaveClass('sr-only');
-    expect(screen.getByTestId('home.subscriptions')).toHaveAttribute('href', '/subscriptions');
-    expect(screen.queryByTestId('home.netfree.tasks')).toBeNull();
+    expect(screen.getByTestId('home.availability.subscriptions')).toHaveAttribute('href', '/subscriptions');
+    expect(screen.queryByTestId('home.subscriptions')).toBeNull();
     act(() => switchTo(t, true));
     expect(await screen.findByTestId('home.netfree')).toBeInTheDocument();
     expect(screen.queryByTestId('home.screen')).toBeNull();

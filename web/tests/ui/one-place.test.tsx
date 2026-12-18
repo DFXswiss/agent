@@ -60,10 +60,6 @@ const VIEWS: Readonly<Record<string, string>> = {
   AddSubscription: 'src/ui/subscriptions/SubscriptionManager.tsx',
   AddSeveral: 'src/ui/subscriptions/SubscriptionManager.tsx',
   SubscriptionRequests: 'src/ui/screens/home/HomeScreen.tsx',
-  PeopleView: 'src/ui/screens/home/HomeScreen.tsx',
-  // the numbers of the situations while the start page of net free is on (ADR-1189 section 9): on that page only; the
-  // landing page of the tasks renders no second form of them (`LINKS` keeps it from linking their sub-pages)
-  NetFreeTasks: 'src/ui/screens/home/NetFreeScreen.tsx',
   // the user's Telegram bot (its state, the linked accounts, the link and the notice): the section "Telegram" on
   // "Connections" only; the chat shows at most the mark "via Telegram" of a prompt, no view of the bot
   TelegramView: 'src/ui/settings/sections/telegram/index.tsx',
@@ -284,17 +280,11 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'for you", "Finished today") - one table, the same cells',
   },
   ElsewhereList: {
-    modules: [
-      'src/ui/screens/home/HomeScreen.tsx',
-      'src/ui/screens/home/Overview.tsx',
-      'src/ui/screens/home/people/PeopleScreen.tsx',
-    ],
+    modules: ['src/ui/screens/home/Overview.tsx', 'src/ui/screens/home/people/PeopleScreen.tsx'],
     reason:
-      "the other organizations with tasks of a situation and the hub's number of each: beside the tiles of the start " +
-      'page, and on the sub-page of the situation while the start page of net free shows the numbers of the ' +
-      'situations without the other organizations (ADR-1189) - one ' +
-      'component, the same counters, never both at once; likewise the other organizations with open tasks of the ' +
-      'view by person, on the sub-page of every person while the start page of net free is on',
+      "the other organizations with tasks of a situation and the hub's number of each, beside the tiles of the " +
+      'situations on their sub-page; likewise the other organizations with open tasks on the sub-page of every ' +
+      'person - one component, the same counters, never both on one page',
   },
   // the answer form of an attention record (`screens/home/Actions.tsx`): the controls of the next step of a task
   Actions: {
@@ -604,26 +594,25 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   // the one place of the milestones (ADR-1049 section 9): the line on Home, and the addresses of their own pages
   // (`milestonePath`, which the task's tab "Details" uses for its links)
   '/o/:org/milestones': ['src/ui/screens/home/MilestoneLine.tsx', 'src/ui/screens/milestones/parts.tsx'],
-  // the tasks of one tile of an organization's start page (`?show=`, the one place of that list; with the start page
-  // of net free on, the start page leads such an address to its situation sub-page): the other organizations of the
-  // overview and the paused tasks of an organization on "My subscriptions" (ADR-1148 section 7.3)
-  '/o/:org?show=': ['src/ui/screens/home/Overview.tsx', 'src/ui/subscriptions/UrgencyHolds.tsx'],
-  // every task of one situation (the sub-page of the start page's situation view): "Show all {n}" of the start page's
-  // list and the other organizations of its sub-page (`HomeScreen.tsx`); while the start page of net free is on
-  // (ADR-1189), whose page lists no task, the start page's redirect of an address of before (`?show=`) and the numbers
-  // of its overview of the tasks (`NetFreeTasks`, ADR-1189 section 9) – the one place of these numbers, so the landing
-  // page of the tasks links no situation (rule E-61)
+  // an address of the situation view of before (`?show=`): Home leads it to the sub-page of that situation; the paused
+  // tasks of an organization on "My subscriptions" (ADR-1148 section 7.3)
+  '/o/:org?show=': ['src/ui/subscriptions/UrgencyHolds.tsx'],
+  // the situations and every task of one of them (their one place, rule E-61): "Situations" of Home in either form
+  // (`HomeScreen.tsx`, `NetFreeScreen.tsx`) and Home's redirect of an address of before (`?show=`), and the other
+  // organizations of their overview (`Overview.tsx`); the landing page of the tasks links no situation
   '/o/:org/situation': [
     'src/ui/screens/home/HomeScreen.tsx',
     'src/ui/screens/home/NetFreeScreen.tsx',
-    'src/ui/screens/home/NetFreeTasks.tsx',
+    'src/ui/screens/home/Overview.tsx',
   ],
-  // every person with open main agents: "Show all {n}" of the start page's view "By person" (`HomeScreen.tsx`); while
-  // the start page of net free is on (ADR-1189), the link "By person" of the Tasks page and the start
-  // page's redirect of `?by=person`, and the other organizations of its sub-page (`PeopleScreen.tsx`)
+  // every person with open main agents: "By person" of the situations and Home's redirect of `?by=person`
+  // (`HomeScreen.tsx`, `NetFreeScreen.tsx`), the other organizations of the situations' overview (`Overview.tsx`) and
+  // of its own sub-page (`PeopleScreen.tsx`), and, while the start page of net free is on (ADR-1189), the link "By
+  // person" of the Tasks page
   '/o/:org/people': [
     'src/ui/screens/home/HomeScreen.tsx',
     'src/ui/screens/home/NetFreeScreen.tsx',
+    'src/ui/screens/home/Overview.tsx',
     'src/ui/screens/home/people/PeopleScreen.tsx',
     'src/ui/screens/tasks/OverviewScreen.tsx',
   ],

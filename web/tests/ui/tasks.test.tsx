@@ -1167,9 +1167,8 @@ describe('task list and home', () => {
       ...orgs,
       byId: { ...orgs.byId, [t.org]: { ...orgs.byId[t.org]!, log: null } },
     }));
-    // "Finished today" links the default workgroup's tasks; "New task" (the composer and its context line) is opened
-    // by the address
-    mount(t, [{ path: '/o/:org', element: <HomeScreen /> }], `/o/${t.org}?show=done&new=1`);
+    // "New task" (the composer and its context line) is opened by the address
+    mount(t, [{ path: '/o/:org', element: <HomeScreen /> }], `/o/${t.org}?new=1`);
     expect(screen.getByTestId('home.loading')).toBeInTheDocument();
     await t.world.batch(t.ada, [{ type: 'wg_create', wg: '0190f000-0000-7000-8000-00000000000a', epoch: 1 }]);
     act(() => setLog(t.store, t.org, t.world.log!));
@@ -1181,7 +1180,6 @@ describe('task list and home', () => {
     ]);
     fireEvent.change(select, { target: { value: '0190f000-0000-7000-8000-00000000000a' } });
     expect(select).toHaveValue('0190f000-0000-7000-8000-00000000000a');
-    expect(screen.getByTestId('home.all-tasks')).toHaveAttribute('href', `/o/${t.org}/w/${t.wg}`);
     act(() => setLog(t.store, t.org, log));
     expect(select).toHaveValue(t.wg);
     act(() => t.store.update('me', (me) => ({ ...me, userId: 'someone-else' })));

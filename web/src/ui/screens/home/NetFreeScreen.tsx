@@ -3,13 +3,15 @@
 // prototype supersedes the notes of 2026-12-14 and 2026-12-15):
 //
 // - the design's head "Home" with "Capture task" and "New task with agent";
-// - the organization card with the five task states as its tiles (`OrgCard.tsx`);
+// - the organization card with the five task states as its tiles (`OrgCard.tsx`), the page's one summary (C14: five
+//   figures);
 // - "Model availability", the compact workspace figure and its trend (`ModelAvailability.tsx`, the prototype's
 //   `PROTO.modelAvailability(true)`; the full chart with its ranges and preview is the one of "My subscriptions");
 // - "Waiting for you" and "My tasks" (`HomeCards.tsx`);
-// - below the prototype's cards, while the hub has `start_device_capacity` on (ADR-1291), the devices' part
-//   (`StartDeviceCapacity`: "Devices: net free" with its charts), and the overview of the tasks (`NetFreeTasks`: the
-//   hub's numbers of the situations behind "More situations", each a link to its sub-page).
+// - one quiet line with "Situations", the way to the hub's situations of the open tasks at their sub-page
+//   (`/o/:org/situation`, `HomeSituationScreen`); they are not shown here a second time (rule E-61);
+// - below, while the hub has `start_device_capacity` on (ADR-1291), the devices' part (`StartDeviceCapacity`:
+//   "Devices: net free" with its charts).
 //
 // The figures of "Model availability" come from the reads "My subscriptions" makes, with the same rights
 // (`useSubscriptionsRead`: `GET /v1/me/subscriptions` and `/v1/me/subscriptions/summary`, the course of 24 hours); a
@@ -27,7 +29,6 @@ import { StartDeviceCapacity } from '../monitoring/StartDeviceCapacity';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { HEAD_BUTTON, HEAD_PRIMARY, HomeCards } from './HomeCards';
 import { ModelAvailability, useAvailabilityRead } from './ModelAvailability';
-import { NetFreeTasks } from './NetFreeTasks';
 import { OrgCard } from './OrgCard';
 import '../../../core/i18n/lazy/tickets';
 
@@ -89,8 +90,18 @@ export function HomeNetFreeScreen() {
       {view.state !== null && view.userId !== null && (
         <HomeCards org={org} state={view.state} userId={view.userId} directory={directory} now={now} />
       )}
+      {/* "Situations": the one way to the hub's situations of the open tasks, at their sub-page; they are not shown
+          here a second time (the five task states are the page's summary, rule E-61) */}
+      <div className="flex min-w-0 flex-wrap items-center gap-x-6" data-testid="home.links">
+        <Link
+          className="flex min-h-11 items-center text-sm text-blue-800 hover:underline"
+          to={`/o/${encodeURIComponent(org)}/situation`}
+          data-testid="home.situations"
+        >
+          {t('home.situations')}
+        </Link>
+      </div>
       {devices && <StartDeviceCapacity org={org} />}
-      <NetFreeTasks org={org} />
     </main>
   );
 }

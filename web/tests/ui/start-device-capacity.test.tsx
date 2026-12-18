@@ -83,10 +83,10 @@ describe('the device capacity on the start page', () => {
     const devices = await screen.findByTestId('home.devices');
     expect(within(devices).getByTestId('home.devices.heading')).toHaveTextContent('Geräte: netto frei');
     expect(devices).toHaveAccessibleName('Geräte: netto frei');
-    // below the subscriptions, above the overview of the tasks
+    // below the subscriptions and the link to the situations, the last part of the page
     expect(subscriptions.compareDocumentPosition(devices) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    const tasks = screen.getByTestId('home.netfree.tasks');
-    expect(devices.compareDocumentPosition(tasks) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const situations = screen.getByTestId('home.situations');
+    expect(situations.compareDocumentPosition(devices) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // the chart of the monitoring page, open, with its range switch; then the two hourly charts, open
     expect(await within(devices).findByTestId('monitoring.capacity')).toHaveAttribute('data-range', '24h');
     expect(within(devices).queryByTestId('monitoring.capacity.disclosure')).toBeNull();
@@ -192,7 +192,7 @@ describe('the device capacity on the start page', () => {
     ]) {
       const t = await world(features);
       const { router } = open(t);
-      await screen.findByTestId('home.netfree.tasks');
+      await screen.findByTestId('home.situations');
       expect(screen.queryByTestId('home.netfree.heading')).toBeNull();
       expect(screen.queryByTestId('home.devices')).toBeNull();
       expect(t.client.of(HOURS)).toHaveLength(0);
@@ -207,7 +207,7 @@ describe('the device capacity on the start page', () => {
     const t = await world(ALL_ON);
     setLog(t.store, t.org, null as never);
     open(t);
-    await screen.findByTestId('home.netfree.tasks');
+    await screen.findByTestId('home.situations');
     expect(screen.getByTestId('home.availability')).toBeInTheDocument();
     expect(screen.queryByTestId('home.devices')).toBeNull();
     expect(t.client.of(HOURS)).toHaveLength(0);

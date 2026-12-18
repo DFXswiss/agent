@@ -36,6 +36,7 @@
   "card.mine": "Meine Tasks",
   "card.mine.empty": "Du hast hier keine Tasks.",
   "new-agent": "Neuer Task mit Agent",
+  "situations": "Situationen",
   "availability.free": "{percent} frei",
   "availability.none": "Noch keine Messungen des Workspace.",
   "availability.usable": "{n} von {total} Abos nutzbar",

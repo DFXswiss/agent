@@ -1,4 +1,5 @@
-// The one overview of the tasks at the top of the start page (06-web.md section 4.0, `core/attention/tiles.ts`): over
+// The one overview of the situations of the tasks, at the top of their sub-page `/o/:org/situation` (06-web.md section
+// 4.0, `core/attention/tiles.ts`; Home shows the five task states instead, `OrgCard.tsx`): over
 // every organization of the user and every workgroup they read, one set of tiles with one way of counting – one per
 // situation of the open tasks (HOT-53), their sum "open", and beside them "Finished today". As a calm page (ADR-796
 // C14) the summary shows the six situations that need a person as figures (the building block `Overview` of
@@ -180,13 +181,15 @@ export interface OverviewProps {
   readonly requests?: number;
   /** Further links of the head (the page's link to the user's AI subscriptions). */
   readonly links?: ReactNode;
+  /** The situations stand open (their own sub-page, where they are the switch of its list). */
+  readonly open?: boolean;
 }
 
 /**
  * The hub's counters over every org of the user (`attention.across`), kept current: read when shown, after every batch
  * of `attention` frames of the shown org's live channel, after every reconnect and every `OTHER_ORGS_MS` for the other
- * orgs – at most once a second (`refreshAcross`). The overview reads them, and while the start page of net free is on
- * (ADR-1189) its overview of the tasks (`NetFreeTasks`) and the sub-page of a situation do.
+ * orgs – at most once a second (`refreshAcross`). The overview on the sub-page of the situations reads them, and the
+ * organization card of Home its number of open tasks (`OrgCard.tsx`).
  */
 export function useAcross(): AttentionAcross | null {
   const { app } = useAppEnv();
@@ -254,7 +257,7 @@ export function ElsewhereList({
  * shown), the link to the open tasks by responsible person while the hub has work management on and the page's
  * further links. Nothing of the summary of before is removed: its six figures stand behind the same control.
  */
-export function Overview({ org, show, onShow, by, onBy, requests = 0, links }: OverviewProps) {
+export function Overview({ org, show, onShow, by, onBy, requests = 0, links, open = false }: OverviewProps) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const across = useAcross();
@@ -264,7 +267,7 @@ export function Overview({ org, show, onShow, by, onBy, requests = 0, links }: O
   const countOf = (name: Tile): number | null => tileCount(name, counts, requests);
   const tile = (name: Tile): TileProps => ({ name, count: countOf(name), pressed: pressed(name), onShow });
   // "More situations" stands open while a situation other than the first one is shown
-  const opened = by === 'situation' && show !== FIRST_TILE;
+  const opened = open || (by === 'situation' && show !== FIRST_TILE);
   return (
     <section className="flex min-w-0 flex-col gap-2" aria-label={t('attention.overview.label')} data-testid="overview">
       <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1" data-testid="overview.counts">
@@ -305,7 +308,9 @@ export function Overview({ org, show, onShow, by, onBy, requests = 0, links }: O
         across={across}
         count={(summary) => (by === 'person' ? summary.open_total : summary[TILE_FIELD[show]])}
         to={(other) =>
-          by === 'person' ? `/o/${encodeURIComponent(other)}` : `/o/${encodeURIComponent(other)}?show=${show}`
+          by === 'person'
+            ? `/o/${encodeURIComponent(other)}/people`
+            : `/o/${encodeURIComponent(other)}/situation?show=${show}`
         }
       />
     </section>

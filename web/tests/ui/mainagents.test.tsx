@@ -4,7 +4,7 @@
 // with handles, "triggered by" and a child's own identity), unreadable workgroups, errors, reconnects and the windows
 // of long lists; the agent name in the task header (rename, automatic name, refused input, failures) and its states
 // (loading, unverifiable); the sessions tab with handles. The Playwright specs run the same views against the hub.
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -21,7 +21,7 @@ import { setLog } from '../../src/core/store/slices/orgs';
 import { putSession, putTasks, type SessionRow, type TaskRow } from '../../src/core/store/slices/tasks';
 import { AgentName } from '../../src/ui/agents/AgentName';
 import { I18nProvider } from '../../src/ui/i18n';
-import { HomeScreen } from '../../src/ui/screens/home/HomeScreen';
+import { HomeScreen, HomeSituationScreen } from '../../src/ui/screens/home/HomeScreen';
 import { HomePeopleScreen } from '../../src/ui/screens/home/people/PeopleScreen';
 import { TaskAgent } from '../../src/ui/screens/task/TaskAgent';
 import { AppEnvProvider } from '../../src/ui/shell/context';
@@ -67,6 +67,7 @@ function mountHome(t: TaskWorld, query = '?by=person') {
   const router = createMemoryRouter(
     [
       { path: '/o/:org', element: <HomeScreen /> },
+      { path: '/o/:org/situation', element: <HomeSituationScreen /> },
       { path: '/o/:org/people', element: <HomePeopleScreen /> },
       { path: '*', element: <p data-testid="elsewhere">elsewhere</p> },
     ],
@@ -145,24 +146,21 @@ function openDetail(row: HTMLElement): void {
 }
 
 describe('switch', () => {
-  it('groups the situation by situation or by person and keeps the choice in the URL', async () => {
+  it('leads from the situations to every person, and an address of the view by person there as well', async () => {
     const t = await world((w) => [person(w.me.id)]);
-    const router = mountHome(t, '');
+    const router = mountHome(t, '/situation');
     const toggle = await screen.findByTestId('agents.switch');
     expect(toggle).toHaveAttribute('data-by', 'situation');
     expect(screen.getByTestId('agents.switch.situation')).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByTestId('attention.group.situation:answer')).toBeInTheDocument();
-    expect(screen.queryByTestId('agents.people')).toBeNull();
+    expect(screen.queryByTestId('agents.person')).toBeNull();
     fireEvent.click(screen.getByTestId('agents.switch.person'));
-    expect(router.state.location.search).toBe('?by=person');
-    expect(screen.getByTestId('agents.switch')).toHaveAttribute('data-by', 'person');
-    // the tiles of the one overview stay, the list gives way to the people
-    expect(screen.getByTestId('overview.counts')).toBeInTheDocument();
-    expect(screen.queryByTestId('attention.group.situation:answer')).toBeNull();
+    expect(router.state.location.pathname).toBe(`/o/${t.org}/people`);
     await waitFor(() => expect(screen.getAllByTestId('agents.person')).toHaveLength(1));
-    fireEvent.click(screen.getByTestId('agents.switch.situation'));
-    expect(router.state.location.search).toBe('');
-    expect(screen.getByTestId('attention.group.situation:answer')).toBeInTheDocument();
+    cleanup();
+    // the view by person of Home before (`?by=person`) is the page of every person now
+    const former = mountHome(t);
+    expect(former.state.location.pathname).toBe(`/o/${t.org}/people`);
+    await waitFor(() => expect(screen.getAllByTestId('agents.person')).toHaveLength(1));
   });
 });
 
@@ -192,9 +190,9 @@ describe('people', () => {
     expect(within(anna).getByTestId('agents.person.count.working')).toHaveTextContent('1');
     expect(within(anna).getByTestId('agents.person.count.subagents')).toHaveTextContent('3');
     expect(anna).toHaveTextContent('2 agents1 waiting for a decision0 stuck1 running3 helpers active');
-    // four people: all of them are shown, so nothing leads on
-    expect(screen.getByTestId('agents.people.list')).toHaveAttribute('data-calm-list');
-    expect(screen.queryByTestId('agents.people.overview.more')).toBeNull();
+    // the page of every person: all four in its list
+    expect(screen.getByTestId('home.people')).toHaveAttribute('data-calm-page', 'full-list');
+    expect(screen.getByTestId('home.people.count')).toHaveTextContent('4 entries');
   });
 
   it('says when nobody has an open agent, reports a failed load and loads again after a reconnect', async () => {
@@ -406,9 +404,9 @@ describe("a person's agents", () => {
     });
     await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/people/agents`).length).toBe(2));
     expect(within(personRow(t.me.id)).getByTestId('agents.person.toggle')).toHaveAttribute('aria-expanded', 'true');
-    // the view is mounted anew (here: by situation and back)
-    fireEvent.click(screen.getByTestId('agents.switch.situation'));
-    fireEvent.click(screen.getByTestId('agents.switch.person'));
+    // the view is mounted anew
+    cleanup();
+    mountHome(t);
     await waitFor(() => expect(screen.getAllByTestId('agents.person')).toHaveLength(2));
     expect(within(personRow(t.me.id)).getByTestId('agents.person.toggle')).toHaveAttribute('aria-expanded', 'true');
     expect(within(personRow(ANNA)).getByTestId('agents.person.toggle')).toHaveAttribute('aria-expanded', 'false');
@@ -472,63 +470,37 @@ describe('windows', () => {
   }
   const shownOwners = () => screen.getAllByTestId('agents.person').map((node) => node.dataset.owner);
 
-  it('show the first ten people on the start page and "Show all {n}" once the hub delivered them all', async () => {
+  it('list every person the hub delivered on the page of every person, in the shared windowed list', async () => {
     const t = await world();
     paged(t, 12);
     const router = mountHome(t);
-    await waitFor(() => expect(screen.getAllByTestId('agents.person')).toHaveLength(10));
-    expect(shownOwners()).toEqual(owners.slice(0, 10));
-    expect(screen.getByTestId('agents.people')).toHaveAttribute('data-total', '12');
-    // a landing page: a plain list of at most ten rows, without a window, paging or a control of a windowed list
-    const list = screen.getByTestId('agents.people.list');
-    expect(list).toHaveAttribute('data-calm-list');
-    expect(list.parentElement).not.toHaveAttribute('data-list');
-    // the calm overview list (the building block): its items frame the rows, a row is the content of its item
-    expect(list.tagName).toBe('UL');
-    expect(list).toHaveAccessibleName('People and their agents');
-    const items = within(list).getAllByTestId('agents.people.overview.item');
-    expect(items).toHaveLength(10);
-    expect(items.every((item) => item.tagName === 'LI' && item.hasAttribute('data-calm-item'))).toBe(true);
-    const firstRow = screen.getAllByTestId('agents.person')[0]!;
-    expect(firstRow.parentElement).toBe(items[0]);
-    expect(firstRow.tagName).toBe('DIV');
-    expect(firstRow).not.toHaveClass('border-b');
-    expect(t.client.of(`GET /v1/orgs/${t.org}/people/agents`)).toHaveLength(1);
-    // the hub delivered every person: the link names their number (rule E-58: the plain number of its rows)
-    const all = screen.getByTestId('agents.people.overview.show-all');
-    expect(all).toHaveTextContent(/^Show all 12$/);
-    expect(all).toHaveAttribute('data-total', '12');
-    expect(all).toHaveAttribute('href', `/o/${t.org}/people`);
-    expect(screen.queryByTestId('agents.people.overview.remainder')).toBeNull();
-    // the sub-page: every person in the shell of a full list, with the way back to the start page by person
-    fireEvent.click(all);
     expect(router.state.location.pathname).toBe(`/o/${t.org}/people`);
     const page = await screen.findByTestId('home.people');
     expect(page).toHaveAttribute('data-calm-page', 'full-list');
     expect(within(page).getByTestId('home.people.title')).toHaveTextContent(/^People and their agents$/);
-    expect(within(page).getByTestId('home.people.back')).toHaveAttribute('href', `/o/${t.org}?by=person`);
-    expect(within(page).getByTestId('home.people.back')).toHaveTextContent('Home');
+    // the way back to the situations, whose switch "By person" opens the page
+    expect(within(page).getByTestId('home.people.back')).toHaveAttribute('href', `/o/${t.org}/situation`);
+    expect(within(page).getByTestId('home.people.back')).toHaveTextContent('Situations');
     await waitFor(() => expect(screen.getAllByTestId('agents.person')).toHaveLength(12));
+    expect(shownOwners()).toEqual(owners.slice(0, 12));
     expect(within(page).getByTestId('home.people.count')).toHaveTextContent('12 entries');
-    // the rows are the rows of the start page, in the shared windowed list
+    // the rows in the shared windowed list, each with its own line
     const rows = within(page).getByTestId('home.people.rows');
     expect(rows.parentElement).toHaveAttribute('data-list', 'home.people');
     expect(screen.getAllByTestId('agents.person')[0]!.tagName).toBe('DIV');
+    expect(screen.getAllByTestId('agents.person')[0]!).toHaveClass('border-b');
     expect(screen.getAllByTestId('agents.person')[0]!.parentElement).toHaveAttribute('data-key', owners[0]);
     expect(within(page).queryByTestId('home.people.rows.load-more')).toBeNull();
-    expect(within(page).queryByTestId('agents.people.overview')).toBeNull();
+    expect(t.client.of(`GET /v1/orgs/${t.org}/people/agents`)).toHaveLength(1);
   });
 
-  it('name no number of their own on the start page while the hub has a further page', async () => {
+  it('name no number of entries while the hub has a further page', async () => {
     const t = await world();
     paged(t, 120);
     mountHome(t);
-    await waitFor(() => expect(screen.getAllByTestId('agents.person')).toHaveLength(10));
-    expect(screen.getByTestId('agents.people')).toHaveAttribute('data-total', '50');
-    expect(screen.queryByTestId('agents.people.overview.show-all')).toBeNull();
-    const all = screen.getByTestId('agents.people.overview.remainder');
-    expect(all).toHaveTextContent(/^Show all people$/);
-    expect(all).toHaveAttribute('href', `/o/${t.org}/people`);
+    await waitFor(() => expect(screen.getAllByTestId('agents.person').length).toBeGreaterThan(0));
+    expect(screen.queryByTestId('home.people.count')).toBeNull();
+    expect(screen.getByTestId('home.people.rows.load-more')).toBeInTheDocument();
   });
 
   it('list every person on the sub-page: pages of the hub on request, the search by name and the order', async () => {
