@@ -1942,13 +1942,12 @@ a click on a
 counter sets that filter, a second click clears it (the tiles are also a filter of both task lists).
 They load
 again when a filter changes, when a row of the shown workgroups appears or changes its state, status, urgency or
-person, and after a reconnect; a list filtered by group loads again then too (a row frame does not carry the group); a failed request keeps
+person, and after a reconnect; a list filtered by group loads again then too (a row frame does not carry the group); a failed request keeps the last numbers and says so.
 The hub counts the five task states of the design DFX Work in the same answers: `by_work_state` (Waiting for merge `merge`, Waiting `waiting`, Running `working`, No agent `noagent`, Finished `done`) and `done_today`, the tasks closed since the start of the reader's day ("Finished today"; contracts/changes/DFX-WORK-STATES.md).
 Every row's attention record names its state as `work_state`; the client shows these values and derives and adds up none of them (E-58).
 A filter by one of the five states (the Home tiles, the status select of the filter bar) is the hub's query parameter `work_state` of the list and of the counters (filter key `work_state`); the hub decides which rows such a list holds, so a changed row does not move into it from a frame and the list loads again instead.
 Each entry of the hub's `people` names the person's open tasks per state (`by_work_state`); "Members" shows Open, Waiting and Running per person from it and adds up nothing.
 The tile "Finished today" opens the list with the hub's query parameter `done_today`, the zone of the reader's day the counters counted in (`UTC` for counters read without `tz`; filter key `done_today`, `withDoneToday`), so the list holds exactly the tasks `done_today` counts; the hub decides its rows, as for `work_state`.
-the last numbers and says so.
 "More filters" of the filter bar contains those counters and the remaining
 filters.
 Sort: latest activity (default), newest, most urgent (`order=urgency`), and by consumption
