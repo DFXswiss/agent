@@ -27,6 +27,9 @@ async function capture(page: Page, title: string, fields: { person?: string; urg
   await page.getByTestId('tickets.capture.open').click();
   const form = page.getByTestId('tickets.capture');
   await form.getByTestId('tickets.capture.title').fill(title);
+  // without an agent: the form preselects the organization's handling once read, and the default is "One session",
+  // which starts an agent (ADR-1012 section 4, 06-web.md "The dialog New task"); a to-do is the person's choice
+  await form.getByTestId('tickets.capture.handling.todo').check();
   if (fields.person !== undefined) {
     await form.getByTestId('tickets.capture.person').selectOption({ label: fields.person });
   }
