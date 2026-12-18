@@ -468,8 +468,12 @@ class Browsers:
                 await self._lose(row, vm)
                 return _blank(row.url, LOST_ERROR)
         if result.returncode == EXIT_REFUSED:
-            # the linger bound refused it (`shell.EXIT_REFUSED`, WV-48): no answer from the VM, like a time-out. No
-            # probe - the bound would refuse it as well, and each lingering call was probed when it timed out
+            # the linger bound refused it (`shell.EXIT_REFUSED`, WV-48): no answer from the VM. A probe would be refused
+            # as well, so the health pass decides: a VM whose alarm it raised (silent for `UNRESPONSIVE_SECONDS`,
+            # `WorkVms.unheard`) is lost like after a failed probe; any other is busy and answers like a time-out
+            if vm.id in self.workvms.alerted:
+                await self._lose(row, vm)
+                return _blank(row.url, LOST_ERROR)
             return _blank(row.url, TIMEOUT_ERROR)
         if not await self._probe(vm, PROBE_TIMEOUT):
             await self._lose(row, vm)
