@@ -1232,6 +1232,7 @@
   "runner/github/test_push.py": 14.9,
   "runner/github/test_quota_app_reads.py": 94.1,
   "runner/github/test_reach.py": 8.5,
+  "runner/github/test_readable_answers.py": 3.7,
   "runner/github/test_ready_rule.py": 28.5,
   "runner/github/test_rebase.py": 0.2,
   "runner/github/test_rebase_pipeline.py": 7.8,
