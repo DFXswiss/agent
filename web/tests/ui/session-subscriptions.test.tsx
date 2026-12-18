@@ -41,6 +41,24 @@ async function page(subscriptions: unknown): Promise<TaskWorld> {
   return t;
 }
 
+describe('the cards of the session page (the DFX Work design)', () => {
+  it('shows the overview tiles, the subscriptions beside the work VM, and no maximum width', async () => {
+    await page(undefined);
+    const overview = await screen.findByTestId('session.overview');
+    expect(overview).toHaveAccessibleName('Overview');
+    for (const tile of ['state', 'device', 'model', 'tokens', 'cost', 'runtime']) {
+      expect(screen.getByTestId(`session.tile.${tile}`)).toBeInTheDocument();
+    }
+    expect(screen.getByTestId('session.tile.state')).toHaveTextContent('Working');
+    const card = screen.getByTestId('session.subscriptions.card');
+    expect(card).toHaveAccessibleName('Subscriptions');
+    expect(card).toContainElement(screen.getByTestId('session.subscriptions'));
+    // the pair stands in one row where both fit
+    expect(card.parentElement).toContainElement(screen.getByTestId('workvm.panel'));
+    expect(screen.getByTestId('session.screen').className).not.toContain('max-w');
+  });
+});
+
 describe('the subscriptions of a session', () => {
   it('names the subscription in use now with its figures', async () => {
     await page({

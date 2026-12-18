@@ -31,5 +31,15 @@
   "orchestrator.label": "Eine Session auf DFX-Hardware",
   "graph.title": "Sessions",
   "graph.show": "Alle zeigen",
-  "graph.path": "Pfad zu dieser Session"
+  "graph.path": "Pfad zu dieser Session",
+  "graph.hide": "Ausblenden",
+  "overview.title": "Übersicht",
+  "overview.session": "Session",
+  "overview.runs-on": "Läuft auf",
+  "overview.model": "Modell",
+  "overview.tokens": "Tokens",
+  "overview.tokens.split": "{input} ein · {output} aus",
+  "overview.cost": "Kosten",
+  "overview.runtime": "Laufzeit",
+  "subscriptions.title": "Abos"
 }

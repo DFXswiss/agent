@@ -5,10 +5,12 @@
 // `browser/BrowserTab.tsx`, section 5.4b). The header offers the task owner "Make this
 // session an orchestrator" where the hub allows it (`OrchestratorAction`, ADR-082 section 6). The session row comes from
 // `GET /v1/sessions/{id}`, the task (title, sibling and child rows) from `GET /v1/tasks/{task}`; the chat events of the
-// session are read newest page first, older pages on "Load more" (`useChatPaging`). Below the facts the header names
-// the Claude subscriptions that served the session with their figures (`SessionServed`, ADR-103 section 5) and why it
-// runs on its model access (`SessionAccess`, ADR-818 section 8).
-import { lazy, Suspense, useEffect, useMemo } from 'react';
+// session are read newest page first, older pages on "Load more" (`useChatPaging`). In the DFX Work design the page is
+// a stack of cards below its head: "Sessions" (`SessionGraph`), "Overview" (the session's facts as tiles,
+// `SessionOverview`), then side by side "Subscriptions" - the Claude subscriptions that served the session with their
+// figures (`SessionServed`, ADR-103 section 5) and why it runs on its model access (`SessionAccess`, ADR-818 section 8)
+// - and "Work VM" with the runtimes (`WorkvmPanel`), and last the card of the tabs.
+import { lazy, Suspense, useEffect, useId, useMemo } from 'react';
 import { useLocation, useParams } from 'react-router-dom';
 import { CHAT_KINDS } from '../../../core/chat/actions';
 import type { SessionSubscriptions } from '../../../core/consumption/consumption';
@@ -25,17 +27,18 @@ import { useI18n } from '../../i18n';
 import { ChunkBoundary } from '../../lazy/ChunkBoundary';
 import { useAppEnv } from '../../shell/context';
 import { LoadError } from '../errors/pages';
-import { SessionFacts, SessionState } from '../../task-tabs/sessions/SessionsTab';
+import { SessionState } from '../../task-tabs/sessions/SessionsTab';
 import { ChildrenTab } from './children/ChildrenTab';
 import { OrchestratorAction } from './OrchestratorAction';
 import { SessionGraph } from './SessionGraph';
 import { SessionAccess } from './SessionAccess';
+import { SessionOverview } from './SessionOverview';
 import { WorkvmPanel } from './WorkvmPanel';
-import { WorkvmRuntime } from './WorkvmRuntime';
+import { CARD, CARD_BODY, CARD_HEAD, CARD_TITLE, PAGE } from '../task/look';
+import { PAGE_TITLE } from '../../calm/Page';
 import { Timeline } from '../../task-tabs/chat/Timeline';
 import { useChatPaging } from '../../task-tabs/chat/useChatPaging';
 import { activeTab, Tabs } from '../task/Tabs';
-import { PAGE } from '../../calm/Page';
 
 const BrowserTab = lazy(() => import('../../browser/BrowserTab'));
 
@@ -69,6 +72,25 @@ function SessionServed({ org, session }: { readonly org: string; readonly sessio
   );
 }
 
+/** The card "Subscriptions": which Claude subscriptions served the session and why it runs on its access. */
+function SubscriptionsCard({ org, session }: { readonly org: string; readonly session: string }) {
+  const { t } = useI18n();
+  const id = useId();
+  return (
+    <section className={CARD} aria-labelledby={id} data-testid="session.subscriptions.card">
+      <div className={CARD_HEAD}>
+        <h2 id={id} className={CARD_TITLE}>
+          {t('session.subscriptions.title')}
+        </h2>
+      </div>
+      <div className={CARD_BODY}>
+        <SessionServed org={org} session={session} />
+        <SessionAccess session={session} />
+      </div>
+    </section>
+  );
+}
+
 function SessionView({ entry }: { readonly entry: SessionEntry }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
@@ -84,33 +106,31 @@ function SessionView({ entry }: { readonly entry: SessionEntry }) {
   }, [app, org, wg, task]);
   return (
     <main
-      // the design's page frame, as on the task page: 16 px on a phone, 24 px from a tablet, 32 px on a wide screen
+      // the design's page frame, as on the task page (`look.ts`): the whole content column with the inset of every page
       className={PAGE}
       data-testid="session.screen"
     >
-      {/* the design's page head: the session's name with its state ring on the right, its facts below */}
-      <header className="grid min-w-0 grid-cols-1 items-start gap-x-4 gap-y-2 md:grid-cols-[minmax(0,1fr)_auto]">
-        <h1
-          className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 text-[26px] font-bold leading-8 tracking-tight text-gray-900 [overflow-wrap:anywhere]"
-          data-testid="session.title"
-        >
+      {/* the design's page head: the session's name, on its right its state ring and the orchestrator action */}
+      <header className="grid min-w-0 grid-cols-1 items-start gap-4 md:grid-cols-[minmax(0,1fr)_auto]">
+        <h1 className={`${PAGE_TITLE} text-gray-900`} data-testid="session.title">
           {node !== undefined && node.depth > 0
             ? t('task.chat.subagent', { path: node.path.join('.') })
             : t('session.title')}
-          <SessionState state={entry.row.state} />
         </h1>
-        <div className="md:col-start-2 md:row-start-1">
+        <div className="flex min-w-0 flex-wrap items-center gap-4 md:justify-end">
+          <span className="inline-flex min-h-11 items-center">
+            <SessionState state={entry.row.state} />
+          </span>
           <OrchestratorAction entry={entry} depth={node?.depth ?? 0} />
-        </div>
-        <div className="flex min-w-0 flex-col gap-2 text-sm text-gray-600 md:col-span-2">
-          <SessionFacts node={{ entry }} />
-          <SessionServed org={org} session={session} />
-          <SessionAccess session={session} />
-          <WorkvmRuntime wg={wg} task={task} session={session} />
         </div>
       </header>
       <SessionGraph entry={entry} />
-      <WorkvmPanel wg={wg} task={task} session={session} />
+      <SessionOverview entry={entry} />
+      {/* the subscriptions that served the session beside its work VM, one below the other where they do not fit */}
+      <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,27rem),1fr))] items-stretch gap-6">
+        <SubscriptionsCard org={org} session={session} />
+        <WorkvmPanel wg={wg} task={task} session={session} />
+      </div>
       {/* the conversation card: the session's views as the card's tabs, the open view below them */}
       <section className="flex min-w-0 flex-col gap-4 rounded-xl border border-gray-200 bg-white pb-4">
         <Tabs tabs={tabs} label={t('session.tabs.label')} testId="session.tabs" />
