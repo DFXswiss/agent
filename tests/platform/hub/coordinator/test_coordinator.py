@@ -385,7 +385,9 @@ def test_the_reader_lists_the_files_of_both_sides_of_a_coordinator_s_conflicting
 
     assert run(None) == {"facts": {"checks": "pending"}, "failure": None}
     assert asked == []
-    switches = ops.hub.app.state.hub.config.features
+    every = ops.hub.app.state.hub.config.features
+    # the inputs of the merge assessment of ADR-1688 have their own suite (`test_merge_inputs_lifecycle.py`)
+    switches = features.Switches(every.environment, every.on - {features.MERGE_EXECUTOR})
     kept = run(switches)
     assert kept["facts"] == {"checks": "pending", "conflict_paths": {"paths": ["src/a.py"], "total": 1}}
     assert asked == list(answers)
