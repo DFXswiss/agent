@@ -598,10 +598,12 @@ RULES: tuple[TableRule, ...] = (
     TableRule("pr_fix_state", ORG_ROWS),
     # the orders of the guard of open pull requests (ADR-1517): rows of the org
     TableRule("core_pull_order", ORG_ROWS),
-    # the intents of the shadow of the hub's pull request orchestration (ADR-1661): rows of the org
-    TableRule("core_pull_intent", ORG_ROWS),
-    # the runs of the recorded GitHub writes of the hub's pull request orchestration (ADR-1661 step 5): rows of the org
-    TableRule("core_pull_intent_run", ORG_ROWS),
+    # the intents of the shadow of the hub's pull request orchestration (ADR-1661): rows of the org, append-only (the
+    # writer may only read and insert, migration `20261218175158_pr_flow_intent`), so the rebuild never locks them
+    TableRule("core_pull_intent", ORG_ROWS, append_only=True),
+    # the runs of the recorded GitHub writes of the hub's pull request orchestration (ADR-1661 step 5): rows of the org,
+    # append-only as well (the writer may only read and insert, migration `20261218193540_core_pull_intent_run`)
+    TableRule("core_pull_intent_run", ORG_ROWS, append_only=True),
     # who took part in a pull request (ADR-650): rows of a workgroup, by their task
     TableRule("pr_involvement", WG_ROWS),
     # attachments of prompts (ADR-109): the chunks reference their object

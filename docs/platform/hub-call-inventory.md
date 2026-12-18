@@ -26,8 +26,8 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 
 - Routes: 559 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
 - Measured per request: 93 rows - 27 with a violation (two of them, `POST /v1/device/outbox` and `POST /v1/device/pr-watch`, also open calls) and 66 held (three of them, `GET /v1/device/pull`, `GET /{rest:path}` and `PUT /v1/subscriptions/{id}`, also open calls; section [Held](#held)).
-- Partly measured: 23 rows (since #1568: the nine rows of [P8](#p8), two of them, `POST /v1/me/host/poll` and `POST /v1/orgs/{org}/log`, also open calls).
-- Not measured: 328 rows besides the 115 open calls without a figure here, among them the 16 pages of [C4](#c4).
+- Partly measured: 25 rows (since #1568: the nine rows of [P8](#p8), two of them, `POST /v1/me/host/poll` and `POST /v1/orgs/{org}/log`, also open calls; since #1680 two more of [P5](#p5)).
+- Not measured: 326 rows besides the 115 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - Since #1663: `PUT /v1/me/settings`, `PUT /v1/tasks/{task}/model` and `PUT /v1/subscriptions/{id}` (also an open call) hold as [M51](#m51) (#1663 named it M49, which #1660 had taken first; #1678 renumbered it).
 - These counts are the rows of the section [Routes](#routes) by their state, recounted by #1495 after its merge of `develop` 6eb2d9b (#1507, #1524, #1527, #1535, #1393, #1516 and #1536 had counted them before, #1393 with 534 rows; earlier, several blocks of counts written by different pull requests stood here side by side).
 - #1568 recounted them from the route table with its nine rows; #1595 removed a second, stale block of the partly and not measured counts its last merge had left and recounted them on `develop` ad2afe5.
@@ -39,6 +39,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1447: `GET /v1/workgroups/{wg}/tasks` is the violation [V16](#v16), until then the held entry M7, because its read of a task's children had requests over 100 ms.
 - Since #1499: six routes of auto-fix and pr-watch are the violation [V17](#v17), measured on GitHub's runners (one of them, `POST /v1/device/pr-watch`, also an open call).
 - Since #1505: six routes of the approval passkeys and the passkey registration are partly measured as [P5](#p5).
+- Since #1680: `POST /v1/passkeys/register/begin` and `POST /v1/recovery/finish` are partly measured as [P5](#p5) as well.
 - Since #1508: `GET /v1/me/devices` holds as [M38](#m38) and `GET /v1/orgs/{org}/devices` as [M39](#m39), measured at the hub by the runner version timing test.
 - Since #1507: M11 became the violation [V18](#v18) and M30 the violation [V19](#v19) (requests over 100 ms on GitHub's runners), four routes of [C2](#c2) the violation [V20](#v20), and `POST /v1/device/central-transfers/take` holds as [M37](#m37).
 - Since #1524: the counts above are counted from the route table, and the stale copies of earlier merges are gone.
@@ -442,12 +443,17 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - On `develop` 2c4f35f the request took 13.6 ms beside a pass over 21 links, 34.7 ms over 101 and 118.9 and 127.5 ms over 401 (its `FOR KEY SHARE` 106.9 and 116.8 ms).
 - With #1669, where each link is a transaction of its own, 10.4, 11.3, 14.1 and 11.9 ms, and in `tests/platform/hub/contexts/test_untold_pass_timing.py` (401 links, five passes) slowest 8.6 and 11.0 ms in two runs, no `hub.statement` line.
 - Repair of that lock wait: #1669 (open on 2026-12-18); the pass itself takes longer (616 to 637 ms over 401 links instead of 124 to 134 ms), outside any request.
-- A fix-order outcome or a setting that changes nothing (#1679): a repeated `handed`, any outcome of an order that is no longer open and the setting a pull request has already took the pull request's decision row and the order `FOR UPDATE`, a write of the transaction, so their commit waited for one flush of the write-ahead log although nothing changed; #1679 answers them from a read without a lock.
-- Measured by #1679 at the hub (the timer of the auto-fix timing test) at its volume, 200 requests per cell after 20, on a work VM with 4 cores, PostgreSQL 16 on a device-mapper `delay` device (3 ms per write, 10 ms per flush: a synchronous commit 13 ms) and on the VM's own disk; slowest, p99 and median in ms, then transactions with a write per request (the replay nonce's, which waits for no flush, included), statements and the time of the request's COMMITs (median).
+- A fix-order outcome or a setting that changes nothing (#1679): a repeated `handed`, any outcome of an order that is no longer open and the setting a pull request has already.
+- They took the pull request's decision row and the order `FOR UPDATE`, a write of the transaction, so their commit waited for one flush of the write-ahead log although nothing changed; #1679 answers them from a read without a lock.
+- Measured by #1679 at the hub (the timer of the auto-fix timing test) at its volume, 200 requests per cell after 20, on a work VM with 4 cores.
+- The disks: PostgreSQL 16 on a device-mapper `delay` device (3 ms per write, 10 ms per flush: a synchronous commit 13 ms) and on the VM's own disk.
+- The figures: slowest, p99 and median in ms, then transactions with a write per request (the replay nonce's, which waits for no flush, included), statements and the time of the request's COMMITs (median).
 - Repeated `handed` on the slow disk: 31.4, 31.1, 19.1 before, 6.1, 6.0, 3.7 after; 2 transactions with a write before, 1 after (the nonce's); 21 statements before, 16 after; COMMITs 13.8 ms before, 0.19 ms after; on the own disk 7.1, 7.0, 4.9 before, 5.2, 5.1, 3.7 after.
 - `taken` of an order that is no longer open on the slow disk: 29.7, 29.3, 18.6 before, 4.7, 4.6, 3.4 after; on the own disk 7.6, 6.7, 5.0 before, 5.0, 4.7, 3.0 after; the same transactions and statements as the repeated `handed`.
 - `PUT .../auto-fix` with the setting it has on the slow disk: 38.6, 33.3, 19.1 before, 6.9, 5.7, 4.3 after; 2 transactions with a write before, 1 after; 21 statements before, 17 after; on the own disk 8.5, 8.2, 5.8 before, 5.4, 5.2, 3.9 after.
-- Unchanged by #1679, one necessary durable commit each: the first `handed` (slow disk 33.1, 32.9, 20.1 before, 30.7, 30.7, 19.0 after), a `PUT .../auto-fix` that changes the setting (95.9, 37.6, 19.1 before, 32.8, 30.0, 19.3 after; the 95.9 ms request's COMMIT took 90.7 ms, a flush of the disk) and `POST /v1/device/pr-watch`, which writes the time of every report it receives (`checked_at`, `polled_at`; 32.6, 30.8, 18.9 before, 29.7, 20.5, 18.1 after).
+- Unchanged by #1679, one necessary durable commit each: the first `handed` (slow disk 33.1, 32.9, 20.1 before, 30.7, 30.7, 19.0 after).
+- Likewise a `PUT .../auto-fix` that changes the setting (95.9, 37.6, 19.1 before, 32.8, 30.0, 19.3 after; the 95.9 ms request's COMMIT took 90.7 ms, a flush of the disk).
+- Likewise `POST /v1/device/pr-watch`, which writes the time of every report it receives (`checked_at`, `polled_at`; 32.6, 30.8, 18.9 before, 29.7, 20.5, 18.1 after).
 
 ### V18
 
@@ -1070,10 +1076,23 @@ There is no P3 since #1382: its call `GET /v1/me/host` was measured at a volume 
 ### P5
 
 - Calls: the four routes of the approval passkeys, `POST /v1/passkeys/register/finish` (a further passkey, a first registration, a recovery) and `DELETE /v1/me/registration`, over 100,000 sign-in passkeys, 100,000 approval passkeys and 100,000 used ceremonies of other users (`tests/platform/hub/auth/test_approval_passkeys_timing.py`).
+- Since #1680 the test measures `POST /v1/passkeys/register/begin` with `add` and `POST /v1/recovery/finish` on the same scene as well.
 - On staging run 50103289851 (heavy suite, GitHub's runners) single requests went over 100 ms: approval passkey finish 296.8 ms (p99 25.0, median 7.0), first registration 236.4 ms, recovery 120.5 ms; the other routes held, among them the list (max, p99, median 21.0, 17.1, 3.8 ms) and the begin (25.3, 23.8, 7.5 ms).
 - Measured 2026-12-17 for #1505 on one 4-core work VM with PostgreSQL 16, 200 requests per route after 20 warm ones, base 250e7d1 and the head of #1505 (which only adds `quiet` after the seed): every request of every route below 12 ms on both, the slowest of each route 2.7 to 11.3 ms at the head.
 - What made the requests on the runners slow is not proven: the seed was not quieted before the measurement, and staging run 50105205581 (job timing 15/18) logged `COMMIT` statements of 156.9 and 214.9 ms in the set-up of the auto-fix timing test, which already calls `quiet`; the work VM reproduced neither.
 - Partly measured because a request over 100 ms was seen on a shared runner and the work VM showed none: a run of the quieted test on GitHub's runners decides whether the calls hold.
+- Fewer durable commits (#1680): the two begins (`POST /v1/me/approval-passkeys/register/begin`, `POST /v1/passkeys/register/begin` with `add`) each waited for three flushes of the write-ahead log.
+- They wrote the consumed proof ceremony, then the passkey's counter with the audit row of the proof, then the new ceremony, each in a transaction of its own; `POST /v1/recovery/finish` with a valid proof wrote the rotated challenge, then the new ceremony.
+- #1680 stores the new ceremony in the transaction of the proof's counter and audit row (`ceremonies.insert_ceremony`), and in that of the rotated challenge: two flushes per begin, one per recovery finish.
+- What stays a commit of its own: the consumed proof ceremony of a begin and of every finish (`take_ceremony`), so a failed assertion or registration consumes its challenge as well (one attempt per challenge); the replay nonce of a signed request, which waits for no flush (#1499).
+- Measured by #1680 at the hub with this test's scene and timer, 200 requests per cell after 20, on a work VM with 4 cores, PostgreSQL 16 on a device-mapper `delay` device (3 ms per write, 10 ms per flush: a synchronous commit 13 ms) and on the VM's own disk; slowest, p99 and median in ms, then transactions with a write per request (the replay nonce's included) and statements.
+- `POST /v1/me/approval-passkeys/register/begin` on the slow disk: 80.9, 58.2, 45.5 before, 66.6, 46.1, 31.8 after; 4 transactions with a write before, 3 after; 27 statements before, 24 after; on the own disk 9.5, 9.4, 5.7 before, 7.6, 7.4, 4.9 after.
+- `POST /v1/passkeys/register/begin` with `add` on the slow disk: 77.5, 70.7, 46.2 before, 47.4, 45.4, 31.9 after; 4 transactions with a write before, 3 after; 27 statements before, 24 after; on the own disk 8.1, 8.0, 6.0 before, 16.4, 14.7, 5.6 after.
+- `POST /v1/recovery/finish` on the slow disk: 36.5, 36.4, 34.1 before, 22.8, 22.3, 20.3 after; 2 transactions with a write before, 1 after; 13 statements before, 10 after; on the own disk 9.7, 8.6, 7.4 before, 10.1, 9.1, 6.8 after.
+- Unchanged, two necessary commits (the consumed ceremony and the stored passkey) besides the nonce: `POST /v1/me/approval-passkeys/register/finish` (slow disk 45.9, 45.7, 31.9 before, 45.4, 44.1, 31.4 after) and `POST /v1/passkeys/register/finish` of a further passkey (48.9, 48.1, 33.7 before).
+- The WAL bytes per request are the same before and after within the runs' spread (the same rows; a commit record fewer).
+- The timing test measures both calls since #1680 (`POST /v1/passkeys/register/begin (add)`, `POST /v1/recovery/finish`); its run on the work VM's own disk at #1680's head: 8.0, 6.7, 5.6 and 7.9, 7.9, 7.0 ms, every other route of the test below 25 ms; a run of the test on GitHub's runners decides whether they hold there, as for the other calls of this entry.
+- On the own disk a flush takes well under 1 ms, so the times there are the same within the spread: two more runs, before and after in turn, gave slowest 10.0 and 8.2 ms before, 6.6 and 9.4 ms after for the approval begin, 8.4 and 8.9 ms before, 7.3 and 7.8 ms after for the add begin (16.4 ms in the first run after) and 10.6 and 8.5 ms before, 8.4 and 7.2 ms after for the recovery finish.
 
 ### P6
 
@@ -1644,7 +1663,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/orgs/{org}/workflows/{workflow}/unarchive` | browser | plain | not measured |
 | POST | `/v1/passkeys/login/begin` | anon | plain | not measured |
 | POST | `/v1/passkeys/login/finish` | anon | plain | not measured |
-| POST | `/v1/passkeys/register/begin` | anon_or_browser | plain | not measured |
+| POST | `/v1/passkeys/register/begin` | anon_or_browser | plain | partly measured [P5](#p5) |
 | POST | `/v1/passkeys/register/finish` | anon_or_browser | plain | partly measured [P5](#p5) |
 | DELETE | `/v1/passkeys/{credential_id}` | browser | plain | not measured |
 | DELETE | `/v1/personal-rules/{id}` | browser | plain | not measured |
@@ -1679,7 +1698,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/public/vm-offers` | anon | plain | not measured |
 | GET | `/v1/push/key` | browser | plain | not measured |
 | POST | `/v1/recovery/begin` | anon | plain | not measured |
-| POST | `/v1/recovery/finish` | anon | plain | not measured |
+| POST | `/v1/recovery/finish` | anon | plain | partly measured [P5](#p5) |
 | GET | `/v1/scopes/{scope_id}/events` | browser | plain | open, section 5 |
 | GET | `/v1/scopes/{scope_id}/removed-events` | browser | plain | not measured |
 | POST | `/v1/session/end` | browser | plain | not measured |

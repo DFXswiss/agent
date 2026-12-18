@@ -542,6 +542,19 @@ class Estate:
                 (new_id(), org, core_repo, "1" * 40, self.task, self.session, now, now, new_id()),
             ),
             (
+                # an intent the shadow of the hub's pull request orchestration recorded for it (ADR-1661)
+                "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail,"
+                " recorded_at) VALUES (%s, %s, %s, 7, %s, 'status', %s, 'shadow', '{\"explanation\": \"waiting\"}',"
+                " %s)",
+                (new_id(), org, core_repo, "b" * 40, "e" * 64, now),
+            ),
+            (
+                # the run the live job of the orchestration recorded for that intent (ADR-1661 step 5)
+                "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at)"
+                " VALUES (%s, %s, %s, 'stale', %s)",
+                (new_id(), org, "e" * 64, now),
+            ),
+            (
                 # the stage the merged pull request reached and the pull request that reverted it (TASK-GLANCE)
                 "INSERT INTO hub.core_pull_stage (id, org_id, repo_id, number, branch, state, via, reached_at,"
                 " carrier_sha, checked_at) VALUES (%s, %s, %s, 7, 'staging', 'reached', 'ancestor', %s, %s, %s)",
