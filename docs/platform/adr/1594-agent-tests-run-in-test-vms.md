@@ -56,7 +56,9 @@ KONZEPT [E-90](../KONZEPT.md#e-90) records it.
   Nothing runs in its place: no silent run in the development VM, no run on another tree.
 - A command of a public repository stays allowed: `test.run` refuses that repository (`repo_not_allowed`, ADR-552), and a targeted test of it may still be debugged in the work VM.
   The runner decides that with the same rule as the pre-check of `test.run` (`public_ci.decide`), so a test is refused in the work VM exactly where `test.run` takes it.
-- Without the hub's rule (an older hub, the switch off, a malformed value) nothing is checked: the runner never makes up a rule.
+- Without the hub's rule (null while the switch is off, or absent from a hub older than the rule) nothing is checked: the runner never makes up a rule.
+- A rule in another form is a visible failure, never a silent default (ADR-820 §4 and §5): the call is the tool error `unavailable` with `decision_missing test_rule`, nothing runs, and the runner logs `runner.workvm decision_missing field=test_rule`.
+- The exemption of a public repository is the existing decision WV-38 of the device (`runner-logic-inventory.md`, verdict `moves`, package WP-19), recorded there with this second use; it moves to the hub or the guest with WV-38 and adds no rule of the device's own.
 - `workvm_exec` with `target` `mac` (the dedicated Mac), `test.run` itself and the CI checks are not touched.
 
 ### 3. The test VM keeps what the run needs

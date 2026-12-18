@@ -40,24 +40,32 @@ def test_the_rule_comes_from_the_device_state() -> None:
     assert RULE.exempt == frozenset(hub_rule.EXEMPT)
 
 
-@pytest.mark.parametrize(
-    "desired",
-    [
-        None,
-        {},
-        {"test_rule": None},  # the switch is off
-        {"test_rule": []},
-        {"test_rule": {"programs": [["pytest"]], "valued_options": []}},  # incomplete
-        {"test_rule": {"programs": [[]], "valued_options": [], "exempt": []}},  # a program without a name
-        {"test_rule": {"programs": [["pytest", 1]], "valued_options": [], "exempt": []}},
-        {"test_rule": {"programs": "pytest", "valued_options": [], "exempt": []}},
-        {"test_rule": {"programs": [["pytest"]], "valued_options": [""], "exempt": []}},
-    ],
-)
-def test_without_a_well_formed_rule_nothing_is_checked(desired: dict[str, Any] | None) -> None:
-    """The runner never makes up a rule (rule E-76): no rule, no check."""
+@pytest.mark.parametrize("desired", [None, {}, {"test_rule": None}])
+def test_without_the_hubs_rule_nothing_is_checked(desired: dict[str, Any] | None) -> None:
+    """Null (the switch off) or absent (a hub older than the rule): the hub names no rule, and the runner makes up
+    none (rule E-76)."""
     assert test_rule.of(desired) is None
     assert test_rule.refusal("pytest -q", test_rule.of(desired)) is None
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        [],
+        "pytest",
+        {"programs": [["pytest"]], "valued_options": []},  # incomplete
+        {"programs": [[]], "valued_options": [], "exempt": []},  # a program without a name
+        {"programs": [["pytest", 1]], "valued_options": [], "exempt": []},
+        {"programs": "pytest", "valued_options": [], "exempt": []},
+        {"programs": [["pytest"]], "valued_options": [""], "exempt": []},
+    ],
+)
+def test_a_malformed_rule_is_a_visible_failure(value: object) -> None:
+    """ADR-820 §4 and §5: never a silent default where the hub's value cannot be applied (`decision_missing`)."""
+    with pytest.raises(test_rule.RuleMissing):
+        test_rule.of({"test_rule": value})
+    assert test_rule.MISSING.startswith("decision_missing test_rule:")
+    assert all(" " <= char <= "~" for char in test_rule.MISSING)
 
 
 # -- which commands run a test program ---------------------------------------------------------------------------------
@@ -109,6 +117,10 @@ def test_without_a_well_formed_rule_nothing_is_checked(desired: dict[str, Any] |
         # a shell's command line and a substitution are commands of their own
         ("bash -lc 'cd /workspace && pytest -q'", "pytest"),
         ('sh -c "npm test"', "npm test"),
+        ("bash -o pipefail -c 'pytest x'", "pytest"),
+        ("bash -euo pipefail -c 'npm test'", "npm test"),
+        ("find tests -name 'test_*.py' | xargs pytest -q", "pytest"),
+        ("ls | xargs -n 1 -P 4 go test", "go test"),
         ("echo result: $(pytest -q)", "pytest"),
         ("diff <(npm test) expected.txt", "npm test"),
     ],
@@ -257,3 +269,22 @@ def test_without_the_hubs_rule_a_test_still_runs(world: World) -> None:
         return int(result["exit_code"])
 
     assert world.run(body) == 0
+
+
+def test_a_malformed_rule_refuses_the_call_visibly(world: World) -> None:
+    """ADR-820 §4 and §5: a rule the runner cannot apply is `unavailable` with `decision_missing test_rule` before any
+    VM, also for a command that runs no test - never a silent run without the check."""
+
+    def malformed() -> test_rule.Rule | None:
+        return test_rule.of({"test_rule": {"programs": "pytest"}})
+
+    async def body(vms: WorkVms) -> CallFailed:
+        vms.deps.test_rule = malformed
+        with pytest.raises(CallFailed) as caught:
+            await vms.call(None, session(), "workvm_exec", {"command": "npm run build", "sync": "none"})
+        return caught.value
+
+    failed = world.run(body)
+    assert (failed.error, failed.message) == ("unavailable", test_rule.MISSING)
+    assert world.started == []
+    assert any(line.startswith("runner.workvm decision_missing field=test_rule") for line in world.logs)

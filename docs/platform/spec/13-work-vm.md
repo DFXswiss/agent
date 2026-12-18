@@ -1285,18 +1285,22 @@ never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
 ### 12.1a Agent tests run in a test VM (E-90, ADR-1594)
 - The hub names the test programs in the device state (`test_rule`, `agent_hub.sessions.test_rule`) while the switch
   `tests_in_run_vm` is on; the runner applies it and has no rule of its own (`workvm/test_rule.py`).
+  Null or absent (an older hub): nothing is checked.
+  A value in another form: every `workvm_exec` is the tool error `unavailable` with `decision_missing test_rule`, and
+  nothing runs (ADR-820 §4 and §5).
 - A `workvm_exec` whose command runs a program the rule names (`pytest`, `python -m pytest`, `npm test`,
   `npm run test:*`, `go test`, `cargo test`, `make test`, `vitest`, `jest`, `tox` and the others of the rule) is the
   tool error `params_invalid` with the sentence `test_rule.MESSAGE` before any VM is used or started: the development
   VM is neither started nor enlarged for it, and nothing runs anywhere else in its place.
   The session requests `test.run` with the command.
 - The command is read with the tokenizer of the resource declarations (§2.1): quotes, operators, sub-shells,
-  redirections, comments, here-documents, `bash -c` and substitutions; prefixes such as `VAR=value`, `sudo`, `env`,
-  `timeout`, `npx` and `uv run` are dropped.
+  redirections, comments, here-documents, `bash -c` (also `bash -o pipefail -c`) and substitutions outside double
+  quotes; prefixes such as `VAR=value`, `sudo`, `env`, `timeout`, `npx`, `uv run` and `xargs` are dropped.
   A quoted argument of another command is no command.
   Words of the rule's `exempt` (`--version`, `--help`, `--collect-only` and the like) make a command no test run.
 - A command of a public repository stays allowed (the rule of §12.1 "Public repositories" answers a refusal for it):
   `test.run` refuses that repository, and a targeted test of it may still be debugged in the work VM (ADR-552).
+  This is the device's existing decision WV-38 (runner-logic-inventory.md), which moves with that item.
 - Fidelity: `test.run` exports the session workspace as it is, uncommitted edits included, and names its digest (the
   duplicate key, §12.1); a file changed only inside the work VM is not in it until `workvm_sync` `from_vm` brought it
   back.

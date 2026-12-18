@@ -544,6 +544,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Ubuntu-VM an und kann darin alles (root, installieren, Programme, Tests, Builds, Internet, Browser); die VM ist nach
   außen dicht und enthält keine Zugangsdaten der Plattform (GitHub bleibt bei den kontrollierten
   Plattform-Operationen), und eine Session sagt nie, sie könne etwas nicht ausführen.
+  Geändert durch [E-90](#e-90) (2026-12-18): die Tests eines Agenten für ein privates Repository laufen nicht in der Arbeits-VM, sondern in den kurzlebigen Testläufen von `test.run`; alles andere bleibt erlaubt.
 - **Wortlaut:** „ich will dass meine ki sessions alles tun können, die sollen vollständig produktiv sein! zwingend!
   die Session selbst ist nur eine session, aber wenn ein ki agent sowas wie eine software ausführen will oder so muss
   der ki agent eine ubuntu vm anfordern können, dann bekommt er zugriff auf eine separate isolierte ubuntu vm in einem

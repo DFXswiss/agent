@@ -532,10 +532,11 @@
 - risk: low
 
 ### WV-38  Refusal of test runs and A38 runs for public repositories
-- where: `src/agent_runner/workvm/public_ci.py` `decide` (231), `visibility` (217), `is_a38_run` (183), `concerned` (168); `op_prechecks.py` `run_check` (19); `manager.py` `WorkVms._public_a38` (3441)
+- where: `src/agent_runner/workvm/public_ci.py` `decide` (231), `visibility` (217), `is_a38_run` (183), `concerned` (168); `op_prechecks.py` `run_check` (19); `manager.py` `WorkVms._public_a38` (3441), `WorkVms._test_vm_only` (4200)
 - names: `agent_runner.workvm.public_ci:decide`, `agent_runner.workvm.public_ci:refusal`, `agent_runner.workvm.public_ci:visibility`, `agent_runner.workvm.public_ci:is_a38_run`, `agent_runner.workvm.public_ci:concerned`, `agent_runner.workvm.op_prechecks:run_check`, `agent_runner.workvm.manager:WorkVms._public_a38`
 - kind: policy-check, admit
 - decides: refuses `test.run` (`repo_not_allowed`) and `workvm_exec` of `agent a38 run` for a public repository.
+  Since ADR-1594 the same answer also lets a `workvm_exec` of a test program the hub's `test_rule` names run in the development VM for a public repository, which `test.run` refuses (one decision, two uses).
 - inputs: the command text, `cwd`, and the device's own `runner.operation` rows of the task (the `public` flag of earlier fetch pre-checks).
 - hub knows today: nothing of the inputs; the denial only as an operation state.
 - two devices differ: visibility comes from this device's store, so after the task moved to another device the fetch rows are absent, the repository "counts as not public", and the run is allowed there.

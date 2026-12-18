@@ -2,21 +2,25 @@
 
 The hub names the rule in the device state (`test_rule`, `agent_hub.sessions.test_rule`: the test programs, the
 options whose value is the next word and the words that make a matched command no test run); the runner applies it
-and has no rule of its own (rule E-76, ADR-538 section 4a as amended by ADR-820). Without the field (an older hub) or
-with null (the switch `tests_in_run_vm` off) nothing is checked.
+and has no rule of its own (rule E-76, ADR-538 section 4a as amended by ADR-820). Without the field (an older hub,
+which has no such decision) or with null (the switch `tests_in_run_vm` off) nothing is checked; a value in another
+form is a visible failure (`RuleMissing`, `decision_missing test_rule`), never a silent default.
 
 `program` reads the command as the shell splits it, with the tokenizer the resource declarations use
 (`resources._tokens`: quotes, operators, sub-shells, redirections, comments, here-documents, command and process
 substitutions), drops the prefixes the declarations drop (`resources._strip`: `VAR=value`, `sudo`, `env`, `timeout`,
-`npx`, `uv run`, ...) and follows `bash -c TEXT` (any shell, also `-lc`) and every substitution outside double quotes
-(inside them the tokenizer keeps it as text, a limit of ADR-1594) up to `resources.MAX_DEPTH`. It answers the first simple command the rule names, or None. No text is searched: a quoted
-argument of another command is no command (`grep -rn "pytest" docs`), a command that cannot be split (an open quote)
-is none. `refusal` is the message of the tool error `params_invalid` that `WorkVms` answers before any VM is used or
-started, so the development VM is neither started nor enlarged for it.
+`npx`, `uv run`, ..., and `xargs` with its options) and follows `bash -c TEXT` (any shell, also `-lc` and
+`-o pipefail -c`) and every substitution outside double quotes (inside them the tokenizer keeps it as text, a limit
+of ADR-1594) up to `resources.MAX_DEPTH`. It answers the first simple command the rule names, or None. No text is
+searched: a quoted argument of another command is no command (`grep -rn "pytest" docs`), a command that cannot be
+split (an open quote) is none. `refusal` is the message of the tool error `params_invalid` that `WorkVms` answers
+before any VM is used or started, so the development VM is neither started nor enlarged for it.
 
 A test the rule names is refused only where `test.run` would take it: a command of a public repository stays in the
 development VM (`public_ci.decide` answers a refusal for it), because `test.run` refuses that repository
-(`repo_not_allowed`, ADR-552) and a targeted test of it may still be debugged there.
+(`repo_not_allowed`, ADR-552) and a targeted test of it may still be debugged there. That exemption is the existing
+decision WV-38 of the device (`docs/platform/runner-logic-inventory.md`, verdict `moves`), used here as `test.run`
+uses it; it moves with WV-38 and adds no rule.
 """
 
 from __future__ import annotations
@@ -48,19 +52,35 @@ class Rule:
     exempt: frozenset[str]
 
 
+class RuleMissing(Exception):
+    """The device state names `test_rule` in a form the runner cannot apply (rule E-76, ADR-820 §4 and §5): the call is
+    refused visibly (`decision_missing test_rule`), never run with a rule of the device's own or without a check."""
+
+
+MISSING = (
+    "decision_missing test_rule: the platform's rule of the tests that run in a test VM is unreadable on this device,"
+    " so nothing runs in the work VM now. Try again in a minute; when it stays, tell the person."
+)
+"""The sentence of the tool error of a malformed rule (printable ASCII)."""
+
+
 def of(desired: Mapping[str, object] | None) -> Rule | None:
-    """The rule the device state names (`test_rule`), None when it names none or a malformed one (then nothing is
-    checked: the runner never makes up a rule)."""
+    """The rule the device state names (`test_rule`): None when the hub names none - null, the switch
+    `tests_in_run_vm` off, or absent, a hub older than the rule, which has no such decision -, then nothing is
+    checked. `RuleMissing` for a value in another form: the runner never makes up a rule and never drops the check
+    silently."""
     found = (desired or {}).get("test_rule")
-    if not isinstance(found, Mapping):
+    if found is None:
         return None
+    if not isinstance(found, Mapping):
+        raise RuleMissing("test_rule is no object")
     programs = found.get("programs")
     valued, exempt = _texts(found.get("valued_options")), _texts(found.get("exempt"))
     if not isinstance(programs, list) or valued is None or exempt is None:
-        return None
+        raise RuleMissing("test_rule misses programs, valued_options or exempt")
     named = [_texts(words) for words in programs]
     if not all(named):
-        return None
+        raise RuleMissing("a program of test_rule is no list of words")
     return Rule(tuple(tuple(words) for words in named if words), frozenset(valued), frozenset(exempt))
 
 
@@ -101,15 +121,37 @@ def _named(words: Sequence[str], rule: Rule) -> str | None:
 
 
 def _inline(words: Sequence[str]) -> str | None:
-    """The command line of a shell's `-c` (`bash -c TEXT`, `sh -lc TEXT`), None for anything else."""
+    """The command line of a shell's `-c` (`bash -c TEXT`, `sh -lc TEXT`, `bash -o pipefail -c TEXT`, `bash -euo
+    pipefail -c TEXT`: a group of short options that ends in `o` or `O` takes the next word as its name, as
+    `resources._Resolver._shell` reads it), None for anything else."""
     if posixpath.basename(words[0]) not in resources._SHELLS:
         return None
-    for index, word in enumerate(words[1:], start=1):
+    index = 1
+    while index < len(words):
+        word = words[index]
         if not word.startswith(("-", "+")):
             return None
-        if not word.startswith("--") and "c" in word[1:]:
+        short = not word.startswith("--")
+        if short and "c" in word[1:]:
             return words[index + 1] if index + 1 < len(words) else None
+        index += 2 if short and word[-1] in "oO" else 1
     return None
+
+
+XARGS_VALUED = frozenset({"-I", "-n", "-P", "-L", "-d", "-s", "-E", "-a", "--max-args", "--max-procs", "--delimiter"})
+"""The options of `xargs` whose value is the next word (`xargs -n 1 pytest`)."""
+
+
+def _unwrapped(words: list[str]) -> list[str]:
+    """The simple command without its prefixes (`resources._strip`) and, for `xargs`, without `xargs` and its options:
+    the program it runs is the command (`find . -name 'test_*.py' | xargs pytest`)."""
+    words = resources._strip(words)
+    while words and posixpath.basename(words[0]) == "xargs":
+        index = 1
+        while index < len(words) and words[index].startswith("-"):
+            index += 2 if words[index] in XARGS_VALUED else 1
+        words = resources._strip(words[index:])
+    return words
 
 
 def program(command: str, rule: Rule, depth: int = 0) -> str | None:
@@ -130,7 +172,7 @@ def program(command: str, rule: Rule, depth: int = 0) -> str | None:
             continue
         operator = isinstance(token, resources._Operator)
         if token == resources._LINE or (operator and "<" not in token and ">" not in token):
-            simple = resources._strip(words)
+            simple = _unwrapped(words)
             words = []
             if not simple:
                 continue
