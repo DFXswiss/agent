@@ -374,6 +374,7 @@ VARIABLE_WRITES: dict[tuple[str, str], tuple[str, str] | None] = {
     ("automerge.py", "path"): ("PUT", "/repos/o/r/pulls/1/merge"),
     ("watch.py", "automerge.SETTLED_TARGET"): None,  # the settled attempts, to the hub (ADR-695 step 8), not to GitHub
     ("budgets.py", "TARGET"): None,  # the report of the GitHub budgets to the hub (ADR-1051), not to GitHub
+    ("central_build.py", "REPORTS"): None,  # a central build's report to the hub (ADR-538 section 4c), not to GitHub
 }
 """Every write request of the GitHub writers whose path is held in a name, and the request it stands for: judged by
 `OUTGOING`, or None for one that carries no text."""

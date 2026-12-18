@@ -295,7 +295,7 @@ describe('what the task is and what it does', () => {
     expect(screen.getByTestId('glance.key')).toHaveTextContent('Task #42');
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Review the invoices');
     expect(screen.getByTestId('glance.owner')).toHaveTextContent('Started by Ada Lovelace');
-    // a long name without a space breaks inside its line, so a phone's page never scrolls sideways (06-web.md 12.1)
+    // a long name without a space breaks inside its line, so a phone's page never scrolls sideways (06-web.md 12.3c, C12)
     expect(screen.getByTestId('glance.owner').className).toContain('min-w-0 [overflow-wrap:anywhere]');
     expect(screen.getByTestId('glance.created.toggle')).toBeInTheDocument();
     // 2. the state: the design's status ring and a word, how long, the last step as a link to the operation
