@@ -18,9 +18,7 @@
 // the organization's admins.
 import { type FormEvent, useEffect, useId, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { USER, WG } from '../../../core/log/state';
-import { mergeRequestsOn } from '../../../core/work/features';
-import { MergeGrantsSection } from '../../merges/MergeGrantsSection';
+import { WG } from '../../../core/log/state';
 import { pullOnce } from '../../../core/tasks/pull';
 import {
   type FieldError,
@@ -291,8 +289,6 @@ export function WgSettingsScreen() {
   const { t } = useI18n();
   const { state, userId } = useOrgView(org);
   const directory = useDirectory(org, state !== null);
-  const { app } = useAppEnv();
-  const mergesOn = useStore(mergeRequestsOn, app.store);
   if (state === null)
     return (
       <p className="p-4" data-testid="wg-settings.unverified">
@@ -333,20 +329,6 @@ export function WgSettingsScreen() {
       <AutoMergeSection wg={wg} orgName={directory.orgName} admin={state.isAdmin(userId)} />
       <MacBookingSection wg={wg} writer={state.canWriteWg(userId, wg)} />
       <ProductionLogsSection wg={wg} admin={state.isAdmin(userId)} />
-      {mergesOn && (
-        <MergeGrantsSection
-          org={org}
-          wg={wg}
-          manage={state.isAdmin(userId)}
-          candidates={[...state.principals.values()]
-            .filter(
-              (principal) =>
-                principal.kind === USER && state.member(principal.id) !== null && state.canWriteWg(principal.id, wg),
-            )
-            .map((principal) => principal.id)
-            .sort()}
-        />
-      )}
     </main>
   );
 }
