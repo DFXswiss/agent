@@ -20,9 +20,10 @@ import { useMenuLinks } from '../shell/Nav';
 export const BAR_IDS = ['home', 'orchestrator', 'work'];
 
 /** An item of the bar (the design's bottom bar): the 20 px icon 8 px from the top, its label 8 px below in 12 px type,
- *  the secondary text colour, current in the accent's text and semibold. */
+ *  the secondary text colour, current in the accent's text and semibold. The label has the whole fifth of the bar, no
+ *  inset at its sides, so "Notifications" stays one line on a phone of 390 px; only a narrower bar breaks it. */
 const ITEM =
-  'flex h-full min-h-11 min-w-0 flex-col items-center justify-start gap-2 px-1 pt-2 text-center text-xs leading-[1.2] ' +
+  'flex h-full min-h-11 min-w-0 flex-col items-center justify-start gap-2 pt-2 text-center text-xs leading-[1.2] ' +
   'text-gray-600 [overflow-wrap:anywhere] aria-[current=page]:font-semibold aria-[current=page]:text-blue-800';
 
 export function BottomNav({ entries = navEntries() }: { readonly entries?: readonly NavEntry[] }) {
