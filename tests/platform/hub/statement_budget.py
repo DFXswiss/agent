@@ -492,10 +492,12 @@ def drained(
     return late, shut, found[0] if found else None
 
 
-def settle() -> list[str]:
+def settle() -> tuple[list[str], bool]:
     """Wait up to `GRACE_SECONDS` in all for the threads started during the run, daemon threads included, until the
-    run is quiet: the names of those still running after it (a slow statement they make later would be seen only at the
-    process's exit, which an xdist controller does not read, and a daemon thread may not even reach that exit). One
+    run is quiet: the names of those still running after it, and whether a pass found the run quiet. `finish` fails
+    the run on a name and on a run never found quiet, also when its last pass named nothing: a slow statement made
+    later would be seen only at the process's exit, which an xdist controller does not read, and a daemon thread may
+    not even reach that exit. One
     pass (`settle_pass`) joins the plain and daemon threads, drains the executors (`drained`) and waits for the
     process-wide `GrowingPool`s until each is idle (the runner's pool for file work keeps an idle thread for
     `bulkio.IDLE_S`, longer than the grace time; an idle one runs nothing). A job, step or thread that handed work on
@@ -505,7 +507,7 @@ def settle() -> list[str]:
     while True:
         alive, quiet = settle_pass(deadline)
         if quiet or time.monotonic() >= deadline:
-            return alive
+            return alive, quiet
 
 
 def settle_pass(deadline: float) -> tuple[list[str], bool]:
@@ -659,13 +661,14 @@ def end(item: pytest.Item) -> None:
 
 STILL_RUNS = "thread "
 UNSEEN = "a slow statement it makes would go unseen by the run"
+NOT_QUIET = "the run was not quiet at the end of the grace time (work of it may still run or have been handed on)"
 
 
 def report_outside(lines: Iterable[str]) -> str:
     """The text of the run's end (`finish`): the slow statements under `report`'s header, the threads still running
     under their own."""
     found = list(lines)
-    threads = [line for line in found if line.startswith(STILL_RUNS) and line.endswith(UNSEEN)]
+    threads = [line for line in found if line.endswith(UNSEEN)]
     statements = [line for line in found if line not in threads]
     parts = [report(statements)] if statements else []
     if threads:
@@ -681,8 +684,10 @@ def finish(config: pytest.Config) -> list[str]:
     test, as failure lines. An xdist worker hands them to the controller in `config.workeroutput`; a run without
     workers keeps them on the config. The caller fails the run on any. First it waits for the threads started during
     the run (`settle`); one still alive after that fails the run too, named."""
-    alive = settle()
+    alive, quiet = settle()
     lines = ROUTER.drain() + [f"{STILL_RUNS}{name!r} still runs after the last test: {UNSEEN}" for name in alive]
+    if not quiet:
+        lines.append(f"{NOT_QUIET}: {UNSEEN}")
     if lines:
         found = [*getattr(config, OUTSIDE_TESTS, []), *lines]
         setattr(config, OUTSIDE_TESTS, found)

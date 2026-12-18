@@ -484,7 +484,7 @@ def test_a_slow_statement_after_the_last_test_fails_the_run(monkeypatch: pytest.
     router = statement_budget.Router()
     router.filter(_record(WRITTEN))
     monkeypatch.setattr(statement_budget, "ROUTER", router)
-    monkeypatch.setattr(statement_budget, "settle", list)  # no thread of this process is waited for here
+    monkeypatch.setattr(statement_budget, "settle", lambda: ([], True))  # no thread of this process is waited for here
     config = SimpleNamespace(workeroutput={})
     assert statement_budget.finish(config) == [WRITTEN]  # type: ignore[arg-type]
     assert getattr(config, statement_budget.OUTSIDE_TESTS) == [WRITTEN]
@@ -843,7 +843,7 @@ def test_the_end_of_the_run_names_a_busy_worker_alive_before_the_run(monkeypatch
         second = mixed.submit(release.wait)
         time.sleep(0.05)
         try:
-            alive = statement_budget.settle()
+            alive, quiet = statement_budget.settle()
         finally:
             release.set()
             first.result()
@@ -852,6 +852,18 @@ def test_the_end_of_the_run_names_a_busy_worker_alive_before_the_run(monkeypatch
         "mixed executor_0",
         "mixed executor_1",
     ]
+    assert quiet is False
+
+
+def test_a_run_never_found_quiet_fails_also_without_a_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of 5625ea6: a last pass that was not quiet but named nothing (the barrier's wait ran out just as the
+    threads ended) fails the run with its own line, under the threads' header."""
+    monkeypatch.setattr(statement_budget, "ROUTER", statement_budget.Router())
+    monkeypatch.setattr(statement_budget, "GRACE_SECONDS", 0.0)
+    monkeypatch.setattr(statement_budget, "settle_pass", lambda deadline: ([], False))
+    lines = statement_budget.finish(SimpleNamespace())  # type: ignore[arg-type]
+    assert lines == [f"{statement_budget.NOT_QUIET}: {statement_budget.UNSEEN}"]
+    assert statement_budget.report_outside(lines).startswith("1 thread(s) of the run still running")
 
 
 def test_the_plugin_hands_the_statements_after_the_last_test_to_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -865,7 +877,7 @@ def test_the_plugin_hands_the_statements_after_the_last_test_to_the_run(monkeypa
     )
     assert getattr(config, statement_budget.OUTSIDE_TESTS) == [WRITTEN]
     monkeypatch.setattr(statement_budget, "ROUTER", statement_budget.Router())
-    monkeypatch.setattr(statement_budget, "settle", list)
+    monkeypatch.setattr(statement_budget, "settle", lambda: ([], True))
     session = SimpleNamespace(config=config, exitstatus=pytest.ExitCode.OK)
     plugin.pytest_sessionfinish(session, 0)  # type: ignore[arg-type]
     assert session.exitstatus == pytest.ExitCode.TESTS_FAILED
