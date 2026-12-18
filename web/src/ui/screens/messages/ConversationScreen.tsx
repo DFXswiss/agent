@@ -39,7 +39,7 @@ import { useDirectory, useOrgView } from '../tasks/hooks';
 import { useThread } from './data';
 import { LoadState, MoreError } from './MessagesScreen';
 import { conversationPath, messagesPath } from './paths';
-import { PAGE } from '../../calm/Page';
+import { PAGE, PAGE_TITLE } from '../../calm/Page';
 
 /** The most characters of the message a reply quotes. */
 export const QUOTE_CHARS = 80;
@@ -119,12 +119,12 @@ function MessageRow({ item }: RowProps<Item>) {
       <header className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
         <Sender item={item} />
         {message.unread && (
-          <span className="rounded bg-blue-100 px-2 text-xs font-medium text-blue-900" data-testid="direct.message.new">
+          <span className="font-mono text-xs font-semibold text-gray-900" data-testid="direct.message.new">
             {t('direct.message.new')}
           </span>
         )}
         {message.at !== 0 && (
-          <span className="text-xs text-gray-600">
+          <span className="font-mono text-xs text-gray-500">
             <TimeLabel at={message.at} variant="log" testId="direct.message.time" />
           </span>
         )}
@@ -325,16 +325,14 @@ function Conversation() {
     <main className={PAGE} data-testid="direct.conversation.screen">
       <header className="flex flex-col gap-1">
         <Link
-          className="inline-flex min-h-11 items-center gap-1 self-start text-sm text-blue-800 underline"
+          className="inline-flex min-h-11 items-center gap-1 self-start text-sm font-medium text-blue-800 hover:underline"
           to={messagesPath(org)}
           data-testid="direct.back"
         >
           <span aria-hidden="true">←</span>
           {t('direct.conversation.back')}
         </Link>
-        <h1 className="break-words text-[26px] leading-8 font-bold tracking-tight">
-          {t('direct.conversation.title', { name })}
-        </h1>
+        <h1 className={PAGE_TITLE}>{t('direct.conversation.title', { name })}</h1>
       </header>
       {known && !writable && (
         <p className="text-sm text-gray-700" data-testid="direct.not-member">

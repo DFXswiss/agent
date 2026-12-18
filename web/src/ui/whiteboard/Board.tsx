@@ -75,7 +75,7 @@ export function Board({ location }: BoardProps) {
       {writer && !creating && (
         <button
           type="button"
-          className="min-h-11 self-start rounded bg-blue-700 px-4 text-white"
+          className="inline-flex min-h-11 items-center justify-center self-start rounded-lg bg-blue-700 px-4 text-sm font-medium text-white"
           onClick={() => setCreating(true)}
           data-testid="whiteboard.create"
         >
@@ -99,7 +99,7 @@ export function Board({ location }: BoardProps) {
         </p>
       )}
       {load?.status === 'error' && (
-        <div role="alert" className="flex items-center gap-2 text-red-800" data-testid="whiteboard.error">
+        <div role="alert" className="flex items-center gap-2 text-sm text-red-800" data-testid="whiteboard.error">
           <span>{error(load.code!).title}</span>
           <button
             type="button"

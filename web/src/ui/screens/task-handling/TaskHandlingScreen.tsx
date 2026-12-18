@@ -28,9 +28,9 @@ import { useReason } from '../../settings/sections/github/reason';
 import { useAppEnv } from '../../shell/context';
 import { useOrgView } from '../tasks/hooks';
 import '../../../core/i18n/lazy/handling';
-import { PAGE } from '../../calm/Page';
+import { PAGE, PageHead } from '../../calm/Page';
+import { BUTTON, CARD, PRIMARY } from '../task/look';
 
-const BUTTON = 'min-h-11 rounded border border-gray-300 px-4 text-sm disabled:opacity-50';
 const MODEL_FIELDS = ['orchestratorModel', 'executorModel', 'sessionModel'] as const;
 type ModelField = (typeof MODEL_FIELDS)[number];
 
@@ -86,14 +86,14 @@ function Field({
   const { t } = useI18n();
   return (
     <div className="flex min-w-0 flex-col gap-1" data-testid={testId}>
-      <label htmlFor={id} className="text-sm font-medium">
+      <label htmlFor={id} className="text-xs text-gray-500">
         {label}
       </label>
       {children}
-      <p className="text-xs text-gray-600" data-testid={`${testId}.where`}>
+      <p className="max-w-[560px] text-xs text-gray-500" data-testid={`${testId}.where`}>
         {where}
       </p>
-      <p className="text-xs text-gray-600" data-testid={`${testId}.default`}>
+      <p className="text-xs text-gray-500" data-testid={`${testId}.default`}>
         {t('handling.settings.default', { value: fallback })}
       </p>
       {invalid && (
@@ -128,7 +128,7 @@ function ModelSelect({
   return (
     <select
       id={id}
-      className="min-h-11 w-full min-w-0 rounded border border-gray-400 px-4"
+      className="min-h-11 w-full min-w-0 max-w-[560px] rounded-[10px] border border-gray-300 bg-white px-4 text-sm text-gray-900 disabled:opacity-60"
       value={value}
       disabled={disabled}
       aria-invalid={invalid ? true : undefined}
@@ -163,14 +163,7 @@ export function TaskHandlingScreen() {
   const [failed, setFailed] = useState<{ readonly code: string; readonly fields: readonly SettingField[] } | null>(
     null,
   );
-  const heading = (
-    <div className="flex flex-col gap-1">
-      <h1 className="text-[26px] leading-8 font-bold tracking-tight" data-testid="task-handling.title">
-        {t('handling.settings.title')}
-      </h1>
-      <p className="text-sm text-gray-700">{t('handling.settings.intro')}</p>
-    </div>
-  );
+  const heading = <PageHead title={t('handling.settings.title')} testId="task-handling.title" />;
   const page = (children: ReactNode) => (
     <main className={PAGE} data-testid="task-handling">
       {heading}
@@ -218,8 +211,9 @@ export function TaskHandlingScreen() {
     }
   };
   return page(
+    // the settings in one card of the design (no second heading of the page's name), the fields 560 px at most
     <form
-      className="flex min-w-0 flex-col gap-6"
+      className={`${CARD} gap-6 p-4`}
       onSubmit={(event) => {
         event.preventDefault();
         void save();
@@ -270,10 +264,10 @@ export function TaskHandlingScreen() {
           label={t('handling.settings.field.defaultHandling')}
           testId="task-handling.defaultHandling.choice"
         />
-        <p className="text-xs text-gray-600" data-testid="task-handling.defaultHandling.where">
+        <p className="text-xs text-gray-500" data-testid="task-handling.defaultHandling.where">
           {t('handling.settings.where.defaultHandling')}
         </p>
-        <p className="text-xs text-gray-600" data-testid="task-handling.defaultHandling.default">
+        <p className="text-xs text-gray-500" data-testid="task-handling.defaultHandling.default">
           {t('handling.settings.default', { value: t(`handling.value.${defaults.defaultHandling}`) })}
         </p>
         {invalid('defaultHandling') && (
@@ -284,12 +278,7 @@ export function TaskHandlingScreen() {
       </div>
       {admin ? (
         <div className="flex flex-wrap gap-2">
-          <button
-            type="submit"
-            className="min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-50"
-            disabled={busy}
-            data-testid="task-handling.save"
-          >
+          <button type="submit" className={PRIMARY} disabled={busy} data-testid="task-handling.save">
             {t('handling.settings.save')}
           </button>
           <button

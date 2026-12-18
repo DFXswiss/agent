@@ -41,7 +41,7 @@ import { BUTTON, PRIMARY } from '../members/ActionDialog';
 import { type RowAttributes, type RowProps, WindowedList } from '../../lists/WindowedList';
 import { NoName } from '../../names/names';
 import '../../../core/i18n/lazy/names';
-import { PAGE as PAGE_FRAME } from '../../calm/Page';
+import { PAGE as PAGE_FRAME, PageHead } from '../../calm/Page';
 
 /** Rows rendered at first, rows added by a move, the cap (ADR-086 section 1). */
 export const WINDOW = 50;
@@ -85,11 +85,11 @@ function Frame({ children }: { readonly children: ReactNode }) {
   const person = useStore(isSupportPerson, app.store);
   return (
     <main className={PAGE_FRAME} data-testid="support.screen">
-      <h1 className="text-[26px] leading-8 font-bold tracking-tight">{t('support.area.title')}</h1>
+      <PageHead title={t('support.area.title')} testId="support.head" />
       {person ? (
         children
       ) : (
-        <p data-testid="support.area.none" role="status">
+        <p className="text-sm text-gray-700" data-testid="support.area.none" role="status">
           {t('support.area.none')}
         </p>
       )}
@@ -144,13 +144,13 @@ function ReleaseRow({ item: release }: RowProps<SupportRelease>) {
   return (
     <>
       <Link
-        className="min-h-11 py-2 font-medium text-blue-800 underline"
+        className="min-h-11 py-2 font-semibold text-gray-900 hover:underline"
         to={`/support/${enc(org)}/${enc(wg)}`}
         data-testid="support.release.open"
       >
         <ReleaseName org={org} wg={wg} testId="support.release.name" />
       </Link>
-      <span className="flex flex-wrap gap-x-4 text-sm text-gray-700">
+      <span className="flex flex-wrap gap-x-4 text-sm text-gray-600">
         <span data-testid="support.release.access">{t(`support.area.access.${release.access}`)}</span>
         <span data-testid="support.release.since">{t('support.area.since', { since })}</span>
       </span>
@@ -174,7 +174,6 @@ export function SupportScreen() {
   }, [app, person]);
   return (
     <Frame>
-      <p className="text-sm text-gray-700">{t('support.area.intro')}</p>
       {(area.status === 'idle' || area.status === 'loading') && (
         <p data-testid="support.area.loading">{t('support.area.loading')}</p>
       )}
@@ -412,7 +411,7 @@ export function SupportTaskScreen() {
           {access === 'write' ? (
             <Composer org={org} wg={wg} task={task} />
           ) : (
-            <p className="rounded bg-gray-100 p-4 text-sm" data-testid="support.task.read-only">
+            <p className="border-t border-gray-200 pt-4 text-sm text-gray-700" data-testid="support.task.read-only">
               {t('support.task.read-only')}
             </p>
           )}

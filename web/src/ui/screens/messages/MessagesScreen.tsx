@@ -22,7 +22,8 @@ import { memberName } from '../members/MembersScreen';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { type Load, useConversations } from './data';
 import { conversationPath, messagesPath } from './paths';
-import { PAGE } from '../../calm/Page';
+import { PAGE, PageHead } from '../../calm/Page';
+import { PRIMARY } from '../task/look';
 
 interface Item {
   readonly org: string;
@@ -46,20 +47,17 @@ function ConversationRow({ item }: RowProps<Item>) {
         {item.name}
       </span>
       {conversation.unread > 0 && (
-        <span
-          className="rounded-full bg-blue-700 px-2 text-xs font-semibold text-white"
-          data-testid="direct.conversation.unread"
-        >
+        <span className="font-mono text-xs font-semibold text-gray-900" data-testid="direct.conversation.unread">
           {t('direct.row.unread', { count: formatNumber(conversation.unread, locale) })}
         </span>
       )}
-      <span className="text-sm text-gray-600" data-testid="direct.conversation.count">
+      <span className="font-mono text-xs text-gray-500" data-testid="direct.conversation.count">
         {conversation.messages === 1
           ? t('direct.row.messages.one')
           : t('direct.row.messages', { count: formatNumber(conversation.messages, locale) })}
       </span>
       {conversation.lastAt !== 0 && (
-        <span className="ml-auto text-sm text-gray-600">
+        <span className="ml-auto font-mono text-xs text-gray-500">
           <TimeLabel at={conversation.lastAt} plain testId="direct.conversation.time" />
         </span>
       )}
@@ -144,10 +142,10 @@ function StartConversation({ org }: { readonly org: string }) {
       data-testid="direct.start"
     >
       <label htmlFor={fieldId} className="flex min-w-0 flex-col gap-1">
-        <span className="text-sm font-medium">{t('direct.start.label')}</span>
+        <span className="text-xs text-gray-500">{t('direct.start.label')}</span>
         <select
           id={fieldId}
-          className="min-h-11 min-w-0 rounded border border-gray-300 bg-white px-2"
+          className="min-h-11 w-full min-w-0 max-w-[560px] rounded-[10px] border border-gray-300 bg-white px-4 text-sm"
           value={chosen}
           onChange={(event) => setChosen(event.target.value)}
           data-testid="direct.start.member"
@@ -160,12 +158,7 @@ function StartConversation({ org }: { readonly org: string }) {
           ))}
         </select>
       </label>
-      <button
-        type="submit"
-        className="min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-50"
-        disabled={chosen === ''}
-        data-testid="direct.start.open"
-      >
+      <button type="submit" className={PRIMARY} disabled={chosen === ''} data-testid="direct.start.open">
         {t('direct.start.open')}
       </button>
     </form>
@@ -190,10 +183,7 @@ export function MessagesScreen() {
       : [];
   return (
     <main className={PAGE} data-testid="direct.screen">
-      <header className="flex flex-col gap-1">
-        <h1 className="text-[26px] leading-8 font-bold tracking-tight">{t('direct.title')}</h1>
-        <p className="text-sm text-gray-700">{t('direct.intro')}</p>
-      </header>
+      <PageHead title={t('direct.title')} testId="direct.head" />
       <LoadState load={load} retry={retry} />
       {load.status === 'ready' && (
         <Overview figures={figures} total={load.data.total} allTo={`${messagesPath(org)}/all`} testId="direct.overview">

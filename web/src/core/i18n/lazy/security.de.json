@@ -34,5 +34,6 @@
   "devices.title": "Ausführungsgeräte",
   "devices.body": "Die Geräte, die Ihre Aufgaben ausführen, entschlüsseln die Inhalte der ihnen zugewiesenen Workgroups: Sie verarbeiten Prompts, Dateien und Antworten im Klartext. Weisen Sie nur Geräte zu, denen Sie vertrauen; das Entfernen eines Geräts aus einer Workgroup wechselt deren Schlüssel. Eine Session liest nur ihre eigene Workgroup, wer auch immer sie anweist; was sie dort schreibt, wird für alle lesbar, die diese Workgroup lesen.",
   "community.title": "Community",
-  "community.body": "Community-Nachrichten kann jeder Nutzer der Plattform lesen; sie sind nicht vertraulich wie Aufgaben, Whiteboards und Zugangsdaten. Die Verschlüsselung hält Text und Absendernamen aus der Datenbank des Servers und seinen Backups heraus, aber ein manipulierter Server könnte Nachrichten lesen und sogar im Namen eines anderen Nutzers schreiben. Teile dort nichts Vertrauliches."
+  "community.body": "Community-Nachrichten kann jeder Nutzer der Plattform lesen; sie sind nicht vertraulich wie Aufgaben, Whiteboards und Zugangsdaten. Die Verschlüsselung hält Text und Absendernamen aus der Datenbank des Servers und seinen Backups heraus, aber ein manipulierter Server könnte Nachrichten lesen und sogar im Namen eines anderen Nutzers schreiben. Teile dort nichts Vertrauliches.",
+  "community.open": "Community"
 }
