@@ -187,7 +187,9 @@ test('captures tasks without an agent, filters them, edits one and starts its ag
   const fields = page.getByTestId('task.fields');
   // the fields panel as the content: no status choice and no person, topic or GitHub of its own (the column has them)
   await expect(page.getByTestId('task.details.content').getByTestId('task.fields')).toHaveCount(1);
-  for (const moved of ['status', 'person', 'topic', 'github-org', 'github-repo', 'urgency'])
+  // the status button stands beside the content (`task.details.status`), never a second time in the panel
+  await expect(fields.getByTestId('task.status')).toHaveCount(0);
+  for (const moved of ['person', 'topic', 'github-org', 'github-repo', 'urgency'])
     await expect(fields.getByTestId(`task.fields.${moved}`)).toHaveCount(0);
   await expect(fields.getByTestId('task.fields.description')).toHaveText('Check the totals of October.');
   await fields.getByTestId('task.fields.edit').click();
