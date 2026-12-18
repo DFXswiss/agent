@@ -58,6 +58,7 @@ from agent_runner.sync.http import HubClient, HubRefusal, HubTransportError
 from agent_runner.vm import records as vm_records
 from agent_runner.vm.capacity import SLOT_STATES as VM_SLOT_STATES
 from agent_runner.vm.capacity import (
+    HOST_DISK_RESERVE_GIB,
     Usage,
     allocated_gib,
     compute,
@@ -159,6 +160,12 @@ def browsers_of(context: Any, workvms: WorkVms) -> Browsers:
     return browsers
 
 
+IMPOSSIBLE = "impossible"
+"""The hub's final answer to a work start that no device of its session can ever hold (WORK-DISK.md)."""
+IMPOSSIBLE_TEXT = "No device this session may use can ever hold the disk of this VM size. Ask for fewer cores."
+"""The message of `IMPOSSIBLE` when the hub's answer names none."""
+
+
 class HubLink:
     """The live picture's way to the hub: the device's signed client and the workgroup's current key."""
 
@@ -180,7 +187,9 @@ class HubLink:
     async def start_request(self, body: Mapping[str, Any]) -> str:
         """Only a verified answer from the hub can grant a work VM start. A hub that does not answer now (transport,
         429, 5xx) gives `NO_ANSWER`: the caller polls the same ticket again until its deadline. Any other refusal ends
-        the start, retryable (an older hub without the route answers 404)."""
+        the start, retryable (an older hub without the route answers 404). The hub's final answer `impossible` (no
+        device the session may use can ever hold the VM's disk, contracts/changes/WORK-DISK.md) ends it at once and for
+        good, with the hub's message: asking again would not help."""
         try:
             result = await self.post("/v1/device/work-start", body)
         except HubTransportError:
@@ -194,7 +203,10 @@ class HubLink:
                 retry_after=exc.retry_after or 60,
                 message="Central VM admission unavailable.",
             ) from exc
-        return str(result.get("state"))
+        state = str(result.get("state"))
+        if state == IMPOSSIBLE:
+            raise OperationFailed("workvm_unavailable", message=str(result.get("message") or IMPOSSIBLE_TEXT)[:400])
+        return state
 
     async def key(self, wg_id: str) -> tuple[int, bytes] | None:
         from agent_runner.contexts.checkpoint import current_key  # noqa: PLC0415
@@ -745,6 +757,20 @@ def disk_room_of(
     return disk_room_gib_now
 
 
+def disk_max_of(vm_class: str, home: Callable[[], str]) -> Callable[[], Awaitable[int | None]]:
+    """`Deps.disk_max_gib` of the device: the most disk one VM can ever be promised there - the volume of `home()` less
+    the host reserve (`vm.capacity.HOST_DISK_RESERVE_GIB`, ADR-1085 D3), measured, never judged here; None on a device
+    of a class that is not sold (M5, not held to the sum) or with a volume of unknown size."""
+
+    async def disk_max_gib_now() -> int | None:
+        if vm_size.overcommit(vm_class):
+            return None
+        total = await asyncio.to_thread(disk_total_gib, home())
+        return None if total is None else total - HOST_DISK_RESERVE_GIB
+
+    return disk_max_gib_now
+
+
 async def room_mib(db: Any, config: Any, device_admission: admission.Admission, *, settled: bool) -> int:
     """The RAM a new VM may take now (ADR-364), negative when the host is short: the memory the host really has free
     beyond its base need, less the VMs of every kind still booting (`Admission.settling_mib`) and the pool entries that
@@ -890,6 +916,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         free_memory_mib=free_memory_mib,
         real_free_memory_mib=real_free_memory_mib,
         disk_room_gib=device_disk_room_gib,
+        disk_max_gib=disk_max_of(config.vm_class, lambda: str(lima_home(context.host.env))),
         admission=device_admission,
         log=_logger(context),
         emit=emit,

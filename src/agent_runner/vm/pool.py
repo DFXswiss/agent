@@ -182,6 +182,10 @@ async def _no_reclaim(_need_mib: int) -> int:
     return 0
 
 
+async def _no_figures() -> dict[str, int]:
+    return {}
+
+
 async def _room_unmeasured(_row: VmRow) -> Room:
     """Without a measuring collaborator (`vm.room.checker`, set by `vm.tasks`) a running VM has room."""
     return Room(True)
@@ -291,6 +295,9 @@ class VmEnv:
     other_usage: Callable[[], Awaitable[Usage]] = _no_usage
     reclaim: Callable[[int], Awaitable[int]] = _no_reclaim
     """Ask the other areas to give back the MiB a workgroup VM needs (their `RECLAIM`, ADR-059 addendum 4)."""
+    figures: Callable[[], Awaitable[Mapping[str, int]]] = _no_figures
+    """The other areas' measured counters of the heartbeat's capacity that need the daemon's context (their `FIGURES`,
+    `registry.capacity_figures`: the disk figures of a work start, WORK-DISK.md); default: none."""
     session_room: Callable[[VmRow], Awaitable[Room]] = _room_unmeasured
     """The measured room of a running VM for one more session (`vm.room.checker`; default: room)."""
     placements: dict[str, int] = field(default_factory=dict)

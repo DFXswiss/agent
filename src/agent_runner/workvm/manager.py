@@ -675,6 +675,9 @@ class Deps:
     """The disk a new VM of any kind may still be promised on this device (`vm.capacity.disk_room_gib`: the VM volume
     less its host reserve less the disks of every VM that is not deleted, each pool entry with the GiB given, the disk a
     pool clone holds: `WorkVms.pool_gib`); None: unknown, no bound."""
+    disk_max_gib: Callable[[], Awaitable[int | None]] = field(default_factory=lambda: _no_disk_max)
+    """The most disk one VM can ever be promised on this device (`service.disk_max_of`: the VM volume less its host
+    reserve); None: unknown or not held to the sum. Only reported (`WorkVms.disk_figures`)."""
     spawn: Callable[[WorkVm, Sequence[str]], Awaitable[Any]] = field(default_factory=lambda: _no_spawn)
     """Starts a long-lived process in a VM (the relay of a job's SSH agent socket, ADR-904 stage S1d); default: none."""
     audit: Callable[[Mapping[str, Any]], Awaitable[None]] | None = None
@@ -923,6 +926,10 @@ async def _no_name(_org_id: str) -> str | None:
 
 
 async def _no_disk_room(_pool_gib: int) -> int | None:
+    return None
+
+
+async def _no_disk_max() -> int | None:
     return None
 
 
@@ -2511,6 +2518,31 @@ class WorkVms:
         else:
             used, need = await records.former_disk_in_use(self.deps.db), count * vm_size.former_disk_gib(cpus)
         return used + need <= settings.disk_quota_gib
+
+    async def disk_figures(self) -> dict[str, int]:
+        """The disk figures of the heartbeat's capacity (contracts/changes/WORK-DISK.md, `vm.lifecycle.VmManager.report`),
+        measured as `_disk_fits` counts them and judged only by the hub (rule E-76): `workvm_disk_room_mib` the disk a
+        new work VM may still be promised now (`Deps.disk_room_gib`, at most what `WORKVM_DISK_QUOTA_GIB` leaves when it
+        is set), `workvm_disk_reclaim_mib` the disk of the ready pool entries, which a start gives back when its disk is
+        short (`_drop_one_pooled`), and `workvm_disk_max_mib` the most one work VM can ever get (`Deps.disk_max_gib`, at
+        most the quota). None of them on a device of a class that is not sold or with a volume of unknown size: such a
+        device is not held to the sum, and the hub then leaves the disk to its physical check."""
+        settings = self.deps.settings
+        if vm_size.overcommit(settings.vm_class):
+            return {}
+        room = await self.deps.disk_room_gib(self.pool_gib)
+        most = await self.deps.disk_max_gib()
+        if room is None or most is None:
+            return {}
+        ready = [entry for entry in await records.pool(self.deps.db) if entry.state == "ready"]
+        if settings.disk_quota_gib:
+            room = min(room, settings.disk_quota_gib - await records.disk_in_use(self.deps.db, self.pool_gib))
+            most = min(most, settings.disk_quota_gib)
+        return {
+            "workvm_disk_room_mib": max(room, 0) * 1024,
+            "workvm_disk_reclaim_mib": len(ready) * self.pool_gib * 1024,
+            "workvm_disk_max_mib": max(most, 0) * 1024,
+        }
 
     async def _drop_one_pooled(self, *, free_mib: int, need_mib: int, disk_short: bool) -> bool:
         """Give the slot, RAM and disk of the oldest `ready` pool entry back (a `starting` one belongs to the running

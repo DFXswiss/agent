@@ -1256,6 +1256,18 @@
           "$ref": "#/$defs/count",
           "description": "the work and CI VMs waiting in the device's queue (CAPACITY-STATE.md)"
         },
+        "workvm_disk_room_mib": {
+          "$ref": "#/$defs/count",
+          "description": "the disk a new work VM may still be promised now: the VM volume less the host reserve less the disks of every VM that is not deleted, at most what a work VM quota leaves (WORK-DISK.md); absent where the device is not held to that sum"
+        },
+        "workvm_disk_reclaim_mib": {
+          "$ref": "#/$defs/count",
+          "description": "of the promised disk, what a work start takes back by itself without loss: the ready entries of the work VMs' warm pool (WORK-DISK.md)"
+        },
+        "workvm_disk_max_mib": {
+          "$ref": "#/$defs/count",
+          "description": "the largest disk one work VM can ever get on the device: the VM volume less the host reserve, at most a work VM quota (WORK-DISK.md)"
+        },
         "cpu_use_pct": {
           "$ref": "#/$defs/load_pct",
           "description": "the load measurement of the device, first figure (contracts/changes/E-71.md, ADR-819): the busy share of all cores over the time since the previous measurement, 15 seconds, in whole percent (a device measures with its regular heartbeat every 15 seconds; an early heartbeat and the later frames of a split heartbeat carry no measurement) - the real use of the CPU, not the load average. Present together with memory_use_pct or not at all"
@@ -1309,6 +1321,9 @@
             "memory_promise_max_mib": {},
             "memory_queued_mib": {},
             "vms_queued": {},
+            "workvm_disk_room_mib": {},
+            "workvm_disk_reclaim_mib": {},
+            "workvm_disk_max_mib": {},
             "cpu_use_pct": {},
             "memory_use_pct": {},
             "cpu_load_pct": {},
@@ -1347,6 +1362,9 @@
               "memory_promise_max_mib",
               "memory_queued_mib",
               "vms_queued",
+              "workvm_disk_room_mib",
+              "workvm_disk_reclaim_mib",
+              "workvm_disk_max_mib",
               "cpu_load_pct",
               "cpu_load_max_pct"
             ]

@@ -178,8 +178,12 @@ OPTIONAL_KEYS = (
     "memory_promise_max_mib",
     "memory_queued_mib",
     "vms_queued",
+    "workvm_disk_room_mib",
+    "workvm_disk_reclaim_mib",
+    "workvm_disk_max_mib",
 )
-"""The optional counters the hub reads from a stored capacity. The load measurement of a heartbeat (`LOAD_KEYS`) is
+"""The optional counters the hub reads from a stored capacity (the three disk figures of a work start:
+`agent_hub.capacity.disk`). The load measurement of a heartbeat (`LOAD_KEYS`) is
 not among them: it is stored in `hub.device_load` and on the device's two load columns, never in `device.capacity`
 (`agent_hub.stream.presence.heartbeat`). Neither are `cpu_load_pct` and `cpu_load_max_pct` (the load average and the
 bound of ADR-626): a stored capacity that still holds them gives no figure (ADR-819 section 3)."""

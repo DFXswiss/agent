@@ -4,6 +4,15 @@ Waiting rows carry only a caller, never a destination. Polls renew a short lease
 placement lock serializes grants with session placement and safe session releases.
 Work requires a live local session. CI also accepts the assigned controller of a linked pull request.
 When the target differs, the session release protocol must complete before that runner can execute anything.
+
+The disk decides like the RAM (contracts/changes/WORK-DISK.md, `agent_hub.capacity.disk`): the caller's own device
+gets no grant while the disk of the VM does not fit there now (the ticket waits with the reason `disk` and holds
+neither the device's one grant nor its turn), a target of a move must hold the disk now, and a start that no device can
+ever hold ends at once with the state `impossible` and a message that names the disk - the ticket is closed, so no
+poll waits for it. A start of a session that cannot leave its device (a CI check, a subagent, a session without the
+move of `capacity.move`) is impossible as soon as its device can never hold the disk; a main session that may move is
+impossible only while no other candidate of its task could ever hold it. Each ticket without a grant keeps the reason
+of its latest judgement (`REASONS`), which the device monitoring counts (`waiting`).
 """
 
 from __future__ import annotations
@@ -15,16 +24,28 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from agent_hub.capacity import marks, rebalance, room
+from agent_hub.capacity import disk, marks, rebalance, room
+from agent_hub.crypto.encoding import format_time
+from agent_hub.device.features import CAPACITY_MOVE, announced
 from agent_hub.errors import HubError
 from agent_hub.scheduler import load, occupancy
-from agent_hub.scheduler.core import judge
+from agent_hub.scheduler.core import Candidate, judge
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow, lock_task
 from agent_hub.vm_size import CLASSES, memory_mib, offered_sql
 
 LEASE = timedelta(seconds=30)
 RETRY = timedelta(seconds=3)
+IMPOSSIBLE = "impossible"
+"""The final answer to a start that no device of its session can ever hold (module docstring)."""
+TURN, BUSY, DISK, MOVING, REFUSED = "turn", "busy", "disk", "moving", "refused"
+REASONS = (TURN, BUSY, DISK, MOVING, REFUSED)
+"""Why a ticket has no grant (`hub.work_start.reason`, migration `20261218034512_work_start_reason`): an older due
+ticket of the device goes first (`turn`), the device holds another open grant (`busy`), the disk does not fit now
+(`disk`), the task's release to another device was asked (`moving`), or the device refused its grant physically
+(`refused`). A ticket not judged yet has none."""
+Verdict = tuple[str, str | None]
+"""The state of a judged ticket and the reason it has no grant (None with a grant)."""
 WEIGHED = 4
 """The targets of a move one admission weighs with their bookings at most, the least occupied first, among those with
 room by their reported RAM (ADR-1191: each costs a few statements, so the call stays within 100 ms however many devices
@@ -40,7 +61,7 @@ class Request(BaseModel):
     action: Literal["poll", "refuse", "close"]
 
 
-def _admit(
+def _admit(  # noqa: PLR0913 - the inputs of one judgement, each named
     db: room.Connection,
     task: TaskRow,
     device: UUID,
@@ -48,31 +69,56 @@ def _admit(
     now: datetime,
     *,
     need: int,
+    disk_need: int,
     online: int,
     effects: Effects,
-    movable: bool,
+    pinned: bool,
+    cooling: bool,
     refused: bool,
-) -> str:
-    """`grant` on the caller's device, `moving` when the task's release to a better device was asked, else
-    `waiting`. The caller's own device is the fallback whatever its reported strain: its runner frees room at the
-    start (idle VMs give way, ADR-364), and its physical check with `refuse` decides (13-work-vm.md section 2)."""
+    turn: bool,
+) -> Verdict:
+    """`grant` on the caller's device, `moving` when the task's release to a better device was asked, `impossible`
+    when no device the start may use can ever hold its disk, else `waiting`, each with the reason it has no grant
+    (`REASONS`). The caller's own device is the fallback whatever its reported RAM strain: its runner frees room at the
+    start (idle VMs give way, ADR-364), and its physical check with `refuse` decides (13-work-vm.md section 2). Its
+    disk is judged first (`agent_hub.capacity.disk`): a start whose disk does not fit there now gets no grant there, so
+    it never takes the device's one grant only to refuse it."""
     caller = str(device)
-    local = caller in _offering(db, [caller], req.cpus, now)
-    if req.kind == "ci" or not movable:
-        # A CI check runs on its controller and a session that cannot be released stays where it is: only the
-        # caller's device is judged, without the filters of a session placement.
-        return "grant" if local and not refused else "waiting"
+    source = room.device(db, device, now)
+    local_disk = disk.judge(source.capacity, disk_need)
+    free = caller in _offering(db, [caller], req.cpus, now)
+
+    def stay() -> Verdict:
+        """The judgement on the caller's own device (the reason with the most to say first)."""
+        if local_disk != disk.FITS:
+            return "waiting", DISK
+        if not free:
+            return "waiting", BUSY
+        if refused:
+            return "waiting", REFUSED
+        return ("waiting", TURN) if turn else ("grant", None)
+
+    if pinned:
+        # A CI check runs on its controller and a subagent's work VM starts on its session's device: only the caller's
+        # device is judged, without the filters of a session placement - and a disk it can never hold ends the start.
+        return (IMPOSSIBLE, DISK) if local_disk == disk.NEVER else stay()
+    if cooling:
+        return stay()  # a session moved a moment ago stays until its cooldown ends (ADR-631); then it may move again
     found = load.inputs(db, task.wg_id, now, online, owner=task.owner_id, task=task.id)
     candidates = load.with_model(db, found.candidates, load.task_model(db, task.id))
     allowed = _offering(db, [item.device_id for item in candidates if item.device_id != caller], req.cpus, now)
     available = [
         item
         for item in candidates
-        if item.device_id == caller or (item.device_id in allowed and not item.capacity.strain())
+        if item.device_id == caller
+        or (
+            item.device_id in allowed
+            and not item.capacity.strain()
+            and disk.judge(item.capacity, disk_need) == disk.FITS
+        )
     ]
     ranked = judge(load.refreshed(db, available), now, strain=True)
     plan = None
-    source = None
     # ADR-1452: the order `judge` returns (the smallest occupancy first, the load score only between equal devices).
     # A target without room by its reported RAM is passed in memory. The bookings of a device are read only once it is
     # weighed as the target of a move, for at most `WEIGHED` devices (ADR-1191: a bounded number of statements, never
@@ -81,9 +127,10 @@ def _admit(
     weighed = 0
     for _, item, _fit in ranked.eligible:
         if item.device_id == caller:
-            break
-        if plan is None or source is None:
-            source = room.device(db, device, now)
+            if local_disk == disk.FITS:
+                break  # the caller's own device comes first: the start stays there
+            continue  # its disk does not fit there now: the devices after it are weighed as targets as well
+        if plan is None:
             plan = room.for_moves(db, room.plan(db, task, source, now, online))
         if not plan.candidates:
             break  # no device may take a move of this task (`capacity.move`, room): it starts where it is
@@ -104,10 +151,34 @@ def _admit(
         if rebalance.consider(
             db, source, (task.id, req.session_id), now, online=online, effects=effects, chosen=chosen
         ):
-            return "moving"
+            return "moving", MOVING
         # A busy task cannot be moved by dispatching another copy of its command: it starts where it is.
         break
-    return "grant" if local and not refused else "waiting"
+    if local_disk == disk.NEVER and not _ever_elsewhere(db, caller, candidates, req.cpus, disk_need):
+        return IMPOSSIBLE, DISK
+    return stay()
+
+
+def _ever_elsewhere(
+    db: room.Connection, caller: str, candidates: list[Candidate], cpus: int, disk_need: int
+) -> bool:
+    """Whether a start the caller's device can never hold may still go elsewhere one day: the caller announced the
+    move of `capacity.move` (else no release of its session is ever asked, `room.for_moves`) and another candidate of
+    the task, online or not, offers the size and could ever hold the disk (`disk.judge` not `NEVER`)."""
+    if not announced(db, caller, CAPACITY_MOVE):
+        return False
+    others = [
+        item.device_id
+        for item in candidates
+        if item.device_id != caller and disk.judge(item.capacity, disk_need) != disk.NEVER
+    ]
+    if not others:
+        return False
+    found = db.execute(
+        f"SELECT 1 FROM hub.device d WHERE d.id = ANY(%s::uuid[]) AND {offered_sql('d', '%s::integer')} LIMIT 1",
+        (others, cpus),
+    ).fetchone()
+    return found is not None
 
 
 def _offering(db: room.Connection, devices: list[str], cpus: int, now: datetime) -> set[str]:
@@ -169,6 +240,7 @@ def dispatch(  # noqa: PLR0911 - terminal, leased and waiting tickets have separ
     if vm_class is None or vm_class not in CLASSES or req.cpus not in CLASSES[vm_class].cpus:
         raise HubError("request_invalid")
     need = memory_mib(req.cpus, vm_class)
+    disk_need = disk.need_mib(req.cpus, vm_class)
     row = db.execute(
         "SELECT seq,cpus,memory_mib,kind,target,closed_at,expires_at,retry_at FROM hub.work_start"
         " WHERE session_id=%s AND ticket=%s AND caller=%s AND kind=%s FOR UPDATE",
@@ -178,9 +250,9 @@ def dispatch(  # noqa: PLR0911 - terminal, leased and waiting tickets have separ
         if req.action != "poll":
             return {"state": "closed"}
         inserted = db.execute(
-            "INSERT INTO hub.work_start(session_id,ticket,caller,kind,cpus,memory_mib,created_at,expires_at,retry_at)"
-            " VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING seq",
-            (*key, req.cpus, need, now, now + LEASE, now),
+            "INSERT INTO hub.work_start(session_id,ticket,caller,kind,cpus,memory_mib,disk_mib,created_at,"
+            "expires_at,retry_at) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING seq",
+            (*key, req.cpus, need, disk_need, now, now + LEASE, now),
         ).fetchone()
         assert inserted is not None
         seq, retry = inserted[0], now
@@ -196,9 +268,12 @@ def dispatch(  # noqa: PLR0911 - terminal, leased and waiting tickets have separ
             return {"state": "grant"}
         # A lapsed lease that nobody closed (a slow check, a hub that did not answer) is taken up again: its grant is
         # void (another start may hold the device now), and the ticket keeps its place in the order.
-    db.execute("UPDATE hub.work_start SET target=NULL,expires_at=%s WHERE seq=%s", (now + LEASE, seq))
+    # a ticket of before migration 20261218034512_work_start_reason learns its disk at its next poll
+    db.execute(
+        "UPDATE hub.work_start SET target=NULL,expires_at=%s,disk_mib=%s WHERE seq=%s", (now + LEASE, disk_need, seq)
+    )
     if held:
-        db.execute("UPDATE hub.work_start SET retry_at=%s WHERE seq=%s", (now + RETRY, seq))
+        db.execute("UPDATE hub.work_start SET retry_at=%s,reason=%s WHERE seq=%s", (now + RETRY, MOVING, seq))
         return {"state": "moving"}
     if retry > now and req.action != "refuse":
         return {"state": "waiting"}
@@ -206,26 +281,83 @@ def dispatch(  # noqa: PLR0911 - terminal, leased and waiting tickets have separ
     # has not polled since), this ticket leaves the device's one local grant to it: the device's own starts keep their
     # order. It is judged in full all the same, so a move to another device is never held back, and it is judged again
     # after one retry interval like every ticket: no number of older tickets can starve it. Tickets that wait on
-    # another device never count here.
+    # another device never count here, nor do tickets whose disk did not fit the device at their last judgement: they
+    # would not take the grant, so a start too large for the device never holds back a smaller one (head of line).
     ahead = db.execute(
         "SELECT 1 FROM hub.work_start WHERE closed_at IS NULL AND target IS NULL AND seq<%s AND caller=%s"
-        " AND expires_at>%s AND retry_at BETWEEN %s AND %s LIMIT 1",
-        (seq, device, now, now - RETRY, now),
+        " AND expires_at>%s AND retry_at BETWEEN %s AND %s AND reason IS DISTINCT FROM %s LIMIT 1",
+        (seq, device, now, now - RETRY, now, DISK),
     ).fetchone()
-    result = _admit(
+    result, reason = _admit(
         db,
         task,
         device,
         req,
         now,
         need=need,
+        disk_need=disk_need,
         online=online,
         effects=effects,
-        movable=depth == 0 and req.kind == "work" and not rebalance.cooling(moved, now),
-        refused=req.action == "refuse" or ahead is not None,
+        pinned=req.kind == "ci" or depth != 0,
+        cooling=rebalance.cooling(moved, now),
+        refused=req.action == "refuse",
+        turn=ahead is not None,
     )
+    if result == IMPOSSIBLE:
+        # final: the ticket is closed, so no poll waits for it and the monitoring no longer counts it
+        db.execute("UPDATE hub.work_start SET closed_at=%s,reason=%s WHERE seq=%s", (now, reason, seq))
+        return impossible(source_max(db, device), disk_need, req.cpus)
     db.execute(
-        "UPDATE hub.work_start SET target=%s,retry_at=%s WHERE seq=%s",
-        (device if result == "grant" else None, now + RETRY, seq),
+        "UPDATE hub.work_start SET target=%s,retry_at=%s,reason=%s WHERE seq=%s",
+        (device if result == "grant" else None, now + RETRY, reason, seq),
     )
     return {"state": result}
+
+
+def source_max(db: room.Connection, device: UUID) -> int | None:
+    """The most disk one work VM can ever get on the device (`disk.MAX` of its capacity), None while it reports none."""
+    row = db.execute("SELECT (capacity->>%s)::bigint FROM hub.device WHERE id=%s", (disk.MAX, device)).fetchone()
+    return None if row is None or row[0] is None else int(row[0])
+
+
+def impossible(max_mib: int | None, need: int, cpus: int) -> dict[str, Any]:
+    """The answer `impossible` (module docstring): the disk the size needs and the most the session's device gives one
+    VM, and a message that says what the requester can do."""
+    most = "" if max_mib is None else f"; its device gives one VM at most {max_mib // 1024} GiB"
+    return {
+        "state": IMPOSSIBLE,
+        "reason": DISK,
+        "need_mib": need,
+        "max_mib": max_mib,
+        "message": f"A work VM of {cpus} cores needs {need // 1024} GiB of disk, which no device this session may use"
+        f" can ever hold{most}. Ask for fewer cores.",
+    }
+
+
+def waiting(db: room.Connection, devices: list[str], now: datetime) -> dict[str, dict[str, Any]]:
+    """The central work starts that wait now, per caller device of `devices` (the device monitoring): the tickets
+    without a grant whose lease is live - a closed, granted or lapsed ticket (its runner no longer polls) is not
+    counted, and each ticket counts once, for its caller -, the time the oldest of them was asked first, and how many
+    wait for each reason (`REASONS`; `new` for a ticket not judged yet). A device without such a ticket is absent."""
+    if not devices:
+        return {}
+    rows = db.execute(
+        "SELECT caller::text, reason, count(*), min(created_at) FROM hub.work_start WHERE caller = ANY(%s::uuid[])"
+        " AND closed_at IS NULL AND target IS NULL AND expires_at > %s GROUP BY caller, reason",
+        (devices, now),
+    ).fetchall()
+    found: dict[str, dict[str, Any]] = {}
+    for caller, reason, count, since in rows:
+        entry = found.setdefault(caller, {"waiting": 0, "since": since, "reasons": {}})
+        entry["waiting"] += int(count)
+        entry["since"] = min(entry["since"], since)
+        entry["reasons"][reason or "new"] = int(count)
+    return {
+        caller: {
+            "waiting": entry["waiting"],
+            "oldest_since": format_time(entry["since"]),
+            "oldest_seconds": max(int((now - entry["since"]).total_seconds()), 0),
+            "reasons": dict(sorted(entry["reasons"].items())),
+        }
+        for caller, entry in found.items()
+    }
