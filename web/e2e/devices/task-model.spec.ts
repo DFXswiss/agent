@@ -12,9 +12,14 @@ import { freshUser, sendPrompt } from '../helpers/tasks.ts';
 const API_KEY = 'api-key-not-real';
 /** The default entry while the hub has `task_handling` on ("Default (settings)" only while it is off). */
 const DEFAULT = 'Default';
-/** The line below the select while `task_handling` and `multi_agent` are on (`model.task.default.order`). */
+/** The line below the select of "New task" while `task_handling` and `multi_agent` are on
+ *  (`model.task.default.order`, 06-web.md section 4.1). */
 const DEFAULT_ORDER =
   "Without a chosen model: the model of the workgroup's default agent, else the organization's model for how the task is handled, else the model of your settings.";
+/** The line of the tab "Details" for a task whose agent has started (`model.task.default.started`, 06-web.md
+ *  section 5.2b). */
+const STARTED_ORDER =
+  "Without a chosen model: the model of your settings; the organization's model for how a task is handled applies only to a new task and to the first agent of a to-do.";
 
 const isCreate = (request: Request) => request.method() === 'POST' && /\/v1\/tasks$/.test(request.url());
 const isModelChange = (request: Request) =>
@@ -77,9 +82,11 @@ test('the tab "Details" changes the model of a task and clears it', async ({ pag
   expect((await created).postDataJSON()).not.toHaveProperty('model_id');
   await page.getByTestId('task.tabs.details').click();
   const chosen = page.getByTestId('task.model.chosen');
-  // the default entry of section 4.1 (06-web.md section 5.2b), "Default" while `task_handling` is on
+  // the default entry of section 4.1 (06-web.md section 5.2b), "Default" while `task_handling` is on; the task's
+  // agent has started (the prompt started its main session), so the line names the settings' model (ADR-1012
+  // section 4, `on_first_start`)
   await expect(chosen).toHaveText(DEFAULT);
-  await expect(page.getByTestId('task.model.chosen.order')).toHaveText(DEFAULT_ORDER);
+  await expect(page.getByTestId('task.model.chosen.order')).toHaveText(STARTED_ORDER);
   await page.getByTestId('task.model.change').click();
   await expect(page.getByTestId('task.model.next-turn')).toContainText("applies to the task's next session");
   await page.getByTestId('task.model.select').selectOption('claude-sonnet-5-5');
