@@ -444,11 +444,40 @@ def test_comment_pages_are_bounded_by_their_depth() -> None:
 
 
 def test_the_note_names_the_first_comment_cut_or_left_out() -> None:
+    """By their places on GitHub's page: an entry that is no comment of the contract still counts."""
     kept = [{"body": "a"}, {"body": "b"}]
-    assert issues.comment_note(kept, ["a", "b"], 3, 2) is None
-    assert issues.comment_note(kept, ["a", "b", "c"], 3, 3) == issues.COMMENTS_NOTE.format(first=9, last=9)
-    assert issues.comment_note(kept, ["a", "bb", "c"], 2, 3) == issues.COMMENTS_NOTE.format(first=5, last=6)
-    assert issues.comment_note([], ["a"], 1, 5) == issues.COMMENTS_NOTE.format(first=1, last=1)
+    note = issues.COMMENTS_NOTE.format
+    assert issues.comment_note(kept, ["a", "b"], [0, 1], 2, page=3, per_page=2) is None
+    assert issues.comment_note(kept, ["a", "b", "c"], [0, 1, 2], 3, page=3, per_page=3) == note(first=9, last=9)
+    assert issues.comment_note(kept, ["a", "bb", "c"], [0, 1, 2], 3, page=2, per_page=3) == note(first=5, last=6)
+    assert issues.comment_note([], ["a"], [0], 1, page=1, per_page=5) == note(first=1, last=1)
+    # a malformed entry at place 1 and one at the end: the left-out "c" is comment 4 of the page, the page has 5
+    assert issues.comment_note(kept, ["a", "b", "c"], [0, 2, 3], 5, page=1, per_page=10) == note(first=4, last=5)
+
+
+def test_a_malformed_comment_does_not_shift_the_note(store_dsn: str) -> None:
+    """A page of ten long comments whose second has no author (GitHub's answer for a deleted account): the answer
+    leaves it out as no comment of the contract, and the note still names the first comment it cut or left out by its
+    number on GitHub's page, up to the page's tenth, so pages of one reach every remaining comment."""
+    comments: list[Any] = review_comments(10, 12_000)
+    comments[1] = {**comments[1], "user": None}
+
+    async def main() -> None:
+        async with mocked(store_dsn, github_double(Budget(), "Short text.", comments)) as env:
+            page = await execute(env, "github.get_issue", {**ISSUE, "comments_per_page": 10})
+            assert len(body_json(page)) <= pulls.RESULT_BUDGET
+            kept = [c["id"] for c in page["comments"]]
+            assert kept[0] == 1
+            assert 2 not in kept
+            last = page["comments"][-1]
+            cut = len(last["body"]) < len(f"Review {last['id']}: ") + 12_000
+            first = last["id"] if cut else last["id"] + 1
+            assert page["note"] == issues.COMMENTS_NOTE.format(first=first, last=10)
+            for number in range(first, 11):  # each named comment, read by its page of one
+                text, _answers = await read_comment(env, number)
+                assert text == comments[number - 1]["body"]
+
+    asyncio.run(main())
 
 
 @pytest.mark.parametrize("keys", [pulls.PULL_KEYS, pulls.OLDER_PULL_KEYS])
@@ -663,6 +692,12 @@ def test_an_older_guest_never_gets_a_comment_page_above_its_contract(store_dsn: 
             older = (await guest_features.answer_for(env.pool, OLD_VM, answer, "github.get_issue"))["result"]
             assert ([c["id"] for c in older["comments"]], older["comments_next_page"]) == ([1000], None)
             assert SCHEMAS.errors("ops/github.get_issue.result.json", older) == []
+            # `get_operation` of an older guest reads an answer a newer guest's operation stored: it gets null as well
+            stored = {"operation_id": "o", "status": "succeeded", "result": newer}
+            seen = (await guest_features.answer_for(env.pool, OLD_VM, stored, "github.get_issue"))["result"]
+            assert (seen["comments_next_page"], seen["truncated"]) == (None, True)
+            assert not guest_features.BODY_FIELDS & set(seen)
+            assert (await guest_features.answer_for(env.pool, NEW_VM, stored, "github.get_issue")) == stored
 
     asyncio.run(main())
 

@@ -518,14 +518,23 @@ BODY_FIELDS = frozenset({"body_offset", "body_next_offset", "comment_offset", "c
 def without_body_window(answer: Mapping[str, Any]) -> dict[str, Any]:
     """An operation answer in the form a guest before `READABLE` accepts: a result that names `body_offset` (a full
     answer of `github.get_issue` or `github.get_pull_request`) without the fields of `BODY_FIELDS`; it is `truncated`
-    when its body or its comment goes on, since such a guest cannot ask for the rest. Every other answer stays as it is
+    when its body or its comment goes on, since such a guest cannot ask for the rest, and a `comments_next_page`
+    above the former bound (`pages.MAX_PAGE`) becomes null and `truncated` as well. Every other answer stays as it is
     (the `note` of `github.list_issues` as well). The executors give such a guest the former order of the cuts
     (`pulls.readable`), so this form only removes what an answer read for a newer guest names."""
+    from agent_runner.github import pages  # noqa: PLC0415 - the gates are imported before the GitHub executors
+
     out = dict(answer)
     result = out.get("result")
     if isinstance(result, dict) and "body_offset" in result:
         kept = {key: value for key, value in result.items() if key not in BODY_FIELDS}
         goes_on = result.get("body_next_offset") is not None or result.get("comment_next_offset") is not None
+        following = result.get("comments_next_page")
+        if isinstance(following, int) and following > pages.MAX_PAGE:
+            # an answer read for a newer guest (`get_operation` of another session of the task) names a page by
+            # depth; the former contract ends at `pages.MAX_PAGE`
+            kept["comments_next_page"] = None
+            goes_on = True
         kept["truncated"] = bool(result.get("truncated")) or goes_on
         out["result"] = kept
     return out
