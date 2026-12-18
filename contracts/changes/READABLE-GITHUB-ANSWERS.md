@@ -21,6 +21,6 @@ Spec: `docs/platform/spec/03-api.md` section 9 (`github.get_pull_request`, `gith
   `without_body_window` turns a page above 1000 in an answer read for a newer guest (`get_operation` of another session of the task) into null and `truncated`.
   The `note` numbers comments by their place on GitHub's page, so an entry that is no comment of the contract (an author whose account is gone) does not shift them.
 - The guest change `src/agent_guest/contract_changes/READABLE-GITHUB-ANSWERS.json` (ADR-491) gives the guest its new contract version.
-  The runner gates it with `guest_features.READABLE`: for a guest without the change the executors cut in the former order (comments before the body, `pulls.readable`), and `guest_features.answer_for` leaves the new fields out of the answer (`without_body_window`) and marks a body or comment that goes on `truncated`.
+  The runner gates it with `guest_features.READABLE`: for a guest without the change the executors cut in the former order (comments before the body, `pulls.readable`), and `guest_features.answer_for` leaves the new fields out of the answer (`without_body_window`) and marks a body or comment that starts later or goes on `truncated`.
 - **Deploy order: the runners first, then the guest image.**
   An older runner refuses `body_offset` and `comment_offset` as `params_invalid`, so a guest with the change must not meet one; a runner of this version serves an older guest in the former form.

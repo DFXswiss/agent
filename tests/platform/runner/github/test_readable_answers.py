@@ -676,6 +676,36 @@ def test_an_older_guest_gets_a_valid_answer_without_the_new_fields(store_dsn: st
     asyncio.run(main())
 
 
+def test_an_older_guest_sees_a_later_part_as_truncated(store_dsn: str) -> None:
+    """The last part of a body or of a comment, read for a newer guest and seen by an older one (`get_operation` of
+    another session of the task): nothing goes on, but the part starts later, so the former answer is `truncated` -
+    never a whole pull request without files or comments."""
+
+    async def main() -> None:
+        long_comment = "Review 1: " + "r" * 60_000
+        comments = [
+            {"id": 1, "user": {"login": "reviewer"}, "body": long_comment, "created_at": "2026-12-18T18:00:00Z"}
+        ]
+        async with mocked(store_dsn, github_double(Budget(), LONG_TEXT, comments)) as env:
+            await seed_guests(env.pool)
+            _text, parts = await read_all(env, "github.get_pull_request", FULL_PULL)
+            last = parts[-1]
+            assert (last["body_offset"] > 0, last["body_next_offset"], last["files"]) == (True, None, [])
+            _comment, pieces = await read_comment(env, 1)
+            tail = pieces[-1]
+            assert (tail["comment_offset"] > 0, tail["comment_next_offset"]) == (True, None)
+            for op_type, result in (("github.get_pull_request", last), ("github.get_issue", tail)):
+                stored = {"operation_id": "o", "status": "succeeded", "result": result}
+                seen = (await guest_features.answer_for(env.pool, OLD_VM, stored, op_type))["result"]
+                assert (seen["truncated"], guest_features.BODY_FIELDS & set(seen)) == (True, set())
+                assert SCHEMAS.errors(f"ops/{op_type}.result.json", seen) == []
+            # a part from the start that reaches the end is the whole text: not truncated for an older guest either
+            whole = {"operation_id": "o", "status": "succeeded", "result": {"body_offset": 0, "body_next_offset": None}}
+            assert guest_features.without_body_window(whole)["result"] == {"truncated": False}
+
+    asyncio.run(main())
+
+
 def test_an_older_guest_never_gets_a_comment_page_above_its_contract(store_dsn: str) -> None:
     """Page 1000 of one with comment 1001 after it: a guest with `READABLE` is named page 1001 (the depth rule), a
     guest without it gets null as before, since its contract bounds `comments_next_page` to 1000 and it would refuse

@@ -76,7 +76,8 @@ exactly the names of its tree (`runner.golden.guest_changes`, empty for a golden
   A guest before `READABLE` knows neither `body_offset` nor `body_next_offset` in the full results of `github.get_issue`
   and `github.get_pull_request`, nor `comment_offset`, `comment_next_offset` and `note` in `github.get_issue`
   (2026-12-18): the executors cut its answer in the former order (`pulls.readable`), and `without_body_window(answer)`
-  leaves the fields out and marks a text that goes on `truncated`, as such a guest cannot ask for the rest.
+  leaves the fields out and marks a body or comment that starts later or goes on `truncated`, as such a guest cannot
+  ask for the rest, and turns a `comments_next_page` above its former bound of 1000 into null.
   `answer_for(db, vm_id, answer)` applies every older form the guest of the VM needs.
 """
 
@@ -518,7 +519,8 @@ BODY_FIELDS = frozenset({"body_offset", "body_next_offset", "comment_offset", "c
 def without_body_window(answer: Mapping[str, Any]) -> dict[str, Any]:
     """An operation answer in the form a guest before `READABLE` accepts: a result that names `body_offset` (a full
     answer of `github.get_issue` or `github.get_pull_request`) without the fields of `BODY_FIELDS`; it is `truncated`
-    when its body or its comment goes on, since such a guest cannot ask for the rest, and a `comments_next_page`
+    when its body or its comment starts later or goes on, since such a guest cannot ask for the rest, and a
+    `comments_next_page`
     above the former bound (`pages.MAX_PAGE`) becomes null and `truncated` as well. Every other answer stays as it is
     (the `note` of `github.list_issues` as well). The executors give such a guest the former order of the cuts
     (`pulls.readable`), so this form only removes what an answer read for a newer guest names."""
@@ -528,7 +530,14 @@ def without_body_window(answer: Mapping[str, Any]) -> dict[str, Any]:
     result = out.get("result")
     if isinstance(result, dict) and "body_offset" in result:
         kept = {key: value for key, value in result.items() if key not in BODY_FIELDS}
-        goes_on = result.get("body_next_offset") is not None or result.get("comment_next_offset") is not None
+        # a text that goes on, or a part that starts later (an answer read for a newer guest): either way the former
+        # answer would not hold the whole text
+        goes_on = (
+            result.get("body_next_offset") is not None
+            or result.get("comment_next_offset") is not None
+            or bool(result.get("body_offset"))
+            or bool(result.get("comment_offset"))
+        )
         following = result.get("comments_next_page")
         if isinstance(following, int) and following > pages.MAX_PAGE:
             # an answer read for a newer guest (`get_operation` of another session of the task) names a page by

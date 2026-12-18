@@ -2723,7 +2723,7 @@
         },
         "note": {
           "type": "string",
-          "description": "why comments of the page were left out, and how to read them",
+          "description": "why comments of the page were cut or left out, and how to read them",
           "maxLength": 512
         }
       },
