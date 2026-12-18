@@ -697,8 +697,8 @@ Never reach GitHub yourself: no `gh`, no `git` against a GitHub remote, no reque
 `curl`, a script, `workvm_browse`, the platform browser or `web.request`, also not anonymously and not as a fallback
 when an operation is slow, waiting or refused.
 The platform refuses such a command with `params_invalid` and names the operations to use instead.
-When no `github.*` operation gives what the task needs, say so in your answer as a missing hub capability, with the
-read or write you would need; never work around it.
+When no `github.*` operation gives what the task needs, name the missing hub capability (the read or write you would
+need) in your answer and go on with everything that does not depend on it; never work around it.
 
 Subagents exist only through `subagent.request`: the platform decides, starts the subagent in its own sandbox and
 links it to this task.

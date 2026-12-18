@@ -10,7 +10,8 @@ of scope `browser` (`WorkVms.obtain`: warm pool, FIFO queue, slot, RAM, disk, bo
   fails only when no browser came up; the tool answers `unavailable` with the reason.
 - **calls** of the fifteen tools (`call`, from `journal.py`): `browser_navigate {query}` becomes the URL of
   `BROWSER_SEARCH_URL` (or `ok: false` while it is off), a `browser_navigate` to a GitHub host of the hub's rule is
-  `ok: false` with its refusal and never reaches the browser VM (ADR-1695, `github_rule`), `browser_upload` copies the workspace files into the VM
+  `ok: false` with its refusal and never reaches the browser VM (ADR-1695, `github_rule`), `browser_upload` copies
+  the workspace files into the VM
   (`UPLOADS/<random>/<n>/<name>`, passed as `files`), the helper runs the action (`workvm-browser call`, untrusted
   answer, `browser_helper`), a download or screenshot is brought into the workspace (`WorkVms.fetch_file`), the
   `browser.action` event records it as text (password text masked, one-time `code`/`state` of a URL redacted -
@@ -51,9 +52,8 @@ from agent_runner.sessions import moving
 from agent_runner.sessions.records import LocalSession
 from agent_runner.vm.lima import EXIT_TIMEOUT
 from agent_runner.workvm import browser_records as rows
-from agent_runner.workvm import github_rule
+from agent_runner.workvm import github_rule, sync
 from agent_runner.workvm import records as vm_records
-from agent_runner.workvm import sync
 from agent_runner.workvm.browser_helper import (
     ANSWER_LIMIT,
     NOTICE_LIMIT,

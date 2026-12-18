@@ -102,6 +102,84 @@
           ],
           "description": "ADR-1594 (the switch tests_in_run_vm): the commands that run tests, which run in a test VM of test.run and never in the development VM of workvm_exec - programs (each a list of words: the program's base name, then the next words that are no option; a word ending in * is a prefix), valued_options (options whose value is the next word) and exempt (words that make a matched command no test run); the runner refuses a workvm_exec of such a command with params_invalid and has no rule of its own; null while the switch is off and absent from an older hub, and then the runner checks nothing; a value the runner cannot read is refused visibly (decision_missing test_rule), never ignored"
         },
+        "github_rule": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "programs": {
+                  "type": "array",
+                  "maxItems": 64,
+                  "items": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 8,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    }
+                  }
+                },
+                "exempt": {
+                  "type": "array",
+                  "maxItems": 64,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                },
+                "text": {
+                  "type": "array",
+                  "maxItems": 256,
+                  "items": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 8,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    }
+                  }
+                },
+                "hosts": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 64,
+                  "items": {
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 253,
+                    "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$"
+                  }
+                },
+                "operations": {
+                  "type": "array",
+                  "maxItems": 64,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                }
+              },
+              "required": [
+                "programs",
+                "exempt",
+                "text",
+                "hosts",
+                "operations"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ADR-1695 (the switch github_hub_only): only the hub talks to GitHub - programs (GitHub's command line clients, each a list of words as in test_rule), exempt (words that make such a client only print about itself), text (commands whose words are text, not addresses), hosts (GitHub's hosts, each with every host below it) and operations (the github.* operations the refusal names); the runner refuses a workvm_exec, workvm_browse, test.run or browser_navigate that reaches GitHub directly with params_invalid and has no rule of its own; null while the switch is off and absent from an older hub, and then the runner checks nothing; a value the runner cannot read is refused visibly (decision_missing github_rule), never ignored"
+        },
         "last_origin_seq": {
           "$ref": "../common.json#/$defs/seq"
         },

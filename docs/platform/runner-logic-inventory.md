@@ -6373,6 +6373,8 @@ covers that.
   - Items: WV-20, WV-21
 - Module: `src/agent_runner/workvm/full_suite.py`
   - Items: WV-39
+- Module: `src/agent_runner/workvm/github_rule.py`
+  - Items: none - applies the hub's rule of direct GitHub access (`github_rule` of the device state, ADR-1695) and has no rule of its own
 - Module: `src/agent_runner/workvm/hints.py`
   - Items: none - carries out the hub's hint
 - Module: `src/agent_runner/workvm/image.py`

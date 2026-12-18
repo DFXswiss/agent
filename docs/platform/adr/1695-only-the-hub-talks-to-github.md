@@ -128,7 +128,11 @@ Reported by the order's own work, as the rule asks a session to do:
 
 ## Tests
 
-- `tests/platform/runner/workvm/test_github_rule.py`: the rule from the device state, a malformed rule, every kind of direct access the rule names (clients, remotes, the API, content hosts, package managers, inline code, substitutions), the normal work that stays allowed (the clone of a `github.bundle`, builds, registry installs, searches and commit messages that name GitHub, look-alike hosts, the documented limits), URLs, the refusal of `workvm_exec` and `workvm_browse` before any VM, the normal workflow, the call without a rule, the pre-check of `test.run`.
+- `tests/platform/runner/workvm/test_github_rule.py`:
+  - the rule from the device state and a malformed rule;
+  - every kind of direct access the rule names: clients, remotes, the API, content hosts, package managers, inline code and substitutions;
+  - the normal work that stays allowed: the clone of a `github.bundle`, builds, registry installs, searches and commit messages that name GitHub, look-alike hosts and the documented limits;
+  - URLs, the refusal of `workvm_exec` and `workvm_browse` before any VM, the normal workflow, the call without a rule and the pre-check of `test.run`.
 - `tests/platform/runner/workvm/test_browser_github_rule.py`: a navigation to GitHub never reaches the browser VM, a navigation elsewhere does.
 - `tests/platform/hub/sessions/test_github_rule.py`: the rule while the switch is on, null while it is off, its lists, and the rule validates against the contract of the device state.
 - `tests/platform/hub/core/test_features.py`: the new switch.

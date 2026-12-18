@@ -1317,6 +1317,16 @@ never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   container or inline code is no test the rule names and still runs in the work VM; the session rules forbid it.
   The tool `workvm_exec` with `target` `mac` (the dedicated Mac) and the CI checks are not touched.
 
+### 12.1b Only the hub talks to GitHub (ADR-1695)
+- The hub names a session's direct GitHub accesses in the device state (`github_rule`, `agent_hub.sessions.github_rule`) while the switch `github_hub_only` is on; the runner applies it and has no rule of its own (`workvm/github_rule.py`).
+  Null or absent (an older hub): nothing is checked.
+  A value in another form: every `workvm_exec`, `workvm_browse` and `test.run` is refused `unavailable` with `decision_missing github_rule`, and a `browser_navigate` answers `ok: false` with it; nothing runs (ADR-820 §4 and §5).
+- A `workvm_exec` or `test.run` whose command runs GitHub's command line client (`gh`, `hub`) or names a GitHub host in a word of a command that is not text (a URL, `git@github.com:o/r`, `github.com/o/r`) is a direct access.
+  So is a `workvm_browse` or `browser_navigate` of a URL on a GitHub host.
+  It is refused `params_invalid` with the sentence `github_rule.MESSAGE`, which names the `github.*` operations, before any VM is used, started or obtained; the browser VM never sees such a navigation.
+- The command is read like the test rule's (§12.1a); the words of the rule's `text` commands (`echo`, `grep`, `git commit` and the others) are text, not addresses.
+- Limits: a named remote, a host inside a file the command reads, a host built at run time, a here-document's text and a link the browser follows after a navigation elsewhere are not seen; the session rules forbid them (ADR-1695, "Limits").
+
 ### 12.2 The run VM
 - A `runner.workvm` row of scope `run` (`session_id` = the requesting session): warm pool, queue, slot, RAM, disk,
   boundary (§6, including the known limit §6.6), monitoring (device → VM → session) and billing as any work VM.

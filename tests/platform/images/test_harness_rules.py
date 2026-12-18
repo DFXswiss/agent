@@ -209,6 +209,11 @@ MANDATORY = [
     "The run tests your workspace as it is, uncommitted edits included.",
     "One core is enough for editing and building in the work VM: name more cores only when the work needs them.",
     "A test suite's declaration sizes its test run, never the work VM.",
+    # ADR-1695: only the hub talks to GitHub; a session names a missing hub capability instead of a direct access
+    "Only the platform's hub talks to GitHub (ADR-1695).",
+    "Never reach GitHub yourself: no `gh`, no `git` against a GitHub remote",
+    "also not anonymously and not as a fallback when an operation is slow, waiting or refused.",
+    "name the missing hub capability (the read or write you would need) in your answer",
     "Use the browser of the work VM with `mcp__platform__workvm_browse` for automation, tests and apps running in"
     " the work VM",
     "Neither is recorded nor watched by the user",
