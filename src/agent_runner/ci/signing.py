@@ -1,9 +1,10 @@
 """The signature of an external image's digest (ADR-538 section 4c, amendment of #1632; spec 16 section 18.8).
 
-The central executor signs the digest of every image of an external image rule with the `image_signing` central secret
-the rule names (an ECDSA key on the curve P-256, `agent_runner.relay.secrets.CentralSecrets.image_signing`) and pushes
-the signature to the image's repository in the form `cosign` writes and verifies with the matching public key
-(`cosign verify --key <public key> <image>@<digest>`), so a consumer checks it with a public tool:
+The central executor signs the digest of every image of an external image rule with the signing key it reads from its
+own device's secrets socket under the name the rule's `credentials` give (an ECDSA key on the curve P-256,
+`agent_runner.central.credsocket`; never a central secret of the hub) and pushes the signature to the image's
+repository in the form `cosign` writes and verifies with the matching public key (`cosign verify --key <public key>
+<image>@<digest>`), so a consumer checks it with a public tool:
 
 - **The payload** (`payload`): the simple signing JSON `{"critical": {"identity": {"docker-reference": <repository>},
   "image": {"docker-manifest-digest": <digest>}, "type": "cosign container image signature"}, "optional": null}`,
@@ -14,10 +15,10 @@ the signature to the image's repository in the form `cosign` writes and verifies
   `dev.cosignproject.cosign/signature`, and whose configuration names that layer.
 - **The check** (`verify`): the executor reads the signature tag back, takes the layers of that media type, and holds
   the image signed only when a payload names exactly the digest and its signature verifies under the public key of
-  its own record; a forged, stale or missing signature is `signature_invalid`.
+  its own key; a forged, stale or missing signature is `signature_invalid`.
 
-The private key stays in the executor's memory (it never enters a log line, a file or the hub); only the public key is
-derived from it.
+The private key stays in the executor's memory for one step (it never enters a log line, a file or the hub); only the
+public key is derived from it.
 """
 
 from __future__ import annotations
@@ -123,9 +124,12 @@ def signature_manifest(signed: bytes, signature: str) -> tuple[bytes, bytes]:
 
 
 def load_key(pem: str) -> ec.EllipticCurvePrivateKey:
-    """The P-256 key of an `image_signing` record (its form was checked when it was opened); `SignatureInvalid` for
-    any other key."""
-    key = serialization.load_pem_private_key(pem.encode("ascii"), password=None)
+    """The unencrypted P-256 key in PEM form the executor read from its device's secrets socket
+    (`agent_runner.central.credsocket`); `SignatureInvalid` for anything else."""
+    try:
+        key = serialization.load_pem_private_key(pem.encode("ascii"), password=None)
+    except (ValueError, TypeError, UnicodeError):
+        raise SignatureInvalid(SIGNATURE_INVALID) from None
     if not isinstance(key, ec.EllipticCurvePrivateKey) or not isinstance(key.curve, ec.SECP256R1):
         raise SignatureInvalid(SIGNATURE_INVALID)
     return key

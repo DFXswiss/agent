@@ -8,10 +8,6 @@ The hub stores ciphertext the operator sealed to the device keys of the central 
   version below the newest stored version of the same secret is refused (`stale`); the same bytes again change nothing
   (`kept`); another item for a stored version and recipient is refused (`conflict`). Rows are appended and never
   changed or deleted (E-66); the newest version of a secret counts.
-- **One recipient** (the DFX credential policy, "Two classes of secrets"): a version of a kind of the image builds
-  (`secretformat.BUILD_KINDS`: `registry_token`, `github_app`, `image_signing`, renewable values) is sealed to exactly
-  one central executor. Items of one request that name such a version for several devices, and an item whose version
-  is stored for another device already, are refused (`build_secret_recipients`), so the hub never holds a second copy.
 - **Listing for the operator** (`listing`, `GET /v1/platform/central-secrets`, root): the newest version of every
   secret with its kind, name and recipients - metadata only, so the operator CLI renews a secret under its ID.
 - **For a central executor** (`for_device`, `GET /v1/device/central-secrets`): the items of the newest version of every
@@ -38,10 +34,6 @@ from agent_hub.errors import HubError
 Connection = psycopg.Connection[Any]
 FEATURE = "central.secrets"
 STORED, KEPT, NOT_CENTRAL, STALE, CONFLICT = "stored", "kept", "not_central", "stale", "conflict"
-RECIPIENTS = secretformat.RECIPIENTS
-"""The result of an item of a build kind whose version has, or would have, another recipient as well (module
-docstring, **One recipient**)."""
-OTHER_RECIPIENT = "SELECT 1 FROM hub.central_secret WHERE id = %s AND version = %s AND device_id <> %s LIMIT 1"
 
 INSERT = (
     "INSERT INTO hub.central_secret (id, version, device_id, kind, name, created_at, sealed, sig, stored_at)"
@@ -72,12 +64,6 @@ def _one(connection: Connection, root_key: bytes, item: Mapping[str, Any], execu
         raise HubError("params_invalid") from None
     if checked["device"] not in executors:
         return NOT_CENTRAL
-    if (
-        checked["kind"] in secretformat.BUILD_KINDS
-        and connection.execute(OTHER_RECIPIENT, (checked["id"], checked["version"], checked["device"])).fetchone()
-        is not None
-    ):
-        return RECIPIENTS
     row = connection.execute(NEWEST, (checked["id"],)).fetchone()
     newest = None if row is None else row[0]
     if newest is not None and checked["version"] < newest:
@@ -109,15 +95,9 @@ def store_items(
 ) -> dict[str, Any]:
     """Store the operator's items (module docstring): `{results: [{id, device, version, result}]}`."""
     executors = {str(device) for device in store.executors(connection, root_key)}
-    found = list(items)
-    devices: dict[tuple[object, object], set[object]] = {}
-    for item in found:
-        if item.get("kind") in secretformat.BUILD_KINDS:
-            devices.setdefault((item.get("id"), item.get("version")), set()).add(item.get("device"))
     results = []
-    for item in found:
-        several = len(devices.get((item.get("id"), item.get("version")), set())) > 1
-        result = RECIPIENTS if several else _one(connection, root_key, item, executors, now)
+    for item in items:
+        result = _one(connection, root_key, item, executors, now)
         results.append({"id": item["id"], "device": item["device"], "version": item["version"], "result": result})
     counts = {name: sum(1 for entry in results if entry["result"] == name) for name in (STORED, KEPT)}
     if counts[STORED] == 0:

@@ -715,8 +715,7 @@
   "src/agent_hub/platform/cli.py": {
    "MAX_ATTEMPTS": "retry",
    "MAX_KEY_BYTES": "size",
-   "MAX_SECRET_BYTES": "size",
-   "MAX_SIGNING_KEY_BYTES": "size"
+   "MAX_SECRET_BYTES": "size"
   },
   "src/agent_hub/platform/enrollments.py": {
    "MAX_ENROLLMENTS": "open"
@@ -1898,6 +1897,10 @@
   "src/agent_runner/ci/publish.py": {
    "MANIFEST_MAX": "size"
   },
+  "src/agent_runner/central/credsocket.py": {
+   "MAX_BYTES": "size",
+   "MAX_KEY_CHARS": "size"
+  },
   "src/agent_runner/ci/signing.py": {
    "MAX_PAYLOAD": "size"
   },
@@ -2125,6 +2128,7 @@
    "MAX_VERSION": "integer"
   },
   "src/agent_hub/central/buildrule.py": {
+   "MAX_APP_ID": "integer",
    "MAX_BYTES_DEFAULT": "setting",
    "MAX_BYTES_RANGE": "setting",
    "MAX_IMAGE": "external",
@@ -2132,6 +2136,7 @@
    "MAX_VERSION": "integer"
   },
   "src/agent_runner/crypto/centralsecrets/buildrule.py": {
+   "MAX_APP_ID": "integer",
    "MAX_BYTES_DEFAULT": "setting",
    "MAX_BYTES_RANGE": "setting",
    "MAX_IMAGE": "external",
@@ -4393,6 +4398,7 @@
    "/$defs/branch_rule/properties/timeout_seconds/maximum": "time",
    "/$defs/build_rule/properties/version/maximum": "integer",
    "/$defs/external_rule/properties/cpus/maximum": "integer",
+   "/$defs/external_rule/properties/credentials/properties/app_id/maximum": "integer",
    "/$defs/external_rule/properties/max_bytes/maximum": "setting",
    "/$defs/external_rule/properties/sources/maxItems": "answer",
    "/$defs/external_rule/properties/timeout_seconds/maximum": "time"

@@ -1,6 +1,7 @@
 """The central executor's steps of an external image rule (ADR-538 section 4c, amendment of #1632;
 `agent_runner.central.builds`): judge by the immutable revision tag, fetch the verified source with the recipe, and
-publish only a checked image, by digest, signed, read back and verified, then the revision tag."""
+publish only a checked image, by digest, signed, read back and verified, then the revision tag - every step with the
+credentials of the executor device's secrets socket only, and nothing without them."""
 
 from __future__ import annotations
 
@@ -13,7 +14,7 @@ from typing import Any
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
 
-from agent_runner.central import builds, external
+from agent_runner.central import builds, credsocket, external
 from agent_runner.ci import publish, signing
 
 from ..ci.oci import facts, publisher, registry
@@ -31,7 +32,15 @@ RULE: dict[str, Any] = {
     "registry": "registry.test",
     "image": IMAGE,
     "fail_on": "critical",
-    "signing": "images",
+    "credentials": {
+        "source": "socket",
+        "app_id": 7,
+        "token_host": "auth.registry.test",
+        "registry_token": "REGISTRY_TOKEN",
+        "registry_username": "REGISTRY_USERNAME",
+        "signing_key": "IMAGE_SIGNING_KEY",
+        "app_key": "BUILD_APP_KEY",
+    },
     "max_bytes": 8 * 1024**3,
 }
 KEY = ec.generate_private_key(ec.SECP256R1())
@@ -65,16 +74,24 @@ class Reads:
         return target.stat().st_size
 
 
-def steps(
-    tmp_path: Path, reads: Reads, double: Any, *, signer: Any = lambda rule: KEY, git: Any = None
-) -> builds.Steps:
+def central_record(rule: Mapping[str, Any]) -> Any:
+    raise AssertionError("an external rule never reads a central record")
+
+
+def steps(tmp_path: Path, reads: Reads, double: Any, *, credentials: Any = "socket", git: Any = None) -> builds.Steps:
+    """The steps with the socket's `Access` (`credentials`); the central records of the branch rules fail the test
+    when an external rule touches them."""
+
+    def socket(rule: Mapping[str, Any]) -> builds.Access:
+        return builds.Access(reads=reads, registry=publisher(double, host="registry.test"), key=KEY)
+
     return builds.Steps(
         rules=builds.Rules(lambda found: found),
         spool=builds.Spool(tmp_path),
-        reads=lambda rule: reads,
-        registry=lambda rule: publisher(double, **({"host": "registry.test"})),
+        reads=central_record,
+        registry=central_record,
         git=git or external.Git(Remote()),
-        signer=signer,
+        credentials=socket if credentials == "socket" else credentials,
     )
 
 
@@ -94,10 +111,17 @@ def test_judge_builds_a_new_revision_and_never_an_existing_one(tmp_path: Path) -
     assert run(steps(tmp_path, Reads(current="b" * 40), double), order("judge")) == (builds.HEAD_MOVED, None)
 
 
+def socket_refusing(code: str) -> Any:
+    def refuse(rule: Mapping[str, Any]) -> Any:
+        raise builds.Refused(code)
+
+    return refuse
+
+
 @pytest.mark.parametrize(
-    ("reads", "git", "signer", "code"),
+    ("reads", "git", "credentials", "code"),
     [
-        (Reads(files={}), None, None, external.RECIPE_MISSING),
+        (Reads(files={}), None, "socket", external.RECIPE_MISSING),
         (
             Reads(
                 files={
@@ -106,24 +130,52 @@ def test_judge_builds_a_new_revision_and_never_an_existing_one(tmp_path: Path) -
                 }
             ),
             None,
-            None,
+            "socket",
             external.CONF_INVALID,
         ),
-        (Reads(), external.Git(Remote(f"{'b' * 40}\trefs/tags/0.28.3\n")), None, external.TAG_MOVED),
-        (Reads(), None, "missing", builds.SIGNING_MISSING),
-        (Reads(), None, "none", builds.SIGNING_MISSING),
+        (Reads(), external.Git(Remote(f"{'b' * 40}\trefs/tags/0.28.3\n")), "socket", external.TAG_MOVED),
+        (Reads(), None, None, credsocket.UNAVAILABLE),  # no socket set up: nothing is judged
+        (Reads(), None, socket_refusing(credsocket.UNAVAILABLE), credsocket.UNAVAILABLE),
+        (Reads(), None, socket_refusing(credsocket.MISSING), credsocket.MISSING),
+        (Reads(), None, socket_refusing(credsocket.INVALID), credsocket.INVALID),
     ],
 )
 def test_judge_refuses_what_could_not_be_published(
-    tmp_path: Path, reads: Reads, git: Any, signer: Any, code: str
+    tmp_path: Path, reads: Reads, git: Any, credentials: Any, code: str
 ) -> None:
-    def missing(rule: Mapping[str, Any]) -> Any:
-        raise builds.Refused(builds.SIGNING_MISSING)
-
-    found = steps(tmp_path, reads, registry(IMAGE), git=git, signer=missing if signer == "missing" else None)
-    if signer is None:
-        found.signer = lambda rule: KEY
+    found = steps(tmp_path, reads, registry(IMAGE), git=git, credentials=credentials)
     assert run(found, order("judge")) == ("error", code)
+
+
+@pytest.mark.parametrize("step", ["judge", "fetch", "publish"])
+def test_every_step_without_the_socket_touches_nothing(tmp_path: Path, step: str) -> None:
+    """Fail closed: without the socket's answer no step reads GitHub, the registry or a central record."""
+    double, reads = registry(IMAGE), Reads()
+    if step == "publish":
+        _found, value = published(tmp_path, double)
+    else:
+        value = order(step)
+    found = steps(tmp_path, reads, double, credentials=socket_refusing(credsocket.MISSING))
+    assert run(found, value) == ("error", credsocket.MISSING)
+    assert reads.tarballs == []
+    assert not double.manifests
+    assert not (tmp_path / f"{BUILD_ID}.head").exists()
+
+
+def test_the_socket_is_read_once_per_step(tmp_path: Path) -> None:
+    calls: list[str] = []
+    double = registry(IMAGE)
+    found, value = published(tmp_path, double)
+    socket = found.credentials
+    assert socket is not None
+
+    def counted(rule: Mapping[str, Any]) -> builds.Access:
+        calls.append(str(rule["image"]))
+        return socket(rule)
+
+    found.credentials = counted
+    assert run(found, value) == ("published", None)
+    assert calls == [IMAGE]
 
 
 def test_fetch_assembles_the_verified_source_and_the_recipe(tmp_path: Path) -> None:
@@ -164,12 +216,17 @@ def test_publish_refuses_an_image_that_fails_a_check(tmp_path: Path) -> None:
     assert not double.manifests
 
 
-def test_publish_without_the_signing_key_publishes_nothing(tmp_path: Path) -> None:
+def test_publish_without_the_socket_publishes_nothing(tmp_path: Path) -> None:
     double = registry(IMAGE)
     found, value = published(tmp_path, double)
-    found.signer = None
-    assert run(found, value) == ("error", builds.SIGNING_MISSING)
+    found.credentials = None
+    assert run(found, value) == ("error", credsocket.UNAVAILABLE)
     assert not double.manifests
+
+
+def test_an_upload_in_progress_reads_no_socket(tmp_path: Path) -> None:
+    found = steps(tmp_path, Reads(), registry(IMAGE), credentials=socket_refusing(credsocket.UNAVAILABLE))
+    assert run(found, order("publish", state="upload")) == (builds.WAITING, None)
 
 
 def test_a_revision_tag_bound_to_another_digest_is_never_moved(tmp_path: Path) -> None:

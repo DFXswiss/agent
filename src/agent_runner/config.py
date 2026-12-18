@@ -165,6 +165,8 @@ NAMES = (
     "ARCHIVE_TLS",
     # The image builds of a central executor (ADR-538 section 4c)
     "CENTRAL_BUILDS",
+    # The secrets socket of the executor's own device: the credentials of the external image rules (amendment of #1632)
+    "BUILD_CREDENTIALS_SOCKET",
     # DFX model access on own hardware (ADR-081 section 7)
     "OPENROUTER_MANAGEMENT_KEY_FILE",
     "DFX_KEY_MAX_HEADROOM_USD",
@@ -329,6 +331,11 @@ class Config:
     central_builds: bool = False
     """`CENTRAL_BUILDS=on`: this central executor carries out the image builds the hub orders (ADR-538 section 4c,
     `agent_runner.central.buildrun`); it announces `central.builds` only while its archive channel is set up too."""
+    build_credentials_socket: Path | None = None
+    """`BUILD_CREDENTIALS_SOCKET`: the secrets socket of this central executor's own device, where an external image
+    rule's credentials are read at each step (`agent_runner.central.credsocket`; DFX's per-device age and YubiKey
+    mechanism of DFXServer/dfxcore). Unset: every step of an external rule is refused
+    (`credential_socket_unavailable`); its credentials never come from the central records."""
     operator_subscription_orgs: frozenset[str] = frozenset()
     """Organizations whose sessions may use the operator's subscriptions; only together with the directory."""
     operator_github_token_file: Path | None = None
@@ -636,6 +643,7 @@ def load_config(
         archive_url=_archive_url(raw("ARCHIVE_URL"), device_kind),
         **_archive_channel(raw, device_kind),
         central_builds=_central_builds(raw, device_kind),
+        build_credentials_socket=_credentials_socket(raw, device_kind),
     )
 
 
@@ -682,6 +690,18 @@ def _central_builds(raw: Callable[[str], str], device_kind: str | None) -> bool:
     if value not in ("", "on") or (value == "on" and device_kind == "org"):
         raise RunnerError("config_invalid", "CENTRAL_BUILDS")
     return value == "on"
+
+
+def _credentials_socket(raw: Callable[[str], str], device_kind: str | None) -> Path | None:
+    """`BUILD_CREDENTIALS_SOCKET`: unset, or the absolute path of the secrets socket of this device, never on a device
+    of an organization. Whether a socket is there, and its owner and mode, are checked at each read
+    (`agent_runner.central.credsocket.read`): until then an external image rule is refused, never served otherwise."""
+    value = raw("BUILD_CREDENTIALS_SOCKET")
+    if not value:
+        return None
+    if device_kind == "org":
+        raise RunnerError("config_invalid", "BUILD_CREDENTIALS_SOCKET")
+    return _absolute(value, "BUILD_CREDENTIALS_SOCKET")
 
 
 class _RelaySettings(TypedDict):
@@ -849,6 +869,9 @@ def environment(config: Config) -> dict[str, str]:
         else f"{config.archive_listen[0]}:{config.archive_listen[1]}",
         "ARCHIVE_TLS": None if config.archive_tls is None else str(config.archive_tls),
         "CENTRAL_BUILDS": "on" if config.central_builds else None,
+        "BUILD_CREDENTIALS_SOCKET": None
+        if config.build_credentials_socket is None
+        else str(config.build_credentials_socket),
     }
     for name, value in optional_text.items():
         if value is not None:

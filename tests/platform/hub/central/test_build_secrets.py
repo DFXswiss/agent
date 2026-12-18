@@ -35,9 +35,7 @@ NOW = datetime(2026, 12, 16, 10, 0, tzinfo=UTC)
 DEVICE = "01a269d0-0000-7000-8000-000000000004"
 SECRET_ID = "01a269d0-0000-7000-8000-0000000000b1"
 REGISTRY = "registry-1.docker.io"
-TOKEN = {"secret": "dckr_pat_example", "username": "example-org", "token_host": "auth.docker.io", "recipients": 1}
-REMOVED = {"secret": None, "recipients": 1}
-"""The removal of a secret of the image builds, sealed to its one recipient like every version."""
+TOKEN = {"secret": "dckr_pat_example", "username": "example-org", "token_host": "auth.docker.io"}
 
 
 def _key() -> str:
@@ -67,13 +65,12 @@ def fields(kind: str, name: str, *, device: str = DEVICE, version: int = 1) -> d
 
 def test_the_bodies_of_the_two_kinds() -> None:
     refusal = secretformat.body_refusal
-    app = {"secret": PEM, "app_id": 12345, "recipients": 1}
+    app = {"secret": PEM, "app_id": 12345}
     assert refusal(secretformat.REGISTRY_TOKEN, TOKEN) is None
     assert refusal(secretformat.GITHUB_APP, app) is None
     for kind in (secretformat.REGISTRY_TOKEN, secretformat.GITHUB_APP):
-        assert refusal(kind, REMOVED) is None  # removed
-        assert refusal(kind, {"secret": None}) == secretformat.BODY_INVALID  # no recipients named
-        assert refusal(kind, {**REMOVED, "app_id": 1}) == secretformat.BODY_INVALID
+        assert refusal(kind, {"secret": None}) is None  # removed
+        assert refusal(kind, {"secret": None, "app_id": 1}) == secretformat.BODY_INVALID
         assert refusal(kind, {"app_id": 1}) == secretformat.BODY_INVALID
     for kind, body in (
         (secretformat.REGISTRY_TOKEN, {**TOKEN, "secret": "two words"}),
@@ -105,11 +102,11 @@ def test_the_names_of_the_two_kinds() -> None:
     kem = X25519PrivateKey.generate().public_key().public_bytes_raw()
     root = root_private_key()
     for kind, name in ((secretformat.REGISTRY_TOKEN, REGISTRY), (secretformat.GITHUB_APP, "example-builds")):
-        item = secretformat.seal(root, fields(kind, name), kem, REMOVED)
+        item = secretformat.seal(root, fields(kind, name), kem, {"secret": None})
         assert secretformat.verify(root_public(), item)["name"] == name
     for kind, name in ((secretformat.REGISTRY_TOKEN, "not_a_host"), ("build_rule", "api-beta")):
         with pytest.raises(CryptoError):
-            secretformat.seal(root, fields(kind, name), kem, REMOVED)
+            secretformat.seal(root, fields(kind, name), kem, {"secret": None})
 
 
 # -- the hub ---------------------------------------------------------------------------------------------------------
@@ -130,7 +127,7 @@ def test_the_hub_stores_the_two_kinds_and_hands_them_to_the_executor(desk: Desk)
                 secretformat.GITHUB_APP,
                 "example-builds",
                 "01a269d0-0000-7000-8000-0000000000b2",
-                {"secret": PEM, "app_id": 1, "recipients": 1},
+                {"secret": PEM, "app_id": 1},
             ),
             (secretformat.REGISTRY_TOKEN, REGISTRY, "01a269d0-0000-7000-8000-0000000000b3", TOKEN),
         )
@@ -305,17 +302,13 @@ def test_the_executor_holds_the_secrets_of_the_builds() -> None:
     held.take(
         [
             _item(kem, "registry_token", REGISTRY, TOKEN),
-            _item(kem, "github_app", "example-builds", {"secret": PEM, "app_id": 12345, "recipients": 1}),
-            _item(kem, "github_app", "removed-app", REMOVED),
+            _item(kem, "github_app", "example-builds", {"secret": PEM, "app_id": 12345}),
+            _item(kem, "github_app", "removed-app", {"secret": None}),
         ]
     )
     registry = held.registry_token(REGISTRY)
     assert registry is not None
-    assert (registry.value, registry.username, registry.token_host) == (
-        TOKEN["secret"],
-        TOKEN["username"],
-        TOKEN["token_host"],
-    )
+    assert (registry.value, registry.username, registry.token_host) == tuple(TOKEN.values())
     app = held.github_app("example-builds")
     assert app is not None
     assert (app.value, app.app_id) == (PEM, 12345)
@@ -323,7 +316,7 @@ def test_the_executor_holds_the_secrets_of_the_builds() -> None:
     assert held.github_app("unknown") is None
     assert held.registry_token("ghcr.io") is None
     assert "dckr_pat_example" not in repr(registry)
-    held.take([_item(kem, "registry_token", REGISTRY, REMOVED, version=2)])  # a newer version removes it
+    held.take([_item(kem, "registry_token", REGISTRY, {"secret": None}, version=2)])  # a newer version removes it
     assert held.registry_token(REGISTRY) is None
 
 
@@ -331,104 +324,13 @@ def test_the_executor_refuses_a_body_or_name_that_does_not_fit() -> None:
     kem = X25519PrivateKey.generate()
     for kind, name, body in (
         ("registry_token", REGISTRY, {**TOKEN, "secret": "x y"}),
-        ("github_app", "example-builds", {"secret": PEM, "recipients": 1}),
+        ("github_app", "example-builds", {"secret": PEM}),
     ):
         with pytest.raises(executor_secrets.Refused) as refused:
             executor_secrets.verify_open(root_public(), DEVICE, kem, _item(kem, kind, name, body))
         assert refused.value.reason == "body_invalid"
     # a registry name that is no host: the copy of the format refuses the header the hub would refuse
-    item = _item(kem, "registry_token", REGISTRY, REMOVED)
+    item = _item(kem, "registry_token", REGISTRY, {"secret": None})
     with pytest.raises(executor_secrets.Refused) as refused:
         executor_secrets.verify_open(root_public(), DEVICE, kem, {**item, "name": "not_a_host"})
     assert refused.value.reason == executor_secrets.INVALID
-
-
-# -- one recipient (the DFX credential policy, "Two classes of secrets") ---------------------------------------------
-
-
-@pytest.mark.parametrize("recipients", [2, 0, True, "1", None])
-def test_a_body_of_the_builds_names_exactly_one_recipient(recipients: Any) -> None:
-    for kind, body in (
-        (secretformat.REGISTRY_TOKEN, TOKEN),
-        (secretformat.GITHUB_APP, {"secret": PEM, "app_id": 1, "recipients": 1}),
-        (secretformat.REGISTRY_TOKEN, REMOVED),
-    ):
-        assert secretformat.body_refusal(kind, {**body, "recipients": recipients}) == secretformat.RECIPIENTS
-        without = {key: value for key, value in body.items() if key != "recipients"}
-        assert secretformat.body_refusal(kind, without) == secretformat.BODY_INVALID
-
-
-def test_the_executor_takes_no_version_sealed_to_more_than_one_recipient() -> None:
-    """Even an item the root signed and the hub stored: a body that names another number of recipients than one is a
-    second copy of a renewable value, and the executor does not take it."""
-    kem = X25519PrivateKey.generate()
-    item = _item(kem, "registry_token", REGISTRY, {**TOKEN, "recipients": 2})
-    with pytest.raises(executor_secrets.Refused) as refused:
-        executor_secrets.verify_open(root_public(), DEVICE, kem, item)
-    assert refused.value.reason == secretformat.RECIPIENTS
-    held = executor_secrets.CentralSecrets(root_public(), DEVICE, kem)
-    held.take([item])
-    assert held.registry_token(REGISTRY) is None
-
-
-def test_the_operator_seals_a_secret_of_the_builds_only_for_exactly_one_executor(
-    desk: Desk,
-    operator_of: Any,  # noqa: F811
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """`agent-hub platform central` lists two valid executors: the command refuses before it seals, and posts nothing;
-    a secret of another kind still goes to every executor (section 5 of ADR-538 is unchanged)."""
-    first, second = desk.fleet.platform_device()[0], desk.fleet.platform_device()[0]
-    log = verify_platform_log(desk.fleet.platform.entries, b64u_encode(root_public()))
-    two = {
-        first.id: X25519PrivateKey.generate().public_key().public_bytes_raw(),
-        second.id: X25519PrivateKey.generate().public_key().public_bytes_raw(),
-    }
-    monkeypatch.setattr(cli, "central_recipients", lambda _log, _certificates, _root: two)
-    operator = operator_of([certificate(desk, first), certificate(desk, second)], [], log)
-    for kind, over in (
-        ("registry", {"name": REGISTRY, "remove": True}),
-        ("github-app", {"name": "example-builds", "remove": True}),
-        ("image-signing", {"name": "images", "remove": True}),
-    ):
-        with pytest.raises(cli.Refused) as refused:
-            cli.put_secret(operator, args(kind=kind, **over), io.StringIO())
-        assert refused.value.code == cli.BUILD_SECRET_RECIPIENTS
-    assert operator.posted == []
-    _stdin(monkeypatch, b"sk-platform")
-    cli.put_secret(operator, args(kind="platform-key", file="-"), io.StringIO())
-    assert len(operator.posted[0]["items"]) == 2
-
-
-def test_the_hub_stores_no_second_recipient_of_a_version_of_the_builds(desk: Desk) -> None:
-    first: Actor = desk.fleet.platform_device()[0]
-    second: Actor = desk.fleet.platform_device()[0]
-    for executor in (first, second):
-        post(desk, certificate(desk, executor))
-    kem = X25519PrivateKey.generate().public_key().public_bytes_raw()
-    root = root_private_key()
-
-    def sealed(kind: str, name: str, device: str, body: dict[str, Any]) -> dict[str, Any]:
-        return secretformat.seal(root, fields(kind, name, device=device), kem, body)
-
-    both = [sealed(secretformat.REGISTRY_TOKEN, REGISTRY, device, TOKEN) for device in (first.id, second.id)]
-    with desk.hub.pool.connection() as connection, connection.transaction():
-        answer = secrets.store_items(connection, root_public(), both, NOW)
-    assert [entry["result"] for entry in answer["results"]] == [secrets.RECIPIENTS] * 2  # one request, two devices
-    with desk.hub.pool.connection() as connection, connection.transaction():
-        stored = secrets.store_items(connection, root_public(), both[:1], NOW)
-        again = secrets.store_items(connection, root_public(), both[1:], NOW)  # a later request, another device
-    assert stored["results"][0]["result"] == secrets.STORED
-    assert again["results"][0]["result"] == secrets.RECIPIENTS
-    platform = [
-        secretformat.seal(
-            root,
-            {**fields("platform_model_key", "platform", device=device), "id": "01a269d0-0000-7000-8000-0000000000c1"},
-            kem,
-            {"secret": "K"},
-        )
-        for device in (first.id, second.id)
-    ]
-    with desk.hub.pool.connection() as connection, connection.transaction():
-        other = secrets.store_items(connection, root_public(), platform, NOW)
-    assert [entry["result"] for entry in other["results"]] == [secrets.STORED] * 2  # not a kind of the builds

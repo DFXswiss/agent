@@ -14,12 +14,12 @@ from typing import Any, cast
 import httpx
 import pytest
 from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import ec, rsa
+from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
 from agent_runner import config
-from agent_runner.central import archive, buildrun, builds, buildseams, operations, role
+from agent_runner.central import archive, buildrun, builds, buildseams, credsocket, operations, role
 from agent_runner.credentials import cache
 from agent_runner.crypto.centralsecrets import buildrule
 from agent_runner.crypto.encoding import b64u_encode
@@ -30,6 +30,7 @@ from agent_runner.relay import secrets, tasks
 from agent_runner.sync import ws
 from agent_runner.sync.http import HubTransportError
 
+from . import test_credsocket
 from .test_archive import tls_material
 
 REPO, HEAD = "example-org/api", "a" * 40
@@ -160,23 +161,52 @@ def test_the_channel_settings() -> None:
         config._archive_channel(raw(ARCHIVE_URL="https://a.example", ARCHIVE_LISTEN="h:1", ARCHIVE_TLS="rel"), None)
 
 
-def test_the_signing_record_of_an_external_rule(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_setting_of_the_credentials_socket() -> None:
+    def raw(value: str) -> Any:
+        return lambda name: value if name == "BUILD_CREDENTIALS_SOCKET" else ""
 
-    key = ec.generate_private_key(ec.SECP256R1())
-    pem = key.private_bytes(
-        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
-    ).decode()
-    held = secrets.CentralSecrets(root_public=b"r" * 32, device="d", kem=X25519PrivateKey.generate())
-    held.held[(secrets.SIGNING, "images")] = secrets.Opened("i4", secrets.SIGNING, "images", 1, pem)
-    monkeypatch.setattr(tasks, "central_secrets", lambda context: held)
-    assert buildseams.record(None, secrets.SIGNING, "images", "b1") == {"secret": pem}
-    found = buildseams.signing_key(None, {"signing": "images"}, "b1")
-    assert found.public_key().public_numbers() == key.public_key().public_numbers()
-    with pytest.raises(builds.Refused, match=builds.UNREACHABLE):  # not settled yet
-        buildseams.signing_key(None, {"signing": "other"}, "b1")
-    held.take([])
-    with pytest.raises(builds.Refused, match=builds.SIGNING_MISSING):
-        buildseams.signing_key(None, {"signing": "other"}, "b1")
+    assert config._credentials_socket(raw(""), None) is None  # unset by default: external rules are refused
+    assert config._credentials_socket(raw("/run/dfx-secrets/builds.sock"), None) == Path("/run/dfx-secrets/builds.sock")
+    for value, kind in (("relative.sock", None), ("/run/x.sock", "org")):
+        with pytest.raises(RunnerError, match="BUILD_CREDENTIALS_SOCKET"):
+            config._credentials_socket(raw(value), kind)
+
+
+EXTERNAL_RULE = {
+    **RULE,
+    "kind": "external",
+    "registry": "registry.test",
+    "credentials": dict(test_credsocket.NAMES),
+}
+
+
+def test_an_external_rule_takes_its_credentials_from_the_socket_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`socket_access` builds the step's calls from the socket's values; the central records refuse an external rule,
+    so nothing falls back to them, also while the executor holds records of the same App and registry."""
+    asked: list[str] = []
+    monkeypatch.setattr(buildseams, "record", lambda *args: asked.append(args[1]) or {})
+    with test_credsocket.served(test_credsocket.answer()) as path:
+        context = SimpleNamespace(config=SimpleNamespace(home=tmp_path, build_credentials_socket=path))
+        steps = buildrun.steps_of(context, buildrun.state_of(context), "b1")
+        assert steps.credentials is not None
+        access = steps.credentials(EXTERNAL_RULE)
+    assert isinstance(access.reads, buildrun.AppReads)
+    assert access.reads.app_id == 7
+    assert access.reads.key == test_credsocket.pem(test_credsocket.APP).strip().encode()
+    assert (access.registry.host, access.registry.token_host) == ("registry.test", "auth.registry.test")  # type: ignore[attr-defined]
+    assert access.registry.credential() == ("example-org", "dckr_pat_example")  # type: ignore[attr-defined]
+    assert access.key.public_key().public_numbers() == test_credsocket.SIGNING.public_key().public_numbers()
+    for central in (steps.reads, steps.registry):
+        with pytest.raises(builds.Refused, match=credsocket.UNAVAILABLE):
+            central(EXTERNAL_RULE)
+    assert asked == []  # no central record was read for it
+    unset = SimpleNamespace(config=SimpleNamespace(home=tmp_path, build_credentials_socket=None))
+    with pytest.raises(builds.Refused, match=credsocket.UNAVAILABLE):
+        buildrun.socket_access(unset, EXTERNAL_RULE)
+    with pytest.raises(builds.Refused, match=credsocket.UNAVAILABLE):
+        buildrun.socket_access(SimpleNamespace(config=SimpleNamespace()), EXTERNAL_RULE)
 
 
 def test_the_setting() -> None:
@@ -344,7 +374,6 @@ def test_the_report_of_an_external_image_names_its_digest_and_tag(
         return "published", None
 
     monkeypatch.setattr(builds.Steps, "run", run)
-    monkeypatch.setattr(buildseams, "signing_key", lambda *args: None)
     _step(context, {"central": {"builds": [{"build_id": "b1", "step": "publish", "attempt": 0}]}})
     assert hub.posted == [
         {

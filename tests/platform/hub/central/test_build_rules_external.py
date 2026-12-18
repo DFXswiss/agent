@@ -1,6 +1,7 @@
 """U-HUB-central (ADR-538 section 4c, amendment of #1632): the external image rules - their format and checks on both
-sides (`agent_hub.central.buildrule` and its runner copy), the hub's store and route, the operator's commands
-`build-rule --kind external` and `secret --kind image-signing`, and the listing of the published digests."""
+sides (`agent_hub.central.buildrule` and its runner copy), the hub's store and route, the operator's command
+`build-rule --kind external` and the listing of the published digests. An external rule names where its credentials
+are read - the secrets socket of the executor's own device - and no value: the central secrets stay as they were."""
 
 from __future__ import annotations
 
@@ -9,8 +10,6 @@ import io
 from typing import Any
 
 import pytest
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import ec, rsa
 
 from agent_hub import vm_size
 from agent_hub.central import buildrule, secretformat
@@ -23,6 +22,15 @@ from .test_build_rules import OTHER_ID, RULE, TASK_ID, Operator, _store, _task, 
 
 SIZES = vm_size.ALL_SIZES
 SOURCE = "https://github.com/example-vendor/example-sdk.git"
+CREDENTIALS: dict[str, Any] = {
+    "source": "socket",
+    "app_id": 123456,
+    "token_host": "auth.docker.io",
+    "registry_token": "REGISTRY_TOKEN",
+    "registry_username": "REGISTRY_USERNAME",
+    "signing_key": "IMAGE_SIGNING_KEY",
+    "app_key": "BUILD_APP_KEY",
+}
 EXTERNAL: dict[str, Any] = {
     "kind": "external",
     "task": TASK_ID,
@@ -34,43 +42,60 @@ EXTERNAL: dict[str, Any] = {
     "registry": "registry-1.docker.io",
     "image": "example-org/example-lnurl",
     "fail_on": "critical",
-    "signing": "images",
+    "credentials": CREDENTIALS,
     "cpus": 4,
     "timeout_seconds": 3600,
     "max_bytes": 8 * 1024**3,
 }
 
 
+def creds(**change: Any) -> dict[str, Any]:
+    return {**EXTERNAL, "credentials": {**CREDENTIALS, **change}}
+
+
 @pytest.mark.parametrize(
-    ("change", "code"),
+    ("rule", "code"),
     [
-        ({}, None),
-        ({"fail_on": "high", "sources": [SOURCE, "https://gitlab.example.org/group/sub/project"]}, None),
-        ({"kind": "branch"}, buildrule.RULE_INVALID),  # a branch rule names no kind
-        ({"tag": "beta"}, buildrule.RULE_INVALID),  # an external rule writes no channel tag
-        ({"path": "../etc"}, buildrule.RULE_INVALID),
-        ({"path": "a/../b"}, buildrule.RULE_INVALID),
-        ({"path": "/abs"}, buildrule.RULE_INVALID),
-        ({"sources": []}, buildrule.RULE_INVALID),
-        ({"sources": [SOURCE, SOURCE]}, buildrule.RULE_INVALID),
-        ({"sources": "https://github.com/a/b"}, buildrule.RULE_INVALID),
-        ({"sources": ["http://github.com/example-vendor/example-sdk.git"]}, buildrule.RULE_INVALID),
-        ({"sources": ["https://user:pw@github.com/a/b"]}, buildrule.RULE_INVALID),
-        ({"sources": ["https://github.com:8443/a/b"]}, buildrule.RULE_INVALID),
-        ({"sources": ["https://github.com/a/b?x=1"]}, buildrule.RULE_INVALID),
-        ({"sources": ["https://github.com/a/../b"]}, buildrule.RULE_INVALID),
-        ({"sources": [f"https://github.com/a/b{i}" for i in range(17)]}, buildrule.RULE_INVALID),
-        ({"fail_on": "none"}, buildrule.RULE_INVALID),
-        ({"signing": "bad name"}, buildrule.RULE_INVALID),
-        ({"branch": "main"}, buildrule.BRANCH_PRODUCTION),
-        ({"cpus": 3}, buildrule.SIZE_INVALID),
+        (EXTERNAL, None),
+        ({**EXTERNAL, "fail_on": "high", "sources": [SOURCE, "https://gitlab.example.org/group/sub/project"]}, None),
+        ({**EXTERNAL, "kind": "branch"}, buildrule.RULE_INVALID),  # a branch rule names no kind
+        ({**EXTERNAL, "tag": "beta"}, buildrule.RULE_INVALID),  # an external rule writes no channel tag
+        ({**EXTERNAL, "path": "../etc"}, buildrule.RULE_INVALID),
+        ({**EXTERNAL, "path": "a/../b"}, buildrule.RULE_INVALID),
+        ({**EXTERNAL, "path": "/abs"}, buildrule.RULE_INVALID),
+        ({**EXTERNAL, "sources": []}, buildrule.RULE_INVALID),
+        ({**EXTERNAL, "sources": [SOURCE, SOURCE]}, buildrule.RULE_INVALID),
+        ({**EXTERNAL, "sources": "https://github.com/a/b"}, buildrule.RULE_INVALID),
+        ({**EXTERNAL, "sources": ["http://github.com/example-vendor/example-sdk.git"]}, buildrule.RULE_INVALID),
+        ({**EXTERNAL, "sources": ["https://user:pw@github.com/a/b"]}, buildrule.RULE_INVALID),
+        ({**EXTERNAL, "sources": ["https://github.com:8443/a/b"]}, buildrule.RULE_INVALID),
+        ({**EXTERNAL, "sources": ["https://github.com/a/b?x=1"]}, buildrule.RULE_INVALID),
+        ({**EXTERNAL, "sources": ["https://github.com/a/../b"]}, buildrule.RULE_INVALID),
+        ({**EXTERNAL, "sources": [f"https://github.com/a/b{i}" for i in range(17)]}, buildrule.RULE_INVALID),
+        ({**EXTERNAL, "fail_on": "none"}, buildrule.RULE_INVALID),
+        ({**EXTERNAL, "branch": "main"}, buildrule.BRANCH_PRODUCTION),
+        ({**EXTERNAL, "cpus": 3}, buildrule.SIZE_INVALID),
+        # where the credentials come from: the executor device's socket only, by four different names
+        ({**EXTERNAL, "credentials": "socket"}, buildrule.RULE_INVALID),
+        ({**EXTERNAL, "signing": "images"}, buildrule.RULE_INVALID),  # the former central record: no such field
+        (creds(source="central"), buildrule.RULE_INVALID),  # never the hub's records
+        (creds(source="vault"), buildrule.RULE_INVALID),
+        (creds(app_id=0), buildrule.RULE_INVALID),
+        (creds(app_id=True), buildrule.RULE_INVALID),
+        (creds(app_id="1"), buildrule.RULE_INVALID),
+        (creds(token_host="Auth.Docker.io"), buildrule.RULE_INVALID),
+        (creds(registry_token="registry-token"), buildrule.RULE_INVALID),
+        (creds(signing_key="1KEY"), buildrule.RULE_INVALID),
+        (creds(app_key="A" * 65), buildrule.RULE_INVALID),
+        (creds(app_key="REGISTRY_TOKEN"), buildrule.RULE_INVALID),  # one value under two uses
+        (creds(value="SECRET"), buildrule.RULE_INVALID),  # a rule never holds a value
+        ({**EXTERNAL, "credentials": {k: v for k, v in CREDENTIALS.items() if k != "app_key"}}, buildrule.RULE_INVALID),
     ],
 )
-def test_an_external_rule_is_checked_by_one_rule_on_both_sides(change: dict[str, Any], code: str | None) -> None:
-    rule = {**EXTERNAL, **change}
+def test_an_external_rule_is_checked_by_one_rule_on_both_sides(rule: dict[str, Any], code: str | None) -> None:
     assert buildrule.rule_refusal(rule, SIZES) == code
     assert executor_rule.rule_refusal(rule, SIZES) == code
-    without = {key: value for key, value in EXTERNAL.items() if key != "signing"}
+    without = {key: value for key, value in EXTERNAL.items() if key != "credentials"}
     assert buildrule.rule_refusal(without, SIZES) == buildrule.RULE_INVALID
 
 
@@ -78,6 +103,20 @@ def test_the_kinds_of_rule() -> None:
     assert buildrule.kind_of(RULE) == "branch"
     assert buildrule.kind_of(EXTERNAL) == buildrule.EXTERNAL
     assert buildrule.kind_of({**RULE, "kind": "other"}) == "branch"
+
+
+def test_the_central_secrets_are_those_of_develop() -> None:
+    """The generic central secrets are untouched: no kind of the external rules, no recipient count in a body."""
+    for module in (secretformat, executor_format):
+        assert set(module.KINDS) == {
+            "platform_model_key",
+            "platform_management_key",
+            "operator_subscription",
+            "registry_token",
+            "github_app",
+        }
+        assert "recipients" not in module.BODIES[module.REGISTRY_TOKEN] | module.BODIES[module.GITHUB_APP]
+    assert "image-signing" not in cli.SECRET_KINDS
 
 
 def test_the_conflicts_across_the_kinds() -> None:
@@ -101,6 +140,8 @@ def test_the_hub_stores_an_external_rule_and_refuses_what_does_not_fit(desk: Des
     assert (answer["result"], answer.get("reason")) == ("refused", buildrule.CONFLICT)  # the same recipe directory
     answer = _store(desk, signed({**EXTERNAL, "tag": "beta"}, id=OTHER_ID, label="web"))
     assert (answer["result"], answer.get("reason")) == ("refused", buildrule.RULE_INVALID)
+    answer = _store(desk, signed(creds(source="central"), id=OTHER_ID, label="web"))
+    assert (answer["result"], answer.get("reason")) == ("refused", buildrule.RULE_INVALID)
 
 
 def test_the_route_stores_exactly_the_signed_rule_and_lists_the_published(desk: Desk) -> None:
@@ -123,9 +164,15 @@ def external_args(**over: Any) -> argparse.Namespace:
     values: dict[str, Any] = {
         "label": "lnurl",
         "remove": False,
-        **{key: value for key, value in EXTERNAL.items() if key != "fail_on"},
+        **{key: value for key, value in EXTERNAL.items() if key not in ("fail_on", "credentials")},
         "fail_on": None,
         "tag": None,
+        "app_id": CREDENTIALS["app_id"],
+        "token_host": CREDENTIALS["token_host"],
+        "registry_token_name": None,
+        "registry_username_name": None,
+        "signing_key_name": None,
+        "app_key_name": None,
     }
     values.update(over)
     return argparse.Namespace(**values)
@@ -136,9 +183,10 @@ def test_the_operator_signs_an_external_rule(desk: Desk) -> None:
     out = io.StringIO()
     cli.put_build_rule(operator, external_args(), out)  # type: ignore[arg-type]
     assert out.getvalue() == "build-rule lnurl version 1: stored\n"
-    assert operator.posted[0]["item"]["rule"] == EXTERNAL  # fail_on defaults to critical
-    cli.put_build_rule(operator, external_args(fail_on="high"), out)  # type: ignore[arg-type]
-    assert operator.posted[1]["item"]["rule"]["fail_on"] == "high"
+    assert operator.posted[0]["item"]["rule"] == EXTERNAL  # fail_on critical and the socket's names by default
+    cli.put_build_rule(operator, external_args(fail_on="high", signing_key_name="DFX_SIGNING"), out)  # type: ignore[arg-type]
+    rule = operator.posted[1]["item"]["rule"]
+    assert (rule["fail_on"], rule["credentials"]["signing_key"]) == ("high", "DFX_SIGNING")
 
 
 @pytest.mark.parametrize(
@@ -147,9 +195,13 @@ def test_the_operator_signs_an_external_rule(desk: Desk) -> None:
         (external_args(tag="beta"), cli.UsageError),
         (external_args(sources=None), cli.UsageError),
         (external_args(path=None), cli.UsageError),
-        (external_args(kind=None), cli.UsageError),  # a branch rule takes no --path, --source, --fail-on, --signing
+        (external_args(app_id=None), cli.UsageError),
+        (external_args(token_host=None), cli.UsageError),
+        (external_args(kind=None), cli.UsageError),  # a branch rule takes no --path, --source or socket names
         (external_args(remove=True, **{**dict.fromkeys(EXTERNAL), "kind": "external"}), cli.UsageError),
         (external_args(sources=["http://github.com/a/b"]), cli.Refused),
+        (external_args(app_key_name="REGISTRY_TOKEN"), cli.Refused),
+        (external_args(registry_token_name="lower"), cli.Refused),
     ],
 )
 def test_the_operator_command_refuses_an_external_rule_out_of_form(
@@ -185,19 +237,27 @@ def test_the_command_line_takes_the_external_options() -> None:
             "https://github.com/a/b",
             "--fail-on",
             "high",
-            "--signing",
-            "images",
+            "--app-id",
+            "7",
+            "--token-host",
+            "auth.docker.io",
+            "--app-key-name",
+            "DFX_APP_KEY",
         ]
     )
-    assert (parsed.kind, parsed.path, parsed.sources, parsed.fail_on, parsed.signing) == (
+    assert (parsed.kind, parsed.path, parsed.sources, parsed.fail_on, parsed.app_id, parsed.app_key_name) == (
         "external",
         "p",
         [SOURCE, "https://github.com/a/b"],
         "high",
-        "images",
+        7,
+        "DFX_APP_KEY",
     )
     parsed = parser.parse_args(["platform", "central-builds", "--key-file", "k", "--hub", "h"])
     assert parsed.platform_command == "central-builds"
+    for gone in (["central-secrets"], ["secret", "--kind", "image-signing"]):  # removed with the hub-held key
+        with pytest.raises(SystemExit):
+            parser.parse_args(["platform", *gone, "--key-file", "k", "--hub", "h"])
 
 
 class Listing:
@@ -228,89 +288,3 @@ def test_the_operator_lists_the_digest_to_pin() -> None:
     out = io.StringIO()
     cli.show_published(Listing([]), out)  # type: ignore[arg-type]
     assert out.getvalue() == "no external image published\n"
-
-
-# -- the signing key -------------------------------------------------------------------------------------------------
-
-
-def pem(key: Any, form: Any = serialization.PrivateFormat.PKCS8) -> str:
-    return str(key.private_bytes(serialization.Encoding.PEM, form, serialization.NoEncryption()).decode().strip())
-
-
-P256 = ec.generate_private_key(ec.SECP256R1())
-
-
-def test_the_signing_key_is_an_unencrypted_p256_key_in_pkcs8() -> None:
-    assert secretformat.signing_key(pem(P256)) is not None
-    assert secretformat.body_refusal(secretformat.IMAGE_SIGNING, {"secret": pem(P256), "recipients": 1}) is None
-    assert executor_format.body_refusal(executor_format.IMAGE_SIGNING, {"secret": pem(P256), "recipients": 1}) is None
-    assert secretformat.body_refusal(secretformat.IMAGE_SIGNING, {"secret": None, "recipients": 1}) is None  # a removal
-    encrypted = (
-        P256.private_bytes(
-            serialization.Encoding.PEM,
-            serialization.PrivateFormat.PKCS8,
-            serialization.BestAvailableEncryption(b"passphrase"),
-        )
-        .decode()
-        .strip()
-    )
-    for refused in (
-        pem(ec.generate_private_key(ec.SECP384R1())),
-        pem(rsa.generate_private_key(public_exponent=65537, key_size=2048)),
-        pem(P256, serialization.PrivateFormat.TraditionalOpenSSL),
-        encrypted,
-        pem(P256).replace(pem(P256).splitlines()[1], "A" * 64),  # the PKCS#8 lines of no key
-        42,
-    ):
-        assert secretformat.signing_key(refused) is None
-        body = {"secret": refused, "recipients": 1}
-        assert secretformat.body_refusal(secretformat.IMAGE_SIGNING, body) == secretformat.BODY_INVALID
-    assert (
-        secretformat.body_refusal(secretformat.IMAGE_SIGNING, {"secret": pem(P256), "recipients": 1, "x": 1})
-        == "body_invalid"
-    )
-
-
-def test_the_operator_reads_the_signing_key_only_from_a_file_or_standard_input(tmp_path: Any) -> None:
-    (tmp_path / "key.pem").write_text(pem(P256) + "\n")
-    assert cli.signing_key_value(str(tmp_path / "key.pem")) == pem(P256)
-    (tmp_path / "rsa.pem").write_text(pem(rsa.generate_private_key(public_exponent=65537, key_size=2048)))
-    (tmp_path / "big.pem").write_text("x" * (cli.MAX_SIGNING_KEY_BYTES + 1))
-    for name in ("rsa.pem", "big.pem", "missing.pem"):
-        with pytest.raises(cli.Refused):
-            cli.signing_key_value(str(tmp_path / name))
-    args = argparse.Namespace(remove=False, file=str(tmp_path / "key.pem"))
-    assert cli.secret_body(secretformat.IMAGE_SIGNING, args) == {"secret": pem(P256), "recipients": 1}
-    assert cli.SECRET_KINDS["image-signing"] == secretformat.IMAGE_SIGNING
-    assert secretformat.IMAGE_SIGNING in cli.NAMED_KINDS
-
-
-class Secrets:
-    def __init__(self, secrets: list[dict[str, Any]]) -> None:
-        self.secrets = secrets
-
-    def request(self, method: str, target: str, body: Any = None) -> Any:
-        assert (method, target) == ("GET", "/v1/platform/central-secrets")
-        return {"secrets": self.secrets}
-
-
-def test_the_operator_lists_the_secrets_and_their_recipients() -> None:
-    """The read-only check before and after the release: every version with its recipients; a version of the builds
-    for several recipients is marked, since no executor of this release takes it."""
-    one, two = "01a27e33-0000-7000-8000-0000000000f1", "01a27e33-0000-7000-8000-0000000000f2"
-    listed = [
-        {"id": OTHER_ID, "kind": "registry_token", "name": "registry-1.docker.io", "version": 3, "devices": [one, two]},
-        {"id": OTHER_ID, "kind": "image_signing", "name": "images", "version": 1, "devices": [one]},
-        {"id": OTHER_ID, "kind": "platform_model_key", "name": "platform", "version": 2, "devices": [one, two]},
-    ]
-    out = io.StringIO()
-    cli.central_command(Secrets(listed), argparse.Namespace(platform_command="central-secrets"), out)  # type: ignore[arg-type]
-    assert out.getvalue().splitlines() == [
-        f"registry_token registry-1.docker.io version 3 recipients {one} {two}"
-        " - several recipients: store again for one",
-        f"image_signing images version 1 recipients {one}",
-        f"platform_model_key platform version 2 recipients {one} {two}",
-    ]
-    out = io.StringIO()
-    cli.show_secrets(Secrets([]), out)  # type: ignore[arg-type]
-    assert out.getvalue() == "no central secret\n"

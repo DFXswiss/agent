@@ -161,6 +161,12 @@ def test_the_key_of_a_record() -> None:
     )
     with pytest.raises(signing.SignatureInvalid):
         signing.load_key(other.decode())
+    encrypted = KEY.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.BestAvailableEncryption(b"pw")
+    ).decode()
+    for text in ("no key", encrypted, "ä"):  # no PEM, a key that needs a password, no ASCII
+        with pytest.raises(signing.SignatureInvalid):
+            signing.load_key(text)
 
 
 def test_a_read_back_that_names_another_digest_is_refused(tmp_path: Path) -> None:

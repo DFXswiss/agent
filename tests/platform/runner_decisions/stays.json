@@ -6,6 +6,9 @@
     "agent_runner.central.archive": {
       "TIMEOUT_S": "MQ-55"
     },
+    "agent_runner.central.credsocket": {
+      "TIMEOUT_S": "MQ-55"
+    },
     "agent_runner.central.external": {
       "GIT_TIMEOUT_S": "MQ-55"
     },
@@ -294,6 +297,7 @@
     "ARCHIVE_URL": "MQ-54",
     "ARCHIVE_LISTEN": "MQ-54",
     "ARCHIVE_TLS": "MQ-54",
-    "CENTRAL_BUILDS": "MQ-55"
+    "CENTRAL_BUILDS": "MQ-55",
+    "BUILD_CREDENTIALS_SOCKET": "MQ-55"
   }
 }

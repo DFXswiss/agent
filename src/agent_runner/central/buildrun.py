@@ -19,12 +19,14 @@
   one step only; the branch's head, GitHub's comparison and the head's tarball.
 - **The registry** (`registry_of`): `agent_runner.ci.publish.Publisher` with the rule's `registry_token` record.
 - **External image rules** (amendment of #1632): the recipe's files at the head (`AppReads.contents`), the source
-  remotes (`agent_runner.central.external.Git`, anonymous `https`) and the signing key of the rule's `image_signing`
-  record (`seams.signing_key`); the report of `published` names the signed digest and the revision tag
-  (`builds.Steps.images`).
+  remotes (`agent_runner.central.external.Git`, anonymous `https`); the report of `published` names the signed digest
+  and the revision tag (`builds.Steps.images`). Their credentials - the build App's key, the registry's token and
+  account and the signing key - come only from the secrets socket of this executor's own device (`socket_access`,
+  `agent_runner.central.credsocket`, the setting `BUILD_CREDENTIALS_SOCKET`), read once per step into memory; the
+  reads and the registry of the central records refuse such a rule (`records_of`), so nothing falls back to them.
 
 The verification of a rule against the platform root, its content check and the `registry_token` and `github_app`
-records come through `seams` (`agent_runner.central.buildseams`).
+records of the branch rules come through `seams` (`agent_runner.central.buildseams`).
 """
 
 from __future__ import annotations
@@ -42,7 +44,7 @@ from urllib.parse import quote
 
 import httpx
 
-from agent_runner.central import archive, builds, buildseams, external, role
+from agent_runner.central import archive, builds, buildseams, credsocket, external, role
 from agent_runner.central.operations import device_keys
 from agent_runner.ci import publish
 from agent_runner.credentials import cache
@@ -193,25 +195,55 @@ def spool_of(context: Any) -> Path:
     return root
 
 
-def steps_of(context: Any, kept: State, build: str) -> builds.Steps:
-    """The steps of the order of `build`, whose records come through `seams` (module docstring)."""
-    root = spool_of(context)
+def socket_access(context: Any, rule: Mapping[str, Any]) -> builds.Access:
+    """The calls of an external rule for one step with the credentials of this executor's device's secrets socket
+    (module docstring; `credsocket.external` refuses with `credential_socket_unavailable`,
+    `credential_socket_invalid` or `credential_missing`), in memory only."""
+    from agent_runner.ci import signing  # noqa: PLC0415 - only the external rules sign
+
+    named = rule["credentials"]
+    path = getattr(context.config, "build_credentials_socket", None)
+    found = credsocket.external(path, named)
+    username, token = found.registry_username, found.registry_token
+    registry = publish.Publisher(
+        host=str(rule["registry"]), token_host=str(named["token_host"]), credential=lambda: (username, token)
+    )
+    reads = AppReads(app_id=int(named["app_id"]), key=found.app_key.encode())
+    return builds.Access(reads=reads, registry=registry, key=signing.load_key(found.signing_key))
+
+
+def records_of(context: Any, build: str) -> tuple[Any, Any]:
+    """The reads and the registry of a branch rule from its central records (`seams.record`); an external rule is
+    refused here (`credential_socket_unavailable`), so its credentials never come from a central record."""
+
+    def refuse_external(rule: Mapping[str, Any]) -> None:
+        if rule.get("kind") == builds.EXTERNAL:
+            raise builds.Refused(credsocket.UNAVAILABLE)
 
     def reads(rule: Mapping[str, Any]) -> builds.Reads:
+        refuse_external(rule)
         app = buildseams.record(context, "github_app", str(rule["app"]), build)
         return AppReads(app_id=int(app["app_id"]), key=str(app["secret"]).encode())
 
     def registry(rule: Mapping[str, Any]) -> builds.Registry:
+        refuse_external(rule)
         host = str(rule["registry"])
         return registry_of(buildseams.record(context, "registry_token", host, build), host)
 
+    return reads, registry
+
+
+def steps_of(context: Any, kept: State, build: str) -> builds.Steps:
+    """The steps of the order of `build`: a branch rule's records through `seams`, an external rule's credentials from
+    the secrets socket (module docstring)."""
+    reads, registry = records_of(context, build)
     return builds.Steps(
         rules=kept.rules,
-        spool=builds.Spool(root),
+        spool=builds.Spool(spool_of(context)),
         reads=reads,
         registry=registry,
         git=external.Git(),
-        signer=lambda rule: buildseams.signing_key(context, rule, build),
+        credentials=functools.partial(socket_access, context),
         images=kept.images,
     )
 

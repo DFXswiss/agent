@@ -199,9 +199,49 @@
             "critical"
           ]
         },
-        "signing": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9._-]{1,64}$"
+        "credentials": {
+          "type": "object",
+          "properties": {
+            "source": {
+              "const": "socket"
+            },
+            "app_id": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "token_host": {
+              "type": "string",
+              "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$"
+            },
+            "registry_token": {
+              "type": "string",
+              "pattern": "^[A-Z_][A-Z0-9_]{0,63}$"
+            },
+            "registry_username": {
+              "type": "string",
+              "pattern": "^[A-Z_][A-Z0-9_]{0,63}$"
+            },
+            "signing_key": {
+              "type": "string",
+              "pattern": "^[A-Z_][A-Z0-9_]{0,63}$"
+            },
+            "app_key": {
+              "type": "string",
+              "pattern": "^[A-Z_][A-Z0-9_]{0,63}$"
+            }
+          },
+          "required": [
+            "source",
+            "app_id",
+            "token_host",
+            "registry_token",
+            "registry_username",
+            "signing_key",
+            "app_key"
+          ],
+          "additionalProperties": false,
+          "description": "Where the executor reads the rule's credentials: the secrets socket of its own device (the only source), the build App's ID, the registry's token host and the names of the four values on that socket. The rule names no value."
         }
       },
       "required": [
@@ -218,10 +258,10 @@
         "path",
         "sources",
         "fail_on",
-        "signing"
+        "credentials"
       ],
       "additionalProperties": false,
-      "description": "An external image rule (ADR-538 section 4c, amendment of #1632): the fields of a branch rule without tag, plus the recipe directory, the allowed source git URLs, the lowest severity of a scan finding that refuses the image and the name of its image_signing record."
+      "description": "An external image rule (ADR-538 section 4c, amendment of #1632): the fields of a branch rule without tag, plus the recipe directory, the allowed source git URLs, the lowest severity of a scan finding that refuses the image and where its credentials are read (the executor device's secrets socket)."
     }
   }
 }

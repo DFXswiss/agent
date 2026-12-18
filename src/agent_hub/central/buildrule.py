@@ -32,7 +32,16 @@ immutable. Its fields (`EXTERNAL_NAMES`) are those of a branch rule without `tag
   at most `MAX_SOURCES`, each once): the `REPO` of `build.conf` must be one of them;
 - `fail_on` - the lowest severity of a finding of the vulnerability scan that refuses the image (`SEVERITIES`; the CLI's
   default `critical`);
-- `signing` - the name of the `image_signing` central secret the executor signs the image's digest with.
+- `credentials` - where the executor reads the rule's credentials (`CREDENTIAL_NAMES`): `source` `socket`, the only
+  source, the secrets socket of the executor's own device (`agent_runner.central.credsocket`, DFX's per-device
+  mechanism: one age file per value for exactly one recipient, the attested YubiKey of that device); `app_id` and
+  `token_host`, the numeric ID of the build App and the host of the registry's token service (no secret); and the
+  names of the four values on that socket (`SOCKET_NAME_RE`, each different): `registry_token`, `registry_username`,
+  `signing_key` (the key the image's digest is signed with) and `app_key` (the build App's private key).
+
+An external rule's credentials are never central secrets of the hub: the hub holds no value of them, not even sealed
+(the DFX credentials rule, DFXServer/server `docs/policy/credentials.md`), and the executor never takes one from its
+central records instead of the socket. A branch rule keeps its `registry_token` and `github_app` central secrets.
 
 An external rule writes no channel tag: its tags are the immutable revision tags `<TAG>-<sha8>-r<REVISION>` of its
 `build.conf` (`agent_runner.central.external`), never `latest` and never written again with another digest. Across the
@@ -101,7 +110,15 @@ RULE_INVALID, BRANCH_PRODUCTION, TAG_RESERVED, SIZE_INVALID, CONFLICT = (
 """The codes of `rule_refusal` and `conflict`."""
 EXTERNAL = "external"
 """The `kind` of an external image rule (module docstring); a rule without `kind` is a branch rule."""
-EXTERNAL_NAMES = (RULE_NAMES - {"tag"}) | {"kind", "path", "sources", "fail_on", "signing"}
+EXTERNAL_NAMES = (RULE_NAMES - {"tag"}) | {"kind", "path", "sources", "fail_on", "credentials"}
+SOCKET = "socket"
+"""The one `source` of an external rule's `credentials`: the secrets socket of the executor's own device."""
+SOCKET_VALUES = ("registry_token", "registry_username", "signing_key", "app_key")
+"""The values an external rule reads from the socket, each by the name `credentials` gives it."""
+CREDENTIAL_NAMES = frozenset({"source", "app_id", "token_host", *SOCKET_VALUES})
+SOCKET_NAME_RE = re.compile(r"^[A-Z_][A-Z0-9_]{0,63}$")
+"""The name of a value on the secrets socket (the `NAME` of its `NAME=value` line, DFXServer/dfxcore `serve.sh`)."""
+MAX_APP_ID = 2**53 - 1
 PATH_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}(/[A-Za-z0-9][A-Za-z0-9._-]{0,99}){0,9}$")
 """The recipe directory of an external rule: segments that start with a letter or digit, never `..`."""
 SOURCE_RE = re.compile(
@@ -164,9 +181,25 @@ def _fields_fit(data: Mapping[str, Any]) -> bool:
     )
 
 
+def _credentials_fit(credentials: object) -> bool:
+    """An external rule's `credentials` (module docstring): the socket of the executor's device, the App's ID, the
+    token service's host and four different value names."""
+    if not isinstance(credentials, Mapping) or set(credentials) != CREDENTIAL_NAMES:
+        return False
+    data = cast(Mapping[str, Any], credentials)
+    names = [data[value] for value in SOCKET_VALUES]
+    return (
+        data["source"] == SOCKET
+        and _integer_in(data["app_id"], (1, MAX_APP_ID))
+        and _matches(data["token_host"], HOST_RE)
+        and all(_matches(name, SOCKET_NAME_RE) for name in names)
+        and len(set(names)) == len(names)
+    )
+
+
 def _external_fit(data: Mapping[str, Any]) -> bool:
-    """The fields only an external rule has (module docstring): the recipe directory, the sources, the severity and the
-    signing record's name."""
+    """The fields only an external rule has (module docstring): the recipe directory, the sources, the severity and
+    where its credentials are read."""
     path, sources = data["path"], data["sources"]
     return (
         _matches(path, PATH_RE)
@@ -176,7 +209,7 @@ def _external_fit(data: Mapping[str, Any]) -> bool:
         and all(_matches(source, SOURCE_RE) and ".." not in str(source) for source in sources)
         and len(set(sources)) == len(sources)
         and data["fail_on"] in SEVERITIES
-        and _matches(data["signing"], NAME_RE)
+        and _credentials_fit(data["credentials"])
     )
 
 

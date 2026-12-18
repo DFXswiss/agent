@@ -9,9 +9,7 @@ each (production holds a handful of rules; this is far more), `hub.central_secre
 `hub.audit` with `AUDIT_ROWS` rows (a stored version appends one audit row, which reads the chain's head), and
 `hub.central_build` at the volume of V18 (`BUILD_RULES` rules of `BUILDS` builds of `ROWS` rows each), every
 `PUBLISHED_EVERY`-th build of an external rule `published` with its digest and revision tag, which `GET` lists
-(`agent_hub.centralbuilds.store.published`, amendment of #1632). The new version of `POST /v1/platform/central-secrets`
-is of a kind of the image builds, so the hub also reads whether another device holds that version (one recipient,
-`agent_hub.central.secrets.OTHER_RECIPIENT`). Then each
+(`agent_hub.centralbuilds.store.published`, amendment of #1632). Then each
 route runs `RUNS` times, each request measured as ADR-1191 section 2 says, at the hub: from the request handed to the
 application (the outermost ASGI layer, `HubTime`) to the last byte of the answer handed to the transport. The bound is
 asserted for every single request, never a percentile; the figures and the plans of the statements are printed
@@ -34,7 +32,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from agent_hub.central import build_rules, buildrule, secretformat, secrets
+from agent_hub.central import build_rules, buildrule, secretformat
 from agent_hub.centralbuilds import store as builds
 from tests.platform.hub.conftest import HubDatabase, root_private_key
 from tests.platform.hub.credentials.support import Desk
@@ -178,11 +176,6 @@ def test_the_routes_of_the_build_records_hold_the_bound(
     published = _plan(desk, builds.PUBLISHED_ROWS, builds.PUBLISHED_LIMIT)
     assert "central_build_published" in published  # the partial index of the migration, never the whole table
     assert "Seq Scan" not in published
-    seeded_secret = "SELECT id FROM hub.central_secret WHERE kind = 'registry_token' LIMIT 1"
-    with desk.hub.pool.connection() as connection:
-        found = connection.execute(seeded_secret).fetchone()
-    assert found is not None
-    assert "Seq Scan" not in _plan(desk, secrets.OTHER_RECIPIENT, found[0], 1, executor.id)
     quiet(migrated_db, *SEEDED)  # the seed's checkpoint and autovacuum before the first timed call
     stack = desk.hub.app.middleware_stack
     assert stack is not None

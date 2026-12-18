@@ -1,12 +1,10 @@
--- 20261218133619_central_build_external: the central secret kind image_signing and the signed digest and revision tag of an external image build (ADR-538 section 4c, amendment of #1632)
+-- 20261218133619_central_build_external: the signed digest and revision tag of an external image build (ADR-538 section 4c, amendment of #1632)
 -- requires: 20261216134418_central_builds
 --
 -- The external image rules of ADR-538 section 4c (amendment of pull request #1632) build a third party's source from
--- a recipe, pinned and immutable, and the central executor signs the digest of every image it publishes. The signing
--- key is a central secret of a new kind, `image_signing`, authored and signed by the platform root and sealed to
--- exactly one central executor, like `registry_token` and `github_app` (the DFX credential policy: a renewable value
--- exists once, for one recipient; `agent_hub.central.secretformat`, `agent_hub.central.secrets`, 04-crypto.md section
--- 4.15e); the hub stores ciphertext and opens none, so only the kind CHECK widens.
+-- a recipe, pinned and immutable, and the central executor signs the digest of every image it publishes. Their
+-- credentials never reach the hub: the executor reads them from its own device's secrets socket
+-- (`agent_runner.central.credsocket`), so no kind of central secret changes here.
 --
 -- A build of an external rule ends `published` with the digest of the signed manifest and the immutable revision tag
 -- the executor wrote (`<TAG>-<sha8>-r<REVISION>`), which a consumer pins (`agent_hub.centralbuilds.store`). Both are
@@ -18,13 +16,8 @@
 -- append-only table (E-87; measured in `tests/platform/hub/central/test_build_rules_timing.py`). The table is small
 -- in production (a handful of rules), so the index is built inside the migration's transaction.
 --
--- Every change is additive: the previous hub code starts on this schema, never writes the new kind and never reads or
--- writes the new columns, and its INSERT names its columns, so the new ones stay NULL and the new index stays empty.
-
-ALTER TABLE hub.central_secret DROP CONSTRAINT central_secret_kind_check;
-ALTER TABLE hub.central_secret ADD CONSTRAINT central_secret_kind_check
-  CHECK (kind IN ('platform_model_key', 'platform_management_key', 'operator_subscription', 'registry_token',
-                  'github_app', 'image_signing'));
+-- Every change is additive: the previous hub code starts on this schema and never reads or writes the new columns, and
+-- its INSERT names its columns, so the new ones stay NULL and the new index stays empty.
 
 ALTER TABLE hub.central_build
   ADD COLUMN digest text CHECK (digest ~ '^sha256:[0-9a-f]{64}$'),

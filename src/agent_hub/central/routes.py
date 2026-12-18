@@ -192,7 +192,7 @@ class SecretItem(Closed):
         Field(
             pattern=(
                 r"^(platform_model_key|platform_management_key|operator_subscription|registry_token"
-                r"|github_app|image_signing)$"
+                r"|github_app)$"
             )
         ),
     ]
@@ -231,6 +231,19 @@ async def get_secrets(context: Context) -> dict[str, Any]:
     return await _run(context, secrets.listing)
 
 
+class SocketCredentials(Closed):
+    """Where an external image rule's executor reads its credentials: its own device's secrets socket, by the names of
+    the values (`agent_hub.central.buildrule`, `credentials`); no value is held by the hub."""
+
+    source: Literal["socket"]
+    app_id: StrictInt
+    token_host: StrictStr
+    registry_token: StrictStr
+    registry_username: StrictStr
+    signing_key: StrictStr
+    app_key: StrictStr
+
+
 class BuildRuleBody(Closed):
     """The rule of a branch rule, or with `kind` `external` of an external image rule (`agent_hub.central.buildrule`):
     the fields a rule does not name stay unset, so the stored rule is exactly the signed one (`model_dump` with
@@ -250,7 +263,7 @@ class BuildRuleBody(Closed):
     path: StrictStr | None = None
     sources: Annotated[list[StrictStr], Field(max_length=16)] | None = None
     fail_on: StrictStr | None = None
-    signing: StrictStr | None = None
+    credentials: SocketCredentials | None = None
 
 
 class BuildRuleItem(Closed):

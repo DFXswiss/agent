@@ -26,8 +26,10 @@ Each is read here and nowhere else:
   own verified platform log (`peer`); a build whose executor that log does not confirm as a central executor is
   refused (`executor_unknown`).
 - `run_build` - the CI area's build without a repository (`agent_runner.ci.central_build.build`).
-- `record` also opens the `image_signing` record of an external rule (`signing_key`): without it the step is
-  `signing_key_missing` (ADR-538 section 4c, amendment of #1632).
+
+`record` serves the branch rules only: an external rule's credentials come from the secrets socket of the executor's
+own device (`agent_runner.central.credsocket`, `agent_runner.central.buildrun.socket_access`), never from a central
+record (ADR-538 section 4c, amendment of #1632).
 """
 
 from __future__ import annotations
@@ -40,7 +42,7 @@ import httpx
 
 from agent_runner import vm_size
 from agent_runner.central import archive, role
-from agent_runner.central.builds import SIGNING_MISSING, UNREACHABLE, Refused
+from agent_runner.central.builds import UNREACHABLE, Refused
 from agent_runner.crypto.centralsecrets import buildrule
 from agent_runner.crypto.encoding import b64u_decode
 from agent_runner.relay import secrets, tasks
@@ -73,27 +75,12 @@ def record(context: Any, kind: str, name: str, build: str) -> Mapping[str, Any]:
     held = tasks.central_secrets(context)
     if held is None:
         raise Refused(RECORD_MISSING)
-    readers = {secrets.REGISTRY: held.registry_token, secrets.APP: held.github_app, secrets.SIGNING: held.image_signing}
-    opened = readers[kind](name)
+    opened = held.registry_token(name) if kind == secrets.REGISTRY else held.github_app(name)
     if opened is None:
         raise Refused(RECORD_MISSING if held.settled(build) else UNREACHABLE)
     if kind == secrets.REGISTRY:
         return {"secret": opened.value, "username": opened.username, "token_host": opened.token_host}
-    if kind == secrets.SIGNING:
-        return {"secret": opened.value}
     return {"secret": opened.value, "app_id": opened.app_id}
-
-
-def signing_key(context: Any, rule: Mapping[str, Any], build: str) -> Any:
-    """The private key of the `image_signing` record an external rule names (`signing`), in memory only;
-    `Refused(signing_key_missing)` while the executor holds none (`record`), `unreachable` before its answer settled."""
-    from agent_runner.ci import signing  # noqa: PLC0415 - only the external rules sign
-
-    try:
-        found = record(context, secrets.SIGNING, str(rule["signing"]), build)
-    except Refused as refused:
-        raise Refused(SIGNING_MISSING if refused.code == RECORD_MISSING else refused.code) from None
-    return signing.load_key(str(found["secret"]))
 
 
 def keep(context: Any, builds: Iterable[str]) -> None:
