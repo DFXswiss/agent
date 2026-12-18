@@ -28,7 +28,8 @@
   whether GitHub merged it (`merged`); else it runs every check but the assessment: while they hold and it still waits
   in the merge queue nothing changes, and when GitHub dropped it unmerged it counts an attempt (so `MAX_ATTEMPTS` bounds
   the enqueues) and takes the normal way again (assessed, written). When a check fails - a cancel, a
-  freeze (whose organization's enqueued requests are still claimed for exactly this), lost authority, a moved head, a
+  freeze (whose organization's enqueued requests are still looked at, and claimed only to take them out), lost
+  authority, a moved head, a
   new policy - the writer first takes it out of the merge queue, and it is settled only once GitHub no longer holds it
   there and has not merged it; while that is not known it stays enqueued.
 - **Audited**: every transition is one `pr.merge_request` row (`requests.audit`).

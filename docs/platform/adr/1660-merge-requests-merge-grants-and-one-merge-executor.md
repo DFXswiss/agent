@@ -111,10 +111,10 @@ What existed before this decision:
 - The executor asks one assessor (`agent_hub.merging.policy.Assessor`) whether exactly this pull request at exactly this head may merge now, and with which policy version and method.
 - The assessor is `agent_hub.mergepolicy.engine.HubAssessor` of [ADR-1688](1688-the-merge-executor-decides-with-the-merge-assessment.md), the hub's one merge assessment of ADR-1658 over the hub's own fresh facts and kept inputs of the head; the hub's start puts it in place.
 - The policy version a request is pinned to is its `VERSION`, computed without a read and pinned also while the executor is off or its assessor not yet in place (`requests._insert`); a deployment with other rules refuses older requests with `policy_changed`.
-- A trusted configuration GitHub does not answer leaves the request to its lease; one that does not load fails the assessment.
+- The trusted configuration is the one the hub's reader keeps with the facts (`mergepolicy.inputs`, ADR-1688); the writer reads nothing for the assessment.
 - The condition `criteria` (ADR-1316 D-7: the workgroup's merge criteria, protected branches and separate duties) lives in the device-held workgroup settings, which the hub cannot read. Until the owner switches `merge_criteria_hub` on - deciding that the hub's own conditions (A38 reviews, checks, explicit grants, a merger App that is no author) stand for it - the assessment fails on `merge_criteria` and the hub merges nothing.
 - A person's request (under a grant) passes on the verdict `merge` or `person`: the person asked through the Agent, which is what `person` asks for. A request of the hub's own paths passes only on `merge`. Every other verdict fails with its first failing rule.
-- Without the merge App the assessor stays `Unassessed`, which knows no policy version, so the executor refuses every request with `assessment_unavailable`, fail-closed.
+- `HubAssessor` is put in place at the hub's start whenever `merge_executor` is on (`engine.install`); without it the assessor is `Unassessed`, which knows no policy version, so the executor refuses every request with `assessment_unavailable`, fail-closed.
 - The executor never runs code of the pull request and never weakens a condition: an assessment that is missing, unreadable or of another head fails.
 
 ### 6. Emergency freeze
@@ -127,7 +127,7 @@ What existed before this decision:
 ### 7. Staged behind safe defaults
 
 - The executor runs only while the switch `merge_executor` of `features.json` is on for the hub's environment, and the routes exist only while the switch `merge_requests` is on.
-- Its writer is `agent_hub.merging.github_writer.AppWriter`, the hub's own GitHub App that merges (D-1 of ADR-1316), configured by `AGENT_HUB_MERGE_APP_ID`, `AGENT_HUB_MERGE_APP_INSTALLATION_ID` and `AGENT_HUB_MERGE_APP_KEY` (the base64 PEM of its private key). The job wires the writer and the assessor once at its first pass; without the three variables both stay fail-closed (`Unconfigured`, `Unassessed`): the executor claims and changes nothing, and every queued request waits as it is.
+- Its writer is `agent_hub.merging.github_writer.AppWriter`, the hub's own GitHub App that merges (D-1 of ADR-1316), configured by `AGENT_HUB_MERGE_APP_ID`, `AGENT_HUB_MERGE_APP_INSTALLATION_ID` and `AGENT_HUB_MERGE_APP_KEY` (the base64 PEM of its private key). The job wires the writer once at its first pass; without the three variables it stays fail-closed (`Unconfigured`): the executor claims and changes nothing, and every queued request waits as it is.
 - Only the hub's isolated installation holds the App's key; an installation token lives in the hub's memory for at most an hour and is never handed to a device, a session, a work VM, a log line or an answer.
 - While the executor is off, requests and grants are recorded and shown, so the web client, the agent tool and the orchestration can be built and tested against them (sibling tasks 3, 4 and 6), and nothing merges through them.
 

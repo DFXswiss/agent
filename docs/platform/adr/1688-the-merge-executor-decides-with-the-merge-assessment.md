@@ -36,6 +36,7 @@ It weakens no condition of [ADR-695](695-auto-merge-per-task-and-pull-request.md
 - A hub that runs its jobs with the switch `merge_executor` on installs the assessor at its start (`engine.install`, `agent_hub.app`) and restores the fail-closed one at its stop.
 - The writer is left as it is: `policy.Unconfigured` until the executor's job wires the hub's merge App (ADR-1660 section 7, ADR-1316 D-1 as the owner decided it), so without the App the executor still claims nothing.
 - Requests created before an install are pinned to no version and refused `policy_changed`, as ADR-1660 refuses every request of another version.
+  Amended by ADR-1660 (pull request #1682): a request created before an install is pinned to `VERSION` all the same (`requests._insert`), so it is decided under these rules, not refused.
 
 ### 3. The release gate is a fact of the hub (closes ADR-1658 D-6)
 

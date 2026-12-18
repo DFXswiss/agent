@@ -145,7 +145,7 @@ A webhook missed in step 2 is refused (`401 signature_invalid`, counted per reas
 ### 2.2 The hub's merge App (ADR-1660 section 7, ADR-1316 D-1)
 
 The merge executor merges with a GitHub App of its own, separate from the reader's read-only App of section 2.1.
-Without its three variables the executor's writer and assessor stay fail-closed: it claims nothing, and every merge request waits.
+Without its three variables the executor's writer stays fail-closed: it claims nothing, and every merge request waits (the assessor, ADR-1688, is put in place by the switch alone).
 Only production gets it; a partial or malformed set refuses the hub's start, the message names the variable, never its value.
 
 1. **The App** (an owner of the GitHub organization DFXswiss): Settings → Developer settings → GitHub Apps → New GitHub App, installable only on this account, no webhook.
