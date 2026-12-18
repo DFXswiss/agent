@@ -1676,7 +1676,7 @@ describe('the page', () => {
     const { router } = mount(t, ALL, '/subscriptions?list=1');
     // the calm landing page (ADR-796): every one counts in its figures, ten are rows, the rest is behind "Show all"
     await waitFor(() => expect(screen.getAllByTestId('subscriptions.list.row')).toHaveLength(10));
-    expect(screen.getByTestId('subscriptions.list.card.count')).toHaveTextContent('150');
+    expect(screen.queryByTestId('subscriptions.list.card.count')).toBeNull();
     expect(screen.queryByTestId('subscriptions.shared.list')).toBeNull();
     const all = screen.getByTestId('subscriptions.overview.show-all');
     expect(all).toHaveTextContent('Show all 150');

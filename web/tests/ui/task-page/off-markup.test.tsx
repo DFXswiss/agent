@@ -7,7 +7,9 @@
 // (pull request #1608; cards with their heads, the tab Details in two columns, the other tabs without the fields
 // panel, which stands on the tab Details only, and the head reduced to the title, its sub-line and the state, the parts
 // of the agent moved into the card "Agent"), by a temporary copy of this test that wrote them and was removed again; no
-// request of work management was added. The test now only reads them: no
+// request of work management was added. The same pull request then removed by hand the one number beside the title of
+// the card "Sessions" from `off-sessions.txt` and `older-sessions.txt` (rule E-58: the hub lists at most 100 sessions of
+// a task), and nothing else. The test now only reads them: no
 // run, also none with `vitest -u`, can write them again, so a change of the markup fails and never updates its
 // reference.
 // The package must leave the markup byte for byte as it is - React's generated IDs included, so a part that only calls

@@ -417,7 +417,8 @@ function Credits({ billing }: { readonly billing: OrgBilling }) {
   );
   const sorted = useTableSort(columns, billing.credits, { locale });
   return (
-    <Card title={t('billing.credits')} count={String(billing.credits.length)} testId="billing.history">
+    // no number beside the card's title: the hub sends the newest credits only (rule E-58)
+    <Card title={t('billing.credits')} testId="billing.history">
       {billing.credits.length === 0 ? (
         <p className={PAD} data-testid="billing.credits.empty">
           {t('billing.credits.empty')}

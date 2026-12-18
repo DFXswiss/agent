@@ -936,7 +936,8 @@ export function AuditView({
           {t('audit.failed', { code: view.code! })}
         </p>
       )}
-      <Card count={rows.length} {...(admin && { tools: <VerifyButton org={org} /> })} testId="audit.log">
+      {/* no number beside the card's title: the log is read in pages (rule E-58) */}
+      <Card {...(admin && { tools: <VerifyButton org={org} /> })} testId="audit.log">
         {admin && <VerifyResultBlock org={org} />}
         {rows.length === 0 && !loading && (
           <p className="px-4 pb-4 text-sm text-gray-600" data-testid="audit.empty">

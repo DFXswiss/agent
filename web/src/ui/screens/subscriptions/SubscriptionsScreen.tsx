@@ -403,7 +403,7 @@ function Rows({
       <ResponsiveTable
         card
         title={t('subscriptions.list.title')}
-        count={items.length}
+        // no number beside the title: the rows are narrowed by the search in the browser (rule E-58)
         tools={
           <>
             <input

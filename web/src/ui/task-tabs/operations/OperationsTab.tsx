@@ -20,7 +20,7 @@ import { TimeLabel } from '../../calm/TimeLabel';
 import { BUTTON } from '../../screens/task/look';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { formatNumber, type I18n } from '../../../core/i18n';
+import type { I18n } from '../../../core/i18n';
 import { prettyJson } from '../../../core/lists/text';
 import {
   OPERATION_KINDS,
@@ -362,7 +362,7 @@ const attributes = (view: OperationView) => ({ 'data-testid': 'operations.item',
 
 export function OperationsTab({ orgId, taskId }: TaskTabProps) {
   const { app } = useAppEnv();
-  const { t, error, locale } = useI18n();
+  const { t, error } = useI18n();
   const location = useLocation();
   const navigate = useNavigate();
   const page = useStore((state) => state.operations.tasks[taskId] ?? null, app.store);
@@ -402,13 +402,9 @@ export function OperationsTab({ orgId, taskId }: TaskTabProps) {
   const close = () => navigate({ pathname: location.pathname, search: '?tab=operations' });
   const titleId = `${taskId}-operations`;
   return (
-    // the design's card "Operations": its title with the count of the loaded operations, the operations as its rows
-    <Card
-      title={t('operations.label')}
-      titleId={titleId}
-      count={page === null ? null : formatNumber(views.length, locale)}
-      testId="operations"
-    >
+    // the design's card "Operations": its title, the operations as its rows; no number beside the title, the
+    // operations are read in pages (rule E-58)
+    <Card title={t('operations.label')} titleId={titleId} testId="operations">
       {failed !== null && (
         <p role="alert" className="px-4 pb-4 text-sm text-red-800" data-testid="operations.failed">
           {t('operations.failed', { reason: error(failed).title })}

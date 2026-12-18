@@ -149,7 +149,8 @@ export function DeviceTable(props: {
   const window = useRowWindow(sorted.rows);
   return (
     <>
-      <Card title={t('devices.title')} count={rows.length} testId="devices.card">
+      {/* no number beside the title: the devices are read in pages (rule E-58) */}
+      <Card title={t('devices.title')} testId="devices.card">
         <ResponsiveTable
           label={t('devices.title')}
           columns={columns}

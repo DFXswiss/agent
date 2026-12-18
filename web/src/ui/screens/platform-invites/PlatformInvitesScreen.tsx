@@ -294,7 +294,8 @@ function InviteList({ version }: { readonly version: number }) {
   const code = failed ?? list.code;
   const rows = list.rows ?? NO_ROWS;
   return (
-    <Card title={t('platform-invites.list.title')} count={rows.length} testId="platform-invites.list">
+    // no number beside the card's title: the invitations are read in pages (rule E-58)
+    <Card title={t('platform-invites.list.title')} testId="platform-invites.list">
       {code !== null && (
         <p
           role="alert"

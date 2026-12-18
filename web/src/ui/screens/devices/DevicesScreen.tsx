@@ -302,7 +302,7 @@ export function RetiredNotices(props: {
   return (
     <Card
       title={t('devices.retired.title')}
-      count={props.items.length}
+      // no number beside the title: the retired devices are those of the loaded pages of the device list (rule E-58)
       info={
         <Info topic={t('devices.retired.title')} testId="devices.retired.info">
           {t('devices.retired.body')}

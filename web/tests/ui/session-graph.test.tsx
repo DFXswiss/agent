@@ -62,8 +62,8 @@ describe('the card "Sessions" of the session page', () => {
     mount(t, <SessionGraph entry={entryOf(t, GRANDCHILD)} />);
     const card = screen.getByTestId('session.graph');
     expect(within(card).getByRole('heading', { level: 2 })).toHaveTextContent('Sessions');
-    // the number of the task's sessions in its tree (the orphan has no place in it)
-    expect(within(card).getByTestId('session.graph.count')).toHaveTextContent('3');
+    // no number of the task's sessions beside the title: the hub lists at most 100 of them (rule E-58)
+    expect(within(card).queryByTestId('session.graph.count')).toBeNull();
     const path = within(card).getByRole('navigation', { name: 'Path to this session' });
     const steps = within(path).getAllByTestId('session.graph.step');
     // the names of the task tab "Sessions", the sessions above as links

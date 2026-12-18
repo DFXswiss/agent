@@ -252,7 +252,8 @@ describe('My subscriptions: the landing page', () => {
     const card = screen.getByTestId('subscriptions.list.card');
     expect(inOrder(figures, charts, card)).toBe(true);
     expect(within(card).getByRole('heading', { level: 2 })).toHaveTextContent('Subscriptions');
-    expect(screen.getByTestId('subscriptions.list.card.count')).toHaveTextContent('13');
+    // no number of the rows beside the title, which the search narrows in the browser (rule E-58)
+    expect(screen.queryByTestId('subscriptions.list.card.count')).toBeNull();
     expect(keys()).toHaveLength(10);
     expect(within(card).getAllByTestId('subscriptions.list.sort').length).toBeGreaterThanOrEqual(4);
     expect(screen.queryByTestId('subscriptions.acting')).toBeNull();

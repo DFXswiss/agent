@@ -139,7 +139,9 @@ function Repositories({ org, summary }: { readonly org: string; readonly summary
           <Overview figures={figures} testId="repos.overview" />
         </div>
       </Card>
-      <Card title={t('repos.title')} count={rows.length} testId="repos.list">
+      {/* no number beside the title: the rows are narrowed by the chosen tile and the search in the browser, the hub's
+          figures are the tiles' (rule E-58) */}
+      <Card title={t('repos.title')} testId="repos.list">
         <div className="border-t border-gray-200">
           <ResponsiveTable<RepoRow>
             label={t('repos.title')}

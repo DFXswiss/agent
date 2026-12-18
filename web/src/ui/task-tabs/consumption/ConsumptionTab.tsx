@@ -718,7 +718,7 @@ export function useConsumption(
 
 export function ConsumptionTab({ orgId, taskId }: TaskTabProps) {
   const { app } = useAppEnv();
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const reason = useReason();
   const breakdownId = useId();
   const row = useStore((state) => state.tasks.tasks[taskId], app.store);
@@ -788,7 +788,7 @@ export function ConsumptionTab({ orgId, taskId }: TaskTabProps) {
         <Card
           title={t('consumption.machines-breakdown')}
           titleId={breakdownId}
-          count={formatNumber(items.length, locale)}
+          // no number beside the title: the hub may cut the breakdown (`truncated`, rule E-58)
           headBelow={16}
         >
           <WindowedList

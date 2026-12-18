@@ -253,7 +253,9 @@ function Landing({ org }: { readonly org: string }) {
                 <Overview figures={figures(answer)} testId="open-pulls.overview" />
               </div>
             </Card>
-            <Card title={t('repos.open.repos')} count={rows.length} testId="open-pulls.repos">
+            {/* no number beside the title: the rows are narrowed by "not counted" and the search in the browser, the
+                hub's figures are the overview's (rule E-58) */}
+            <Card title={t('repos.open.repos')} testId="open-pulls.repos">
               <div className="border-t border-gray-200">
                 <ResponsiveTable<OpenCount>
                   label={t('repos.open.label')}

@@ -222,14 +222,9 @@ export function HistoryTab({ orgId, taskId }: TaskTabProps) {
     }
   };
   return (
-    // the design's card "History": its title, the entries as its rows
-    <Card
-      title={t('ticketing.history.heading')}
-      titleId={`${taskId}-history`}
-      count={loaded.status === 'ready' ? formatNumber(entries.length, locale) : null}
-      headBelow={16}
-      testId="task.history"
-    >
+    // the design's card "History": its title, the entries as its rows; no number beside the title, the hub may cut
+    // the history (its notes "partial", rule E-58)
+    <Card title={t('ticketing.history.heading')} titleId={`${taskId}-history`} headBelow={16} testId="task.history">
       <div className={CARD_BODY} aria-busy={loaded.status === 'loading'} data-testid="task.history.body">
         {loaded.status === 'loading' && (
           <p className="text-gray-600" data-testid="task.history.loading">

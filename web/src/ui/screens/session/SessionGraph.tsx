@@ -1,22 +1,21 @@
 // The card "Sessions" at the top of the session page (06-web.md, the route `/o/:org/s/:session`; the DFX Work design,
-// the prototype's `pages/task.js`): its title with the number of the task's sessions, "Show all" and "Back to the
-// task" in its head. Collapsed - as the page opens - it shows the path from the main session of the task down to the
+// the prototype's `pages/task.js`): its title - no number beside it, the hub lists at most 100 sessions of a task (rule
+// E-58) -, "Show all" and "Back to the task" in its head. Collapsed - as the page opens - it shows the path from the main session of the task down to the
 // page's own session: the sessions above as links named as the task tab "Sessions" names them (`sessionName`, with the
 // handle where the task has a number), then the page's session with its state. "Show all" expands the whole tree of
 // the task's sessions: the one implementation of that tree, `TaskSessionTree` of the task tab "Sessions" (rule E-61: one
 // implementation, shown on the task tab and, collapsed, on the session page), with the page's session marked; "Hide"
 // collapses it again. The path is read from the session rows the store holds (`parent_session_id`,
-// `core/sessions/tree.ts`); nothing is counted or derived here but the length of the tree.
+// `core/sessions/tree.ts`); nothing is counted or derived here.
 import { useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { taskNumber } from '../../../core/agents/name';
-import { formatNumber } from '../../../core/i18n';
 import { flatten, nodeHandle, type SessionNode, sessionMeta, sessionTree } from '../../../core/sessions/tree';
 import type { SessionEntry } from '../../../core/store/slices/tasks';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
-import { sessionName, SessionState, TaskSessionTree, useSessionCount } from '../../task-tabs/sessions/SessionsTab';
+import { sessionName, SessionState, TaskSessionTree } from '../../task-tabs/sessions/SessionsTab';
 import { Card } from '../../calm/Card';
 import { QUIET } from '../task/look';
 
@@ -36,14 +35,13 @@ export function sessionPath(nodes: readonly SessionNode[], current: string): Ses
 
 export function SessionGraph({ entry }: { readonly entry: SessionEntry }) {
   const { app } = useAppEnv();
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const titleId = useId();
   const treeId = useId();
   const [open, setOpen] = useState(false);
   const { org_id: org, task_id: task, session_id: current } = entry.row;
   const sessions = useStore((state) => state.tasks.sessions, app.store);
   const path = useMemo(() => sessionPath(flatten(sessionTree(sessions, task)), current), [sessions, task, current]);
-  const count = useSessionCount(task);
   // the names of the task tab "Sessions": with the handle where the task has a number
   const number = useStore((state) => {
     const row = state.tasks.tasks[task];
@@ -55,7 +53,6 @@ export function SessionGraph({ entry }: { readonly entry: SessionEntry }) {
     <Card
       title={t('session.graph.title')}
       titleId={titleId}
-      count={formatNumber(count, locale)}
       testId="session.graph"
       tools={
         <>

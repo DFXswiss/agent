@@ -542,26 +542,14 @@ function Unused(): null {
   return null;
 }
 
-/** The number of a task's sessions in its tree (the count beside the title of a card "Sessions"). */
-export function useSessionCount(taskId: string): number {
-  const { app } = useAppEnv();
-  const own = useStore(
-    useMemo(() => selectTaskSessions(taskId), [taskId]),
-    app.store,
-  );
-  return useMemo(() => flatten(sessionTree(own.sessions, taskId)).length, [own.sessions, taskId]);
-}
-
 export function SessionsTab({ orgId, taskId }: TaskTabProps) {
-  const { t, locale } = useI18n();
-  const count = useSessionCount(taskId);
+  const { t } = useI18n();
   return (
-    // the design's card "Sessions" (the prototype's `pages/task.js`): its title with the count, the way to who started
-    // whom in its head, the tree below
+    // the design's card "Sessions" (the prototype's `pages/task.js`): its title - no number beside it, the hub lists at
+    // most 100 sessions of a task (rule E-58) -, the way to who started whom in its head, the tree below
     <Card
       title={t('task.sessions.label')}
       titleId={`${taskId}-sessions`}
-      count={formatNumber(count, locale)}
       testId="sessions"
       tools={
         <Link

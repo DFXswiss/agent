@@ -157,7 +157,8 @@ export function OpenInvites({
   const code = failed ?? list.code;
   const rows = list.rows ?? NO_ROWS;
   return (
-    <Card title={t(`${prefix}.title`)} count={rows.length} testId={prefix}>
+    // no number beside the card's title: the invitations are read in pages (rule E-58)
+    <Card title={t(`${prefix}.title`)} testId={prefix}>
       {code !== null && (
         <p role="alert" className="px-4 pb-2 text-sm text-red-800" data-testid={`${prefix}.error`} data-code={code}>
           {error(code).title}
