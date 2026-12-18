@@ -946,41 +946,44 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
           {t('platform-fleet.empty')}
         </p>
       ) : (
-        <Overview figures={figures} total={items.length} allTo={`${FLEET}/all`} testId="platform-fleet.overview">
-          {/* the devices as a collapsible monitoring section with its lock (`calm/Disclosure.tsx`): the figures above
+        <>
+          <Overview figures={figures} total={items.length} allTo={`${FLEET}/all`} testId="platform-fleet.overview">
+            {/* the devices as a collapsible monitoring section with its lock (`calm/Disclosure.tsx`): the figures above
               and the way to every device stay in sight; closed while every device is calm, open by itself while one
               needs attention for its host (`deviceNeedsAttention`, the hub's states); a VM's memory alarm opens only its
               group on the device's page (08-monitoring.md section 1.2) */}
-          <Disclosure
-            summary={t('platform-fleet.devices')}
-            hint={units.number(items.length)}
-            heading={2}
-            attention={items.some((item) => deviceNeedsAttention(item.device))}
-            lockId="platform.fleet.devices"
-            testId="platform-fleet.devices.section"
-          >
-            <HostSource />
-            <ResponsiveTable
-              label={t('platform-fleet.devices')}
-              columns={columns}
-              rows={rows}
-              getKey={deviceKey}
-              rowAttributes={deviceAttributes}
-              scroll
-              {...(footer !== undefined && { footer })}
-              {...(sort !== null && { sort })}
-              onSort={(column) => {
-                // a number is asked for with the most first, a name or a state from its start; a second click turns it
-                const first = NUMERIC_SORTS.includes(column as DeviceSort) ? 'desc' : 'asc';
-                const turned = first === 'asc' ? 'desc' : 'asc';
-                setSort({ column, direction: sort?.column === column && sort.direction === first ? turned : first });
-              }}
-              testId="platform-fleet.devices"
-            />
-          </Disclosure>
-          {/* scheduling, apart from the devices' host values (08-monitoring.md sections 1.2 and 4.3) */}
+            <Disclosure
+              summary={t('platform-fleet.devices')}
+              hint={units.number(items.length)}
+              heading={2}
+              attention={items.some((item) => deviceNeedsAttention(item.device))}
+              lockId="platform.fleet.devices"
+              testId="platform-fleet.devices.section"
+            >
+              <HostSource />
+              <ResponsiveTable
+                label={t('platform-fleet.devices')}
+                columns={columns}
+                rows={rows}
+                getKey={deviceKey}
+                rowAttributes={deviceAttributes}
+                scroll
+                {...(footer !== undefined && { footer })}
+                {...(sort !== null && { sort })}
+                onSort={(column) => {
+                  // a number is asked for with the most first, a name or a state from its start; a second click turns it
+                  const first = NUMERIC_SORTS.includes(column as DeviceSort) ? 'desc' : 'asc';
+                  const turned = first === 'asc' ? 'desc' : 'asc';
+                  setSort({ column, direction: sort?.column === column && sort.direction === first ? turned : first });
+                }}
+                testId="platform-fleet.devices"
+              />
+            </Disclosure>
+          </Overview>
+          {/* scheduling, apart from the devices' host values (08-monitoring.md sections 1.2 and 4.3), after the overview
+            of the devices, so their "Show all {n}" stays with them */}
           <WorkStartsSection devices={namedDevices} />
-        </Overview>
+        </>
       )}
     </>
   );
@@ -1340,7 +1343,15 @@ export function PlatformFleetWorkStartsScreen() {
       empty={
         fleet === null ? null : (
           <p className="text-gray-600" data-testid="platform-fleet.work-starts.empty">
-            {t(view.reported === 0 ? 'platform-fleet.work-starts.unreported' : 'platform-fleet.work-starts.none')}
+            {/* no device listed: nothing to say of the hub's report; else "not reported" only while no listed device
+                carries one */}
+            {t(
+              items.length === 0
+                ? 'platform-fleet.empty'
+                : view.reported === 0
+                  ? 'platform-fleet.work-starts.unreported'
+                  : 'platform-fleet.work-starts.none',
+            )}
           </p>
         )
       }

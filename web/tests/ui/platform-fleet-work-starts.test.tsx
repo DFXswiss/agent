@@ -205,14 +205,14 @@ describe('central work starts on the platform overview (WORK-DISK)', () => {
     await waitFor(() => expect(section()).toHaveAttribute('data-state', 'waiting'));
     open();
     expect(screen.getByTestId('platform-fleet.work-starts.partial')).toHaveTextContent(
-      '1 listed device does not report its central waits; it is not counted.',
+      "For 1 listed device the hub's report of central work starts is missing or unreadable; it is not counted.",
     );
     cleanup();
     await adminWorld(() => body([...many(1), host(DEVICE, undefined), host(OTHER, { waiting: -1 })]));
     await waitFor(() => expect(section()).toHaveAttribute('data-state', 'waiting'));
     open();
     expect(screen.getByTestId('platform-fleet.work-starts.partial')).toHaveTextContent(
-      '2 listed devices do not report their central waits; they are not counted.',
+      "For 2 listed devices the hub's report of central work starts is missing or unreadable; they are not counted.",
     );
   });
 
@@ -224,6 +224,13 @@ describe('central work starts on the platform overview (WORK-DISK)', () => {
     const all = screen.getByTestId('platform-fleet.work-starts.show-all');
     expect(all).toHaveTextContent(`Show all ${WORK_STARTS_MAX + 1}`);
     expect(all).toHaveAttribute('href', '/platform/fleet/work-starts');
+    // the devices' own "Show all 11" stays with the devices, inside their overview and before the scheduling section
+    const devicesAll = screen.getByTestId('platform-fleet.overview.show-all');
+    expect(devicesAll).toHaveAttribute('href', '/platform/fleet/all');
+    expect(screen.getByTestId('platform-fleet.overview')).toContainElement(devicesAll);
+    expect(screen.getByTestId('platform-fleet.overview')).not.toContainElement(section());
+    expect(devicesAll.compareDocumentPosition(section()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(section()).not.toContainElement(devicesAll);
     fireEvent.click(all);
     await waitFor(() => expect(router.state.location.pathname).toBe('/platform/fleet/work-starts'));
     await waitFor(() => expect(rows()).toHaveLength(WORK_STARTS_MAX + 1));
@@ -285,13 +292,19 @@ describe('central work starts on their sub-page (WORK-DISK)', () => {
       'No central work start waits.',
     );
     expect(screen.getByTestId('platform-fleet.work-starts.partial')).toHaveTextContent(
-      '1 listed device does not report its central waits; it is not counted.',
+      "For 1 listed device the hub's report of central work starts is missing or unreadable; it is not counted.",
     );
     cleanup();
     await adminWorld(() => body([host(DEVICE, undefined)]), 'en', '/platform/fleet/work-starts');
     expect(await screen.findByTestId('platform-fleet.work-starts.empty')).toHaveTextContent(
       'Not reported: this hub does not report central work-start waits yet.',
     );
+    // no device listed at all: nothing is said of the hub's report
+    cleanup();
+    await adminWorld(() => body([]), 'en', '/platform/fleet/work-starts');
+    const empty = await screen.findByTestId('platform-fleet.work-starts.empty');
+    expect(empty).toHaveTextContent(/^No devices yet\.$/);
+    expect(screen.queryByTestId('platform-fleet.work-starts.partial')).toBeNull();
   });
 });
 
