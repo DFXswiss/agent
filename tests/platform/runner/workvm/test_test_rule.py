@@ -129,6 +129,13 @@ def test_a_malformed_rule_is_a_visible_failure(value: object) -> None:
         ('echo "result: $(pytest -q)"', "pytest"),
         ('echo "$(cd web && (npm test))"', "npm test"),
         ("echo 'text' \"$(make test)\" # done", "make test"),
+        # a single quote inside double quotes is text and does not hide the substitution after it
+        ('echo "it\'s `pytest`"', "pytest"),
+        # Review 1 of #1606: a here-string and arithmetic are no here-document, so nothing after them is skipped
+        ('cat <<< "`pytest`"', "pytest"),
+        ("cat <<< `pytest`", "pytest"),
+        ('jq . <<< "$json"\necho `pytest`', "pytest"),
+        ("echo $((1<<2))\necho `npm test`", "npm test"),
         ("diff <(npm test) expected.txt", "npm test"),
     ],
 )
@@ -181,9 +188,10 @@ def test_a_command_that_runs_a_test_program(command: str, program: str) -> None:
         'echo "\\$(pytest)"',
         "make build # `pytest` later",
         "cat <<'EOF' > notes.md\nrun `pytest` and $(npm test)\nEOF",
-        'echo "it\'s `echo pytest`"',
-        # arithmetic is no command
+        # arithmetic and a here-string are no command
         'echo "$((1 + 2))"',
+        "echo $((1<<2))",
+        'jq . <<< "$json"',
         # a command the shell refuses itself
         "pytest 'unclosed",
     ],

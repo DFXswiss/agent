@@ -204,8 +204,9 @@ def hidden(command: str) -> list[str]:  # noqa: PLR0912 - one branch per kind of
     parenthesis, `resources._matching`). What the shell does not run is skipped: single-quoted text, a character after
     a backslash (`` \\`pytest\\` `` is a word), a comment (`#` at the start of a word outside quotes, to the line end)
     and the text lines of a here-document (`resources._HEREDOC`, `resources._past_bodies`; also of an unquoted
-    delimiter, whose substitutions the shell would run: a limit of ADR-1594). An open quote or backtick ends the scan
-    (the shell refuses such a line)."""
+    delimiter, whose substitutions the shell would run: a limit of ADR-1594). Arithmetic `$((...))` is skipped whole
+    and a here-string `<<<` is no here-document, so neither hides the lines after it. An open quote or backtick ends
+    the scan (the shell refuses such a line)."""
     found: list[str] = []
     heredocs: list[tuple[str, bool]] = []
     double = False
@@ -244,13 +245,31 @@ def hidden(command: str) -> list[str]:  # noqa: PLR0912 - one branch per kind of
         elif char == "\n":
             index, word_start = resources._past_bodies(command, index + 1, heredocs), True
             heredocs = []
-        elif command.startswith("<<", index) and (match := resources._HEREDOC.match(command, index)) is not None:
-            heredocs.append((next(text for text in match.groups()[1:] if text is not None), match[1] == "-"))
-            index, word_start = match.end(), False
+        elif (skipped := _past_operator(command, index, heredocs)) is not None:
+            if skipped < 0:
+                break
+            index, word_start = skipped, False
         else:
             word_start = char in " \t;&|()<>"
             index += 1
     return found
+
+
+def _past_operator(command: str, index: int, heredocs: list[tuple[str, bool]]) -> int | None:
+    """Where `hidden` goes on after an arithmetic or a redirection that starts at `index`, outside quotes; None for
+    anything else, -1 for an arithmetic that does not close. Arithmetic `$((...))` is no command and is skipped whole,
+    as `resources._tokens` does, so its `<<` is no here-document; a here-string `<<<` has no text lines; a
+    here-document `<<WORD` notes its delimiter in `heredocs`, whose text lines the next line end skips."""
+    if command.startswith("$((", index):
+        arithmetic = resources._matching(command, index + 1)
+        return -1 if arithmetic is None else arithmetic + 1
+    if command.startswith("<<<", index):
+        return index + 3
+    match = resources._HEREDOC.match(command, index) if command.startswith("<<", index) else None
+    if match is None:
+        return None
+    heredocs.append((next(text for text in match.groups()[1:] if text is not None), match[1] == "-"))
+    return match.end()
 
 
 def _backtick_end(command: str, start: int) -> int | None:
