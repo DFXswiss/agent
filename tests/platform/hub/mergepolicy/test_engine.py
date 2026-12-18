@@ -90,7 +90,7 @@ def assessor(found: tuple[Any, ...] | None) -> engine.HubAssessor:
 
 def test_the_version_is_pinned_and_follows_the_shipped_policy(monkeypatch: pytest.MonkeyPatch) -> None:
     assert engine.VERSION.startswith("mp-")
-    assert len(engine.VERSION) == 35
+    assert len(engine.VERSION) == 67  # within the 128 of `hub.merge_request.policy_version`
     assert engine._version() == engine.VERSION
     assert assessor(None).version(None, "dfxswiss/app", "develop") == engine.VERSION
     monkeypatch.setattr(approval, "SHIPPED", {**approval.SHIPPED, "check_name": "other"})

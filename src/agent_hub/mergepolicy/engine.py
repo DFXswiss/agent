@@ -49,7 +49,7 @@ def _version() -> str:
     text = json.dumps(
         {"schema": contract.SCHEMA, "engine": ENGINE, "policy": approval.SHIPPED}, sort_keys=True, separators=(",", ":")
     )
-    return "mp-" + hashlib.sha256(text.encode()).hexdigest()[:32]
+    return "mp-" + hashlib.sha256(text.encode()).hexdigest()
 
 
 VERSION = _version()
@@ -59,7 +59,7 @@ _ROW = (
     "SELECT m.origin, r.default_branch, p.head, p.head_sha, f.head_sha, f.facts, f.checks_read, f.failure,"
     " f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error, r.read_failure, r.id, p.number"
     " FROM hub.merge_request m JOIN hub.core_repo r ON r.org_id = m.org_id AND r.full_name = m.repo"
-    " AND r.unlisted_at IS NULL"
+    " AND r.unlisted_at IS NULL AND r.coordinated"
     " JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = m.number"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = r.id AND f.number = p.number"
     " WHERE m.id = %s"
