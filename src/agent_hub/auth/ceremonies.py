@@ -114,8 +114,33 @@ def create_ceremony(
     hub_value: bytes | None = None,
     pairing_id: uuid.UUID | None = None,
 ) -> Ceremony:
-    """Store a new ceremony; its challenge is the hub value for a login, else 32 random bytes. A login ceremony may
-    carry the agent pairing it confirms (ADR-056)."""
+    """Store a new ceremony in a transaction of its own (`insert_ceremony`)."""
+    with transaction(pool) as connection:
+        return insert_ceremony(
+            connection,
+            kind=kind,
+            now=now,
+            user_id=user_id,
+            invite_id=invite_id,
+            hub_value=hub_value,
+            pairing_id=pairing_id,
+        )
+
+
+def insert_ceremony(
+    connection: Any,
+    *,
+    kind: str,
+    now: datetime,
+    user_id: uuid.UUID | None = None,
+    invite_id: str | None = None,
+    hub_value: bytes | None = None,
+    pairing_id: uuid.UUID | None = None,
+) -> Ceremony:
+    """Store a new ceremony in the caller's transaction; its challenge is the hub value for a login, else 32 random
+    bytes. A login ceremony may carry the agent pairing it confirms (ADR-056). A `begin` that writes other rows as well
+    stores it in their transaction, so the request waits for one flush of the write-ahead log less (ADR-1191 section
+    4)."""
     ceremony = Ceremony(
         id=new_id(now),
         kind=kind,
@@ -125,22 +150,21 @@ def create_ceremony(
         hub_value=hub_value,
         pairing_id=pairing_id,
     )
-    with transaction(pool) as connection:
-        connection.execute(
-            "INSERT INTO hub.ceremony (id, kind, challenge, user_id, invite_id, hub_value, created_at, expires_at,"
-            " pairing_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
-            (
-                ceremony.id,
-                kind,
-                ceremony.challenge,
-                user_id,
-                invite_id,
-                hub_value,
-                now,
-                now + timedelta(seconds=CEREMONY_SECONDS),
-                pairing_id,
-            ),
-        )
+    connection.execute(
+        "INSERT INTO hub.ceremony (id, kind, challenge, user_id, invite_id, hub_value, created_at, expires_at,"
+        " pairing_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        (
+            ceremony.id,
+            kind,
+            ceremony.challenge,
+            user_id,
+            invite_id,
+            hub_value,
+            now,
+            now + timedelta(seconds=CEREMONY_SECONDS),
+            pairing_id,
+        ),
+    )
     return ceremony
 
 
