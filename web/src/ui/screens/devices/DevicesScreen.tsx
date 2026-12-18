@@ -167,12 +167,12 @@ export const sameListRow = (a: DeviceListRow, b: DeviceListRow): boolean =>
 
 const listRowKey = (item: DeviceListRow): string => item.key;
 
-/** The most rows the device list renders. A device card is a heavy row (its name line, presence and version, the
- *  section of measured values with its lock, the workgroups, the drill-downs and an admin's controls: about 40 elements
- *  while closed), so the list sets its window from that weight, below the 200 of a table (ADR-086 section 1, "Weight,
- *  not only rows"; 06-web.md: heavy rows fewer): the 151 devices of the volume data set in the table window of 200
- *  measured 6 087 to 9 069 elements, over the page budget of 6 000 (KOR-35). */
-export const DEVICE_MAX_ROWS = 100;
+/** The most rows the device list renders: one page. A device card is a heavy row (its name line, presence and version,
+ *  the section of measured values with its lock, the workgroups, the drill-downs and an admin's controls: about 50
+ *  elements while closed), so the list sets its window from that weight, far below the 200 of a table (ADR-086 section
+ *  1, "Weight, not only rows"; 06-web.md: heavy rows fewer): the devices of the volume data set measured 6 103 elements
+ *  with 100 cards shown and up to 9 069 in the table window of 200, over the page budget of 6 000 (KOR-35). */
+export const DEVICE_MAX_ROWS = PAGE;
 
 /** The entries of the whole list while only the devices of the loaded pages are shown: every device of the log and the
  *  rows of the open cards (the list counts entries, a card and each row below it). */

@@ -19,8 +19,9 @@ const rows = (count: number): DeviceListRow[] =>
 
 describe('the device list', () => {
   it('renders at most DEVICE_MAX_ROWS rows, below the window of a table', () => {
-    expect(DEVICE_MAX_ROWS).toBeLessThan(200);
-    expect(DEVICE_MAX_ROWS % PAGE).toBe(0);
+    // one page of cards: 100 of them already measured over the page budget (KOR-35)
+    expect(DEVICE_MAX_ROWS).toBeLessThan(100);
+    expect(DEVICE_MAX_ROWS).toBe(PAGE);
     render(
       <I18nProvider value={createI18n('en')}>
         <DeviceList items={rows(3 * DEVICE_MAX_ROWS)} actions={{ org: 'o1', flip: () => undefined }} />

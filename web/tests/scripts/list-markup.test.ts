@@ -533,7 +533,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'their rows: every loaded row counted, a sliding window of MAX_ROWS (200) of them rendered at a time ' +
       '(RowWindow.tsx: "Previous 200" and "Next 200", a collapsed group none); "Load more" pages as the windowed list ' +
       'does; the four fixed board columns and the board cards from ' +
-      'the shared WindowedList window (at most MAX_ROWS)',
+      'the shared WindowedList window (at most LIST_MAX_ROWS)',
   },
   'src/ui/screens/audit/AuditView.tsx': {
     count: 4,
