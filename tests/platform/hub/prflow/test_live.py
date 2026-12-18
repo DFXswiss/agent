@@ -451,6 +451,39 @@ def test_without_an_assessment_of_the_head_a_write_waits_for_the_next_pass(
     assert [write.kind for write in writer.writes] == ["status", "ready"]
 
 
+def test_deferred_intents_never_starve_a_newer_write_of_the_same_pass(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """A full page of `ready` intents without an assessment (a reader throttled for the whole repository) is read past
+    in the same pass: the newer cancellation behind it is written at once."""
+    repo = _seed(owner, head=NEXT)
+    for minutes in range(live.LIVE_LIMIT):
+        _intent(owner, repo, "ready", clock() - timedelta(minutes=50) + timedelta(seconds=minutes), head=NEXT)
+    cancel = _intent(owner, repo, "ci_cancel", clock())
+    writer = Recording()
+    assert live.run_pass(hub_pool, clock(), writer, Assessing(None)) == {"deferred": live.LIVE_LIMIT, "done": 1}
+    assert (_runs(owner), [write.kind for write in writer.writes]) == ({cancel: "done"}, ["ci_cancel"])
+
+
+def test_a_pass_ends_after_its_limit_of_outcomes_or_of_pages(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _seed(owner)
+    statuses = [_intent(owner, repo, "status", clock() - timedelta(seconds=10 - n)) for n in range(3)]
+    monkeypatch.setattr(live, "LIVE_LIMIT", 2)
+    writer = Recording()
+    # a full page that got its outcomes ends the pass; the rest is the next pass's
+    assert live.run_pass(hub_pool, clock(), writer, Assessing()) == {"done": 2}
+    assert live.run_pass(hub_pool, clock(), writer, Assessing()) == {"done": 1}
+    assert set(_runs(owner)) == set(statuses)
+    # pages of deferred intents end after `PAGES`
+    for n in range(3):
+        _intent(owner, repo, "ready", clock() - timedelta(seconds=5 - n))
+    monkeypatch.setattr(live, "LIVE_LIMIT", 1)
+    monkeypatch.setattr(live, "PAGES", 2)
+    assert live.run_pass(hub_pool, clock(), writer, Assessing(None)) == {"deferred": 2}
+
+
 def test_a_write_deferred_until_its_window_ends_is_never_written(
     hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
 ) -> None:

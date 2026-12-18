@@ -19,12 +19,15 @@
   `LIVE_WINDOW` - at its record, so the recovery, the fix and the question to a person follow a write that did not
   happen as they follow one that did not help. `dispatched_at` and `rerun_at` are those times of the newest
   `ci_dispatch`/`ci_recover` and `ci_rerun`, the dispatches and `recovered` only of the view's open cycle (the
-  intent's detail `cycle`, `0` for an intent without one); the transitions and statuses count as recorded, so a write
-  that failed is not planned again for the same head. `transition_shown`: the reader showed the result of the newest
-  `ready` or `draft_hold` of the head - the view is a draft after a hold or Ready after a Ready, or the reader recorded
-  that `draft` change after the intent (`hub.core_pull_change`), so a person's next Ready click on a held head is held
-  back again. `light_seen`: the reader keeps a check run of the head (`hub.core_check`); a commit status - the hub's
-  own `agent/hub` among them - is no run.
+  intent's detail `cycle`, `0` for an intent without one); the statuses count as recorded, so a write that failed is
+  not planned again for the same head. `transitions` counts every recorded `ready` and `draft_hold` of the head (the
+  attempt of the next one), but `last_transition` is the newest that holds: a `shadow` one, or a `live` one that was
+  claimed or done, or has not run and can still run within `LIVE_WINDOW`; a `live` one recorded `stale`, refused,
+  failed or expired never ran, so the planner records the next attempt under a new key. `transition_shown`: the
+  reader showed the result of that newest holding `ready` or `draft_hold` of the head - the view is a draft after a
+  hold or Ready after a Ready, or the reader recorded that `draft` change after the intent (`hub.core_pull_change`),
+  so a person's next Ready click on a held head is held back again. `light_seen`: the reader keeps a check run of the
+  head (`hub.core_check`); a commit status - the hub's own `agent/hub` among them - is no run.
 - `record_new`: the planned intents in a mode (`SHADOW` or `LIVE`), once per key and organization
   (`INSERT ... ON CONFLICT DO NOTHING`); the intents that were new.
 
@@ -96,13 +99,18 @@ _SHOWN = (
 _DONE = (
     "SELECT i.key, i.kind, i.head_sha, i.detail, i.recorded_at,"
     " CASE WHEN i.mode = 'shadow' THEN i.recorded_at"
-    "   ELSE COALESCE("
-    "     (SELECT min(r.ran_at) FROM hub.core_pull_intent_run r WHERE r.org_id = i.org_id AND r.key = i.key),"
-    "     CASE WHEN i.recorded_at <= %s::timestamptz THEN i.recorded_at END) END"
+    "   ELSE COALESCE(r.ran_at, CASE WHEN i.recorded_at <= %(expired)s::timestamptz THEN i.recorded_at END) END,"
+    " i.mode = 'shadow' OR COALESCE(r.good,"
+    "   %(expired)s::timestamptz IS NULL OR i.recorded_at > %(expired)s::timestamptz)"
     " FROM hub.core_pull_intent i"
-    " WHERE i.repo_id = %s AND i.number = %s AND i.head_sha = ANY(%s) AND i.org_id = %s"
-    " ORDER BY i.recorded_at, i.id LIMIT %s"
+    " LEFT JOIN LATERAL (SELECT min(x.ran_at) AS ran_at, bool_and(x.outcome IN ('claimed', 'done')) AS good"
+    "   FROM hub.core_pull_intent_run x WHERE x.org_id = i.org_id AND x.key = i.key) r ON true"
+    " WHERE i.repo_id = %(repo)s AND i.number = %(number)s AND i.head_sha = ANY(%(heads)s) AND i.org_id = %(org)s"
+    " ORDER BY i.recorded_at, i.id LIMIT %(limit)s"
 )
+"""What the hub recorded for the heads: per intent its time of record, the time it counts as carried out (module
+docstring) and whether it holds as a transition - a `shadow` one always, a `live` one while it was only claimed or
+done, or has not run and can still run."""
 _RECORD = (
     "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
     " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (org_id, key) DO NOTHING"
@@ -178,7 +186,15 @@ def read_done(connection: Connection[Any], pull: Pull, now: datetime | None = No
     view = pull.view
     expired = None if now is None else now - LIVE_WINDOW
     heads = [view.head_sha] if view.previous_head is None else [view.head_sha, view.previous_head]
-    rows = connection.execute(_DONE, (expired, pull.repo_id, view.number, heads, pull.org_id, KEYS_LIMIT)).fetchall()
+    params = {
+        "expired": expired,
+        "repo": pull.repo_id,
+        "number": view.number,
+        "heads": heads,
+        "org": pull.org_id,
+        "limit": KEYS_LIMIT,
+    }
+    rows = connection.execute(_DONE, params).fetchall()
     keys = frozenset(str(row[0]) for row in rows)
     own = [row for row in rows if row[2] == view.head_sha]
     cycle = str(view.cycle)
@@ -186,9 +202,10 @@ def read_done(connection: Connection[Any], pull: Pull, now: datetime | None = No
     dispatched = sorted(row[5] for row in ci if row[5] is not None)
     reruns = sorted(row[5] for row in own if row[1] == "ci_rerun" and row[5] is not None)
     transitions = [row for row in own if row[1] in ("ready", "draft_hold")]
+    holding = [row for row in transitions if row[6]]
     statuses = [row[3] for row in own if row[1] == "status"]
     status = statuses[-1].get("description") if statuses else None
-    last = transitions[-1] if transitions else None
+    last = holding[-1] if holding else None
     return Done(
         keys=keys,
         dispatched_at=dispatched[-1] if dispatched else None,

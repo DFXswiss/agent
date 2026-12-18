@@ -109,11 +109,19 @@ def test_every_statement_of_the_live_job_and_its_assessor_stays_within_100_ms(
     repo = _seed(owner, clock)
     quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     now = clock()
-    params = (now - live.LIVE_WINDOW, sorted(WRITES), live.LIVE_LIMIT)
-    assert len(writer.execute(live._PENDING, params).fetchall()) == live.LIVE_LIMIT
+    start = now - live.LIVE_WINDOW
+    params = (start, start, UUID(int=0), sorted(WRITES), live.LIVE_LIMIT)
+    first = writer.execute(live._PENDING, params).fetchall()
+    assert len(first) == live.LIVE_LIMIT
     plan = " ".join(str(row[0]) for row in writer.execute("EXPLAIN " + live._PENDING, params).fetchall())
     assert "core_pull_intent_recorded" in plan
     _each_call("pending read", lambda: writer.execute(live._PENDING, params).fetchall())
+    # the next page of a pass after a full page of deferred intents (`live.PAGES`)
+    page = (start, first[-1][7], first[-1][8], sorted(WRITES), live.LIVE_LIMIT)
+    following = writer.execute(live._PENDING, page).fetchall()
+    assert len(following) == live.LIVE_LIMIT
+    assert following[0][7:9] > first[-1][7:9]
+    _each_call("pending page", lambda: writer.execute(live._PENDING, page).fetchall())
 
     ran = writer.execute("SELECT encode(sha256(('i' || %s::text)::bytea), 'hex')", (OLD + 1,)).fetchone()
     assert ran is not None

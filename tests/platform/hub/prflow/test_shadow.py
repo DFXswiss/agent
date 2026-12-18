@@ -23,7 +23,7 @@ from psycopg_pool import ConnectionPool
 
 from agent_hub import features
 from agent_hub.crypto.ids import uuid7
-from agent_hub.prflow import jobs, live, store
+from agent_hub.prflow import jobs, live, plan, store
 from agent_hub.prflow.assessors import Unassessed
 from agent_hub.prflow.plan import Assessment, Intent
 from agent_hub.prflow.routes import Chain
@@ -315,7 +315,8 @@ def test_a_live_dispatch_counts_from_its_run_not_from_its_record(
     # claim and the outcome are one intent, never two rows of it
     assert store.read_done(owner, pull).dispatched_at == ran
     assert store.read_done(owner, pull, late).dispatched_at == ran
-    rows = owner.execute(store._DONE, (None, repo, 7, [HEAD], ORG, store.KEYS_LIMIT)).fetchall()
+    params = {"expired": None, "repo": repo, "number": 7, "heads": [HEAD], "org": ORG, "limit": store.KEYS_LIMIT}
+    rows = owner.execute(store._DONE, params).fetchall()
     assert len(rows) == len({row[0] for row in rows})
 
 
@@ -623,6 +624,48 @@ def test_a_second_ready_click_on_a_held_head_is_held_back_again(
     again = store.read_pull(owner, repo, 7)
     assert again is not None
     assert store.read_done(owner, again).transition_shown is False
+
+
+class Kept:
+    """A writer of the live job that keeps every write."""
+
+    def __init__(self) -> None:
+        self.writes: list[live.Write] = []
+
+    def available(self) -> bool:
+        return True
+
+    def write(self, write: live.Write) -> None:
+        self.writes.append(write)
+
+
+def test_a_live_ready_that_never_ran_lets_the_next_attempt_be_recorded(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """A `live` Ready the live job recorded `stale` was never written: it does not hold as the head's last transition,
+    so once the assessment allows Ready again the planner records the next attempt under a new key, and it is
+    written."""
+    repo = _repo(owner)
+    _pull(owner, repo, 7)  # a draft
+    with hub_pool.connection() as connection:
+        jobs.decide(connection, repo, 7, now=FIXED, known=CHAINS, budget=10, assessor=Fixed(), mode=store.LIVE)
+    assert [detail for kind, _, detail in _intents(owner, 7) if kind == "ready"] == [{}]
+    writer = Kept()
+    assert live.run_pass(hub_pool, FIXED, writer, Fixed(ready_allowed=False)) == {"done": 1, "stale": 1}
+    pull = store.read_pull(owner, repo, 7)
+    assert pull is not None
+    done = store.read_done(owner, pull, FIXED)
+    assert (done.transitions, done.last_transition) == (1, None)
+    later = FIXED + timedelta(minutes=1)
+    with hub_pool.connection() as connection:
+        jobs.decide(connection, repo, 7, now=later, known=CHAINS, budget=10, assessor=Fixed(), mode=store.LIVE)
+    ready = owner.execute("SELECT key FROM hub.core_pull_intent WHERE kind = 'ready' ORDER BY recorded_at").fetchall()
+    assert len(ready) == 2
+    assert ready[1][0] == plan.intent_key(REPO, 7, HEAD, "ready", "1")
+    assert live.run_pass(hub_pool, later, writer, Fixed()) == {"done": 1}
+    assert [write.kind for write in writer.writes] == ["status", "ready"]
+    held = store.read_done(owner, pull, later)
+    assert (held.transitions, held.last_transition) == (2, "ready")
 
 
 def test_the_writer_may_only_read_and_insert(writer: psycopg.Connection[Any], owner: psycopg.Connection[Any]) -> None:

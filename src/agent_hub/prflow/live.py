@@ -1,12 +1,14 @@
 """Step 5 of ADR-1661: the hub carries out the GitHub writes its orchestration recorded (`prflow.live`).
 
 Every `LIVE_INTERVAL_SECONDS` while the switches `hub_pr_orchestration` and `hub_pr_live` are on and the hub's writer
-is available (`WRITER`), one pass takes at most `LIVE_LIMIT` recorded intents that are a GitHub write of the hub
-(`plan.WRITES`: `status`, `ready`, `draft_hold`, `ci_dispatch`, `ci_recover`, `ci_rerun`, `ci_cancel`), recorded in
-the mode `live` within `LIVE_WINDOW` and without any row in `hub.core_pull_intent_run`, oldest first. An intent
-recorded in the mode `shadow` is never carried out: the shadow job records `live` only while `hub_pr_live` is on and
-the writer is available (`jobs.sweep`), so a head planned before keeps its shadow record and is written from its next
-change. Each one at most once:
+is available (`WRITER`), one pass takes the recorded intents that are a GitHub write of the hub (`plan.WRITES`:
+`status`, `ready`, `draft_hold`, `ci_dispatch`, `ci_recover`, `ci_rerun`, `ci_cancel`), recorded in the mode `live`
+within `LIVE_WINDOW` and without any row in `hub.core_pull_intent_run`, oldest first, in pages of `LIVE_LIMIT` after
+the last one it read: it reads the next page while the page was full and fewer than `LIVE_LIMIT` intents got an
+outcome, at most `PAGES` pages, so intents deferred for want of an assessment (step 1) never starve newer ones. An
+intent recorded in the mode `shadow` is never carried out: the shadow job records `live` only while `hub_pr_live` is
+on and the writer is available (`jobs.sweep`), so a head planned before keeps its shadow record and is written from
+its next change. Each one at most once:
 
 1. In a first transaction the job takes the hub's advisory lock of its key without waiting (another hub process that
    holds it carries it out) and, holding it, skips the intent when another process claimed or recorded it since the
@@ -101,12 +103,18 @@ RECHECK: Mapping[str, Callable[[Assessment], bool]] = {
 """The writes decided on the assessment of the head, and what the assessment must still say right before the write
 (module docstring, step 1)."""
 
+PAGES = 10
+"""The most pages of `LIVE_LIMIT` pending intents one pass reads, so deferred intents never starve newer ones for a
+whole pass and a pass still ends (module docstring)."""
+
 _PENDING = (
-    "SELECT i.org_id, i.repo_id, i.number, i.head_sha, i.kind, i.key, i.detail FROM hub.core_pull_intent i"
-    " WHERE i.recorded_at > %s AND i.kind = ANY(%s) AND i.mode = 'live'"
+    "SELECT i.org_id, i.repo_id, i.number, i.head_sha, i.kind, i.key, i.detail, i.recorded_at, i.id"
+    " FROM hub.core_pull_intent i"
+    " WHERE i.recorded_at > %s AND (i.recorded_at, i.id) > (%s, %s) AND i.kind = ANY(%s) AND i.mode = 'live'"
     " AND NOT EXISTS (SELECT 1 FROM hub.core_pull_intent_run r WHERE r.org_id = i.org_id AND r.key = i.key)"
     " ORDER BY i.recorded_at, i.id LIMIT %s"
 )
+"""The next page of pending intents after a position (`recorded_at`, `id`) of the pass."""
 _RAN = "SELECT 1 FROM hub.core_pull_intent_run WHERE org_id = %s AND key = %s LIMIT 1"
 _RUN = (
     "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, %s, %s)"
@@ -305,7 +313,7 @@ def _allowed(connection: Any, pull: store.Pull, kind: str, assessor: Assessor) -
 def _revalidated(connection: Any, row: Sequence[Any], assessor: Assessor) -> Write | str:
     """The write of a pending row against the reader's newest row (module docstring, step 1); `stale` when it is
     stale, `DEFERRED` when the head has no assessment now."""
-    _, repo_id, number, head_sha, kind, _, detail = row
+    _, repo_id, number, head_sha, kind, _, detail = row[:7]
     pull = store.read_pull(connection, cast(UUID, repo_id), int(number))
     if pull is None:
         return "stale"
@@ -354,28 +362,42 @@ def _carried_out(row: Sequence[Any], write: Write, writer: Writer) -> str:
     return "done"
 
 
+def _one(pool: Any, row: Sequence[Any], now: datetime, writer: Writer, assessor: Assessor) -> str:
+    """Steps 1 to 3 of the module docstring for one pending intent; the name it is counted by."""
+    try:
+        with transaction(pool) as connection:
+            outcome, write = _claim(connection, row, now, assessor)
+        if write is not None:
+            outcome = _carried_out(row, write, writer)
+            with transaction(pool) as connection:
+                connection.execute(_RUN, (uuid7(), cast(UUID, row[0]), row[5], outcome, now))
+    except Exception:  # one intent's failure is logged and never stops the others; a claim is never run again
+        LOG.exception("prflow.live key=%s failed", row[5])
+        outcome = "error"
+    return "locked" if outcome is None else outcome
+
+
 def run_pass(pool: Any, now: datetime, writer: Writer, assessor: Assessor | None = None) -> dict[str, int]:
     """One pass of the live job (module docstring); the count of each outcome (`locked` for an intent another process
     holds, `deferred` for one left for the next pass, `error` for one whose transaction failed)."""
     if not writer.available():
         return {}
     deciding = FactsAssessor() if assessor is None else assessor
-    with transaction(pool) as connection:
-        rows = connection.execute(_PENDING, (now - LIVE_WINDOW, sorted(WRITES), LIVE_LIMIT)).fetchall()
     counted: dict[str, int] = {}
-    for row in rows:
-        try:
-            with transaction(pool) as connection:
-                outcome, write = _claim(connection, row, now, deciding)
-            if write is not None:
-                outcome = _carried_out(row, write, writer)
-                with transaction(pool) as connection:
-                    connection.execute(_RUN, (uuid7(), cast(UUID, row[0]), row[5], outcome, now))
-        except Exception:  # one intent's failure is logged and never stops the others; a claim is never run again
-            LOG.exception("prflow.live key=%s failed", row[5])
-            outcome = "error"
-        name = "locked" if outcome is None else outcome
-        counted[name] = counted.get(name, 0) + 1
+    start = now - LIVE_WINDOW
+    after: tuple[Any, Any] = (start, UUID(int=0))
+    handled = 0
+    for _ in range(PAGES):
+        with transaction(pool) as connection:
+            params = (start, after[0], after[1], sorted(WRITES), LIVE_LIMIT)
+            rows = connection.execute(_PENDING, params).fetchall()
+        for row in rows:
+            name = _one(pool, row, now, writer, deciding)
+            counted[name] = counted.get(name, 0) + 1
+            handled += name not in (DEFERRED, "locked")
+        if len(rows) < LIVE_LIMIT or handled >= LIVE_LIMIT:
+            break
+        after = (rows[-1][7], rows[-1][8])
     if counted:
         LOG.info("prflow.live %s", " ".join(f"{name}={count}" for name, count in sorted(counted.items())))
     return counted
