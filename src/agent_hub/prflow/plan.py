@@ -284,9 +284,9 @@ def _red(view: View, assessment: Assessment, done: Done, now: datetime, want: _W
     if rerun not in done.keys:
         want("ci_rerun" if assessment.light_rerunnable else "fix_checks")
         return
-    if done.rerun_at is None:
+    if done.rerun_at is None and assessment.light_rerunnable:
         return
-    waited = now - done.rerun_at >= timedelta(seconds=RERUN_WAIT_SECONDS)
+    waited = done.rerun_at is not None and now - done.rerun_at >= timedelta(seconds=RERUN_WAIT_SECONDS)
     if assessment.light_red_after_rerun or waited or not assessment.light_rerunnable:
         want("fix_checks")
 

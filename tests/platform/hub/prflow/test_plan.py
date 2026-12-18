@@ -124,6 +124,13 @@ def test_a_red_run_that_may_not_be_rerun_is_fixed_at_once() -> None:
     assert kinds(view(), verdict) == ["fix_checks", "status"]
 
 
+def test_a_recorded_rerun_that_never_ran_still_reaches_the_fix_once_the_run_may_not_be_rerun() -> None:
+    """The re-run was recorded but not carried out, and the run reached its third attempt meanwhile."""
+    rerun = intent_key(REPO, 7, HEAD, "ci_rerun")
+    verdict = assessment(light="failed", review2="missing", light_rerunnable=False)
+    assert kinds(view(), verdict, done=Done(keys=frozenset({rerun}))) == ["fix_checks", "status"]
+
+
 def test_an_unreadable_light_state_asks_a_person() -> None:
     assert kinds(view(), assessment(light="unreadable", review2="missing")) == ["ask", "status"]
 
