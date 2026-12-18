@@ -7,6 +7,7 @@ import { setLiveState } from '../../../src/core/store/slices/connection';
 import { CATEGORIES } from '../../../src/ui/categories';
 import { currentCategory, inCategory, isCurrent } from '../../../src/ui/nav';
 import { sidebarOrder } from '../../../src/ui/responsive/Workgroups';
+import { Tabs } from '../../../src/ui/screens/task/Tabs';
 import { CONNECTION_RING } from '../../../src/ui/shell/ConnectionBanner';
 import { AppEnvProvider } from '../../../src/ui/shell/context';
 import { Header } from '../../../src/ui/shell/Header';
@@ -230,5 +231,42 @@ describe('the tab bar of "Tasks" on the task and session pages', () => {
     expect(currentCategory(entries, '/o/o1/pulls')?.category.id).toBe('work');
     expect(currentCategory(entries, '/o/o1/members')).toBeNull();
     expect(inCategory(work, '/o/o1/tasks')).toBe(false);
+  });
+});
+
+describe('a tab bar wider than its place', () => {
+  it('never cuts a tab without a sign: the edge with more tabs fades out, read again on scroll', () => {
+    const tabs = ['Details', 'Chat', 'Sessions', 'Audit'].map((label) => ({ id: label.toLowerCase(), label }));
+    const view = render(
+      <MemoryRouter initialEntries={['/o/o1/t/t1']}>
+        <Tabs tabs={tabs} label="Task" testId="cue" />
+      </MemoryRouter>,
+    );
+    const bar = view.getByTestId('cue');
+    // jsdom lays nothing out: the bar is told its sizes and scrolled by hand
+    Object.defineProperty(bar, 'clientWidth', { value: 300, configurable: true });
+    Object.defineProperty(bar, 'scrollWidth', { value: 500, configurable: true });
+    act(() => {
+      bar.scrollLeft = 0;
+      bar.dispatchEvent(new Event('scroll'));
+    });
+    expect(bar).toHaveAttribute('data-more', 'end');
+    expect(bar.className).toContain('data-[more=end]:[mask-image:');
+    act(() => {
+      bar.scrollLeft = 100;
+      bar.dispatchEvent(new Event('scroll'));
+    });
+    expect(bar).toHaveAttribute('data-more', 'both');
+    act(() => {
+      bar.scrollLeft = 200;
+      bar.dispatchEvent(new Event('scroll'));
+    });
+    expect(bar).toHaveAttribute('data-more', 'start');
+    Object.defineProperty(bar, 'scrollWidth', { value: 300, configurable: true });
+    act(() => {
+      bar.scrollLeft = 0;
+      bar.dispatchEvent(new Event('scroll'));
+    });
+    expect(bar).not.toHaveAttribute('data-more');
   });
 });

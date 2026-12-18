@@ -2,6 +2,7 @@
 // and the back button; the first tab is the default. A caller may name the tab it shows instead (`activeId`): the task
 // page does so when an address asks for the terminal of a task of another agent program, which opens the chat
 // (ADR-1027; carried over from #431). Used by the task page and the session detail.
+import { type RefObject, useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 
 export interface TabLink {
@@ -34,6 +35,44 @@ export const TONES = {
   },
 } as const;
 
+/** The cue of a tab bar that is wider than its place (06-web.md section 12.3a: a tab is never cut without a sign): the
+ *  edge where more tabs lie fades out over 48 px, so a cut tab reads as "more this way"; the bar scrolls sideways. */
+export const SCROLL_CUE =
+  'data-[more=end]:[mask-image:linear-gradient(90deg,#000_calc(100%-48px),transparent)] ' +
+  'data-[more=start]:[mask-image:linear-gradient(90deg,transparent,#000_48px)] ' +
+  'data-[more=both]:[mask-image:linear-gradient(90deg,transparent,#000_48px,#000_calc(100%-48px),transparent)]';
+
+/** Where a scrolling bar has more tabs than it shows: `start`, `end`, `both` or nothing. The current tab is scrolled
+ *  into view whenever it changes (`current`), so it is never the cut one. Read again on scroll and when the bar's size
+ *  changes. */
+export function useScrollCue(
+  bar: RefObject<HTMLElement | null>,
+  current: string,
+): 'start' | 'end' | 'both' | undefined {
+  const [more, setMore] = useState<'start' | 'end' | 'both' | undefined>(undefined);
+  useEffect(() => {
+    const node = bar.current;
+    if (node === null) return undefined;
+    const read = () => {
+      const start = node.scrollLeft > 1;
+      const end = node.scrollLeft + node.clientWidth < node.scrollWidth - 1;
+      setMore(start && end ? 'both' : start ? 'start' : end ? 'end' : undefined);
+    };
+    const current = node.querySelector<HTMLElement>('[aria-current="page"]');
+    if (current !== null && typeof current.scrollIntoView === 'function')
+      current.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    read();
+    node.addEventListener('scroll', read, { passive: true });
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(read) : null;
+    observer?.observe(node);
+    return () => {
+      node.removeEventListener('scroll', read);
+      observer?.disconnect();
+    };
+  }, [bar, current]);
+  return more;
+}
+
 export function Tabs({
   tabs,
   label,
@@ -51,8 +90,10 @@ export function Tabs({
   const location = useLocation();
   const active = activeId ?? activeTab(location.search, tabs);
   const look = TONES[tone];
+  const bar = useRef<HTMLElement>(null);
+  const more = useScrollCue(bar, active);
   return (
-    <nav aria-label={label} className={look.bar} data-testid={testId}>
+    <nav ref={bar} aria-label={label} className={`${look.bar} ${SCROLL_CUE}`} data-more={more} data-testid={testId}>
       {tabs.map((tab, index) => (
         <Link
           key={tab.id}
