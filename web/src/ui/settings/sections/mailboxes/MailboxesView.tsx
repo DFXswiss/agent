@@ -38,23 +38,33 @@ export function MailboxesSection() {
     );
   }, [app, state]);
   const items = state.kind === 'error' ? [] : (state.items ?? []);
+  const empty = state.kind === 'ready' && items.length === 0 && (
+    <p data-testid="mailboxes.empty">{t('mailbox.empty')}</p>
+  );
   return (
-    <section className="flex flex-col gap-3" data-testid="mailboxes.section">
+    <section className="flex flex-col gap-2" data-testid="mailboxes.section">
       <p className="text-sm text-gray-600">{t('mailbox.intro')}</p>
       {adding ? (
-        <MailboxForm
-          item={null}
-          items={items}
-          onSaved={() => {
-            setAdding(false);
-            reload();
-          }}
-          onClose={() => setAdding(false)}
-        />
+        <>
+          <MailboxForm
+            item={null}
+            items={items}
+            onSaved={() => {
+              setAdding(false);
+              reload();
+            }}
+            onClose={() => setAdding(false)}
+          />
+          {empty}
+        </>
       ) : (
-        <button type="button" className={PRIMARY} onClick={() => setAdding(true)} data-testid="mailboxes.add">
-          {t('mailbox.add')}
-        </button>
+        // "Add a mailbox" with the line that there is none yet beside it, which wraps below it where the width ends
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <button type="button" className={PRIMARY} onClick={() => setAdding(true)} data-testid="mailboxes.add">
+            {t('mailbox.add')}
+          </button>
+          {empty}
+        </div>
       )}
       {state.kind === 'loading' && state.items === null && (
         <p aria-live="polite" data-testid="mailboxes.loading">
@@ -71,7 +81,6 @@ export function MailboxesSection() {
           </button>
         </>
       )}
-      {state.kind === 'ready' && items.length === 0 && <p data-testid="mailboxes.empty">{t('mailbox.empty')}</p>}
       {items.map((item) => (
         <MailboxCard key={item.id} item={item} items={items} onChanged={reload} />
       ))}

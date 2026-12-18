@@ -11,13 +11,16 @@ import time
 
 import pytest
 
-from tests.platform.hub.conftest import HubHarness
+from tests.platform.hub.conftest import HubDatabase, HubHarness
+from tests.platform.hub.quiet import quiet
 from tests.platform.hub.stream.support import LiveHub, signed_headers, wait_for
 
 BOUND = 0.1
 """ADR-1191 section 1 and the proposal of section 5 for this call: the upgrade answered within 100 ms."""
 TRIES = 20
 DEVICES = 2_000
+SEEDED = ("hub.device", "hub.principal")
+"""The tables `_DEVICES` fills, quieted before the first timed opening (`tests/platform/hub/quiet.py`, CONTRIBUTING)."""
 
 _DEVICES = """
 WITH made AS (
@@ -40,10 +43,13 @@ def _online(hub: HubHarness, device: object) -> bool:
 
 
 @pytest.mark.timing
-def test_the_device_socket_opens_within_100_ms_at_production_volume(hub: HubHarness, live: LiveHub) -> None:
+def test_the_device_socket_opens_within_100_ms_at_production_volume(
+    hub: HubHarness, live: LiveHub, migrated_db: HubDatabase
+) -> None:
     with hub.pool.connection() as connection, connection.transaction():
         connection.execute(_DEVICES, {"t0": hub.clock(), "count": DEVICES})
         connection.execute("ANALYZE hub.device, hub.principal")
+    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     found: list[float] = []
     for _ in range(TRIES):
         key = hub.keys.device()

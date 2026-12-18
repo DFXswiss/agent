@@ -309,9 +309,19 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - #1468 adds one indexed read behind the call, only for a merged item of a core pull request whose review facts are not complete and clean (`agent_hub.tasks.obligations.carried`, ADR-1468); every timing test of `test_merge_obligations_timing.py` passed before and after on a work VM with 4 cores.
 - Before #1468 (develop f5d7e83d): first reports 44.1 to 57.8 ms in two runs of `test_a_page_of_merged_pull_requests_with_their_review_facts_answers_within_100_ms`.
 - After #1468 (head 4484658e): first reports 38.3 to 50.2 ms in two runs of the same test; no report over 100 ms in any run.
+- Release suites run 50292134000 (staging a0be4251, x86_64 runner, the job `timing`): `test_a_page_whose_tasks_complete_answers_within_100_ms` measured the pages of 50 tasks at 98.4, 99.9, 96.9 and 109.9 ms with `reviews` and 101.3, 96.8, 99.3 and 106.2 ms without; run 50267049231 (staging a97edc83) 108.4 and 103.3 ms.
+- #1617 sends the statements of a completing page that need no answer in between together (the reads before a close, the attention lock's insert and locking read, the closed tasks' inputs, the audit lock and head, a session frame's rows and transitions) and hashes the checked audit rows without the second check of `canonical`.
+- Before and after #1617 (the same test, three interleaved rounds on a work VM with 4 cores, base develop 53ffb360, head 05bdd307): statements per page 91 before, 82 after.
+- Pages of 50 tasks in those rounds: mean 68.6, 77.0 and 65.3 ms before, 73.6, 60.7 and 66.7 ms after - a gain inside the spread of the machine, as for #1353.
+- #1631 found a share of the page in the client library: psycopg's text format quotes every element of an array parameter with a regular expression in Python.
+- A completing page sends about 6,500 such elements (the audit insert of about 150 rows of 19 columns, the frames of the bus, the attention, session and task writes); a profile of four pages of 50 tasks on develop 0ce31d96 put about 42 ms of 266 ms in it.
+- #1631 sends those statements' arrays in the binary format (`%b::type[]`, the casts unchanged); process CPU time per page of 50 tasks (client and hub in one process, a work VM pinned to 4 cores, 10 pages per case): 32.7 and 32.8 ms with and without `reviews` before, 29.4 and 30.5 ms after.
+- The wall time of the same pages (median 53.3 and 53.4 ms before, 49.8 and 51.1 ms after; slowest page 65.3 and 61.9 ms before, 54.6 and 54.8 ms after) moves inside the spread of that machine.
+- Measured as ADR-1191 section 2 says (the timer around the hub app's whole ASGI stack, `tests/platform/hub/autofix/test_autofix_timing.py` `Timer`), four pages per case on the same VM: slowest page of 50 tasks 54.0 and 62.8 ms with and without `reviews` before, 52.3 and 57.5 ms after.
+- #1631 deviates from ADR-1191 section 6: it is a partial gain and does not show the bound on the release runners; the API, the page size and the product behaviour stay as they are, and the remaining gain belongs to #1633 or a later change.
 - Volume: the test's own seeded workgroup, not a production-like volume, except the #1428 test above.
 - State: a violation, because pages over 100 ms were measured on develop 5cd8232 and in CI on 60392bf9; the later passes (0 of 96 on 60392bf9, the test on 9893904f) are on the test's own volume and on single machines, so the entry stays until a measurement at production-like volume shows that the call holds.
-- Repair: none yet.
+- Repair: none yet that holds the bound on the release runners; #1617 lowers the statements and #1631 the CPU time of a page, neither by enough for the margin of a release runner.
 
 ### V10
 
@@ -862,6 +872,10 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - WORK-DISK (#1602) adds the disk judgement to every admission and three paths with the disk figures on every device: never on the caller but later elsewhere (waits, `_ever_elsewhere`), never anywhere (`impossible`, the ticket closed), and a grant with the ready agent pool's disk (`grant_yield`); 121 idle main sessions on the caller.
 - 2026-12-18 on 70264ec (the ticket read and the judgement also carry `yield_pool`; a renewal answers by it), the slowest at the hub: renewal 5.1 ms, waiting poll 3.7 ms, admission with grant 45.9 ms, with move 55.1 ms, booked full 50.9 ms, disk later elsewhere 21.9 ms, disk impossible 19.7 ms, grant with the pool's disk 21.3 ms; 0 of 160 over 100 ms.
 - The device monitoring's count (`starts.waiting`, the fleet's `work_starts`) took 0.3 ms for the caller on the same estate.
+- Release suites run 50292134000 (staging a0be4251, x86_64 runner): the admissions with move measured 64 to 77 ms and one of them 149.4 ms; run 50208265573 up to about 121 ms.
+- #1615 reads the workgroup's candidates once per admission (the plan of a move took them a second time): medians on a work VM with 4 cores 58.8 to 38.2 ms with grant, 62.2 to 40.4 ms with move.
+- #1624 adds the partial indexes `session_device_pending` and `session_release_requested` (migration `20261218125813_admission_pending_and_release_marks`): the candidates' read took 10.2 ms (29,079 buffers) and the count of a source's releases 5.0 ms (1,926 sessions read) in a move.
+- After #1624, on the same VM (develop 845034a3 before, with #1615): medians 34.1 to 29.2 ms with grant, 39.2 to 33.7 ms with move, 39.6 to 33.9 ms booked full; the slowest move 74.4 to 55.1 ms (the first try, which asks the release); the candidates' read 6.0 ms (9,056 buffers).
 
 ### M46
 

@@ -56,13 +56,16 @@ const STATUS_POLL_MS = 5_000;
 const NOTICE_LOCALES: readonly Locale[] = ['en', 'de'];
 
 /** The notice's title and text in one of the two fixed languages (`NOTICE_LOCALES`), written out once each: a `.map`
- *  over the languages would count as list markup (`tests/scripts/list-markup.test.ts`). */
+ *  over the languages would count as list markup (`tests/scripts/list-markup.test.ts`). The title runs in before the
+ *  text, in bold with a colon of its own (ADR-796 C2: the notice stands in full in both languages). */
 function NoticeText({ locale }: { readonly locale: Locale }) {
   return (
-    <div lang={locale} className="flex flex-col gap-1" data-testid={`telegram.notice.${locale}`}>
-      <p className="font-medium">{translate(catalogs, locale, 'telegram-bot.notice.title')}</p>
-      <p>{translate(catalogs, locale, 'telegram-bot.notice.body')}</p>
-    </div>
+    <p lang={locale} data-testid={`telegram.notice.${locale}`}>
+      <span className="font-medium after:content-[':']">
+        {translate(catalogs, locale, 'telegram-bot.notice.title')}
+      </span>{' '}
+      {translate(catalogs, locale, 'telegram-bot.notice.body')}
+    </p>
   );
 }
 
@@ -502,7 +505,7 @@ export function TelegramView() {
   const record: TelegramRecord | null = shown?.record ?? null;
   const status: Status | null = shown?.status ?? null;
   return (
-    <section className="flex flex-col gap-3" data-testid="telegram.section">
+    <section className="flex flex-col gap-2" data-testid="telegram.section">
       <p className="text-sm text-gray-600">{t('telegram-bot.intro')}</p>
       {state.kind === 'loading' && state.previous === null && (
         <p aria-live="polite" data-testid="telegram.reading">

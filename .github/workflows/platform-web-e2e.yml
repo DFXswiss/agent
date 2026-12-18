@@ -26,19 +26,6 @@ jobs:
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 90
-    services:
-      # Throwaway test server; the password is a constant of this container only.
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_PASSWORD: postgres
-        ports:
-          - 127.0.0.1:55432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 20
     env:
       AGENT_HUB_TEST_POSTGRES: postgresql://postgres:postgres@127.0.0.1:55432/postgres
       WEB_E2E_PYTHON: python
@@ -49,11 +36,31 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Throwaway test server; the password is a constant of this container only. In the host network, listening on
+      # 127.0.0.1:55432 only: a service container's published port is served by Docker's userland proxy, which copies
+      # every round trip of the lanes' hubs, their device doubles and the volume seed on the runner's four cores (a lone
+      # volume seed on four shared cores took 560 s through the proxy and 376 s without it, #1625).
+      - name: Start PostgreSQL 16
+        working-directory: .
+        run: |
+          docker run --detach --name postgres --network host --env POSTGRES_PASSWORD=postgres postgres:16 \
+            -c port=55432 -c listen_addresses=127.0.0.1
+          for _ in $(seq 100); do
+            docker exec postgres pg_isready -h 127.0.0.1 -p 55432 -U postgres && exit 0
+            sleep 1
+          done
+          docker logs postgres
+          exit 1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: pyproject.toml
+      # Observability only, no durability option (scripts/ci_postgres_observe.sql): the service records its I/O and
+      # WAL flush times, lock waits and statements of 50 ms or more; its log is printed at the end of the job.
+      - name: Observe the test database's I/O
+        working-directory: .
+        run: psql "$AGENT_HUB_TEST_POSTGRES" -v ON_ERROR_STOP=1 -f scripts/ci_postgres_observe.sql
       - working-directory: .
         run: pip install -e ".[platform]"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

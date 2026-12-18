@@ -16,6 +16,7 @@ import time
 
 from psycopg import sql
 
+from tests.platform.hub import io_figures
 from tests.platform.hub.conftest import HubDatabase
 
 WAIT_SECONDS = 300.0
@@ -53,3 +54,4 @@ def quiet(database: HubDatabase, *tables: str) -> None:
         f"\nquiet: VACUUM (ANALYZE) of {', '.join(tables)} {vacuumed - started:.1f} s,"
         f" autovacuum wait {waited - vacuumed:.1f} s, CHECKPOINT {ended - waited:.1f} s"
     )
+    io_figures.mark()  # the measurement begins here: the WAL and I/O figures printed at the test's end count from now

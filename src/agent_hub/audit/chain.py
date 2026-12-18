@@ -25,6 +25,7 @@ actor kind with a person is refused.
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager, nullcontext
@@ -263,6 +264,28 @@ def audit_hash(seq: int, row: AuditRow, prev_hash: str | None) -> str:
     return sha256_hex(hash_text(seq, row, prev_hash))
 
 
+def _prepared_hash(seq: int, row: AuditRow, prev_hash: str | None) -> str:
+    """`audit_hash` of a row `_prepared` checked, without the second check of `canonical`: `validate_row` already
+    holds every string of the row JSON to printable ASCII (the fixed actor kinds, actions and results, the patterns of
+    `target_kind`, `target_id` and the detail keys, the checked detail texts, the IDs and the time as text) and every
+    value to a string, an integer of the safe range, a boolean or null, so `canonical` would encode exactly these bytes
+    (its checks pass). Only `seq` is checked here; outside the safe range it takes `audit_hash`, which refuses it.
+    ADR-1191: a page that closes 50 tasks hashes about 120 rows."""
+    if not -MAX_SAFE_INTEGER <= seq <= MAX_SAFE_INTEGER:
+        return audit_hash(seq, row, prev_hash)
+    encoded = json.dumps(row_json(seq, row), sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return sha256_hex(
+        b"\n".join(
+            [
+                HASH_LABEL.encode("ascii"),
+                str(seq).encode("ascii"),
+                encoded.encode("ascii"),
+                (prev_hash or NO_PREVIOUS).encode("ascii"),
+            ]
+        )
+    )
+
+
 def _prepared(row: AuditRow) -> AuditRow:
     """The row as it is stored: the acting agent filled in where it names none, checked, `at` in milliseconds."""
     acted = row if row.agent_id is not None else replace(row, agent_id=ACTING_AGENT.get())
@@ -323,7 +346,8 @@ def append_audits(connection: psycopg.Connection[Any], rows: Sequence[AuditRow])
     within 100 ms). Inside an open transaction the rows join it as they are - no savepoint around them: every failure
     here raises and so ends the caller's transaction, which a savepoint's two round trips per append would not change
     -, and outside one they are appended in a transaction of their own. The check of the isolation level and the lock
-    are one statement: the head is read in the next one, after the lock is held. Rows `hold` kept for the connection
+    are one statement: the head is read in the next one, after the lock is held; both are sent before the first answer
+    is read. The hashes are those of `audit_hash` (`_prepared_hash`). Rows `hold` kept for the connection
     (`held`) are appended first, before `rows`; the answer names `rows` alone.
 
     `rows` are checked before the kept rows are taken, so a row that breaks the form leaves them kept."""
@@ -336,20 +360,21 @@ def append_audits(connection: psycopg.Connection[Any], rows: Sequence[AuditRow])
     # psycopg's own test whether `transaction()` would open a savepoint rather than a transaction
     inside = connection.info.transaction_status != TransactionStatus.IDLE
     with nullcontext() if inside else connection.transaction():
-        locked = cast(
-            tuple[Any, ...],
-            connection.execute(
-                "SELECT pg_catalog.current_setting('transaction_isolation'), pg_catalog.pg_advisory_xact_lock(%s)",
-                (AUDIT_LOCK,),
-            ).fetchone(),
+        # both statements go out before either answer is read: the server runs them in order, so the head is read
+        # after the lock is held, and in a pipeline (`agent_hub.tasks.completion.report`) that is one wait, not two
+        locking = connection.execute(
+            "SELECT pg_catalog.current_setting('transaction_isolation'), pg_catalog.pg_advisory_xact_lock(%s)",
+            (AUDIT_LOCK,),
         )
+        reading = connection.execute("SELECT seq, hash FROM hub.audit ORDER BY seq DESC LIMIT 1")
+        locked = cast(tuple[Any, ...], locking.fetchone())
         if locked[0] != "read committed":
             raise AuditIsolationError("append_audit needs READ COMMITTED")
-        head = connection.execute("SELECT seq, hash FROM hub.audit ORDER BY seq DESC LIMIT 1").fetchone()
+        head = reading.fetchone()
         seq, prev_hash = (0, None) if head is None else (int(head[0]), str(head[1]))
         for stored_row in stored_rows:
             seq += 1
-            digest = audit_hash(seq, stored_row, prev_hash)
+            digest = _prepared_hash(seq, stored_row, prev_hash)
             found.append(StoredAudit(seq=seq, row=stored_row, prev_hash=prev_hash, hash=digest))
             prev_hash = digest
         values = [_values(stored) for stored in found]
@@ -366,10 +391,12 @@ _TYPES = (
 """The types of `_COLUMNS`, in their order."""
 _INSERT = (
     f"INSERT INTO hub.audit ({_COLUMNS}) SELECT * FROM unnest("
-    + ", ".join(f"%s::{kind.strip()}[]" for kind in _TYPES.split(","))
+    + ", ".join(f"%b::{kind.strip()}[]" for kind in _TYPES.split(","))
     + ") AS k ORDER BY 1"
 )
-"""The rows of one append in one statement, in the order of their `seq` (ADR-1191)."""
+"""The rows of one append in one statement, in the order of their `seq` (ADR-1191). The arrays go in psycopg's binary
+format (`%b`): its text format quotes every element with a regular expression in Python, which cost a page that closes
+50 tasks (about 150 rows of 19 columns) several milliseconds."""
 
 
 def _values(stored: StoredAudit) -> tuple[Any, ...]:

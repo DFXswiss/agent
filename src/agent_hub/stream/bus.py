@@ -49,12 +49,13 @@ READY_TIMEOUT_SECONDS = 30.0
 WAKE = ""  # the empty message: wakes listeners (stop), ignored by every process
 _AUDIENCE_KINDS = frozenset({"org", "user", "device", "all"})
 NOTIFY_ALL = (
-    "SELECT pg_notify(%s, m.text) FROM (SELECT text FROM unnest(%s::text[]) WITH ORDINALITY AS q(text, n) ORDER BY n)"
+    "SELECT pg_notify(%s, m.text) FROM (SELECT text FROM unnest(%b::text[]) WITH ORDINALITY AS q(text, n) ORDER BY n)"
     " AS m"
 )
 """The messages of one batch of the sender (at most 100) in one statement, in their order: one round trip instead of
 one per message (ADR-1191: a page that completes 50 tasks sends about 250 frames). They are sent in one transaction as
-before, so PostgreSQL delivers them at its commit, in this order."""
+before, so PostgreSQL delivers them at its commit, in this order. The array goes in psycopg's binary format (`%b`):
+its text format escapes every quote of every frame's JSON with a regular expression in Python."""
 
 
 @dataclass(frozen=True)

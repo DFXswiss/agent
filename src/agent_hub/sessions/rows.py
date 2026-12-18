@@ -436,7 +436,7 @@ def tasks_json(connection: Connection, task_ids: Sequence[UUID | str]) -> dict[U
     """The task rows in the API form by task ID, in one query for all of them (ADR-1191); an unknown task is left
     out. Each row is the one `task_json` answers."""
     found = connection.execute(
-        f"SELECT t.id, {TASK_COLUMNS} FROM hub.task t WHERE t.id = ANY(%s::uuid[])",
+        f"SELECT t.id, {TASK_COLUMNS} FROM hub.task t WHERE t.id = ANY(%b::uuid[])",
         ([UUID(str(task_id)) for task_id in task_ids],),
     ).fetchall()
     return {cast(UUID, row[0]): _task(tuple(row[1:])) for row in found}
@@ -564,18 +564,17 @@ def session_frame(connection: Connection, session_id: UUID | str) -> dict[str, A
 def session_frames(connection: Connection, session_ids: Sequence[UUID]) -> dict[UUID, dict[str, Any]]:
     """The data of the stream frame `session` of several sessions by ID, each the row (null for an unknown session)
     and its newest transition, in three queries for all of them (ADR-1191): the rows, their effective profiles
-    (`_sessions`) and their newest transitions."""
+    (`_sessions`) and their newest transitions. The rows and the transitions go out together, before the first answer
+    is read: in a pipeline (`agent_hub.tasks.completion.report`) that saves a wait."""
     ids = list(session_ids)
-    found_rows = connection.execute(
-        f"SELECT {SESSION_COLUMNS} FROM hub.session WHERE id = ANY(%s::uuid[])", (ids,)
-    ).fetchall()
+    rows_sent = connection.execute(f"SELECT {SESSION_COLUMNS} FROM hub.session WHERE id = ANY(%b::uuid[])", (ids,))
+    newest_sent = connection.execute(
+        "SELECT DISTINCT ON (session_id) session_id, seq, state, reason, at, received_at"
+        " FROM hub.session_transition WHERE session_id = ANY(%b::uuid[]) ORDER BY session_id, seq DESC",
+        (ids,),
+    )
+    found_rows = rows_sent.fetchall()
+    newest_rows = newest_sent.fetchall()
     sessions = {UUID(row["session_id"]): row for row in _sessions(connection, found_rows)}
-    newest = {
-        cast(UUID, row[0]): _zip(("seq", "state", "reason", "at", "received_at"), row[1:])
-        for row in connection.execute(
-            "SELECT DISTINCT ON (session_id) session_id, seq, state, reason, at, received_at"
-            " FROM hub.session_transition WHERE session_id = ANY(%s::uuid[]) ORDER BY session_id, seq DESC",
-            (ids,),
-        ).fetchall()
-    }
+    newest = {cast(UUID, row[0]): _zip(("seq", "state", "reason", "at", "received_at"), row[1:]) for row in newest_rows}
     return {session: {"session": sessions.get(session), "transition": newest.get(session)} for session in ids}

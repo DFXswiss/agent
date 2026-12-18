@@ -1214,7 +1214,8 @@ def test_the_placement_and_a_child_decide_and_nothing_is_deleted(keys: Keys, cap
     # the placement of a new task's main session decides its access, in its transaction
     with caplog.at_level(logging.INFO, logger="agent_hub.scheduler"):
         _task_id, session = desk.started()
-    lines = [record.getMessage() for record in caplog.records]
+    # the scheduler's own lines: a statement over 100 ms writes `hub.statement` on `agent_hub.timing` between them
+    lines = [record.getMessage() for record in caplog.records if record.name == "agent_hub.scheduler"]
     placed = next(n for n, line in enumerate(lines) if line.startswith(f"scheduler.placed session={session}"))
     assert lines[placed + 1].startswith(f"access.chosen session={session} ")
     row = _current(keys, session)
