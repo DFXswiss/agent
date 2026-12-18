@@ -15,6 +15,7 @@ import { NameWithId } from '../calm/NameWithId';
 import { OVERVIEW_LIMIT, OverviewList } from '../calm/Overview';
 import { Disclosure } from '../calm/Disclosure';
 import { TimeLabel } from '../calm/TimeLabel';
+import { ConfirmDanger } from './ConfirmDanger';
 import type { RowProps } from '../lists/WindowedList';
 import { useI18n } from '../i18n';
 import { knownPersonName } from '../names/names';
@@ -58,14 +59,14 @@ export function PersonName({
   const directory = useDirectory(org, true);
   const known = knownPersonName(t, directory, id);
   if (known !== undefined) return <span data-testid={testId}>{known}</span>;
-  return <NameWithId name={t('merge.person.unknown')} id={id} testId={testId} />;
+  return <NameWithId name={t('names.person.unknown')} id={id} testId={testId} />;
 }
 
 function GrantRow({ item }: RowProps<GrantItem>) {
   const { org, grant, manage, busy, onRevoke } = item;
   const { t } = useI18n();
   const directory = useDirectory(org, true);
-  const person = knownPersonName(t, directory, grant.person_id) ?? t('merge.person.unknown');
+  const person = knownPersonName(t, directory, grant.person_id) ?? t('names.person.unknown');
   const revoked = grant.revoked_at !== null;
   return (
     <div
@@ -92,16 +93,13 @@ function GrantRow({ item }: RowProps<GrantItem>) {
         </span>
       )}
       {manage && !revoked && (
-        <button
-          type="button"
-          className={BUTTON}
-          disabled={busy}
-          onClick={() => onRevoke(grant.id)}
-          data-testid="merge.grants.revoke"
-          aria-label={`${t('merge.grants.revoke')}: ${person}, ${grant.repo}, ${grant.base}`}
-        >
-          {t('merge.grants.revoke')}
-        </button>
+        <ConfirmDanger
+          label={t('merge.grants.revoke')}
+          question={t('merge.grants.revoke.question', { person, repo: grant.repo, base: grant.base })}
+          busy={busy}
+          onConfirm={() => onRevoke(grant.id)}
+          testId="merge.grants.revoke"
+        />
       )}
     </div>
   );
@@ -179,7 +177,10 @@ function GrantForm({
         >
           {candidates.map((candidate) => (
             <option key={candidate} value={candidate}>
-              {knownPersonName(t, directory, candidate) ?? t('merge.person.unknown')}
+              {/* an option holds text only: a person without a known name is told apart by the ID beside the words
+                  (as `NoName` with `showId` does in a list), so a grant never goes to the wrong one of two */}
+              {knownPersonName(t, directory, candidate) ??
+                `${t('names.person.unknown')} · ${t('names.id.value', { id: candidate })}`}
             </option>
           ))}
         </select>

@@ -52,6 +52,31 @@ const invalid = (): never => {
   throw new HubError('unavailable', 200);
 };
 const enc = encodeURIComponent;
+
+/** A request with every optional field the hub may leave out set as the views read it (null, `cancel_requested`
+ *  false), so a missing field reads as null in the web client as in the agent tool. */
+const requestOf = (value: MergeRequest): MergeRequest => ({
+  ...value,
+  actor_id: value.actor_id ?? null,
+  reason: value.reason ?? null,
+  cancel_requested: value.cancel_requested ?? false,
+  merge_sha: value.merge_sha ?? null,
+});
+
+/** A grant with its optional fields set to null when the hub leaves them out. */
+const grantOf = (value: MergeGrant): MergeGrant => ({
+  ...value,
+  until: value.until ?? null,
+  revoked_by: value.revoked_by ?? null,
+  revoked_at: value.revoked_at ?? null,
+});
+
+/** The freeze with its optional fields set to null when the hub leaves them out. */
+const freezeOf = (value: MergeFreeze): MergeFreeze => ({
+  ...value,
+  set_by: value.set_by ?? null,
+  set_at: value.set_at ?? null,
+});
 const requests = (wg: string): string => `/v1/workgroups/${enc(wg)}/merge-requests`;
 const grants = (wg: string): string => `/v1/workgroups/${enc(wg)}/merge-grants`;
 
@@ -118,7 +143,7 @@ export async function requestMerge(context: Client, target: MergeTarget, key?: s
   ) {
     return invalid();
   }
-  return found;
+  return requestOf(found);
 }
 
 export interface RequestList {
@@ -130,7 +155,7 @@ export async function listRequests(context: Client, wg: string): Promise<Request
   const answer = await context.client.request('GET', requests(wg));
   if (!isRecord(answer) || !Array.isArray(answer.requests) || typeof answer.cut !== 'boolean') return invalid();
   if (!answer.requests.every(isMergeRequest)) return invalid();
-  return { requests: answer.requests, cut: answer.cut };
+  return { requests: answer.requests.map(requestOf), cut: answer.cut };
 }
 
 /** One request from the workgroup's list (ADR-1660 has no route of one request); `not_found` when the list has none. */
@@ -197,7 +222,7 @@ export async function cancelRequest(context: Client, wg: string, id: string): Pr
   const answer = await context.client.request('POST', `${requests(wg)}/${enc(id)}/cancel`, { body: {} });
   const found = under(answer, 'request');
   if (!isMergeRequest(found) || found.id !== id) return invalid();
-  return found;
+  return requestOf(found);
 }
 
 export interface GrantList {
@@ -209,7 +234,7 @@ export async function listGrants(context: Client, wg: string): Promise<GrantList
   const answer = await context.client.request('GET', grants(wg));
   if (!isRecord(answer) || !Array.isArray(answer.grants) || typeof answer.cut !== 'boolean') return invalid();
   if (!answer.grants.every(isMergeGrant)) return invalid();
-  return { grants: answer.grants, cut: answer.cut };
+  return { grants: answer.grants.map(grantOf), cut: answer.cut };
 }
 
 export interface GrantDraft {
@@ -230,24 +255,24 @@ export async function setGrant(context: Client, wg: string, draft: GrantDraft): 
     },
   });
   const found = under(answer, 'grant');
-  return isMergeGrant(found) ? found : invalid();
+  return isMergeGrant(found) ? grantOf(found) : invalid();
 }
 
 export async function revokeGrant(context: Client, wg: string, id: string): Promise<MergeGrant> {
   const answer = await context.client.request('POST', `${grants(wg)}/${enc(id)}/revoke`, { body: {} });
   const found = under(answer, 'grant');
-  return isMergeGrant(found) && found.id === id ? found : invalid();
+  return isMergeGrant(found) && found.id === id ? grantOf(found) : invalid();
 }
 
 export async function loadFreeze(context: Client, org: string): Promise<MergeFreeze> {
   const answer = await context.client.request('GET', `/v1/orgs/${enc(org)}/merge-freeze`);
-  return isMergeFreeze(answer) ? answer : invalid();
+  return isMergeFreeze(answer) ? freezeOf(answer) : invalid();
 }
 
 /** Freezes or thaws every merge of the organization; the freeze holds no text (ADR-1660 section 6). */
 export async function setFreeze(context: Client, org: string, frozen: boolean): Promise<MergeFreeze> {
   const answer = await context.client.request('PUT', `/v1/orgs/${enc(org)}/merge-freeze`, { body: { frozen } });
-  return isMergeFreeze(answer) ? answer : invalid();
+  return isMergeFreeze(answer) ? freezeOf(answer) : invalid();
 }
 
 /** The reason of a refusal the hub names (`detail.reason` of a `409 conflict` or `403 forbidden`), else null. */
