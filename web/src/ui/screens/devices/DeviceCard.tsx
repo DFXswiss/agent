@@ -175,7 +175,7 @@ function Facts({ card, pool }: { readonly card: CardRow; readonly pool: number }
 function NotMeasured() {
   const { t } = useI18n();
   return (
-    <ul className="flex flex-wrap gap-x-3 text-sm text-gray-600" data-testid="devices.item.not-measured">
+    <ul className="flex flex-wrap gap-x-4 text-sm text-gray-600" data-testid="devices.item.not-measured">
       <li data-testid="devices.item.pressure" data-measured="false">
         {t('device-card.host.pressure')}
       </li>

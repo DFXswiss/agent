@@ -69,9 +69,9 @@ export function PullOverviewScreen() {
   const [saved, setSaved] = useState(false);
   const [failed, setFailed] = useState<{ readonly code: string; readonly lines: readonly number[] } | null>(null);
   const page = (children: ReactNode) => (
-    <main className="mx-auto flex w-full max-w-2xl min-w-0 flex-col gap-6 p-6" data-testid="pull-overview">
+    <main className="mx-auto flex w-full max-w-2xl min-w-0 flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8" data-testid="pull-overview">
       <div className="flex flex-col gap-1">
-        <h1 className="text-2xl font-semibold" data-testid="pull-overview.title">
+        <h1 className="text-[26px] leading-8 font-bold tracking-tight"data-testid="pull-overview.title">
           {t('repos.setting.title')}
         </h1>
         <p className="text-sm text-gray-700">{t('repos.setting.intro')}</p>
@@ -146,7 +146,7 @@ export function PullOverviewScreen() {
         </label>
         <textarea
           id={`${id}-repos`}
-          className="min-h-48 w-full min-w-0 rounded border border-gray-400 p-3 font-mono text-sm"
+          className="min-h-48 w-full min-w-0 rounded border border-gray-400 p-2 font-mono text-sm"
           value={value}
           disabled={!admin || busy}
           aria-invalid={failed !== null && failed.lines.length > 0 ? true : undefined}

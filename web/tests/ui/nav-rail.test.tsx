@@ -114,8 +114,8 @@ describe('the icon rail between md and lg', () => {
     const overlay = screen.getByTestId('shell.nav.community.overlay');
     expect(overlay.parentElement).toBe(link.parentElement);
     expect(link.parentElement).toHaveClass('relative');
-    expect(overlay).toHaveClass('pointer-events-none', 'absolute', 'inset-0', 'lg:px-3');
-    const row = ['flex', 'min-h-11', 'min-w-11', 'items-center', 'justify-center', 'gap-3', 'lg:justify-start'];
+    expect(overlay).toHaveClass('pointer-events-none', 'absolute', 'inset-0', 'lg:px-4');
+    const row = ['flex', 'min-h-11', 'min-w-11', 'items-center', 'justify-center', 'gap-4', 'lg:justify-start'];
     expect(link).toHaveClass(...row);
     expect(overlay).toHaveClass(...row);
     expect(within(overlay).getByTestId('shell.nav.community.anchor')).toBe(anchor);

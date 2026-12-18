@@ -5322,6 +5322,7 @@ The rules of the DFX Work design for every page of the app (the parts with a loo
   The error pages (`ui/screens/errors/ErrorLayout.tsx`) keep the narrow column of the entry flow with 24 px on every side, since they also stand before the sign-in.
   The task page (`ui/screens/task/TaskScreen.tsx`) keeps 16 px.
   A negative margin that keeps a 44 px touch target inside the height of its line is no spacing and keeps its value.
+  An indent is no spacing either and keeps its value: the depth of a nested row (session trees, the starts and the monitoring rows), a line set below the text of its row instead of below its mark (task rows, subscription rows), and the room kept free for the bottom navigation below `md`.
 - **Type.**
   Text is 14 px (the body's size); a page heading is 26 px bold with tight tracking.
   A section heading is semibold or bold and keeps the size of its place.
