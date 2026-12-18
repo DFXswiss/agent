@@ -1650,6 +1650,9 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("asked_session", U),
         ("asked_ended_at", TS),
         ("asked_end_reason", T),
+        ("down_since", TS),  # 20261217171500_monitor_message
+        ("down_restart", T),
+        ("down_ok_at", TS),
     ],
     "monitor_check": [
         ("task_id", U),
@@ -1729,6 +1732,21 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("ordered_at", TS),
         ("delivered_at", TS),
         ("delivered_by", U),
+    ],
+    # the restart prompts and dead-man messages of monitors (ADR-1495, 20261217171500_monitor_message): the hub's fixed
+    # texts with a task number and times only
+    "monitor_message": [
+        ("id", U),
+        ("task_id", U),
+        ("owner_id", U),
+        ("channel", T),
+        ("event", T),
+        ("text", T),
+        ("session_id", U),
+        ("ordered_at", TS),
+        ("outcome", T),
+        ("outcome_at", TS),
+        ("outcome_by", U),
     ],
     # milestones (ADR-1049 section 1, migration 20261212151830_milestones): IDs, times, codes and counts; title, goal
     # and item texts are sealed events
@@ -3948,6 +3966,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "pr_fix_state",
             "core_pull_order",  # never deleted (E-66, migration 20261217203000_core_pull_orders)
             "monitor_notice",
+            "monitor_message",  # never deleted (E-66, migration 20261217171500_monitor_message)
             "cost_hour",
             "unheld_cost_hour",
             "metric_rollup_2h",  # derived, never deleted (E-66, migration 20261214200254_metric_rollup_2h)

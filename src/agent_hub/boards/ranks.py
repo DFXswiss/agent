@@ -358,8 +358,23 @@ def _shifted(run: Sequence[tuple[UUID, str]], bound: str, step: int) -> list[tup
     return None
 
 
+def lock_neighbours(connection: Connection, plan_: Plan) -> None:
+    """The rows of the neighbours a spread shifts, `FOR UPDATE` in the order of their IDs (their `rank` is a key, so
+    their update takes that lock anyway), taken when the spread is planned: before the request takes the audit lock.
+    The fields route writes the neighbours only after its own row (`agent_hub.boards.task_fields.after_update`), when a
+    drop that also changes the status or the assignee holds the audit lock already (`close_task`, the attention
+    refresh): locked only then, a neighbour's row would be waited for under the audit lock - while an insert that names
+    the neighbour holds it `FOR KEY SHARE` and waits for the audit lock (`agent_hub.sessions.taskstate.KEY_LOCK`)."""
+    if plan_.neighbours:
+        connection.execute(
+            "SELECT id FROM hub.task WHERE id = ANY(%s::uuid[]) ORDER BY id FOR UPDATE",
+            (sorted(task for task, _old, _new in plan_.neighbours),),
+        )
+
+
 def store_neighbours(connection: Connection, plan_: Plan) -> int:
-    """Write the ranks a spread gives the neighbours, their rows locked in the order of their IDs; the number of them.
+    """Write the ranks a spread gives the neighbours, their rows locked in the order of their IDs (already held where
+    the caller locked them when it planned the spread, `lock_neighbours`); the number of them.
     Each overwritten rank is kept by the history trigger `task_history_rank` in `hub.row_history`, in this transaction;
     the request's one spread row (`audit_spread`) records the act. No audit row per neighbour and no frame: how many
     neighbours a spread shifts depends on tasks the mover may not read, so it must not show in the number of the chain's

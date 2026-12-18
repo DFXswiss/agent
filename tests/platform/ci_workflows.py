@@ -32,7 +32,10 @@ holds the measured runs. check_table() fails when
 - the canonical cells contradict the YAML by the rules of the labels above (check_entry);
 - the runtime cell is not mm:ss of the mean of the file's counted samples (rounded to the nearest second, half up), or
   not `—` for a file without a counted sample;
-- anything but the table is in the file.
+- anything but the table is in the file;
+- a check of .agent/ci.json has no row `[agent/<name>](../.agent/ci.json)` or no PLATFORM_CHECKS entry, a row or entry
+  names no check, the kind of an entry differs from the file, its cells differ from the controller's start rule
+  (platform_labels), or its runtime is not the mean of its PLATFORM_SAMPLES (`—` without a sample).
 
 The live settings below are no part of the repository and were read from the GitHub REST API (GET /repos/DFXswiss/agent
 and GET /repos/DFXswiss/agent/actions/workflows). Registrations of workflows whose file no longer exists
@@ -345,6 +348,33 @@ WORKFLOWS: dict[str, dict[str, str]] = {
     "test.yml": {**SUITE, "digest": "2be02f2d31243a24"},
 }
 
+# The checks of the platform CI (.agent/ci.json, run by the CI controller of agent.dfx.swiss) are no GitHub Actions
+# workflows: each has a row of its own, named by its commit status `agent/<name>` and linked to .agent/ci.json. While
+# the controller serves this repository, its start rule (docs/platform/runbooks/ci-controller.md sections 10 and 11)
+# starts a light check on a pull request into develop once its Review 1 comment exists and at once on the release pull
+# requests of the release rules develop>staging and staging>main; a heavy check starts only by hand. PLATFORM_CI says
+# whether the controller serves the repository: no. Its switch is an entry in the controller's configuration, no part
+# of the repository; on 2026-12-17 no commit status agent/* stood on the current head of any of the 100 most recently
+# updated pull requests (state all), nor on f1987cbe (a head with Review 1 whose light workflows ran), develop
+# eb86f415 or staging 5fe29e31.
+PLATFORM_CI = False
+CI_JSON_LINK = "../.agent/ci.json"
+# Measurements of the platform checks. Method: GitHub REST API, cutoff 2026-12-17T23:39:47Z: the 100 most recently
+# updated pull requests (state all), the commit statuses of each one's current head, per pull request and check the
+# latest successful status agent/<check> with a positive "passed in" duration, of these the most recent up to 20 per
+# check. A sample is (created_at, context, seconds, pull request number, base branch, status id). There was none, so
+# every platform runtime is `—`.
+PLATFORM_CUTOFF = "2026-12-17T23:39:47Z"
+PLATFORM_SAMPLES: dict[str, tuple[tuple[str, str, int, int, str, int], ...]] = {}
+
+# The canonical branch cells and the kind of every check of .agent/ci.json.
+PLATFORM_CHECKS: dict[str, dict[str, str]] = {
+    "agent/legacy": {**OFF, "kind": "heavy"},
+    "agent/platform": {**OFF, "kind": "heavy"},
+    "agent/static": {**OFF, "kind": "light"},
+    "agent/web": {**OFF, "kind": "heavy"},
+}
+
 HEADER = ("Workflow", *BRANCHES, "Ø mm:ss")
 LABELS = (
     "push",
@@ -560,17 +590,74 @@ def parse_table(md: str) -> tuple[list[tuple[int, list[str]]], list[str]]:
 
 
 def files_of(cell: str, dynamic: dict[str, dict[str, str]]) -> tuple[list[str], str | None]:
-    """The files a workflow cell links, or the GitHub-managed workflow it names."""
-    links = re.findall(r"\[[^\]]+\]\(([^)]*)\)", cell)
+    """The files a workflow cell links, the checks `[agent/<name>](../.agent/ci.json)` it links, or the GitHub-managed
+    workflow it names."""
+    links = re.findall(r"\[([^\]]+)\]\(([^)]*)\)", cell)
     if not links:
-        named = [file for file, entry in dynamic.items() if entry["name"] == cell]
+        named = [file for file, entry in dynamic.items() if entry.get("name") == cell]
         if named:
             return named, None
         return [], f'"{cell}" links no workflow file and is no GitHub-managed workflow'
-    bad = next((link for link in links if not re.fullmatch(r"\.\./\.github/workflows/[^/]+\.ya?ml", link)), None)
-    if bad is not None:
-        return [], f"link {bad} is not {LINK_PREFIX}<file>.yml or .yaml"
-    return [link.removeprefix(LINK_PREFIX) for link in links], None
+    keys = []
+    for text, link in links:
+        if link == CI_JSON_LINK and re.fullmatch(r"agent/[a-z0-9-]+", text):
+            keys.append(text)
+        elif re.fullmatch(r"\.\./\.github/workflows/[^/]+\.ya?ml", link):
+            keys.append(link.removeprefix(LINK_PREFIX))
+        else:
+            return [], f"link {link} is not {LINK_PREFIX}<file>.yml or .yaml, or [agent/<check>]({CI_JSON_LINK})"
+    return keys, None
+
+
+def platform_labels(kind: str, branch: str, *, on: bool = PLATFORM_CI) -> set[str]:
+    """The labels of a check of .agent/ci.json for a branch cell, by the controller's start rule (PLATFORM_CHECKS)."""
+    if not on or kind != "light":
+        return set()
+    return {"PR after Review 1"} if branch == DEFAULT_BRANCH else {"release PR"}
+
+
+def check_platform(ci: dict[str, Any], platform: dict[str, dict[str, str]], *, on: bool = PLATFORM_CI) -> list[str]:
+    """The errors of PLATFORM_CHECKS against .agent/ci.json: a missing or extra check, a changed kind, a wrong cell."""
+    kinds = {f"agent/{check['name']}": check.get("kind", "heavy") for check in ci.get("checks", [])}
+    errors = [f"PLATFORM_CHECKS entry {key} has no check in .agent/ci.json" for key in platform if key not in kinds]
+    for key, kind in kinds.items():
+        entry = platform.get(key)
+        if entry is None:
+            errors.append(f"PLATFORM_CHECKS has no entry for {key} of .agent/ci.json")
+            continue
+        if entry["kind"] != kind:
+            errors.append(f"{key}: kind {kind} in .agent/ci.json, {entry['kind']} in PLATFORM_CHECKS; review its cells")
+        for branch in BRANCHES:
+            want = " + ".join(sorted(platform_labels(kind, branch, on=on))) or NONE
+            if entry[branch] != want:
+                errors.append(f'{key} {branch}: the controller gives "{want}", the cell "{entry[branch]}"')
+    return errors
+
+
+def check_platform_samples(
+    samples: dict[str, tuple[tuple[str, str, int, int, str, int], ...]], platform: dict[str, dict[str, str]]
+) -> list[str]:
+    """The errors of PLATFORM_SAMPLES: an unknown check, more than 20 samples, an invalid or repeated sample."""
+    errors = []
+    for key, runs in samples.items():
+        if key not in platform:
+            errors.append(f"platform samples for {key}, which is no check of PLATFORM_CHECKS")
+        if not 0 < len(runs) <= 20 or any(
+            not (
+                isinstance(created, str)
+                and context == key
+                and isinstance(seconds, int)
+                and seconds > 0
+                and number > 0
+                and base in BRANCHES
+                and status > 0
+            )
+            for created, context, seconds, number, base, status in runs
+        ):
+            errors.append(f"invalid platform samples for {key}")
+        elif len({run[5] for run in runs}) != len(runs):
+            errors.append(f"a status repeats in the platform samples for {key}")
+    return errors
 
 
 def check_table(
@@ -581,18 +668,31 @@ def check_table(
     counts: dict[str, int] | None = None,
     dynamic: dict[str, dict[str, str]] | None = None,
     workflows: dict[str, dict[str, str]] | None = None,
+    ci: dict[str, Any] | None = None,
+    platform: dict[str, dict[str, str]] | None = None,
+    platform_samples: dict[str, tuple[tuple[str, str, int, int, str, int], ...]] | None = None,
+    platform_ci: bool = PLATFORM_CI,
     **settings: Any,
 ) -> list[str]:
-    """Every error of the table `md` against `files` ({file name: parsed YAML} of .github/workflows)."""
+    """Every error of the table `md` against `files` ({file name: parsed YAML} of .github/workflows) and `ci` (the
+    parsed .agent/ci.json; without it the table holds no platform check)."""
     samples = SAMPLES if samples is None else samples
     counts = SAMPLE_COUNTS if counts is None else counts
     dynamic = DYNAMIC if dynamic is None else dynamic
     workflows = WORKFLOWS if workflows is None else workflows
+    platform = ({} if ci is None else PLATFORM_CHECKS) if platform is None else platform
+    platform_samples = PLATFORM_SAMPLES if platform_samples is None else platform_samples
+    # A platform check is a row without a workflow file, like a GitHub-managed workflow: its samples count every run.
+    entries = {**dynamic, **platform}
+    measured = {**samples, **{key: tuple((s[5], s[4], s[2]) for s in runs) for key, runs in platform_samples.items()}}
     rows, errors = parse_table(md)
     seen: set[str] = set()
     for number, row in rows:
         at = f"line {number}"
-        errors.extend(_check_row(at, row, files, samples=samples, dynamic=dynamic, workflows=workflows, seen=seen))
+        errors.extend(_check_row(at, row, files, samples=measured, dynamic=entries, workflows=workflows, seen=seen))
+    errors.extend(f"missing row for {key}" for key in platform if key not in seen)
+    errors.extend(check_platform({"checks": []} if ci is None else ci, platform, on=platform_ci))
+    errors.extend(check_platform_samples(platform_samples, platform))
     for file in files:
         if file not in seen:
             errors.append(f"missing row for {file}")
@@ -630,7 +730,7 @@ def _check_row(
             continue
         seen.add(file)
         if file not in dynamic and file not in files:
-            errors.append(f"{at}: {file} is no file under .github/workflows")
+            errors.append(f"{at}: {file} is no file under .github/workflows and no check of .agent/ci.json")
             continue
         entry = dynamic[file] if file in dynamic else workflows.get(file)
         if entry is None:

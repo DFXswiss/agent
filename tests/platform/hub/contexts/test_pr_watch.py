@@ -751,20 +751,28 @@ def test_a_report_without_a_conflict_takes_the_links_before_any_watch_row(checkp
 def test_a_task_row_another_writer_holds_is_never_waited_for(checkpoints: Checkpoints) -> None:
     """Defect 2 of review 1 round 12: a session's transition and `pr-outcomes` lock the task row first and audit
     afterwards; the report holds the audit lock by the time it needs the task row, so it never waits for it - the
-    notice waits for the next report: no notice kept while a writer holds the row, no start while one holds a share."""
+    notice waits for the next report: no notice kept while the row is held `FOR UPDATE` (a delete), no start while a
+    writer holds it (`taskstate.ROW_LOCK`). A foreign key's share (an insert that names the task) and a writer's lock do
+    not conflict, so neither holds the other back: a start goes on beside a share."""
+    from agent_hub.sessions.taskstate import ROW_LOCK  # noqa: PLC0415
+
     desk = checkpoints.outbox.desk
     task, session = scene(checkpoints)
     held = "SELECT 1 FROM hub.task WHERE id = %s FOR UPDATE"
     assert _beside(checkpoints, held, (task,), item(notice=NOTICE)) == (True, (200, {"items": [answer("waits")]}))
     assert desk.rows("SELECT count(*) FROM hub.pr_link_notice") == [(0,)]
     failed(checkpoints, session, "guest_unreachable")
-    shared = "SELECT 1 FROM hub.task WHERE id = %s FOR KEY SHARE"
-    assert _beside(checkpoints, shared, (task,), item(key=NEWER, notice=NOTICE)) == (
+    writer = f"SELECT 1 FROM hub.task WHERE id = %s {ROW_LOCK}"
+    assert _beside(checkpoints, writer, (task,), item(key=NEWER, notice=NOTICE)) == (
         True,
         (200, {"items": [answer("waits")]}),
     )
     assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(1,)]
-    assert report(checkpoints, item(key=NEWER, notice=NOTICE)) == (200, {"items": [answer("started")]})
+    shared = "SELECT 1 FROM hub.task WHERE id = %s FOR KEY SHARE"
+    assert _beside(checkpoints, shared, (task,), item(key=NEWER, notice=NOTICE)) == (
+        True,
+        (200, {"items": [answer("started")]}),
+    )
 
 
 def test_a_session_that_ended_after_the_locks_waits_for_the_next_report(

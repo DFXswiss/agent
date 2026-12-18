@@ -760,6 +760,9 @@ def test_wiring_with_slot_accounts(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
 
     vm = workvm_row("wvm-0000000a", slot=1, state="running", memory_mib=8192)
     assert deps.shell_for(vm) == VmShell(command, 1, "agent-wvm-0000000a")
+    shell = deps.shell_for(vm)
+    assert isinstance(shell, VmShell)
+    assert shell.log is not None  # the line of a call the linger bound refuses (WV-48)
 
     assert isinstance(deps.boundary_ok, Boundary)
     assert deps.boundary_ok.config is ctx.config

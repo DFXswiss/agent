@@ -700,6 +700,24 @@ function TotalFigure(props: {
   );
 }
 
+/** One known sum below the word "Total" from `md` on, with the hub's counts below it while not every device reported
+ *  it; nothing for a sum no device reported (its dash stays in its column, `TotalFigure`). */
+function GlanceSum(props: {
+  readonly id: 'cores' | 'ram';
+  readonly text: string | null;
+  readonly reported: number;
+  readonly devices: number;
+}) {
+  const { id, text, reported, devices } = props;
+  if (text === null) return null;
+  return (
+    <span className="flex flex-col" data-testid={`platform-fleet.total.glance.${id}`}>
+      <span className="whitespace-nowrap">{text}</span>
+      <Reported reported={reported} devices={devices} testId={`platform-fleet.total.glance.${id}.reported`} />
+    </span>
+  );
+}
+
 /** The last row of the device table (`ResponsiveTable` footer): the hub's sums of the logical CPUs and the installed
  *  RAM of the listed devices (`hardware_total`, rule E-58: no sum of the page's own), never a share. It stays last
  *  whatever the order of the rows, is read again with every refresh of the overview, and is a card of its own on a
@@ -712,14 +730,8 @@ function useHardwareFooter(total: HardwareTotal | null): TableFooter | undefined
   const ram = total.memory_total_mib === null ? null : gibOf(total.memory_total_mib, units.number);
   // from `md` on the sums stand below the word "Total", in sight without scrolling to their columns, whose cells then stay
   // empty; a phone's card has a line of each instead (`TotalFigure`)
-  const glance = [
-    cores === null
-      ? null
-      : { id: 'cores', text: t('platform-fleet.total.cores', { count: cores }), reported: total.cpus_devices },
-    ram === null
-      ? null
-      : { id: 'ram', text: t('platform-fleet.total.ram', { value: ram }), reported: total.memory_devices },
-  ].filter((part) => part !== null);
+  const glanceCores = cores === null ? null : t('platform-fleet.total.cores', { count: cores });
+  const glanceRam = ram === null ? null : t('platform-fleet.total.ram', { value: ram });
   return {
     label: t('platform-fleet.total'),
     cells: {
@@ -731,19 +743,11 @@ function useHardwareFooter(total: HardwareTotal | null): TableFooter | undefined
               ? t('platform-fleet.total.devices.one')
               : t('platform-fleet.total.devices.many', { count: units.number(total.devices) })}
           </span>
-          {glance.length > 0 && (
-            // one sum per line, so the name column keeps the width of the names
+          {(glanceCores !== null || glanceRam !== null) && (
+            // one sum per line, so the name column keeps the width of the names; the two fixed sums, no list
             <span className="hidden text-sm font-medium md:flex md:flex-col" data-testid="platform-fleet.total.glance">
-              {glance.map((part) => (
-                <span key={part.id} className="flex flex-col" data-testid={`platform-fleet.total.glance.${part.id}`}>
-                  <span className="whitespace-nowrap">{part.text}</span>
-                  <Reported
-                    reported={part.reported}
-                    devices={total.devices}
-                    testId={`platform-fleet.total.glance.${part.id}.reported`}
-                  />
-                </span>
-              ))}
+              <GlanceSum id="cores" text={glanceCores} reported={total.cpus_devices} devices={total.devices} />
+              <GlanceSum id="ram" text={glanceRam} reported={total.memory_devices} devices={total.devices} />
             </span>
           )}
         </span>

@@ -30,6 +30,7 @@ from agent_runner.workvm import browser_records as rows
 from agent_runner.workvm.browser import Browsers, BrowserSettings, describe
 from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.manager import CallFailed, WorkVms
+from agent_runner.workvm.shell import EXIT_REFUSED
 from tests.platform.contracts.harness import ID_BASE, Contracts, StrictValidator
 
 from .kit import (
@@ -781,22 +782,45 @@ def run_calls(world: World, steps: list[tuple[str, dict[str, Any]]], before: Any
 
 
 def test_a_timed_out_call_keeps_the_vm(world: World) -> None:
-    world.browser.script += [browser_answer(), ShellResult(EXIT_TIMEOUT, b"", False), ShellResult(1, b"", False)]
-    _first, slow, failed = run_calls(
-        world, [("browser_snapshot", {}), ("browser_navigate", {"url": "https://slow.test/"}), ("browser_snapshot", {})]
+    """A call that timed out answers `timeout` and keeps the VM while its probe answers; any other failure answers
+    `failed`. A call the linger bound refused (`EXIT_REFUSED`, WV-48: no answer from the VM either) answers `timeout`
+    and keeps the VM without a probe, which the bound would refuse as well."""
+    world.browser.script += [
+        browser_answer(),
+        ShellResult(EXIT_TIMEOUT, b"", False),
+        ShellResult(1, b"", False),
+        ShellResult(EXIT_REFUSED, b"", False),
+    ]
+    _first, slow, failed, refused = run_calls(
+        world,
+        [
+            ("browser_snapshot", {}),
+            ("browser_navigate", {"url": "https://slow.test/"}),
+            ("browser_snapshot", {}),
+            ("browser_snapshot", {}),
+        ],
     )
     assert (slow["ok"], slow["error"], slow["url"]) == (False, "timeout", PAGE_URL)
     assert (failed["ok"], failed["error"]) == (False, browser.FAILED_ERROR)
+    assert (refused["ok"], refused["error"]) == (False, browser.TIMEOUT_ERROR)
     [vm] = vm_rows(world)
     assert vm["state"] == "running"
-    assert [call for _vm, call in world.shell_calls].count("browser.selftest") == 3  # start and two probes
+    # the start and the probes of the two failed calls; the refused call is answered without one
+    assert [call for _vm, call in world.shell_calls].count("browser.selftest") == 3
 
 
-@pytest.mark.parametrize("failure", ["probe", "invalid", "too_large", "dead"])
+@pytest.mark.parametrize("failure", ["probe", "invalid", "too_large", "dead", "refused_silent"])
 def test_a_lost_vm_goes_and_the_next_call_gets_a_fresh_one(world: World, failure: str) -> None:
+    """`refused_silent`: the linger bound refuses the call (its samplers filled it, WV-48) and the health pass has
+    raised the VM's alarm (silent for `UNRESPONSIVE_SECONDS`): the guest is gone, the VM is lost like after a failed
+    probe and the next call gets a fresh one."""
+
     def kill(vms: WorkVms, _browsers: Browsers) -> Any:
         async def run() -> None:
-            world.dead.add(vm_rows(world)[0]["id"])
+            if failure == "refused_silent":
+                vms.alerted.add(vm_rows(world)[0]["id"])  # what `WorkVms.unheard` raises after the silence
+            else:
+                world.dead.add(vm_rows(world)[0]["id"])
 
         return run()
 
@@ -807,10 +831,12 @@ def test_a_lost_vm_goes_and_the_next_call_gets_a_fresh_one(world: World, failure
         world.browser.script += [browser_answer(), browser_answer(extra=1)]
     elif failure == "too_large":
         world.browser.script += [browser_answer(), ShellResult(-9, b"{", True)]
+    elif failure == "refused_silent":
+        world.browser.script += [browser_answer(), ShellResult(EXIT_REFUSED, b"", False)]
     else:
         world.browser.script += [browser_answer()]
     steps: list[tuple[str, dict[str, Any]]] = [("browser_snapshot", {})]
-    if failure == "dead":
+    if failure in ("dead", "refused_silent"):
         steps.append(("hook", {"run": kill}))
     steps += [("browser_click", {"target": "e1"}), ("browser_click", {"target": "e1"})]
     steps += [("browser_navigate", {"url": "https://again.test/"})]

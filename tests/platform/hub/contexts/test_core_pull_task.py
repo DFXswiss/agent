@@ -469,6 +469,48 @@ def test_a_working_row_takes_the_audit_lock_before_its_task_and_repository(ops: 
     assert [row[6] for row in links(ops)] == ["pushed", "pushed"]
 
 
+@pytest.mark.parametrize("pull", [None, {"repo": REPO, "number": 544}], ids=["plain", "core"])
+def test_a_new_row_never_deadlocks_with_a_writer_that_locks_its_task_after_the_audit_lock(
+    ops: Ops, core_org: CoreOrg, pull: dict[str, Any] | None
+) -> None:
+    """The production deadlock of 2026-12-17 (22:19 and 22:28 UTC): the route inserted its row - whose foreign key holds
+    its task's row `FOR KEY SHARE` - and then waited for the audit lock, while a writer of the tasks area held the audit
+    lock and locked that task with `sessions.taskstate.lock_tasks`; PostgreSQL ended the route after `deadlock_timeout`
+    (503). Now the task lock (`taskstate.ROW_LOCK`, `FOR NO KEY UPDATE`) never conflicts with a foreign key's share:
+    the writer locks the task at once and the route answers 200 after its commit. Real
+    transactions, bounded: the writer's wait is asserted below 0.5 s and the route's thread is joined within 10 s."""
+    from agent_hub.sessions import taskstate  # noqa: PLC0415
+
+    core_org(ops.scene.org)
+    if pull is not None:
+        pull_row(ops, repo(ops, REPO.lower()), 544, "Pull")
+    task, session = ops.session()
+    pushed = done(ops, session, "github.push")
+    answers: list[tuple[int, Any]] = []
+    extra: dict[str, Any] = {} if pull is None else {"pull": pull}
+    worker = threading.Thread(target=lambda: answers.append(involve(ops, session, pushed, "pushed", **extra)))
+    with connection(ops) as holder, holder.transaction():
+        holder.execute("SET LOCAL lock_timeout = '5s'")  # a regression fails the assertion below, it never hangs
+        holder.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        worker.start()
+        deadline = time.monotonic() + 10
+        while not ops.desk.rows(
+            "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+        ):
+            assert time.monotonic() < deadline, "the route never waited for the audit lock"
+            time.sleep(0.01)
+        started = time.monotonic()
+        locked = taskstate.lock_task(holder, task)  # as `refresh_task`, `close_task` and `completion.report`
+        assert locked is not None
+        assert str(locked.id) == task
+        assert time.monotonic() - started < 0.5  # the writer never waited for the route
+    worker.join(10)
+    assert not worker.is_alive()
+    assert answers == [(200, {"replayed": False})]
+    assert ops.desk.rows("SELECT count(*) FROM hub.pr_involvement WHERE id = %s", pushed) == [(1,)]
+    assert [row[0] for row in audit_rows(ops.desk, "pr.involved")] == ["device"]
+
+
 def test_the_link_rows_are_append_only(ops: Ops) -> None:
     task, _ = ops.session()
     repo_id = repo(ops, REPO.lower())

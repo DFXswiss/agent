@@ -78,6 +78,7 @@ from agent_runner.workvm.manager import (
     new_workvm_id,
 )
 from agent_runner.workvm.records import WorkVm
+from agent_runner.workvm.shell import EXIT_REFUSED
 
 BROWSER_CPUS = 4
 """The cores of a platform browser VM (8 GiB RAM, `agent_runner.vm_size`), named at its request."""
@@ -466,6 +467,14 @@ class Browsers:
             except WorkVmError:
                 await self._lose(row, vm)
                 return _blank(row.url, LOST_ERROR)
+        if result.returncode == EXIT_REFUSED:
+            # the linger bound refused it (`shell.EXIT_REFUSED`, WV-48): no answer from the VM. A probe would be refused
+            # as well, so the health pass decides: a VM whose alarm it raised (silent for `UNRESPONSIVE_SECONDS`,
+            # `WorkVms.unheard`) is lost like after a failed probe; any other is busy and answers like a time-out
+            if vm.id in self.workvms.alerted:
+                await self._lose(row, vm)
+                return _blank(row.url, LOST_ERROR)
+            return _blank(row.url, TIMEOUT_ERROR)
         if not await self._probe(vm, PROBE_TIMEOUT):
             await self._lose(row, vm)
             return _blank(row.url, LOST_ERROR)

@@ -756,7 +756,7 @@ def notify_waiting(connection: Connection, event_id: str, now: datetime) -> list
 def _main(connection: Connection, task_id: UUID) -> SessionRow | None:
     row = connection.execute(
         "SELECT id, task_id, device_id, state FROM hub.session WHERE task_id = %s AND depth = 0"
-        " ORDER BY created_at DESC, id DESC LIMIT 1 FOR UPDATE",
+        " ORDER BY created_at DESC, id DESC LIMIT 1 FOR NO KEY UPDATE",
         (task_id,),
     ).fetchone()
     return None if row is None else SessionRow(*row)
@@ -1033,7 +1033,7 @@ def stop_sessions_all(
     ids = [task.id for task in tasks]
     found = connection.execute(
         "SELECT id, task_id, device_id, state FROM hub.session WHERE task_id = ANY(%s::uuid[])"
-        " ORDER BY array_position(%s::uuid[], task_id), id FOR UPDATE",
+        " ORDER BY array_position(%s::uuid[], task_id), id FOR NO KEY UPDATE",
         (ids, ids),
     ).fetchall()
     live: dict[UUID, list[SessionRow]] = {task_id: [] for task_id in ids}

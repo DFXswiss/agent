@@ -405,12 +405,18 @@ def candidates(connection: Connection) -> list[UUID]:
 
 def end_orphans(connection: Connection, now: datetime) -> int:
     """End the runs still ordered and cancel the undelivered wakes of monitors that may no longer run (the mode off,
-    the task closed); the number of rows ended."""
+    the task closed), and clear the dead-man state the hub told of them (`down_since`, `down_restart`, `down_ok_at`,
+    ADR-1495 section 2: a monitor switched on again while still without a run is told down once more, never left
+    silent); the number of runs and wakes ended."""
     runs = connection.execute(
         "UPDATE hub.monitor_run r SET state = 'error', error_code = %s, reported_at = %s FROM hub.task t"
         f" WHERE t.id = r.task_id AND r.state = 'ordered' AND NOT ({ACTIVE})",
         (MONITOR_OFF, now),
     ).rowcount
+    connection.execute(
+        "UPDATE hub.monitor m SET down_since = NULL, down_restart = NULL, down_ok_at = NULL FROM hub.task t"
+        f" WHERE t.id = m.task_id AND m.down_since IS NOT NULL AND NOT ({ACTIVE})"
+    )
     cancelled = connection.execute(
         "UPDATE hub.monitor_wake w SET cancelled_at = %s FROM hub.task t WHERE t.id = w.task_id"
         f" AND w.delivered_at IS NULL AND w.cancelled_at IS NULL AND NOT ({ACTIVE}) RETURNING w.task_id",
