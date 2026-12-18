@@ -227,7 +227,9 @@ def test_the_passes_of_a_build_and_its_upload(tmp_path: Path, monkeypatch: pytes
     async def passes() -> None:
         async def one(desired: Any) -> None:
             await central_build.device_step(cast(Run, SimpleNamespace(context=context, desired=desired)))
-            await asyncio.sleep(0)
+            # the build or upload this pass started ends before the next pass, as between two passes of the daemon:
+            # an upload removes its archive in the file pool (`bulkio`), which one turn of the loop need not finish
+            await asyncio.gather(*central_build.state_of(context).tasks.values(), return_exceptions=True)
 
         await one(None)
         archive.parent.mkdir(mode=0o700)
