@@ -156,7 +156,8 @@ describe('the account menu', () => {
     const person = own.getByTestId('shell.account.person');
     expect(within(person).getByTestId('shell.account.initials')).toHaveClass('rounded-full');
     // the short user ID in the monospace, the whole ID as its tooltip
-    expect(person).toHaveTextContent('0190f000');
+    // as the prototype: an "@" before the short ID
+    expect(within(person).getByTitle(me)).toHaveTextContent(/^@0190f000$/);
     expect(within(person).getByTitle(me)).toHaveClass('font-mono');
     const items = within(menu).getAllByRole('menuitem');
     expect(items.map((item) => item.textContent)).toEqual([

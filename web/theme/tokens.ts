@@ -177,6 +177,10 @@ export const OWN_TOKENS: readonly OwnToken[] = [
   // the mark of a closed task (`ui/screens/tasks/StatusMark.tsx`): a filled disc with a check
   { name: 'mark-closed', light: '#0b1426', dark: '#c9d3e1' },
   { name: 'mark-closed-check', light: '#ffffff', dark: '#0b1426' },
+  // the fill of the design's ghost button (the organization switch of the header, `shell/header/org-switcher.tsx`):
+  // the surface in the light theme, one step lighter than the surface in the dark one (the prototype's `surface-2`
+  // under `.btn-ghost` in theme-dark.css), so it stands out from the header as in the prototype
+  { name: 'ghost-surface', light: '#ffffff', dark: '#1a2740' },
   // the letters of the start loader (`ui/app/BootLoader.tsx`)
   { name: 'loader', light: '#072440', dark: '#dde5f0' },
   // the charts (`ui/charts/colors.ts`): canvas and SVG colours, read from the stylesheet when a chart is drawn

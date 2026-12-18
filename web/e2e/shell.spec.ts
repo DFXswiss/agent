@@ -191,7 +191,7 @@ test('the main navigation is an icon rail from md to lg that never wraps, and th
     for (const link of await links.all()) found.push((await link.boundingBox())!);
     return found;
   };
-  for (const width of [861, 960, 1099]) {
+  for (const width of [861, 960, 1100]) {
     await page.setViewportSize({ width, height: 900 });
     await expect(page.getByTestId('shell.bottom')).toBeHidden();
     const rail = (await column.boundingBox())!;

@@ -28,7 +28,8 @@ export default function MoreNav({
     { id: 'security', to: '/security', label: t('securitynav.link'), count: 0, current: pathname === '/security' },
   ];
   return createPortal(
-    <Sheet title={t('shell.more.title')} testId="shell.more" onClose={onClose}>
+    // the prototype's More sheet rises from the lower edge on a phone (`placement` bottom)
+    <Sheet title={t('shell.more.title')} testId="shell.more" onClose={onClose} placement="bottom">
       <ul className="flex flex-col">
         {links.map((link) => (
           <li key={link.id}>

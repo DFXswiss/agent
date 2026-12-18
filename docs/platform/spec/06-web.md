@@ -5124,7 +5124,7 @@ The long-task monitor
   Pages outside the tree are reached from the page they belong to, each named with how it is reached in the list of
   pages outside the main navigation of `one-place.test.tsx`; among them the page "Monitors" and its full list (§5.1d),
   reached from the link "All monitors" of a task's monitor block.
-- Mobile-first Tailwind; breakpoints `sm` 640, `md` 861, `lg` 1100 px (the widths of the DFX Work design: the phone layout up to 860 px, the icon rail from 861 px, the full sidebar from 1100 px).
+- Mobile-first Tailwind; breakpoints `sm` 640, `md` 861, `lg` 1101 px (the widths of the DFX Work design: the phone layout up to 860 px, the icon rail from 861 px up to 1100 px inclusive, the full sidebar from 1101 px).
   Below `md`: a white bottom navigation with a
   24 px icon above each label (Home, Orchestrator (the hosted orchestrator, ADR-320), Tasks (the overview of §5.1a, the
   category "Tasks"), Notifications, More); the other top-level items – AI subscriptions, Community, Organization,
@@ -5380,9 +5380,9 @@ The rules of the DFX Work design for every page of the app (the parts with a loo
   Signed in, the sidebar (`ui/shell/Nav.tsx`) spans the whole height of the page and stays in view: 240 px from `lg`, the 72 px icon rail from `md`.
   It holds the brand (the 22 px logo and "Agent" in 18 px bold), the entries as rows of 36 px with a 16 px icon (18 px on the rail) and the current entry on `blue-50`, the workgroups below their sentence-case group label (the default workgroup first, then by name), and at its foot the person with the initials, the own name and the organization, leading to `/settings`.
   A count of an entry is a quiet monospace count, left out on the rail; Home's own badge keeps its look.
-  The 64 px header stands beside it with the organization switch at its left (the ghost button with the organization's name) and the credit, the bell (from `md`) and the account entry at its right.
-  The account entry opens the account menu (`ui/shell/AccountMenu.tsx`): the person with the state of the live connection, Profile, Settings, AI subscriptions, the organization's devices and Sign out; the theme stays on Settings, Preferences (ADR-765).
-  Below `md` the bottom bar is 64 px high with 20 px icons and 12 px labels, and More opens the sheet of the other entries with their quiet counts.
+  The 64 px header stands beside it with the organization switch at its left (the ghost button with the organization's name, on the token `ghost-surface`: the surface, one step lighter in the dark theme) and the credit, the bell (from `md`) and the account entry at its right.
+  The account entry opens the account menu (`ui/shell/AccountMenu.tsx`): the person (the own name and the short user ID after an "@") with the state of the live connection, Profile, Settings, AI subscriptions, the organization's devices and Sign out; the theme stays on Settings, Preferences (ADR-765).
+  Below `md` the bottom bar is 64 px high with 20 px icons and 12 px labels, and More opens the sheet of the other entries with their quiet counts: up to 560 px the bottom sheet of the prototype (from the lower edge, at most 85 % high, rounded above; `Sheet` with `placement` `bottom`), wider the centred card.
 - **Phone table rows.**
   A row of the card table keeps 8 px above and below on a phone: the 12 px of the design's prototype is no value of the spacing rule above, which allows 2 or 4 px only inside one item.
 - **Summary figures.**

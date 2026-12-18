@@ -1,7 +1,7 @@
 // U-WEB-ui-nav-rail (06-web.md sections 12.1 and 12.3a): from `md` to `lg` the main navigation is a narrow icon rail at
 // the left that never wraps – one column, each entry its icon in a row of the design's 36 px with the label as its
 // accessible name (visually hidden) and as its tooltip, the badges on the icon's corner, the current page marked – and
-// from `lg` the same column is the full sidebar with the labels, in the design's sidebar with the brand and the person. The geometry at 861, 960, 1099 and 1280 px is checked by
+// from `lg` the same column is the full sidebar with the labels, in the design's sidebar with the brand and the person. The geometry at 861, 960, 1100 and 1280 px is checked by
 // `e2e/shell.spec.ts`.
 import { cleanup, render, screen, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';

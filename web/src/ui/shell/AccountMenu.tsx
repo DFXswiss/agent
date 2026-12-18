@@ -1,6 +1,6 @@
 // The account entry of the header (ADR-765; the design's shell): the 44 px account icon "Account and settings", current
 // on every page of the category "Account", opens the account menu. The menu is the design's: the person (the initials,
-// the own name and the short user ID in the monospace, below them the live connection's ring and word,
+// the own name and below it the short user ID after an "@" in the monospace, as the prototype, then the live connection's ring and word,
 // `ConnectionBanner`), then Profile (`/settings`), Settings (`/settings/preferences`),
 // AI subscriptions (`/subscriptions`) and the devices of the active organization (`/o/:org/devices`), then Sign out (the
 // same sign-out as the account page: push off, then sign out, then the sign-in page). The theme is not in it: it stays
@@ -8,6 +8,7 @@
 // the focus back on its button, and it closes when the focus leaves it or an entry is chosen.
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { SHORT_ID } from '../calm/ShortId';
 import { useI18n } from '../i18n';
 import { signOutHere } from '../push/start';
 import { ConnectionBanner, useConnectionNote } from './ConnectionBanner';
@@ -130,7 +131,7 @@ export function AccountMenu() {
               <b className="truncate font-semibold text-gray-900">{shown}</b>
               {person.userId !== null && (
                 <span className="truncate font-mono text-xs text-gray-500" title={person.userId}>
-                  {person.userId.slice(0, 8)}
+                  @{person.userId.slice(0, SHORT_ID)}
                 </span>
               )}
             </span>

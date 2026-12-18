@@ -19,6 +19,9 @@ const ID_MESSAGES: Readonly<Record<string, string>> = {
   'telegram-bot.bot.id':
     "the Telegram bot's own numeric ID, which @BotFather and the token show: no ID of the platform; its username, " +
     'when known, is shown beside it (ADR-706)',
+  'calm.copy-id.full':
+    "the copy control of the design's short ID (`calm/ShortId.tsx`) names the whole ID it copies for a screen " +
+    'reader: the ID is the thing shown there, never a stand-in for a name',
   'telegram-bot.accounts.item':
     'a linked Telegram account is known by its numeric Telegram user ID only: the record keeps no Telegram name ' +
     '(ADR-706 §2), and the user compares it with the ID the agent tool lists',
@@ -26,6 +29,13 @@ const ID_MESSAGES: Readonly<Record<string, string>> = {
 
 /** Source lines under `src/ui` that may cut an ID, with the reason. */
 const ID_CUTS: Readonly<Record<string, string>> = {
+  'calm/ShortId.tsx: label={id.slice(0, SHORT_ID)}':
+    "the design's short ID (06-web.md section 12.3a, the prototype's PROTO.id): where a page shows an ID itself, its " +
+    'first eight characters in the monospace with the whole ID as tooltip and copy; a thing with a name keeps its ' +
+    'name (`NameWithId`)',
+  'shell/AccountMenu.tsx: @{person.userId.slice(0, SHORT_ID)}':
+    "the account menu shows the person's own short ID below their own name, as the prototype's account menu; the " +
+    'name is there, the ID never stands in for it',
   'task-tabs/charges/ChargesTab.tsx: session: row.sessionId.slice(0, 8),':
     'a session is no person, device, workgroup or organization and has no name; the charges table tells them apart',
   'task-tabs/consumption/ConsumptionTab.tsx: session: vm.sessionId.slice(0, 8),':

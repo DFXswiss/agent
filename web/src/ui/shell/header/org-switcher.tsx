@@ -90,7 +90,7 @@ export function OrgSwitcher({
         {/* the design's organization switch: the ghost button with the organization's name at the header's left - the
             surface with a 1 px line, radius 8, 14 px medium, 16 px at the sides; 36 px high from `md`, 44 px below */}
         <summary
-          className="flex h-11 min-w-0 max-w-[12rem] cursor-pointer list-none items-center rounded border border-gray-200 bg-white px-4 text-sm font-medium text-gray-900 hover:border-gray-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 sm:max-w-[16rem] md:h-9 [&::-webkit-details-marker]:hidden"
+          className="flex h-11 min-w-0 max-w-[12rem] cursor-pointer list-none items-center rounded border border-gray-200 bg-theme-ghost-surface px-4 text-sm font-medium text-gray-900 hover:border-gray-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 sm:max-w-[16rem] md:h-9 [&::-webkit-details-marker]:hidden"
           data-testid="org-switcher.current"
           aria-label={activeLabel}
         >

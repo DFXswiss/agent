@@ -8,6 +8,10 @@
 // A dialog that only shows something (an explanation, details, a read-only list) is the same sheet with `dismiss`: its
 // body, then the dialog's actions with the one button that closes it (the design's read-only dialog, which has no
 // primary action).
+//
+// `placement: 'bottom'` is the prototype's sheet of a phone (the More sheet of the bottom bar): up to 560 px it rises
+// from the lower edge, as wide as the screen, at most 85 % of its height, radius 12 at its upper corners and no line
+// below; wider it is the centred card.
 import { type ReactNode, useId, useRef } from 'react';
 import { trapKey, useInitialFocus } from '../a11y/focus';
 
@@ -26,23 +30,50 @@ export interface SheetProps {
   readonly dismiss?: string;
   /** The test id of that button, where a caller keeps its own (default `<testId>.dismiss`). */
   readonly dismissTestId?: string;
+  /** `full` (default): a full-screen sheet below `md`; `bottom`: the phone's bottom sheet (module comment). */
+  readonly placement?: 'full' | 'bottom';
   readonly children: ReactNode;
 }
 
-export function Sheet({ title, testId, busy = false, onClose, dismiss, dismissTestId, children }: SheetProps) {
+/** The backdrop and the box of each placement. */
+const PLACEMENT = {
+  full: {
+    backdrop: 'items-stretch md:items-center md:p-4',
+    box: 'h-full md:h-auto md:max-h-[calc(100dvh-48px)] md:max-w-[560px] md:rounded-lg md:border md:border-gray-200',
+  },
+  bottom: {
+    backdrop: 'items-end min-[561px]:items-center min-[561px]:p-4',
+    box:
+      'max-h-[85dvh] rounded-t-lg border border-b-0 border-gray-200 min-[561px]:max-h-[calc(100dvh-48px)] ' +
+      'min-[561px]:max-w-[560px] min-[561px]:rounded-lg min-[561px]:border-b',
+  },
+} as const;
+
+export function Sheet({
+  title,
+  testId,
+  busy = false,
+  onClose,
+  dismiss,
+  dismissTestId,
+  placement = 'full',
+  children,
+}: SheetProps) {
   const titleId = useId();
   const box = useRef<HTMLDivElement>(null);
   useInitialFocus(box);
+  const look = PLACEMENT[placement];
   return (
-    <div className="fixed inset-0 z-40 flex items-stretch justify-center bg-black/40 md:items-center md:p-4">
+    <div className={`fixed inset-0 z-40 flex justify-center bg-black/40 ${look.backdrop}`}>
       <div
         ref={box}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="flex h-full w-full flex-col overflow-y-auto bg-white [overflow-wrap:anywhere] md:h-auto md:max-h-[calc(100dvh-48px)] md:max-w-[560px] md:rounded-lg md:border md:border-gray-200"
+        className={`flex w-full flex-col overflow-y-auto bg-white [overflow-wrap:anywhere] ${look.box}`}
         onKeyDown={(event) => trapKey(event, box.current!, () => (busy ? undefined : onClose()))}
         data-testid={testId}
+        data-placement={placement}
       >
         <div className="border-b border-gray-200 p-4 md:p-6" data-testid={`${testId}.head`}>
           <h2 id={titleId} className="text-lg font-semibold">
