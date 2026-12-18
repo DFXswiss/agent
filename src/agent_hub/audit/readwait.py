@@ -10,10 +10,11 @@ leaves. So no read leaves without a committed record, and no read waits for a wr
 `chain` appends waiting rows to the chain under the audit lock, oldest `id` first, at most `BATCH` per pass, and sets
 each row's `chained_seq` once (the hub never deletes a row of the table, E-66). The read log's sweeper runs a pass every
 `agent_hub.http.readlog.SWEEP_SECONDS` in every hub process; it takes the lock only when a row waits (`_WAITING`, a
-read of the partial index) and then only with `pg_try_advisory_xact_lock`, so neither the sweeper nor any request waits
-for the lock here. The read log's final flush at a stop and a sweep with more waiting windows than the read log's bound
-run `chain_all` with `wait=True`: passes that wait for the lock until no row this release can append waits any more -
-background work, never a request (`agent_hub.http.readlog`). Because the rows are read after the lock is held, two
+read of the partial index), and a sweep's pass takes it with `pg_try_advisory_xact_lock`, so no request and no regular
+sweep waits for it. The read log's final flush at a stop and a sweep with more waiting windows than the read log's
+bound run `chain_all` with `wait=True` instead: passes that wait for the lock until every row that waited when they
+began is appended (`upto`), so they end also while new reads keep waiting - background work, never a request
+(`agent_hub.http.readlog`). Because the rows are read after the lock is held, two
 processes never append the same row. A row stored by a process that stopped is appended by any other or the next one.
 
 A pass reads only the rows whose action this release knows (`_READ_ACTIONS`), and checks each again before it appends
@@ -63,7 +64,12 @@ _STORE: LiteralString = (
     f"INSERT INTO hub.audit_read_wait ({_COLUMNS}) VALUES"
     " (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id"
 )
-_CHAINABLE: LiteralString = "chained_seq IS NULL AND action = ANY(%(actions)s) AND id <> ALL(%(skipped)s::bigint[])"
+_CHAINABLE: LiteralString = (
+    "chained_seq IS NULL AND action = ANY(%(actions)s) AND id <> ALL(%(skipped)s::bigint[]) AND id <= %(upto)s"
+)
+_NEWEST: LiteralString = "SELECT max(id) FROM hub.audit_read_wait WHERE chained_seq IS NULL"
+UNBOUNDED = 2**63 - 1
+"""The `upto` of a single pass: every waiting row."""
 _WAITING: LiteralString = f"SELECT EXISTS (SELECT 1 FROM hub.audit_read_wait WHERE {_CHAINABLE})"
 _OPEN: LiteralString = (
     f"SELECT id, {_COLUMNS} FROM hub.audit_read_wait WHERE {_CHAINABLE} ORDER BY id LIMIT %(batch)s"
@@ -140,18 +146,20 @@ def _accepted(record: Sequence[Any]) -> AuditRow | None:
     return row
 
 
-def _params(batch: int = BATCH) -> dict[str, Any]:
+def _params(batch: int, upto: int) -> dict[str, Any]:
     with _skipped_lock:
         skipped = sorted(_skipped)
-    return {"actions": _READ_ACTIONS, "skipped": skipped, "batch": batch}
+    return {"actions": _READ_ACTIONS, "skipped": skipped, "batch": batch, "upto": upto}
 
 
-def chain(pool: ConnectionPool[Connection], *, wait: bool = False, batch: int = BATCH) -> dict[int, int]:
-    """One pass (module docstring): the `id` of every row it appended with its chain `seq`; empty when no row this
-    release can append waits, or, without `wait`, while another transaction holds the audit lock (the rows wait for
-    the next pass)."""
+def chain(
+    pool: ConnectionPool[Connection], *, wait: bool = False, batch: int = BATCH, upto: int = UNBOUNDED
+) -> dict[int, int]:
+    """One pass (module docstring) over the waiting rows up to the `id` `upto`: the `id` of every row it appended with
+    its chain `seq`; empty when no such row this release can append waits, or, without `wait`, while another
+    transaction holds the audit lock (the rows wait for the next pass)."""
     with transaction(pool) as connection:
-        waiting = connection.execute(_WAITING, _params()).fetchone()
+        waiting = connection.execute(_WAITING, _params(batch, upto)).fetchone()
         if waiting is None or not waiting[0]:
             return {}
         if wait:
@@ -161,7 +169,7 @@ def chain(pool: ConnectionPool[Connection], *, wait: bool = False, batch: int = 
             if taken is None or taken[0] is not True:
                 return {}
         # read after the lock is held: a row another process appended meanwhile is no longer open
-        records = connection.execute(_OPEN, _params(batch)).fetchall()
+        records = connection.execute(_OPEN, _params(batch, upto)).fetchall()
         appended = [(int(record[0]), row) for record in records if (row := _accepted(record)) is not None]
         if not appended:
             return {}
@@ -172,10 +180,15 @@ def chain(pool: ConnectionPool[Connection], *, wait: bool = False, batch: int = 
 
 
 def chain_all(pool: ConnectionPool[Connection], *, wait: bool, batch: int = BATCH) -> dict[int, int]:
-    """Passes until one appends nothing (with `wait` each waits for the lock): every row this release can append that
-    waited when it began is appended, whatever the backlog."""
+    """Passes over the rows that waited when it began (`upto`, the newest of them) until one appends nothing (with
+    `wait` each waits for the lock): every such row this release can append is appended, whatever the backlog, and the
+    passes end also while new reads keep waiting."""
+    with transaction(pool) as connection:
+        newest = connection.execute(_NEWEST).fetchone()
+    if newest is None or newest[0] is None:
+        return {}
     found: dict[int, int] = {}
-    while passed := chain(pool, wait=wait, batch=batch):
+    while passed := chain(pool, wait=wait, batch=batch, upto=int(newest[0])):
         found.update(passed)
     return found
 

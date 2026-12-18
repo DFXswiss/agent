@@ -31,6 +31,8 @@ from tests.platform.hub.quiet import quiet
 
 CALLS = 100
 BOUND_SECONDS = 0.100
+WAITED = "SELECT count(*) FROM hub.audit_read_wait WHERE action = 'read.org.pull_open_counts'"
+"""The reads of the counts whose first row was stored to wait (the lock was held when they came)."""
 HOLD_SECONDS = 2.0
 """How long a writer holds the audit lock at a time (production: 3.6 s)."""
 
@@ -65,21 +67,27 @@ class LockHolder:
         self.thread.join(30)
 
 
+def seeded(desk: Desk, owner: psycopg.Connection[Any], database: HubDatabase) -> str:
+    """The volume of `test_pull_overview_timing.py` and the organization's setting; the path of the counts."""
+    now = desk.hub.clock()
+    for statement in SEED.split(";"):
+        if statement.strip():
+            owner.execute(statement, {"org": desk.scene.org, "now": now})
+    quiet(database, *SEEDED)
+    org = desk.scene.org
+    counts = f"/v1/orgs/{org}/pulls/open-counts"
+    assert desk.scene.admin.browser.put(f"/v1/orgs/{org}/pull-overview", json={"repos": SETTING}).status_code == 200
+    assert {row["open"] for row in desk.scene.reader.browser.get(counts).json()["repos"]} == {PULLS - PULLS // 10}
+    return counts
+
+
 @pytest.mark.timing
 def test_the_counts_answer_within_100_ms_while_writers_hold_the_audit_lock(
     desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setitem(limits.PER_MINUTE, "session", CALLS * 10)
-    now = desk.hub.clock()
-    for statement in SEED.split(";"):
-        if statement.strip():
-            owner.execute(statement, {"org": desk.scene.org, "now": now})
-    quiet(migrated_db, *SEEDED)
-    org = desk.scene.org
-    counts = f"/v1/orgs/{org}/pulls/open-counts"
-    admin, reader = desk.scene.admin.browser, desk.scene.reader.browser
-    assert admin.put(f"/v1/orgs/{org}/pull-overview", json={"repos": SETTING}).status_code == 200
-    assert {row["open"] for row in reader.get(counts).json()["repos"]} == {PULLS - PULLS // 10}
+    counts = seeded(desk, owner, migrated_db)
+    reader = desk.scene.reader.browser
     state = desk.hub.app.state
     original = state.hub
     # every read is the first of its key: a window shorter than the time between two reads
@@ -87,6 +95,7 @@ def test_the_counts_answer_within_100_ms_while_writers_hold_the_audit_lock(
     state.hub = replace(original, read_log=log)
     with owner.cursor() as cursor:
         before = cursor.execute("SELECT count(*) FROM hub.audit WHERE action = 'read.org.pull_open_counts'").fetchone()
+        waited = cursor.execute(WAITED).fetchone()
     holder = LockHolder(migrated_db)
     durations: list[float] = []
     holder.start()
@@ -96,9 +105,16 @@ def test_the_counts_answer_within_100_ms_while_writers_hold_the_audit_lock(
             response = reader.get(counts)
             durations.append(time.perf_counter() - started)
             assert response.status_code == 200, response.text
+        with owner.cursor() as cursor:
+            contended = cursor.execute(WAITED).fetchone()
+        assert holder.thread.is_alive(), "the writer stopped holding the audit lock"
     finally:
         holder.stop()
         state.hub = original
+    assert waited is not None
+    assert contended is not None
+    # the reads met the held lock: their first rows were stored to wait, not appended at once
+    assert contended[0] - waited[0] >= CALLS * 0.9, f"only {contended[0] - waited[0]} of {CALLS} reads met the lock"
     p50 = statistics.median(durations) * 1000
     p95 = statistics.quantiles(durations, n=100)[94] * 1000
     slowest = max(durations) * 1000

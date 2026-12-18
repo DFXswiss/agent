@@ -170,12 +170,50 @@ def test_the_passes_go_on_until_no_row_waits(hub_pool: Pool) -> None:
     assert [row[2] for row in waiting_rows(hub_pool)] == sorted(found.values())
 
 
+def test_the_passes_end_at_the_rows_that_waited_when_they_began(hub_pool: Pool, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A read that is stored to wait while the passes run (the lock contention that started them goes on) is left for a
+    later sweep: the passes end, they do not chase new rows."""
+    log = ReadLog(hub_pool)
+    with ThreadPoolExecutor(max_workers=1) as worker, audit_lock_held(hub_pool):
+        for resource in ("me", "me.devices"):
+            worker.submit(log.admit, make_row(resource=resource)).result(timeout=10)
+    one_pass = readwait.chain
+
+    def a_new_read_waits_each_pass(*args: Any, **kwargs: Any) -> dict[int, int]:
+        with hub_pool.connection() as connection:  # a read stored to wait meanwhile
+            readwait.store(connection, make_row(resource="me.agents"))
+        return one_pass(*args, **kwargs)
+
+    monkeypatch.setattr(readwait, "chain", a_new_read_waits_each_pass)
+    assert len(readwait.chain_all(hub_pool, wait=True, batch=1)) == 2
+    assert [row[1] for row in waiting_rows(hub_pool) if row[2] is None] == ["read.me.agents"] * 3
+    monkeypatch.undo()
+    assert readwait.chain_all(hub_pool, wait=False, batch=1).keys() == {row[0] for row in waiting_rows(hub_pool)[2:]}
+    assert readwait.chain_all(hub_pool, wait=False) == {}  # nothing waits: no pass at all
+
+
+def test_a_pass_of_rows_this_release_does_not_accept_appends_nothing(
+    hub_pool: Pool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(readwait, "_skipped", set())
+    with hub_pool.connection() as connection:
+        connection.execute(
+            "INSERT INTO hub.audit_read_wait (at, actor_kind, action, result, detail)"
+            " VALUES (%s, 'user', 'read.me', 'ok', %s)",
+            (FIXED_NOW, Jsonb({"unexpected": 1})),
+        )
+    assert readwait.chain(hub_pool) == {}
+    assert len(readwait._skipped) == 1
+    assert stored(hub_pool) == []
+
+
 def test_a_row_this_release_cannot_append_waits_and_holds_up_no_other(
-    hub_pool: Pool, caplog: pytest.LogCaptureFixture
+    hub_pool: Pool, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A waiting row of an action this release does not know (stored by a newer release before a rollback) is not read;
     one of a known action whose form this release does not accept is logged and left out of this process's later passes.
     Both stay waiting - nothing is marked for good - and the rows after them are appended."""
+    monkeypatch.setattr(readwait, "_skipped", set())  # this process's state, never another test's
     with hub_pool.connection() as connection:
         for action, detail in (("read.added_by_a_newer_release", {}), ("read.me", {"unexpected": 1})):
             connection.execute(
@@ -194,7 +232,7 @@ def test_a_row_this_release_cannot_append_waits_and_holds_up_no_other(
     assert "does not pass this release's check" in caplog.text
     assert readwait.chain(hub_pool) == {}  # neither is read again by this process
     assert status(hub_pool) == {"waiting": 2, "oldest_at": "2026-11-21T12:00:00.123Z"}
-    readwait._skipped.discard(unaccepted[0])  # another process's state for the next tests
+    assert readwait._skipped == {unaccepted[0]}
 
 
 def test_a_failed_chain_pass_keeps_the_windows(
