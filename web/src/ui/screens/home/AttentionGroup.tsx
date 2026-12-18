@@ -271,6 +271,8 @@ export function AttentionGroup({
               items={limit === undefined ? tableItems : tableItems.slice(0, limit)}
               showWorkgroup
               owner={table === 'bare'}
+              // what waits for the reader: since when it waits (the prototype's "Since" of "Waiting for you")
+              since={table === true}
               card={false}
               testId="attention.table"
             />

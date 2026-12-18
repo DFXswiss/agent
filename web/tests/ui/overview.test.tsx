@@ -207,7 +207,18 @@ describe('task overview', () => {
     fireEvent.click(cardToggle);
     expect(within(cardTime).getByTestId('tasks.board.card.activity.exact')).not.toBeEmptyDOMElement();
     fireEvent.click(cardToggle);
-    expect(screen.getAllByTestId('tasks.board.card')[0]!.getAttribute('href')).toContain('?tab=details');
+    // choosing a card opens the preview as a dialog (the prototype's board at every width): its facts, "Cancel" and
+    // "Open task", the way to the task's tab "Details"
+    const chosenCard = screen.getAllByTestId('tasks.board.card')[0]!;
+    expect(chosenCard.tagName).toBe('BUTTON');
+    expect(chosenCard).toHaveAttribute('aria-haspopup', 'dialog');
+    fireEvent.click(chosenCard);
+    const dialog = screen.getByTestId('tasks.preview-dialog');
+    expect(dialog).toHaveAttribute('role', 'dialog');
+    expect(within(dialog).getByTestId('tasks.preview')).toHaveAttribute('data-task', chosenCard.dataset.task!);
+    expect(within(dialog).getByTestId('tasks.preview.open').getAttribute('href')).toContain('?tab=details');
+    fireEvent.click(within(dialog).getByTestId('tasks.preview-dialog.cancel'));
+    expect(screen.queryByTestId('tasks.preview-dialog')).toBeNull();
     fireEvent.focus(screen.getAllByTestId('tasks.board.card')[0]!);
     fireEvent.focus(screen.getByRole('group', { name: 'Board column' }).getElementsByTagName('button')[0]!);
     for (const column of ['waiting', 'working', 'noagent', 'done']) {
@@ -531,11 +542,19 @@ describe('task overview', () => {
     expect(screen.getByTestId('tasks.card-table')).toHaveAttribute('data-layout', 'card');
     const firstRow = screen.getAllByTestId('tasks.row')[0]!;
     // a phone shows the row in two lines (the title, then the state and the time), from `md` a table row; the title's
-    // link covers the whole row (`ROW_HIT`), and the last activity is a control of its own above it
+    // control covers the whole row (`ROW_HIT`), and the last activity is a control of its own above it; below 1100 px
+    // (no preview beside the table) choosing the row opens the preview as a dialog, as the prototype
     expect(firstRow).toHaveClass('flex', 'flex-wrap', 'md:table-row');
-    const rowLink = within(firstRow).getByTestId('tasks.row.open');
-    expect(rowLink).toHaveClass('after:absolute', 'after:inset-0');
-    expect(rowLink.getAttribute('href')).toContain('?tab=details');
+    const rowButton = within(firstRow).getByTestId('tasks.row.select');
+    expect(rowButton).toHaveClass('after:absolute', 'after:inset-0');
+    expect(rowButton).toHaveAttribute('aria-haspopup', 'dialog');
+    expect(rowButton).not.toHaveAttribute('aria-pressed');
+    fireEvent.click(rowButton);
+    const dialog = screen.getByTestId('tasks.preview-dialog');
+    expect(within(dialog).getByTestId('tasks.preview')).toHaveAttribute('data-task', firstRow.dataset.task!);
+    expect(within(dialog).getByTestId('tasks.preview.open').getAttribute('href')).toContain('?tab=details');
+    fireEvent.click(within(dialog).getByTestId('tasks.preview-dialog.cancel'));
+    expect(screen.queryByTestId('tasks.preview-dialog')).toBeNull();
     expect(within(firstRow).getByTestId('tasks.row.activity').closest('a')).toBeNull();
     expect(within(firstRow).getByTestId('tasks.row.activity').parentElement).toHaveClass('relative', 'z-[1]');
     expect(within(firstRow).getByTestId('tasks.row.activity.toggle').tagName).toBe('BUTTON');

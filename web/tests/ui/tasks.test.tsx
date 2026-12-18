@@ -667,9 +667,10 @@ describe('task list and home', () => {
     fireEvent.click(screen.getByText('Try again'));
     await waitFor(() => expect(screen.getAllByTestId('tasks.row')).toHaveLength(2));
     expect(screen.getByTestId('tasks.title')).toHaveTextContent(/^Tasks of Default$/);
-    // the hub names Ada as owner of both: only the task with her signed task.meta shows her, the other has none yet
-    expect(screen.getAllByTestId('tasks.row.owner')[0]).toHaveTextContent('Ada');
-    expect(screen.getAllByTestId('tasks.row.owner')[1]).toHaveTextContent('Member');
+    // the rows are the card table of the design (title, state, last activity), as on the Tasks page: no owner column
+    expect(screen.getByTestId('tasks.list')).toHaveAttribute('data-layout', 'card');
+    expect(screen.queryByTestId('tasks.row.owner')).toBeNull();
+    expect(screen.getAllByTestId('tasks.row.open')[0]!.getAttribute('href')).toContain('?tab=details');
     expect(screen.getAllByTestId('tasks.row.title')[1]).toHaveAttribute('data-status', 'missing');
     // the last activity is a relative time without milliseconds; its button shows the exact time (C7) and stands
     // beside the row's link, never inside it
@@ -686,7 +687,6 @@ describe('task list and home', () => {
     expect(screen.getAllByTestId('tasks.row')[0]!.querySelector('a button')).toBeNull();
     // the landing page shows the first rows only, without paging and without filters: those are the sub-page's
     expect(within(screen.getByTestId('tasks.list')).getAllByTestId('tasks.row')).toHaveLength(2);
-    expect(screen.getByTestId('tasks.list')).toHaveAttribute('data-calm-list');
     expect(screen.queryByTestId('tasks.more')).toBeNull();
     expect(screen.queryByTestId('calm.filter')).toBeNull();
     await act(() => router.navigate(`${base_}/all`));
@@ -700,7 +700,6 @@ describe('task list and home', () => {
     // a row without the hub's task state shows none: the client never guesses a state
     expect(last.querySelector('[data-testid="tasks.row.state"]')).toHaveTextContent(/^$/);
     expect(last.querySelector('[data-testid="tasks.row.state"]')).toHaveAttribute('data-work-state', '');
-    expect(last.querySelector('[data-testid="tasks.row.owner"]')).toHaveTextContent('Member');
     expect(screen.queryByTestId('tasks.more')).toBeNull();
     act(() =>
       putTasks(t.store, [

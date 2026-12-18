@@ -4,8 +4,8 @@
 // five words of the design with its ring (`RowState`, the hub's `work_state`) and the last activity (the calm time label,
 // a control of its own above the row's hit area). Everything else a task row said stands in the preview of the Tasks
 // page (`TaskPreview`) and on the task's page. The title is the link to the task's tab "Details" covering its row; with
-// `onSelect` (the Tasks page from 1100 px, where the preview stands beside the table) it is a button that shows the
-// task in the preview instead, the chosen row marked. Every head orders the rows it shows (`useTableSort`: a click
+// `onSelect` (the Tasks page) it is a button that shows the task in the preview instead: from 1100 px in the preview
+// beside the table, the chosen row marked, below in the preview's dialog. Every head orders the rows it shows (`useTableSort`: a click
 // orders by the column, a second one turns the order round); the state orders as the design lists the five states. On
 // a phone each row is two lines: the title, then the state and the time.
 import { useMemo } from 'react';
@@ -34,8 +34,15 @@ export interface TaskCardTableProps {
   readonly selected?: string | null;
   /** A click on a row shows its task in the preview (absent: the title is the link to the task). */
   readonly onSelect?: (task: string) => void;
+  /** The time column as "Since" (Home's "Waiting for you"): since when the task waits, the hub's `since` of its
+   *  attention record (its last activity where it has none), instead of the last activity. */
+  readonly since?: boolean;
   readonly testId?: string;
 }
+
+/** The time of a row's time column: the attention record's `since` for "Since", else the last activity. */
+const timeOf = (item: TaskItemData, since: boolean): string =>
+  since && item.attention !== undefined ? item.attention.since : item.row.last_activity_at;
 
 /** The verified title of a row, the text the title column orders by (null for a title not read or not verifiable). */
 const titleText = (item: TaskItemData): string | null => (item.title.status === 'verified' ? item.title.text : null);
@@ -51,6 +58,7 @@ export function TaskCardTable({
   empty,
   selected = null,
   onSelect,
+  since = false,
   testId = 'tasks.card-table',
 }: TaskCardTableProps) {
   const { t } = useI18n();
@@ -75,7 +83,11 @@ export function TaskCardTable({
           <button
             type="button"
             className={SELECT_HIT}
-            aria-pressed={selected === item.row.task_id}
+            // beside the preview the chosen row is pressed; without one (below 1100 px) the button opens the preview's
+            // dialog
+            {...(selected === null
+              ? { 'aria-haspopup': 'dialog' as const }
+              : { 'aria-pressed': selected === item.row.task_id })}
             onClick={() => onSelect(item.row.task_id)}
             data-testid="tasks.row.select"
           >
@@ -121,14 +133,14 @@ export function TaskCardTable({
     };
     const activity: Column<TaskItemData> = {
       id: 'activity',
-      header: t('tasks.column.activity'),
+      header: t(since ? 'tasks.column.since' : 'tasks.column.activity'),
       kind: 'time',
       sortable: true,
-      // the newest first on the first click, as the design's "Last activity"
-      sortValue: (item) => -parseTime(item.row.last_activity_at),
+      // the newest first on the first click, as the design's "Last activity" and "Since"
+      sortValue: (item) => -parseTime(timeOf(item, since)),
       cell: (item) => (
         <span className="relative z-[1] inline-flex">
-          <TimeLabel at={parseTime(item.row.last_activity_at)} now={item.now} testId="tasks.row.activity" />
+          <TimeLabel at={parseTime(timeOf(item, since))} now={item.now} testId="tasks.row.activity" />
         </span>
       ),
     };
@@ -153,7 +165,7 @@ export function TaskCardTable({
       ...(figured ? [consumption] : []),
       activity,
     ];
-  }, [t, showWorkgroup, owner, onSelect, selected, figured]);
+  }, [t, showWorkgroup, owner, onSelect, selected, figured, since]);
   const sorted = useTableSort(columns, items);
   const rowAttributes = (item: TaskItemData): RowAttributes => ({
     'data-testid': 'tasks.row',

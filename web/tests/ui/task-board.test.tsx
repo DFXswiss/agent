@@ -26,6 +26,7 @@ import type { TaskRow } from '../../src/core/store/slices/tasks';
 import { I18nProvider } from '../../src/ui/i18n';
 import type { TaskItemData } from '../../src/ui/screens/tasks/TaskItem';
 import { TaskBoard } from '../../src/ui/screens/tasks/TaskTable';
+import { TaskCardTable } from '../../src/ui/screens/tasks/TaskCardTable';
 import { record } from '../core/attention/rows';
 
 const wrap = (node: ReactNode) => <I18nProvider value={createI18n('en')}>{node}</I18nProvider>;
@@ -107,6 +108,55 @@ describe('task board presentation', () => {
     const target = screen.getAllByTestId('tasks.board.card')[0]!.closest('[data-key]');
     expect(target).toHaveAttribute('tabindex', '-1');
     expect(target).toHaveClass('focus-visible:outline', 'focus-visible:outline-2', 'focus-visible:outline-blue-700');
+  });
+
+  it('heads the time column "Since" with the time the task waits since (Home\'s "Waiting for you")', () => {
+    const waiting = {
+      ...item('w', 'waiting'),
+      attention: { ...record('w', { work_state: 'waiting', situation: 'answer' }), since: '2026-11-20T08:00:00.000Z' },
+    };
+    const view = render(
+      wrap(
+        <MemoryRouter>
+          <TaskCardTable items={[waiting]} card={false} since />
+        </MemoryRouter>,
+      ),
+    );
+    const headers = () => screen.getAllByRole('columnheader').map((header) => header.textContent);
+    expect(headers()).toEqual(expect.arrayContaining(['Since']));
+    expect(headers()).not.toContain('Last activity');
+    expect(screen.getByTestId('tasks.row.activity').querySelector('time')).toHaveAttribute(
+      'datetime',
+      '2026-11-20T08:00:00.000Z',
+    );
+    view.rerender(
+      wrap(
+        <MemoryRouter>
+          <TaskCardTable items={[waiting]} card={false} />
+        </MemoryRouter>,
+      ),
+    );
+    expect(headers()).toEqual(expect.arrayContaining(['Last activity']));
+    expect(screen.getByTestId('tasks.row.activity').querySelector('time')).toHaveAttribute(
+      'datetime',
+      '2026-11-21T12:00:00.000Z',
+    );
+  });
+
+  it('opens the task in the preview dialog when the board offers the choice', () => {
+    const onSelect = vi.fn();
+    render(
+      wrap(
+        <MemoryRouter>
+          <TaskBoard items={[item('a', 'waiting')]} from={0} setsize={1} onSelect={onSelect} />
+        </MemoryRouter>,
+      ),
+    );
+    const card = screen.getByTestId('tasks.board.card');
+    expect(card.tagName).toBe('BUTTON');
+    expect(card).toHaveAttribute('aria-haspopup', 'dialog');
+    fireEvent.click(card);
+    expect(onSelect).toHaveBeenCalledWith('a');
   });
 
   it('re-renders only the board card whose item changed', () => {

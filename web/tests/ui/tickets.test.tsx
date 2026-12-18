@@ -234,19 +234,18 @@ describe('ticket filters and rows', () => {
     await waitFor(() => expect(screen.getAllByTestId('tasks.row')).toHaveLength(2));
     // newest first: the same activity time, then the higher task ID ("b" before "a")
     const [beta, alpha] = screen.getAllByTestId('tasks.row');
-    expect(within(alpha!).getByTestId('tasks.row.status')).toHaveTextContent('To do');
-    expect(within(alpha!).getByTestId('tasks.row.urgency')).toHaveTextContent('Urgency: High');
-    expect(within(alpha!).getByTestId('tasks.row.person')).toHaveTextContent('Person: Ada');
-    expect(within(alpha!).getByTestId('tasks.row.topic')).toHaveTextContent('Topic: Billing');
-    // the ticket status never reads like a working agent and carries its name (06-web.md section 4.0); the row's one
-    // state of the agent stands apart in the words of the start page
-    expect(within(beta!).getByTestId('tasks.row.status')).toHaveTextContent(/^Ticket: Begun$/);
-    expect(within(beta!).getByTestId('tasks.row.state')).not.toHaveTextContent(/In progress|Idle|Ready/);
+    expect(beta).toHaveAttribute('data-task', 'b');
+    expect(alpha).toHaveAttribute('data-task', 'a');
+    // the rows are the card table of the design (title, state, last activity): the ticket fields stand on the task's
+    // page and in the preview of the Tasks page, not in the row
+    for (const fact of ['status', 'urgency', 'person', 'topic'])
+      expect(within(alpha!).queryByTestId(`tasks.row.${fact}`)).toBeNull();
+    // the row's one state of the agent in the words of the design, never a ticket status
+    expect(within(beta!).getByTestId('tasks.row.state')).not.toHaveTextContent(/In progress|Idle|Ready|Begun/);
     expect(within(beta!).getByTestId('tasks.row.state')).toHaveAttribute('data-agent', 'working');
     // the task row is kept without the record; the record lives in the attention store
     expect(t.store.getState().tasks.tasks.b).not.toHaveProperty('attention');
     expect(t.store.getState().attention.rows.b!.agent_state).toBe('working');
-    expect(within(beta!).getByTestId('tasks.row.topic')).toHaveTextContent('Topic: Topic');
     // "Capture task" stands with the composer behind the one control "New task" of the landing page, which has no
     // filters: they are the sub-page's
     expect(screen.queryByTestId('tickets.capture.open')).toBeNull();

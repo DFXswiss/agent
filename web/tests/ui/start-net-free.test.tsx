@@ -16,7 +16,7 @@ import { setLog } from '../../src/core/store/slices/orgs';
 import { setPhase } from '../../src/core/store/slices/session';
 import { KIND } from '../../src/core/subscriptions/subscriptions';
 import { START_DEVICE_CAPACITY } from '../../src/core/monitoring/start-switch';
-import { DEVICE_CAPACITY_CHARTS, START_NET_FREE } from '../../src/core/work/features';
+import { DEVICE_CAPACITY_CHARTS, START_NET_FREE, WORK_MANAGEMENT } from '../../src/core/work/features';
 import { preloadScreens } from '../../src/ui/lazy/screen';
 import { START_MORE, START_TILES } from '../../src/ui/screens/home/NetFreeTasks';
 import { MORE_TILES, SUMMARY_TILES } from '../../src/ui/screens/home/Overview';
@@ -559,6 +559,56 @@ describe('the organization card of the start page', () => {
   });
 });
 
+describe('the card "My tasks" of the start page', () => {
+  /** The hub's counters of the organization: 7 tasks, 3 of them the reader's open ones. */
+  const counts = (total: number) => ({
+    by_status: { todo: 2, inProgress: 1, completed: 4 },
+    by_urgency: { low: 0, normal: 6, high: 0, urgent: 1 },
+    by_overview: { working: 1, waiting: 2, no_agent: 0 },
+    by_situation: { answer: 1, person: 0, merge: 1, decision: 0, stuck: 0, paused: 0, result: 0, todo: 0, working: 1 },
+    by_work_state: { merge: 1, waiting: 1, working: 1, noagent: 0, done: 4 },
+    done_today: 1,
+    total,
+  });
+
+  it('lists only the open tasks of the reader with the hub\'s "N open", while the hub can filter them', async () => {
+    const t = await world();
+    t.store.update('config', (config) => ({
+      ...config,
+      config: { ...config.config, features: { [START_NET_FREE]: true, [WORK_MANAGEMENT]: true } } as never,
+    }));
+    const asked: string[] = [];
+    t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, (_body, target) => {
+      asked.push(target);
+      return counts(target.includes('mine=1') ? 3 : 7);
+    });
+    start(t);
+    const count = await screen.findByTestId('home.card.mine.count');
+    expect(count).toHaveTextContent(/^3 open$/);
+    expect(count).toHaveAttribute('data-count', '3');
+    // the hub counts and lists the reader's open tasks (`mine=1` with the open statuses): the client adds nothing up
+    expect(asked.some((target) => target.includes('mine=1') && target.includes('query='))).toBe(true);
+    await waitFor(() =>
+      expect(
+        t.client.calls.some(
+          (call) => call.target.startsWith(`/v1/workgroups/${t.wg}/tasks?`) && /mine=1.*query=/.test(call.target),
+        ),
+      ).toBe(true),
+    );
+    expect(screen.getByTestId('home.card.mine.all')).toHaveAttribute('href', `/o/${t.org}/tasks?mine=1&open=1`);
+  });
+
+  it("lists every own task with the hub's number while the hub has work management off", async () => {
+    const t = await world();
+    t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () => counts(5));
+    start(t);
+    const count = await screen.findByTestId('home.card.mine.count');
+    expect(count).toHaveTextContent(/^5$/);
+    expect(t.client.calls.some((call) => call.target.includes('mine=1') && call.target.includes('query='))).toBe(false);
+    expect(screen.getByTestId('home.card.mine.all')).toHaveAttribute('href', `/o/${t.org}/tasks?mine=1`);
+  });
+});
+
 describe('the start page of net free as the owner tidied it up (2026-12-15)', () => {
   it('shows the overview of the tasks as the hub counted them, each number a link to its sub-page, and no task', async () => {
     const t = await world();
@@ -712,10 +762,11 @@ describe('the start page of net free as the owner tidied it up (2026-12-15)', ()
       element: <CollapseLocksProvider value={locks}>{page.element}</CollapseLocksProvider>,
     }));
     mount(t, pages, `/o/${t.org}`);
-    const alone = await screen.findByTestId('home.netfree.section');
-    expect(within(alone).getByRole('heading', { level: 2 })).toHaveTextContent(/^Model availability$/);
-    expect(screen.getByTestId('home.netfree.section.lock')).toHaveAccessibleName('Lock “Model availability”');
-    // the chart inside keeps its own title, which the section does not repeat
+    const alone = await screen.findByTestId('home.netfree.availability');
+    await screen.findByTestId('home.netfree.chart');
+    expect(alone).toHaveAccessibleName('Model availability');
+    expect(within(alone).getAllByRole('heading', { level: 2 })[0]).toHaveTextContent(/^Model availability$/);
+    // the chart inside keeps its own title, which the card does not repeat
     expect(within(alone).getAllByRole('heading', { name: 'Model availability' })).toHaveLength(1);
     expect(screen.queryByTestId('home.netfree.heading')).toBeNull();
     cleanup();
@@ -728,14 +779,14 @@ describe('the start page of net free as the owner tidied it up (2026-12-15)', ()
       } as never,
     }));
     mount(t, pages, `/o/${t.org}`, 'en', undefined, undefined, { watchMonitoring: () => () => undefined });
-    const section = await screen.findByTestId('home.netfree.section');
-    const heading = within(section).getByRole('heading', { level: 2 });
-    expect(heading).toContainElement(screen.getByTestId('home.netfree.heading'));
+    const section = await screen.findByTestId('home.netfree.availability');
+    const heading = screen.getByTestId('home.netfree.heading');
+    expect(section).toContainElement(heading);
+    expect(heading.tagName).toBe('H2');
     expect(heading).toHaveTextContent(/^Model availability$/);
-    expect(screen.getByTestId('home.netfree.section.lock')).toHaveAccessibleName('Lock “Model availability”');
   });
 
-  it('keeps the figure in sight when the chart is closed, and pins the chart per organization with its lock', async () => {
+  it('shows "Model availability" as the prototype\'s plain card: no collapse and no lock', async () => {
     const t = await world();
     const storage = new Map<string, string>();
     const locks = prefsCollapseLocks(
@@ -754,25 +805,22 @@ describe('the start page of net free as the owner tidied it up (2026-12-15)', ()
       })),
       `/o/${t.org}`,
     );
-    const section = await screen.findByTestId('home.netfree.section');
+    const card = await screen.findByTestId('home.netfree.availability');
     await screen.findByTestId('home.netfree.overview.figure.free');
-    // open as the start page shows its chart at once (ADR-1189), the figure in the row of the controls
-    expect(section).toHaveAttribute('data-open', 'true');
+    // a card of the design (radius 12, a 1 px line, the surface), the chart at once, the figure in the row of its
+    // controls (owner, 2026-12-15)
+    expect(card).toHaveClass('rounded-lg', 'border', 'border-gray-200', 'bg-white');
+    expect(within(card).getByTestId('home.netfree.chart')).toBeInTheDocument();
     expect(screen.getByTestId('home.netfree.chart.head')).toContainElement(
       screen.getByTestId('home.netfree.overview.figure.free'),
     );
-    expect(within(section).getByRole('heading', { level: 2 })).toContainElement(
-      screen.getByTestId('home.netfree.section.toggle'),
-    );
-    fireEvent.click(screen.getByTestId('home.netfree.section.toggle'));
-    expect(section).toHaveAttribute('data-open', 'false');
-    expect(screen.queryByTestId('home.netfree.chart')).toBeNull();
-    // the figure moves below the heading and stays in sight
-    expect(screen.getByTestId('home.netfree.overview.figure.free')).toBeVisible();
-    fireEvent.click(screen.getByTestId('home.netfree.section.lock'));
-    expect(locks.pin(orgSection(t.org, 'home.subscriptions'))).toBe('closed');
-    expect(locks.pin(orgSection('another-org', 'home.subscriptions'))).toBeNull();
-    expect(screen.getByTestId('home.netfree.section.toggle')).toHaveAttribute('aria-disabled', 'true');
+    // "AI subscriptions" in its head; no collapse control and no lock (the prototype's `PROTO.modelAvailability`)
+    expect(within(card).getByTestId('home.netfree.subscriptions')).toHaveAttribute('href', '/subscriptions');
+    expect(screen.queryByTestId('home.netfree.section')).toBeNull();
+    expect(screen.queryByTestId('home.netfree.section.toggle')).toBeNull();
+    expect(screen.queryByTestId('home.netfree.section.lock')).toBeNull();
+    expect(within(card).queryByRole('button', { name: /Lock/ })).toBeNull();
+    expect(locks.pin(orgSection(t.org, 'home.subscriptions'))).toBeNull();
   });
 });
 

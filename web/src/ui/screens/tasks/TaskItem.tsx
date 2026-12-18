@@ -44,6 +44,7 @@ import { useAppEnv } from '../../shell/context';
 import { AnalysisBadge } from '../../analysis/AnalysisBadge';
 import type { RowAttributes, RowProps } from '../../lists/WindowedList';
 import { ModeChips } from '../../modes/ModeChips';
+import { DIALOG_BUTTON, DialogActions, Sheet as Dialog } from '../../responsive/Sheet';
 import { MonitorChip } from '../../monitors/parts';
 import { knownPersonName } from '../../names/names';
 import { sameTitle, useOwner, useTitle } from './hooks';
@@ -511,10 +512,7 @@ function Fact({ label, children }: { readonly label: string; readonly children: 
  */
 export function TaskPreview({ item }: { readonly item: TaskItemData }) {
   const { t } = useI18n();
-  const noPr = useNoPr(item);
-  const label = useTaskLabel(item.row);
-  const { row, assignee = null, topic = null } = item;
-  const figures = item.figures ?? null;
+  const { row } = item;
   const headingId = `tasks-preview-${row.task_id}`;
   return (
     <aside
@@ -529,82 +527,131 @@ export function TaskPreview({ item }: { readonly item: TaskItemData }) {
         </h2>
         <RowState item={item} />
       </div>
-      <dl className="flex min-w-0 flex-col pb-2" data-testid="tasks.preview.facts">
-        {item.workgroup !== null && <Fact label={t('tasks.column.workgroup')}>{item.workgroup}</Fact>}
-        <Fact label={t('tasks.column.owner')}>
-          <span data-testid="tasks.row.owner">{item.owner ?? t('tasks.owner.unknown')}</span>
-        </Fact>
-        <Fact label={t('tasks.column.activity')}>
-          <TimeLabel at={parseTime(row.last_activity_at)} now={item.now} testId="tasks.preview.activity" />
-        </Fact>
-        <Fact label={t('tasks.preview.agent')}>
-          <AgentName
-            row={row}
-            ids={ROW_AGENT}
-            className="text-sm text-gray-900"
-            titled
-            handle={label?.kind !== 'handle'}
-          />
-          <ModeChips row={row} testId="tasks.row.modes" />
-          <MonitorChip row={row} testId="tasks.row.monitor" />
-          <AnalysisBadge row={row} testId="tasks.row.analysis" />
-        </Fact>
-        {label !== null ? (
-          // work management (ADR-906 section 10; WM-06): the ticket parts
-          <Fact label={t('tickets.field.status')}>
-            <TicketParts row={row} person={assignee} status testId="tasks.row.ticket" />
-          </Fact>
-        ) : (
-          <>
-            {/* the values in words under their names, as the prototype's facts ("Ticket status", "Urgency") */}
-            <Fact label={t('tickets.field.status')}>
-              <span data-testid="tasks.row.status" data-status={taskStatus(row)}>
-                {t(`tickets.status.${taskStatus(row)}`)}
-              </span>
-            </Fact>
-            <Fact label={t('tickets.field.urgency')}>
-              <span data-testid="tasks.row.urgency" data-urgency={taskUrgency(row)}>
-                {t(`tickets.urgency.${taskUrgency(row)}`)}
-              </span>
-            </Fact>
-            <Fact label={t('tickets.field.person')}>
-              <span data-testid="tasks.row.person" data-person={row.assignee_id}>
-                {assignee ?? t('tickets.person.none')}
-              </span>
-            </Fact>
-          </>
-        )}
-        <Fact label={t('tickets.field.topic')}>
-          <span data-testid="tasks.row.topic" data-topic={row.topic_id}>
-            {topic ?? t('tickets.topic.none')}
-          </span>
-        </Fact>
-        <Fact label={t('tasks.preview.created')}>
-          <TimeLabel at={parseTime(row.created_at)} now={item.now} testId="tasks.preview.created" />
-        </Fact>
-        {noPr !== null && (
-          <Fact label={t('tasks.preview.pull')}>
-            <Disclosure inline summary={<span className={NO_PR}>{t('tasks.no-pr')}</span>} testId="tasks.row.no_pr">
-              {noPr}
-            </Disclosure>
-          </Fact>
-        )}
-        {figures !== null && (
-          <Fact label={t(`tasks.order.${figures}`)}>
-            <RowFigures row={row} order={figures} inset={false} />
-          </Fact>
-        )}
-      </dl>
+      <PreviewFacts item={item} className="pb-2" />
       <div className="flex min-w-0 px-4 pb-4">
-        <Link
-          className="inline-flex min-h-11 items-center rounded bg-blue-700 px-4 text-sm font-medium text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 md:min-h-10"
-          to={`/o/${encodeURIComponent(item.org)}/t/${encodeURIComponent(row.task_id)}?tab=details`}
-          data-testid="tasks.preview.open"
-        >
+        <Link className={OPEN_TASK} to={taskDetails(item)} data-testid="tasks.preview.open">
           {t('tickets.capture.show')}
         </Link>
       </div>
     </aside>
+  );
+}
+
+/** The primary action "Open task" of the preview and of its dialog. */
+const OPEN_TASK =
+  'inline-flex min-h-11 items-center rounded bg-blue-700 px-4 text-sm font-medium text-white focus-visible:outline ' +
+  'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 md:min-h-10';
+
+/** The task's tab "Details", where "Open task" leads. */
+const taskDetails = (item: TaskItemData): string =>
+  `/o/${encodeURIComponent(item.org)}/t/${encodeURIComponent(item.row.task_id)}?tab=details`;
+
+/**
+ * The preview as a dialog (the prototype's `task-preview`): below 1100 px, where no preview stands beside the table, and
+ * on the board at every width, choosing a task opens it - the title as the dialog's title, the state, the same facts,
+ * then "Cancel" and "Open task" (`PROTO.dialogActions('Open task', { href })`).
+ */
+export function TaskPreviewDialog({ item, onClose }: { readonly item: TaskItemData; readonly onClose: () => void }) {
+  const { t } = useI18n();
+  const title =
+    item.title.status === 'verified'
+      ? item.title.text
+      : item.title.status === 'missing'
+        ? t('tasks.title.loading')
+        : t('tasks.title.unverifiable', { code: item.title.code });
+  return (
+    <Dialog title={title} testId="tasks.preview-dialog" onClose={onClose}>
+      <div className="flex min-w-0 flex-col gap-4" data-testid="tasks.preview" data-task={item.row.task_id}>
+        <RowState item={item} />
+        {/* the dialog's body has its own inset: the facts take none of their own */}
+        <PreviewFacts item={item} className="[&>div]:px-0" />
+      </div>
+      <DialogActions>
+        <button type="button" className={DIALOG_BUTTON} onClick={onClose} data-testid="tasks.preview-dialog.cancel">
+          {t('tickets.capture.cancel')}
+        </button>
+        <Link className={OPEN_TASK} to={taskDetails(item)} data-testid="tasks.preview.open">
+          {t('tickets.capture.show')}
+        </Link>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
+/** The facts of the preview, each with its name (`TaskPreview`, `TaskPreviewDialog`). */
+function PreviewFacts({ item, className }: { readonly item: TaskItemData; readonly className: string }) {
+  const { t } = useI18n();
+  const noPr = useNoPr(item);
+  const label = useTaskLabel(item.row);
+  const { row, assignee = null, topic = null } = item;
+  const figures = item.figures ?? null;
+  return (
+    <dl className={`flex min-w-0 flex-col ${className}`} data-testid="tasks.preview.facts">
+      {item.workgroup !== null && <Fact label={t('tasks.column.workgroup')}>{item.workgroup}</Fact>}
+      <Fact label={t('tasks.column.owner')}>
+        <span data-testid="tasks.row.owner">{item.owner ?? t('tasks.owner.unknown')}</span>
+      </Fact>
+      <Fact label={t('tasks.column.activity')}>
+        <TimeLabel at={parseTime(row.last_activity_at)} now={item.now} testId="tasks.preview.activity" />
+      </Fact>
+      <Fact label={t('tasks.preview.agent')}>
+        <AgentName
+          row={row}
+          ids={ROW_AGENT}
+          className="text-sm text-gray-900"
+          titled
+          handle={label?.kind !== 'handle'}
+        />
+        <ModeChips row={row} testId="tasks.row.modes" />
+        <MonitorChip row={row} testId="tasks.row.monitor" />
+        <AnalysisBadge row={row} testId="tasks.row.analysis" />
+      </Fact>
+      {label !== null ? (
+        // work management (ADR-906 section 10; WM-06): the ticket parts
+        <Fact label={t('tickets.field.status')}>
+          <TicketParts row={row} person={assignee} status testId="tasks.row.ticket" />
+        </Fact>
+      ) : (
+        <>
+          {/* the values in words under their names, as the prototype's facts ("Ticket status", "Urgency") */}
+          <Fact label={t('tickets.field.status')}>
+            <span data-testid="tasks.row.status" data-status={taskStatus(row)}>
+              {t(`tickets.status.${taskStatus(row)}`)}
+            </span>
+          </Fact>
+          <Fact label={t('tickets.field.urgency')}>
+            <span data-testid="tasks.row.urgency" data-urgency={taskUrgency(row)}>
+              {t(`tickets.urgency.${taskUrgency(row)}`)}
+            </span>
+          </Fact>
+          <Fact label={t('tickets.field.person')}>
+            <span data-testid="tasks.row.person" data-person={row.assignee_id}>
+              {assignee ?? t('tickets.person.none')}
+            </span>
+          </Fact>
+        </>
+      )}
+      <Fact label={t('tickets.field.topic')}>
+        <span data-testid="tasks.row.topic" data-topic={row.topic_id}>
+          {topic ?? t('tickets.topic.none')}
+        </span>
+      </Fact>
+      <Fact label={t('tasks.preview.created')}>
+        <TimeLabel at={parseTime(row.created_at)} now={item.now} testId="tasks.preview.created" />
+      </Fact>
+      {noPr !== null && (
+        <Fact label={t('tasks.preview.pull')}>
+          <Disclosure inline summary={<span className={NO_PR}>{t('tasks.no-pr')}</span>} testId="tasks.row.no_pr">
+            {noPr}
+          </Disclosure>
+        </Fact>
+      )}
+      {figures !== null && (
+        <Fact label={t(`tasks.order.${figures}`)}>
+          <RowFigures row={row} order={figures} inset={false} />
+        </Fact>
+      )}
+    </dl>
   );
 }
 
@@ -623,13 +670,29 @@ interface BoardCardProps {
   readonly item: TaskItemData;
   readonly position: number;
   readonly setsize: number;
+  /** Choosing the card shows its task in the preview dialog (the Tasks page's board, the prototype's `tasks-select`);
+   *  absent: the card is the link to the task. A stable function: the memo below does not compare it. */
+  readonly onSelect?: (task: string) => void;
 }
 
-/** One board card: the same loaded row, reduced to the facts the board needs. The card's link holds the title, the
- *  workgroup, the state and the owner; the last activity stands below it, a control of its own (C7). */
-function BoardCard({ item, position, setsize }: BoardCardProps) {
+/** One board card: the same loaded row, reduced to the facts the board needs. The card's link (or, with `onSelect`, its
+ *  button) holds the title, the workgroup, the state and the owner; the last activity stands below it, a control of its
+ *  own (C7). */
+function BoardCard({ item, position, setsize, onSelect }: BoardCardProps) {
   const { t } = useI18n();
   const activity = parseTime(item.row.last_activity_at);
+  const face = (
+    <>
+      <TaskTitle title={item.title} overview row={item.row} />
+      <span className="min-w-0 text-xs text-gray-600 [overflow-wrap:anywhere]">{item.workgroup}</span>
+      <RowState item={item} />
+      <CardTicket item={item} />
+      <span className="min-w-0 text-xs text-gray-600 [overflow-wrap:anywhere]">
+        {item.owner ?? t('tasks.owner.unknown')}
+      </span>
+    </>
+  );
+  const hit = `flex min-h-11 min-w-0 flex-col gap-2 rounded-lg px-4 pt-4 ${FOCUS}`;
   return (
     <div
       className={`flex min-w-0 flex-col rounded-lg border border-gray-200 bg-white ${FOCUS}`}
@@ -639,20 +702,22 @@ function BoardCard({ item, position, setsize }: BoardCardProps) {
       aria-setsize={setsize}
       aria-posinset={position}
     >
-      <Link
-        className={`flex min-h-11 min-w-0 flex-col gap-2 rounded-lg px-4 pt-4 ${FOCUS}`}
-        to={`/o/${encodeURIComponent(item.org)}/t/${encodeURIComponent(item.row.task_id)}?tab=details`}
-        data-testid="tasks.board.card"
-        data-task={item.row.task_id}
-      >
-        <TaskTitle title={item.title} overview row={item.row} />
-        <span className="min-w-0 text-xs text-gray-600 [overflow-wrap:anywhere]">{item.workgroup}</span>
-        <RowState item={item} />
-        <CardTicket item={item} />
-        <span className="min-w-0 text-xs text-gray-600 [overflow-wrap:anywhere]">
-          {item.owner ?? t('tasks.owner.unknown')}
-        </span>
-      </Link>
+      {onSelect === undefined ? (
+        <Link className={hit} to={taskDetails(item)} data-testid="tasks.board.card" data-task={item.row.task_id}>
+          {face}
+        </Link>
+      ) : (
+        <button
+          type="button"
+          className={`${hit} text-left`}
+          aria-haspopup="dialog"
+          onClick={() => onSelect(item.row.task_id)}
+          data-testid="tasks.board.card"
+          data-task={item.row.task_id}
+        >
+          {face}
+        </button>
+      )}
       <span className="flex min-w-0 justify-end px-4 pb-2 text-xs text-gray-600">
         <TimeLabel at={activity} now={item.now} testId="tasks.board.card.activity" />
       </span>

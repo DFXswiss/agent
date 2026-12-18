@@ -33,6 +33,7 @@
   "column.status": "Status",
   "column.owner": "Owner",
   "column.activity": "Letzte Aktivität",
+  "column.since": "Seit",
   "board.waiting": "Braucht eine Entscheidung",
   "board.working": "Läuft",
   "board.no_agent": "Kein Agent",

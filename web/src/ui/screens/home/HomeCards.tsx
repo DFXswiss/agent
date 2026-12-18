@@ -2,17 +2,24 @@
 // lists the client reads already: "Waiting for you" - the hub's attention list of what waits for the reader in this
 // organization (the situation `mine` of the tasks page, `core/attention/situation.ts`), its first ten tasks with the
 // way to all of them - and "My tasks" - the reader's own tasks of the organization, the hub's filter "My tasks"
-// (`mine=1`) of the task list over its readable workgroups, the ten with the newest activity first, with the way to the
-// Tasks page filtered by them. Both as the card table of the task list (title, workgroup, person, state, last activity).
+// (`mine=1`) of the task list over its readable workgroups, only the open ones while the hub can filter them (work
+// management on), the ten with the newest activity first, with the hub's number ("N open") and the way to the Tasks page
+// filtered by them. Both as the card table of the task list: title, workgroup, state and "Since" (since when the task
+// waits) for "Waiting for you", "Last activity" for "My tasks".
 import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { situationList } from '../../../core/attention/situation';
 import type { OrgState } from '../../../core/log/state';
 import type { Directory } from '../../../core/tasks/directory';
-import { filterKey, MINE } from '../../../core/tasks/filters';
+import { filterKey, MINE, withOpen } from '../../../core/tasks/filters';
+import { formatNumber } from '../../../core/i18n';
 import { readableWorkgroups } from '../../../core/tasks/overview';
+import { workManagementOn } from '../../../core/work/features';
 import { OVERVIEW_LIMIT } from '../../calm/Overview';
+import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import { useAppEnv } from '../../shell/context';
+import { useTaskCounts } from '../tasks/TaskCounters';
 import { TaskTable } from '../tasks/TaskTable';
 import { AttentionGroup } from './AttentionGroup';
 
@@ -35,12 +42,27 @@ export const HEAD_PRIMARY =
 
 /** The list key of "My tasks" (the hub resolves the reader of the request). */
 const MINE_KEY = filterKey({ mine: MINE });
+/** "My tasks" open only (the prototype's `myOpen`): the hub's query of the open statuses, which it takes only while it
+ *  has work management on (`withOpen`). */
+const MINE_OPEN_KEY = withOpen(MINE_KEY, true);
 
 export function HomeCards({ org, state, userId, directory, now }: HomeCardsProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const { app } = useAppEnv();
   const waiting = situationList('mine', userId, now);
   const wgs = useMemo(() => readableWorkgroups(state, userId), [state, userId]);
   const tasks = `/o/${encodeURIComponent(org)}/tasks`;
+  // only the open ones while the hub can filter them (work management on); without it every own task, as before
+  const openOnly = useStore(workManagementOn, app.store);
+  const mineKey = openOnly ? MINE_OPEN_KEY : MINE_KEY;
+  // the hub's number of them (rule E-58: never a count of the loaded rows), "N open" as the prototype's head
+  const { counts } = useTaskCounts([org], mineKey, [], wgs);
+  const mineCount =
+    counts === null
+      ? null
+      : openOnly
+        ? t('home.org.open', { count: formatNumber(counts.total, locale) })
+        : formatNumber(counts.total, locale);
   return (
     <>
       <AttentionGroup
@@ -66,10 +88,19 @@ export function HomeCards({ org, state, userId, directory, now }: HomeCardsProps
           <h2 id="home-card-mine" className="min-w-0 text-lg font-bold tracking-tight">
             {t('home.card.mine')}
           </h2>
+          {mineCount !== null && (
+            <span
+              className="font-mono text-xs text-gray-500"
+              data-testid="home.card.mine.count"
+              data-count={counts!.total}
+            >
+              {mineCount}
+            </span>
+          )}
           <span className="ml-auto flex items-center gap-2">
             <Link
               className="inline-flex min-h-11 items-center rounded px-2 text-sm font-medium text-gray-700 hover:bg-gray-100 md:min-h-8"
-              to={`${tasks}?mine=1`}
+              to={openOnly ? `${tasks}?mine=1&open=1` : `${tasks}?mine=1`}
               data-testid="home.card.mine.all"
             >
               {t('home.all-tasks')}
@@ -81,7 +112,7 @@ export function HomeCards({ org, state, userId, directory, now }: HomeCardsProps
             org={org}
             listId="tasks.overview"
             wgs={wgs}
-            state={MINE_KEY}
+            state={mineKey}
             showWorkgroup
             limit={OVERVIEW_LIMIT}
             layout="list"

@@ -10,7 +10,9 @@
 //   active ones as chips, the one "Reset" – and the windowed list with "Load more". Its filters and order stand in the
 //   query of its address, the search text in the fragment.
 //
-// Both are the shared task table (`TaskTable.tsx`, also used by the task overview of the organization). A workgroup
+// Both are the shared task table (`TaskTable.tsx`, also used by the task overview of the organization), its rows the
+// card table of the DFX Work design (`TaskCardTable`: title, state, last activity; each title the link to its task). A
+// workgroup
 // the user cannot read is "not found" (existence is not revealed, 03-api.md section 1).
 import { type ReactNode, useMemo } from 'react';
 import { Link, useParams } from 'react-router-dom';
@@ -170,6 +172,8 @@ export function TaskListScreen() {
           org={org}
           wgs={[wg]}
           state={null}
+          // the card table of the DFX Work design, as the Tasks page (title, state, last activity: one workgroup)
+          layout="list"
           limit={OVERVIEW_LIMIT}
           empty={<p className="text-gray-600">{t('tasks.empty')}</p>}
         />
@@ -253,6 +257,7 @@ function AllTasks({ org, wg, name }: { readonly org: string; readonly wg: string
             search={search}
             githubOrg={tickets.githubOrg}
             githubRepo={tickets.githubRepo}
+            layout="list"
             empty={
               filtered ? (
                 <p className="text-gray-700">{t('tasks.overview.no-match')}</p>

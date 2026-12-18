@@ -8,7 +8,7 @@
 // each for the list (`useRowInfo` plus the attention map); rows are memoized on their content. The title search loads
 // at most `SCAN_PAGES` further pages per request and then says how many tasks were searched (`scan.ts`); "My tasks" is
 // a hub filter of the list key (`core/tasks/filters.ts`), complete without a scan.
-import { type ReactNode, type RefObject, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { type ReactNode, type RefObject, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { formatNumber } from '../../../core/i18n';
 import type { ListId } from '../../../core/lists/ids';
 import { TASK_STATES } from '../../../core/tasks/countdown';
@@ -48,6 +48,7 @@ import {
   type TaskItemData,
   taskKey,
   TaskPreview,
+  TaskPreviewDialog,
   taskRowAttributes,
 } from './TaskItem';
 import type { AppSession } from '../../../core/account/session';
@@ -528,8 +529,14 @@ export function TaskTable({
   // the preview beside the table from 1100 px (the Tasks page): the chosen task, else the first row
   const large = useLarge();
   const [chosen, setChosen] = useState<string | null>(null);
-  const withPreview = preview && large && items.length > 0;
+  const withPreview = preview && large && items.length > 0 && layout === 'list';
   const current = items.find((item) => item.row.task_id === chosen) ?? items[0];
+  // below 1100 px, and on the board at every width, choosing a task opens the preview as a dialog (the prototype's
+  // `tasks-select`: `if (board || narrow) PROTO._openDialog = 'task-preview'`); nothing is preselected for it
+  const [dialogTask, setDialogTask] = useState<string | null>(null);
+  const inDialog = preview && (layout === 'board' || !large);
+  const dialogItem = dialogTask === null ? undefined : items.find((item) => item.row.task_id === dialogTask);
+  const closeDialog = useCallback(() => setDialogTask(null), []);
   return (
     <div
       ref={table}
@@ -604,7 +611,9 @@ export function TaskTable({
           hasMore={paging && view.binding !== null}
           loading={view.busy}
           onLoadMore={() => void loadOverviewMore(app.tasks, query)}
-          renderWindow={(shown, context) => <TaskBoard items={shown} {...context} />}
+          renderWindow={(shown, context) => (
+            <TaskBoard items={shown} {...context} {...(inDialog && { onSelect: setDialogTask })} />
+          )}
         />
       ) : group !== null ? (
         <GroupedRows
@@ -655,6 +664,7 @@ export function TaskTable({
                 card={card}
                 testId="tasks.card-table"
                 {...(withPreview && { selected: current?.row.task_id ?? null, onSelect: setChosen })}
+                {...(inDialog && { onSelect: setDialogTask })}
               />
             )}
           />
@@ -679,6 +689,7 @@ export function TaskTable({
         />
       )}
       {limit === undefined && filtering && view.status === 'ready' && view.code === null && <ScanStatus scan={scan} />}
+      {inDialog && dialogItem !== undefined && <TaskPreviewDialog item={dialogItem} onClose={closeDialog} />}
     </div>
   );
 }
@@ -700,10 +711,13 @@ export function TaskBoard({
   items,
   from,
   setsize,
+  onSelect,
 }: {
   readonly items: readonly TaskItemData[];
   readonly from: number;
   readonly setsize: number;
+  /** Choosing a card opens its task in the preview dialog (the Tasks page); absent: each card links to its task. */
+  readonly onSelect?: (task: string) => void;
 }) {
   const { t } = useI18n();
   const wide = useWide();
@@ -765,6 +779,7 @@ export function TaskBoard({
                       item={item}
                       position={positions.get(item.row.task_id)!}
                       setsize={setsize}
+                      {...(onSelect !== undefined && { onSelect })}
                     />
                   ))
               )}
