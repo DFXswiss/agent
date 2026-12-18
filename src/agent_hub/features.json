@@ -241,6 +241,14 @@
         "local": false
       }
     },
+    "hub_pr_orchestration": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
+    },
     "merge_criteria_hub": {
       "environments": {
         "dev": false,

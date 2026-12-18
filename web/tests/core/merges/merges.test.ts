@@ -399,6 +399,22 @@ describe('calls', () => {
       client.on(`GET /v1/workgroups/${WG}/merge-grants`, () => answer);
       await expect(listGrants(context(client), WG)).rejects.toThrow('unavailable');
     }
+    for (const answer of [{ requests: [] }, { requests: 'x', cut: false }, { requests: ['x'], cut: false }]) {
+      client.on(`GET /v1/workgroups/${WG}/merge-requests`, () => answer);
+      await expect(listRequests(context(client), WG)).rejects.toThrow('unavailable');
+    }
+    client.on(`GET /v1/workgroups/${WG}/merge-grants`, () => ({ grants: ['x'], cut: false }));
+    await expect(listGrants(context(client), WG)).rejects.toThrow('unavailable');
+    // every state of the hub's row is read, a missing read time is null, and any other state is refused
+    for (const state of ['merged', 'closed']) {
+      client.on(`GET /v1/orgs/${ORG}/pulls/DFXswiss/agent/42`, () => row({ state }));
+      expect((await loadTarget(context(client), ORG, WG, 'DFXswiss/agent', 42)).state).toBe(state);
+    }
+    const { read_at: _read, ...unread } = row();
+    client.on(`GET /v1/orgs/${ORG}/pulls/DFXswiss/agent/42`, () => unread);
+    expect((await loadTarget(context(client), ORG, WG, 'DFXswiss/agent', 42)).readAt).toBeNull();
+    client.on(`GET /v1/orgs/${ORG}/pulls/DFXswiss/agent/42`, () => row({ state: 'draft' }));
+    await expect(loadTarget(context(client), ORG, WG, 'DFXswiss/agent', 42)).rejects.toThrow('unavailable');
   });
 
   it('names the reason of a refusal', () => {
