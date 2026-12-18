@@ -442,15 +442,17 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - On `develop` 2c4f35f the request took 13.6 ms beside a pass over 21 links, 34.7 ms over 101 and 118.9 and 127.5 ms over 401 (its `FOR KEY SHARE` 106.9 and 116.8 ms).
 - With #1669, where each link is a transaction of its own, 10.4, 11.3, 14.1 and 11.9 ms, and in `tests/platform/hub/contexts/test_untold_pass_timing.py` (401 links, five passes) slowest 8.6 and 11.0 ms in two runs, no `hub.statement` line.
 - Repair of that lock wait: #1669 (open on 2026-12-18); the pass itself takes longer (616 to 637 ms over 401 links instead of 124 to 134 ms), outside any request.
-- A fix-order outcome or a setting that changes nothing (#1679): a repeated `handed`, any outcome of an order that is no longer open and the setting a pull request has already took the pull request's decision row and the order `FOR UPDATE`, a write of the transaction, so their commit waited for one flush of the write-ahead log although nothing changed;
-  #1679 answers them from a read without a lock.
-- Measured by #1679 at the hub (the timer of the auto-fix timing test) at its volume, 200 requests per cell after 20, on a work VM with 4 cores, PostgreSQL 16 on a device-mapper `delay` device (3 ms per write, 10 ms per flush: a synchronous commit 13 ms) and on the VM's own disk;
-  slowest, p99 and median in ms, then transactions with a write per request (the replay nonce's, which waits for no flush, included), statements and the time of the request's COMMITs (median).
+- A fix-order outcome or a setting that changes nothing (#1679): a repeated `handed`, any outcome of an order that is no longer open and the setting a pull request has already.
+- They took the pull request's decision row and the order `FOR UPDATE`, a write of the transaction, so their commit waited for one flush of the write-ahead log although nothing changed; #1679 answers them from a read without a lock.
+- Measured by #1679 at the hub (the timer of the auto-fix timing test) at its volume, 200 requests per cell after 20, on a work VM with 4 cores.
+- The disks: PostgreSQL 16 on a device-mapper `delay` device (3 ms per write, 10 ms per flush: a synchronous commit 13 ms) and on the VM's own disk.
+- The figures: slowest, p99 and median in ms, then transactions with a write per request (the replay nonce's, which waits for no flush, included), statements and the time of the request's COMMITs (median).
 - Repeated `handed` on the slow disk: 31.4, 31.1, 19.1 before, 6.1, 6.0, 3.7 after; 2 transactions with a write before, 1 after (the nonce's); 21 statements before, 16 after; COMMITs 13.8 ms before, 0.19 ms after; on the own disk 7.1, 7.0, 4.9 before, 5.2, 5.1, 3.7 after.
 - `taken` of an order that is no longer open on the slow disk: 29.7, 29.3, 18.6 before, 4.7, 4.6, 3.4 after; on the own disk 7.6, 6.7, 5.0 before, 5.0, 4.7, 3.0 after; the same transactions and statements as the repeated `handed`.
 - `PUT .../auto-fix` with the setting it has on the slow disk: 38.6, 33.3, 19.1 before, 6.9, 5.7, 4.3 after; 2 transactions with a write before, 1 after; 21 statements before, 17 after; on the own disk 8.5, 8.2, 5.8 before, 5.4, 5.2, 3.9 after.
-- Unchanged by #1679, one necessary durable commit each: the first `handed` (slow disk 33.1, 32.9, 20.1 before, 30.7, 30.7, 19.0 after), a `PUT .../auto-fix` that changes the setting (95.9, 37.6, 19.1 before, 32.8, 30.0, 19.3 after;
-  the 95.9 ms request's COMMIT took 90.7 ms, a flush of the disk) and `POST /v1/device/pr-watch`, which writes the time of every report it receives (`checked_at`, `polled_at`; 32.6, 30.8, 18.9 before, 29.7, 20.5, 18.1 after).
+- Unchanged by #1679, one necessary durable commit each: the first `handed` (slow disk 33.1, 32.9, 20.1 before, 30.7, 30.7, 19.0 after).
+- Likewise a `PUT .../auto-fix` that changes the setting (95.9, 37.6, 19.1 before, 32.8, 30.0, 19.3 after; the 95.9 ms request's COMMIT took 90.7 ms, a flush of the disk).
+- Likewise `POST /v1/device/pr-watch`, which writes the time of every report it receives (`checked_at`, `polled_at`; 32.6, 30.8, 18.9 before, 29.7, 20.5, 18.1 after).
 
 ### V18
 

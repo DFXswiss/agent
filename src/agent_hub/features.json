@@ -235,7 +235,7 @@
     },
     "merge_executor": {
       "environments": {
-        "dev": false,
+        "dev": true,
         "stg": false,
         "prd": false,
         "local": false
