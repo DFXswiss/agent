@@ -186,8 +186,23 @@ def read_repo(client: Client, org: str, repo: str, layout: Layout) -> dict[str, 
     return out
 
 
+def read_outage_team(client: Client, org: str, slug: str) -> dict[str, Any]:
+    """The outage team as GitHub knows it: its ID and its members, never a list a person typed."""
+    if not REPO_NAME.match(slug):
+        raise ValueError(f"not a team slug: {slug!r}")
+    return {
+        "slug": slug,
+        "team": client.get(f"/orgs/{org}/teams/{slug}").record(),
+        "members": client.pages(f"/orgs/{org}/teams/{slug}/members").record(),
+    }
+
+
 def inventory(
-    client: Client, org: str = ORG, repos: Sequence[str] = PUBLIC_REPOS, layout: Layout | None = None
+    client: Client,
+    org: str = ORG,
+    repos: Sequence[str] = PUBLIC_REPOS,
+    layout: Layout | None = None,
+    outage_team: str | None = None,
 ) -> dict[str, Any]:
     shape = layout or Layout()
     return {
@@ -195,6 +210,7 @@ def inventory(
         "org": org,
         "authenticated": client.authenticated,
         "organization": read_org(client, org),
+        "outage_team": read_outage_team(client, org, outage_team) if outage_team else None,
         "repositories": {repo: read_repo(client, org, repo, shape) for repo in repos},
     }
 
@@ -217,13 +233,42 @@ class Finding:
 class Target:
     """The target's identities, and the rulesets an owner exported on GitHub per repository (by ID and by name).
 
-    `outage_admins` are the logins of the outage team's members: they keep their role, and they are the only people
-    who may be organization owners, since an owner's role on a repository cannot be lowered."""
+    `outage_admins` are the logins of the outage team's members as the inventory read them (`target_of`): they keep
+    their role, and they are the only people who may be organization owners, since an owner's role on a repository
+    cannot be lowered."""
 
     hub_app_id: int | None = None
     outage_team_id: int | None = None
     exports: Mapping[str, Mapping[str, Mapping[str, Any]]] = field(default_factory=dict)
     outage_admins: frozenset[str] = frozenset()
+
+
+OUTAGE_MAX = 2
+"""The outage team has at most this many members (target point 7 of the runbook)."""
+
+
+def target_of(
+    snapshot: Mapping[str, Any], hub_app_id: int | None, exports: Mapping[str, Mapping[str, Mapping[str, Any]]]
+) -> Target:
+    """The target with the outage team's ID and members from the snapshot; an unreadable team gives none of them."""
+    entry = snapshot.get("outage_team") or {}
+    team = _data(entry["team"]) if entry else None
+    members = _data(entry["members"]) if entry else None
+    if team is None or members is None:
+        return Target(hub_app_id, None, exports)
+    return Target(hub_app_id, int(team["id"]), exports, frozenset(str(p.get("login")) for p in members))
+
+
+def _judge_outage(snapshot: Mapping[str, Any]) -> list[Finding]:
+    entry = snapshot.get("outage_team")
+    if not entry:
+        return []
+    if entry["team"].get("unreadable") or entry["members"].get("unreadable"):
+        return [Finding("org", "outage_team_unreadable", str(entry.get("slug")), "admin read (Members: read)")]
+    size = len(entry["members"]["data"])
+    if size > OUTAGE_MAX:
+        return [Finding("org", "outage_team_too_large", f"{size} members", f"owner keeps at most {OUTAGE_MAX}")]
+    return []
 
 
 def _data(record: Mapping[str, Any]) -> Any:
@@ -237,6 +282,7 @@ def _rule_types(rules: Iterable[Mapping[str, Any]]) -> list[str]:
 def judge(snapshot: Mapping[str, Any], target: Target) -> list[Finding]:
     """Every gap between a snapshot and the target of the runbook; an unreadable fact is a gap of its own."""
     found = _judge_org(snapshot["organization"])
+    found.extend(_judge_outage(snapshot))
     owners = {str(person.get("login")) for person in _data(snapshot["organization"]["admins"]) or []}
     found.extend(
         Finding("org", "owner_not_outage_admin", login, "owner keeps only the outage administrators as owners")
@@ -513,14 +559,14 @@ def main(argv: Sequence[str] | None = None, opener: Opener | None = None) -> int
     sub = parser.add_subparsers(dest="command", required=True)
     inv = sub.add_parser("inventory")
     inv.add_argument("--out", type=Path, required=True)
+    inv.add_argument("--outage-team", help="the slug of the outage team; its ID and members are read from GitHub")
     fnd = sub.add_parser("findings")
     fnd.add_argument("snapshot", type=Path)
     fnd.add_argument("--ruleset-export", type=Path, help="<dir>/<repo>/*.json exported on GitHub by an owner")
-    fnd.add_argument("--outage-admin", action="append", default=[], help="a login of the outage team")
     pln = sub.add_parser("plan")
+    pln.add_argument("--outage-team-id", type=int)
     for command in (fnd, pln):
         command.add_argument("--hub-app-id", type=int)
-        command.add_argument("--outage-team-id", type=int)
     for command in (inv, pln):
         command.add_argument("--repo", action="append", help="a repository of the mandate (default: the public ones)")
         command.add_argument("--no-staging", action="append", default=[], help="a repository without staging")
@@ -531,8 +577,7 @@ def main(argv: Sequence[str] | None = None, opener: Opener | None = None) -> int
     if args.command == "findings":
         snapshot = json.loads(args.snapshot.read_text(encoding="utf-8"))
         exports = load_exports(args.ruleset_export) if args.ruleset_export else {}
-        target = Target(args.hub_app_id, args.outage_team_id, exports, frozenset(args.outage_admin))
-        findings = judge(snapshot, target)
+        findings = judge(snapshot, target_of(snapshot, args.hub_app_id, exports))
         for finding in findings:
             print(finding.line())
         return 1 if findings else 0
@@ -546,7 +591,7 @@ def main(argv: Sequence[str] | None = None, opener: Opener | None = None) -> int
         print("\n".join(plan(repos, args.hub_app_id, args.outage_team_id, layout)))
         return 0
     client = Client(os.environ.get("GITHUB_TOKEN") or None, opener)
-    snapshot = inventory(client, ORG, repos, layout)
+    snapshot = inventory(client, ORG, repos, layout, args.outage_team)
     args.out.write_text(json.dumps(snapshot, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(f"{len(client.calls)} reads, snapshot {args.out}")
     return 0

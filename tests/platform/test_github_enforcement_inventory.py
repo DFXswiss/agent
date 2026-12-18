@@ -200,6 +200,37 @@ def test_only_the_outage_administrators_may_be_owners_and_keep_their_roles() -> 
     assert "team_write" in codes(snapshot_of({}), other_team)
 
 
+def test_the_outage_team_and_its_members_come_from_github_never_from_a_typed_list() -> None:
+    routes = {
+        "/orgs/example/teams/outage": (200, {"id": TEAM, "slug": "outage"}),
+        "/orgs/example/teams/outage/members": (200, [{"login": "owner"}, {"login": "outage-member"}]),
+    }
+    snapshot = m.inventory(m.Client(None, fake(routes, [])), "example", [], None, "outage")
+    target = m.target_of(snapshot, HUB_APP, {})
+    assert (target.outage_team_id, target.outage_admins) == (TEAM, frozenset({"owner", "outage-member"}))
+    assert m._judge_outage(snapshot) == []
+    with pytest.raises(ValueError, match="not a team slug"):
+        m.read_outage_team(m.Client(None, fake({}, [])), "example", "../x")
+
+
+def test_an_unreadable_missing_or_large_outage_team_is_a_finding() -> None:
+    unreadable = m.inventory(m.Client(None, fake({}, [])), "example", [], None, "outage")
+    assert m.target_of(unreadable, HUB_APP, {}) == m.Target(HUB_APP, None, {})
+    found = {f.code for f in m.judge(unreadable, m.target_of(unreadable, HUB_APP, {}))}
+    assert {"outage_team_unreadable", "outage_team_missing"} <= found
+    missing = snapshot_of({})
+    assert m.target_of({**missing, "outage_team": None}, HUB_APP, {}).outage_team_id is None
+    large = {
+        **missing,
+        "outage_team": {
+            "slug": "outage",
+            "team": ok({"id": TEAM}),
+            "members": ok([{"login": "a"}, {"login": "b"}, {"login": "c"}]),
+        },
+    }
+    assert [(f.code, f.detail) for f in m._judge_outage(large)] == [("outage_team_too_large", "3 members")]
+
+
 def test_an_update_ruleset_that_misses_a_branch_is_a_finding() -> None:
     rules = {
         "develop": ok([{"type": "pull_request", "ruleset_id": 1}]),
@@ -411,7 +442,8 @@ def test_the_script_runs_as_a_program(monkeypatch: pytest.MonkeyPatch, tmp_path:
 
 def test_main_runs_every_command(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     out = tmp_path / "snapshot.json"
-    assert m.main(["inventory", "--out", str(out), "--repo", "docs"], fake({}, [])) == 0
+    assert m.main(["inventory", "--out", str(out), "--repo", "docs", "--outage-team", "outage"], fake({}, [])) == 0
+    assert json.loads(out.read_text())["outage_team"]["slug"] == "outage"
     assert json.loads(out.read_text())["schema"] == "github-enforcement-inventory/v1"
     assert m.main(["findings", str(out)]) == 1
     assert "hub_app_missing" in capsys.readouterr().out

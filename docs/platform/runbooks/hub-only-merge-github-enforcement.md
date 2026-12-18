@@ -16,8 +16,9 @@ It changes none of them.
 `scripts/github_enforcement_inventory.py` reads and never writes: its client has one method, `get`, and sends `GET` only.
 
 - `inventory --out <file>` reads the organization and the public repositories into one JSON snapshot, anonymously or with `GITHUB_TOKEN`; each `--repo` adds a repository, `--no-staging` and `--main-only` name its branches.
-- `findings <file> [--ruleset-export <dir>] [--hub-app-id N] [--outage-team-id N] [--outage-admin LOGIN ...]` lists every gap to the target below, one line per gap with the least action that clears it, and exits 1 while any gap is left.
-- The findings leave the outage team and its members out of the Triage move, judge organization owners once (only outage administrators may stay owners, since an owner's role on a repository cannot be lowered), and check per protected branch that the active update ruleset covers it.
+- `inventory --outage-team <slug>` also reads the outage team's ID and members from GitHub; the tool never takes them from a typed list.
+- `findings <file> [--ruleset-export <dir>] [--hub-app-id N]` lists every gap to the target below, one line per gap with the least action that clears it, and exits 1 while any gap is left.
+- The findings report an outage team that is missing, unreadable or larger than two members, leave the team and the members the inventory read out of the Triage move, judge organization owners once (only outage administrators may stay owners, since an owner's role on a repository cannot be lowered), and check per protected branch that the active update ruleset covers it.
 - `plan --hub-app-id N --outage-team-id N` prints the update ruleset of every repository as `gh api` commands marked as a dry run; without both IDs it prints `BLOCKED`.
 - `scan <dir>` is a heuristic over the workflow files of local clones: it names workflows that look like they push a ref, merge, approve or run on `pull_request_target`, and a person still reads every workflow.
 
