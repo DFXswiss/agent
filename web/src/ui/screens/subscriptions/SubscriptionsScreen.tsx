@@ -2,22 +2,21 @@
 // and the one place of the subscriptions in the app (rule E-61, ADR-642), as a calm page with its full list
 // (ADR-796):
 //
-// - `/subscriptions` (`SubscriptionsScreen`), the landing page: the figures first – how many subscriptions, how many
-//   of "DFX Workspace" are usable now, its "net x % free", how many ask their owner to act, the next release and how
-//   many are only to look at –, then, open at the top (owner, 2026-12-11: "Die Diagramme sind ja das Spannende. Die
-//   müssen nach oben."; one below the other in the full width on one time axis, below one row with the range and the
-//   preview), the course of "net x% free" over time (`FreeChart`, ADR-091
-//   section 3c: one line per category and provider, with the preview, ADR-091 section 3d) and the token use per hour
-//   as bars over the range of its switch (`TokenUseChart`: the whole workspace with `workspace_usage`, ADR-896 section 8;
-//   else `HoursChart`, SUB-HOURS), both in one collapsible monitoring section with its lock (`calm/Disclosure.tsx`):
-//   open as decided, opened again by itself while "Usable now" or "Action needed" is red (`countsNeedAttention`),
-//   the figures above it always in sight. Below them only the subscriptions that ask their
-//   owner for a login or a check (exactly the ones "Action needed" counts, the page's rows whose key the hub names in
-//   `owner_requests`: the first three in the open, the next ten behind a closed line of their own and, for more,
-//   "Show all {n}" to `/subscriptions/all?waiting=1`, the full list of exactly them), and the list itself closed behind
-//   one line "Show subscriptions (n)" (`?list=1` opens it: at most ten subscriptions, the least free first – the hub's
-//   order –, one line each, `OverviewRow`: name, usable or not, the share left as a bar, the time to its reset) with
-//   the way to the full list beside it. `?charts=1` of older links is ignored. Below the heading, while the hub has
+// - `/subscriptions` (`SubscriptionsScreen`), the landing page as the prototype's: the card "Model availability" with
+//   the time of the hub's figures, "Fable only" and "Who used how much" as its tools, the hub's free share of "DFX
+//   Workspace" as its head figure ("52% free") with its meter, how many of its subscriptions are usable now and the
+//   next release, one row per category (`SectionList`), then, open (owner, 2026-12-11: "Die Diagramme sind ja das
+//   Spannende."), below one row with the range and the preview the course of "net x% free" over time (`FreeChart`,
+//   ADR-091 section 3c: one line per category and provider, with the preview, ADR-091 section 3d) and beside it from
+//   `lg` the token use per hour over the same range (`TokenUseChart`: the whole workspace with `workspace_usage`,
+//   ADR-896 section 8; else `HoursChart`, SUB-HOURS), both in one collapsible monitoring section with its lock
+//   (`calm/Disclosure.tsx`), opened again by itself while the figures need attention (`countsNeedAttention`). Below it
+//   the card table "Subscriptions" (`useOverviewColumns`): every subscription once, the least free first (the hub's
+//   order) until a head orders the rows the page holds, the first ten and "Show all {n}"; a subscription that asks its
+//   owner for a login or a check says so in its row as a ring with its word, with its action in the row's menu, and the
+//   card's head holds the search over the names (`?subq=`), the way to the full list of exactly the waiting ones
+//   (`/subscriptions/all?waiting=1`, the hub's number of them) and "Add subscription". `?charts=1` and `?list=` of
+//   older links are ignored. Below the heading, while the hub has
 //   the pause by urgency on, one line with how many tasks it holds now per organization and its thresholds
 //   (`UrgencyHoldsLine`, ADR-1148 section 7.3).
 // - `/subscriptions/all` (`SubscriptionsAllScreen`), the full list in the shell of every full list (`FullListPage`
@@ -54,7 +53,8 @@
 // (`GET /v1/me/subscriptions/usage`), only the hub's hourly sums of the bar chart (`HoursChart`).
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
-import { formatEventTime, formatNumber, localTimeZone } from '../../../core/i18n';
+import { formatNumber } from '../../../core/i18n';
+import { formatPercent } from '../../../core/monitoring/units';
 import { Card } from '../../calm/Card';
 import {
   countsNeedAttention,
@@ -75,15 +75,24 @@ import { Disclosure } from '../../calm/Disclosure';
 import type { FilterDef } from '../../calm/FilterBar';
 import { useChartCode } from '../../charts/Chart';
 import { FullListPage, type ListView, type SortChoice } from '../../calm/FullListPage';
-import { type Figure, Overview, OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
+import { OVERVIEW_LIMIT } from '../../calm/Overview';
+import { Meter } from '../../calm/Meter';
+import { ResponsiveTable } from '../../calm/ResponsiveTable';
+import { useTableSort } from '../../calm/useTableSort';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { useQueryParam } from '../../calm/useQuery';
 import { WindowedList } from '../../lists/WindowedList';
-import { NetFreeChart, useFreeFigure, useSubscriptionsRead } from '../../subscriptions/NetFree';
+import { NetFreeChart, useSubscriptionsRead } from '../../subscriptions/NetFree';
 import { SubscriptionLogin } from '../../subscriptions/SubscriptionLogin';
 import { SubscriptionsLoadState } from '../../subscriptions/LoadState';
 import { type OnLogin, SectionList, shownEntries, useOwnerNames } from '../../subscriptions/ProviderList';
-import { overviewAttributes, type OverviewEntry, overviewKey, OverviewRow } from '../../subscriptions/SubscriptionRows';
+import {
+  overviewAttributes,
+  type OverviewEntry,
+  overviewKey,
+  OverviewRow,
+  useOverviewColumns,
+} from '../../subscriptions/SubscriptionRows';
 import { OwnerNames, useTexts } from '../../subscriptions/texts';
 import { UrgencyHoldsLine } from '../../subscriptions/UrgencyHolds';
 import { type TokenUse, TokenUseChart, useTokenUse } from '../../subscriptions/WorkspaceHoursChart';
@@ -92,9 +101,6 @@ import { PAGE, PageHead } from '../../calm/Page';
 
 const MAIN = PAGE;
 const LINK = 'inline-flex min-h-11 items-center text-sm font-medium text-blue-800 hover:underline';
-/** The most subscriptions that need an action standing in the open below the charts, to keep the page short (ADR-796
- *  section 8 point 5); further ones are behind the closed line of the waiting list, in the hub's order. */
-const ACTING_LIMIT = 3;
 /** The key of the switch "Fable" in the address. */
 const FABLE_KEY = 'fable';
 /** The key of the waiting ones in the address: on `/subscriptions` the closed line of the waiting list opened, on
@@ -179,7 +185,7 @@ type PageState = ReturnType<typeof useSubscriptionsPage>;
 function FableSwitch({ state }: { readonly state: PageState }) {
   const { t } = useTexts();
   return (
-    <label className="flex min-h-11 items-center gap-2">
+    <label className="flex min-h-11 items-center gap-2 text-sm text-gray-700">
       <input
         type="checkbox"
         checked={state.fable}
@@ -247,42 +253,51 @@ function Figures({
   readonly asking: readonly string[] | null;
 }) {
   const { t, locale } = useTexts();
-  const free = useFreeFigure();
   const { now } = state;
   const counts = overviewCounts(found, variant, asking);
   const { workspace } = counts;
   const release = workspace?.nextRelease ?? null;
+  const headline = workspace?.headline ?? null;
   const count = (value: number) => formatNumber(value, locale);
-  const figures: Figure[] = [
-    { id: 'all', label: t('subscriptions.figure.all'), value: count(counts.all) },
-    {
-      id: 'usable',
-      label: t('subscriptions.figure.usable'),
-      value:
-        workspace === null || workspace.counted === 0
+  // the summary of the card "Model availability" as the prototype's `quota-summary`: the hub's free share of the
+  // workspace as the head figure ("52% free") with its meter, how many of its subscriptions are usable now and the
+  // next release; how many wait for their owner says each row of "Subscriptions", how many are only to look at the
+  // category "View only" of the card
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-x-6 gap-y-2" data-testid="subscriptions.overview.figures">
+      <strong
+        className="text-[32px] font-bold leading-none tracking-tight tabular-nums text-gray-900"
+        data-testid="subscriptions.overview.figure.free"
+      >
+        <span className="sr-only">{`${t('subscriptions.figure.free')}: `}</span>
+        {headline === null
           ? '–'
-          : t('subscriptions.figure.usable.value', { n: count(workspace.usable), total: count(workspace.counted) }),
-      ...(workspace !== null &&
-        workspace.counted > 0 && { tone: workspace.usable === 0 ? ('bad' as const) : ('good' as const) }),
-    },
-    // the one figure the start page of net free shows as well (`NetFree.tsx`)
-    free(workspace),
-    {
-      id: 'asking',
-      label: t('subscriptions.figure.asking'),
-      value: count(counts.asking),
-      ...(counts.asking > 0 && { tone: 'bad' as const }),
-    },
-    {
-      id: 'release',
-      label: t('subscriptions.figure.release'),
-      value:
-        release === null ? '–' : <TimeLabel at={release} variant="until" now={now} testId="subscriptions.release" />,
-    },
-    { id: 'view', label: t('subscriptions.figure.view'), value: count(counts.view) },
-  ];
-  // the summary of the card "Model availability" (the prototype's `quota-summary`): the figures side by side
-  return <Overview figures={figures} inline testId="subscriptions.overview" />;
+          : t('subscriptions.free.head', { p: formatPercent(headline.freePercent / 100, locale) })}
+      </strong>
+      {headline !== null && (
+        <Meter
+          value={Math.round(headline.freePercent)}
+          max={100}
+          label={t('subscriptions.figure.free')}
+          testId="subscriptions.overview.meter"
+        />
+      )}
+      {workspace !== null && workspace.counted > 0 && (
+        <span className="text-sm text-gray-700" data-testid="subscriptions.overview.figure.usable">
+          {t('subscriptions.usable.line', { n: count(workspace.usable), total: count(workspace.counted) })}
+        </span>
+      )}
+      {release !== null && (
+        <span
+          className="inline-flex items-center gap-2 text-sm text-gray-700"
+          data-testid="subscriptions.overview.figure.release"
+        >
+          {t('subscriptions.release.line')}
+          <TimeLabel at={release} variant="until" now={now} testId="subscriptions.release" />
+        </span>
+      )}
+    </div>
+  );
 }
 
 /** The card "Model availability" of the DFX Work design (the prototype's `modelAvailability`) with the hub's figures as
@@ -304,7 +319,7 @@ function Availability({
   readonly asking: readonly string[] | null;
   readonly children: ReactNode;
 }) {
-  const { t, locale } = useTexts();
+  const { t } = useTexts();
   const { now, fable, onLogin } = state;
   const at = state.read.summary?.at ?? null;
   const shown = useMemo(
@@ -314,11 +329,16 @@ function Availability({
   return (
     <Card
       title={t('subscriptions.availability')}
-      count={at === null ? null : formatEventTime(at, { locale, timeZone: localTimeZone(), now })}
+      // the time of the hub's figures (relative, the exact time on hover and on request), "Fable only" and "Who used
+      // how much" as the card's quiet tools
       tools={
-        <Link className={LINK} to="/subscriptions/usage" data-testid="subscriptions.usage.link">
-          {t('subscriptions.usage.link')}
-        </Link>
+        <>
+          {at !== null && <TimeLabel at={at} now={now} testId="subscriptions.availability.at" />}
+          {state.listed && <FableSwitch state={state} />}
+          <Link className={LINK} to="/subscriptions/usage" data-testid="subscriptions.usage.link">
+            {t('subscriptions.usage.link')}
+          </Link>
+        </>
       }
       testId="subscriptions.availability"
     >
@@ -333,14 +353,14 @@ function Availability({
   );
 }
 
-/** The subscriptions of the landing page below the charts (owner, 2026-12-11: "irgendwelche Listen, die kannst du
- *  verstecken"): first the list "Waiting for your login or check", exactly the subscriptions the figure "Action needed"
- *  counts (`waiting`, the rows whose key the hub names in `owner_requests`), the first three in the open, so the action
- *  is not hunted for, the next ten of them behind its own closed line "Show the other waiting ones (n)" (`?waiting=1`
- *  opens it) and, for more, beside it "Show all {n}" to the full list of exactly the waiting ones
- *  (`/subscriptions/all?waiting=1`, `WaitingBody`); then the ten
- *  least free of the other subscriptions behind one closed line "Show subscriptions (n)" ("Show the other subscriptions
- *  (n)" below the waiting ones; `?list=1` opens it), with the way to the full list beside it. */
+/** The keys of the address of the card "Subscriptions": its search over the names of the rows the page holds. */
+const LIST_SEARCH = 'subq';
+
+/** The card "Subscriptions" of the landing page as the prototype's card table (`subTable`): every subscription once, in
+ *  the hub's order (least free first) until a column head orders the rows the page holds, the first ten with "Show
+ *  all {n}" to the full list (C3). The ones that wait for their owner's login or check are no list of their own: each
+ *  says so in its row, as a ring with its word, and its row menu holds the one action ("Log in now", "Check now").
+ *  The card's head holds the search over the names and "Add subscription". */
 function Rows({
   state,
   variant,
@@ -353,126 +373,87 @@ function Rows({
   /** The hub's keys of the subscriptions that ask their owner to act (`Summary.asking`). */
   readonly asking: readonly string[] | null;
 }) {
-  const { t, locale } = useTexts();
+  const { t, locale, rowName, sharedText } = useTexts();
   const { now, onLogin, fable } = state;
   const owners = useOwnerNames(useMemo(() => [...found.values()].map((entry) => entry.row), [found]));
-  const items = useMemo(
-    () => leastFreeFirst(found, variant).map((entry): OverviewEntry => ({ entry, now, onLogin })),
-    [found, variant, now, onLogin],
-  );
-  // the rows that ask their owner for a login or a check – the ones the figure "Action needed" counts (`waiting`) –
-  // and the others, each in the hub's order: a row is shown once on the page (ADR-796 section 1). At most
-  // `ACTING_LIMIT` of the waiting ones in the open below the two charts (ADR-796 C2), the rest of them behind the
-  // closed line of the waiting list
-  const named = useMemo(
-    () => new Set(waiting(found, variant, asking).map((entry) => entry.account.key)),
-    [found, variant, asking],
-  );
-  const acting = useMemo(() => items.filter((item) => named.has(item.entry.account.key)), [items, named]);
-  const others = useMemo(() => items.filter((item) => !named.has(item.entry.account.key)), [items, named]);
+  const [query, setQuery] = useQueryParam(LIST_SEARCH);
+  const items = useMemo(() => {
+    const needle = query.trim().toLocaleLowerCase(locale);
+    return leastFreeFirst(found, variant)
+      .map((entry): OverviewEntry => ({ entry, now, onLogin }))
+      .filter(
+        ({ entry }) =>
+          needle === '' ||
+          (entry.row.source === 'shared' ? sharedText(entry.row) : rowName(entry.row))
+            .toLocaleLowerCase(locale)
+            .includes(needle),
+      );
+    // `rowName` and `sharedText` are new functions on every render and change only with the locale
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [found, variant, now, onLogin, query, locale]);
+  const columns = useOverviewColumns();
+  const sorted = useTableSort(columns, items, { locale });
   const all = `/subscriptions/all${fable ? `?${FABLE_KEY}=1` : ''}`;
-  const shown = formatNumber(others.length, locale);
-  // the way to the full list stays in sight, the list closed or open: "Show all {n}" (ADR-796 C3) or, for ten and
-  // fewer, to the categories, their totals and the windows, facts and formulas of every subscription
-  const way =
-    items.length > OVERVIEW_LIMIT ? (
-      <Link
-        className={`${LINK} text-sm`}
-        to={all}
-        data-testid="subscriptions.overview.show-all"
-        data-total={items.length}
-      >
-        {t('calm.overview.show-all', { count: formatNumber(items.length, locale) })}
-      </Link>
-    ) : (
-      <Link className={`${LINK} text-sm`} to={all} data-testid="subscriptions.details">
-        {t('subscriptions.details')}
-      </Link>
-    );
+  // how many wait for their owner's login or check (the hub's set): each says so in its row; the quiet way to the full
+  // list of exactly them stays in the card's head
+  const waitingCount = useMemo(() => waiting(found, variant, asking).length, [found, variant, asking]);
   return (
     <OwnerNames.Provider value={owners}>
-      {acting.length > 0 && (
-        <section className="flex min-w-0 flex-col gap-2" data-testid="subscriptions.acting">
-          <h2 className="font-semibold">{t('subscriptions.acting')}</h2>
-          <OverviewList
-            items={acting}
-            getKey={overviewKey}
-            Row={OverviewRow}
-            label={t('subscriptions.acting')}
-            limit={ACTING_LIMIT}
-            rowAttributes={overviewAttributes}
-            testId="subscriptions.acting.list"
-          />
-          {acting.length > ACTING_LIMIT && (
-            // the closed line and, for more than ten behind it, the way to all of them on one row (ADR-796 C3)
-            <div className="flex min-w-0 flex-wrap items-center gap-x-6" data-testid="subscriptions.acting.others">
-              <Disclosure
-                summary={t('subscriptions.acting.more', { n: formatNumber(acting.length - ACTING_LIMIT, locale) })}
-                urlKey={WAITING_KEY}
-                inline
-                lockId="subscriptions.waiting"
-                name={t('subscriptions.acting')}
-                testId="subscriptions.acting.more"
-              >
-                <OverviewList
-                  items={acting.slice(ACTING_LIMIT)}
-                  getKey={overviewKey}
-                  Row={OverviewRow}
-                  label={t('subscriptions.acting')}
-                  rowAttributes={overviewAttributes}
-                  testId="subscriptions.acting.rest"
-                />
-              </Disclosure>
-              {acting.length - ACTING_LIMIT > OVERVIEW_LIMIT && (
-                <Link
-                  className={`${LINK} text-sm`}
-                  to={`/subscriptions/all?${WAITING_KEY}=1${fable ? `&${FABLE_KEY}=1` : ''}`}
-                  data-testid="subscriptions.acting.show-all"
-                  data-total={acting.length}
-                >
-                  {t('calm.overview.show-all', { count: formatNumber(acting.length, locale) })}
-                </Link>
-              )}
-            </div>
-          )}
-        </section>
-      )}
-      {/* the prototype's card "Subscriptions": the least free first, open (`?list=0` closes it, with its lock), the way
-          to the full list and "Add subscription" as its tools */}
-      <Card
+      <ResponsiveTable
+        card
         title={t('subscriptions.list.title')}
-        count={others.length}
+        count={items.length}
         tools={
           <>
-            {way}
+            <input
+              type="search"
+              className="h-11 w-full min-w-0 max-w-[16rem] rounded border border-gray-300 bg-white px-3 text-sm md:h-10"
+              aria-label={t('subscriptions.all.search')}
+              placeholder={t('subscriptions.all.search')}
+              value={query}
+              autoComplete="off"
+              onChange={(event) => setQuery(event.target.value === '' ? null : event.target.value)}
+              data-testid="subscriptions.search"
+            />
+            {waitingCount > 0 && (
+              <Link
+                className={LINK}
+                to={`/subscriptions/all?${WAITING_KEY}=1${fable ? `&${FABLE_KEY}=1` : ''}`}
+                data-testid="subscriptions.waiting.link"
+                data-total={waitingCount}
+              >
+                {t('subscriptions.waiting.link', { n: formatNumber(waitingCount, locale) })}
+              </Link>
+            )}
+            {items.length <= OVERVIEW_LIMIT && (
+              <Link className={LINK} to={all} data-testid="subscriptions.details">
+                {t('subscriptions.details')}
+              </Link>
+            )}
             <AddLink />
           </>
         }
-        testId="subscriptions.card"
-      >
-        <div className="flex min-w-0 flex-wrap items-center gap-x-6 px-4 pb-4" data-testid="subscriptions.more">
-          {others.length > 0 && (
-            <Disclosure
-              summary={t(acting.length > 0 ? 'subscriptions.list.others' : 'subscriptions.list.show', { n: shown })}
-              urlKey="list"
-              defaultOpen
-              inline
-              lockId="subscriptions.list"
-              name={t('subscriptions.list')}
-              testId="subscriptions.rows"
-            >
-              <OverviewList
-                items={others}
-                getKey={overviewKey}
-                Row={OverviewRow}
-                label={t('subscriptions.list')}
-                rowAttributes={overviewAttributes}
-                testId="subscriptions.list"
-              />
-            </Disclosure>
-          )}
-        </div>
-      </Card>
+        label={t('subscriptions.list')}
+        columns={columns}
+        rows={sorted.rows}
+        getKey={overviewKey}
+        sort={sorted.sort}
+        onSort={sorted.onSort}
+        rowAttributes={overviewAttributes}
+        empty={t('calm.list.none')}
+        testId="subscriptions.list"
+      />
+      {/* the way to every subscription below the card's first ten (C3) */}
+      {items.length > OVERVIEW_LIMIT && (
+        <Link
+          className={`${LINK} self-start text-sm`}
+          to={all}
+          data-testid="subscriptions.overview.show-all"
+          data-total={items.length}
+        >
+          {t('calm.overview.show-all', { count: formatNumber(items.length, locale) })}
+        </Link>
+      )}
     </OwnerNames.Provider>
   );
 }
@@ -528,6 +509,7 @@ function Charts({
         now={state.now}
         fable={state.fable}
         label={label}
+        side
         testId="subscriptions.charts"
         below={(course, range) => (
           // the bars in the positions and colours of the course's lines (ADR-896)
@@ -573,7 +555,8 @@ export function SubscriptionsScreen() {
                 {t('subscriptions.usage.link')}
               </Link>
             )}
-            {state.listed && <FableSwitch state={state} />}
+            {/* "Fable only" is the tool of the card "Model availability"; while the page shows no card, of the head */}
+            {state.listed && !(page !== null && page.entries.size > 0) && <FableSwitch state={state} />}
           </>
         }
         testId="subscriptions.head"

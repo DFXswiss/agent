@@ -490,12 +490,13 @@ describe('the page My subscriptions', () => {
     // the list opened (`?list=1`): a further subscription that is not logged in asks its owner for nothing, so it is
     // not among the open ones that need an action (owner, 2026-12-11)
     mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions?list=1');
-    // the row of a subscription that is not logged in offers its login
-    fireEvent.click(await screen.findByTestId('subscriptions.row.login'));
+    // the row of a subscription that is not logged in offers its login in its menu
+    fireEvent.click(await screen.findByTestId('subscriptions.row.actions.more'));
+    fireEvent.click(screen.getByTestId('subscriptions.row.login'));
     await waitFor(() => expect(d.sent).toHaveLength(1));
     await hub.add(A, body({ name: 'Out' }));
     await d.respond(0, { step: 'done' }, true);
-    await waitFor(() => expect(screen.queryByTestId('subscriptions.row.login')).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId('subscriptions.row.actions.more')).toBeNull());
     // the form to add one is on "Manage subscriptions" only (ADR-642)
     expect(screen.getByTestId('subscriptions.add')).toHaveAttribute('href', '/subscriptions/manage');
     expect(screen.queryByTestId('subadd.name')).toBeNull();

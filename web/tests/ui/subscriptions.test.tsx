@@ -178,6 +178,15 @@ const shownReads = (t: CredWorld, shown = 'general') =>
 /** The query of the newest read of the summary. */
 const lastQuery = (t: CredWorld) => new URLSearchParams(t.client.of(SUMMARY).at(-1)!.target.split('?')[1] ?? '');
 
+/** The rows of the card table "Subscriptions" of the landing page, by key. */
+const tableRow = (key: string) =>
+  screen
+    .getByTestId('subscriptions.page')
+    .querySelector<HTMLElement>(`[data-testid="subscriptions.list.row"][data-key="${key}"]`);
+const tableKeys = () => screen.queryAllByTestId('subscriptions.list.row').map((node) => node.dataset.key);
+/** Opens the row menu of a row of the card table (its one action, "Copy ID"). */
+const openRowMenu = (node: HTMLElement) => fireEvent.click(within(node).getByTestId('subscriptions.row.actions.more'));
+
 const FILE_A = entry('team-a', { used_percent: 40, resets_at: iso(NOW + 3 * H), fetched_at: iso(FRESH) });
 const FILE_B = entry('team-b', { state: 'later' });
 
@@ -1265,8 +1274,8 @@ describe('the page', () => {
   it('names the address of an own record on the landing page, and nothing for one that names none', async () => {
     const t = await fullWorld();
     mount(t, ALL, '/subscriptions?list=1');
-    await waitFor(() => expect(screen.getAllByTestId('subscriptions.row').length).toBeGreaterThan(0));
-    const row = (key: string) => document.querySelector(`[data-key="${key}"]`) as HTMLElement;
+    await waitFor(() => expect(screen.getAllByTestId('subscriptions.list.row').length).toBeGreaterThan(0));
+    const row = (key: string) => tableRow(key)!;
     const email = (key: string) => row(key).querySelector('[data-testid="subscriptions.row.email"]');
     // the row "own sessions" with the address of its account
     await waitFor(() => expect(email(id(2))).toHaveTextContent('claude@example.com'));
@@ -1666,8 +1675,8 @@ describe('the page', () => {
     );
     const { router } = mount(t, ALL, '/subscriptions?list=1');
     // the calm landing page (ADR-796): every one counts in its figures, ten are rows, the rest is behind "Show all"
-    await waitFor(() => expect(screen.getAllByTestId('subscriptions.row')).toHaveLength(10));
-    expect(screen.getByTestId('subscriptions.overview.figure.all')).toHaveTextContent('150');
+    await waitFor(() => expect(screen.getAllByTestId('subscriptions.list.row')).toHaveLength(10));
+    expect(screen.getByTestId('subscriptions.list.card.count')).toHaveTextContent('150');
     expect(screen.queryByTestId('subscriptions.shared.list')).toBeNull();
     const all = screen.getByTestId('subscriptions.overview.show-all');
     expect(all).toHaveTextContent('Show all 150');
@@ -1798,22 +1807,19 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     expect(flow).toHaveAttribute('data-mode', 'automatic');
     expect(within(flow).getByTestId('sublogin.flow')).toBeVisible();
     await waitFor(() => expect(router.state.location.search).toBe('?list=1'));
-    // the rows of the landing page offer the one action a subscription asks for; those with an action stand in the
-    // open above the list (owner, 2026-12-11), the others in the opened list
-    const acting = screen.getByTestId('subscriptions.acting.list');
-    for (const key of [id(1), id(2), id(3)]) expect(acting.querySelector(`[data-key="${key}"]`)).not.toBeNull();
-    expect(screen.getByTestId('subscriptions.list').querySelector(`[data-key="${id(4)}"]`)).not.toBeNull();
-    const row = (key: string) =>
-      within(
-        screen.getByTestId('subscriptions.page').querySelector<HTMLElement>(`[data-calm-item][data-key="${key}"]`)!,
-      );
+    // the rows of the card table offer the one action a subscription asks for in their menu; every one is a row
+    for (const key of [id(1), id(2), id(3), id(4)]) expect(tableRow(key)).not.toBeNull();
+    const row = (key: string) => within(tableRow(key)!);
+    openRowMenu(tableRow(id(1))!);
     expect(row(id(1)).getByTestId('subscriptions.row.login')).toHaveTextContent('Check now');
     expect(row(id(1)).getByTestId('subscriptions.row.state')).toHaveTextContent('Check needed');
     // the platform logs this one in again by itself: no action
-    expect(row(id(4)).queryByTestId('subscriptions.row.login')).toBeNull();
+    expect(row(id(4)).queryByTestId('subscriptions.row.actions.more')).toBeNull();
     expect(row(id(4)).getByTestId('subscriptions.row.state')).toHaveAttribute('data-tone', 'busy');
+    openRowMenu(tableRow(id(2))!);
     fireEvent.click(row(id(2)).getByTestId('subscriptions.row.login'));
     expect(await screen.findByTestId('subscriptions.login')).toHaveAttribute('data-mode', 'manual');
+    openRowMenu(tableRow(id(3))!);
     fireEvent.click(row(id(3)).getByTestId('subscriptions.row.login'));
     expect(await screen.findByTestId('settings')).toBeVisible();
     expect(router.state.location.hash).toBe('#settings-credentials');
@@ -1982,15 +1988,15 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     await assertServedPair(t.client);
     await operator(t);
     mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
-    const acting = await screen.findByTestId('subscriptions.acting.list');
-    // the figure "Action needed" counts them, so they stand in the open; the operator replaces a token file on the
-    // device (`rowAction`), so their rows have no button
-    const file = (label: string) => acting.querySelector<HTMLElement>(`[data-key="operator:${label}"]`)!;
+    await screen.findByTestId('subscriptions.list');
+    // each says in its row that it needs its owner; the operator replaces a token file on the device (`rowAction`), so
+    // their rows have no action
+    const file = (label: string) => tableRow(`operator:${label}`)!;
     for (const label of ['night-file', 'new-file']) {
       expect(file(label)).not.toBeNull();
       expect(file(label)).toHaveAttribute('data-status', 'login_needed');
       expect(within(file(label)).getByTestId('subscriptions.row.state')).toHaveTextContent(/^Login needed$/);
-      expect(within(file(label)).queryByTestId('subscriptions.row.login')).toBeNull();
+      expect(within(file(label)).queryByTestId('subscriptions.row.actions.more')).toBeNull();
     }
     // the one read: in place of the time the cause of its need (the browser's, from the hub's `readable`)
     expect(within(file('night-file')).getByTestId('subscriptions.row.when')).toHaveTextContent(
@@ -1998,7 +2004,7 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     );
     // the one never read has no need, so nothing stands there
     expect(within(file('new-file')).getByTestId('subscriptions.row.when')).toBeEmptyDOMElement();
-    expect(screen.getByTestId('subscriptions.overview.figure.asking')).toHaveTextContent(/Action needed2$/);
+    expect(screen.getByTestId('subscriptions.waiting.link')).toHaveAttribute('data-total', '2');
   });
 
   it('lists the subscriptions that ask their owner for "Needs your decision", token files of the summary too', async () => {
@@ -2102,7 +2108,7 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     expect(within(category).getByTestId('subscriptions.section.asking')).toHaveTextContent(/^action needed: 3$/);
     cleanup();
     mount(t, ALL, '/subscriptions');
-    expect(await screen.findByTestId('subscriptions.overview.figure.asking')).toHaveTextContent(/Action needed3$/);
+    expect(await screen.findByTestId('subscriptions.waiting.link')).toHaveTextContent('Waiting for you: 3');
   });
 
   it('counts "action needed" of a category by the statuses only from a hub that names none', async () => {
@@ -2115,13 +2121,14 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
   it('keeps the address of a record whose login expired, and shows none for one it cannot open', async () => {
     const t = await apartWorld(true);
     mount(t, ALL, '/subscriptions?list=1');
-    const row = (key: string) => document.querySelector(`[data-key="${key}"]`) as HTMLElement | null;
+    const row = (key: string) => tableRow(key);
     // One: its login expired (`token_expired`, a login needed); its record still names its address, which is shown
     // (once its record opened: while it opens, the row names nothing of it)
     await waitFor(() => expect(row(id(1))).toHaveTextContent('One'));
     expect(row(id(1))?.dataset.status).toBe('login_needed');
     expect(within(row(id(1))!).getByTestId('subscriptions.row.email')).toHaveTextContent('claude@example.com');
-    // the login stays offered
+    // the login stays offered, in the row's menu
+    openRowMenu(row(id(1))!);
     expect(within(row(id(1))!).getByTestId('subscriptions.row.login')).toBeEnabled();
     // Two cannot be opened here: no address, no placeholder
     expect(within(row(id(2))!).queryByTestId('subscriptions.row.email')).toBeNull();
@@ -2267,19 +2274,18 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     return t;
   }
 
-  it('lists a subscription the provider refused under the ones waiting for a login, with why and its login', async () => {
+  it('says in its row that the provider refused a subscription, with why and its login', async () => {
     const t = await refusedWorld();
     const { router } = mount(
       t,
       [...ALL, { path: '/subscriptions/access', element: <p data-testid="settings">settings</p> }],
       '/subscriptions',
     );
-    const acting = await screen.findByTestId('subscriptions.acting.list');
+    await screen.findByTestId('subscriptions.list');
     await opened();
-    const shown = [...acting.querySelectorAll<HTMLElement>('[data-calm-item]')].map((node) => node.dataset.key);
-    expect(new Set(shown)).toEqual(new Set([id(1), id(2), id(4)]));
-    expect(screen.getByTestId('subscriptions.overview.figure.asking')).toHaveTextContent('Action needed3');
-    const refused = acting.querySelector<HTMLElement>(`[data-calm-item][data-key="${id(1)}"]`)!;
+    expect(new Set(tableKeys())).toEqual(new Set([id(1), id(2), id(3), id(4)]));
+    expect(screen.getByTestId('subscriptions.waiting.link')).toHaveAttribute('data-total', '3');
+    const refused = tableRow(id(1))!;
     expect(refused).toHaveTextContent('Refused');
     expect(refused).toHaveAttribute('data-status', 'login_needed');
     // what it needs and why, by the hub's `need` – not "not usable" by its figure 0 %
@@ -2288,25 +2294,29 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     expect(within(refused).getByTestId('subscriptions.row.when')).toHaveTextContent(
       /^the provider refused the subscription$/,
     );
-    expect(within(refused).getByTestId('subscriptions.row.free')).toHaveTextContent(/^net 0% free$/);
+    expect(within(refused).getByTestId('subscriptions.row.free')).toHaveTextContent(/net 0% free$/);
+    openRowMenu(refused);
     expect(within(refused).getByTestId('subscriptions.row.login')).toHaveTextContent('Log in now');
     // one that asks for a check while its figure is still usable: what it needs and why, not "usable" and a reset
-    const checked = acting.querySelector<HTMLElement>(`[data-calm-item][data-key="${id(4)}"]`)!;
+    const checked = tableRow(id(4))!;
     expect(within(checked).getByTestId('subscriptions.row.state')).toHaveTextContent(/^Check needed$/);
     expect(within(checked).getByTestId('subscriptions.row.when')).toHaveTextContent(/^the login ends soon$/);
-    expect(within(checked).getByTestId('subscriptions.row.free')).toHaveTextContent(/^net 60% free$/);
+    expect(within(checked).getByTestId('subscriptions.row.free')).toHaveTextContent(/net 60% free$/);
+    openRowMenu(checked);
     expect(within(checked).getByTestId('subscriptions.row.login')).toHaveTextContent('Check now');
-    // the one that needs nothing stays in the closed list
-    expect(screen.getByTestId('subscriptions.rows.toggle')).toHaveTextContent('Show the other subscriptions (1)');
+    // the one that needs nothing says so in its row as well
+    expect(within(tableRow(id(3))!).getByTestId('subscriptions.row.state')).not.toHaveTextContent(/needed/);
     // its login opens on the page; the own one's in its credentials
+    openRowMenu(refused);
     fireEvent.click(within(refused).getByTestId('subscriptions.row.login'));
     const flow = await screen.findByTestId('subscriptions.login');
     expect(flow).toHaveAttribute('data-key', id(1));
     expect(flow).toHaveAttribute('data-mode', 'manual');
-    const own = acting.querySelector<HTMLElement>(`[data-calm-item][data-key="${id(2)}"]`)!;
+    const own = tableRow(id(2))!;
     expect(within(own).getByTestId('subscriptions.row.when')).toHaveTextContent(
       'the provider refused the subscription',
     );
+    openRowMenu(own);
     fireEvent.click(within(own).getByTestId('subscriptions.row.login'));
     expect(await screen.findByTestId('settings')).toBeVisible();
     expect(router.state.location.hash).toBe('#settings-credentials');
@@ -2316,72 +2326,53 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
    *  the open (`subscriptions.acting.list`) and the next ten behind its own closed line (`subscriptions.acting.rest`);
    *  beyond those thirteen it is the sub-page its link "Show all {n}" opens (`/subscriptions/all?waiting=1`,
    *  `subscriptions.waiting.list`), which lists every one of them. */
+  /** The keys of the rows of the card table that say they wait for their owner's login or check. */
   const waitingKeys = () =>
-    ['subscriptions.acting.list', 'subscriptions.acting.rest'].flatMap((testId) =>
-      [...(screen.queryByTestId(testId)?.querySelectorAll<HTMLElement>('[data-calm-item]') ?? [])].map(
-        (node) => node.dataset.key,
-      ),
-    );
-  const tile = () =>
-    screen.getByTestId('subscriptions.overview.figure.asking').querySelector('[data-tone]')!.textContent;
+    screen
+      .queryAllByTestId('subscriptions.list.row')
+      .filter((node) => /needed$/.test(within(node).getByTestId('subscriptions.row.state').textContent ?? ''))
+      .map((node) => node.dataset.key);
+  const tile = () => screen.getByTestId('subscriptions.waiting.link').dataset.total;
 
-  it('counts in "Action needed" exactly the entries of the waiting list the hub names, refused ones included', async () => {
+  it('counts the waiting ones in the way to their list exactly as the hub names them, refused ones included', async () => {
     const t = await refusedWorld();
     mount(t, ALL, '/subscriptions');
-    await screen.findByTestId('subscriptions.acting.list');
+    await screen.findByTestId('subscriptions.list');
     await opened();
-    // the further and the own subscription the provider refused and the one asking for a check: all in the open
+    // the further and the own subscription the provider refused and the one asking for a check: each says so in its row
     expect(new Set(waitingKeys())).toEqual(new Set([id(1), id(2), id(4)]));
     expect(tile()).toBe(String(waitingKeys().length));
-    expect(screen.queryByTestId('subscriptions.acting.more')).toBeNull();
+    expect(screen.queryByTestId('subscriptions.acting')).toBeNull();
   });
 
-  it('counts every waiting one also when more wait than stand in the open, the others behind its own line', async () => {
+  it('counts every waiting one, each a row of the card table with its login in its menu', async () => {
     const t = await refusedWorld(2);
-    const { router } = mount(t, ALL, '/subscriptions');
-    await screen.findByTestId('subscriptions.acting.list');
+    mount(t, ALL, '/subscriptions');
+    await screen.findByTestId('subscriptions.list');
     await opened();
-    // three in the open, the hub's order (the least free first); the two without a figure behind the closed line
-    expect(new Set(waitingKeys())).toEqual(new Set([id(1), id(2), id(4)]));
-    const more = screen.getByTestId('subscriptions.acting.more');
-    expect(within(more).getByTestId('subscriptions.acting.more.toggle')).toHaveTextContent(
-      'Show the other waiting ones (2)',
-    );
-    expect(tile()).toBe('5');
-    fireEvent.click(within(more).getByTestId('subscriptions.acting.more.toggle'));
-    expect(router.state.location.search).toBe('?waiting=1');
-    // opened, the waiting list holds every subscription the figure counts, each with its login
-    expect(waitingKeys()).toHaveLength(5);
     expect(new Set(waitingKeys())).toEqual(new Set([id(1), id(2), id(4), id(5), id(6)]));
-    expect(tile()).toBe(String(waitingKeys().length));
-    const rest = screen.getByTestId('subscriptions.acting.rest');
-    for (const node of rest.querySelectorAll<HTMLElement>('[data-calm-item]')) {
-      expect(within(node).getByTestId('subscriptions.row.login')).toHaveTextContent('Log in now');
+    expect(tile()).toBe('5');
+    for (const key of [id(5), id(6)]) {
+      openRowMenu(tableRow(key)!);
+      expect(within(tableRow(key)!).getByTestId('subscriptions.row.login')).toHaveTextContent('Log in now');
     }
-    // two behind the line: no way to a list of all of them
-    expect(screen.queryByTestId('subscriptions.acting.show-all')).toBeNull();
-    // the others hold only the one that needs nothing: no row is shown twice
-    expect(screen.getByTestId('subscriptions.rows.toggle')).toHaveTextContent('Show the other subscriptions (1)');
+    // the one that needs nothing is a row as well: no row is shown twice
+    expect(tableKeys()).toHaveLength(6);
   });
 
-  it('shows ten waiting ones behind the line and leads to the list of all of them, which the figure counts', async () => {
+  it('leads from the card table to the list of all waiting ones, which its way counts', async () => {
     // 16 waiting: the refused further and own one, the one asking for a check and 13 whose login ended
     const t = await refusedWorld(13);
     const all = [id(1), id(2), id(4), ...Array.from({ length: 13 }, (_, index) => id(index + 5))];
     const { router } = mount(t, ALL, '/subscriptions');
-    await screen.findByTestId('subscriptions.acting.list');
+    await screen.findByTestId('subscriptions.list');
     await opened();
     const counted = tile();
     expect(counted).toBe('16');
-    fireEvent.click(screen.getByTestId('subscriptions.acting.more.toggle'));
-    // three in the open, ten behind the line (the cap of a list of a landing page, ADR-796 C3), none twice
-    expect(screen.getByTestId('subscriptions.acting.list').querySelectorAll('[data-calm-item]')).toHaveLength(3);
-    expect(screen.getByTestId('subscriptions.acting.rest').querySelectorAll('[data-calm-item]')).toHaveLength(10);
-    expect(new Set(waitingKeys()).size).toBe(13);
-    // the way to all of them, with their full number
-    const link = screen.getByTestId('subscriptions.acting.show-all');
-    expect(link).toHaveTextContent('Show all 16');
-    expect(link).toHaveAttribute('data-total', '16');
+    // the first ten rows of the card table (ADR-796 C3), the rest on the full list
+    expect(tableKeys()).toHaveLength(10);
+    const link = screen.getByTestId('subscriptions.waiting.link');
+    expect(link).toHaveTextContent('Waiting for you: 16');
     expect(link).toHaveAttribute('href', '/subscriptions/all?waiting=1');
     fireEvent.click(link);
     // the sub-page: exactly the 16 the figure counts, each with its action, and its number
@@ -2472,7 +2463,7 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
   it('keeps the switch "Fable" on the way to the list of all waiting ones', async () => {
     const t = await refusedWorld(13);
     mount(t, ALL, '/subscriptions?fable=1');
-    expect(await screen.findByTestId('subscriptions.acting.show-all')).toHaveAttribute(
+    expect(await screen.findByTestId('subscriptions.waiting.link')).toHaveAttribute(
       'href',
       '/subscriptions/all?waiting=1&fable=1',
     );
@@ -2530,17 +2521,16 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
   it('says so in German as well', async () => {
     const t = await refusedWorld();
     mount(t, ALL, '/subscriptions', 'de');
-    const acting = await screen.findByTestId('subscriptions.acting');
+    await screen.findByTestId('subscriptions.list');
     await opened();
-    expect(within(acting).getByRole('heading', { level: 2 })).toHaveTextContent(
-      'Warten auf deine Anmeldung oder Prüfung',
-    );
-    const refused = acting.querySelector<HTMLElement>(`[data-calm-item][data-key="${id(1)}"]`)!;
+    expect(screen.getByTestId('subscriptions.waiting.link')).toHaveTextContent('Wartet auf dich: 3');
+    const refused = tableRow(id(1))!;
     expect(within(refused).getByTestId('subscriptions.row.state')).toHaveTextContent(/^Anmeldung nötig$/);
     expect(within(refused).getByTestId('subscriptions.row.when')).toHaveTextContent(
       /^der Anbieter hat das Abo abgewiesen$/,
     );
-    expect(within(refused).getByTestId('subscriptions.row.free')).toHaveTextContent(/^netto 0\s?% frei$/);
+    expect(within(refused).getByTestId('subscriptions.row.free')).toHaveTextContent(/netto 0\s?% frei$/);
+    openRowMenu(refused);
     expect(within(refused).getByTestId('subscriptions.row.login')).toHaveTextContent('Jetzt anmelden');
     cleanup();
     mount(t, ALL, '/subscriptions/all', 'de');

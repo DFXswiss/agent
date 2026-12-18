@@ -207,5 +207,14 @@
   "urgency.label": "Paused by urgency",
   "urgency.thresholds.label": "Pause thresholds",
   "availability": "Model availability",
-  "list.title": "Subscriptions"
+  "list.title": "Subscriptions",
+  "col.name": "Subscription",
+  "col.state": "State",
+  "col.free": "Free",
+  "col.when": "Reset",
+  "col.actions": "Actions",
+  "free.head": "{p} free",
+  "usable.line": "{n} of {total} subscriptions usable",
+  "release.line": "Next release",
+  "waiting.link": "Waiting for you: {n}"
 }

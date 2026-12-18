@@ -207,5 +207,14 @@
   "urgency.label": "Wegen Dringlichkeit pausiert",
   "urgency.thresholds.label": "Pausenschwellen",
   "availability": "Modellverfügbarkeit",
-  "list.title": "Abos"
+  "list.title": "Abos",
+  "col.name": "Abo",
+  "col.state": "Zustand",
+  "col.free": "Frei",
+  "col.when": "Reset",
+  "col.actions": "Aktionen",
+  "free.head": "{p} frei",
+  "usable.line": "{n} von {total} Abos nutzbar",
+  "release.line": "Nächste Freigabe",
+  "waiting.link": "Wartet auf dich: {n}"
 }
