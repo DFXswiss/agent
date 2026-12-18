@@ -802,6 +802,10 @@ The owner's order of the addendum above, carried to its end: the separate A38 ru
   before it set Ready, which gated no merge.
   With the guard gone, auto-merge still demands it
   (`lifecycle.required_workflows`, ADR-695); for a person's merge it is the ruleset's to require (follow-up 9).
+  Who starts them (2026-12-18): this repository keeps its gate `ci-after-review-1.yml`; a repository whose phase 3
+  also retired that gate names its light workflows in `lifecycle.light_workflows` of its trusted `.github/pr-guard.json`,
+  and the platform's CI controller dispatches them after the defect-free Review 1 comment of the head (ADR-902,
+  addendum of 2026-12-18), so the gate's verdict and auto-merge find their runs there as well.
 - **Auto-merge.**
   ADR-695's hub condition `guard` demanded the guard's status; for a repository in
   `a38.guard_removed` the watching device now reports the gate's verdict in that fact instead
