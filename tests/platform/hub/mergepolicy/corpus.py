@@ -6,7 +6,8 @@ the assessment in short, the legacy decision of the same facts and their compari
 case and compares it with its file, and fails on any `unexplained` comparison.
 
 The trusted configurations (`configs/`) are the `.github/pr-guard.json` of the default branches as read on
-2026-12-18. The two private repositories of the mandate are stand-ins named `example/...` (CONTRIBUTING.md names no
+2026-12-18, without `one_review_authors`: its logins name people, and the assessment does not read it (a merge never
+takes its waiver, ADR-1153). The two private repositories of the mandate are stand-ins named `example/...` (CONTRIBUTING.md names no
 private repository): `example/private-api` has the shape of the private three-stage repository with neutral workflow
 names, and `example/private-notes` that of the private repository whose changes go to `main` itself (no file at all).
 The approval policy serves the stand-ins like the organization's repositories (`POLICY`).
@@ -355,7 +356,7 @@ def write(out: Callable[[str], object] = print) -> int:
     return len(REPOS)
 
 
-if __name__ == "__main__":  # pragma: no cover - the maintainer's command (module docstring)
+if __name__ == "__main__":  # the maintainer's command (module docstring)
     if sys.argv[1:] != ["--write"]:
         raise SystemExit("usage: python3 -m tests.platform.hub.mergepolicy.corpus --write")
     write()

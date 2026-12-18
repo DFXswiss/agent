@@ -2,19 +2,28 @@
   "schema": "pr-guard/v1",
   "public_ci_on_github": true,
   "a38": {
-    "enforce": ["develop"],
-    "exclude": ["staging", "main"],
+    "enforce": [
+      "develop"
+    ],
+    "exclude": [
+      "staging",
+      "main"
+    ],
     "default": "enforce"
   },
-  "one_review_authors": ["davidleomay", "TaprootFreak", "TaprootFreakAI", "Danswar", "davidleomayAI", "Daniel-DFX"],
   "workflow_approval": {
     "enabled": true,
-    "workflows": [".github/workflows/wallet-api-ci.yml", ".github/workflows/a38-pr-event.yml"]
+    "workflows": [
+      ".github/workflows/wallet-api-ci.yml",
+      ".github/workflows/a38-pr-event.yml"
+    ]
   },
   "lifecycle": {
     "enabled": true,
     "auto_ready": true,
-    "required_workflows": [".github/workflows/wallet-api-ci.yml"],
+    "required_workflows": [
+      ".github/workflows/wallet-api-ci.yml"
+    ],
     "ignored_workflows": [
       ".github/workflows/a38-guard.yml",
       ".github/workflows/a38-pr-event.yml",
@@ -33,7 +42,12 @@
       ".github/workflows/cancel-heavy-wallet-api-heavy.yml"
     ],
     "required_checks": {
-      ".github/workflows/wallet-api-ci.yml": ["Format", "Lint", "Build", "Test"]
+      ".github/workflows/wallet-api-ci.yml": [
+        "Format",
+        "Lint",
+        "Build",
+        "Test"
+      ]
     }
   }
 }

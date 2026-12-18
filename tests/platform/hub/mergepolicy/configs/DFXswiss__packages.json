@@ -2,18 +2,14 @@
   "schema": "pr-guard/v1",
   "public_ci_on_github": true,
   "a38": {
-    "enforce": ["develop"],
-    "exclude": ["main"],
+    "enforce": [
+      "develop"
+    ],
+    "exclude": [
+      "main"
+    ],
     "default": "enforce"
   },
-  "one_review_authors": [
-    "davidleomay",
-    "TaprootFreak",
-    "TaprootFreakAI",
-    "Danswar",
-    "davidleomayAI",
-    "Daniel-DFX"
-  ],
   "workflow_approval": {
     "enabled": true,
     "workflows": [
@@ -24,10 +20,16 @@
   "lifecycle": {
     "enabled": true,
     "auto_ready": true,
-    "required_workflows": [".github/workflows/pr.yaml"],
-    "ignored_workflows": [".github/workflows/a38-guard.yml"],
+    "required_workflows": [
+      ".github/workflows/pr.yaml"
+    ],
+    "ignored_workflows": [
+      ".github/workflows/a38-guard.yml"
+    ],
     "required_checks": {
-      ".github/workflows/pr.yaml": ["Lint, build and test"]
+      ".github/workflows/pr.yaml": [
+        "Lint, build and test"
+      ]
     }
   }
 }
