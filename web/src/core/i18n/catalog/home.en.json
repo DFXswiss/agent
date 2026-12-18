@@ -30,5 +30,10 @@
   "org.members": "Members",
   "org.tiles": "Show the tasks of one state",
   "org.clear": "Clear",
-  "org.empty": "No task in this state."
+  "org.empty": "No task in this state.",
+  "card.waiting": "Waiting for you",
+  "card.waiting.empty": "Nothing is waiting for you.",
+  "card.mine": "My tasks",
+  "card.mine.empty": "You have no tasks here.",
+  "new-agent": "New task with agent"
 }

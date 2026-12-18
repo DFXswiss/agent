@@ -30,7 +30,6 @@ import { workgroupLabel } from '../../src/ui/screens/tasks/FirstTask';
 import { nav as tasksNav } from '../../src/ui/screens/tasks/nav';
 import { OverviewScreen } from '../../src/ui/screens/tasks/OverviewScreen';
 import { TaskListScreen } from '../../src/ui/screens/tasks/TaskListScreen';
-import { TasksLandingScreen } from '../../src/ui/screens/tasks/TasksLandingScreen';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { Nav } from '../../src/ui/shell/Nav';
 import { type TaskWorld, taskWorld } from '../core/tasks/world';
@@ -69,7 +68,7 @@ function switchTo(t: TaskWorld, on: boolean): void {
 }
 
 function wrap(t: TaskWorld, children: ReactNode, locale: 'en' | 'de' = 'en') {
-  const app = appStandIn({ store: t.store, tasks: t.context });
+  const app = appStandIn({ store: t.store, tasks: t.context, userId: t.me.id });
   return (
     <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n(locale)}>{children}</I18nProvider>
@@ -83,7 +82,7 @@ function mount(t: TaskWorld, path: string, locale: 'en' | 'de' = 'en') {
       { path: '/o/:org', element: <StartScreen /> },
       { path: '/o/:org/situation', element: <HomeSituationScreen /> },
       { path: '/o/:org/people', element: <HomePeopleScreen /> },
-      { path: '/o/:org/tasks', element: <TasksLandingScreen /> },
+      { path: '/o/:org/tasks', element: <OverviewScreen /> },
       { path: '/o/:org/tasks/all', element: <OverviewScreen /> },
       { path: '/o/:org/w/:wg', element: <TaskListScreen /> },
       { path: '*', element: <p data-testid="elsewhere">elsewhere</p> },
@@ -245,21 +244,13 @@ describe('the numbers and the other organizations of the start page', () => {
       await held;
       return served(body, target);
     });
-    const { tasks } = await start(t, 'de');
+    await start(t, 'de');
     // every situation stands behind "More situations" (the organization card shows the five task states)
     fireEvent.click(screen.getByTestId('home.netfree.tasks.more.toggle'));
     // unknown counters: the scope, no number
-    expect(within(tasks).getByTestId('home.netfree.tasks.total')).toHaveTextContent(
-      /^Über alle deine Organizations und Workgroups$/,
-    );
     expect(tileLink('answer')).toHaveTextContent(/^–$/);
     await act(async () => release());
-    await waitFor(() =>
-      expect(within(tasks).getByTestId('home.netfree.tasks.total')).toHaveTextContent(
-        /^9 offen – über alle deine Organizations und Workgroups$/,
-      ),
-    );
-    expect(tileLink('answer')).toHaveTextContent(/^1$/);
+    await waitFor(() => expect(tileLink('answer')).toHaveTextContent(/^1$/));
     expect(tileLink('answer')).toHaveAccessibleName('Wartet auf Antwort: 1');
     // "Needs a decision" with the two subscriptions that need their owner, as its tile counts them
     expect(tileLink('decision')).toHaveAttribute('data-count', '6');

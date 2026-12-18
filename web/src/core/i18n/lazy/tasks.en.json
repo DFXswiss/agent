@@ -94,5 +94,13 @@
   "wg.all": "All tasks of {name}",
   "wg.links": "Pages of the workgroup",
   "wg.pulls": "Pull requests",
-  "wg.whiteboard": "Whiteboard"
+  "wg.whiteboard": "Whiteboard",
+  "column.figure": "Consumption",
+  "preview.agent": "Agent",
+  "preview.created": "Created",
+  "preview.pull": "Pull request",
+  "filter.card": "Filter the tasks",
+  "filter.mine": "Only my tasks",
+  "filter.reset": "Reset",
+  "filter.more": "More filters and counts"
 }

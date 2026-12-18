@@ -44,7 +44,6 @@ import { ownerRequests } from '../../../core/subscriptions/subscriptions';
 import { withFiles } from '../../../core/subscriptions/summary';
 import { writableWorkgroups } from '../../../core/tasks/send';
 import { startNetFreeOn } from '../../../core/work/features';
-import { Disclosure } from '../../calm/Disclosure';
 import { FullListPage } from '../../calm/FullListPage';
 import { OVERVIEW_LIMIT } from '../../calm/Overview';
 import { useNow } from '../../countdown/useNow';
@@ -65,6 +64,9 @@ import { SubscriptionRequests } from '../../subscriptions/SubscriptionRequests';
 import { useSubscriptions, useSummary } from '../../subscriptions/useSubscriptions';
 import { PAGE, PageHead } from '../../calm/Page';
 import { OrgCard } from './OrgCard';
+import { HEAD_BUTTON, HEAD_PRIMARY, HomeCards } from './HomeCards';
+import { useQueryParam } from '../../calm/useQuery';
+import '../../../core/i18n/lazy/tickets';
 
 /** The most subscriptions that need their owner the landing page shows above the tasks of "Needs a decision". */
 export const REQUESTS_LIMIT = 3;
@@ -93,6 +95,15 @@ export function HomeScreen() {
   // appears – closing it would drop the composer and the typed text – until the person closes it. Untouched, it closes
   // with the first task (also when the page opens on counters of before that still count none)
   const [used, setUsed] = useState(false);
+  const composeId = useId();
+  const [newParam, setNewParam] = useQueryParam('new');
+  const autoOpen = empty || used;
+  const composeOpen = newParam === '1' ? true : newParam === '0' ? false : autoOpen;
+  // the person's choice in the address; the automatic state leaves the address as it is
+  const toggleCompose = () => {
+    const next = !composeOpen;
+    setNewParam(next === autoOpen ? null : next ? '1' : '0');
+  };
   const now = useNow(true, 30_000);
   // loaded for "Needs a decision" (the subscriptions that need their owner): the own records and, from the hub's
   // summary, the token files of an operator (`withFiles`)
@@ -217,17 +228,57 @@ export function HomeScreen() {
   );
   return (
     <main className={PAGE} data-testid="home.screen">
-      {/* the design's head: "Home" (06-web.md section 12.3a) */}
-      <PageHead title={t('home.nav')} testId="home.head" />
-      {/* "New task" right below the head, reachable without scrolling (ADR-796 C2: the composer with its model,
-          device and attachment controls is a third of a screen): one control that opens it; it stands open while the
-          organization has no task yet, and stays open for a person who used the composer meanwhile (`used`) until they
-          close it; `?new=1` names it in the address */}
-      <Disclosure summary={t('attention.new')} defaultOpen={empty || used} urlKey="new" testId="home.new">
-        {compose}
-      </Disclosure>
-      {/* the organization with the five task states as its tiles (the prototype's Home) */}
+      {/* the design's head: "Home" with "Capture task" (the capture form of the Tasks page) and "New task with agent",
+          the one control of the composer (06-web.md section 12.3a) */}
+      <PageHead
+        title={t('home.nav')}
+        tools={
+          <>
+            {writable.length > 0 && (
+              <Link
+                className={HEAD_BUTTON}
+                to={`/o/${encodeURIComponent(org)}/tasks?capture=1`}
+                data-testid="home.capture"
+              >
+                {t('tickets.capture.open')}
+              </Link>
+            )}
+            <button
+              type="button"
+              className={HEAD_PRIMARY}
+              aria-expanded={composeOpen}
+              aria-controls={composeId}
+              onClick={toggleCompose}
+              data-testid="home.new.toggle"
+            >
+              {t('home.new-agent')}
+            </button>
+          </>
+        }
+        testId="home.head"
+      />
+      {/* the composer right below the head, reachable without scrolling (ADR-796 C2: with its model, device and
+          attachment controls it is a third of a screen): open while the organization has no task yet, and for a person
+          who used it meanwhile (`used`) until they close it; `?new=1` (open) and `?new=0` (closed) name it in the
+          address */}
+      <div id={composeId} hidden={!composeOpen} data-testid="home.new" data-open={composeOpen}>
+        {composeOpen && (
+          <section
+            className="flex min-w-0 flex-col gap-4 rounded-lg border border-gray-200 bg-white p-4 md:p-6"
+            aria-labelledby={`${composeId}-title`}
+            data-testid="home.new.panel"
+          >
+            <h2 id={`${composeId}-title`} className="text-base font-bold tracking-tight">
+              {t('home.new-agent')}
+            </h2>
+            {compose}
+          </section>
+        )}
+      </div>
+      {/* the organization with the five task states as its tiles, then what waits for the reader and the reader's own
+          tasks (the prototype's Home) */}
       <OrgCard org={org} state={state} userId={userId} directory={directory} />
+      <HomeCards org={org} state={state} userId={userId} directory={directory} now={now} />
       <Overview
         org={org}
         show={show}

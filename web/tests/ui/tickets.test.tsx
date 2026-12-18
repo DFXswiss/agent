@@ -325,12 +325,11 @@ describe('ticket filters and rows', () => {
     fireEvent.change(screen.getByTestId('tickets.filter.urgency'), { target: { value: 'low' } });
     await waitFor(() => expect(listed.some((target) => target.includes('urgency=low'))).toBe(true));
     expect(await screen.findByTestId('tasks.empty')).toHaveTextContent('No task matches the filters.');
-    // the urgency stands behind "More filters": it is a chip of the bar, whose "Reset" clears it
-    expect(screen.getByTestId('calm.filter.chip')).toHaveAttribute('data-key', 'urgency');
-    expect(screen.getByTestId('calm.filter.chip')).toHaveTextContent('Urgency: Low');
-    fireEvent.click(screen.getByTestId('calm.filter.reset'));
+    // the urgency stands behind "More filters and counts", no chip: the filter card's "Reset" clears it
+    expect(screen.queryByTestId('calm.filter.chip')).toBeNull();
+    fireEvent.click(screen.getByTestId('tasks.filter.reset'));
     expect(screen.getByTestId('tickets.filter.urgency')).toHaveValue('');
-    expect(screen.queryByTestId('calm.filter.chips')).toBeNull();
+    expect(screen.queryByTestId('tasks.filter.reset')).toBeNull();
   });
 });
 

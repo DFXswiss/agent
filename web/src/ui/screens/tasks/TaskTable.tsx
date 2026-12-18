@@ -11,7 +11,6 @@
 import { type ReactNode, type RefObject, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { formatNumber } from '../../../core/i18n';
 import type { ListId } from '../../../core/lists/ids';
-import type { AttentionRow } from '../../../core/store/slices/attention';
 import { TASK_STATES } from '../../../core/tasks/countdown';
 import { WORK_STATES, type WorkState } from '../../../core/tasks/workStates';
 import { selectCountsSignature } from '../../../core/tasks/counts';
@@ -28,7 +27,8 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useWide } from '../../charts/useWide';
 import type { Figure } from '../../../core/consumption/figures';
-import { WindowedList } from '../../lists/WindowedList';
+import { OverviewList } from '../../calm/Overview';
+import { type RowAttributes, WindowedList } from '../../lists/WindowedList';
 import { TaskCardTable } from './TaskCardTable';
 import { knownPersonName, personName } from '../../names/names';
 import { ToggleGroup } from '../../responsive/ToggleGroup';
@@ -41,7 +41,15 @@ import { arranged, type GroupProps, GroupHeader, UnresolvedOpeners } from './Gro
 import { useOpenerPulls } from './usePeopleCounts';
 import { PERSON } from '../../../core/tasks/people';
 import { RowWindowNav, useRowWindow } from './RowWindow';
-import { sameTaskItem, TaskBoardCard, TaskItem, type TaskItemData, taskKey, taskRowAttributes } from './TaskItem';
+import {
+  sameTaskItem,
+  TaskBoardCard,
+  TaskItem,
+  type TaskItemData,
+  taskKey,
+  TaskPreview,
+  taskRowAttributes,
+} from './TaskItem';
 import type { AppSession } from '../../../core/account/session';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import type { StoreState } from '../../../core/store/store';
@@ -76,12 +84,6 @@ export const LIST_MAX_ROWS = 2 * PAGE_SIZE;
 const NO_COLUMNS: readonly ColumnFilter[] = [];
 
 export type TaskLayout = 'compact' | 'list' | 'board';
-export type BoardColumn = 'waiting' | 'working' | 'no_agent' | 'closed';
-
-/** The board is a presentation of the hub's overview value, never a client-derived state. */
-export const boardColumn = (attention: AttentionRow | undefined): BoardColumn | null =>
-  attention === undefined ? null : (attention.overview ?? 'closed');
-
 export interface TaskTableProps {
   readonly org: string;
   /** The organizations of the rows (the task dashboard lists several, ADR-108; default `org` alone). */
@@ -116,6 +118,29 @@ export interface TaskTableProps {
   /** The card's frame around the table of the layout `list` (default); without it the table stands in a card of the
    *  caller (the tiles of Home). */
   readonly card?: boolean;
+  /** The person column of the card table (Home's lists). */
+  readonly owner?: boolean;
+  /** The preview of the chosen task beside the card table from 1100 px (the Tasks page, `TaskPreview`). */
+  readonly preview?: boolean;
+}
+
+/** The width from which the Tasks page shows its preview beside the table (06-web.md section 12.1: `lg`). */
+export const LARGE_QUERY = '(min-width: 1100px)';
+
+/** Whether the viewport is at least `lg`; false without `matchMedia` (the preview is an addition, the rows stay). */
+const largeQuery = (): MediaQueryList | null =>
+  typeof window.matchMedia === 'function' ? window.matchMedia(LARGE_QUERY) : null;
+
+export function useLarge(): boolean {
+  const [large, setLarge] = useState(() => largeQuery()?.matches ?? false);
+  useEffect(() => {
+    const list = largeQuery();
+    if (list === null) return;
+    const change = () => setLarge(list.matches);
+    list.addEventListener('change', change);
+    return () => list.removeEventListener('change', change);
+  }, []);
+  return large;
 }
 
 /**
@@ -387,6 +412,8 @@ export function TaskTable({
   layout = 'compact',
   limit,
   card = true,
+  owner = false,
+  preview = false,
 }: TaskTableProps) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
@@ -498,6 +525,11 @@ export function TaskTable({
   const inGroups = byStatus && rows.some((row) => row.task_id === keptItem);
   const keptAbove = workOn && keptItem !== null && limit === undefined && !inGroups;
   const table = useRef<HTMLDivElement>(null);
+  // the preview beside the table from 1100 px (the Tasks page): the chosen task, else the first row
+  const large = useLarge();
+  const [chosen, setChosen] = useState<string | null>(null);
+  const withPreview = preview && large && items.length > 0;
+  const current = items.find((item) => item.row.task_id === chosen) ?? items[0];
   return (
     <div
       ref={table}
@@ -535,9 +567,28 @@ export function TaskTable({
       )}
       {limit !== undefined ? (
         // the first rows of the list on a landing page (ADR-796 C3): no window and no paging, the rest is the sub-page's
-        items.length > 0 && (
-          <TaskCardTable items={items.slice(0, limit)} showWorkgroup={showWorkgroup} testId="tasks.list" />
-        )
+        // (the card table of the design where the list is one of the design's cards, `layout` 'list': Home's "My
+        // tasks"; the rows with every fact elsewhere: the landing page of a workgroup)
+        items.length > 0 &&
+        (layout === 'list' ? (
+          <TaskCardTable
+            items={items.slice(0, limit)}
+            showWorkgroup={showWorkgroup}
+            owner={owner}
+            card={card}
+            testId="tasks.list"
+          />
+        ) : (
+          <OverviewList
+            items={items}
+            getKey={taskKey}
+            Row={TaskItem}
+            label={t('tasks.list.label')}
+            limit={limit}
+            rowAttributes={overviewRowAttributes}
+            testId="tasks.list"
+          />
+        ))
       ) : layout === 'board' ? (
         <WindowedList
           listId={listId}
@@ -576,25 +627,39 @@ export function TaskTable({
           }
         />
       ) : layout === 'list' ? (
-        // the card table of the DFX Work design over the rows of the shared window (`TaskCardTable`)
-        <WindowedList
-          listId={listId}
-          items={items}
-          getKey={taskKey}
-          Row={TaskItem}
-          same={sameTaskItem}
-          newest="start"
-          page={PAGE_SIZE}
-          maxRows={LIST_MAX_ROWS}
-          testId="tasks.list"
-          testIds={{ loadMore: 'tasks.more' }}
-          hasMore={paging && view.binding !== null}
-          loading={view.busy}
-          onLoadMore={() => void loadOverviewMore(app.tasks, query)}
-          renderWindow={(shown) => (
-            <TaskCardTable items={shown} showWorkgroup={showWorkgroup} card={card} testId="tasks.card-table" />
-          )}
-        />
+        // the card table of the DFX Work design over the rows of the shared window (`TaskCardTable`); with the preview
+        // from 1100 px the chosen task's facts beside it (the first row until one is chosen)
+        <div
+          className={withPreview ? 'grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(320px,400px)] items-start gap-6' : ''}
+          data-testid="tasks.list-layout"
+        >
+          <WindowedList
+            listId={listId}
+            items={items}
+            getKey={taskKey}
+            Row={TaskItem}
+            same={sameTaskItem}
+            newest="start"
+            page={PAGE_SIZE}
+            maxRows={LIST_MAX_ROWS}
+            testId="tasks.list"
+            testIds={{ loadMore: 'tasks.more' }}
+            hasMore={paging && view.binding !== null}
+            loading={view.busy}
+            onLoadMore={() => void loadOverviewMore(app.tasks, query)}
+            renderWindow={(shown) => (
+              <TaskCardTable
+                items={shown}
+                showWorkgroup={showWorkgroup}
+                owner={owner}
+                card={card}
+                testId="tasks.card-table"
+                {...(withPreview && { selected: current?.row.task_id ?? null, onSelect: setChosen })}
+              />
+            )}
+          />
+          {withPreview && current !== undefined && <TaskPreview item={current} />}
+        </div>
       ) : (
         <WindowedList
           listId={listId}
@@ -617,6 +682,12 @@ export function TaskTable({
     </div>
   );
 }
+
+/** The attributes of a row of the first rows on a landing page (the list building block draws the separators). */
+const overviewRowAttributes = (item: TaskItemData): RowAttributes => ({
+  'data-testid': 'tasks.row',
+  'data-task': item.row.task_id,
+});
 
 /**
  * The columns of the board: the five task states of the DFX Work design in their order (the prototype's board), each

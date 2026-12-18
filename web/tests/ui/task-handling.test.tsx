@@ -1035,13 +1035,13 @@ describe('the task overview', () => {
     fireEvent.change(select, { target: { value: 'todo' } });
     await waitFor(() => expect(titles()).toEqual(['Review invoices']));
     // a chip of the filter bar names it
-    const chip = screen.getAllByTestId('calm.filter.chip').find((node) => node.dataset.key === 'handling')!;
+    const chip = screen.getAllByTestId('tasks.filter.active').find((node) => node.dataset.key === 'handling')!;
     expect(chip).toHaveTextContent('Handling: 1 chosen');
     fireEvent.change(select, { target: { value: '' } });
     await waitFor(() => expect(titles()).toHaveLength(2));
     fireEvent.change(select, { target: { value: 'orchestrator' } });
     await waitFor(() => expect(titles()).toEqual(['Coordinate release']));
-    fireEvent.click(screen.getByTestId('calm.filter.reset'));
+    fireEvent.click(screen.getByTestId('tasks.filter.reset'));
     await waitFor(() => expect(titles()).toHaveLength(2));
     expect(screen.getByTestId('tasks.filter.handling')).toHaveValue('');
   });

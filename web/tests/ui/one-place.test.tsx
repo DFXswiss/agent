@@ -168,25 +168,29 @@ const ROWS: Readonly<Record<string, string>> = {
 const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; readonly reason: string }>> = {
   TaskTable: {
     modules: [
+      'src/ui/screens/home/HomeCards.tsx',
       'src/ui/screens/home/OrgCard.tsx',
       'src/ui/screens/tasks/OverviewScreen.tsx',
       'src/ui/screens/tasks/TaskListScreen.tsx',
-      'src/ui/screens/tasks/TasksLandingScreen.tsx',
     ],
     reason:
       'the page "All tasks" and its scope of one workgroup – one navigation entry (`tasks`, `also`); each as a ' +
       'landing page with the first ten rows and the sub-page of the full list (ADR-796: the overview is the ' +
       'beginning of the list, not a second form of it); on Home the tasks of the task state whose tile is pressed ' +
-      '(the organization card of the DFX Work design: the same list under the hub filter `work_state`)',
+      '(the organization card of the DFX Work design: the same list under the hub filter `work_state`) and the ' +
+      'reader\'s own tasks (the card "My tasks": the same list under the hub filter `mine`)',
   },
   AttentionGroup: {
     modules: [
+      'src/ui/screens/home/HomeCards.tsx',
       'src/ui/screens/home/HomeScreen.tsx',
+      'src/ui/screens/home/OrgCard.tsx',
       'src/ui/screens/tasks/OverviewScreen.tsx',
-      'src/ui/screens/tasks/TasksLandingScreen.tsx',
     ],
     reason:
-      'Home lists open tasks by situation (HOT-53); "All tasks" offers the situation filter and, in board mode, the ' +
+      'Home lists open tasks by situation (HOT-53), what waits for the reader ("Waiting for you") and the tasks ' +
+      'finished today (the tile "Finished today" of the organization card); "All tasks" offers the situation ' +
+      'filter and, in board mode, the ' +
       "hub's attention.overview columns (ADR-108, E-58) – each classification shown once; a landing page shows the " +
       'first ten entries of the list its sub-page shows in full (ADR-796)',
   },
@@ -266,6 +270,13 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'the organization with the five task states as its tiles (the prototype of DFX Work): on the start page of ' +
       'either form the hub switch chooses (`start_net_free`, ADR-1189) - one component with the same counters, never ' +
       'both at once',
+  },
+  // the card table of the DFX Work design (`screens/tasks/TaskCardTable.tsx`)
+  TaskCardTable: {
+    modules: ['src/ui/screens/home/AttentionGroup.tsx', 'src/ui/screens/tasks/TaskTable.tsx'],
+    reason:
+      'the rows of a list of tasks as the design shows them: the task lists and the attention lists of Home ("Waiting ' +
+      'for you", "Finished today") - one table, the same cells',
   },
   ElsewhereList: {
     modules: [
@@ -609,13 +620,13 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/screens/home/NetFreeTasks.tsx',
   ],
   // every person with open main agents: "Show all {n}" of the start page's view "By person" (`HomeScreen.tsx`); while
-  // the start page of net free is on (ADR-1189), the link "By person" of the landing page of the tasks and the start
+  // the start page of net free is on (ADR-1189), the link "By person" of the Tasks page and the start
   // page's redirect of `?by=person`, and the other organizations of its sub-page (`PeopleScreen.tsx`)
   '/o/:org/people': [
     'src/ui/screens/home/HomeScreen.tsx',
     'src/ui/screens/home/NetFreeScreen.tsx',
     'src/ui/screens/home/people/PeopleScreen.tsx',
-    'src/ui/screens/tasks/TasksLandingScreen.tsx',
+    'src/ui/screens/tasks/OverviewScreen.tsx',
   ],
 };
 
@@ -739,6 +750,9 @@ const SUB_PAGES: Readonly<
     landing: '/o/:org/tasks',
     // every task of the readable workgroups: list, table and board, the saved views and every filter (ADR-108)
     module: 'src/ui/screens/tasks/OverviewScreen.tsx',
+    own:
+      'the one Tasks page of the DFX Work design at both addresses: the head, the filter card, "More filters and ' +
+      'counts", the list with its preview, the table and the board (a full list of its own, `Page` with `fullList`)',
   },
   '/o/:org/w/:wg/all': {
     landing: '/o/:org/w/:wg',

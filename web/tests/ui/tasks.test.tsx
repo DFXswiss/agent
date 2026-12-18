@@ -686,8 +686,7 @@ describe('task list and home', () => {
     expect(screen.getAllByTestId('tasks.row')[0]!.querySelector('a button')).toBeNull();
     // the landing page shows the first rows only, without paging and without filters: those are the sub-page's
     expect(within(screen.getByTestId('tasks.list')).getAllByTestId('tasks.row')).toHaveLength(2);
-    // the first rows are the design's card table: its body is the bounded list of the landing page
-    expect(screen.getByTestId('tasks.list').querySelector('tbody')).toHaveAttribute('data-calm-list');
+    expect(screen.getByTestId('tasks.list')).toHaveAttribute('data-calm-list');
     expect(screen.queryByTestId('tasks.more')).toBeNull();
     expect(screen.queryByTestId('calm.filter')).toBeNull();
     await act(() => router.navigate(`${base_}/all`));

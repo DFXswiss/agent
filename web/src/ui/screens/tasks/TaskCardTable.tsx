@@ -1,10 +1,13 @@
 // The task list as the card table of the DFX Work design (the prototype's `PROTO.table` of the Tasks page and of the
-// tiles of Home; 06-web.md section 12.3a, "Tables"): one row per task with the title as the row's link (to the tab
-// "Details"), below it the quiet facts of the row (`RowFacts`), the workgroup and the owner (left out on a phone), the
-// task's state in the five words of the design with its ring (`RowState`, the hub's `work_state`) and the last activity
-// (the calm time label, a control of its own above the row's link). Every head orders the rows it shows
-// (`useTableSort`: a click orders by the column, a second one turns the order round); the state orders as the design
-// lists the five states. On a phone each row is two lines: the title, then the state and the time.
+// cards of Home; 06-web.md section 12.3a, "Tables"): one row per task with exactly the prototype's cells - the title,
+// the workgroup (left out on a phone), the person where the caller asks for it (`owner`, Home), the task's state in the
+// five words of the design with its ring (`RowState`, the hub's `work_state`) and the last activity (the calm time label,
+// a control of its own above the row's hit area). Everything else a task row said stands in the preview of the Tasks
+// page (`TaskPreview`) and on the task's page. The title is the link to the task's tab "Details" covering its row; with
+// `onSelect` (the Tasks page from 1100 px, where the preview stands beside the table) it is a button that shows the
+// task in the preview instead, the chosen row marked. Every head orders the rows it shows (`useTableSort`: a click
+// orders by the column, a second one turns the order round); the state orders as the design lists the five states. On
+// a phone each row is two lines: the title, then the state and the time.
 import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { parseTime } from '../../../core/encoding/time';
@@ -14,36 +17,44 @@ import { type Column, ResponsiveTable, ROW_HIT } from '../../calm/ResponsiveTabl
 import { useTableSort } from '../../calm/useTableSort';
 import { useI18n } from '../../i18n';
 import type { RowAttributes } from '../../lists/WindowedList';
-import { RowFacts, RowState, type TaskItemData, TaskTitle, taskKey } from './TaskItem';
+import { RowFigures, RowState, type TaskItemData, TaskTitle, taskKey } from './TaskItem';
 import '../../../core/i18n/lazy/tasks';
 
 export interface TaskCardTableProps {
   readonly items: readonly TaskItemData[];
   /** The workgroup column (lists of several workgroups). */
   readonly showWorkgroup?: boolean;
-  /** The card's frame around the table; without it the table stands in a card of the caller (Home's tiles). */
+  /** The person column (the owner of the task; Home's lists). */
+  readonly owner?: boolean;
+  /** The card's frame around the table; without it the table stands in a card of the caller (Home). */
   readonly card?: boolean;
   /** The one short sentence in place of the rows when there is none. */
   readonly empty?: string;
+  /** The task shown in the preview beside the table (its row is marked). */
+  readonly selected?: string | null;
+  /** A click on a row shows its task in the preview (absent: the title is the link to the task). */
+  readonly onSelect?: (task: string) => void;
   readonly testId?: string;
 }
-
-const rowAttributes = (item: TaskItemData): RowAttributes => ({
-  'data-testid': 'tasks.row',
-  'data-task': item.row.task_id,
-});
 
 /** The verified title of a row, the text the title column orders by (null for a title not read or not verifiable). */
 const titleText = (item: TaskItemData): string | null => (item.title.status === 'verified' ? item.title.text : null);
 
+/** The hit area of the title when it chooses the row for the preview: the whole row, left-aligned text. */
+const SELECT_HIT = `${ROW_HIT} min-w-0 text-left`;
+
 export function TaskCardTable({
   items,
   showWorkgroup = false,
+  owner = false,
   card = true,
   empty,
+  selected = null,
+  onSelect,
   testId = 'tasks.card-table',
 }: TaskCardTableProps) {
   const { t } = useI18n();
+  const figured = items.some((item) => item.figures != null);
   const columns = useMemo((): readonly Column<TaskItemData>[] => {
     const title: Column<TaskItemData> = {
       id: 'title',
@@ -51,8 +62,8 @@ export function TaskCardTable({
       kind: 'title',
       sortable: true,
       sortValue: titleText,
-      cell: (item) => (
-        <span className="flex min-w-0 flex-col gap-1">
+      cell: (item) =>
+        onSelect === undefined ? (
           <Link
             className={ROW_HIT}
             to={`/o/${encodeURIComponent(item.org)}/t/${encodeURIComponent(item.row.task_id)}?tab=details`}
@@ -60,9 +71,17 @@ export function TaskCardTable({
           >
             <TaskTitle title={item.title} overview={false} row={item.row} />
           </Link>
-          <RowFacts item={item} />
-        </span>
-      ),
+        ) : (
+          <button
+            type="button"
+            className={SELECT_HIT}
+            aria-pressed={selected === item.row.task_id}
+            onClick={() => onSelect(item.row.task_id)}
+            data-testid="tasks.row.select"
+          >
+            <TaskTitle title={item.title} overview={false} row={item.row} />
+          </button>
+        ),
     };
     const workgroup: Column<TaskItemData> = {
       id: 'workgroup',
@@ -76,7 +95,7 @@ export function TaskCardTable({
         </span>
       ),
     };
-    const owner: Column<TaskItemData> = {
+    const person: Column<TaskItemData> = {
       id: 'owner',
       header: t('tasks.column.owner'),
       kind: 'extra',
@@ -113,9 +132,38 @@ export function TaskCardTable({
         </span>
       ),
     };
-    return showWorkgroup ? [title, workgroup, owner, status, activity] : [title, owner, status, activity];
-  }, [t, showWorkgroup]);
+    // a list ordered by a consumption figure (ADR-477 section 4) shows that figure as a column of numbers, the other
+    // five on request
+    const consumption: Column<TaskItemData> = {
+      id: 'figure',
+      header: t('tasks.column.figure'),
+      kind: 'num',
+      cell: (item) =>
+        item.figures == null ? null : (
+          <span className="relative z-[1] inline-flex">
+            <RowFigures row={item.row} order={item.figures} inset={false} />
+          </span>
+        ),
+    };
+    return [
+      title,
+      ...(showWorkgroup ? [workgroup] : []),
+      ...(owner ? [person] : []),
+      status,
+      ...(figured ? [consumption] : []),
+      activity,
+    ];
+  }, [t, showWorkgroup, owner, onSelect, selected, figured]);
   const sorted = useTableSort(columns, items);
+  const rowAttributes = (item: TaskItemData): RowAttributes => ({
+    'data-testid': 'tasks.row',
+    'data-task': item.row.task_id,
+    ...(onSelect !== undefined &&
+      selected === item.row.task_id && {
+        className: 'bg-blue-50 hover:bg-blue-50',
+        'data-selected': 'true',
+      }),
+  });
   return (
     <ResponsiveTable
       label={t('tasks.list.label')}

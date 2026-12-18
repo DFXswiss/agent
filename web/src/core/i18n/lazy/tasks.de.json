@@ -94,5 +94,13 @@
   "wg.all": "Alle Tasks von {name}",
   "wg.links": "Seiten der Workgroup",
   "wg.pulls": "Pull Requests",
-  "wg.whiteboard": "Whiteboard"
+  "wg.whiteboard": "Whiteboard",
+  "column.figure": "Verbrauch",
+  "preview.agent": "Agent",
+  "preview.created": "Erstellt",
+  "preview.pull": "Pull Request",
+  "filter.card": "Tasks filtern",
+  "filter.mine": "Nur meine Tasks",
+  "filter.reset": "Zurücksetzen",
+  "filter.more": "Weitere Filter und Zahlen"
 }

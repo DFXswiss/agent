@@ -6,7 +6,8 @@
 // tile; rule E-58 - the client adds nothing up). A hub of before DFX-WORK-STATES names none: every tile then shows "–".
 // A tile is a switch: pressed, the tasks of that state stand below the tiles in the same card (the hub's filter
 // `work_state`, `withWorkState`, so the rows are the tasks the hub counts for it), newest activity first, as the card
-// table of the task list; a second click on the tile or "Clear" hides them.
+// table of the task list; "Finished today" lists the tasks closed since the start of the reader's day (the hub's
+// attention list `situation=closed` with that `since`). A second click on the tile or "Clear" hides them.
 import { useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
@@ -19,6 +20,9 @@ import { useI18n } from '../../i18n';
 import { useTaskCounts } from '../tasks/TaskCounters';
 import { TaskTable } from '../tasks/TaskTable';
 import { WORK_RING } from '../tasks/WorkStateLabel';
+import { tileList } from '../../../core/attention/tiles';
+import { useNow } from '../../countdown/useNow';
+import { AttentionGroup } from './AttentionGroup';
 import { useAcross } from './Overview';
 import '../../../core/i18n/lazy/tasks';
 
@@ -54,6 +58,13 @@ export function OrgCard({ org, state, userId, directory }: OrgCardProps) {
   // the hub's number of the organization's open tasks (its attention summary), never a sum of the tiles
   const open = across?.orgs.find((entry) => entry.org_id === org)?.summary.open_total ?? null;
   const name = directory.orgName ?? t('home.org.unnamed');
+  const now = useNow(true, 30_000);
+  const done = tileList('done', userId, now);
+  const clear = (
+    <button type="button" className={GHOST} onClick={() => setShown(null)} data-testid="home.org-card.clear">
+      {t('home.org.clear')}
+    </button>
+  );
   return (
     <section
       className="flex min-w-0 flex-col rounded-lg border border-gray-200 bg-white"
@@ -78,7 +89,9 @@ export function OrgCard({ org, state, userId, directory }: OrgCardProps) {
       <div
         role="group"
         aria-label={t('home.org.tiles')}
-        className="grid min-w-0 auto-rows-fr grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-2 px-4 pb-4 pt-2 md:grid-cols-[repeat(auto-fit,minmax(180px,1fr))] md:gap-4"
+        // as many tiles as fit (180 px each, 140 px below `md`); from `lg` the five in one row: beside the full sidebar
+        // the card is 762 px inside at 1100 px, too narrow for five of 180 px, so each takes a fifth (139 px there)
+        className="grid min-w-0 auto-rows-fr grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-2 px-4 pb-4 pt-2 md:grid-cols-[repeat(auto-fit,minmax(180px,1fr))] md:gap-4 lg:grid-cols-5"
         data-testid="home.org-card.tiles"
       >
         {WORK_STATES.map((name) => {
@@ -110,7 +123,32 @@ export function OrgCard({ org, state, userId, directory }: OrgCardProps) {
           );
         })}
       </div>
-      {shown !== null && (
+      {shown === 'done' && (
+        // "Finished today": the tasks of the organization closed since the start of the reader's day, the hub's list
+        // `situation=closed` with that `since` (the attention list "Finished today" reads): the task list cannot
+        // filter by the time of the close (`GET /v1/workgroups/{wg}/tasks` has no such parameter)
+        <div
+          id={resultId}
+          className="flex min-w-0 flex-col border-t border-gray-200"
+          data-testid="home.org-card.result"
+        >
+          <AttentionGroup
+            org={org}
+            category={done.category}
+            filter={done.filter}
+            title={tileLabel(t, 'done')}
+            empty={t('home.org.empty')}
+            state={state}
+            userId={userId}
+            directory={directory}
+            now={now}
+            total={count('done')}
+            extra={clear}
+            table="bare"
+          />
+        </div>
+      )}
+      {shown !== null && shown !== 'done' && (
         <div
           id={resultId}
           className="flex min-w-0 flex-col border-t border-gray-200"
@@ -119,11 +157,7 @@ export function OrgCard({ org, state, userId, directory }: OrgCardProps) {
           <div className="flex min-h-10 min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-4 pb-2 pt-4">
             <h2 className="min-w-0 text-base font-bold tracking-tight">{tileLabel(t, shown)}</h2>
             <span className="font-mono text-xs text-gray-500">{shownNumber(count(shown))}</span>
-            <span className="ml-auto flex items-center gap-2">
-              <button type="button" className={GHOST} onClick={() => setShown(null)} data-testid="home.org-card.clear">
-                {t('home.org.clear')}
-              </button>
-            </span>
+            <span className="ml-auto flex items-center gap-2">{clear}</span>
           </div>
           {/* at most 480 px high, the rows scroll inside (the prototype's `scroll: true`) */}
           <div className="max-h-[480px] min-w-0 overflow-y-auto" data-scroll-ok="">
@@ -134,6 +168,7 @@ export function OrgCard({ org, state, userId, directory }: OrgCardProps) {
               wgs={wgs}
               state={withWorkState(null, shown)}
               showWorkgroup
+              owner
               layout="list"
               card={false}
               empty={<p className="px-4 pb-4 text-sm text-gray-600">{t('home.org.empty')}</p>}

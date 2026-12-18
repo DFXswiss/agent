@@ -54,7 +54,7 @@ function TileLink({ org, name, count }: { readonly org: string; readonly name: T
  * situations", each number the link to its sub-page - none is left out.
  */
 export function NetFreeTasks({ org }: { readonly org: string }) {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const across = useAcross();
   const counts = across?.total ?? null;
   const requests = across?.subscription_requests ?? 0;
@@ -68,12 +68,6 @@ export function NetFreeTasks({ org }: { readonly org: string }) {
       <Disclosure inline summary={t('attention.overview.more')} testId="home.netfree.tasks.more">
         <MoreTiles tiles={[...START_TILES, ...START_MORE]} value={link} />
       </Disclosure>
-      {/* the hub's number of every open task over every organization of the user (HOME-TOTALS) */}
-      <p className="text-sm text-gray-600" data-testid="home.netfree.tasks.total" data-count={counts?.open_total ?? ''}>
-        {counts === null
-          ? t('attention.overview.scope')
-          : t('attention.overview.total', { count: formatNumber(counts.open_total, locale) })}
-      </p>
     </section>
   );
 }

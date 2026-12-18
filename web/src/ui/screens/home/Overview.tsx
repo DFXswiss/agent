@@ -256,7 +256,7 @@ export function ElsewhereList({
  */
 export function Overview({ org, show, onShow, by, onBy, requests = 0, links }: OverviewProps) {
   const { app } = useAppEnv();
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const across = useAcross();
   const people = useStore(workManagementOn, app.store);
   const counts = across?.total ?? null;
@@ -278,12 +278,6 @@ export function Overview({ org, show, onShow, by, onBy, requests = 0, links }: O
         >
           <MoreTiles tiles={ALL_TILES} value={(name) => <TileCount {...tile(name)} />} />
         </Disclosure>
-        {/* the hub's number of every open task over every organization of the user (HOME-TOTALS) */}
-        <p className="text-sm text-gray-600" data-testid="overview.total" data-count={counts?.open_total ?? ''}>
-          {counts === null
-            ? t('attention.overview.scope')
-            : t('attention.overview.total', { count: formatNumber(counts.open_total, locale) })}
-        </p>
         {/* the task dashboard with every task of every organization, one click away (ADR-108) */}
         <Link
           className="flex min-h-11 items-center text-sm text-blue-800 hover:underline"

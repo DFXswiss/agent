@@ -514,11 +514,16 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the agents of one task, at most TREE_MAX shown and the rest counted (GET /v1/tasks/{task}: 100 sessions)',
   },
   'src/ui/screens/tasks/OverviewScreen.tsx': {
-    count: 2,
+    count: 4,
     reason:
-      'native <option>s of the dashboard filters: the organizations of the user and the readable workgroups – the ' +
-      'situations, "My tasks" and the orders are choices of the sub-page shell (the calm filter bar and its order), ' +
-      'the labels a Picker (LabelFilter), the three modes of the view switch a ToggleGroup',
+      'native <option>s of the filters behind "More filters and counts": the organizations of the user, the ' +
+      'situations (closed list) and the orders (closed list) - the workgroups and the task states are the filter ' +
+      'card (TasksFilterCard), the labels a Picker (LabelFilter), the three modes of the view switch a ToggleGroup; ' +
+      'and the filters of columns the list does not show, each named in words with what clears it (a handful)',
+  },
+  'src/ui/screens/tasks/TasksFilterCard.tsx': {
+    count: 2,
+    reason: 'native <option>s of the filter card: the readable workgroups and the five task states (closed list)',
   },
   'src/ui/screens/tasks/TaskCounters.tsx': {
     count: 1,

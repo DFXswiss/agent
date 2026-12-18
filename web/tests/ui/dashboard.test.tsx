@@ -176,7 +176,7 @@ function mount(t: TaskWorld) {
 
 const titles = () => screen.queryAllByTestId('tasks.row.title').map((node) => node.textContent);
 /** The chips of the active filters behind "More filters": key and text. */
-const chips = () => screen.queryAllByTestId('calm.filter.chip').map((node) => [node.dataset.key, node.textContent]);
+const chips = () => screen.queryAllByTestId('tasks.filter.active').map((node) => [node.dataset.key, node.textContent]);
 const count = (id: string) => screen.getByTestId(`dashboard.count.${id}`).getAttribute('data-count');
 const countCalls = (t: TaskWorld) => t.client.calls.filter((call) => call.target.includes('/tasks/counts'));
 
@@ -228,7 +228,7 @@ describe('task dashboard', () => {
       within(screen.getByTestId('tasks.filter.wg'))
         .getAllByRole('option')
         .map((node) => node.textContent),
-    ).toEqual(['All workgroups', 'Acme · Default', 'Beta · Ops']);
+    ).toEqual(['All', 'Acme · Default', 'Beta · Ops']);
     // one organization: its rows, its workgroups, its counters
     fireEvent.change(screen.getByTestId('tasks.filter.org'), { target: { value: beta.org } });
     await waitFor(() => expect(titles()).toEqual(['Write docs']));
@@ -242,19 +242,19 @@ describe('task dashboard', () => {
     fireEvent.change(screen.getByTestId('tasks.filter.org'), { target: { value: t.org } });
     await waitFor(() => expect(titles()).toEqual(['Weekly report', 'Fix payments']));
     expect(screen.getByTestId('tasks.filter.wg')).toHaveValue('');
-    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'nothing' } });
-    fireEvent.click(await screen.findByTestId('calm.filter.reset'));
+    fireEvent.change(screen.getByTestId('tasks.filter.search'), { target: { value: 'nothing' } });
+    fireEvent.click(await screen.findByTestId('tasks.filter.reset'));
     await waitFor(() => expect(titles()).toHaveLength(3));
-    expect(screen.getByTestId('calm.filter.search')).toHaveValue('');
+    expect(screen.getByTestId('tasks.filter.search')).toHaveValue('');
     expect(screen.getByTestId('tasks.filter.org')).toHaveValue('');
-    // the chosen organization is a chip that removes it
+    // the chosen organization is no chip: its select shows it, "All organizations" removes it
     fireEvent.change(screen.getByTestId('tasks.filter.org'), { target: { value: beta.org } });
     await waitFor(() => expect(titles()).toEqual(['Write docs']));
-    expect(chips()).toEqual([['org', 'Organization: Beta']]);
-    fireEvent.click(screen.getByTestId('calm.filter.chip'));
+    expect(chips()).toEqual([]);
+    expect(screen.getByTestId('tasks.filter.reset')).toBeInTheDocument();
+    fireEvent.change(screen.getByTestId('tasks.filter.org'), { target: { value: '' } });
     await waitFor(() => expect(titles()).toHaveLength(3));
     expect(screen.getByTestId('tasks.filter.org')).toHaveValue('');
-    expect(chips()).toEqual([]);
   });
 
   it("names the workgroup column's choices as the select above: the organization first, workgroups alike", async () => {
@@ -266,7 +266,7 @@ describe('task dashboard', () => {
       within(screen.getByTestId('tasks.filter.wg'))
         .getAllByRole('option')
         .map((node) => node.textContent),
-    ).toEqual(['All workgroups', ...named]);
+    ).toEqual(['All', ...named]);
     // the table with the workgroup column: its header is the one choice, with the same names
     fireEvent.click(screen.getByTestId('tasks.mode.table'));
     fireEvent.click(screen.getByTestId('table.columns'));
@@ -356,12 +356,10 @@ describe('task dashboard', () => {
     expect(screen.getByTestId('tasks.filter.org')).toHaveValue('*several');
     expect(screen.getByTestId('tasks.filter.wg')).toHaveValue('*several');
     expect(within(screen.getByTestId('tasks.filter.wg')).getByRole('option', { name: '2 chosen' })).toBeDisabled();
-    // several organizations and workgroups are named by their number
-    expect(chips()).toEqual([
-      ['org', 'Organization: 2 chosen'],
-      ['workgroup', 'Workgroup: 2 chosen'],
-    ]);
-    expect(screen.getByTestId('calm.filter.more')).toHaveTextContent('2 active');
+    // several organizations and workgroups are named by their number in their selects, and "Reset" is offered
+    expect(within(screen.getByTestId('tasks.filter.org')).getByRole('option', { name: '2 chosen' })).toBeDisabled();
+    expect(chips()).toEqual([]);
+    expect(screen.getByTestId('tasks.filter.reset')).toBeInTheDocument();
     await waitFor(() => expect(titles()).toEqual(['Weekly report', 'Write docs', 'Fix payments']));
     // the counters of exactly the two workgroups, counted once by the hub (rule E-58), never summed here
     await waitFor(() =>
@@ -391,10 +389,8 @@ describe('task dashboard', () => {
     await waitFor(() => expect(titles()).toEqual(['Weekly report', 'Fix payments']));
     expect(screen.getByTestId('tasks.filter.org')).toHaveValue('*several');
     // one workgroup is named as the select names it: the organization first
-    expect(chips()).toEqual([
-      ['org', 'Organization: 2 chosen'],
-      ['workgroup', 'Workgroup: Acme · Default'],
-    ]);
+    expect(chips()).toEqual([]);
+    expect(screen.getByTestId('tasks.filter.wg')).toHaveDisplayValue('Acme · Default');
     fireEvent.change(screen.getByTestId('tasks.filter.org'), { target: { value: '' } });
     fireEvent.change(screen.getByTestId('tasks.filter.wg'), { target: { value: '' } });
     await waitFor(() => expect(titles()).toHaveLength(3));
@@ -447,7 +443,7 @@ describe('task dashboard', () => {
     expect(
       t.client.calls.some((call) => call.target.includes(`${t.wg}/tasks?`) && call.target.includes('order=urgency')),
     ).toBe(true);
-    // by a consumption figure every row shows the figures; in another order the kept figures are not shown
+    // by a consumption figure every row shows the figure in a column of its own; in another order no figure
     fireEvent.change(screen.getByTestId('tasks.overview.sort'), { target: { value: 'tokens' } });
     await waitFor(() => expect(screen.getAllByTestId('tasks.row.consumption')).toHaveLength(3));
     fireEvent.change(screen.getByTestId('tasks.overview.sort'), { target: { value: 'activity' } });

@@ -46,11 +46,19 @@ export interface PageProps {
   readonly testId?: string;
   /** Further `data-*` attributes of the page. */
   readonly data?: Readonly<Record<`data-${string}`, string>>;
+  /** The page is a full list of its own, which may be long (the Tasks page of the DFX Work design): it carries the
+   *  marker of a full-list page the calm-page guard reads, as `FullListPage` does (`e2e/volume/calm.ts`). */
+  readonly fullList?: boolean;
 }
 
-export function Page({ head, children, className, testId, data }: PageProps) {
+export function Page({ head, children, className, testId, data, fullList = false }: PageProps) {
   return (
-    <main className={className === undefined ? PAGE : `${PAGE} ${className}`} data-testid={testId} {...data}>
+    <main
+      className={className === undefined ? PAGE : `${PAGE} ${className}`}
+      data-testid={testId}
+      {...(fullList && { 'data-calm-page': 'full-list' })}
+      {...data}
+    >
       {head}
       {children}
     </main>

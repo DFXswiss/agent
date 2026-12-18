@@ -47,7 +47,12 @@ import { useAppEnv } from '../../shell/context';
 import { StartDeviceCapacity } from '../monitoring/StartDeviceCapacity';
 import { NetFreeTasks } from './NetFreeTasks';
 import { PAGE, PageHead } from '../../calm/Page';
+import { Link } from 'react-router-dom';
+import { writableWorkgroups } from '../../../core/tasks/send';
+import { useNow } from '../../countdown/useNow';
+import { HEAD_BUTTON, HEAD_PRIMARY, HomeCards } from './HomeCards';
 import { OrgCard } from './OrgCard';
+import '../../../core/i18n/lazy/tickets';
 
 export function HomeNetFreeScreen() {
   const { org } = useParams() as { readonly org: string };
@@ -65,6 +70,7 @@ export function HomeNetFreeScreen() {
   // the organization and the user, for the workgroup of "New task" (`?new=1`)
   const view = useOrgView(org);
   const directory = useDirectory(org, view.state !== null);
+  const now = useNow(true, 30_000);
   // the chart's code is read beside its data, not after it (06-web.md section 12.2a), as on "My subscriptions"
   useChartCode();
   // an address of the situation view of before (a bookmark, a link) leads to the list it named: a situation to its
@@ -87,9 +93,34 @@ export function HomeNetFreeScreen() {
   return (
     <main className={PAGE} data-testid="home.netfree">
       {/* the design's head (the prototype's Home): the page's name, then the organization with its task states */}
-      <PageHead title={t('home.nav')} testId="home.head" />
+      <PageHead
+        title={t('home.nav')}
+        tools={
+          view.state !== null &&
+          view.userId !== null &&
+          writableWorkgroups(view.state, view.userId).length > 0 && (
+            <>
+              <Link
+                className={HEAD_BUTTON}
+                to={`/o/${encodeURIComponent(org)}/tasks?capture=1`}
+                data-testid="home.capture"
+              >
+                {t('tickets.capture.open')}
+              </Link>
+              {/* "New task" of the workgroup the start page's composer preselected (`?new=1`, below) */}
+              <Link className={HEAD_PRIMARY} to={`/o/${encodeURIComponent(org)}?new=1`} data-testid="home.new.toggle">
+                {t('home.new-agent')}
+              </Link>
+            </>
+          )
+        }
+        testId="home.head"
+      />
       {view.state !== null && view.userId !== null && (
-        <OrgCard org={org} state={view.state} userId={view.userId} directory={directory} />
+        <>
+          <OrgCard org={org} state={view.state} userId={view.userId} directory={directory} />
+          <HomeCards org={org} state={view.state} userId={view.userId} directory={directory} now={now} />
+        </>
       )}
       {devices && (page === null || page.entries.size === 0) && (
         <h2 className="text-lg font-semibold" data-testid="home.netfree.heading">

@@ -30,5 +30,10 @@
   "org.members": "Mitglieder",
   "org.tiles": "Aufgaben eines Zustands zeigen",
   "org.clear": "Ausblenden",
-  "org.empty": "Keine Aufgabe in diesem Zustand."
+  "org.empty": "Keine Aufgabe in diesem Zustand.",
+  "card.waiting": "Wartet auf dich",
+  "card.waiting.empty": "Nichts wartet auf dich.",
+  "card.mine": "Meine Tasks",
+  "card.mine.empty": "Du hast hier keine Tasks.",
+  "new-agent": "Neuer Task mit Agent"
 }

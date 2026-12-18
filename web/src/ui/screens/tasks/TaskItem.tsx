@@ -92,7 +92,7 @@ const OVERVIEW_CELL =
  * sessions ("not measured" for a CPU or memory never measured, never 0); nothing for a row without them. It stands
  * below the row's link: a control never stands inside a link.
  */
-function RowFigures({
+export function RowFigures({
   row,
   order,
   inset = true,
@@ -488,26 +488,117 @@ export function TaskItem({ item }: RowProps<TaskItemData>) {
   );
 }
 
+/** One fact of the preview: its label (160 px, secondary) and its value; below `md` the label above the value. */
+function Fact({ label, children }: { readonly label: string; readonly children: ReactNode }) {
+  return (
+    <div className="grid min-w-0 grid-cols-1 gap-1 px-4 py-2 md:grid-cols-[160px_minmax(0,1fr)] md:gap-4">
+      <dt className="text-sm text-gray-600">{label}</dt>
+      <dd className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm text-gray-900 [overflow-wrap:anywhere]">
+        {children}
+      </dd>
+    </div>
+  );
+}
+
 /**
- * What a row of the card table (`TaskCardTable`) says below its title, in quiet words (the DFX Work design: no chips,
- * no pills): the facts of every task row (`FactsLine`), "No PR" with what it means on a press (C7), and in a list
- * ordered by a consumption figure that figure (`RowFigures`). The line stands above the row's link (`relative z-[1]`),
- * so its controls stay reachable.
+ * The preview of the Tasks page (the prototype's `task-detail`, from 1100 px beside the table): the task's title, its
+ * state as ring and word, then every fact the rows of before showed, each with its name - workgroup, owner, last
+ * activity, creation, the agent with its working modes, its monitor and the badge of an analysis, the ticket fields (the
+ * ticket parts while work management is on), "No PR" with what it means on a press (C7) and, in a list ordered by a
+ * consumption figure, that figure with the others on request - and "Open task", the way to the task's tab "Details".
+ * The card grows with its facts and scrolls inside only when it is taller than the viewport.
  */
-export function RowFacts({ item }: { readonly item: TaskItemData }) {
+export function TaskPreview({ item }: { readonly item: TaskItemData }) {
   const { t } = useI18n();
   const noPr = useNoPr(item);
+  const label = useTaskLabel(item.row);
+  const { row, assignee = null, topic = null } = item;
   const figures = item.figures ?? null;
+  const headingId = `tasks-preview-${row.task_id}`;
   return (
-    <span className="relative z-[1] flex min-w-0 flex-col gap-1 font-normal" data-testid="tasks.row.facts">
-      <FactsLine item={item} link />
-      {noPr !== null && (
-        <Disclosure inline summary={<span className={NO_PR}>{t('tasks.no-pr')}</span>} testId="tasks.row.no_pr">
-          {noPr}
-        </Disclosure>
-      )}
-      {figures !== null && <RowFigures row={item.row} order={figures} inset={false} />}
-    </span>
+    <aside
+      className="flex min-w-0 flex-col rounded-lg border border-gray-200 bg-white lg:sticky lg:top-0 lg:max-h-[calc(100vh-128px)] lg:overflow-y-auto lg:overscroll-contain"
+      aria-labelledby={headingId}
+      data-testid="tasks.preview"
+      data-task={row.task_id}
+    >
+      <div className="flex min-w-0 flex-col gap-2 px-4 pb-2 pt-4">
+        <h2 id={headingId} className="min-w-0 text-base font-bold tracking-tight [overflow-wrap:anywhere]">
+          <TaskTitle title={item.title} overview={false} row={row} />
+        </h2>
+        <RowState item={item} />
+      </div>
+      <dl className="flex min-w-0 flex-col pb-2" data-testid="tasks.preview.facts">
+        {item.workgroup !== null && <Fact label={t('tasks.column.workgroup')}>{item.workgroup}</Fact>}
+        <Fact label={t('tasks.column.owner')}>
+          <span data-testid="tasks.row.owner">{item.owner ?? t('tasks.owner.unknown')}</span>
+        </Fact>
+        <Fact label={t('tasks.column.activity')}>
+          <TimeLabel at={parseTime(row.last_activity_at)} now={item.now} testId="tasks.preview.activity" />
+        </Fact>
+        <Fact label={t('tasks.preview.agent')}>
+          <AgentName
+            row={row}
+            ids={ROW_AGENT}
+            className="text-sm text-gray-900"
+            titled
+            handle={label?.kind !== 'handle'}
+          />
+          <ModeChips row={row} testId="tasks.row.modes" />
+          <MonitorChip row={row} testId="tasks.row.monitor" />
+          <AnalysisBadge row={row} testId="tasks.row.analysis" />
+        </Fact>
+        {label !== null ? (
+          // work management (ADR-906 section 10; WM-06): the ticket parts
+          <Fact label={t('tickets.field.status')}>
+            <TicketParts row={row} person={assignee} status testId="tasks.row.ticket" />
+          </Fact>
+        ) : (
+          <>
+            <Fact label={t('tickets.field.status')}>
+              <StatusBadge row={row} testId="tasks.row.status" />
+            </Fact>
+            <Fact label={t('tickets.field.urgency')}>
+              <UrgencyBadge row={row} testId="tasks.row.urgency" />
+            </Fact>
+            <Fact label={t('tickets.field.person')}>
+              <span data-testid="tasks.row.person" data-person={row.assignee_id}>
+                {assignee ?? t('tickets.person.none')}
+              </span>
+            </Fact>
+          </>
+        )}
+        <Fact label={t('tickets.field.topic')}>
+          <span data-testid="tasks.row.topic" data-topic={row.topic_id}>
+            {topic ?? t('tickets.topic.none')}
+          </span>
+        </Fact>
+        <Fact label={t('tasks.preview.created')}>
+          <TimeLabel at={parseTime(row.created_at)} now={item.now} testId="tasks.preview.created" />
+        </Fact>
+        {noPr !== null && (
+          <Fact label={t('tasks.preview.pull')}>
+            <Disclosure inline summary={<span className={NO_PR}>{t('tasks.no-pr')}</span>} testId="tasks.row.no_pr">
+              {noPr}
+            </Disclosure>
+          </Fact>
+        )}
+        {figures !== null && (
+          <Fact label={t(`tasks.order.${figures}`)}>
+            <RowFigures row={row} order={figures} inset={false} />
+          </Fact>
+        )}
+      </dl>
+      <div className="flex min-w-0 px-4 pb-4">
+        <Link
+          className="inline-flex min-h-11 items-center rounded bg-blue-700 px-4 text-sm font-medium text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 md:min-h-10"
+          to={`/o/${encodeURIComponent(item.org)}/t/${encodeURIComponent(row.task_id)}?tab=details`}
+          data-testid="tasks.preview.open"
+        >
+          {t('tickets.capture.show')}
+        </Link>
+      </div>
+    </aside>
   );
 }
 

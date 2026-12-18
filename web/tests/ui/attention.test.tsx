@@ -328,7 +328,9 @@ describe('situation view', () => {
     // card), closed once the organization has tasks; the address names it while it is open
     const fresh = screen.getByTestId('home.new');
     expect(fresh).toHaveAttribute('data-open', 'false');
-    expect(within(fresh).getByTestId('home.new.toggle')).toHaveTextContent(/^New task$/);
+    // its one control is "New task with agent" in the page's head
+    expect(screen.getByTestId('home.new.toggle')).toHaveTextContent(/^New task with agent$/);
+    expect(screen.getByTestId('home.new.toggle')).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryByTestId('attention.compose')).toBeNull();
     expect(
       screen.getByTestId('home.head').compareDocumentPosition(fresh) & Node.DOCUMENT_POSITION_FOLLOWING,
@@ -340,7 +342,7 @@ describe('situation view', () => {
       fresh.compareDocumentPosition(screen.getByTestId('attention.group.situation:working')) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    fireEvent.click(within(fresh).getByTestId('home.new.toggle'));
+    fireEvent.click(screen.getByTestId('home.new.toggle'));
     expect(router.state.location.search).toBe('?show=working&new=1');
     expect(within(screen.getByTestId('home.new.panel')).getByTestId('attention.compose')).toBeInTheDocument();
     // the suggestions are behind a toggle once the organization has tasks
@@ -510,7 +512,6 @@ describe('situation view', () => {
       `/subscriptions?login=${SUB}`,
     );
     await waitFor(() => expect(tile()).toHaveAttribute('data-count', '1'));
-    expect(screen.getByTestId('overview.total')).toHaveAttribute('data-count', '8');
     expect(within(group).queryByTestId('attention.empty')).toBeNull();
     // a new `subscription.attention` reloads the list at once - and with it the hub's count of the tile, so tile and
     // list follow the same reads (owner rule 2026-12-10)
@@ -1404,10 +1405,6 @@ describe('the one overview of all tasks', () => {
     expect(screen.getByTestId('overview.more')).toHaveAttribute('data-open', 'false');
     expect(tiles()).toEqual([]);
     // the sum of the open tiles is every open task; "Finished today" is not part of it
-    expect(screen.getByTestId('overview.total')).toHaveAttribute('data-count', '8');
-    expect(screen.getByTestId('overview.total')).toHaveTextContent(
-      '8 open – across all your organizations and workgroups',
-    );
     expect(screen.getByTestId('home.dashboard')).toHaveAttribute('href', `/o/${t.org}/tasks`);
     // what needs a person is shown first
     expect(count('answer')).toHaveAttribute('aria-pressed', 'true');
@@ -1507,7 +1504,6 @@ describe('the one overview of all tasks', () => {
     mount(t, `/o/${t.org}?show=stuck`);
     await waitFor(() => expect(count('answer')).toHaveAttribute('data-count', '2'));
     for (const name of TILES) expect(count(name)).toHaveAttribute('data-count', String(answer.total[TILE_FIELD[name]]));
-    expect(screen.getByTestId('overview.total')).toHaveAttribute('data-count', '5');
     expect(count('done')).toHaveAttribute('data-count', '1');
     // "Stuck" counts this organization's task only: tile and list count the same, nothing to explain
     expect(screen.queryByTestId('overview.elsewhere')).toBeNull();
@@ -1569,8 +1565,6 @@ describe('the one overview of all tasks', () => {
     await waitFor(() => expect(t.client.of('GET /v1/me/attention/summary').length).toBeGreaterThan(0));
     expect(count('working')).toHaveTextContent('–');
     expect(count('working')).toHaveAttribute('data-count', '');
-    expect(screen.getByTestId('overview.total')).toHaveTextContent('Across all your organizations and workgroups');
-    expect(screen.getByTestId('overview.total')).toHaveAttribute('data-count', '');
     // without the hub's counters no organization is named: the list says what its situation means and no split
     expect(screen.queryByTestId('overview.elsewhere')).toBeNull();
     expect(screen.getByTestId('attention.group.scope')).toHaveTextContent(/^A question or an approval of the agent$/);
