@@ -104,6 +104,27 @@ def rebuild_tables(estate: Estate) -> list[str]:
         return rebuild.mutable_tables(connection)
 
 
+def test_the_hub_may_lock_every_table_the_rebuild_locks(estate: Estate) -> None:
+    """`LOCK TABLE ... IN EXCLUSIVE MODE` needs UPDATE, DELETE or TRUNCATE on the table: a table the writer may only
+    read and insert is append-only and must say so in its rule (`TableRule.append_only`), else every rebuild is refused
+    with `permission denied` (develop e7a9476e: `core_pull_intent`). The grants stay as their migrations made them."""
+    with estate.hub.pool.connection() as connection:
+        tables = rebuild.mutable_tables(connection)
+        refused = [
+            str(row[0])
+            for row in connection.execute(
+                "SELECT t.table_name FROM unnest(%s::text[]) AS t(table_name)"
+                " WHERE NOT (has_table_privilege('hub.' || t.table_name, 'UPDATE')"
+                " OR has_table_privilege('hub.' || t.table_name, 'DELETE')"
+                " OR has_table_privilege('hub.' || t.table_name, 'TRUNCATE'))"
+                " ORDER BY t.table_name",
+                (tables,),
+            ).fetchall()
+        ]
+    assert refused == []
+    assert "core_pull_intent" not in tables
+
+
 def test_a_rebuilder_gets_the_configuration_when_it_takes_one(hub_config: HubConfig) -> None:
     seen: list[tuple[Any, ...]] = []
 
