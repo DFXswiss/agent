@@ -307,37 +307,53 @@ def install() -> None:
         atexit.register(at_exit)
 
 
-def _idle_executor_worker(thread: threading.Thread) -> bool:
-    """A worker of a `ThreadPoolExecutor` whose queue is empty: it runs nothing more unless work is submitted, and the
-    interpreter's exit wakes and joins it (`at_exit` sees what it does then)."""
+def executor_busy(thread: threading.Thread) -> bool | None:
+    """Whether the `ThreadPoolExecutor` that `thread` works for still has work: None for a thread of no executor. An
+    executor is idle only when its queue is empty and every one of its workers waits for work (its idle semaphore counts
+    them; a worker that took a job releases it only when the job is done), so a worker busy with a job taken from the
+    queue counts as busy. An executor no longer referenced has nothing to run."""
     target = getattr(thread, "_target", None)
+    if getattr(target, "__module__", "") != "concurrent.futures.thread":
+        return None
     args: tuple[object, ...] = tuple(getattr(thread, "_args", ()))
-    queue = args[1] if len(args) > 1 else None
-    return getattr(target, "__module__", "") == "concurrent.futures.thread" and bool(
-        getattr(queue, "empty", lambda: False)()
-    )
+    reference = args[0] if args else None
+    executor = reference() if callable(reference) else None
+    if executor is None:
+        return False
+    queue = getattr(executor, "_work_queue", None)
+    idle = getattr(getattr(executor, "_idle_semaphore", None), "_value", None)
+    workers = len(getattr(executor, "_threads", ()))
+    if queue is None or idle is None:
+        return True  # an executor of another shape: waited for like any thread
+    return not (queue.empty() and idle >= workers)
 
 
 def settle() -> list[str]:
-    """Wait up to `GRACE_SECONDS` in all for every thread started during the run that still runs (not a daemon, not an
-    idle executor worker); the names of those still alive after it: a slow statement they make later would be seen
-    only at the process's exit."""
+    """Wait up to `GRACE_SECONDS` in all for every thread started during the run that still runs (not a daemon; a worker
+    of an executor until its executor is idle); the names of those still running after it: a slow statement they make
+    later would be seen only at the process's exit, which an xdist controller does not read."""
     deadline = time.monotonic() + GRACE_SECONDS
     alive: list[str] = []
     for thread in threading.enumerate():
         if thread is threading.current_thread() or thread in _BASELINE or thread.daemon:
             continue
-        if _idle_executor_worker(thread):
+        if executor_busy(thread) is None:
+            thread.join(max(0.0, deadline - time.monotonic()))
+            if thread.is_alive():
+                alive.append(thread.name)
             continue
-        thread.join(max(0.0, deadline - time.monotonic()))
-        if thread.is_alive():
+        while executor_busy(thread) and thread.is_alive() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        if executor_busy(thread) and thread.is_alive():
             alive.append(thread.name)
     return alive
 
 
 def at_exit() -> None:
     """The last check, when the interpreter exits (after its non-daemon threads and executor workers have ended): a
-    slow statement made after `finish` is written to stderr and the process exits with status 1."""
+    slow statement made after `finish` is written to stderr and the process exits with status 1. An xdist controller
+    has the worker's result before this runs, so the run's own check is `finish`: `settle` leaves no thread of the run
+    running unnamed, and this only catches work started after it (a daemon thread's)."""
     lines = ROUTER.drain()
     if lines:
         sys.stderr.write(report(lines) + "\n  (made after the end of the run)\n")
