@@ -53,6 +53,7 @@
   "hub/tasks/test_query_cost_checks.py": 80.0,
   "hub/urgency/test_timing.py": 108.5,
   "hub/urgency/test_timing_held.py": 116.7,
+  "runner/ci/test_tail.py": 0.8,
   "runner/github/test_text_rules_linear.py": 7.8,
   "runner/login/test_sandbox_units.py": 1.1,
   "runner/storepool/test_load.py": 14.8,
