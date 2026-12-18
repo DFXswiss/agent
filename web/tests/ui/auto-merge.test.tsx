@@ -302,7 +302,8 @@ describe('the workgroup’s auto-merge switch', () => {
     settingsPage(t);
     const state = await screen.findByTestId('wg-settings.auto-merge.state');
     expect(state).toHaveTextContent('Auto-merge is off');
-    expect(screen.getByTestId('wg-settings.auto-merge')).toHaveTextContent('never merges into staging or main');
+    // a card without a sentence under its heading (the design)
+    expect(screen.getByTestId('wg-settings.auto-merge')).not.toHaveTextContent('never merges into staging or main');
     fireEvent.click(screen.getByTestId('wg-settings.auto-merge.toggle'));
     await waitFor(() => expect(screen.getByTestId('wg-settings.auto-merge.state')).toHaveTextContent('is on since'));
     expect(screen.getByTestId('wg-settings.auto-merge.state')).not.toHaveTextContent('2026-12-11T10:00:00.000Z');

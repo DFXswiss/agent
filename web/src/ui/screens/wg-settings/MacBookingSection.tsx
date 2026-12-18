@@ -26,12 +26,11 @@ import { NameWithId } from '../../calm/NameWithId';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
-import { ActionDialog } from '../members/ActionDialog';
+import { ActionDialog, BUTTON as KIT_BUTTON } from '../members/ActionDialog';
 import '../../../core/i18n/lazy/wg-settings';
-import { CARD_SECTION, CARD_TITLE } from '../../calm/Card';
+import { CARD_FORM, CARD_SECTION, CARD_TITLE, FORM_FIELD } from '../../calm/Card';
 
-const BUTTON = 'min-h-11 self-start rounded border border-gray-400 px-4';
-const FIELD = 'min-h-11 rounded border border-gray-400 px-4';
+const BUTTON = `${KIT_BUTTON} self-start`;
 const REFUSALS: readonly string[] = ['exists', 'no_mac', 'other_device', 'booking_pending', 'minimum_not_passed'];
 
 interface SectionProps {
@@ -131,7 +130,6 @@ function Section({ wg, writer }: SectionProps) {
       <h2 id={`${id}-title`} className={CARD_TITLE}>
         {t('wg-settings.mac.title')}
       </h2>
-      <p className="text-sm text-gray-700">{t('wg-settings.mac.intro')}</p>
       {failed !== null && (
         <p role="alert" className="text-sm text-red-800" data-testid="wg-settings.mac.failed">
           {message(failed)}
@@ -154,7 +152,7 @@ function Section({ wg, writer }: SectionProps) {
           )}
           {writer && takers.length > 0 && (
             <form
-              className="flex flex-col gap-2"
+              className={CARD_FORM}
               onSubmit={(event) => {
                 event.preventDefault();
                 if (bookAgent !== '' && hoursValid) void act(() => bookMac(app.tasks, wg, bookAgent, wanted));
@@ -165,7 +163,7 @@ function Section({ wg, writer }: SectionProps) {
               </label>
               <select
                 id={`${id}-agent`}
-                className={FIELD}
+                className={FORM_FIELD}
                 value={bookAgent}
                 disabled={busy}
                 onChange={(event) => setAgent(event.target.value)}
@@ -184,7 +182,7 @@ function Section({ wg, writer }: SectionProps) {
                 id={`${id}-hours`}
                 type="number"
                 inputMode="numeric"
-                className={FIELD}
+                className={FORM_FIELD}
                 min={view.hours.minimum}
                 max={view.hours.maximum}
                 step={1}
@@ -251,7 +249,7 @@ function Section({ wg, writer }: SectionProps) {
               </label>
               <select
                 id={`${id}-holder`}
-                className={FIELD}
+                className={FORM_FIELD}
                 value={moveAgent}
                 disabled={busy}
                 onChange={(event) => setHolder(event.target.value)}

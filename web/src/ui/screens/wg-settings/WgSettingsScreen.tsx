@@ -47,7 +47,7 @@ import { ProductionLogsSection } from './ProductionLogsSection';
 import { ProfilesSection } from './ProfilesSection';
 import { SupportSection } from './SupportSection';
 import '../../../core/i18n/lazy/wg-settings';
-import { CARD_SECTION, CARD_TITLE } from '../../calm/Card';
+import { CARD_FORM, CARD_SECTION, CARD_TITLE, FORM_AREA, FORM_LABEL } from '../../calm/Card';
 import { Page, PageHead } from '../../calm/Page';
 import { BUTTON, PRIMARY } from '../members/ActionDialog';
 
@@ -65,8 +65,6 @@ type Status =
   | { readonly kind: 'invalid'; readonly errors: readonly FieldError[] }
   | { readonly kind: 'conflict' }
   | { readonly kind: 'failed'; readonly code: string };
-
-const AREA = 'min-h-24 rounded-[10px] border border-gray-300 p-2 font-mono text-sm';
 
 function ReadOnly({ settings }: { readonly settings: WorkgroupSettings }) {
   const { t } = useI18n();
@@ -149,32 +147,30 @@ function Form({ org, wg }: { readonly org: string; readonly wg: string }) {
   };
   const conflict = status.kind === 'conflict' || (draft?.edited === true && latest > draft.from);
   return (
-    <form className="flex flex-col gap-4" onSubmit={submit} data-testid="wg-settings.form" noValidate>
-      <label htmlFor={ids.repos} className="font-medium">
-        {t('wg-settings.repositories.label')}
-      </label>
-      <textarea
-        id={ids.repos}
-        className={AREA}
-        value={input.repositories}
-        onChange={(event) => edit({ repositories: event.target.value })}
-        spellCheck={false}
-        data-testid="wg-settings.repositories"
-      />
-      <p className="text-sm text-gray-600">{t('wg-settings.repositories.hint')}</p>
-      <label htmlFor={ids.patterns} className="font-medium">
-        {t('wg-settings.protected.label')}
-      </label>
-      <textarea
-        id={ids.patterns}
-        className={AREA}
-        value={input.protectedBranches}
-        onChange={(event) => edit({ protectedBranches: event.target.value })}
-        spellCheck={false}
-        data-testid="wg-settings.protected"
-      />
-      <p className="text-sm text-gray-600">{t('wg-settings.protected.hint')}</p>
-      <div className="flex min-h-11 items-center gap-2">
+    <form className={CARD_FORM} onSubmit={submit} data-testid="wg-settings.form" noValidate>
+      <div className={FORM_LABEL}>
+        <label htmlFor={ids.repos}>{t('wg-settings.repositories.label')}</label>
+        <textarea
+          id={ids.repos}
+          className={FORM_AREA}
+          value={input.repositories}
+          onChange={(event) => edit({ repositories: event.target.value })}
+          spellCheck={false}
+          data-testid="wg-settings.repositories"
+        />
+      </div>
+      <div className={FORM_LABEL}>
+        <label htmlFor={ids.patterns}>{t('wg-settings.protected.label')}</label>
+        <textarea
+          id={ids.patterns}
+          className={FORM_AREA}
+          value={input.protectedBranches}
+          onChange={(event) => edit({ protectedBranches: event.target.value })}
+          spellCheck={false}
+          data-testid="wg-settings.protected"
+        />
+      </div>
+      <div className="flex min-h-11 items-center gap-2 text-sm">
         <input
           id={ids.draft}
           type="checkbox"

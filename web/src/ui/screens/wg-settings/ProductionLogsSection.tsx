@@ -15,9 +15,10 @@ import { useAppEnv } from '../../shell/context';
 import { MAX_ROWS, PAGE, sameValue } from '../members/lists';
 import { usePagedList } from '../members/usePagedList';
 import '../../../core/i18n/lazy/wg-settings';
+import { BUTTON as KIT_BUTTON } from '../members/ActionDialog';
 import { CARD_SECTION, CARD_TITLE } from '../../calm/Card';
 
-const BUTTON = 'min-h-11 self-start rounded border border-gray-400 px-4';
+const BUTTON = `${KIT_BUTTON} self-start`;
 const NO_ROWS: readonly LogQuery[] = [];
 
 const queryKey = (item: LogQuery) => `${item.operationId}/${item.attempt}`;
@@ -96,7 +97,6 @@ export function ProductionLogsSection({ wg, admin }: { readonly wg: string; read
       <h2 id={`${id}-title`} className={CARD_TITLE}>
         {t('wg-settings.logs.title')}
       </h2>
-      <p className="text-sm text-gray-700">{t('wg-settings.logs.intro')}</p>
       {code !== null && (
         <p role="alert" className="text-sm text-red-800" data-testid="wg-settings.logs.failed">
           {error(code).title}

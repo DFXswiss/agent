@@ -14,9 +14,10 @@ import { useIdentities, useIdentityText } from '../../settings/sections/github/i
 import { useAppEnv } from '../../shell/context';
 import '../../../core/i18n/lazy/wg-settings';
 import '../../../core/i18n/lazy/identities';
-import { CARD_SECTION, CARD_TITLE } from '../../calm/Card';
+import { BUTTON as KIT_BUTTON } from '../members/ActionDialog';
+import { CARD_SECTION, CARD_TITLE, FORM_FIELD } from '../../calm/Card';
 
-const BUTTON = 'min-h-11 self-start rounded border border-gray-400 px-4';
+const BUTTON = `${KIT_BUTTON} self-start`;
 const NONE = '';
 
 export function AutoMergeSection({
@@ -78,7 +79,6 @@ export function AutoMergeSection({
       <h2 id={`${id}-title`} className={CARD_TITLE}>
         {t('wg-settings.auto-merge.title')}
       </h2>
-      <p className="text-sm text-gray-700">{t('wg-settings.auto-merge.intro')}</p>
       {failed !== null && (
         <p role="alert" className="text-sm text-red-800" data-testid="wg-settings.auto-merge.failed">
           {error(failed).title}
@@ -119,7 +119,7 @@ export function AutoMergeSection({
           {admin ? (
             <select
               id={`${id}-account`}
-              className="min-h-11 rounded border border-gray-400 px-4"
+              className={FORM_FIELD}
               value={release.identityId ?? NONE}
               disabled={busy}
               onChange={(event) =>

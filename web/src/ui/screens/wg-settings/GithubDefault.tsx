@@ -16,7 +16,7 @@ import { ChangeFailed } from '../github-accounts/Outdated';
 import { useOrgView } from '../tasks/hooks';
 import '../../../core/i18n/lazy/wg-settings';
 import '../../../core/i18n/lazy/identities';
-import { CARD_SECTION, CARD_TITLE } from '../../calm/Card';
+import { CARD_SECTION, CARD_TITLE, FORM_FIELD } from '../../calm/Card';
 
 const NONE = '';
 
@@ -81,7 +81,7 @@ export function GithubDefault({
           </label>
           <select
             id={id}
-            className="min-h-11 rounded border border-gray-400 px-4"
+            className={FORM_FIELD}
             value={current}
             disabled={busy}
             onChange={(event) => void change(event.target.value)}

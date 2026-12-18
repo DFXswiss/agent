@@ -23,9 +23,10 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import '../../../core/i18n/lazy/combination';
-import { CARD_SECTION, CARD_TITLE } from '../../calm/Card';
+import { PRIMARY } from '../members/ActionDialog';
+import { CARD_FORM, CARD_SECTION, CARD_TITLE, FORM_FIELD } from '../../calm/Card';
 
-const BUTTON = 'min-h-11 self-start rounded bg-blue-700 px-4 text-white disabled:opacity-50';
+const BUTTON = `${PRIMARY} self-start`;
 const NO_MODEL = '';
 
 type Status =
@@ -82,11 +83,7 @@ function Editor({
     }
   };
   return (
-    <form
-      className="flex flex-col gap-2"
-      onSubmit={(event) => void save(event)}
-      data-testid="wg-settings.agent-default.form"
-    >
+    <form className={CARD_FORM} onSubmit={(event) => void save(event)} data-testid="wg-settings.agent-default.form">
       <AgentChoice
         setup={setup}
         value={triple}
@@ -105,7 +102,7 @@ function Editor({
       </label>
       <select
         id={`${id}-model`}
-        className="min-h-11 rounded border border-gray-400 px-4"
+        className={FORM_FIELD}
         value={model}
         disabled={status.kind === 'saving'}
         onChange={(event) => {
@@ -183,7 +180,6 @@ function Section({ org, wg, admin }: SectionProps) {
       <h2 id={`${id}-title`} className={CARD_TITLE}>
         {t('combination.wg.title')}
       </h2>
-      <p className="text-sm text-gray-700">{t('combination.wg.intro')}</p>
       {read.status === 'loading' && (
         <p data-testid="wg-settings.agent-default.loading">{t('combination.wg.loading')}</p>
       )}

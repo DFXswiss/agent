@@ -18,6 +18,15 @@ export const CARD_TITLE = 'm-0 min-w-0 text-lg font-bold tracking-tight text-gra
  *  its 16 px inset, for a settings section that keeps its own heading and landmark. */
 export const CARD_SECTION = `${CARD} flex flex-col gap-4 p-4`;
 
+/** The design's form in a card (`proto-form`): its fields one under the other, each at most 560 px wide, the buttons
+ *  left below them. */
+export const CARD_FORM = 'flex w-full min-w-0 max-w-[560px] flex-col gap-4';
+/** A field of such a form (radius 10) and its label above it. */
+export const FORM_FIELD =
+  'min-h-11 w-full min-w-0 rounded-[10px] border border-gray-300 bg-white px-3 text-sm md:min-h-10';
+export const FORM_AREA = 'min-h-24 w-full min-w-0 rounded-[10px] border border-gray-300 bg-white p-3 font-mono text-sm';
+export const FORM_LABEL = 'flex min-w-0 flex-col gap-1 text-xs font-medium text-gray-600';
+
 /** The head of a card, as the design's section head: 16 px above and at the sides, 8 px below (`HEAD_BELOW`), at
  *  least 40 px high, its parts 8 px apart. */
 const HEAD = 'flex min-h-10 min-w-0 flex-wrap items-center gap-2 px-4 pt-4';

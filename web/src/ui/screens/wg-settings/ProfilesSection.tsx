@@ -17,9 +17,10 @@ import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import '../../../core/i18n/lazy/profiles';
 import '../../../core/i18n/lazy/wg-settings';
-import { CARD_SECTION, CARD_TITLE } from '../../calm/Card';
+import { BUTTON as KIT_BUTTON } from '../members/ActionDialog';
+import { CARD_SECTION, CARD_TITLE, FORM_FIELD } from '../../calm/Card';
 
-const BUTTON = 'min-h-11 rounded border border-gray-300 px-4 text-sm';
+const BUTTON = KIT_BUTTON;
 
 export function ProfilesSection({
   org,
@@ -53,7 +54,6 @@ export function ProfilesSection({
   return (
     <section className={CARD_SECTION} data-testid="wg-settings.profiles">
       <h2 className={CARD_TITLE}>{t('profiles.title')}</h2>
-      <p className="text-sm text-gray-600">{t('profiles.hint')}</p>
       {failed !== null && (
         <p role="alert" className="text-sm text-red-800" data-testid="wg-settings.profiles.error">
           {error(failed).title}
@@ -96,7 +96,7 @@ export function ProfilesSection({
             <label className="flex items-center gap-2">
               {t('profiles.name')}
               <input
-                className="min-h-11 rounded border border-gray-300 px-2"
+                className={FORM_FIELD}
                 value={name}
                 onChange={(event) => setName(event.target.value.trim())}
                 spellCheck={false}
@@ -106,7 +106,7 @@ export function ProfilesSection({
             <label className="flex items-center gap-2">
               {t('profiles.reads')}
               <select
-                className="min-h-11 rounded border border-gray-300 px-2"
+                className={FORM_FIELD}
                 value={reads}
                 onChange={(event) => setReads(event.target.value as Reach)}
                 data-testid="wg-settings.profile.reads"
@@ -122,7 +122,7 @@ export function ProfilesSection({
               <label className="flex items-center gap-2">
                 {t('profiles.scope')}
                 <select
-                  className="min-h-11 rounded border border-gray-300 px-2"
+                  className={FORM_FIELD}
                   value={scope}
                   onChange={(event) => setScope(event.target.value as 'wg' | 'org')}
                   data-testid="wg-settings.profile.scope"

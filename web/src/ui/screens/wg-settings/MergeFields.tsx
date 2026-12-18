@@ -6,7 +6,7 @@ import { mergeValues, type SettingsInput } from '../../../core/wg-settings/setti
 import { useI18n } from '../../i18n';
 import '../../../core/i18n/lazy/wg-settings';
 
-const FIELD = 'min-h-11 w-24 rounded border border-gray-300 px-2';
+const FIELD = 'min-h-11 w-24 rounded-[10px] border border-gray-300 bg-white px-3 text-sm md:min-h-10';
 
 export function MergeFields({
   input,
@@ -22,7 +22,6 @@ export function MergeFields({
   return (
     <fieldset className="flex flex-col gap-2 rounded-lg border border-gray-200 p-4" data-testid="wg-settings.merge">
       <legend className="font-medium">{t('wg-settings.merge.legend')}</legend>
-      <p className="text-sm text-gray-600">{t('wg-settings.merge.hint')}</p>
       <div className="flex flex-wrap items-center gap-2">
         <label htmlFor={`${id}-verdicts`}>{t('wg-settings.merge.verdicts')}</label>
         <input
@@ -37,7 +36,7 @@ export function MergeFields({
         <label htmlFor={`${id}-profile`}>{t('wg-settings.merge.profile')}</label>
         <input
           id={`${id}-profile`}
-          className="min-h-11 w-40 rounded border border-gray-300 px-2"
+          className="min-h-11 w-40 rounded-[10px] border border-gray-300 bg-white px-3 text-sm md:min-h-10"
           value={values.profile}
           onChange={(event) => edit({ mergeVerdictProfile: event.target.value })}
           spellCheck={false}

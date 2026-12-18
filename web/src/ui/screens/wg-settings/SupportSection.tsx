@@ -107,7 +107,6 @@ export function SupportSection({
       <h2 id={titleId} className={CARD_TITLE}>
         {t('support.section.title')}
       </h2>
-      <p className="text-sm text-gray-700">{t('support.section.intro')}</p>
       <p data-testid="support.section.state" data-release={release ?? 'none'}>
         {release === null
           ? t('support.section.none')
