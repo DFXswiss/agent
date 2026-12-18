@@ -498,6 +498,8 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     // the start page's "Needs a decision", and the sub-page of that situation while the start page of net free is on
     // (ADR-1189): "Show all {n} subscriptions that need you"
     'src/ui/screens/home/HomeScreen.tsx',
+    // "AI subscriptions" in the head of the card "Model availability" of the start page (the prototype's Home)
+    'src/ui/screens/home/NetFreeScreen.tsx',
     'src/ui/settings/sections/model-quotas/index.tsx',
     'src/ui/screens/subscriptions/SubscriptionUsageScreen.tsx',
     'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',

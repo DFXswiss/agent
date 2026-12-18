@@ -53,6 +53,12 @@ import { useNow } from '../../countdown/useNow';
 import { HEAD_BUTTON, HEAD_PRIMARY, HomeCards } from './HomeCards';
 import { OrgCard } from './OrgCard';
 import '../../../core/i18n/lazy/tickets';
+import { CARD } from '../../calm/Card';
+
+/** A quiet link among the tools of a card's head (the prototype's "AI subscriptions"). */
+const CARD_TOOL =
+  'inline-flex min-h-11 items-center rounded px-2 text-sm font-medium text-gray-700 hover:bg-gray-100 ' +
+  'focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 md:min-h-8';
 
 export function HomeNetFreeScreen() {
   const { org } = useParams() as { readonly org: string };
@@ -90,6 +96,11 @@ export function HomeNetFreeScreen() {
   const counts = page === null ? null : overviewCounts(page.entries, page.variant, page.asking);
   const figure =
     counts === null ? null : <Overview inline figures={[free(counts.workspace)]} testId="home.netfree.overview" />;
+  const subscriptionsLink = (
+    <Link className={CARD_TOOL} to="/subscriptions" data-testid="home.netfree.subscriptions">
+      {t('shell.category.ai')}
+    </Link>
+  );
   return (
     <main className={PAGE} data-testid="home.netfree">
       {/* the design's head (the prototype's Home): the page's name, then the organization with its task states */}
@@ -117,53 +128,65 @@ export function HomeNetFreeScreen() {
         testId="home.head"
       />
       {view.state !== null && view.userId !== null && (
-        <>
-          <OrgCard org={org} state={view.state} userId={view.userId} directory={directory} />
-          <HomeCards org={org} state={view.state} userId={view.userId} directory={directory} now={now} />
-        </>
+        <OrgCard org={org} state={view.state} userId={view.userId} directory={directory} />
       )}
-      {devices && (page === null || page.entries.size === 0) && (
-        <h2 className="text-lg font-semibold" data-testid="home.netfree.heading">
-          {t('subscriptions.start.heading')}
-        </h2>
-      )}
-      <SubscriptionsLoadState {...state.load} />
-      {page !== null && page.entries.size === 0 && (
-        <p className="text-gray-700" data-testid="home.netfree.empty">
-          {t('subscriptions.empty')}
-        </p>
-      )}
-      {page !== null && page.entries.size > 0 && (
-        // the course as a collapsible monitoring section with its lock: the figure stays in sight, the chart is open
-        // and opens again by itself on a warning of the subscriptions after it was closed (`calm/Disclosure.tsx`)
-        <Disclosure
-          summary={
-            <span data-testid={devices ? 'home.netfree.heading' : undefined}>{t('subscriptions.start.heading')}</span>
-          }
-          name={t('subscriptions.start.heading')}
-          heading={2}
-          attention={countsNeedAttention(counts!)}
-          lockId={orgSection(org, 'home.subscriptions')}
-          // open while calm as well: the start page shows its chart at once (ADR-1189 section 1)
-          defaultOpen
-          // the figure in the row of the chart's controls while open (owner, 2026-12-15), below the heading while closed
-          lead={(open) => (open ? null : figure)}
-          testId="home.netfree.section"
-        >
-          <NetFreeChart
-            lead={figure}
-            variant={page.variant}
-            ready={state.read.range === rangeId}
-            rangeId={rangeId}
-            onRange={setRangeId}
-            foresee={foresee}
-            onForesee={setForesee}
-            now={state.now}
-            fable={false}
-            testId="home.netfree.chart"
-            compact
-          />
-        </Disclosure>
+      {/* "Model availability" (the prototype's Home: the compact workspace figure and its trend), a card of the design
+          around the course of net free; the way to the subscriptions in its head */}
+      <section className={`${CARD} flex flex-col gap-2 px-4 pb-4`} data-testid="home.netfree.availability">
+        {(page === null || page.entries.size === 0) && (
+          <div className="flex min-h-10 min-w-0 flex-wrap items-center gap-2 pt-4">
+            <h2
+              className="min-w-0 text-lg font-bold tracking-tight"
+              data-testid={devices ? 'home.netfree.heading' : undefined}
+            >
+              {t('subscriptions.availability')}
+            </h2>
+            <span className="ml-auto flex items-center gap-2">{subscriptionsLink}</span>
+          </div>
+        )}
+        <SubscriptionsLoadState {...state.load} />
+        {page !== null && page.entries.size === 0 && (
+          <p className="text-gray-700" data-testid="home.netfree.empty">
+            {t('subscriptions.empty')}
+          </p>
+        )}
+        {page !== null && page.entries.size > 0 && (
+          // the course as a collapsible monitoring section with its lock: the figure stays in sight, the chart is open
+          // and opens again by itself on a warning of the subscriptions after it was closed (`calm/Disclosure.tsx`)
+          <Disclosure
+            summary={
+              <span data-testid={devices ? 'home.netfree.heading' : undefined}>{t('subscriptions.availability')}</span>
+            }
+            name={t('subscriptions.availability')}
+            heading={2}
+            attention={countsNeedAttention(counts!)}
+            lockId={orgSection(org, 'home.subscriptions')}
+            // open while calm as well: the start page shows its chart at once (ADR-1189 section 1)
+            defaultOpen
+            aside={subscriptionsLink}
+            // the figure in the row of the chart's controls while open (owner, 2026-12-15), below the heading while
+            // closed
+            lead={(open) => (open ? null : figure)}
+            testId="home.netfree.section"
+          >
+            <NetFreeChart
+              lead={figure}
+              variant={page.variant}
+              ready={state.read.range === rangeId}
+              rangeId={rangeId}
+              onRange={setRangeId}
+              foresee={foresee}
+              onForesee={setForesee}
+              now={state.now}
+              fable={false}
+              testId="home.netfree.chart"
+              compact
+            />
+          </Disclosure>
+        )}
+      </section>
+      {view.state !== null && view.userId !== null && (
+        <HomeCards org={org} state={view.state} userId={view.userId} directory={directory} now={now} />
       )}
       {devices && <StartDeviceCapacity org={org} />}
       <NetFreeTasks org={org} />

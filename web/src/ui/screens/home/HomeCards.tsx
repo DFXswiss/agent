@@ -63,7 +63,7 @@ export function HomeCards({ org, state, userId, directory, now }: HomeCardsProps
         data-testid="home.card.mine"
       >
         <div className="flex min-h-10 min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-4 pb-2 pt-4">
-          <h2 id="home-card-mine" className="min-w-0 text-base font-bold tracking-tight">
+          <h2 id="home-card-mine" className="min-w-0 text-lg font-bold tracking-tight">
             {t('home.card.mine')}
           </h2>
           <span className="ml-auto flex items-center gap-2">

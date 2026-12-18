@@ -359,7 +359,7 @@ describe('the start page of net free', () => {
     for (const gone of ['overview', 'attention.compose', 'agents.switch', 'home.subscriptions'])
       expect(screen.queryByTestId(gone)).toBeNull();
     // the links of the page: "Capture task" and "New task with agent" of the head, the members of the organization
-    // card, the reader's own tasks of the card "My tasks", and the numbers of the situations behind "More
+    // card, the subscriptions of the card "Model availability", the reader's own tasks of the card "My tasks", and the numbers of the situations behind "More
     // situations", each to its sub-page - nothing else (the rows of the cards link their tasks)
     const links = () =>
       [...page.querySelectorAll('a')].map((link) => link.getAttribute('href')!).filter((href) => !href.includes('/t/'));
@@ -367,6 +367,8 @@ describe('the start page of net free', () => {
       `/o/${t.org}/tasks?capture=1`,
       `/o/${t.org}?new=1`,
       `/o/${t.org}/members`,
+      // "AI subscriptions" in the head of the card "Model availability" (the prototype's Home)
+      '/subscriptions',
       `/o/${t.org}/tasks?mine=1`,
     ];
     expect(links()).toEqual(head);
@@ -439,7 +441,8 @@ describe('the start page of net free', () => {
     );
     expect(screen.queryByTestId('home.netfree.overview')).toBeNull();
     expect(screen.queryByTestId('home.netfree.chart')).toBeNull();
-    expect(screen.queryByTestId('home.netfree.subscriptions')).toBeNull();
+    // the card keeps its head with the way to the subscriptions
+    expect(screen.getByTestId('home.netfree.subscriptions')).toHaveAttribute('href', '/subscriptions');
   });
 
   it('says that the subscriptions are read, then a failed read with its reason and "Reload"', async () => {
@@ -614,7 +617,7 @@ describe('the start page of net free as the owner tidied it up (2026-12-15)', ()
     );
   });
 
-  it('names the page in the head of the design and has no link to "My subscriptions"', async () => {
+  it('names the page in the head of the design and leads to the subscriptions from the card "Model availability"', async () => {
     const t = await world();
     start(t, 'de');
     await screen.findByTestId('home.netfree.overview.figure.free');
@@ -623,9 +626,10 @@ describe('the start page of net free as the owner tidied it up (2026-12-15)', ()
     expect(heading).not.toHaveClass('sr-only');
     expect(heading).toBe(screen.getByTestId('home.head.title'));
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
-    expect(screen.queryByTestId('home.netfree.subscriptions')).toBeNull();
+    // the prototype's "AI subscriptions" in the card's head, the one link to them (not the sentence of before)
+    expect(screen.getByTestId('home.netfree.subscriptions')).toHaveTextContent(/^KI-Abos$/);
     expect(screen.queryByText('Zu deinen KI-Abos')).toBeNull();
-    expect(screen.getByTestId('home.netfree').querySelector('a[href="/subscriptions"]')).toBeNull();
+    expect(screen.getByTestId('home.netfree').querySelectorAll('a[href="/subscriptions"]')).toHaveLength(1);
   });
 
   it('keeps the control "Data table" out of sight until it has the focus, and visible on "My subscriptions"', async () => {
@@ -681,7 +685,7 @@ describe('the start page of net free as the owner tidied it up (2026-12-15)', ()
     expect(screen.queryByTestId('subscriptions.charts.head')).toBeNull();
   });
 
-  it('names the section "Subscriptions: net free" with or without the devices, never as the title of its chart', async () => {
+  it('names the section "Model availability" with or without the devices, never as the title of its chart', async () => {
     const t = await world();
     const locks = prefsCollapseLocks(new Prefs(null), 'user-test');
     const pages = PAGES.map((page) => ({
@@ -690,10 +694,10 @@ describe('the start page of net free as the owner tidied it up (2026-12-15)', ()
     }));
     mount(t, pages, `/o/${t.org}`);
     const alone = await screen.findByTestId('home.netfree.section');
-    expect(within(alone).getByRole('heading', { level: 2 })).toHaveTextContent(/^Subscriptions: net free$/);
-    expect(screen.getByTestId('home.netfree.section.lock')).toHaveAccessibleName('Lock “Subscriptions: net free”');
+    expect(within(alone).getByRole('heading', { level: 2 })).toHaveTextContent(/^Model availability$/);
+    expect(screen.getByTestId('home.netfree.section.lock')).toHaveAccessibleName('Lock “Model availability”');
     // the chart inside keeps its own title, which the section does not repeat
-    expect(within(alone).getAllByRole('heading', { name: 'Subscriptions: net free' })).toHaveLength(1);
+    expect(within(alone).getAllByRole('heading', { name: 'Model availability' })).toHaveLength(1);
     expect(screen.queryByTestId('home.netfree.heading')).toBeNull();
     cleanup();
     // with the device capacity on the start page (ADR-1291): the heading of the subscriptions' part names them
@@ -708,8 +712,8 @@ describe('the start page of net free as the owner tidied it up (2026-12-15)', ()
     const section = await screen.findByTestId('home.netfree.section');
     const heading = within(section).getByRole('heading', { level: 2 });
     expect(heading).toContainElement(screen.getByTestId('home.netfree.heading'));
-    expect(heading).toHaveTextContent(/^Subscriptions: net free$/);
-    expect(screen.getByTestId('home.netfree.section.lock')).toHaveAccessibleName('Lock “Subscriptions: net free”');
+    expect(heading).toHaveTextContent(/^Model availability$/);
+    expect(screen.getByTestId('home.netfree.section.lock')).toHaveAccessibleName('Lock “Model availability”');
   });
 
   it('keeps the figure in sight when the chart is closed, and pins the chart per organization with its lock', async () => {

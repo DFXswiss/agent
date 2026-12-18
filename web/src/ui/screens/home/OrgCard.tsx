@@ -72,7 +72,7 @@ export function OrgCard({ org, state, userId, directory }: OrgCardProps) {
       data-testid="home.org-card"
     >
       <div className="flex min-h-10 min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-4 pb-2 pt-4">
-        <h2 id={titleId} className="min-w-0 text-base font-bold tracking-tight [overflow-wrap:anywhere]">
+        <h2 id={titleId} className="min-w-0 text-lg font-bold tracking-tight [overflow-wrap:anywhere]">
           {t('home.org.card', { name })}
         </h2>
         {open !== null && (
@@ -155,7 +155,7 @@ export function OrgCard({ org, state, userId, directory }: OrgCardProps) {
           data-testid="home.org-card.result"
         >
           <div className="flex min-h-10 min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-4 pb-2 pt-4">
-            <h2 className="min-w-0 text-base font-bold tracking-tight">{tileLabel(t, shown)}</h2>
+            <h2 className="min-w-0 text-lg font-bold tracking-tight">{tileLabel(t, shown)}</h2>
             <span className="font-mono text-xs text-gray-500">{shownNumber(count(shown))}</span>
             <span className="ml-auto flex items-center gap-2">{clear}</span>
           </div>

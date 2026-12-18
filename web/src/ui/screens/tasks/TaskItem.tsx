@@ -36,6 +36,7 @@ import { TimeLabel } from '../../calm/TimeLabel';
 import type { AttentionRow } from '../../../core/store/slices/attention';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import type { Directory, Title } from '../../../core/tasks/directory';
+import { taskStatus, taskUrgency } from '../../../core/tasks/tickets';
 import { AgentName, type AgentNameIds } from '../../agents/AgentName';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
@@ -523,7 +524,7 @@ export function TaskPreview({ item }: { readonly item: TaskItemData }) {
       data-task={row.task_id}
     >
       <div className="flex min-w-0 flex-col gap-2 px-4 pb-2 pt-4">
-        <h2 id={headingId} className="min-w-0 text-base font-bold tracking-tight [overflow-wrap:anywhere]">
+        <h2 id={headingId} className="min-w-0 text-lg font-bold tracking-tight [overflow-wrap:anywhere]">
           <TaskTitle title={item.title} overview={false} row={row} />
         </h2>
         <RowState item={item} />
@@ -555,11 +556,16 @@ export function TaskPreview({ item }: { readonly item: TaskItemData }) {
           </Fact>
         ) : (
           <>
+            {/* the values in words under their names, as the prototype's facts ("Ticket status", "Urgency") */}
             <Fact label={t('tickets.field.status')}>
-              <StatusBadge row={row} testId="tasks.row.status" />
+              <span data-testid="tasks.row.status" data-status={taskStatus(row)}>
+                {t(`tickets.status.${taskStatus(row)}`)}
+              </span>
             </Fact>
             <Fact label={t('tickets.field.urgency')}>
-              <UrgencyBadge row={row} testId="tasks.row.urgency" />
+              <span data-testid="tasks.row.urgency" data-urgency={taskUrgency(row)}>
+                {t(`tickets.urgency.${taskUrgency(row)}`)}
+              </span>
             </Fact>
             <Fact label={t('tickets.field.person')}>
               <span data-testid="tasks.row.person" data-person={row.assignee_id}>

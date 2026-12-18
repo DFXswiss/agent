@@ -1,5 +1,5 @@
 // U-WEB-ui-start-device-capacity (ADR-1291): while the hub has `start_device_capacity` on (and the device capacity
-// charts), the start page of net free shows under "Subscriptions: net free" the subscriptions' chart and below it
+// charts), the start page of net free shows under "Model availability" the subscriptions' chart and below it
 // "Devices: net free" with the link to the monitoring page, the devices' "Net free over time" (the component, route and
 // range switch of the monitoring page) and the two hourly charts of the used device capacity, open; the monitoring page
 // shows the hourly charts too, closed until asked for. Off, nothing of it; for an organization the user is no member of
@@ -79,7 +79,7 @@ describe('the device capacity on the start page', () => {
     }));
     const { router } = open(t, 'de');
     const subscriptions = await screen.findByTestId('home.netfree.heading');
-    expect(subscriptions).toHaveTextContent('Abos: netto frei');
+    expect(subscriptions).toHaveTextContent('Modellverfügbarkeit');
     const devices = await screen.findByTestId('home.devices');
     expect(within(devices).getByTestId('home.devices.heading')).toHaveTextContent('Geräte: netto frei');
     expect(devices).toHaveAccessibleName('Geräte: netto frei');

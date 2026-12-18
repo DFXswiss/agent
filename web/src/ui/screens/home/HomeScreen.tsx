@@ -268,7 +268,7 @@ export function HomeScreen() {
             aria-labelledby={`${composeId}-title`}
             data-testid="home.new.panel"
           >
-            <h2 id={`${composeId}-title`} className="text-base font-bold tracking-tight">
+            <h2 id={`${composeId}-title`} className="text-lg font-bold tracking-tight">
               {t('home.new-agent')}
             </h2>
             {compose}
