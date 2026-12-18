@@ -13,7 +13,9 @@
    (unused, not expired; `400 ceremony_invalid` otherwise) gets one attempt: the proof
    `Ed25519_identity(P || "recovery-proof\\0" || user_id || "\\0" || challenge)` must verify with the registered
    identity (`agent_hub.crypto.recovery.verify_proof`). Afterwards the challenge of the proof ceremony is replaced by
-   random bytes, so it can never be presented again. A wrong proof is `401 signature_invalid` (audited
+   random bytes, so it can never be presented again; a valid proof stores the registration ceremony below in the same
+   commit, so the request waits for one flush of the write-ahead log (ADR-1191 section 4). A wrong proof is
+   `401 signature_invalid` (audited
    `auth.recovery {step: "finish"}`, result `denied`). A valid proof opens the registration of a new passkey: a
    `recovery` ceremony without `hub_value` and the creation options (excluding the user's active passkeys), finished by
    `POST /v1/passkeys/register/finish` (`agent_hub.auth.register`, audited there as `auth.recovery {step: "finish"}`).
@@ -56,8 +58,9 @@ from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.auth.ceremonies import (
     CEREMONY_SECONDS,
     CHALLENGE_BYTES,
-    create_ceremony,
+    Ceremony,
     creation_options,
+    insert_ceremony,
     new_id,
 )
 from agent_hub.auth.fields import B64u16Id, B64u32, B64u64, Strict, decode
@@ -253,13 +256,16 @@ def finish(context: HubContext, body: RecoveryFinish) -> dict[str, Any]:
                 (user_id,),
             )
         ]
+        ceremony: Ceremony | None = None
+        if valid and agent is None:  # stored with the rotated challenge, in one commit (ADR-1191 section 4)
+            ceremony = insert_ceremony(connection, kind="recovery", now=now, user_id=user_id)
     if not valid:
         raise HubError("signature_invalid")
     if agent is not None:
         publish_rows(notices, context.pool)
         close_keys(user_id, [key_id_of(old) for old in replaced])
         return {"user_id": body.user_id, "agent_id": str(agent.agent_id)}
-    ceremony = create_ceremony(context.pool, kind="recovery", now=now, user_id=user_id)
+    ceremony = cast(Ceremony, ceremony)
     return {
         "ceremony_id": str(ceremony.id),
         "options": creation_options(context.config, user_id, ceremony.challenge, exclude),
