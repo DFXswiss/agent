@@ -456,6 +456,30 @@ def test_the_pages_of_the_deep_link_answer_within_100_ms(web: HubHarness, monkey
         assert max(durations) < BOUND_SECONDS, path
 
 
+CHILDREN_PATH = "/o/01930000-0000-7000-8000-000000000001/t/01930000-0000-7000-8000-000000000002/children"
+"""The page of the full list of a task's children (WM-08), a route of `SPA_ROUTES` since #1604."""
+
+
+@pytest.mark.timing
+def test_the_page_of_a_tasks_children_answers_within_100_ms(web: HubHarness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1191 sections 1 and 2, as the pages of the deep link above: `WARM` requests, then `CALLS` measured ones at
+    the hub, each below 100 ms; the figures are printed for the inventory (M47)."""
+    timer = Timer(web.app.middleware_stack)
+    monkeypatch.setattr(web.app, "middleware_stack", timer)
+    for _ in range(WARM):
+        web.anon.get(CHILDREN_PATH)
+    gc.collect()
+    before = len(timer.seen)
+    for _ in range(CALLS):
+        response = web.anon.get(CHILDREN_PATH)
+        assert (response.status_code, response.content) == (200, INDEX_HTML)
+    durations = timer.seen[before:]
+    assert len(durations) == CALLS
+    slowest, p99, median = figures(durations)
+    print(f"WM-08 {CHILDREN_PATH}: slowest {slowest:.1f} ms, p99 {p99:.1f} ms, median {median:.1f} ms of {CALLS}")
+    assert max(durations) < BOUND_SECONDS
+
+
 @pytest.mark.parametrize("path", ["/o", "/unknown", "/o/1/t/2/extra", "/assets", "/favicon.ico"])
 def test_other_paths_serve_the_page_with_404(web: HubHarness, path: str) -> None:
     response = web.anon.get(path)
