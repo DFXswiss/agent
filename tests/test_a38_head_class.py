@@ -350,8 +350,55 @@ def test_scope_of_a_merge_names_the_files_and_what_they_import(history: dict) ->
     assert text.startswith(COMPLIANCE_PROMPT + "\n")
     assert "reduced review of head" in text and "pull request #7" in text
     assert "pkg/lib.py" in text and "pkg/far.py" not in text
+    assert f"Base change in pkg/lib.py (merge {history['merged']}): +1 -1." in text
+    assert "only what each merge resolved itself" in text
+    # A clean merge resolved nothing itself: the base's change is named with its size, not repeated.
+    assert scope.resolutions == {history["merged"]: ""}
+    assert diff_of(repo, scope) == ""
+
+
+def test_the_diff_of_a_merge_is_its_conflict_resolution_only(history: dict) -> None:
+    """Both sides changed one line: the diff holds the resolution, not the base's other change in the same file."""
+    repo = history["repo"]
+    _run(repo, "checkout", "-q", "develop")
+    base = _commit(
+        repo,
+        {"pkg/app.py": "BASE_ONLY = 1\n# A\n# b\n# c\nfrom .lib import f\n", "pkg/lib.py": "def f():\n    return 3\n"},
+        "Develop again.",
+    )
+    _run(repo, "checkout", "-q", "feature")
+    reviewed = _commit(repo, {"pkg/lib.py": "def f():\n    return 5\n"}, "Feature again.")
+    subprocess.run(["git", "-C", str(repo), "merge", "-q", "--no-edit", "develop"], capture_output=True, check=False)
+    assert "BASE_ONLY" in (repo / "pkg/app.py").read_text(encoding="utf-8")  # merged cleanly, no markers
+    _commit(repo, {"pkg/lib.py": "def f():\n    return 8\n"}, "Merge develop.")
+    head = _run(repo, "rev-parse", "HEAD")
+    scope = scope_of(repo, reviewed=reviewed, head=head, base=base)
+    assert scope.head_class == MERGE and scope.files == ["pkg/app.py", "pkg/lib.py"]
+    diff = diff_of(repo, scope)
+    assert "+    return 8" in diff and "return 3" in diff and "return 5" in diff
+    assert "BASE_ONLY" not in diff
+    assert "Base change in pkg/app.py" in start_text(scope, compliance=COMPLIANCE_PROMPT, number=None)
+
+
+def test_without_remerge_diff_the_merge_diff_is_complete(history: dict, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A git without --remerge-diff falls back to everything the merges changed in the files (fail complete)."""
+    from agent_cli import a38_head_class
+
+    real = a38_head_class._git
+
+    def old_git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
+        if "--remerge-diff" in args:
+            return subprocess.CompletedProcess(args, 129, "", "unknown option")
+        return real(repo, *args)
+
+    monkeypatch.setattr(a38_head_class, "_git", old_git)
+    repo = history["repo"]
+    scope = scope_of(repo, reviewed=history["reviewed"], head=history["merged"], base=history["base"])
+    assert scope.resolutions is None
     diff = diff_of(repo, scope)
     assert "return 2" in diff and "x = 2" not in diff
+    text = start_text(scope, compliance=COMPLIANCE_PROMPT, number=None)
+    assert "everything the merges changed" in text and "Base change in" not in text
 
 
 def test_scope_of_a_markdown_head(history: dict) -> None:
@@ -424,7 +471,7 @@ def test_scope_of_a_merge_head_reads_its_markdown_commits_too(history: dict) -> 
     assert "docs/a.md" in start_text(scope, compliance=COMPLIANCE_PROMPT, number=None)
     diff = diff_of(repo, scope)
     assert "Rule text." in diff
-    assert "return 2" in diff
+    assert "return 2" not in diff
 
 
 def test_merge_scope_with_only_markdown_commits_reads_their_text() -> None:
@@ -469,7 +516,9 @@ def test_review_scope_command(history: dict, tmp_path: Path, capsys: pytest.Capt
     printed = json.loads(capsys.readouterr().out)
     assert printed["class"] == MERGE and printed["files"] == ["pkg/app.py"]
     written = prompt.read_text(encoding="utf-8")
-    assert COMPLIANCE_PROMPT in written and "```diff" in written
+    assert COMPLIANCE_PROMPT in written and "Base change in pkg/lib.py" in written
+    # The clean merge resolved nothing itself, so the prompt carries no diff of what the base brought.
+    assert "```diff" not in written
 
 
 def test_review_scope_command_without_prompt_or_diff(
