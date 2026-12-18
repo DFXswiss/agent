@@ -340,7 +340,7 @@ def read_inputs_all(connection: Connection, task_ids: Sequence[UUID], now: datet
 _CLOSED_INPUTS = (
     "SELECT t.id, t.state, t.state_reason, t.state_at, count(s.id) FILTER (WHERE s.depth > 0),"
     " count(s.id) FILTER (WHERE s.depth > 0 AND s.state NOT IN ('stopped', 'failed'))"
-    " FROM hub.task t LEFT JOIN hub.session s ON s.task_id = t.id WHERE t.id = ANY(%s::uuid[]) GROUP BY t.id"
+    " FROM hub.task t LEFT JOIN hub.session s ON s.task_id = t.id WHERE t.id = ANY(%b::uuid[]) GROUP BY t.id"
 )
 """Of each task what the record of a closed one needs: its state, its last state change and the counters of its
 subagents, counted as `_INPUTS` counts them."""
@@ -439,11 +439,11 @@ def _lock(
         "INSERT INTO hub.task_attention (task_id, org_id, wg_id, owner_id, category, reason, since, seq,"
         " subagents_total, subagents_active, updated_at)"
         " SELECT t.id, t.org_id, t.wg_id, t.owner_id, 'working', 'queued', t.state_at, 1, 0, 0, %s FROM hub.task t"
-        " WHERE t.id = ANY(%s::uuid[]) ORDER BY t.id ON CONFLICT (task_id) DO NOTHING RETURNING task_id",
+        " WHERE t.id = ANY(%b::uuid[]) ORDER BY t.id ON CONFLICT (task_id) DO NOTHING RETURNING task_id",
         (now, task_ids),
     )
     locking = connection.execute(
-        f"SELECT task_id, {_STORED} FROM hub.task_attention WHERE task_id = ANY(%s::uuid[]) ORDER BY task_id"
+        f"SELECT task_id, {_STORED} FROM hub.task_attention WHERE task_id = ANY(%b::uuid[]) ORDER BY task_id"
         " FOR UPDATE",
         (task_ids,),
     )
@@ -500,7 +500,7 @@ def with_attention(connection: Connection, tasks: list[dict[str, Any]]) -> list[
     page, so a list shows the hub's state of every row it lists."""
     ids = [task["task_id"] for task in tasks]
     found = connection.execute(
-        f"SELECT {ROW_COLUMNS} FROM hub.task_attention a WHERE a.task_id = ANY(%s::uuid[])", (ids,)
+        f"SELECT {ROW_COLUMNS} FROM hub.task_attention a WHERE a.task_id = ANY(%b::uuid[])", (ids,)
     ).fetchall()
     records = {str(row[0]): attention_json(row) for row in found}
     return [{**task, "attention": records.get(task["task_id"])} for task in tasks]
@@ -546,8 +546,8 @@ _WRITE_ALL = (
     " ref_id = k.ref_id, since = k.since, seq = k.seq, subagents_total = k.subagents_total,"
     " subagents_active = k.subagents_active, wait_until = k.wait_until,"
     " updated_at = GREATEST(%s, a.updated_at + interval '1 microsecond')"
-    " FROM unnest(%s::uuid[], %s::text[], %s::text[], %s::text[], %s::uuid[], %s::timestamptz[], %s::int[], %s::int[],"
-    " %s::int[], %s::timestamptz[]) AS k(task_id, category, reason, ref_kind, ref_id, since, seq, subagents_total,"
+    " FROM unnest(%b::uuid[], %b::text[], %b::text[], %b::text[], %b::uuid[], %b::timestamptz[], %b::int[], %b::int[],"
+    " %b::int[], %b::timestamptz[]) AS k(task_id, category, reason, ref_kind, ref_id, since, seq, subagents_total,"
     " subagents_active, wait_until) WHERE a.task_id = k.task_id RETURNING " + ROW_COLUMNS
 )
 """The changed records of `refresh_all`, in one statement that answers them as stored (`ROW_COLUMNS`): no second
