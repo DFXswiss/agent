@@ -32,6 +32,12 @@ async function fitsAt375(page: Page): Promise<void> {
   await page.setViewportSize(size);
 }
 
+// The rows and the task page name a task by its handle before its title (work management on in the suite's hub;
+// 06-web.md section 12.3a): the invoices are the organization's first task, the launch its second.
+const INVOICES = '#1 Review the invoices';
+const OCTOBER = '#1 Review the invoices of October';
+const LAUNCH = '#2 Plan the launch';
+
 interface Ticket {
   readonly title: string;
   readonly description?: string;
@@ -87,11 +93,16 @@ test('captures tasks without an agent, filters them, edits one and starts its ag
   });
   const launch = await capture(page, { title: 'Plan the launch', org: 'acme', urgency: 'low' });
   const rows = page.getByTestId('tasks.row');
-  await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Plan the launch', 'Review the invoices']);
+  // the suite's hub has work management on: each row names its task by the handle before its title (the topic has no
+  // keys; 06-web.md section 12.3a) and shows the ticket parts of WM-06 - the status lozenge, the priority icon, the
+  // person's avatar with the name - instead of the badges of ADR-107 (`ui/work/TicketParts.tsx`)
+  await expect(rows.getByTestId('tasks.row.title')).toHaveText([LAUNCH, INVOICES]);
   const invoiceRow = rows.filter({ hasText: 'Review the invoices' });
-  await expect(invoiceRow.getByTestId('tasks.row.status')).toHaveText('Ticket: To do');
-  await expect(invoiceRow.getByTestId('tasks.row.urgency')).toHaveText('Urgency: High');
-  await expect(invoiceRow.getByTestId('tasks.row.person')).toHaveText('Person: Ada Lovelace');
+  await expect(invoiceRow.getByTestId('tasks.row.ticket.status')).toHaveText('Status: To do');
+  await expect(invoiceRow.getByRole('img', { name: 'Priority: High' })).toBeVisible();
+  await expect(invoiceRow.getByTestId('tasks.row.ticket.avatar')).toHaveText('AL');
+  await expect(invoiceRow.getByTestId('tasks.row.ticket.person')).toContainText('Person: Ada Lovelace');
+  await expect(invoiceRow.getByTestId('tasks.row.status')).toHaveCount(0);
   await expect(invoiceRow.getByTestId('tasks.row.topic')).toHaveText('Topic: Billing');
   // the one state of the start page: captured, no agent started (never "Idle" or "Ready")
   await expect(invoiceRow.getByTestId('tasks.row.state')).toHaveText('No agent started');
@@ -104,16 +115,16 @@ test('captures tasks without an agent, filters them, edits one and starts its ag
 
   // the hub filters (status, urgency, person, topic) and the sealed ones in the browser (organisation, repository)
   await page.getByTestId('tickets.filter.urgency').selectOption('high');
-  await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Review the invoices']);
+  await expect(rows.getByTestId('tasks.row.title')).toHaveText([INVOICES]);
   expect(requested.some((url) => url.includes('/tasks?') && url.includes('urgency=high'))).toBe(true);
   await page.getByTestId('tickets.filter.urgency').selectOption('');
   await page.getByTestId('tickets.filter.topic').selectOption({ label: 'No topic' });
-  await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Plan the launch']);
+  await expect(rows.getByTestId('tasks.row.title')).toHaveText([LAUNCH]);
   await page.getByTestId('tickets.filter.topic').selectOption({ label: 'Billing' });
-  await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Review the invoices']);
+  await expect(rows.getByTestId('tasks.row.title')).toHaveText([INVOICES]);
   await page.getByTestId('tickets.filter.topic').selectOption('');
   await page.getByTestId('tickets.filter.assignee').selectOption({ label: 'Nobody' });
-  await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Plan the launch']);
+  await expect(rows.getByTestId('tasks.row.title')).toHaveText([LAUNCH]);
   await page.getByTestId('tickets.filter.assignee').selectOption('');
   await page.getByTestId('tickets.filter.status').selectOption('completed');
   await expect(page.getByTestId('tasks.empty')).toContainText('No task matches the filters.');
@@ -121,7 +132,7 @@ test('captures tasks without an agent, filters them, edits one and starts its ag
   await expect(rows).toHaveCount(2);
   // the repository filled the organisation with its owner
   await page.getByTestId('tickets.filter.github-org').fill('dfxswiss');
-  await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Review the invoices']);
+  await expect(rows.getByTestId('tasks.row.title')).toHaveText([INVOICES]);
   await page.getByTestId('tickets.filter.github-org').fill('');
   await page.getByTestId('tickets.filter.github-repo').fill('acme/web');
   await expect(page.getByTestId('tasks.empty')).toBeVisible();
@@ -166,7 +177,7 @@ test('captures tasks without an agent, filters them, edits one and starts its ag
   await fields.getByTestId('task.fields.form.person').selectOption('');
   await fields.getByTestId('task.fields.save').click();
   await expect(fields.getByTestId('task.fields.form')).toHaveCount(0);
-  await expect(page.getByTestId('task.title')).toHaveText('Review the invoices of October');
+  await expect(page.getByTestId('task.title')).toHaveText(OCTOBER);
   await expect(fields.getByTestId('task.fields.urgency')).toHaveText('Urgency: Urgent');
   await expect(fields.getByTestId('task.fields.person')).toHaveText('Nobody');
   await expect(fields.getByTestId('task.fields.github-repo')).toHaveText('DFXswiss/agent');
@@ -218,7 +229,7 @@ test('captures tasks without an agent, filters them, edits one and starts its ag
   await expect(listRows).toHaveCount(3);
   await openMoreFilters(page);
   await page.locator('[data-testid="calm.filter.select"][data-key="status"]').selectOption('completed');
-  await expect(listRows.getByTestId('tasks.row.title')).toHaveText(['Review the invoices of October']);
+  await expect(listRows.getByTestId('tasks.row.title')).toHaveText([OCTOBER]);
   await closeMoreFilters(page);
   await page.getByTestId('calm.filter.reset').click();
   await expect(listRows).toHaveCount(3);
@@ -226,7 +237,7 @@ test('captures tasks without an agent, filters them, edits one and starts its ag
   await expect(page).toHaveURL(/\/all\?filters=1$/);
   await expect(page.getByTestId('tickets.filter.status')).toHaveCount(0);
   await page.getByTestId('tickets.filter.urgency').selectOption('low');
-  await expect(listRows.getByTestId('tasks.row.title')).toHaveText(['Plan the launch']);
+  await expect(listRows.getByTestId('tasks.row.title')).toHaveText([LAUNCH]);
   await closeMoreFilters(page);
   const chip = page.locator('[data-testid="calm.filter.chip"][data-key="urgency"]');
   await expect(chip).toContainText('Low');
