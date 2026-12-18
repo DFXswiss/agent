@@ -58,7 +58,7 @@ import { formatClock, localTimeZone } from '../../core/i18n';
 import type { HubReader, MigrationStatus } from '../../core/pulls/checks';
 import { HUB_CODES } from '../../core/pulls/hubState';
 import { canFix, endedOf, type PullDisplay, stateOf } from '../../core/pulls/view';
-import type { PullLink } from '../../core/pulls/state';
+import { lastState, type PullLink } from '../../core/pulls/state';
 import { sendErrorCode } from '../../core/tasks/send';
 import { type Action as RowAction, ActionGroup } from '../calm/ActionGroup';
 import { Disclosure } from '../calm/Disclosure';
@@ -309,7 +309,10 @@ export function PullRow({
   const { t, error } = useI18n();
   const reason = useFailure();
   const { pull, wg, taskId: task } = link;
-  const { display, fixed, verdict, head } = usePull({ org, wg, task }, pull, endedOf(link), link.watch ?? null);
+  const { display, fixed, verdict, head, status } = usePull({ org, wg, task }, pull, endedOf(link), link.watch ?? null);
+  // the title a list's row names: the read one, else the last one a device read (a kept state carries none)
+  const last = lastState(status);
+  const rowTitle = display.kind === 'found' ? display.title : last?.found === true ? last.title : null;
   const [action, setAction] = useState<Action>({ kind: 'idle' });
   // the details of a row of a list, in the one dialog (`table`)
   const [detail, setDetail] = useState(false);
@@ -499,18 +502,17 @@ export function PullRow({
             onClick={() => setDetail(true)}
             data-testid="pulls.details.toggle"
           >
-            {display.kind === 'found' && display.title !== null ? (
-              <span data-testid="pulls.title">{display.title}</span>
+            {rowTitle !== null ? (
+              <span data-testid="pulls.title">{rowTitle}</span>
             ) : (
               <span className="font-normal text-gray-700">{t('pulls.details')}</span>
             )}
           </button>
           <div className="relative z-[1] flex min-w-0 flex-col gap-1 empty:hidden">{notes}</div>
         </div>
-        <div className={`${CELL} flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-gray-700`}>
+        {/* the state on one line; the auto-merge and auto-fix lines stand in the row's dialog */}
+        <div className={`${CELL} flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-gray-700 md:flex-nowrap`}>
           {stateWords}
-          <AutoMergeBlock link={link} writer={writer} part="line" />
-          <AutoFixBlock org={org} link={link} writer={writer} part="line" />
         </div>
         <div className={`${CELL} flex flex-col gap-1 text-sm text-gray-700`} data-testid="pulls.checks">
           {checks}
@@ -524,7 +526,7 @@ export function PullRow({
               {display.openedBy}
             </span>
           )}
-          <PersonLine org={org} link={link} />
+          <PersonLine org={org} link={link} plain />
         </div>
         <div className={`${CELL} text-sm text-gray-700`}>
           <AgeLine link={link} />
@@ -543,6 +545,14 @@ export function PullRow({
         {detail && (
           // the one dialog of the row (in the row, so a list's row paints it: `[&:has([role=dialog])]`)
           <Sheet title={label} testId="pulls.details" onClose={() => setDetail(false)} dismiss={t('pulls.link.close')}>
+            {/* the auto-merge and auto-fix states first (the row's state cell stays one line), then the details */}
+            <div
+              className="flex min-w-0 flex-col gap-1 text-sm text-gray-700 empty:hidden"
+              data-testid="pulls.details.lines"
+            >
+              <AutoMergeBlock link={link} writer={writer} part="line" />
+              <AutoFixBlock org={org} link={link} writer={writer} part="line" />
+            </div>
             <div data-testid="pulls.details.panel">{detailsContent}</div>
           </Sheet>
         )}

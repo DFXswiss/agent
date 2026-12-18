@@ -168,6 +168,7 @@
   "involved.older": "Dieser Hub erfasst noch nicht, wer an einem Pull Request gearbeitet hat.",
   "involved.truncated": "Der Hub hat nur einen Teil der Liste geschickt: Weitere Tasks oder Sessions haben an diesem Pull Request gearbeitet.",
   "involved.lookup": "Wer hat an einem Pull Request gearbeitet?",
+  "involved.lookup.submit": "Nachschlagen",
   "link.title": "Pull Request verknüpfen",
   "link.label": "Adresse des Pull Requests",
   "link.placeholder": "https://github.com/owner/repo/pull/1",
