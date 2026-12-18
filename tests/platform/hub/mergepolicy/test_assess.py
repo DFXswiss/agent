@@ -311,7 +311,37 @@ def test_without_facts_the_verdict_is_unknown() -> None:
 
 
 def _release(**changes: Any) -> Inputs:
-    return _inputs(**{"head_ref": "staging", "base_ref": "main", "facts": release_facts(APP), **changes})
+    release = {"head_ref": "staging", "base_ref": "main", "facts": release_facts(APP), "release_gate": "success"}
+    return _inputs(**{**release, **changes})
+
+
+@pytest.mark.parametrize(
+    ("gate", "outcome", "verdict"),
+    [
+        ("success", "pass", "person"),
+        ("none", "not_applicable", "person"),
+        ("pending", "fail", "wait"),
+        ("missing", "fail", "wait"),
+        ("failure", "fail", "wait"),
+        (None, "unknown", "wait"),
+        ("other", "unknown", "wait"),
+    ],
+)
+def test_the_release_gate_of_the_base_holds_a_release(gate: str | None, outcome: str, verdict: str) -> None:
+    """ADR-1688 (closes ADR-1658 D-6): the checks the rulesets of the base require, such as `release gate` of `main`,
+    hold a release until they passed; a state the hub did not read never passes."""
+    found = assess(_release(release_gate=gate))
+    rule = found.rule("release_gate")
+    assert rule is not None
+    assert (rule.outcome, found.verdict) == (outcome, verdict)
+    if outcome == "unknown":
+        assert rule.explanation == "The hub did not read the checks the base requires."
+    if verdict == "wait":
+        assert found.first_failing == "release_gate"
+
+
+def test_the_feature_stage_asks_no_release_gate() -> None:
+    assert assess(_inputs(release_gate="failure")).rule("release_gate") is None
 
 
 def test_a_green_release_needs_a_person_and_never_merges_unattended() -> None:
@@ -325,7 +355,7 @@ def test_a_green_release_needs_a_person_and_never_merges_unattended() -> None:
 
 
 def test_a_release_to_staging_observes_the_policys_agent_merge() -> None:
-    found = assess(_inputs(head_ref="develop", base_ref="staging", facts=release_facts(APP)))
+    found = assess(_inputs(head_ref="develop", base_ref="staging", facts=release_facts(APP), release_gate="none"))
     assert (found.stage, found.verdict, found.observations) == ("release_staging", "person", ("policy_merge_agent",))
 
 
