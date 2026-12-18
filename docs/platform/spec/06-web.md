@@ -5358,6 +5358,8 @@ The rules of the DFX Work design for every page of the app (the parts with a loo
   The pages with their own inset above keep their own page heading: the entry flow, the offers page and the error pages have a 24 px heading, the task page its 20 px title.
   A text field keeps 16 px on a touch screen, where a smaller field makes the browser zoom.
   The monospace font is for IDs, times and counts only.
+  A time is drawn as the prototype's time: 12 px monospace in the tertiary text colour, its exact date and time as the tooltip (`TimeLabel`, `EventTime`).
+  A select is a field: the surface, the 16 px chevron 16 px from its right edge, 40 px of room for it (`src/index.css`).
 - **Status.**
   A state in words is the calm block `StateLabel` (`ui/calm/StateLabel.tsx`): its word with a 16 px ring in front of it instead of a chip or a dot, the ring of its tone or the kind its caller names (`ui/calm/ring.tsx`: idle, waiting, working, passed, done, failed, cancelled).
   The status mark of a task in the task lists stays the mark of the hub's situation (§5.1a).
@@ -5367,10 +5369,13 @@ The rules of the DFX Work design for every page of the app (the parts with a loo
   Every dialog is the one sheet of `ui/responsive/Sheet.tsx`: its title in a head with a line below it, an inset of 24 px (16 px below `md`), at most 560 px wide from `md`, radius 12 and a 1 px line without a shadow.
   Its actions stand at its end, left-aligned, Cancel first and then the primary action (`DialogActions`); there is no Close link in the head.
   A dialog that only shows something is the same sheet with `dismiss`: its body, then the one button that closes it.
+  It opens centred, as the prototype's dialog, and its first field takes the focus (its first control when it has no field).
 - **Tables.**
   A sortable column has a header button with the arrow of its order (both chevrons while the column does not order the rows, one chevron in the direction while it does) and `aria-sort`; the head stands on the card's surface without a tinted row.
   The card table is `ResponsiveTable` with column kinds (`title`, `status`, `time`, `num`, `extra`, `menu`) and `card`: radius 12 and a 1 px line, the head in 12 px secondary text with a 1 px line below it.
   Below `md` a row is two lines: the title on the first, with the row menu at its top right, then the state, the time and the further cells; a column of kind `extra` is left out on a phone.
+  Below `md` the table has no head row, as the prototype's phone rows; its header buttons order the rows from `md`.
+  With `title`, `count` and `tools` the card has the head of `Card` above the table (the prototype's table inside its card).
   `useTableSort` holds the order: a column of numbers starts descending, every other column ascending.
 - **Row menu.**
   The action of a row is `RowMenu`: one 16 px three-dot button without a frame, 32 px from `md` and 44 px below, named "Actions for <name>", opening the menu of the row's actions with a destructive one last, in red.
@@ -5390,6 +5395,7 @@ The rules of the DFX Work design for every page of the app (the parts with a loo
   The 64 px header stands beside it with the organization switch at its left (the ghost button with the organization's name, on the token `ghost-surface`: the surface, one step lighter in the dark theme) and the credit, the bell (from `md`) and the account entry at its right.
   The account entry opens the account menu (`ui/shell/AccountMenu.tsx`): the person (the own name and the short user ID after an "@") with the state of the live connection, Profile, Settings, AI subscriptions, the organization's devices and Sign out; the theme stays on Settings, Preferences (ADR-765).
   Below `md` the bottom bar is 64 px high with 20 px icons and 12 px labels, and More opens the sheet of the other entries with their quiet counts: up to 560 px the bottom sheet of the prototype (from the lower edge, at most 85 % high, rounded above; `Sheet` with `placement` `bottom`), wider the centred card.
+  The tab bar of the category "Tasks" also stands above the task page and the session page, with no tab marked and "Tasks" current in the navigation, as the prototype (`NavCategory.also`).
 - **Phone table rows.**
   A row of the card table keeps 8 px above and below on a phone: the 12 px of the design's prototype is no value of the spacing rule above, which allows 2 or 4 px only inside one item.
 - **Summary figures.**

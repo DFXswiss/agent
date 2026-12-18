@@ -16,8 +16,8 @@
 // head is the card's surface with a 1 px line below it, never a tinted row. Below `md` each row is two lines instead of
 // "label: value" lines: the `title` on the first line (with the row's `menu` at its top right), then the `status`, the
 // `time` and the further cells on the second line; a column of kind `extra` is left out on a phone, never a column by
-// its place. `time` and `num` are the monospace of times and counts. A sortable table keeps its header buttons above
-// the rows on a phone too. `useTableSort` (`useTableSort.ts`) holds the order: a `num` column starts descending, every
+// its place. `time` and `num` are the monospace of times and counts. On a phone the table has no head row, as the
+// prototype's phone rows; its header buttons order the rows from `md`. `useTableSort` (`useTableSort.ts`) holds the order: a `num` column starts descending, every
 // other one ascending. `ROW_HIT` makes a link of the title cover its whole row.
 //
 // The card's frame clips nothing, so the menu of a last row opens past its lower edge: instead of clipping, the hover
@@ -26,9 +26,10 @@
 // keyboard, with the head sticky at its top; that frame clips its own content, so a row menu at its end opens into the
 // frame's scrollable area there.
 import '../../core/i18n/lazy/calm';
-import type { ReactNode } from 'react';
+import { type ReactNode, useId } from 'react';
 import type { ListId } from '../../core/lists/ids';
 import { useI18n } from '../i18n';
+import { Card } from './Card';
 import type { RowAttributes } from '../lists/WindowedList';
 import { OVERVIEW_LIMIT } from './Overview';
 
@@ -92,6 +93,12 @@ export interface ResponsiveTableProps<T> {
   readonly footer?: TableFooter;
   /** The card's frame around the table (`<testId>.card`): radius 12, a 1 px line, the surface. */
   readonly card?: boolean;
+  /** With `card`: the card's head above the table, as the prototype's `PROTO.table` inside `PROTO.card` - the title
+   *  (`<h2>`, the card a region named by it), the number of its rows in the quiet monospace and the tools at the right
+   *  (`Card`; `<testId>.card.head`, `<testId>.card.count`). */
+  readonly title?: string;
+  readonly count?: number | string | null;
+  readonly tools?: ReactNode;
   /** The one short sentence in place of the rows when there is none (`<testId>.empty`). */
   readonly empty?: ReactNode;
   /** The test id of the table; its rows are `<testId>.row`, cells `<testId>.cell`, sort buttons `<testId>.sort`. */
@@ -243,9 +250,9 @@ export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
   const { label, columns, rows, getKey, limit = OVERVIEW_LIMIT, sort, onSort, scroll = false } = props;
   const { testId = 'calm.table', footer, card = false, capped = false } = props;
   const { t } = useI18n();
+  const titleId = useId();
   const kit = columns.some((column) => column.kind !== undefined);
   const menu = columns.some((column) => column.kind === 'menu');
-  const sorting = onSort !== undefined && columns.some((column) => column.sortable === true);
   const shown = rows.slice(0, limit);
   // the last row meets the frame's lower edge only in a card without a footer row
   const rounded = kit && card && footer === undefined;
@@ -263,12 +270,11 @@ export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
       <thead
         role="rowgroup"
         className={
-          kit && sorting
-            ? 'block overflow-x-auto border-b border-gray-200 md:table-header-group md:overflow-visible md:border-0'
-            : 'hidden md:table-header-group'
+          // no head row on a phone, as the prototype's phone rows: the rows are ordered as the page orders them
+          'hidden md:table-header-group'
         }
       >
-        <tr role="row" className={kit && sorting ? 'flex w-max min-w-full gap-2 px-4 md:table-row md:p-0' : undefined}>
+        <tr role="row">
           {columns.map((column) => {
             const sorted = sort?.column === column.id ? sort.direction : null;
             const button = column.sortable === true && onSort !== undefined && column.kind !== 'menu';
@@ -278,7 +284,7 @@ export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
                 role="columnheader"
                 scope="col"
                 {...(sorted !== null && { 'aria-sort': ARIA_SORT[sorted] })}
-                className={headClass(column, kit, kit && sorting, button, capped)}
+                className={headClass(column, kit, false, button, capped)}
                 data-column={column.id}
               >
                 {button ? (
@@ -379,6 +385,18 @@ export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
       table
     );
   if (!card) return framed;
+  if (props.title !== undefined || props.tools !== undefined) {
+    return (
+      <Card
+        {...(props.title !== undefined && { title: props.title, titleId: `${titleId}-title` })}
+        {...(props.count !== undefined && { count: props.count })}
+        {...(props.tools !== undefined && { tools: props.tools })}
+        testId={`${testId}.card`}
+      >
+        {framed}
+      </Card>
+    );
+  }
   // the frame clips nothing, so a row menu opens past its lower edge (module comment)
   return (
     <div className="min-w-0 rounded-lg border border-gray-200 bg-white" data-testid={`${testId}.card`}>

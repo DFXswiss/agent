@@ -172,10 +172,9 @@ describe('the card table', () => {
     expect(names()).toEqual(['Runner 10', 'Studio desk', 'Runner 9', 'build runner', 'Office Mini']);
     // a column without a header button: the time and the menu
     expect(screen.getAllByTestId('calm.table.sort').map((b) => b.dataset.column)).toEqual(['name', 'state', 'slots']);
-    // on a phone the head keeps only the sort buttons, above the rows
+    // on a phone there is no head row, as the prototype's phone rows: it is a table head from `md` only
     const head = screen.getAllByRole('columnheader')[0]!.closest('thead')!;
-    expect(head.className).toContain('block');
-    expect(screen.getAllByRole('columnheader')[3]!.className).toContain('max-md:hidden');
+    expect(head.className.split(' ')).toEqual(['hidden', 'md:table-header-group']);
   });
 
   it('says so in one sentence when there is no row', () => {
@@ -483,6 +482,19 @@ describe('Sheet', () => {
     fireEvent.click(screen.getByTestId('mine.close'));
     expect(onClose).not.toHaveBeenCalled();
   });
+  it('focuses its first field on open, before a link or a button above it', () => {
+    mount(
+      <Sheet title="Invite" testId="invite" onClose={() => undefined}>
+        <a href="#help">Help</a>
+        <button type="button">Paste</button>
+        <label>
+          Name <input type="text" />
+        </label>
+      </Sheet>,
+    );
+    expect(screen.getByRole('textbox', { name: 'Name' })).toHaveFocus();
+  });
+
   it('is a full-screen sheet on a phone by default and the bottom sheet of the prototype on request', () => {
     const { unmount } = mount(
       <Sheet title="Full" testId="full" onClose={() => undefined}>
@@ -561,5 +573,30 @@ describe('Page', () => {
     );
     expect(screen.getByRole('main').className).toBe(`${PAGE} min-h-full`);
     expect(screen.queryByTestId('calm.page.head.tools')).toBeNull();
+  });
+});
+
+describe('the card table with a head', () => {
+  it("is the prototype's table inside its card: title, quiet count and tools above the rows", () => {
+    mount(
+      <ResponsiveTable
+        label="Devices"
+        columns={COLUMNS}
+        rows={DEVICES}
+        getKey={(row) => row.id}
+        card
+        title="Devices"
+        count={5}
+        tools={<button type="button">Add</button>}
+      />,
+    );
+    const card = screen.getByRole('region', { name: 'Devices' });
+    expect(card).toBe(screen.getByTestId('calm.table.card'));
+    expect(within(card).getByRole('heading', { level: 2, name: 'Devices' })).toBeInTheDocument();
+    expect(screen.getByTestId('calm.table.card.count')).toHaveTextContent('5');
+    expect(within(screen.getByTestId('calm.table.card.head')).getByRole('button', { name: 'Add' })).toBeVisible();
+    // the head stands before the table, inside the one frame
+    expect(screen.getByTestId('calm.table.card.head').nextElementSibling).toBe(screen.getByRole('table'));
+    expect(card.className).not.toMatch(/\boverflow-/);
   });
 });

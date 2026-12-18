@@ -4,6 +4,8 @@ import { act, fireEvent, render, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { setLiveState } from '../../../src/core/store/slices/connection';
+import { CATEGORIES } from '../../../src/ui/categories';
+import { currentCategory, inCategory, isCurrent } from '../../../src/ui/nav';
 import { sidebarOrder } from '../../../src/ui/responsive/Workgroups';
 import { CONNECTION_RING } from '../../../src/ui/shell/ConnectionBanner';
 import { AppEnvProvider } from '../../../src/ui/shell/context';
@@ -208,5 +210,25 @@ describe('the account menu', () => {
     act(() => own.getByTestId('shell.settings').click());
     expect(own.queryByTestId('shell.account.devices')).toBeNull();
     expect(own.getByTestId('shell.account.subscriptions')).toBeInTheDocument();
+  });
+});
+
+describe('the tab bar of "Tasks" on the task and session pages', () => {
+  it('stands above them with the category current and no tab marked, as the prototype', () => {
+    const entries = [
+      { id: 'tasks', order: 15, to: '/o/:org/tasks', labelKey: 'shell.page.tasks', category: 'work' },
+      { id: 'pulls', order: 16, to: '/o/:org/pulls', labelKey: 'shell.page.tasks', category: 'work' },
+    ];
+    const work = CATEGORIES.find((category) => category.id === 'work')!;
+    for (const path of ['/o/o1/t/t1', '/o/o1/t/t1/pulls', '/o/o1/s/s1']) {
+      expect(currentCategory(entries, path)?.category.id).toBe('work');
+      expect(currentCategory(entries, path)?.pages.map((page) => page.id)).toEqual(['tasks', 'pulls']);
+      expect(entries.some((entry) => isCurrent(entry, path))).toBe(false);
+      expect(inCategory(work, path)).toBe(true);
+    }
+    // a page of its own category keeps it, and a page of no category has none
+    expect(currentCategory(entries, '/o/o1/pulls')?.category.id).toBe('work');
+    expect(currentCategory(entries, '/o/o1/members')).toBeNull();
+    expect(inCategory(work, '/o/o1/tasks')).toBe(false);
   });
 });

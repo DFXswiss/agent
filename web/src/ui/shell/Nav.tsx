@@ -21,7 +21,7 @@
 // keeps its look.
 import { type ComponentType, useId } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { badgeText, isCurrent, menuItems, type NavEntry, navEntries, useNavState } from '../nav';
+import { badgeText, inCategory, isCurrent, menuItems, type NavEntry, navEntries, useNavState } from '../nav';
 import { SidebarWorkgroups } from '../responsive/Workgroups';
 import { useI18n } from '../i18n';
 import { useStore } from '../hooks/useStore';
@@ -80,7 +80,7 @@ export function useMenuLinks(entries: readonly NavEntry[], org: string | null): 
         id: item.id,
         to: navTarget(reachable[0]!, org)!,
         label: t(item.category.labelKey),
-        current: item.pages.some((page) => isCurrent(page, pathname)),
+        current: item.pages.some((page) => isCurrent(page, pathname)) || inCategory(item.category, pathname),
         count: item.pages.reduce((sum, page) => sum + badges.get(page.id)!, 0),
         ...(Badge !== undefined && { Badge }),
       },

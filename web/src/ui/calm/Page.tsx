@@ -3,7 +3,8 @@
 // beside the full sidebar from `lg` - and no maximum width, so its content starts at the same place on every page. The
 // blocks of a page stand 16 px apart below `md` and 24 px from `md`. `PAGE` is the class of a page's `<main>`, `Page`
 // the element itself; `PageHead` is the design's head of a page: the 26 px bold heading at the left, its tools or its
-// primary action at the right, wrapping below the heading where the row is too narrow, 16 px above the first block.
+// primary action at the right, wrapping below the heading where the row is too narrow, 16 px above the first block;
+// a link among the tools has its label centred in its box like a button.
 // The entry flow, the public offers and the error pages keep their own narrow column (06-web.md section 12.3a).
 import type { ReactNode } from 'react';
 
@@ -29,7 +30,12 @@ export function PageHead({ title, tools, testId = 'calm.page.head' }: PageHeadPr
         {title}
       </h1>
       {tools !== undefined && (
-        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2" data-testid={`${testId}.tools`}>
+        // a link styled as a button (`Back to the tasks`, `All pull requests`) is a flex box here, so its label stands
+        // in the middle of its touch height like a button's, not at its top
+        <div
+          className="flex min-w-0 max-w-full flex-wrap items-center gap-2 [&>a]:inline-flex [&>a]:items-center [&>a]:justify-center"
+          data-testid={`${testId}.tools`}
+        >
           {tools}
         </div>
       )}

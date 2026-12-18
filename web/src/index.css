@@ -88,6 +88,25 @@
     border-radius: 10px;
   }
 
+  /* Section 12.3a (the DFX Work design): a select is a field like a text field - the surface, never the browser's
+     grey button fill - with the pod's 16 px chevron 16 px from its right edge and 40 px of room for it. The element
+     with its attribute outranks a padding or background class on purpose; a list box (`multiple`, `size`) and the
+     parts with a look of their own (the page "Claude Code", the landing page) keep the browser's select. */
+  select:not([multiple], [size]:not([size='1']), .claude-protocol select, .landing-page select) {
+    appearance: none;
+    -webkit-appearance: none;
+    padding-right: 40px;
+    background-color: rgb(var(--theme-surface));
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%23566174' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 16px center;
+    background-size: 16px 16px;
+  }
+  :root[data-theme='dark']
+    select:not([multiple], [size]:not([size='1']), .claude-protocol select, .landing-page select) {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%23a1a1a8' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  }
+
   /* Section 12.3: the keyboard focus is always visible. */
   :focus-visible {
     outline: 2px solid rgb(var(--theme-focus));
