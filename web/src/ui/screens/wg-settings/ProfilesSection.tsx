@@ -17,10 +17,13 @@ import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import '../../../core/i18n/lazy/profiles';
 import '../../../core/i18n/lazy/wg-settings';
-import { BUTTON as KIT_BUTTON } from '../members/ActionDialog';
-import { CARD_SECTION, CARD_TITLE, FORM_FIELD } from '../../calm/Card';
+import { PRIMARY } from '../members/ActionDialog';
+import { CARD_FORM, CARD_SECTION, CARD_TITLE, FORM_FIELD, FORM_LABEL } from '../../calm/Card';
+import { ResponsiveTable } from '../../calm/ResponsiveTable';
+import { RowMenu } from '../../calm/RowMenu';
 
-const BUTTON = KIT_BUTTON;
+/** A row of the profiles table. */
+type Profile = ProfileList['profiles'][number];
 
 export function ProfilesSection({
   org,
@@ -59,41 +62,83 @@ export function ProfilesSection({
           {error(failed).title}
         </p>
       )}
-      <ul className="flex flex-col gap-1">
-        {(list?.profiles ?? []).map((item) => (
-          <li
-            key={`${item.scope} ${item.name}`}
-            className="flex flex-wrap items-center gap-2 text-sm"
-            data-testid="wg-settings.profile"
-            data-name={item.name}
-            data-scope={item.scope}
-          >
-            <span className="font-medium">{item.name}</span>
-            <span className="text-gray-600">{t(`profiles.scope.${item.scope}`)}</span>
-            <span className="text-gray-600">{t(`profiles.reads.${item.reads}`)}</span>
-            <span className="text-gray-600">{item.operations.join(', ')}</span>
-            {((item.scope === 'wg' && writer) || (item.scope === 'org' && admin)) && (
-              <button
-                type="button"
-                className={BUTTON}
-                onClick={() =>
-                  run(deleteProfile(app.tasks, item.scope as 'wg' | 'org', item.scope === 'wg' ? wg : org, item.name))
-                }
-                data-testid="wg-settings.profile.delete"
-              >
-                {t('profiles.delete')}
-              </button>
-            )}
-          </li>
-        ))}
-      </ul>
+      {/* the prototype's profiles table: name, where it is defined, what it reads, its operations, Delete in the menu */}
+      {(list?.profiles ?? []).length > 0 && (
+        <div className="-mx-4 border-y border-gray-200">
+          <ResponsiveTable<Profile>
+            label={t('profiles.title')}
+            columns={[
+              {
+                id: 'name',
+                header: t('profiles.name'),
+                kind: 'title',
+                cell: (item) => <span className="font-medium">{item.name}</span>,
+              },
+              {
+                id: 'scope',
+                header: t('profiles.scope'),
+                kind: 'status',
+                cell: (item) => <span className="text-sm">{t(`profiles.scope.${item.scope}`)}</span>,
+              },
+              {
+                id: 'reads',
+                header: t('profiles.reads'),
+                kind: 'extra',
+                cell: (item) => <span className="text-sm text-gray-600">{t(`profiles.reads.${item.reads}`)}</span>,
+              },
+              {
+                id: 'operations',
+                header: t('profiles.operations'),
+                kind: 'extra',
+                cell: (item) => <span className="text-sm text-gray-600">{item.operations.join(', ')}</span>,
+              },
+              {
+                id: 'menu',
+                header: t('profiles.actions'),
+                kind: 'menu',
+                cell: (item) =>
+                  (item.scope === 'wg' && writer) || (item.scope === 'org' && admin) ? (
+                    <RowMenu
+                      name={item.name}
+                      items={[
+                        {
+                          id: 'delete',
+                          label: t('profiles.delete'),
+                          danger: true,
+                          onSelect: () =>
+                            run(
+                              deleteProfile(
+                                app.tasks,
+                                item.scope as 'wg' | 'org',
+                                item.scope === 'wg' ? wg : org,
+                                item.name,
+                              ),
+                            ),
+                          testId: 'wg-settings.profile.delete',
+                        },
+                      ]}
+                      testId="wg-settings.profile.menu"
+                    />
+                  ) : null,
+              },
+            ]}
+            rows={list?.profiles ?? []}
+            limit={(list?.profiles ?? []).length}
+            getKey={(item) => `${item.scope} ${item.name}`}
+            rowAttributes={(item) => ({
+              'data-testid': 'wg-settings.profile',
+              'data-name': item.name,
+              'data-scope': item.scope,
+            })}
+            testId="wg-settings.profiles.table"
+          />
+        </div>
+      )}
       {(writer || admin) && (
-        <div
-          className="flex flex-col gap-2 rounded-lg border border-gray-200 p-4"
-          data-testid="wg-settings.profile.form"
-        >
-          <div className="flex flex-wrap items-center gap-2">
-            <label className="flex items-center gap-2">
+        // the design's form below the table: fields one under the other, at most 560 px, Save left below them
+        <div className={CARD_FORM} data-testid="wg-settings.profile.form">
+          <div className="flex min-w-0 flex-col gap-4">
+            <label className={FORM_LABEL}>
               {t('profiles.name')}
               <input
                 className={FORM_FIELD}
@@ -103,7 +148,7 @@ export function ProfilesSection({
                 data-testid="wg-settings.profile.name"
               />
             </label>
-            <label className="flex items-center gap-2">
+            <label className={FORM_LABEL}>
               {t('profiles.reads')}
               <select
                 className={FORM_FIELD}
@@ -119,7 +164,7 @@ export function ProfilesSection({
               </select>
             </label>
             {admin && (
-              <label className="flex items-center gap-2">
+              <label className={FORM_LABEL}>
                 {t('profiles.scope')}
                 <select
                   className={FORM_FIELD}
@@ -154,7 +199,7 @@ export function ProfilesSection({
           </fieldset>
           <button
             type="button"
-            className="min-h-11 self-start rounded bg-blue-700 px-4 text-white disabled:opacity-50"
+            className={`${PRIMARY} self-start`}
             disabled={!valid}
             onClick={() => run(saveProfile(app.tasks, scope, scope === 'wg' ? wg : org, { name, operations, reads }))}
             data-testid="wg-settings.profile.save"

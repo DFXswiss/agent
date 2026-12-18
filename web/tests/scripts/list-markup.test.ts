@@ -101,9 +101,8 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/screens/invite/org/OrgInvite.tsx': { count: 1, reason: 'workgroups granted by one invitation' },
   'src/ui/screens/wg-settings/ProfilesSection.tsx': {
-    count: 3,
-    reason:
-      'rights profiles of one org and workgroup (built-in roles and administrative set), the three read reaches, the operation types of the platform (closed list)',
+    count: 2,
+    reason: 'the three read reaches and the operation types of the platform (closed list) of the profile form',
   },
   'src/ui/screens/task/TaskProfile.tsx': {
     count: 1,
@@ -492,12 +491,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/screens/home/OrgCard.tsx': {
     count: 1,
     reason: 'the five task states of the DFX Work design as the tiles of the organization card (closed list)',
-  },
-  'src/ui/screens/home/ModelAvailability.tsx': {
-    count: 2,
-    reason:
-      'the SVG lines of the trend of "Model availability", one per provider of the workspace for the past 24 hours ' +
-      'and one per provider for the preview (closed: the providers of the hub summary), no list of rows',
   },
   'src/ui/screens/home/people/PeopleView.tsx': {
     count: 1,

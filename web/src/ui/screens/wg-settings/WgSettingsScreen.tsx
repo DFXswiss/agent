@@ -50,6 +50,7 @@ import '../../../core/i18n/lazy/wg-settings';
 import { CARD_FORM, CARD_SECTION, CARD_TITLE, FORM_AREA, FORM_LABEL } from '../../calm/Card';
 import { Page, PageHead } from '../../calm/Page';
 import { BUTTON, PRIMARY } from '../members/ActionDialog';
+import { WorkgroupTabs } from '../workgroups/WorkgroupTabs';
 
 interface Draft {
   readonly input: SettingsInput;
@@ -307,7 +308,7 @@ export function WgSettingsScreen() {
     <Page
       head={
         <PageHead
-          title={name === undefined ? t('wg-settings.title') : t('wg-settings.title.named', { name })}
+          title={name ?? t('wg-settings.title')}
           testId="wg-settings"
           tools={
             <Link
@@ -322,6 +323,8 @@ export function WgSettingsScreen() {
       }
       testId="wg-settings.screen"
     >
+      {/* the workgroup's own tab bar (the prototype's `wgTabs`), Settings current */}
+      <WorkgroupTabs org={org} wg={wg} current="settings" />
       <section className={CARD_SECTION} aria-labelledby={`${titleId}-repos`} data-testid="wg-settings.repos">
         <h2 id={`${titleId}-repos`} className={CARD_TITLE}>
           {t('wg-settings.repositories.title')}
