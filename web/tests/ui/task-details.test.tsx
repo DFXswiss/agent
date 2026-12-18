@@ -713,7 +713,9 @@ describe('the task list', () => {
       `/o/${t.org}/w/${t.wg}`,
     );
     const [entry] = await screen.findAllByTestId('tasks.row');
-    const link = within(entry!).getByRole('link');
+    // the row shows its task in the preview (here its dialog, below 1100 px); "Open task" there leads to the tab
+    fireEvent.click(within(entry!).getByTestId('tasks.row.select'));
+    const link = within(screen.getByTestId('tasks.preview-dialog')).getByTestId('tasks.preview.open');
     expect(link).toHaveAttribute('href', `/o/${t.org}/t/${TASK}?tab=details`);
     fireEvent.click(link);
     await screen.findByTestId('task.details');

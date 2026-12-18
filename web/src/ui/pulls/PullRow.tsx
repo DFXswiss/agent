@@ -511,13 +511,20 @@ export function PullRow({
         <div className={`${CELL} flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-gray-700 md:flex-nowrap`}>
           {stateWords}
         </div>
-        <div className={`${CELL} flex flex-col gap-1 text-sm text-gray-700`} data-testid="pulls.checks">
+        {/* checks, task and author: the kind `extra` of the design's card tables, from 1181 px only (`CELL_EXTRA`) */}
+        <div
+          className={`${CELL_EXTRA} flex-col gap-1 min-[1181px]:flex text-sm text-gray-700`}
+          data-testid="pulls.checks"
+        >
           {checks}
         </div>
-        <div className={`${CELL} text-sm`}>
+        <div className={`${CELL_EXTRA} text-sm min-[1181px]:block`} data-testid="pulls.cell.task">
           <TaskLink org={org} task={task} />
         </div>
-        <div className={`${CELL} flex flex-col gap-1 text-sm text-gray-700`}>
+        <div
+          className={`${CELL_EXTRA} flex-col gap-1 min-[1181px]:flex text-sm text-gray-700`}
+          data-testid="pulls.cell.author"
+        >
           {display.kind === 'found' && display.openedBy !== null && (
             <span className="break-all text-gray-900" data-testid="pulls.author">
               {display.openedBy}
@@ -595,12 +602,19 @@ const ROW_DETAILS =
   'after:absolute after:inset-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 md:min-h-0';
 /** The row as the target of a row without a title: the whole row, no line of its own. */
 const ROW_TARGET = 'absolute inset-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700';
-/** The columns: pull request, state, checks, task, author, updated, the row's menu. */
+/** The columns: pull request, state, updated and the row's menu from `md`; from 1181 px also checks, task and author
+ *  between state and updated (the kind `extra` of the design's card tables, left out on a phone and up to 1180 px:
+ *  "Kit tables keep that cell and drop kind extra", proto.css; the prototype's pull requests at 1100 px). */
 export const PULL_GRID =
-  'md:grid-cols-[minmax(0,2.2fr)_minmax(0,1.3fr)_minmax(0,1.1fr)_minmax(0,1.4fr)_minmax(0,1.1fr)_minmax(0,1fr)_2.75rem]';
+  'md:grid-cols-[minmax(0,3fr)_minmax(0,1.3fr)_minmax(0,1fr)_2.75rem] ' +
+  'min-[1181px]:grid-cols-[minmax(0,2.2fr)_minmax(0,1.3fr)_minmax(0,1.1fr)_minmax(0,1.4fr)_minmax(0,1.1fr)_minmax(0,1fr)_2.75rem]';
 const CELL_TITLE = 'order-1 min-w-0 flex-1 basis-[calc(100%-60px)] md:order-none md:basis-auto';
 const CELL = 'order-3 min-w-0 basis-full empty:hidden md:order-none md:basis-auto md:empty:block';
+/** A cell of kind `extra` (checks, task, author): from 1181 px only, as the kit's `extra` columns. */
+const CELL_EXTRA = 'hidden min-w-0';
 const CELL_MENU = 'relative z-[1] order-2 ml-auto flex shrink-0 justify-end md:order-none md:ml-0';
+
+const HEAD_EXTRA = 'hidden min-[1181px]:block';
 
 /** The head of the card table of the pull requests (the columns of a `PullRow` with `table`), from `md`: the
  *  workgroup's lists and the task's tab alike. */
@@ -614,9 +628,10 @@ export function PullHead() {
     >
       <span>{t('pulls.col.pull')}</span>
       <span>{t('pulls.col.state')}</span>
-      <span>{t('pulls.col.checks')}</span>
-      <span>{t('pulls.col.task')}</span>
-      <span>{t('pulls.col.author')}</span>
+      {/* the kind `extra`: from 1181 px only, as their cells */}
+      <span className={HEAD_EXTRA}>{t('pulls.col.checks')}</span>
+      <span className={HEAD_EXTRA}>{t('pulls.col.task')}</span>
+      <span className={HEAD_EXTRA}>{t('pulls.col.author')}</span>
       <span>{t('pulls.col.updated')}</span>
       <span className="sr-only">{t('pulls.col.actions')}</span>
     </div>

@@ -265,6 +265,25 @@ describe('Pull requests screen', () => {
     expect(within(first).getByTestId('pulls.github')).toHaveTextContent('Org/App#7');
     expect(within(first).getByTestId('pulls.github')).toHaveAccessibleName('Org/App#7 on GitHub');
     expect(within(first).getByTestId('pulls.task')).toHaveTextContent('Task: Release notes');
+    // checks, task and author are the kind `extra` of the design's card tables: from 1181 px only (left out on a phone
+    // and up to 1180 px, as the prototype's pull requests at 1100 px); pull request, state and updated always
+    for (const cell of ['pulls.checks', 'pulls.cell.task', 'pulls.cell.author']) {
+      expect(within(first).getByTestId(cell)).toHaveClass('hidden');
+      expect(within(first).getByTestId(cell).className).toMatch(/min-\[1181px\]:(flex|block)/);
+    }
+    const head = screen.getAllByTestId('pulls.head')[0]!;
+    expect([...head.children].map((cell) => [cell.textContent, cell.className.includes('min-[1181px]:block')])).toEqual(
+      [
+        ['Pull request', false],
+        ['State', false],
+        ['Checks', true],
+        ['Task', true],
+        ['Author', true],
+        ['Updated', false],
+        ['Actions', false],
+      ],
+    );
+    expect(head.className).toContain('md:grid-cols-[minmax(0,3fr)_minmax(0,1.3fr)_minmax(0,1fr)_2.75rem]');
     // a device's link cannot be unlinked: the menu holds "Check again" only
     menu(first);
     expect(within(first).getByTestId('pulls.recheck')).toBeInTheDocument();
