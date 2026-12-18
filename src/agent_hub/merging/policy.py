@@ -139,7 +139,8 @@ class _HandOver:
 
 def hands_over() -> bool:
     """Whether auto-merge hands an attempt it orders to the hub's merge executor instead of the device
-    (`agent_hub.automerge.store.decide`): the hub runs with `merge_executor` on and holds its merge App, which every
+    (`agent_hub.automerge.store.decide`): the hub runs with `merge_executor` and `merge_criteria_hub` on (without
+    D-7 decided the executor refuses every request, ADR-1660 section 5) and holds its merge App, which every
     process of the hub knows from its configuration alike, whether it runs the executor's job or not."""
     return _HandOver.on
 

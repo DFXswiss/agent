@@ -13,6 +13,7 @@ import pytest
 
 from agent_hub.merging import policy
 from tests.platform.hub.automerge.test_decision import (
+    OTHER_FACTS,
     assignment,
     decided,
     events,
@@ -82,10 +83,12 @@ def test_an_order_goes_to_the_executor_and_its_merge_ends_the_link(checkpoints: 
 @pytest.mark.parametrize(
     ("ended", "reason", "state", "shown_reason"),
     [
-        ("refused", "github_refused", "waiting", "refused"),
-        ("cancelled", "cancelled", "merging", None),  # outdated: decided again on the same facts, handed again
+        ("refused", "github_refused", "waiting", "refused"),  # a refusal of exactly the head: facts kept
+        ("cancelled", "cancelled", "waiting", "refused"),  # a person's cancel counts against the head
         # unclear: counted against the head, and the same facts may be ordered again (ADR-695), so it is handed again
         ("failed", "attempts_exhausted", "merging", None),
+        ("refused", "assessment_failed", "merging", None),  # a stop of the hub's side, never a refusal of the head
+        ("refused", "switch_off", "merging", None),  # outdated, refuses nothing: handed again while it is a candidate
     ],
 )
 def test_the_executors_other_ends_settle_the_attempt(
@@ -113,9 +116,13 @@ def test_a_refusal_of_the_hubs_queue_counts_against_the_head_and_never_reaches_t
         desk.org,
         checkpoints.scene.admin.id,
     )
-    assert decided(checkpoints, merge_item(facts())) == [{"state": "waiting", "reason": "refused", "attempt": None}]
+    # an emergency freeze orders nothing: no attempt, no event, decided again once it is lifted
+    assert decided(checkpoints, merge_item(facts())) == [{"state": "waiting", "reason": "outdated", "attempt": None}]
     assert desk.rows("SELECT 1 FROM hub.merge_request") == []
-    assert [name for name, _reason, _code in events(checkpoints)] == ["waiting", "ordered", "refused"]
+    assert [name for name, _reason, _code in events(checkpoints)] == ["waiting"]
+    desk.execute("UPDATE hub.merge_freeze SET frozen = false")
+    assert decided(checkpoints, merge_item(facts()))[0]["state"] == "merging"
+    assert len(desk.rows("SELECT 1 FROM hub.merge_request")) == 1
 
 
 def test_a_repository_outside_the_mandate_and_a_hub_without_its_app_keep_the_devices_way(
@@ -135,3 +142,38 @@ def test_without_the_hand_over_the_device_carries_the_order_out(checkpoints: Che
     [found] = decided(checkpoints, merge_item(facts()))
     assert found["attempt"] is not None
     assert checkpoints.outbox.desk.rows("SELECT 1 FROM hub.merge_request") == []
+
+
+def test_a_handed_attempt_is_stopped_when_the_hand_over_ends(checkpoints: Checkpoints) -> None:
+    """The executor stopped (or its App or D-7 went): the queued request ends, and the device gets the order again."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    decided(checkpoints, merge_item(facts()))
+    ident = request_of(checkpoints)[0]
+    policy.set_hand_over(False)
+    [found] = decided(checkpoints, merge_item(facts()))
+    assert found["attempt"] is not None  # decided again on the same report, now for the device
+    [(state,)] = checkpoints.outbox.desk.rows("SELECT state FROM hub.merge_request WHERE id = %s", ident)
+    assert state == "cancelled"
+
+
+def test_a_handed_attempt_is_stopped_when_the_facts_change_and_a_running_one_only_marked(
+    checkpoints: Checkpoints,
+) -> None:
+    """New facts of the hub (an approval dismissed, a check re-run red): a running request is only marked, the
+    executor lets it go before its write; the link waits for the executor's end."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    decided(checkpoints, merge_item(facts()))
+    ident = request_of(checkpoints)[0]
+    desk = checkpoints.outbox.desk
+    desk.execute(
+        "UPDATE hub.merge_request SET state = 'running', lease_until = now() + interval '1 minute', claim_id = %s"
+        " WHERE id = %s",
+        ident,
+        ident,
+    )
+    [found] = decided(checkpoints, merge_item(facts(facts_key=OTHER_FACTS)))
+    assert (found["state"], found["attempt"]) == ("merging", None)
+    [(state, marked)] = desk.rows("SELECT state, cancel_requested FROM hub.merge_request WHERE id = %s", ident)
+    assert (state, marked) == ("running", True)

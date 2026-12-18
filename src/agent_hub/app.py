@@ -38,7 +38,7 @@ from agent_hub.clock import Clock, system_clock
 from agent_hub.config import HubConfig
 from agent_hub.db.pool import open_pool
 from agent_hub.events import store as event_store
-from agent_hub.features import MERGE_EXECUTOR
+from agent_hub.features import MERGE_CRITERIA_HUB, MERGE_EXECUTOR
 from agent_hub.http import handlers, timing
 from agent_hub.http.context import HubContext
 from agent_hub.http.headers import SecurityHeaders
@@ -144,7 +144,10 @@ def _merging_started(context: Any, config: HubConfig, *, run_jobs: bool) -> bool
     """The merge pieces at the hub's start: the executor's job decides with the merge assessment while its switch is on
     (ADR-1688), and auto-merge hands its orders to the executor in every process alike (ADR-1660 section 3); whether
     the assessor was put in place."""
-    merging_policy.set_hand_over(config.features.enabled(MERGE_EXECUTOR) and config.merge_app is not None)
+    features = config.features
+    merging_policy.set_hand_over(
+        features.enabled(MERGE_EXECUTOR) and features.enabled(MERGE_CRITERIA_HUB) and config.merge_app is not None
+    )
     return run_jobs and merge_engine.install(context)
 
 

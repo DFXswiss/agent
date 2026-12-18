@@ -30,7 +30,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
@@ -250,7 +250,10 @@ def _insert(
 
 
 def _lock(connection: Connection, org: UUID, repo: str, number: int) -> None:
-    """Serialize the requests of one pull request of an organization, so the checks and the insert see each other."""
+    """Serialize the requests of one pull request of an organization, so the checks and the insert see each other. The
+    audit lock comes first, the order of the device's report, which hands an auto-merge attempt over inside it
+    (`automerge.store._hand_over`): a person's request and a report never wait for each other crosswise."""
+    connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
     connection.execute(
         "SELECT pg_catalog.pg_advisory_xact_lock(hashtextextended(%s::text, 1660))", (f"{org}:{repo}#{number}",)
     )

@@ -1031,8 +1031,12 @@ _PULL_OF = (
     "SELECT r.full_name, p.base FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %s"
     " WHERE r.id = %s"
 )
-STOPPED_BY_HUB = frozenset({"cancelled", "switch_off", "order_ended"})
+STOPPED_BY_HUB = frozenset({"switch_off", "order_ended"})
 """The ends of an executor's request that refuse nothing about the head: the attempt is outdated and decided again."""
+HEAD_REFUSALS = frozenset({"github_refused", "stale_head", "base_mismatch", "not_open"})
+"""The ends of an executor's request that refuse exactly the head, as a device's refusal does; every other end of the
+hub's side (a new policy version, an assessment without fresh facts, a lagging reader) is unclear: counted against the
+head and decided again, so `MAX_REFUSALS` bounds it."""
 
 
 def _key_of(attempt: UUID) -> str:
@@ -1042,8 +1046,9 @@ def _key_of(attempt: UUID) -> str:
 def _executed(connection: Connection, link: Link, state: State) -> Outcome | None:
     """The outcome of an attempt the hub's executor carries out (module docstring, "Executed by the hub"), None while
     its request waits or runs: `merged`; `outdated` after a stop that refuses nothing about the head (`STOPPED_BY_HUB`),
-    or counted against the head after its attempts ran out (`UNCLEAR`); `refused` (`rights_denied`, the code a
-    device names for a rule the head broke) else."""
+    or counted against the head after its attempts ran out or for another stop of the hub's side (`UNCLEAR`);
+    `refused` (`rights_denied`, the code a device names for a rule the head broke) for a refusal of exactly the head
+    (`HEAD_REFUSALS`) and a person's cancel."""
     attempt = cast(UUID, state.attempt)
     row = connection.execute(_EXECUTED, (link.wg_id, _key_of(attempt))).fetchone()
     if row is None or row[0] in ("queued", "running"):
@@ -1051,11 +1056,11 @@ def _executed(connection: Connection, link: Link, state: State) -> Outcome | Non
     ended, reason = str(row[0]), row[1]
     if ended == MERGED:
         return Outcome(attempt, MERGED, None)
-    if ended == "failed":
-        return Outcome(attempt, "outdated", UNCLEAR)
-    if ended == "cancelled" or reason in STOPPED_BY_HUB:
+    if reason in STOPPED_BY_HUB:
         return Outcome(attempt, "outdated", None)
-    return Outcome(attempt, "refused", "rights_denied")
+    if ended == "cancelled" or reason in HEAD_REFUSALS:
+        return Outcome(attempt, "refused", "rights_denied")
+    return Outcome(attempt, "outdated", UNCLEAR)
 
 
 def _hand_over(connection: Connection, link: Link, decision: Decision, found: hubfacts.Kept, now: datetime) -> None:
@@ -1084,11 +1089,55 @@ def _hand_over(connection: Connection, link: Link, decision: Decision, found: hu
                 now=now,
                 order=link.merge_order,
             )
-    except HubError:
+    except HubError as error:
         decision.ordered = None
-        _against_head(decision, ordered, Outcome(attempt, "refused", "rights_denied"))
+        if (error.detail or {}).get("reason") == "frozen":
+            # an emergency freeze orders nothing: no attempt, no event, decided again once it is lifted
+            decision.events = [event for event in decision.events if event[1] != attempt]
+            decision.state = replace(
+                ordered, state=WAITING, reason="outdated", attempt=None, method=None, facts_key=None
+            )
+            return
+        _against_head(decision, ordered, Outcome(attempt, "outdated", UNCLEAR))
         return
     decision.ordered = None  # the device carries nothing out: the answer names no attempt
+
+
+_STOP_QUEUED = (
+    "UPDATE hub.merge_request SET state = 'cancelled', reason = 'cancelled', updated_at = %(now)s, ended_at = %(now)s"
+    " WHERE id = (SELECT id FROM hub.merge_request WHERE wg_id = %(wg)s AND actor_kind = 'hub'"
+    " AND origin IN ('auto_merge', 'merge_order') AND idempotency_key = %(key)s AND state = 'queued'"
+    " AND enqueued_at IS NULL FOR UPDATE SKIP LOCKED) RETURNING " + merge_requests.COLUMNS
+)
+_STOP_LIVE = (
+    "UPDATE hub.merge_request SET cancel_requested = true, updated_at = %(now)s"
+    " WHERE id = (SELECT id FROM hub.merge_request WHERE wg_id = %(wg)s AND actor_kind = 'hub'"
+    " AND origin IN ('auto_merge', 'merge_order') AND idempotency_key = %(key)s AND state IN ('queued', 'running')"
+    " AND NOT cancel_requested FOR UPDATE SKIP LOCKED) RETURNING " + merge_requests.COLUMNS
+)
+"""The stops of a handed attempt (`_stopped`): a queued request that is not in GitHub's merge queue ends at once, any
+other live one is marked for the executor, which takes it out of the merge queue first. A row the executor holds is
+skipped (`SKIP LOCKED`), never waited for, and stopped at a later report."""
+
+
+def _stopped(connection: Connection, link: Link, state: State, facts: Facts | None, now: datetime) -> Outcome | None:
+    """Stop a handed attempt whose ground went (module docstring, "Executed by the hub"): the hand-over is off (the
+    executor stopped, its App is gone, D-7 is off), the link is no candidate any more (a person's `off`, a closed task,
+    the workgroup's switch), a person's setting restarted it, or the hub's fresh facts of the link are other ones than
+    those the attempt was ordered on (an approval dismissed, a named check red, the quiet time not over). The outcome
+    `outdated` when the request ended now; None while the executor still has to let it go."""
+    moved = facts is not None and facts.facts_key != state.facts_key
+    if merging_policy.hands_over() and link.candidate and not state.restarted and not moved:
+        return None
+    values = {"wg": link.wg_id, "key": _key_of(cast(UUID, state.attempt)), "now": now}
+    ended = connection.execute(_STOP_QUEUED, values).fetchone()
+    if ended is not None:
+        merge_requests.audit(connection, ended, "cancel", now=now, actor=None)
+        return Outcome(cast(UUID, state.attempt), "outdated", None)
+    marked = connection.execute(_STOP_LIVE, values).fetchone()
+    if marked is not None:
+        merge_requests.audit(connection, marked, "cancel", now=now, actor=None)
+    return None
 
 
 def decide(
@@ -1108,8 +1157,13 @@ def decide(
     decision = Decision(before, [])
     reported = report.attempt
     if link.handed and before is not None and before.attempt is not None:
-        # an attempt the hub's executor carries out: its outcome is the executor's, never a device's
+        # an attempt the hub's executor carries out: its outcome is the executor's, never a device's; it is stopped
+        # when its ground went (`_stopped`)
         reported = _executed(connection, link, before)
+        if reported is None:
+            found = hubfacts.kept(connection, key, now) if prefetched is None else prefetched.kept.get(key)
+            fresh_facts = None if found is None else hubfacts.facts_of(found, link.conditions)
+            reported = _stopped(connection, link, before, fresh_facts, now)
     known = reported is not None and reported.outcome == MERGED and ordered_here(before, reported.id)
     ended = reported is not None and _outcome(decision, reported, ordered=known)
     # the head of a reported outcome, by its key and in the clear
