@@ -25,6 +25,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any, cast
 
+import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from psycopg.types.json import Jsonb
 
@@ -257,14 +258,24 @@ def run_peak(process: subprocess.Popen[bytes]) -> tuple[str, int]:
     return stdout.decode(), peak_bytes(stderr)
 
 
+@pytest.fixture
+def grown(estate: Estate) -> Estate:
+    """The estate grown by context checkpoints and signed events: test data written straight into the tables, outside
+    any request and job of the hub and before the measured export and restore, so its bulk statements are fixture
+    setup - reported with the test, never hidden (`tests/platform/hub/statement_budget.py`)."""
+    with statement_budget.fixture_setup("grown"):
+        add_context(estate, CONTEXT_CHUNKS, CONTEXT_CT)
+        add_events(estate, SIGNED_EVENTS)
+    return estate
+
+
 def test_export_and_restore_of_a_grown_org_stay_within_a_fixed_memory_limit(
-    estate: Estate, migrated_db: HubDatabase, target: HubDatabase, tmp_path: Path
+    grown: Estate, migrated_db: HubDatabase, target: HubDatabase, tmp_path: Path
 ) -> None:
     """HOT-36: the org of the estate grown by context checkpoints (2 MiB chunks, several times the limit) and signed
     events is exported to files and restored from them into an empty hub, each as its own process; neither holds an
     org, a file or a table."""
-    add_context(estate, CONTEXT_CHUNKS, CONTEXT_CT)
-    add_events(estate, SIGNED_EVENTS)
+    estate = grown
     files = [tmp_path / "org.jsonl", tmp_path / "other.jsonl"]
     peaks = []
     for org, path in zip((estate.org, estate.other_org), files, strict=True):

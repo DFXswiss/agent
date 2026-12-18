@@ -8,15 +8,19 @@ call is reported and not failed."""
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import json
 import logging
 import logging.config
 import os
 import re
+import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
@@ -25,6 +29,7 @@ import pytest
 
 from agent_hub.http import timing
 from agent_hub.platform import invites
+from tests.platform import conftest as platform_conftest
 from tests.platform.hub import statement_budget
 
 WRITTEN = 'hub.statement owner="GET /v1/x" ms=176.0 statement=23e5e1f7f52f sql="COMMIT"'
@@ -245,6 +250,21 @@ def unread_in_marked_seed() -> None:
     own record): nothing proves where it ran, so it fails."""
     with statement_budget.fixture_setup("unread_in_marked_seed"):
         timing.LOG.warning(_line("SELECT unread"))
+        timing.LOG.warning(WRITTEN)  # a line that names an owner: not fixture setup either
+
+
+@pytest.fixture
+def inner_unmarked() -> None:
+    """A fixture that sets no marker itself."""
+    _slow("SELECT inner_unmarked")
+
+
+@pytest.fixture
+def outer_marked(request: pytest.FixtureRequest) -> None:
+    """A fixture whose marked code sets up another fixture: that one inherits nothing of the marker."""
+    with statement_budget.fixture_setup("outer_marked"):
+        request.getfixturevalue("inner_unmarked")
+        _slow("SELECT outer_marked")
 
 
 def test_a_slow_statement_inside_a_request_fails(slow_statements: statement_budget.SlowStatements) -> None:
@@ -340,10 +360,76 @@ def test_the_marker_exempts_no_line_without_its_stack(
     unread_in_marked_seed: None, slow_statements: statement_budget.SlowStatements
 ) -> None:
     assert slow_statements.setup_records == []
-    (record,) = slow_statements.records
+    record, owned = slow_statements.records
     assert not hasattr(record, statement_budget.ORIGIN)
     assert statement_budget.describe(record) == _line("SELECT unread")
+    assert owned.getMessage() == WRITTEN
     slow_statements.take(_is("SELECT unread"))
+    slow_statements.take(lambda text: text == WRITTEN)
+
+
+def test_a_fixture_set_up_by_marked_code_inherits_no_marker(
+    outer_marked: None, slow_statements: statement_budget.SlowStatements
+) -> None:
+    """Only the statement of the marked fixture's own code is fixture setup; the one of the fixture it set up fails."""
+    assert [record.getMessage() for record in slow_statements.records] == [_line("SELECT inner_unmarked")]
+    assert [(name, record.getMessage()) for name, record in slow_statements.setup_records] == [
+        ("outer_marked", _line("SELECT outer_marked"))
+    ]
+    slow_statements.take(_is("SELECT inner_unmarked"))
+    slow_statements.take(_is("SELECT outer_marked"), setup=True)
+
+
+def _in_own_context(run: Callable[[], None]) -> None:
+    contextvars.copy_context().run(run)
+
+
+def test_a_marker_left_open_by_a_fixture_fails_the_test() -> None:
+    """A fixture that yields (or returns) inside its `fixture_setup` block would leave the marker to the fixtures after
+    it: the setup fails, and the marker is the one from before that setup again; each setup starts without one."""
+    plugin = statement_budget.Plugin()
+
+    def leaky() -> None:
+        statement_budget.SETUP.set("outer")
+        setup = plugin.pytest_fixture_setup(SimpleNamespace(argname="leaky"), None)  # type: ignore[arg-type]
+        next(setup)
+        assert statement_budget.SETUP.get() is None  # the fixture's own code starts without the outer marker
+        statement_budget.SETUP.set("leaky")  # `with fixture_setup("leaky"): yield`
+        with pytest.raises(pytest.fail.Exception, match=r"fixture_setup\('leaky'\) is still open after the setup of"):
+            setup.send("value")
+        assert statement_budget.SETUP.get() == "outer"
+
+    def tidy() -> None:
+        setup = plugin.pytest_fixture_setup(SimpleNamespace(argname="tidy"), None)  # type: ignore[arg-type]
+        next(setup)
+        with pytest.raises(StopIteration) as stopped:
+            setup.send("value")
+        assert stopped.value.value == "value"
+
+    _in_own_context(leaky)
+    _in_own_context(tidy)
+
+
+def test_a_marker_left_open_after_a_teardown_or_into_the_call_fails_the_test() -> None:
+    plugin = statement_budget.Plugin()
+    fixturedef = SimpleNamespace(argname="leaky")
+
+    def teardown() -> None:
+        plugin.pytest_fixture_post_finalizer(fixturedef, None)  # type: ignore[arg-type]  # nothing open: nothing
+        statement_budget.SETUP.set("leaky")
+        with pytest.raises(pytest.fail.Exception, match="still open after the teardown of the fixture 'leaky'"):
+            plugin.pytest_fixture_post_finalizer(fixturedef, None)  # type: ignore[arg-type]
+        assert statement_budget.SETUP.get() is None
+
+    def call() -> None:
+        statement_budget.SETUP.set("leaky")
+        with pytest.raises(pytest.fail.Exception, match="still open at the start of the test's call"):
+            next(plugin.pytest_runtest_call(SimpleNamespace()))  # type: ignore[arg-type]
+        assert statement_budget.SETUP.get() is None
+
+    _in_own_context(teardown)
+    _in_own_context(call)
+    assert statement_budget.IN_CALL.is_set()  # this test's own call is still marked as one
 
 
 def test_every_slow_statement_names_where_it_ran(slow_statements: statement_budget.SlowStatements) -> None:
@@ -538,6 +624,183 @@ def test_a_take_outside_the_tests_of_the_timing_machinery_fails_the_test() -> No
 def test_the_marker_names_its_fixture() -> None:
     with pytest.raises(ValueError, match="names the fixture"), statement_budget.fixture_setup(""):
         pass
+
+
+def test_a_logger_switched_off_and_on_again_hides_no_slow_statement(
+    monkeypatch: pytest.MonkeyPatch, slow_statements: statement_budget.SlowStatements
+) -> None:
+    """The second channel: a statement the hub counted over the budget whose record no filter saw - here the logger was
+    disabled while it ran and enabled again before the end - fails the test; one whose record was seen does not. The
+    hub's figures of this test are its own, so the window of the test itself counts none of them."""
+    monkeypatch.setattr(timing, "TIMINGS", timing.Timings())
+    collector = statement_budget.attach()
+    try:
+        collector.started = statement_budget.over_budget()
+        timing.statement_done("SELECT seen", SLOW_SECONDS)
+        assert statement_budget.unseen(collector) == 0
+        monkeypatch.setattr(timing.LOG, "disabled", True)
+        timing.statement_done("SELECT hidden", SLOW_SECONDS)
+        monkeypatch.setattr(timing.LOG, "disabled", False)
+        assert statement_budget.unseen(collector) == 1
+        with pytest.raises(pytest.fail.Exception, match=r"1 statement\(s\) the hub counted over the budget wrote no"):
+            statement_budget.fail_on(collector)
+        collector.ended = statement_budget.over_budget()
+        assert statement_budget.unseen(collector) == 1  # read where the window closed
+        collector.started = (timing.Timings(), 0)  # figures a test put in place of the hub's: not the window's
+        assert statement_budget.unseen(collector) == 0
+        collector.started = None
+        assert statement_budget.unseen(collector) == 0
+    finally:
+        statement_budget.detach(collector)
+    slow_statements.take(_is("SELECT seen"))
+
+
+def test_detach_of_the_last_collector_without_the_router_restores_the_logger(monkeypatch: pytest.MonkeyPatch) -> None:
+    try:
+        monkeypatch.setattr(timing.LOG, "filters", [])
+        collector = statement_budget.attach()
+        assert statement_budget.detach(collector) is True
+        assert "isEnabledFor" not in timing.LOG.__dict__
+    finally:
+        monkeypatch.undo()
+        statement_budget.install()
+    assert statement_budget.router_in_place()
+
+
+def test_fixture_setup_is_reported_also_without_a_test_item() -> None:
+    collector = statement_budget.SlowStatements()
+    with statement_budget.fixture_setup("seed"):
+        statement_budget.IN_CALL.clear()
+        try:
+            record = _record(_line("SELECT seed"))
+            setattr(record, statement_budget.ORIGIN, statement_budget.Origin(None, ()))
+            collector.filter(record)
+        finally:
+            statement_budget.IN_CALL.set()
+    with pytest.warns(statement_budget.SlowFixtureStatement, match="fixture seed: "):
+        assert statement_budget.report_setup(collector) == [
+            f"fixture seed: {_line('SELECT seed')} [hub none; test none]"
+        ]
+
+
+def test_end_and_taker_of_an_item_outside_the_window() -> None:
+    assert statement_budget.end(SimpleNamespace(stash=pytest.Stash())) is None  # type: ignore[arg-type,func-returns-value]
+    assert not statement_budget.taker(SimpleNamespace(path=statement_budget.HUB_TESTS.parents[3] / "x.py"))  # type: ignore[arg-type]
+
+
+def test_the_end_of_the_run_names_a_busy_worker_alive_before_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An executor with a worker from before the run and one started during it: both are drained, both named."""
+    monkeypatch.setattr(statement_budget, "GRACE_SECONDS", 0.3)
+    release = threading.Event()
+    with ThreadPoolExecutor(2, thread_name_prefix="mixed executor") as mixed:
+        first = mixed.submit(release.wait)
+        monkeypatch.setattr(statement_budget, "_BASELINE", set(threading.enumerate()))
+        second = mixed.submit(release.wait)
+        time.sleep(0.05)
+        try:
+            alive = statement_budget.settle()
+        finally:
+            release.set()
+            first.result()
+            second.result()
+    assert sorted(name for name in alive if name.startswith("mixed executor")) == [
+        "mixed executor_0",
+        "mixed executor_1",
+    ]
+
+
+def test_the_plugin_hands_the_statements_after_the_last_test_to_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The controller takes a worker's lines (`pytest_testnodedown`), the end of the run fails on them
+    (`pytest_sessionfinish`) and its summary prints them (`pytest_terminal_summary`)."""
+    plugin = statement_budget.Plugin()
+    config = SimpleNamespace()
+    plugin.pytest_testnodedown(SimpleNamespace(config=config), None)  # a worker without output
+    plugin.pytest_testnodedown(
+        SimpleNamespace(config=config, workeroutput={statement_budget.OUTSIDE_TESTS: [WRITTEN]}), None
+    )
+    assert getattr(config, statement_budget.OUTSIDE_TESTS) == [WRITTEN]
+    monkeypatch.setattr(statement_budget, "ROUTER", statement_budget.Router())
+    monkeypatch.setattr(statement_budget, "settle", list)
+    session = SimpleNamespace(config=config, exitstatus=pytest.ExitCode.OK)
+    plugin.pytest_sessionfinish(session, 0)  # type: ignore[arg-type]
+    assert session.exitstatus == pytest.ExitCode.TESTS_FAILED
+    clean = SimpleNamespace(config=SimpleNamespace(), exitstatus=pytest.ExitCode.OK)
+    plugin.pytest_sessionfinish(clean, 0)  # type: ignore[arg-type]
+    assert clean.exitstatus == pytest.ExitCode.OK
+    written: list[tuple[str, ...]] = []
+    reporter = SimpleNamespace(
+        config=config,
+        section=lambda title, **_: written.append(("section", title)),
+        write_line=lambda line: written.append(("line", line)),
+    )
+    plugin.pytest_terminal_summary(reporter)  # type: ignore[arg-type]
+    plugin.pytest_terminal_summary(SimpleNamespace(config=SimpleNamespace()))  # type: ignore[arg-type]
+    assert written == [
+        ("section", "hub statements over the budget outside any test (priority 1)"),
+        ("line", statement_budget.report([WRITTEN])),
+    ]
+
+
+def test_the_budget_holds_for_every_platform_test_and_not_for_the_legacy_run(request: pytest.FixtureRequest) -> None:
+    """`tests/platform/conftest.py` registers the hooks once for the platform run, whatever directory a test lies
+    in; the legacy run gets none."""
+    config = request.config
+    plugin = config.pluginmanager.get_plugin(statement_budget.PLUGIN)
+    assert isinstance(plugin, statement_budget.Plugin)
+    assert platform_conftest.budget_plugin(config) is plugin
+    assert platform_conftest.budget_plugin(SimpleNamespace(inipath=None)) is None  # type: ignore[arg-type]
+    fresh = SimpleNamespace(inipath=platform_conftest.PLATFORM_INI, pluginmanager=pytest.PytestPluginManager())
+    assert isinstance(platform_conftest.budget_plugin(fresh), statement_budget.Plugin)  # type: ignore[arg-type]
+
+
+PROBE = """
+from unittest.mock import patch
+
+from agent_hub.http import timing
+
+
+def test_an_in_process_hub_outside_the_hub_tests():
+    with patch.object(timing, "TIMINGS"):
+        timing.statement_done("SELECT probe", timing.BUDGET_SECONDS + 0.076)
+"""
+
+
+def test_a_slow_statement_of_a_test_outside_the_hub_tests_fails_that_test(tmp_path: Path) -> None:
+    """A test anywhere in the platform run - here a file outside `tests/platform/hub`, as the in-process hub of
+    `tests/platform/tool/realhub` - fails on its own slow statement, in a run of its own with the platform's root
+    conftest."""
+    probe = tmp_path / "test_probe.py"
+    probe.write_text(PROBE)
+    root = statement_budget.HUB_TESTS.parents[2]
+    done = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-c",
+            str(platform_conftest.PLATFORM_INI),
+            "--rootdir",
+            str(tmp_path),
+            "-p",
+            "tests.platform.conftest",
+            "-p",
+            "no:cacheprovider",
+            "-p",
+            "no:xdist",
+            "-q",
+            str(probe),
+        ],
+        cwd=root,
+        env={**os.environ, "PYTHONPATH": os.pathsep.join([str(root), os.environ.get("PYTHONPATH", "")])},
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "ERROR at teardown of test_an_in_process_hub_outside_the_hub_tests" in done.stdout, done.stdout
+    assert "1 hub statement(s) over the 100 ms budget" in done.stdout
+    assert 'sql="SELECT probe" [hub none; test ' in done.stdout
 
 
 def test_every_slow_statement_line_of_a_hub_process_fails_the_test() -> None:

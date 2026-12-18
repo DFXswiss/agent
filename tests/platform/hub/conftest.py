@@ -215,52 +215,12 @@ def every_write_audited() -> Iterator[None]:
         pytest.fail(f"successful writes left no audit row of their own (ADR-063 section 1): {sorted(added)}")
 
 
-statement_budget.install()  # before the hub's test files are collected: no slow statement of the run goes unseen
-
-
-@pytest.hookimpl(wrapper=True, tryfirst=True)
-def pytest_runtest_setup(item: pytest.Item) -> Generator[None, None, None]:
-    """Priority 1 (CONTRIBUTING.md, ADR-1191): a hub statement over 100 ms in a test - in the setup of its fixtures of
-    every scope, its call or their teardown, in any thread - fails it, naming each statement, owner and duration
-    (`tests/platform/hub/statement_budget.py`); one made outside any test's window fails the next test, or the run
-    after the last one (`pytest_sessionfinish` below). No tolerance, no retry, no opt-out. The window opens before the
-    first fixture is set up."""
-    statement_budget.begin(item)
-    return (yield)
-
-
-@pytest.hookimpl(wrapper=True, tryfirst=True)
-def pytest_runtest_call(item: pytest.Item) -> Generator[None, None, None]:
-    """The call of a test: no statement in it counts as fixture setup (`statement_budget.IN_CALL`)."""
-    statement_budget.IN_CALL.set()
-    try:
-        return (yield)
-    finally:
-        statement_budget.IN_CALL.clear()
-
-
-@pytest.hookimpl(wrapper=True, tryfirst=True)
-def pytest_runtest_teardown(item: pytest.Item, nextitem: pytest.Item | None) -> Generator[None, None, None]:
-    """After the last fixture of the test is torn down (those of a wider scope that end with it included): report its
-    slow fixture setup and fail it on every other slow statement (`statement_budget.end`)."""
-    try:
-        return (yield)
-    finally:
-        statement_budget.end(item)
-
-
-def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
-    """The slow statements made outside any test's window after the last test fail the run: `statement_budget.finish`
-    leaves them for `pytest_sessionfinish` and `pytest_terminal_summary` of `tests/platform/conftest.py`, which sets the
-    exit status and prints them (also as the controller of xdist workers)."""
-    statement_budget.finish(session.config)
-
-
 @pytest.fixture
 def slow_statements(request: pytest.FixtureRequest) -> statement_budget.SlowStatements:
-    """The collector of the running test (`pytest_runtest_setup` above), for a test of the timing machinery that makes
-    a statement slow on purpose and takes exactly that record (`SlowStatements.take`); refused in every other test
-    file (`statement_budget.TAKERS`)."""
+    """The collector of the running test (`statement_budget.Plugin`, registered by `tests/platform/conftest.py` for
+    every platform test: a hub statement over 100 ms in a test fails it), for a test of the timing machinery that
+    makes a statement slow on purpose and takes exactly that record (`SlowStatements.take`); refused in every other
+    test file (`statement_budget.TAKERS`)."""
     item: pytest.Item = request.node
     if not statement_budget.taker(item):
         pytest.fail("slow_statements is only for the tests of the timing machinery (statement_budget.TAKERS)")

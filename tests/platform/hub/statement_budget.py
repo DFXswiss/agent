@@ -3,18 +3,24 @@
 
 The hub writes one `hub.statement` warning on the logger `agent_hub.timing` for every statement over
 `agent_hub.http.timing.BUDGET_SECONDS` (`statement_done`). A test never leaves such a line out, filters it or
-tolerates it. One filter of that logger (`ROUTER`) is installed for the whole hub run when
-`tests/platform/hub/conftest.py` is imported, before the hub's test files are collected. The hooks of that conftest open
-a test's window before the first fixture of the test is set up (`begin`) and close it after the last one is torn down
-(`end`): every record that names a slow statement while the window is open - in the setup and teardown of its fixtures
-of every scope, in its call, from any thread - fails the test with each statement, owner and duration. A record made
-while no window is open - at collection, between two tests, in a thread of an earlier test or a process-wide executor -
-fails the next test; one made after the last test fails the run (`finish`, with `pytest_sessionfinish` of
-`tests/platform/conftest.py`, also for xdist workers), after it waited a bounded time for the threads started during
-the run and named every one still running; one made later still ends the process with status 1 at its exit
-(`at_exit`). There is no tolerance, no retry and no marker that lets a test
-opt out. A hub process a test starts writes the same line to its stderr; `fail_on_slow_statements` fails the test on
-each such line of it, wherever it stands in the line.
+tolerates it. One filter of that logger (`ROUTER`) is installed for the whole platform run when
+`tests/platform/conftest.py` configures the run, before any test file is collected, and that conftest registers the
+hooks of `Plugin` for every test of the platform run - also a test outside `tests/platform/hub` that serves a hub in
+its process (`tests/platform/tool/realhub`). They open a test's window before the first fixture of the test is set
+up (`begin`) and close it after the last one is torn down (`end`): every record that names a slow statement while
+the window is open - in the setup and teardown of its fixtures of every scope, in its call, from any thread - fails
+the test with each statement, owner and duration. A record made while no window is open - at collection, between
+two tests, in a thread of an earlier test or a process-wide executor - fails the next test; one made after the last
+test fails the run (`finish`, `Plugin.pytest_sessionfinish`, also for xdist workers, whose lines the controller takes in
+`Plugin.pytest_testnodedown`), after it waited a bounded time for the threads started during the run and named every
+one still running; one made later still ends the process with status 1 at its exit (`at_exit`). There is no tolerance,
+no retry and no marker that lets a test opt out. A hub process a test starts writes the same line to its stderr;
+`fail_on_slow_statements` fails the test on each such line of it, wherever it stands in the line.
+
+**A second channel.** A logger can be switched off and on again within a test (`disabled`, a removed filter, a
+replaced `isEnabledFor`), and a record that is never made reaches no filter. So the window also reads the hub's own
+count of statements over the budget (`agent_hub.http.timing.TIMINGS`, `over_budget`) when it opens and when it closes:
+when the count grew by more than the records the window saw, the test fails (`unseen`).
 
 **Fixture setup.** One kind of statement is told apart, and only when it is identified positively: a statement the code
 of a fixture runs to prepare or remove its data, outside any request and outside the test's call. Such code runs inside
@@ -28,7 +34,10 @@ visible: its `hub.statement` line is written as always, the test gets the warnin
 warnings summary, with the test's ID) and the user property `slow_fixture_statement` (the JUnit report). Every other
 slow statement fails: one inside a request, one of a job or task, one of unknown origin, one in the call phase also
 under the marker, one of another thread that does not carry the marker, one the hub's own code runs. No pattern of
-statements decides it.
+statements decides it. The marker belongs to the fixture whose code sets it: the setup of every fixture starts without
+it (`Plugin.pytest_fixture_setup`), so a fixture that another fixture's marked code sets up inherits nothing, and a
+`fixture_setup` block still open when its fixture returns or yields - which would leave the marker set for the fixtures
+after it - fails the test, as one still open after a teardown or at the start of the call does.
 
 **Origin.** Every line of a statement the hub's timing wrote (`statement_done`) names where it was run, read from the
 stack of the thread that ran it (`origin`): the innermost code of the hub outside its plumbing (`hub ...`), or `hub
@@ -54,12 +63,13 @@ import sys
 import threading
 import time
 import warnings
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Generator, Iterable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from types import FrameType
+from typing import Any
 
 import pytest
 
@@ -75,7 +85,7 @@ LINE = re.compile(r"hub\.statement owner=.*$")
 SETUP: ContextVar[str | None] = ContextVar("statement_budget_fixture_setup", default=None)
 """The name `fixture_setup` sets for the code of a fixture that prepares or removes its data."""
 IN_CALL = threading.Event()
-"""Set while a hub test's call runs (`pytest_runtest_call` of `tests/platform/hub/conftest.py`): no statement of that
+"""Set while a platform test's call runs (`Plugin.pytest_runtest_call`): no statement of that
 phase counts as fixture setup."""
 COLLECTOR = pytest.StashKey["SlowStatements"]()
 """The collector of the running test (`begin`)."""
@@ -203,12 +213,19 @@ class SlowStatements(logging.Filter):
         """The slow statements made outside any test's window before this test (`Router`): they fail it too."""
         self.taken: list[str] = []
         """The messages `take` removed: allowed only in `TAKERS` (`end`)."""
+        self.seen = 0
+        """How many slow-statement records this collector saw (`unseen`)."""
+        self.started: tuple[timing.Timings, int] | None = None
+        """The hub's count of statements over the budget when the window opened (`over_budget`, `begin`)."""
+        self.ended: tuple[timing.Timings, int] | None = None
+        """The same count read before the window closed (`end`)."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         if slow(record):
             stamp(record)
             fixture = setup_of(record)
             with self._lock_records:
+                self.seen += 1
                 if fixture is None:
                     self._records.append(record)
                 else:
@@ -342,13 +359,39 @@ def report(messages: Iterable[str]) -> str:
     )
 
 
+def over_budget() -> tuple[timing.Timings, int]:
+    """The hub's figures of this process and its count of statements over the budget so far (module docstring, "A
+    second channel")."""
+    figures = timing.TIMINGS
+    return figures, sum(found.over for found in figures.snapshot().statements)
+
+
+def unseen(collector: SlowStatements) -> int:
+    """How many statements over the budget the hub counted while the collector's window was open beyond the records it
+    saw: each made no record a filter could see. Zero for a window opened without a count, or while a test has put
+    other figures in place of the hub's (the count of those figures is not the window's)."""
+    if collector.started is None:
+        return 0
+    figures, before = collector.started
+    now_figures, now = collector.ended or over_budget()
+    if now_figures is not figures:
+        return 0
+    return max(0, now - before - collector.seen)
+
+
 def fail_on(collector: SlowStatements, *, attached: bool = True) -> None:
-    """Fail the running test when the collector holds a slow statement that is no fixture setup, when it was no
-    longer attached at the test's end (`detach`), or when the timing logger is `disabled` (its records never reach a
-    filter): each of the last two would hide every later overrun. A level or `logging.disable` cannot hide one
-    (`_always_warns`)."""
+    """Fail the running test when the collector holds a slow statement that is no fixture setup, when the hub counted
+    a statement over the budget that made no record (`unseen`), when it was no longer attached at the test's end
+    (`detach`), or when the timing logger is `disabled` (its records never reach a filter): each of the last two would
+    hide every later overrun. A level or `logging.disable` cannot hide one (`_always_warns`)."""
     left = [describe(record) for record in collector.records]
     before = [f"{line} (made outside any test's window before this test)" for line in collector.outside]
+    missing = unseen(collector)
+    if missing:
+        left.append(
+            f"{missing} statement(s) the hub counted over the budget wrote no {timing.LOGGER} record a filter saw (the"
+            " logger was disabled, its filter removed or its level check replaced during the test)"
+        )
     if left or before:
         pytest.fail(report(before + left), pytrace=False)
     if not attached:
@@ -378,8 +421,8 @@ _AT_EXIT: list[bool] = []
 
 
 def install() -> None:
-    """Make `ROUTER` a filter of the timing logger for the rest of the run, with `_always_warns` (the import of
-    `tests/platform/hub/conftest.py`, before the hub's test files are collected), and register the last check at the
+    """Make `ROUTER` a filter of the timing logger for the rest of the run, with `_always_warns` (`pytest_configure` of
+    `tests/platform/conftest.py`, before any test file is collected), and register the last check at the
     process's exit (`at_exit`)."""
     if ROUTER not in timing.LOG.filters:
         timing.LOG.addFilter(ROUTER)
@@ -507,6 +550,7 @@ def begin(item: pytest.Item) -> None:
     install()
     collector = SlowStatements()
     ROUTER.open(collector)
+    collector.started = over_budget()  # after the window opened: a statement counted is also one it sees
     item.stash[COLLECTOR] = collector
 
 
@@ -526,6 +570,7 @@ def end(item: pytest.Item) -> None:
     if collector is None:
         return
     del item.stash[COLLECTOR]
+    collector.ended = over_budget()  # before the window closes: a statement it counts has its record in the window
     ROUTER.close(collector)
     attached = router_in_place()
     install()
@@ -570,3 +615,96 @@ def fail_on_slow_statements(stderr: str | bytes) -> None:
     found = slow_lines(stderr)
     if found:
         pytest.fail(report(found), pytrace=False)
+
+
+def still_open(name: str, where: str) -> None:
+    """Fail the running test: the `fixture_setup` block `name` is still open `where` (module docstring, "Fixture
+    setup")."""
+    pytest.fail(
+        f"fixture_setup({name!r}) is still open {where}: the marker would cover statements its fixture's code does not"
+        " run (close the block before the fixture returns or yields)",
+        pytrace=False,
+    )
+
+
+def closed(where: str) -> None:
+    """Fail the running test when a `fixture_setup` block is still open `where`; the marker is cleared first, so it
+    covers nothing after this point."""
+    name = SETUP.get()
+    if name is not None:
+        SETUP.set(None)
+        still_open(name, where)
+
+
+PLUGIN = "statement_budget"
+"""The name `tests/platform/conftest.py` registers `Plugin` under."""
+
+
+class Plugin:
+    """The hooks of the statement budget for every test of the platform run (module docstring), registered by
+    `tests/platform/conftest.py` as `PLUGIN`."""
+
+    @pytest.hookimpl(wrapper=True, tryfirst=True)
+    def pytest_runtest_setup(self, item: pytest.Item) -> Generator[None, None, None]:
+        """Priority 1 (CONTRIBUTING.md, ADR-1191): the window opens before the first fixture of the test is set up."""
+        begin(item)
+        return (yield)
+
+    @pytest.hookimpl(wrapper=True, tryfirst=True)
+    def pytest_runtest_call(self, item: pytest.Item) -> Generator[None, None, None]:
+        """The call of a test: no statement in it counts as fixture setup (`IN_CALL`), and no marker is open."""
+        closed("at the start of the test's call")
+        IN_CALL.set()
+        try:
+            return (yield)
+        finally:
+            IN_CALL.clear()
+
+    @pytest.hookimpl(wrapper=True, tryfirst=True)
+    def pytest_runtest_teardown(self, item: pytest.Item, nextitem: pytest.Item | None) -> Generator[None, None, None]:
+        """After the last fixture of the test is torn down (those of a wider scope that end with it included): report
+        its slow fixture setup and fail it on every other slow statement (`end`)."""
+        try:
+            return (yield)
+        finally:
+            end(item)
+
+    @pytest.hookimpl(wrapper=True)
+    def pytest_fixture_setup(self, fixturedef: pytest.FixtureDef[Any], request: pytest.FixtureRequest) -> Any:
+        """The setup of every fixture starts without the marker, whatever the code that set it up had set, and a block
+        of its own still open when it returns or yields fails the test."""
+        token = SETUP.set(None)
+        try:
+            result = yield
+        finally:
+            left = SETUP.get()
+            SETUP.reset(token)
+        if left is not None:  # the marker is the one from before this setup again
+            still_open(left, f"after the setup of the fixture {fixturedef.argname!r}")
+        return result
+
+    def pytest_fixture_post_finalizer(self, fixturedef: pytest.FixtureDef[Any], request: pytest.FixtureRequest) -> None:
+        closed(f"after the teardown of the fixture {fixturedef.argname!r}")
+
+    @pytest.hookimpl(optionalhook=True)
+    def pytest_testnodedown(self, node: object, error: object) -> None:
+        """The controller of xdist workers takes the slow statements a worker saw outside any test's window after its
+        last test (`finish`)."""
+        found = getattr(node, "workeroutput", {}).get(OUTSIDE_TESTS, [])
+        if found:
+            config: pytest.Config = node.config  # type: ignore[attr-defined]
+            setattr(config, OUTSIDE_TESTS, [*getattr(config, OUTSIDE_TESTS, []), *found])
+
+    @pytest.hookimpl(tryfirst=True)
+    def pytest_sessionfinish(self, session: pytest.Session, exitstatus: int) -> None:
+        """A slow statement outside any test's window after the last test fails the run (a run without workers, a
+        worker and the controller of xdist workers alike)."""
+        finish(session.config)
+        if getattr(session.config, OUTSIDE_TESTS, []) and session.exitstatus == pytest.ExitCode.OK:
+            session.exitstatus = pytest.ExitCode.TESTS_FAILED
+
+    def pytest_terminal_summary(self, terminalreporter: pytest.TerminalReporter) -> None:
+        found = getattr(terminalreporter.config, OUTSIDE_TESTS, [])
+        if found:
+            terminalreporter.section("hub statements over the budget outside any test (priority 1)", red=True)
+            terminalreporter.write_line(report(found))

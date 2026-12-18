@@ -48,6 +48,7 @@ def pytest_configure(config: pytest.Config) -> None:
         os.environ.pop(PORT_BASE, None)
     # a duplicate of the real stderr: during a test the capture plugin has redirected fd 2 to a temporary file
     config.stash[BACKSTOP_FD] = os.dup(sys.stderr.fileno())
+    budget_plugin(config)
 
 
 BACKSTOP_FD = pytest.StashKey[int]()
@@ -208,26 +209,16 @@ def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool 
     return None
 
 
-@pytest.hookimpl(optionalhook=True)
-def pytest_testnodedown(node: object, error: object) -> None:
-    """The controller of xdist workers takes the hub statements over the budget a worker saw outside any test's window
-    after its last test (`tests/platform/hub/statement_budget.py`, `finish`)."""
-    found = getattr(node, "workeroutput", {}).get(statement_budget.OUTSIDE_TESTS, [])
-    if found:
-        config: pytest.Config = node.config  # type: ignore[attr-defined]
-        setattr(config, statement_budget.OUTSIDE_TESTS, [*getattr(config, statement_budget.OUTSIDE_TESTS, []), *found])
-
-
-@pytest.hookimpl(trylast=True)
-def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
-    """Priority 1: a hub statement over the budget outside any test's window after the last test fails the run (a run
-    without workers and the controller of xdist workers alike; `tests/platform/hub/statement_budget.py`)."""
-    if getattr(session.config, statement_budget.OUTSIDE_TESTS, []) and session.exitstatus == pytest.ExitCode.OK:
-        session.exitstatus = pytest.ExitCode.TESTS_FAILED
-
-
-def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
-    found = getattr(terminalreporter.config, statement_budget.OUTSIDE_TESTS, [])
-    if found:
-        terminalreporter.section("hub statements over the budget outside any test (priority 1)", red=True)
-        terminalreporter.write_line(statement_budget.report(found))
+def budget_plugin(config: pytest.Config) -> statement_budget.Plugin | None:
+    """Register the hooks of the statement budget for every test of the platform run (`-c tests/platform/pytest.ini`),
+    once: a hub statement over 100 ms in any platform test - also one that serves a hub in its process outside
+    `tests/platform/hub` - fails that test (`tests/platform/hub/statement_budget.py`); the router of the timing logger
+    is in place before any test file is collected. The legacy run gets none."""
+    if config.inipath != PLATFORM_INI:
+        return None
+    statement_budget.install()
+    found = config.pluginmanager.get_plugin(statement_budget.PLUGIN)
+    if found is None:
+        found = statement_budget.Plugin()
+        config.pluginmanager.register(found, statement_budget.PLUGIN)
+    return found
