@@ -66,6 +66,9 @@ describe('the auto-merge of a linked pull request', () => {
     const line = screen.getByTestId('pulls.auto-merge');
     expect(line).toHaveTextContent('Auto-merge: waiting – the checks are not green');
     expect(screen.getByTestId('pulls.auto-merge.state')).toHaveAttribute('data-state', 'waiting');
+    // the state with its reason is a sentence: it wraps instead of making a phone's page scroll sideways (C12)
+    expect(screen.getByTestId('pulls.auto-merge.state')).not.toHaveClass('whitespace-nowrap');
+    expect(screen.getByTestId('pulls.auto-merge.state')).toHaveClass('min-w-0', 'max-w-full');
     expect(screen.getByTestId('pulls.auto-merge.refusals')).toHaveTextContent('Refused attempts on this head: 2');
     // the settings are closed until asked for, in the row's details
     expect(screen.queryByTestId('pulls.auto-merge.form')).toBeNull();

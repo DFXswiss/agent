@@ -77,6 +77,8 @@ export function AutoMergeLine({ autoMerge }: { readonly autoMerge: AutoMerge }) 
         tone={autoMerge.state === null ? 'neutral' : TONE[autoMerge.state]}
         code={autoMerge.state ?? autoMerge.setting}
         testId="pulls.auto-merge.state"
+        // the state with its reason is a sentence: it wraps on a phone instead of making the page scroll sideways
+        wrap
       />
       {autoMerge.detail !== null && <AutoMergeDetailText detail={autoMerge.detail} />}
       {autoMerge.refusals > 0 && (
