@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 from agent_hub.prflow import plan as planner
-from agent_hub.prflow.events import View
+from agent_hub.prflow.events import View, fold, parse
 from agent_hub.prflow.plan import Assessment, Done, intent_key, plan
 from agent_hub.prflow.routes import Chain, classify
 
@@ -103,14 +103,25 @@ def test_review_2_waits_for_the_light_checks() -> None:
 
 
 def test_a_red_light_check_is_rerun_once_then_fixed() -> None:
+    """ADR-1467 section 2: the fix comes only for a newer red attempt or after the wait, never on the old red run."""
     verdict = assessment(light="failed", review2="missing")
     rerun = intent_key(REPO, 7, HEAD, "ci_rerun")
     assert kinds(view(), verdict) == ["ci_rerun", "status"]
-    assert kinds(view(), verdict, done=Done(keys=frozenset({rerun}))) == ["fix_checks", "status"]
+    recorded = Done(keys=frozenset({rerun}), status="light_failed", status_writes=1)
+    assert kinds(view(), verdict, done=recorded) == []
+    ran = replace(recorded, rerun_at=NOW - timedelta(seconds=60))
+    assert kinds(view(), verdict, done=ran) == []
+    assert kinds(view(), replace(verdict, light_red_after_rerun=True), done=ran) == ["fix_checks"]
+    waited = replace(ran, rerun_at=NOW - timedelta(seconds=planner.RERUN_WAIT_SECONDS))
+    assert kinds(view(), verdict, done=waited) == ["fix_checks"]
     fixed = intent_key(REPO, 7, HEAD, "fix_checks")
-    done = Done(keys=frozenset({rerun, fixed}), status="light_failed", status_writes=1)
-    assert kinds(view(), verdict, done=done) == []
+    assert kinds(view(), verdict, done=replace(waited, keys=frozenset({rerun, fixed}))) == []
     assert kinds(view(fork=True), verdict) == ["status"]
+
+
+def test_a_red_run_that_may_not_be_rerun_is_fixed_at_once() -> None:
+    verdict = assessment(light="failed", review2="missing", light_rerunnable=False)
+    assert kinds(view(), verdict) == ["fix_checks", "status"]
 
 
 def test_an_unreadable_light_state_asks_a_person() -> None:
@@ -123,6 +134,32 @@ def test_a_conflict_orders_the_base_merge_and_nothing_else() -> None:
     assert result.explanation == "conflict"
     release = view(head_ref="develop", base="staging", conflict=True, draft=False)
     assert kinds(release, assessment()) == ["status"]
+
+
+def test_a_resolved_conflict_on_a_new_head_orders_no_second_base_merge() -> None:
+    conflicted = view(conflict=True)
+    pushed = fold(
+        conflicted,
+        parse(
+            {
+                "delivery": "merge-push",
+                "kind": "pull_request",
+                "repo": REPO,
+                "number": 7,
+                "at": NOW + timedelta(seconds=30),
+                "head_sha": OLD,
+                "state": "open",
+                "draft": True,
+                "base": "develop",
+                "head_ref": "feature",
+                "fork": False,
+                "labels": [],
+            },
+            now=NOW + timedelta(seconds=30),
+        ),
+    ).view
+    assert pushed.conflict is False
+    assert "conflict" not in kinds(pushed, assessment(head_sha=OLD, review1="missing"))
 
 
 def test_a_tied_view_plans_nothing() -> None:

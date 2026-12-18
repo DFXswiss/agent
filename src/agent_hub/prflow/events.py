@@ -112,7 +112,8 @@ class View:
     """Two pull request events of the view's second disagreed (module docstring, **tied**): the planner waits."""
     conflict: bool = False
     """GitHub reports a merge conflict for exactly this head (the reader's `mergeable` `conflict` while
-    `mergeable_current`, ADR-1137 section 3); only a snapshot carries it, an event never does."""
+    `mergeable_current`, ADR-1137 section 3); only a snapshot carries it, an event never does, and an event that moves
+    the head or changes the base clears it, since GitHub has not judged the new pair yet."""
 
 
 @dataclass(frozen=True)
@@ -226,6 +227,7 @@ def fold(view: View, event: Event) -> Folded:
         seen=seen,
         touched=None if moved else view.touched,
         tied=view.tied and event.at == view.at,
+        conflict=view.conflict and not moved and candidate.base == view.base,
         version=view.version + 1,
     )
     return Folded(updated, "head_moved" if moved else "applied")

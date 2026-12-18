@@ -28,9 +28,12 @@ them:
   head (its workflow files would run with this repository's secrets) and never for a head of the chain.
 - `ci_recover`: no light check run seen `CI_WAIT_SECONDS` after the dispatch: one dispatch more. A second wait without
   a run asks a person (`ask`, `ci_lost`) instead of dispatching again.
-- `ci_rerun`, `fix_checks`: a red light check of the head is re-run once (ADR-1467); red again, the session fixes it
-  (the coordinator's job `fix_checks`). Review 2 waits for green light checks, as today. An unreadable light state asks
-  a person (`ask`, `light_unreadable`).
+- `ci_rerun`, `fix_checks`: a red light check of the head is re-run once when it may be re-run (ADR-1467 §2,
+  `Assessment.light_rerunnable`); `fix_checks` (the coordinator's job) follows only for a red attempt newer than that
+  re-run (`Assessment.light_red_after_rerun`), `RERUN_WAIT_SECONDS` after the re-run was carried out
+  (`Done.rerun_at`), or at once for a red run that may not be re-run. A run still going is `pending`, not `failed`.
+  Review 2 waits for green light checks, as today. An unreadable light state asks a person (`ask`,
+  `light_unreadable`).
 - `ready`: a draft whose assessment allows Ready (ADR-1298) and holds nothing.
 - `merge_request`: a Ready pull request whose assessment allows the merge, handed to the single merge executor, which
   revalidates everything at execution. A release step goes there too, flagged `needs_person`: only a person's approval
@@ -56,6 +59,8 @@ CONTEXT = "agent/hub"
 CI_WAIT_SECONDS = 600
 """How long after a dispatch the hub waits for the first light check run before it recovers once (the 600 s CI
 coordination of the hub-only merge)."""
+RERUN_WAIT_SECONDS = 900
+"""How long after a re-run the planner waits for its result before it orders the fix (ADR-1467 `RERUN_WAIT`)."""
 
 ReviewState = Literal["missing", "clean", "defects", "invalid"]
 LightState = Literal["passed", "failed", "pending", "missing", "unreadable", "not_required"]
@@ -99,6 +104,11 @@ class Assessment:
     holds: tuple[str, ...] = ()
     """Reasons that keep the head from Ready and the merge (a hard fail, a policy migration, a person's hold)."""
     explanation: str = ""
+    light_rerunnable: bool = True
+    """A red light run of the head may be re-run (ADR-1467 §3: not still going, below its third attempt, not held,
+    not the failure of an older head); the engine reports a run still going as `pending`."""
+    light_red_after_rerun: bool = False
+    """The red light state comes from an attempt newer than the hub's re-run of the head."""
 
 
 @dataclass(frozen=True)
@@ -112,6 +122,8 @@ class Done:
     """The head got its one `ci_recover`."""
     light_seen: bool = False
     """A light check run of the head exists (any state)."""
+    rerun_at: datetime | None = None
+    """When the executor carried out the `ci_rerun` of the view's head; None while it was not carried out."""
     transitions: int = 0
     """How many `ready` and `draft_hold` intents the view's head got: the attempt of the next one, so a pull request
     held back to draft and released again on the same head is marked Ready again."""
@@ -253,8 +265,7 @@ def _light(view: View, assessment: Assessment, done: Done, now: datetime, want: 
     if view.fork:
         return
     if assessment.light == "failed":
-        rerun = intent_key(view.repo, view.number, view.head_sha, "ci_rerun")
-        want("fix_checks" if rerun in done.keys else "ci_rerun")
+        _red(view, assessment, done, now, want)
         return
     if assessment.light != "missing":
         return
@@ -265,6 +276,19 @@ def _light(view: View, assessment: Assessment, done: Done, now: datetime, want: 
             want("ci_recover")
         else:
             want("ask", attempt="ci_lost", reason="ci_lost")
+
+
+def _red(view: View, assessment: Assessment, done: Done, now: datetime, want: _Want) -> None:
+    """A red light check: re-run once, then fix only once the re-run is red again or had its time (ADR-1467 §2)."""
+    rerun = intent_key(view.repo, view.number, view.head_sha, "ci_rerun")
+    if rerun not in done.keys:
+        want("ci_rerun" if assessment.light_rerunnable else "fix_checks")
+        return
+    if done.rerun_at is None:
+        return
+    waited = now - done.rerun_at >= timedelta(seconds=RERUN_WAIT_SECONDS)
+    if assessment.light_red_after_rerun or waited or not assessment.light_rerunnable:
+        want("fix_checks")
 
 
 class _Want(Protocol):

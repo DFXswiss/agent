@@ -158,6 +158,13 @@ def test_two_events_of_one_second_on_the_same_head_never_act_on_a_guess() -> Non
         assert current.tied, order
 
 
+def test_an_event_that_moves_the_head_or_the_base_clears_the_conflict() -> None:
+    moved = fold(view(conflict=True), event(at=NOW + timedelta(seconds=1), head_sha=NEXT)).view
+    rebased = fold(view(conflict=True), event(at=NOW + timedelta(seconds=1), base="main")).view
+    kept = fold(view(conflict=True), event(at=NOW + timedelta(seconds=1), labels=["x"])).view
+    assert (moved.conflict, rebased.conflict, kept.conflict) == (False, False, True)
+
+
 def test_a_snapshot_carries_the_conflict_of_the_head() -> None:
     repaired = reconcile(view(), view(conflict=True, at=NOW + timedelta(seconds=5)))
     assert (repaired.outcome, repaired.view.conflict) == ("in_sync", True)

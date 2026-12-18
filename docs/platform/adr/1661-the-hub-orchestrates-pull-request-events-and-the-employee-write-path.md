@@ -107,7 +107,9 @@ The workflow files of the other core repositories are not scanned here; part 5 c
 - `review_1`, `review_2` and `fix_review` order the review runs and their fixes, as the coordinator's jobs do today.
 - `ci_dispatch` starts the light checks of the head once, after a clean Review 1 (ADR-902), never for a fork's head and never for a chain branch.
 - `conflict` orders the base merge of the coordinator (ADR-1417, ADR-1469) once per head when GitHub reports a conflict for exactly that head, which only the reader's snapshot carries; nothing else is planned for the head.
-- `ci_rerun` re-runs a red light check once per head (ADR-1467), then `fix_checks` orders its fix; an unreadable light state asks a person; Review 2 waits for green light checks, as today.
+- `ci_rerun` re-runs a red light check once per head where ADR-1467 allows it; `fix_checks` follows only for a red attempt newer than that re-run, 15 minutes after it was carried out, or at once for a red run that may not be re-run.
+- An unreadable light state asks a person, and Review 2 waits for green light checks, as today.
+- An event that moves the head or changes the base clears the conflict flag, since GitHub has not judged the new pair yet.
 - `ci_recover` dispatches once more when no light run appeared `CI_WAIT_SECONDS` (600 s) after the dispatch; the next wait asks a person (`ci_lost`).
 - `ready` marks a draft ready when the assessment allows it under ADR-1298.
 - `merge_request` hands a Ready pull request whose assessment allows the merge to the executor, which revalidates everything at execution.
