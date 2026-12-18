@@ -612,6 +612,9 @@ EXTERNAL_OPTIONS: tuple[tuple[str, Callable[[str], Any], str], ...] = (
 )
 """The options of `build-rule --kind external` besides `--source` (amendment of #1632); `--tag` is not taken."""
 EXTERNAL_DEFAULTS = {"fail_on": buildrule.FAIL_ON_DEFAULT}
+BUILD_SECRET_RECIPIENTS = "build_secret_recipients"
+"""The refusal of a kind of the image builds while not exactly one valid central executor exists (`seal_secret`): such
+a renewable value is sealed to exactly one recipient, never copied to a second (`secretformat.RECIPIENTS`)."""
 MAX_SIGNING_KEY_BYTES = 1024
 """What `--kind image-signing` reads at most: an ECDSA P-256 key in PKCS#8 PEM form (`secretformat.signing_key`)."""
 STDIN = "-"
@@ -698,19 +701,26 @@ def _kind_flag(kind: str) -> str:
 
 
 def secret_body(kind: str, args: argparse.Namespace) -> dict[str, object]:
-    """The body of the secret (`secretformat`): the value read from `--file`, or the removal (`--remove`)."""
+    """The body of the secret (`secretformat`): the value read from `--file`, or the removal (`--remove`); a kind of
+    the image builds names its one recipient (`recipients` 1, `seal_secret` seals it to exactly one)."""
+    if kind in secretformat.BUILD_KINDS:
+        found = {"secret": None} if args.remove else _build_body(kind, args)
+        return {**found, "recipients": 1}
     if args.remove:
         return {"secret": None}
+    body: dict[str, object] = {"secret": secret_value(args.file)}
+    if kind == "operator_subscription":
+        body["owner"] = args.owner
+    return body
+
+
+def _build_body(kind: str, args: argparse.Namespace) -> dict[str, object]:
+    """The value of a kind of the image builds read from `--file` (`secret_body`)."""
     if kind == secretformat.GITHUB_APP:
         return {"secret": key_value(args.file), "app_id": args.app_id}
     if kind == secretformat.IMAGE_SIGNING:
         return {"secret": signing_key_value(args.file)}
-    body: dict[str, object] = {"secret": secret_value(args.file)}
-    if kind == secretformat.REGISTRY_TOKEN:
-        body.update({"username": args.username, "token_host": args.token_host})
-    elif kind == "operator_subscription":
-        body["owner"] = args.owner
-    return body
+    return {"secret": secret_value(args.file), "username": args.username, "token_host": args.token_host}
 
 
 def seal_secret(
@@ -729,6 +739,10 @@ def seal_secret(
     recipients = central_recipients(log, operator.request("GET", "/v1/platform/central")["certificates"], root_public)
     if not recipients:
         raise Refused("no_central_executor")
+    if kind in secretformat.BUILD_KINDS and len(recipients) != 1:
+        # the DFX credential policy: a renewable value exists once, for exactly one recipient (ADR-538 section 4c
+        # point 1); the runbook replaces an executor instead of sealing a second copy
+        raise Refused(BUILD_SECRET_RECIPIENTS)
     known = [
         item
         for item in operator.request("GET", "/v1/platform/central-secrets")["secrets"]
@@ -777,8 +791,10 @@ def put_secret(operator: Operator, args: argparse.Namespace, out: TextIO) -> Non
         if refusal is not None:
             body.clear()
             raise Refused(refusal)
-    items, version = seal_secret(operator, kind=kind, name=name, body=body)
-    body.clear()
+    try:
+        items, version = seal_secret(operator, kind=kind, name=name, body=body)
+    finally:
+        body.clear()
     answer = operator.request("POST", "/v1/platform/central-secrets", {"items": items})
     results = sorted(f"{entry['device']}:{entry['result']}" for entry in answer["results"])
     print(f"secret {kind} {name} version {version}: {' '.join(results)}", file=out)

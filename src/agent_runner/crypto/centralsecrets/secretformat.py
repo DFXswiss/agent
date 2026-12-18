@@ -23,18 +23,24 @@ named by the operator (`NAME_RE`), with a body of its own (`BODIES`, checked by 
 seals and when the central executor opens):
 
 - `registry_token`, named by the registry host (`HOST_RE`, for Docker Hub `registry-1.docker.io`): `{secret, username,
-  token_host}` - the token with read and write on the images of the build rules, the account it belongs to and the
-  host of the registry's token service;
+  token_host, recipients}` - the token with read and write on the images of the build rules, the account it belongs
+  to and the host of the registry's token service;
 - `github_app`, named by the App's slug: `{secret, app_id}` - a private key of the dedicated GitHub App of the image
   builds (Contents read and Metadata read only, never the App "agent CI") in PEM form (`pem`) and
-  the App's numeric ID.
+  the App's numeric ID (with `recipients`).
 
 The external image rules (ADR-538 section 4c, amendment of pull request #1632) add a third kind of the image builds:
 
-- `image_signing`, named by the operator (`NAME_RE`, the rule's `signing`): `{secret}` - the private key the central
-  executor signs the digest of every image of an external rule with, an ECDSA key on the curve P-256 in PKCS#8 PEM form
-  (`signing_key`; the key form `cosign` verifies with the matching public key). Without it the executor publishes no
-  image of such a rule (`signing_key_missing`).
+- `image_signing`, named by the operator (`NAME_RE`, the rule's `signing`): `{secret, recipients}` - the private key
+  the central executor signs the digest of every image of an external rule with, an ECDSA key on the curve P-256 in
+  PKCS#8 PEM form (`signing_key`; the key form `cosign` verifies with the matching public key). Without it the
+  executor publishes no image of such a rule (`signing_key_missing`).
+
+**One recipient** (the DFX credential policy, "Two classes of secrets": a renewable value exists exactly once,
+encrypted for exactly one recipient): every body of the three kinds of the image builds names `recipients`, which must
+be 1 (`RECIPIENTS`, `build_secret_recipients` otherwise). The operator CLI seals such a version only while exactly one
+valid central executor exists and writes `recipients` 1 under the root's signature; the hub stores no second recipient
+of a version of these kinds (`agent_hub.central.secrets`); the executor takes no body that names another number.
 
 The build rules themselves name no secret: they are root-signed records in clear at the hub
 (`agent_hub.central.buildrule`).
@@ -79,13 +85,15 @@ BODIES = {
     "platform_model_key": frozenset({"secret"}),
     "platform_management_key": frozenset({"secret"}),
     "operator_subscription": frozenset({"secret", "owner", "expires_at"}),
-    REGISTRY_TOKEN: frozenset({"secret", "username", "token_host"}),
-    GITHUB_APP: frozenset({"secret", "app_id"}),
-    IMAGE_SIGNING: frozenset({"secret"}),
+    REGISTRY_TOKEN: frozenset({"secret", "username", "token_host", "recipients"}),
+    GITHUB_APP: frozenset({"secret", "app_id", "recipients"}),
+    IMAGE_SIGNING: frozenset({"secret", "recipients"}),
 }
-BUILD_KINDS = frozenset({REGISTRY_TOKEN, GITHUB_APP, IMAGE_SIGNING})
-"""The kinds of the image builds, whose body `body_refusal` checks."""
 """The names a body of each kind may hold (module docstring)."""
+BUILD_KINDS = frozenset({REGISTRY_TOKEN, GITHUB_APP, IMAGE_SIGNING})
+"""The kinds of the image builds, whose body `body_refusal` checks: renewable values of one recipient each."""
+RECIPIENTS = "build_secret_recipients"
+"""The code of a version of a build kind that is, or would be, sealed to another number of recipients than one."""
 NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 TIME_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$")
 FIELD_NAMES = frozenset({"created_at", "device", "id", "kind", "name", "version"})
@@ -136,12 +144,18 @@ def signing_key(text: object) -> ec.EllipticCurvePrivateKey | None:
 
 
 def _secret_refusal(kind: str, data: Mapping[str, Any]) -> str | None:
-    """`registry_token`, `github_app` and `image_signing`: the form of the body; a removed secret (`secret` null) holds
+    """`registry_token`, `github_app` and `image_signing`: the form of the body, which names `recipients` 1 - the
+    version is sealed to exactly one central executor (`RECIPIENTS` otherwise); a removed secret (`secret` null) holds
     nothing else."""
     fits: bool
     secret = data["secret"]
+    if "recipients" not in data:
+        return BODY_INVALID
+    recipients = data["recipients"]
+    if isinstance(recipients, bool) or recipients != 1:
+        return RECIPIENTS
     if secret is None:
-        fits = set(data) == {"secret"}
+        fits = set(data) == {"secret", "recipients"}
     elif set(data) != BODIES[kind]:
         fits = False
     elif kind == IMAGE_SIGNING:
@@ -160,8 +174,9 @@ def _secret_refusal(kind: str, data: Mapping[str, Any]) -> str | None:
 
 
 def body_refusal(kind: str, body: object) -> str | None:
-    """`BODY_INVALID` for a body of a `registry_token`, `github_app` or `image_signing` secret that does not fit (module
-    docstring), None for a body that may be sealed or taken."""
+    """`BODY_INVALID` for a body of a `registry_token`, `github_app` or `image_signing` secret that does not fit, and
+    `RECIPIENTS` for one that is not sealed to exactly one recipient (module docstring), None for a body that may be
+    sealed or taken."""
     if not isinstance(body, Mapping) or kind not in BUILD_KINDS:
         return BODY_INVALID
     data = cast(Mapping[str, Any], body)

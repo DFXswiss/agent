@@ -1308,7 +1308,8 @@ until P6.
   `[A-Za-z0-9._-]{1,64}`); `id` a UUIDv7 of the secret, the same for its versions and recipients; `version` from 1;
   `device` the recipient; `created_at` a time of §1.
   The image builds of the CI controller's loop (ADR-538 §4c point 1, step P4) add `registry_token` (name the registry host, also a host name such as `registry-1.docker.io`) and `github_app` (name the App's slug), each name `[A-Za-z0-9._-]{1,64}`; the build rules are no central secret (§4.15i).
-  The external image rules (amendment of #1632) add `image_signing` (name the rules' `signing`): body `{secret}`, an unencrypted ECDSA P-256 key in PKCS#8 PEM form, with which the executor signs the digest of every image it publishes in the simple signing form `cosign` verifies (`agent_runner.ci.signing`).
+  The external image rules (amendment of #1632) add `image_signing` (name the rules' `signing`): body `{secret, recipients}`, an unencrypted ECDSA P-256 key in PKCS#8 PEM form, with which the executor signs the digest of every image it publishes in the simple signing form `cosign` verifies (`agent_runner.ci.signing`).
+  The bodies of `registry_token` (`{secret, username, token_host, recipients}`), `github_app` (`{secret, app_id, recipients}`) and `image_signing` name `recipients`, which must be 1: such a version is sealed to exactly one central executor (`build_secret_recipients` otherwise, ADR-538 §4c point 1).
   Anything else is `header_invalid`.
 - **Body.**
   Body JSON `{secret}` - one printable token, or null for a removed secret - and for `operator_subscription`

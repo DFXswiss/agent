@@ -100,6 +100,12 @@ packages that add them.
   - Why it is needed: the recipe's `build.conf` is not exactly `REPO`, `TAG`, `COMMIT` (40 hex), `REVISION`, `IMAGE` in their form (ADR-538 §4c point 11)
   - Handling: the step the platform starts (E-05): the recipe's owner corrects `build.conf`; the next head is built
   - Started by: operator
+- Code: `build_secret_recipients`
+  - Where: `agent-hub platform secret --kind registry|github-app|image-signing`, the result of an item of `POST /v1/platform/central-secrets`, and the refusal of such a record at the central executor
+  - Class: `technical`
+  - Why it is needed: a renewable credential of the image builds exists exactly once, encrypted for exactly one recipient (the DFX credential policy, ADR-538 §4c point 1), so it is never sealed to a second central executor
+  - Handling: the step the platform starts (E-05): the operator keeps exactly one valid central executor for the builds, or replaces the executor and issues new values for it (runbook central-executor.md section 9, **One recipient**)
+  - Started by: operator
 - Code: `cargo_unlocked`
   - Where: step of a central image build (`POST /v1/device/central-builds/steps`, reason of `error`, or of `failed` for a check of the built image)
   - Class: `technical`

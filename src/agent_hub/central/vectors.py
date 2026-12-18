@@ -8,7 +8,7 @@ a changed version, whose signature no longer verifies.
 
 The section `central-secret-build` (`contracts/vectors/central-secret-build.json`, ADR-538 section 4c point 1) seals one
 item of each kind of central secret of the image builds - `registry_token` and `github_app` (a placeholder in place of a
-real key, which a vector must not hold) - with the same fixed keys.
+real key, which a vector must not hold) - with the same fixed keys, each body naming its one recipient (`recipients`).
 
 The section `build-rule` (`contracts/vectors/build-rule.json`, 04-crypto.md section 4.15i) signs one build rule and its
 removal with the same root key (`agent_hub.central.buildrule`), and lists the rules the operator's command, the hub and
@@ -95,13 +95,18 @@ def build_kinds() -> dict[str, Any]:
             REGISTRY_TOKEN,
             "registry-1.docker.io",
             "01a27e33-0000-7000-8000-0000000000c1",
-            {"secret": "test-registry-token-not-real", "username": "example-org", "token_host": "auth.docker.io"},
+            {
+                "secret": "test-registry-token-not-real",
+                "username": "example-org",
+                "token_host": "auth.docker.io",
+                "recipients": 1,
+            },
         ),
         (
             GITHUB_APP,
             "example-builds",
             "01a27e33-0000-7000-8000-0000000000c2",
-            {"secret": KEY_PLACEHOLDER, "app_id": 1},
+            {"secret": KEY_PLACEHOLDER, "app_id": 1, "recipients": 1},
         ),
     )
     kem = executor.public_key().public_bytes_raw()

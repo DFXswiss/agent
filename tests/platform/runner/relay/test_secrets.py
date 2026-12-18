@@ -314,14 +314,14 @@ def test_the_image_signing_key_of_the_external_rules(kem: X25519PrivateKey) -> N
     )
     lines: list[str] = []
     found = held(kem, lines)
-    found.take([item(kem, "image_signing", pem, name="images")])
+    found.take([item(kem, "image_signing", pem, name="images", recipients=1)])
     opened = found.image_signing("images")
     assert opened is not None
     assert opened.value == pem
     assert pem not in repr(opened)
     assert found.image_signing("other") is None
-    found.take([item(kem, "image_signing", None, name="images", version=2)])
+    found.take([item(kem, "image_signing", None, name="images", version=2, recipients=1)])
     assert found.image_signing("images") is None
-    found.take([item(kem, "image_signing", "not a key", name="bad", version=3)])
+    found.take([item(kem, "image_signing", "not a key", name="bad", version=3, recipients=1)])
     assert found.image_signing("bad") is None
     assert any("reason=body_invalid" in line for line in lines)

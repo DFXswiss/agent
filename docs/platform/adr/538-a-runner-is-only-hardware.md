@@ -862,7 +862,12 @@ Until then they stay with the CI controller on the pool device, which takes no b
 
 **1. Records.**
 
-- Two new kinds of central secret (04-crypto.md §4.15e) hold the credentials; each is authored and signed by the operator with the platform root and sealed to the device key of every valid central executor, like the secrets of step P3 (section 7 step 4).
+- Two new kinds of central secret (04-crypto.md §4.15e) hold the credentials; each is authored and signed by the operator with the platform root and sealed to the device key of a central executor, like the secrets of step P3 (section 7 step 4).
+- Amendment of 2026-12-18 (pull request #1632), the DFX credential policy (DFXServer/server `docs/policy/credentials.md`, "Two classes of secrets"): the registry token, the key of the builds' App and the image signing key of point 11 are renewable values, so each version exists exactly once, sealed to exactly one recipient.
+- The operator CLI seals a version of these kinds only while exactly one valid central executor exists and refuses before it seals otherwise (`build_secret_recipients`); the sealed body names `recipients: 1` under the root's signature.
+- The hub refuses a version of these kinds for a second device, also in a later request (`build_secret_recipients`), and the executor takes no body that names another number of recipients; so the builds run with one central executor, and the other kinds keep going to every executor.
+- A second executor never receives a copy: the operator ends the records of the old one, replaces the executor, issues new values at the registry and at GitHub and a new signing key, and revokes the old ones (central-executor.md section 9, **One recipient**).
+- The image signing key is generated on the operator workstation in a temporary file of mode 0600, sealed at once and shredded right after sealing; it is never kept elsewhere, and only its public key is published for the consumers.
 - The hub stores their ciphertext and the metadata of the listing (kind, name, version, recipients) and opens none.
 - `registry_token`, named by the registry host (for Docker Hub `registry-1.docker.io`): body `{secret, username, token_host}` - a token issued at the registry for the central executor, with read and write on the images of the build rules, the account it belongs to and the host of the registry's token service.
 - It is never the token of a pool device: that token is not moved; where a pool device still holds one, the rollout revokes it at the registry and deletes its file once the central path has published its first image (point 9), at the latest with the strip (section 5).

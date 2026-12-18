@@ -285,7 +285,7 @@ agent-hub platform secret --key-file <root key file> --hub <hub> --kind registry
 ```
 
 Paste the token, press Enter, then Ctrl-D.
-- Check: the command prints `secret registry_token registry-1.docker.io version <n>: <executor id>:stored` for every central executor; a refusal names its code (`secret_invalid`, `body_invalid`, `name_invalid`, `no_central_executor`).
+- Check: the command prints `secret registry_token registry-1.docker.io version <n>: <executor id>:stored` for the one central executor; a refusal names its code (`secret_invalid`, `body_invalid`, `name_invalid`, `no_central_executor`, `build_secret_recipients` while not exactly one executor is valid, see **One recipient** after step 6).
 - Way back: `agent-hub platform secret --key-file <root key file> --hub <hub> --kind registry --name registry-1.docker.io --remove` (only these options: a new version without the token), and the token revoked at the registry.
 
 **2. The GitHub App of the image builds.**
@@ -338,22 +338,36 @@ agent-hub platform build-rule --key-file <root key file> --hub <hub> --label <la
 
 **6. The image signing key of the external image rules** ([ADR-538 section 4c](../adr/538-a-runner-is-only-hardware.md), amendment of #1632).
 Only an external image rule (step 7) needs it; a branch rule never signs.
-Create an ECDSA key on the curve P-256 in unencrypted PKCS#8 PEM form on the host where the root key lies, never on a runner device, and keep its public key for the consumers:
+The key is generated on the operator workstation where the root key lies, never on a runner device or a server, in a temporary file of mode 0600, sealed at once and shredded right after sealing; it is never kept anywhere else, and only the public key stays:
 
 ```sh
-openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out image-signing.pem
-openssl pkey -in image-signing.pem -pubout -out image-signing.pub
+umask 077
+key="$(mktemp)"   # mode 0600
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$key"
+openssl pkey -in "$key" -pubout -out image-signing.pub
 agent-hub platform secret --key-file <root key file> --hub <hub> --kind image-signing \
-  --name <signing name> --file image-signing.pem
-shred -u image-signing.pem
+  --name <signing name> --file "$key"
+shred -u "$key"
 ```
 
 - The command refuses a key that is no unencrypted P-256 key in PKCS#8 form (`secret_invalid`), before anything is sealed.
-- Check: `secret image_signing <signing name> version <n>: <executor id>:stored` for every central executor.
-- The public key `image-signing.pub` is published to the consumers, which verify with `cosign verify --key image-signing.pub <image>@<digest>`; it is no secret.
+- Check: `secret image_signing <signing name> version <n>: <executor id>:stored`, one executor exactly (see **One recipient** below).
+- The public key `image-signing.pub` is no secret and goes to every consumer: a P-256 public key in PEM form, `SubjectPublicKeyInfo` (`-----BEGIN PUBLIC KEY-----`), as `openssl pkey -pubout` writes it.
+- A consumer verifies an image the executor signed by the digest and the revision tag that `published` of `GET /v1/platform/build-rules` (or `agent-hub platform central-builds`) names, with the key only and no transparency log, because the executor signs with this key and writes no log entry (`agent_runner.ci.signing`).
+  The command is `cosign verify --key image-signing.pub --insecure-ignore-tlog=true docker.io/<namespace>/<image>@sha256:<digest>`.
+  It checks the signature under the tag `sha256-<digest hex>.sig` of the same repository and that the signed payload names exactly that digest; a consumer pins the digest, never the tag.
 - Without the record the executor publishes no image of a rule that names it (`signing_key_missing`): it refuses already in the step `judge`, so nothing is built that could not be signed.
 - Way back: `agent-hub platform secret --key-file <root key file> --hub <hub> --kind image-signing --name <signing name> --remove`; the rules that name it then build nothing, and images already signed keep their signatures.
 - A new key (rotation) is the same command with the new file: images signed before keep the signature of the older key, so a consumer keeps the older public key until it pins a digest signed with the new one.
+
+**One recipient** (the DFX credential policy, DFXServer/server `docs/policy/credentials.md`, "Two classes of secrets").
+The registry token, the key of the GitHub App of the builds and the image signing key are renewable values: each exists exactly once, encrypted for exactly one recipient, with no second copy anywhere.
+- `agent-hub platform secret --kind registry|github-app|image-signing` seals a version only while `agent-hub platform central` lists exactly one valid central executor, and refuses before it seals otherwise (`build_secret_recipients`); every other kind keeps going to every executor.
+- The sealed body names `recipients: 1` under the root's signature; the hub refuses a version of these kinds for a second device (`build_secret_recipients`), and the executor takes no body that names another number.
+- An operator who adds a second central executor never copies these records to it.
+  While the first one is still the only executor, end its records (`--remove` of steps 1, 3 and 6); then decertify it, or let the builds wait while two executors are valid.
+  Once exactly one executor is valid, issue NEW values for it - a new token at the registry, a new private key of the App, a new signing key - and store them with steps 1, 3 and 6.
+  Revoke the old token at the registry and delete the old App key at GitHub; images signed with the old signing key keep their signatures, so consumers keep the old public key until they pin a digest signed with the new one.
 
 **7. An external image rule** (amendment of #1632).
 It builds a third party's source from a recipe directory of the rule's repository: a `Dockerfile` and a `build.conf` with the lines `REPO=<git URL>`, `TAG=<tag>`, `COMMIT=<40 hex>`, `REVISION=<n>` and `IMAGE=<namespace>/<image>` (read as text, never sourced).
@@ -385,7 +399,8 @@ agent-hub platform build-rule --key-file <root key file> --hub <hub> --label <la
 
 **Check of the whole.**
 `agent-hub platform central` lists the valid central executors; every one of them must appear in the line of each `secret` command.
-After a new central executor is named (section 4), run each `secret` command again: it seals the newest value for it as well; the build rules need nothing, the hub keeps them.
+After a new central executor is named (section 4), run each `secret` command of section 5's kinds again: it seals the newest value for it as well; the build rules need nothing, the hub keeps them.
+The registry token, the App key of the builds and the image signing key are never sealed again for a second executor: **One recipient** (after step 6) replaces the executor and issues new values instead.
 
 ## 10. Image builds: the loop at the hub (P4, Q3, part B)
 

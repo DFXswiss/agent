@@ -25,7 +25,9 @@ here for the credential steps of the builds the hub orders:
 - `image_signing` - the ECDSA P-256 key the executor signs the digest of an external rule's image with, by the name
   the rule's `signing` gives (`image_signing`; ADR-538 section 4c, amendment of #1632).
 
-A body of either kind that does not fit is refused when it is opened (`secretformat.body_refusal`, the operator's own
+Every body of these kinds names `recipients` 1 - sealed to exactly this one executor - and a body that names another
+number is refused (`build_secret_recipients`, the DFX credential policy). A body of either kind that does not fit is
+refused when it is opened (`secretformat.body_refusal`, the operator's own
 check, with its code as the reason). The build rules are no central secrets: they are root-signed records at the hub
 (`agent_runner.crypto.centralsecrets.buildrule`).
 
@@ -73,6 +75,9 @@ TOKEN_RE = re.compile(r"^[!-~]{1,4096}$")
 FIELD_NAMES = frozenset({"created_at", "device", "id", "kind", "name", "version"})
 ITEM_NAMES = FIELD_NAMES | {"sealed", "sig"}
 INVALID, SIGNATURE, RECIPIENT, UNOPENED = "invalid", "signature", "recipient", "unopened"
+RECIPIENTS = "build_secret_recipients"
+"""The refusal of a body of the image builds that names another number of recipients than one: the DFX credential
+policy allows a renewable value exactly once, for exactly one recipient (ADR-538 section 4c point 1)."""
 
 
 class Refused(Exception):
@@ -133,6 +138,8 @@ def _build_body(fields: Mapping[str, Any], body: object) -> Opened:
     """The opened secret of a kind of the image builds (module docstring); `Refused` with the operator's code."""
     kind = str(fields["kind"])
     refusal = secretformat.body_refusal(kind, body)
+    if refusal == RECIPIENTS:
+        raise Refused(RECIPIENTS)  # a second copy of a renewable value is never taken (module docstring)
     if refusal is not None:
         raise Refused(refusal)
     assert isinstance(body, dict)  # `body_refusal` takes only a mapping, and JSON gives a dict

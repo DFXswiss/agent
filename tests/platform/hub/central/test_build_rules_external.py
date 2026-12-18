@@ -242,9 +242,9 @@ P256 = ec.generate_private_key(ec.SECP256R1())
 
 def test_the_signing_key_is_an_unencrypted_p256_key_in_pkcs8() -> None:
     assert secretformat.signing_key(pem(P256)) is not None
-    assert secretformat.body_refusal(secretformat.IMAGE_SIGNING, {"secret": pem(P256)}) is None
-    assert executor_format.body_refusal(executor_format.IMAGE_SIGNING, {"secret": pem(P256)}) is None
-    assert secretformat.body_refusal(secretformat.IMAGE_SIGNING, {"secret": None}) is None  # a removal
+    assert secretformat.body_refusal(secretformat.IMAGE_SIGNING, {"secret": pem(P256), "recipients": 1}) is None
+    assert executor_format.body_refusal(executor_format.IMAGE_SIGNING, {"secret": pem(P256), "recipients": 1}) is None
+    assert secretformat.body_refusal(secretformat.IMAGE_SIGNING, {"secret": None, "recipients": 1}) is None  # a removal
     encrypted = (
         P256.private_bytes(
             serialization.Encoding.PEM,
@@ -263,8 +263,12 @@ def test_the_signing_key_is_an_unencrypted_p256_key_in_pkcs8() -> None:
         42,
     ):
         assert secretformat.signing_key(refused) is None
-        assert secretformat.body_refusal(secretformat.IMAGE_SIGNING, {"secret": refused}) == secretformat.BODY_INVALID
-    assert secretformat.body_refusal(secretformat.IMAGE_SIGNING, {"secret": pem(P256), "x": 1}) == "body_invalid"
+        body = {"secret": refused, "recipients": 1}
+        assert secretformat.body_refusal(secretformat.IMAGE_SIGNING, body) == secretformat.BODY_INVALID
+    assert (
+        secretformat.body_refusal(secretformat.IMAGE_SIGNING, {"secret": pem(P256), "recipients": 1, "x": 1})
+        == "body_invalid"
+    )
 
 
 def test_the_operator_reads_the_signing_key_only_from_a_file_or_standard_input(tmp_path: Any) -> None:
@@ -276,6 +280,6 @@ def test_the_operator_reads_the_signing_key_only_from_a_file_or_standard_input(t
         with pytest.raises(cli.Refused):
             cli.signing_key_value(str(tmp_path / name))
     args = argparse.Namespace(remove=False, file=str(tmp_path / "key.pem"))
-    assert cli.secret_body(secretformat.IMAGE_SIGNING, args) == {"secret": pem(P256)}
+    assert cli.secret_body(secretformat.IMAGE_SIGNING, args) == {"secret": pem(P256), "recipients": 1}
     assert cli.SECRET_KINDS["image-signing"] == secretformat.IMAGE_SIGNING
     assert secretformat.IMAGE_SIGNING in cli.NAMED_KINDS
