@@ -33,6 +33,8 @@ once right after a retirement (signal `device.retired`, `agent_hub.scheduler.sig
 
 3. **A device below the minimum runner version** (KONZEPT E-89): after the points above, the same pass continues the
    new instructions to such a device like those of a failed device (`agent_hub.failover.outdated`).
+4. **A monitor session on a device without its check's key epochs** (ADR-940 section 2): it moves to a device that
+   holds them while it rests (`agent_hub.failover.keyless`).
 
 Every transaction sends its effects after the commit. The function answers the number of tasks moved.
 """
@@ -421,6 +423,8 @@ def sweep(context: Any) -> int:
             moved += handle(connection, task_id, context.clock(), settings, effects)
         effects.flush()
     # KONZEPT E-89: new instructions to a device below the minimum runner version continue like a failed device's
-    from agent_hub.failover import outdated  # noqa: PLC0415 - it builds on this module
+    from agent_hub.failover import keyless, outdated  # noqa: PLC0415 - they build on this module
 
-    return moved + outdated.sweep(context)
+    moved += outdated.sweep(context)
+    # ADR-940 section 2: a resting monitor session on a device without the key epochs of its check moves as well
+    return moved + keyless.sweep(context)

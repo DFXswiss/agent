@@ -19,8 +19,10 @@ import pytest
 
 from agent_hub.http import limits
 from agent_hub.pulls import overview
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.timing_links import job_summary
+from tests.platform.hub.quiet import quiet
 
 REPOS, PULLS, CALLS = 50, 1000, 200
 P95_SECONDS = 0.100
@@ -36,6 +38,8 @@ SELECT {V7}, %(org)s, r.id, n, 'Pull ' || n, 'author-' || (n %% 20), n %% 5 = 0,
 FROM hub.core_repo r CROSS JOIN generate_series(1, {PULLS}) n WHERE r.org_id = %(org)s;
 ANALYZE hub.core_repo, hub.core_pull;
 """
+SEEDED = ("hub.core_repo", "hub.core_pull")
+"""The tables `SEED` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`, CONTRIBUTING)."""
 SETTING = [f"example-org/repo-{r}" for r in range(1, REPOS + 1)]
 
 
@@ -51,13 +55,14 @@ def measure(request: Callable[[], httpx.Response]) -> list[float]:
 
 @pytest.mark.timing
 def test_every_route_of_the_overview_stays_below_100_ms_at_the_95th_percentile(
-    desk: Desk, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+    desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setitem(limits.PER_MINUTE, "session", CALLS * 10)
     now = desk.hub.clock()
     for statement in SEED.split(";"):
         if statement.strip():
             owner.execute(statement, {"org": desk.scene.org, "now": now})
+    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     org = desk.scene.org
     setting, counts = f"/v1/orgs/{org}/pull-overview", f"/v1/orgs/{org}/pulls/open-counts"
     admin, reader = desk.scene.admin.browser, desk.scene.reader.browser

@@ -66,14 +66,23 @@ export function workStartsRows(devices: readonly NamedDevice[]): {
   return { view, rows: view.devices.map((item) => ({ ...item, named: byDevice.get(item.device)! })) };
 }
 
-/** The reasons of a wait in words, the most first ("2 wait until the disk fits · 1 waits for its turn"). */
+/** The reasons of a wait in words, the most first, in one line that wraps ("2 wait until the disk fits · 1 waits for
+ *  its turn"): every reason the hub gives stays in sight without a line of its own, so a device with all of them keeps
+ *  its page calm (ADR-796); the dot is drawn by the style with an empty alternative text (`content: '·' / ''`), so it
+ *  is no part of an item's accessible name and a screen reader never reads it. */
 function Reasons({ reasons }: { readonly reasons: readonly WorkStartReasonCount[] }) {
   const { t } = useI18n();
   const units = useUnits();
   return (
-    <ul className="flex min-w-0 flex-col text-sm" data-testid="platform-fleet.work-starts.reasons">
-      {reasons.map((item) => (
-        <li key={item.code} data-reason={item.reason} data-code={item.code} data-count={item.count}>
+    <ul className="flex min-w-0 flex-wrap gap-x-1 text-sm" data-testid="platform-fleet.work-starts.reasons">
+      {reasons.map((item, index) => (
+        <li
+          key={item.code}
+          className={index > 0 ? "before:mr-1 before:text-gray-600 before:content-['·'_/_'']" : undefined}
+          data-reason={item.reason}
+          data-code={item.code}
+          data-count={item.count}
+        >
           {t(`platform-fleet.work-starts.reason.${item.reason}.${item.count === 1 ? 'one' : 'many'}`, {
             count: units.number(item.count),
             code: item.code,
@@ -288,22 +297,24 @@ export function DeviceWorkStarts({ device }: { readonly device: FleetDevice }) {
           {t(starts === null ? 'platform-fleet.work-starts.unreported' : 'platform-fleet.work-starts.device.none')}
         </p>
       ) : (
-        <dl className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-3">
-          <div className="flex min-w-0 flex-col">
-            <dt className="text-sm text-gray-700">{t('platform-fleet.work-starts.col.waiting')}</dt>
+        // the figures in one line that wraps, each label beside its value: a device with every reason of the hub keeps
+        // its page as calm as one without waits (ADR-796)
+        <dl className="flex min-w-0 flex-wrap items-baseline gap-x-4 gap-y-1">
+          <div className="flex min-w-0 items-baseline gap-1">
+            <dt className="text-sm text-gray-700">{t('platform-fleet.work-starts.col.waiting')}:</dt>
             <dd>
               <Waits starts={starts} />
             </dd>
           </div>
-          <div className="flex min-w-0 flex-col">
-            <dt className="text-sm text-gray-700">{t('platform-fleet.work-starts.col.oldest')}</dt>
+          <div className="flex min-w-0 items-baseline gap-1">
+            <dt className="text-sm text-gray-700">{t('platform-fleet.work-starts.col.oldest')}:</dt>
             <dd>
               <Oldest starts={starts} />
             </dd>
           </div>
-          <div className="flex min-w-0 flex-col">
-            <dt className="text-sm text-gray-700">{t('platform-fleet.work-starts.col.reasons')}</dt>
-            <dd>
+          <div className="flex min-w-0 items-baseline gap-1">
+            <dt className="text-sm text-gray-700">{t('platform-fleet.work-starts.col.reasons')}:</dt>
+            <dd className="min-w-0">
               <Reasons reasons={starts.reasons} />
             </dd>
           </div>

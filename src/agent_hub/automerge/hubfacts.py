@@ -17,6 +17,10 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
 - **Triage** (ADR-1467): the build of the pull request of a task in the working mode `coordinator` (`Due.coordinated`)
   adds the fact `triage`, the coordinator's view of the red checks (`agent_hub.coordinator.checks`); auto-merge's
   decision does not read it (`facts_of` takes only the fields of `Facts`).
+- **Merge assessment** (ADR-1688): while the switch `merge_executor` is on, every build adds the inputs of the merge
+  assessment (`agent_hub.mergepolicy.inputs`, the key `merge_policy`: the trusted profile and the state of the
+  release gate the hub declares for the base and of every check its rulesets require); auto-merge's decision does not
+  read them either.
 - **Kept** (`hub.core_pull_facts`, one row per pull request, `keep`): the head, the base, the facts, whether the
   check runs and statuses of the head and of GitHub's merge commit read (`checks_read`), the merge commit's SHA, the
   time of the build and the reader's newest time of the pull request it was built after (`source_read_at`), or the
@@ -25,7 +29,8 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   link's named checks are computed from those rows when it is decided (`named_checks`).
 - **Due** (`due`): an open pull request of a listed core repository that a link of an open task names (an involvement
   row with a task link of `hub.core_pull_task`, ADR-1137 section 6) and that is not set `off`, or the pull request of
-  a task with the working mode `coordinator` (ADR-1417, `_COORDINATED`), when it has no row yet,
+  a task with the working mode `coordinator` (ADR-1417, `_COORDINATED`), or one a live merge request of the hub's
+  merge executor names (ADR-1688, `_REQUESTED`), when it has no row yet,
   its head moved, the reader recorded a change since the build (`hub.core_pull.changed_at` - a change of the pull
   request's row, of a check run or status of its head or of an A38 review comment, by the reconciliation, a read or a
   webhook delivery - after `source_read_at`; a reconciliation that changes nothing is none), or the build is older than
@@ -70,6 +75,7 @@ from agent_hub.automerge.rules.read import Params, is_holding
 from agent_hub.coordinator import basemerge
 from agent_hub.coordinator import checks as coordinator_checks
 from agent_hub.crypto.encoding import format_time, parse_time
+from agent_hub.mergepolicy import inputs as merge_inputs
 from agent_hub.operations.releases import RELEASE_BASES, RELEASE_HEADS
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
 from agent_hub.pulls.sync import new_id
@@ -654,6 +660,12 @@ _COORDINATED = (
 """An open task with the working mode `coordinator` opened the pull request or names it in its title (ADR-1417, the
 pull request of `agent_hub.coordinator.store.facts`): the coordinator decides on these facts too, whatever auto-merge's
 setting of a link says; the facts merge nothing by themselves (module docstring, "Due")."""
+_REQUESTED = (
+    "EXISTS (SELECT 1 FROM hub.merge_request m WHERE m.org_id = r.org_id AND m.repo = r.full_name"
+    " AND m.number = p.number AND m.state IN ('queued', 'running'))"
+)
+"""A live merge request of the hub's merge executor names the pull request (ADR-1660, `merge_request_live`): its
+facts are built for the executor's assessment (ADR-1688), also for a release pull request no task link names."""
 _CONFLICTED = (
     f"(p.mergeable = 'conflict' AND p.mergeable_current AND p.mergeable_head_sha = p.head_sha AND {_COORDINATED})"
 )
@@ -665,7 +677,8 @@ _DUE = (
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE p.state = 'open' AND r.unlisted_at IS NULL AND r.coordinated AND r.full_name IS NOT NULL"
     " AND r.read_error IS NULL"
-    f" AND ({_CANDIDATE} OR {_COORDINATED}) AND (f.repo_id IS NULL OR f.head_sha IS DISTINCT FROM p.head_sha"
+    f" AND ({_CANDIDATE} OR {_COORDINATED} OR {_REQUESTED})"
+    " AND (f.repo_id IS NULL OR f.head_sha IS DISTINCT FROM p.head_sha"
     " OR f.source_read_at < p.changed_at OR f.built_at < %(stale)s)"
     " ORDER BY f.built_at ASC NULLS FIRST, p.repo_id, p.number LIMIT %(limit)s"
 )
@@ -774,6 +787,7 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID]) -
     from agent_hub.automerge.store import PROTECTED_PATHS  # noqa: PLC0415 - the store imports the decision's modules
 
     read = AppRead(app)
+    assessed = merge_inputs.enabled(context.config.features)
     kept = 0
     for pull in found:
         built: Built | None = None
@@ -784,6 +798,8 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID]) -
             )
             if pull.conflicted:  # ADR-1469: the files of both sides, only while the switch is on (`due`)
                 built = await basemerge.with_overlap(read, pull.full_name, built)
+            if assessed:  # ADR-1688: the inputs of the merge assessment, only while the executor is on
+                built = await merge_inputs.with_inputs(read, pull.full_name, built)
         except GitHubAppError as error:
             if is_holding(error):
                 raise

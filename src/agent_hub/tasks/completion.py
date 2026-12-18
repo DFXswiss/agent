@@ -218,7 +218,7 @@ def _central_session(connection: Connection, view: DeviceView, item: Item) -> Se
 
 
 _LINKS = (
-    "SELECT k.n, s.org_id, s.wg_id, s.device_id, l.task_id FROM unnest(%s::uuid[], %s::int[], %s::text[])"
+    "SELECT k.n, s.org_id, s.wg_id, s.device_id, l.task_id FROM unnest(%b::uuid[], %b::int[], %b::text[])"
     " WITH ORDINALITY AS k(session_id, epoch, tag, n) JOIN hub.session s ON s.id = k.session_id"
     " LEFT JOIN hub.pr_link l ON l.wg_id = s.wg_id AND l.epoch = k.epoch AND l.tag = k.tag AND l.session_id = s.id"
 )
@@ -278,12 +278,12 @@ def _store(connection: Connection, link: tuple[UUID, int, str], outcome: str, at
 
 _OUTCOMES = (
     "SELECT l.wg_id, l.epoch, l.tag, l.outcome, l.outcome_at, l.outcome_seen_at FROM hub.pr_link l"
-    " JOIN unnest(%s::uuid[], %s::int[], %s::text[]) AS k(wg_id, epoch, tag)"
+    " JOIN unnest(%b::uuid[], %b::int[], %b::text[]) AS k(wg_id, epoch, tag)"
     " ON l.wg_id = k.wg_id AND l.epoch = k.epoch AND l.tag = k.tag"
 )
 _STORE_ALL = (
     "UPDATE hub.pr_link l SET outcome = k.outcome, outcome_at = k.at, outcome_seen_at = k.seen"
-    " FROM unnest(%s::uuid[], %s::int[], %s::text[], %s::text[], %s::timestamptz[], %s::timestamptz[])"
+    " FROM unnest(%b::uuid[], %b::int[], %b::text[], %b::text[], %b::timestamptz[], %b::timestamptz[])"
     " AS k(wg_id, epoch, tag, outcome, at, seen) WHERE l.wg_id = k.wg_id AND l.epoch = k.epoch AND l.tag = k.tag"
 )
 
@@ -343,7 +343,7 @@ def _audited(device: UUID, item: Item, scope: tuple[UUID, UUID, UUID], now: date
 
 _REOPENED = (
     "SELECT task_id, max(at) FROM (SELECT task_id, seq, state, at, lag(seq) OVER w AS before_seq,"
-    " lag(state) OVER w AS before_state FROM hub.task_transition WHERE task_id = ANY(%s::uuid[])"
+    " lag(state) OVER w AS before_state FROM hub.task_transition WHERE task_id = ANY(%b::uuid[])"
     " WINDOW w AS (PARTITION BY task_id ORDER BY seq)) AS t"
     " WHERE before_state = 'closed' AND before_seq = seq - 1 AND state <> 'closed' GROUP BY task_id"
 )
@@ -351,13 +351,13 @@ _REOPENED = (
 task that never did is left out. A transition left `closed` when the one before it (`seq - 1`) was `closed`; both are
 read from the transitions of these tasks alone, in the order of the key (ADR-1191: a join of the table with itself let
 the planner scan every task's `closed` transitions)."""
-_CALM = "SELECT task_id FROM hub.task_attention WHERE task_id = ANY(%s::uuid[]) AND category = ANY(%s)"
+_CALM = "SELECT task_id FROM hub.task_attention WHERE task_id = ANY(%b::uuid[]) AND category = ANY(%s)"
 """The tasks whose attention record is one of the overview's \"No agent\" (`_busy_all`)."""
-_RUNNING = "SELECT DISTINCT task_id FROM hub.session WHERE task_id = ANY(%s::uuid[]) AND state = ANY(%s)"
+_RUNNING = "SELECT DISTINCT task_id FROM hub.session WHERE task_id = ANY(%b::uuid[]) AND state = ANY(%s)"
 """The tasks with a session in a running state (`_busy_all`)."""
 _PULLS = (
     "SELECT task_id, epoch, tag, outcome, outcome_at, outcome_seen_at FROM hub.pr_link"
-    " WHERE task_id = ANY(%s::uuid[]) AND session_id IS NOT NULL"
+    " WHERE task_id = ANY(%b::uuid[]) AND session_id IS NOT NULL"
     ' ORDER BY task_id, created_at, epoch, tag COLLATE "C"'
 )
 """The pull requests the tasks opened, oldest first per task (`_pulls_all`)."""

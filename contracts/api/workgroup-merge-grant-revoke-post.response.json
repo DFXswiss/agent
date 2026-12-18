@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-merge-grant-revoke-post.response.json",
+  "title": "POST /v1/workgroups/{wg}/merge-grants/{grant}/revoke response",
+  "description": "Body of a successful response to POST /v1/workgroups/{wg}/merge-grants/{grant}/revoke (ADR-1660): the revoked grant.",
+  "$ref": "objects.json#/$defs/merge_grant"
+}

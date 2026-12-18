@@ -678,7 +678,7 @@ The rows below name the former repositories; the E2E orchestrator and web gates 
   - Gate: Vitest alone must reach 100 % for the screens too; in the merged gate below its branches count from these Vitest data alone (decision WEB-03 18d)
 - Repo / package: `agent-core` / `web/src/**`
   - Configuration: monocart merges Vitest V8 data and Playwright V8 data (component/E2E specs of `web/`) via source maps onto TS sources
-  - Gate: merged lines 100 %, branches 100 % (the branches of `src/ui/**` from Vitest alone, decision WEB-03 18d); global teardown exits non-zero below 100 (Spike D gate)
+  - Gate: merged lines 100 %, branches 100 % (the branches of `src/ui/**` from Vitest alone, decision WEB-03 18d); global teardown exits non-zero below 100 (Spike D gate); in CI the job `merge` of `platform-web-e2e.yml` runs the same gate over the data of every shard
 - Repo / package: `agent` / `web/local/**` (`npm run local`, the web client of a working copy against the production hub; never delivered)
   - Configuration: Vitest v8 over `web/tests/scripts/local-*.test.ts`, `coverage.include = local/**`, thresholds 100 % lines, branches, functions and statements (`npm run test:local`)
   - Gate: part of `npm run test:coverage`, so of `make platform-web` and the platform web workflow
@@ -774,7 +774,8 @@ therefore of `make platform-web`/`make platform-ci` of every package.
   The Vitest node test
   `web/tests/scripts/volume-completeness.test.ts` fails for every registered id that no spec covers; the global
   teardown fails for every covered id that was not measured in both volume projects (checked when the data set was
-  seeded in the run).
+  seeded in the run); in CI the job `merge` checks the measurements of every shard together, and a volume shard
+  without its seed file fails.
 - **Known gaps**: a view over budget today is listed in `web/e2e/volume/gaps.ts`; its test is marked
   `test.fail(true, 'KOR-35 gap: <reason>')`, so the gate stays green, the gap stays visible, and a fixed view fails
   as "expected to fail" until its entry is removed.
@@ -1047,7 +1048,17 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
     `web`: Node 24, `npm ci`, `npm run build:check`, `npm run lint`, `npm run typecheck`, `npm run build`; `vitest`: Node 24, `npm ci`, `npm run test:coverage` (Vitest thresholds; one worker per core)
 - Workflow: `platform-web-e2e.yml`
   - Trigger: manual on any branch (ADR-854, ADR-863); on the newest staging head also called by `release suites` on the push to `staging` or on the release gate's fallback dispatch of `release suites` ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 9); a staging head from before `release suites` gets it dispatched on its own by the release gate (section 8)
-  - Jobs: `e2e`: service `postgres:16` for the real hub, `npm run test:coverage`, `npx playwright install --with-deps chromium`, `npm run test:e2e` (merged monocart gate and volume gate in the global teardown); far longer than ten minutes, so never started by a pull request, a label, a schedule or a push other than the push to `staging` (the trigger above)
+  - Jobs: `vitest`, one `shard` per shard of `web/e2e/shards/plan.ts`, and `merge`; the release gate counts the suite only when every one of them ran and passed (`REQUIRED_JOBS` of `platform-release-gate.yml`)
+    - Why shards: in one job every lane, the hubs, PostgreSQL and the instrumented build shared four cores; run 50335808712 ended at its 90 minutes with 78 failures and 502 passed, run 50316507542 with 179 failures.
+    - `vitest` (15 minutes): `npm run build:check`, `npm run test:coverage`; uploads the raw Vitest coverage for `merge`
+    - `shard` (60 minutes each, side by side): one runner per shard with its own `postgres:16` container in the host network on 127.0.0.1:55432 (no service container, so no Docker port proxy copies its round trips) and its own hubs: the lanes its projects need, so no lane shares a runner with a lane of another shard
+    - A shard names Playwright projects and, for a lane too long for one runner, a part of them (`--shard=i/n`, each part with its own hub and, for a volume lane, its own data set); the time to interactive runs alone with `--no-deps` on a quiet runner.
+    - Limits stay those of `playwright.config.ts` on a four-core runner: test and expect timeouts, workers per lane (the formula of `WORKERS`), no retries, `VOLUME_READY_MS`, the page budgets and the 100 ms gates.
+    - `node e2e/shards/run.ts <shard>` runs `playwright test` with the shard's arguments and a JSON report; its global teardown (`WEB_E2E_SHARD`) keeps the browser coverage and volume files, and the job uploads them with the report, also after failed tests
+    - `merge` (15 minutes; runs unless cancelled, fails when `vitest` or a shard did not pass): `node e2e/shards/merge.ts shards` fails for a shard of the plan without output, for any test of `playwright test --list` of the whole suite that no shard or more than one shard ran, for a shard but `performance` without browser coverage, and for a failed test.
+    - It then runs the gates of a whole run (`e2e/fixtures/gates.ts`, the same function the global teardown runs without shards) over the merged data: the volume gate over every shard's measurements and seeds (a volume shard without its seed file fails), the calm-page guard and the merged monocart gate of Vitest and every shard's browser coverage.
+    - Wall time: about 5 minutes of setup and up to 55 minutes of tests per shard, then about 5 minutes of `merge`: at most 80 minutes for the run, below the 90 minutes of the single job before.
+    - far longer than ten minutes, so never started by a pull request, a label, a schedule or a push other than the push to `staging` (the trigger above)
 - Workflow: `test.yml`
   - Trigger: manual on any branch (ADR-863); on the newest staging head also called by `release suites` on the push to `staging` or on the release gate's fallback dispatch of `release suites` ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 9); a staging head from before `release suites` gets it dispatched on its own by the release gate (section 8)
   - Jobs: `shard`: four shards of the legacy suite with coverage (7 minutes each); `timing`: the tests marked `timing` without coverage (7 minutes); `pytest`: runs unless cancelled, fails when a shard or `timing` did not pass, combines the coverage and checks `fail_under`

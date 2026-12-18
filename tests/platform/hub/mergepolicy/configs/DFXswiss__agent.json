@@ -1,0 +1,44 @@
+{
+  "schema": "pr-guard/v1",
+  "public_ci_on_github": true,
+  "a38": {
+    "enforce": [
+      "develop"
+    ],
+    "exclude": [
+      "staging",
+      "main"
+    ],
+    "default": "enforce"
+  },
+  "workflow_approval": {
+    "enabled": true,
+    "workflows": [
+      ".github/workflows/platform-pr-check.yml",
+      ".github/workflows/platform-static.yml"
+    ]
+  },
+  "lifecycle": {
+    "enabled": true,
+    "auto_ready": true,
+    "required_workflows": [
+      ".github/workflows/platform-pr-check.yml"
+    ],
+    "ignored_workflows": [
+      ".github/workflows/ci-after-review-1.yml",
+      ".github/workflows/ci-cancel-nothing.yml",
+      ".github/workflows/ci-cancel-platform-pr-check.yml",
+      ".github/workflows/ci-cancel-platform-runner.yml",
+      ".github/workflows/ci-cancel-platform-static.yml",
+      ".github/workflows/ci-cancel-platform-web-e2e.yml",
+      ".github/workflows/ci-cancel-platform-web.yml",
+      ".github/workflows/ci-cancel-test.yml",
+      ".github/workflows/ci-cancel.yml"
+    ],
+    "required_checks": {
+      ".github/workflows/platform-pr-check.yml": [
+        "check"
+      ]
+    }
+  }
+}

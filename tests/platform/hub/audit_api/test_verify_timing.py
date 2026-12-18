@@ -23,7 +23,9 @@ from agent_hub.audit import verification
 from agent_hub.audit.chain import AuditRow, append_audits
 from agent_hub.audit.checkpoint import write_checkpoint
 from agent_hub.audit.verification import read_verification, stored_verification, verify_step
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.monitoring.support import Watch
+from tests.platform.hub.quiet import quiet
 
 BOUND = 0.1
 """ADR-1191 section 1: every call within 100 ms, each single one."""
@@ -32,6 +34,9 @@ ROWS = 2_000_000
 """The stand-in rows of the chain (module docstring)."""
 APPENDED = 2_500
 """Valid rows after them, which the job's steps verify (five steps of `STEP_ROWS`)."""
+SEEDED = ("hub.audit", "hub.audit_verify")
+"""The tables `_chain` and the appended rows fill, quieted before the first timed call (`tests/platform/hub/quiet.py`,
+CONTRIBUTING)."""
 
 _CHAIN = """
 INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, detail, prev_hash, hash)
@@ -80,12 +85,14 @@ def _ok(response: Any) -> dict[str, Any]:
 
 
 @pytest.mark.timing
-def test_the_verification_answers_within_100_ms_at_production_length(watch: Watch) -> None:
+def test_the_verification_answers_within_100_ms_at_production_length(watch: Watch, migrated_db: HubDatabase) -> None:
     stand_ins = _chain(watch)
     append_rows = [AuditRow(at=watch.now(), actor_kind="hub", action="read.me", result="ok")] * APPENDED
     with watch.hub.pool.connection() as connection:
         append_audits(connection, append_rows)
         write_checkpoint(connection, watch.hub.config.signer(), watch.now())
+    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
+    with watch.hub.pool.connection() as connection:
         plan = "\n".join(
             str(row[0])
             for row in connection.execute("EXPLAIN SELECT seq, hash FROM hub.audit ORDER BY seq DESC LIMIT 1")

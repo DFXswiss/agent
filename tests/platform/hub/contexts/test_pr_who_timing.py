@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import pytest
 
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, rounds_within
 from tests.platform.hub.contexts.test_pr_involvement import done, involve
 from tests.platform.hub.contexts.test_pr_who import (  # the fixtures by name, as pytest finds them in this module
@@ -24,14 +25,19 @@ from tests.platform.hub.contexts.test_pr_who import (  # the fixtures by name, a
 )
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.quiet import quiet
 
 WARMUP, RUNS = 5, 40
+SEEDED = ("hub.task", "hub.pr_link", "hub.pr_involvement")
+"""The tables the test's seed fills, quieted before the first timed read (`tests/platform/hub/quiet.py`,
+CONTRIBUTING)."""
 
 
 @pytest.mark.timing
 def test_the_responsible_lookup_answers_within_100_ms_at_the_95th_percentile(
     checkpoints: Checkpoints,
     ops: Ops,  # noqa: F811
+    migrated_db: HubDatabase,
 ) -> None:
     """p95 over `RUNS` reads after `WARMUP`: 6000 links and 6000 involvement rows of other pull requests over 1000 other
     tasks, the pull request itself made by one task and touched by five more (with their title events), every epoch of
@@ -63,6 +69,7 @@ def test_the_responsible_lookup_answers_within_100_ms_at_the_95th_percentile(
     )
     desk.execute("ANALYZE hub.pr_link")
     desk.execute("ANALYZE hub.pr_involvement")
+    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     places = [at(scene.wg)] + [at(scene.wg, epoch=epoch) for epoch in range(2, 20)]
     places += [at(hidden_workgroup(ops)) for _ in range(10)]
 

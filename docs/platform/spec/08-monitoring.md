@@ -1015,8 +1015,9 @@ The hub accepts at most 64 views and 8 KiB per report, clamps each view's values
 `hub.ui_health_daily` per UTC day, version and view type (`reports` counts the reports).
 Nothing about the sender is
 stored (no user, org, device, address); only the version the hub serves (its own, the web client's `config.version`)
-is kept by name, every other version (a tab of an older build, an invented one) counts as `other`; the reports of a
-day are added under an advisory lock of that day; the rows are kept (rule [E-66](../KONZEPT.md#e-66): no job deletes
+is kept by name, every other version (a tab of an older build, an invented one) counts as `other`; a report adds its
+views with one atomic upsert, in the sorted order of the views, and waits for no lock of the day (ADR-1191); the rows
+are kept (rule [E-66](../KONZEPT.md#e-66): no job deletes
 them, and the trigger `ui_health_daily_kept` turns a delete of the previous hub code into nothing) and every org export
 carries them complete (hub-wide);
 the read below still covers at most 90 days; the anonymous rate limit (30/min per source: an IPv4 address or an IPv6 /64 network) applies.

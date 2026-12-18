@@ -117,6 +117,10 @@ jobs:
       - run: npm ci --prefix contracts
       - name: PostgreSQL binaries for the ephemeral test clusters
         run: find /usr/lib/postgresql -mindepth 2 -maxdepth 2 -name bin | sort -V | tail -1 >> "$GITHUB_PATH"
+      # Observability only, no durability option: the service records its I/O and WAL flush times, lock waits and
+      # statements of 50 ms or more (scripts/ci_postgres_observe.sql); its log is printed at the end of the job.
+      - name: Observe the test database's I/O
+        run: psql "$AGENT_HUB_TEST_POSTGRES" -v ON_ERROR_STOP=1 -f scripts/ci_postgres_observe.sql
       - run: pip install -e ".[platform,platform-test,login]"
       # The repository's own OPAQUE binding (native/opaque, 04-crypto.md section 1). Each shard builds it itself, so no
       # job waits for another: the wheel is cached under the hash of native/opaque (sources, Cargo.lock, maturin pin);
@@ -188,6 +192,15 @@ jobs:
           POSTGRES_PASSWORD: postgres
         ports:
           - 127.0.0.1:55432:5432
+        # Its data directory, with the WAL in it, lies on the runner's local resource disk `/mnt` instead of the OS disk
+        # that holds Docker's data root: on the OS disk single commits of the timing tests waited 116 to 366 ms and the
+        # WAL syncs of a part took 27.95 ms on average (develop 84daa999, run 50316507640). The image mounts the Azure
+        # resource disk at `/mnt` and keeps its 4 GB swap file there (actions/runner-images,
+        # images/ubuntu/scripts/build/configure-environment.sh); a VM without one leaves `/mnt` on the OS disk, as
+        # before. Every durability setting stays as it is (fsync, synchronous_commit, full_page_writes, wal_level): the
+        # step "The disks of the test database" prints which disk holds the data and the sync latency of both.
+        volumes:
+          - /mnt/pgdata:/var/lib/postgresql/data
         options: >-
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s
@@ -218,6 +231,10 @@ jobs:
       - run: npm ci --prefix contracts
       - name: PostgreSQL binaries for the ephemeral test clusters
         run: find /usr/lib/postgresql -mindepth 2 -maxdepth 2 -name bin | sort -V | tail -1 >> "$GITHUB_PATH"
+      # Observability only, as in the shards: a failing timing test prints the WAL and I/O figures of its measurement
+      # (tests/platform/hub/io_figures.py), which these options make carry their flush times.
+      - name: Observe the test database's I/O
+        run: psql "$AGENT_HUB_TEST_POSTGRES" -v ON_ERROR_STOP=1 -f scripts/ci_postgres_observe.sql
       - run: pip install -e ".[platform,platform-test,login]"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -232,6 +249,23 @@ jobs:
       - name: Drop the image's packages.microsoft.com apt sources
         run: "{ grep -rlZ packages.microsoft.com /etc/apt/sources.list.d || true; } | xargs -0r sudo rm -f"
       - run: python -m playwright install --with-deps chromium
+      # Observability only, after the installing steps, so it sees the disks as the tests do: the disk of the service's
+      # data directory, the swap, and 200 synchronous 8 kB writes on the OS disk (`$RUNNER_TEMP`) and on `/mnt`, the
+      # latency a commit's WAL flush waits for.
+      - name: The disks of the test database
+        run: |
+          echo "OS disk: $(findmnt --target "$RUNNER_TEMP" -no SOURCE,FSTYPE)"
+          echo "/mnt: $(findmnt --target /mnt -no SOURCE,FSTYPE,TARGET)"
+          docker inspect --format '{{ range .Mounts }}{{ .Source }} -> {{ .Destination }} {{ end }}' \
+            "${{ job.services.postgres.id }}"
+          swapon --show
+          grep -E '^(pswpin|pswpout) ' /proc/vmstat
+          for dir in "$RUNNER_TEMP" /mnt; do
+            seconds=$(sudo dd if=/dev/zero of="$dir/sync-probe" bs=8k count=200 oflag=dsync 2>&1 \
+              | awk -F', ' '/copied/ { print $(NF-1) + 0 }')
+            sudo rm -f "$dir/sync-probe"
+            awk -v dir="$dir" -v s="$seconds" 'BEGIN { printf "%s: 200 synchronous 8 kB writes in %.3f s, %.2f ms each\n", dir, s, s * 5 }'
+          done
       - name: The tests marked timing, one at a time
         run: |
           set +e
@@ -241,6 +275,13 @@ jobs:
           code=$?
           if [ "$code" -eq 5 ]; then exit 0; fi
           exit "$code"
+      # whether the runner swapped during the tests (its swap file shares `/mnt` with the service's data directory):
+      # the counters against those of the step "The disks of the test database"
+      - name: Swap during the tests
+        if: always()
+        run: |
+          swapon --show
+          grep -E '^(pswpin|pswpout) ' /proc/vmstat
       # the measured seconds per test file, also of a part that ran out of time: tests/platform/timing_seconds.json
       - name: Seconds per test file
         if: always()

@@ -22,7 +22,8 @@ and the legacy files whose statements about when CI runs the order of 9 December
 ADR-854), the A38 guard's code the order of 11 December changed so that the platform judges A38 itself
 (`ORDERED_A38_INLINE_FILES`, ADR-871), and the guard's configuration reader that the acceptance of ADR-695 on
 11 December extended by the key `auto_merge` with the documents whose rule that a person merges ADR-695 changed,
-`AGENTS.md` included, whose sentence the owner removed that day (`ORDERED_AUTO_MERGE_FILES`), and the guard's
+`AGENTS.md` included, whose sentence the owner removed that day, and the classes of auto-merge
+(`.github/auto-merge.json`; `ORDERED_AUTO_MERGE_FILES`), and the guard's
 classifier of a later head with the toolbox command of the reduced review that the order of 14 December added
 (`ORDERED_REDUCED_REVIEW_FILES`, ADR-1193).
 """
@@ -232,9 +233,12 @@ ORDERED_LEAN_CI_FILES = frozenset({"PASSKEY-PROTOCOL.md"})
 # ADR-695 section 8 point 4 also orders the sentences that a person merges changed where auto-merge is on: the
 # explanation of DESIGN.md section 25.18 (`docs/central-operation.md` section 15) and `docs/local-ci-v1.md` (the other
 # documents it names are in `ORDERED_CI_FILES` already). `AGENTS.md` lost its sentence that a human merges by the
-# owner's decision of 11 December on ADR-695 (the merge rule stays in `CONTRIBUTING.md`).
+# owner's decision of 11 December on ADR-695 (the merge rule stays in `CONTRIBUTING.md`). The classes of auto-merge
+# themselves (`.github/auto-merge.json`, ADR-1276) change with each new gate file of the tests class's `except` list
+# (CONTRIBUTING.md, "Auto-merge"), for example the merge assessment of ADR-1658.
 ORDERED_AUTO_MERGE_FILES = frozenset(
     {
+        ".github/auto-merge.json",
         "src/agent_cli/pr_guard_config.py",
         "tests/test_pr_guard_config.py",
         "docs/central-operation.md",

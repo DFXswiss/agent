@@ -1,0 +1,336 @@
+"""The planner of the hub's pull request orchestration (ADR-1661 §5): one view and one assessment in, intents out.
+
+`plan` replaces the side effects the A38 guard, the CI gate and the sessions carry out on GitHub today with intents
+the hub records. It is a pure function: it reads the view (`events.View`), the assessment of exactly the view's head
+(`Assessment`, the contract the decision engine fills), the chain of the repository (`routes.Chain`), what the hub
+already recorded for the pull request (`Done`) and the time; it writes nothing and calls nothing.
+
+Each intent carries a `key` that names the pull request, the head, the kind and the attempt, so recording the same
+intent twice is one record (the store refuses a second key), whatever order or how often the planner runs: a
+duplicate, a replayed or an out-of-order event yields the same keys. The intents, in the order the planner gives
+them:
+
+- nothing at all for a `tied` view (`events.fold`): two events of one second disagreed, and the planner never acts on
+  a guess; the reconciliation or a newer event decides.
+- `ci_cancel`: the runs of the head the pull request left (`View.previous_head`), and of the head of a closed or
+  merged pull request. Never for the push runs of a branch of the chain (they are the light checks themselves), and
+  never for a fork's head, whose runs the hub never started (it dispatches nothing for a fork).
+- `conflict`: GitHub reports a merge conflict for exactly the head (`View.conflict`): the base merge job of the
+  coordinator (ADR-1417, ADR-1469), once per head; nothing else is planned for that head.
+- `draft_hold`: a Ready pull request whose assessment holds it (`Assessment.holds`) goes back to draft, as the guard
+  returns a pull request to draft on a blocking failure today. A recorded hold is not repeated while the view has not
+  shown its draft yet (`Done.transition_shown`); once it has, a person's next Ready click on the same held head is
+  returned to draft again, with the next attempt.
+- `status`: the hub's explaining status `CONTEXT` on the head, with the planner's explanation, whenever it differs
+  from the one the head carries (`Done.status`); its attempt counts the head's statuses, so an explanation that
+  returns to an earlier text is a new record, and an unchanged one none.
+- `review_1`, `review_2`, `fix_review`: the review runs and their fixes the hub orders (today the coordinator's jobs,
+  ADR-1417 section 5); the session or the hub's review runner carries them out.
+- `ci_dispatch`: the light checks of the head after a clean Review 1 (ADR-902), once per head, never for a fork's
+  head (its workflow files would run with this repository's secrets) and never for a head of the chain.
+- `ci_recover`: the assessment still reports no light check run (`missing`) `CI_WAIT_SECONDS` after the dispatch was
+  carried out: one dispatch more, also when a run of the head was seen before and is gone (cancelled or deleted). A
+  second wait of `CI_WAIT_SECONDS` after the recovery was carried out asks a person (`ask`, `ci_lost`) instead of
+  dispatching again; a recovery that is recorded but not carried out yet is waited for, never asked about.
+  `ci_cancel`, `ci_dispatch`, `ci_recover` and that `ask` carry the open cycle of the view (`View.cycle`) in their
+  attempt and in their detail `cycle`: a pull request closed (its runs cancelled) and reopened on the same head gets a
+  new dispatch, recovery and cancel.
+- `ci_rerun`, `fix_checks`: a red light check of the head is re-run once when it may be re-run (ADR-1467 §2,
+  `Assessment.light_rerunnable`); `fix_checks` (the coordinator's job) follows only for a red attempt newer than that
+  re-run (`Assessment.light_red_after_rerun`), `RERUN_WAIT_SECONDS` after the re-run was carried out
+  (`Done.rerun_at`), or at once for a red run that may not be re-run. A run still going is `pending`, not `failed`.
+  Review 2 waits for green light checks, as today. An unreadable light state asks a person (`ask`,
+  `light_unreadable`).
+- `ready`: a draft whose assessment allows Ready (ADR-1298) and holds nothing.
+- `merge_request`: a Ready pull request whose assessment allows the merge, handed to the single merge executor, which
+  revalidates everything at execution. A release step goes there too, flagged `needs_person`: only a person's approval
+  or an explicit policy of the executor releases it.
+
+A GitHub write (`WRITES`) beyond the pass's `budget` is not planned but deferred (`Plan.deferred`), so a rate-limited
+pass never half-applies a transition: cancellation and holds come first, the status last.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from typing import Literal, Protocol
+
+from . import routes
+from .events import View
+
+CONTEXT = "agent/hub"
+"""The commit status context of the hub's explanation."""
+CI_WAIT_SECONDS = 600
+"""How long after a dispatch the hub waits for the first light check run before it recovers once (the 600 s CI
+coordination of the hub-only merge)."""
+RERUN_WAIT_SECONDS = 900
+"""How long after a re-run the planner waits for its result before it orders the fix (ADR-1467 `RERUN_WAIT`)."""
+
+ReviewState = Literal["missing", "clean", "defects", "invalid"]
+LightState = Literal["passed", "failed", "pending", "missing", "unreadable", "not_required"]
+IntentKind = Literal[
+    "ci_cancel",
+    "draft_hold",
+    "status",
+    "review_1",
+    "review_2",
+    "fix_review",
+    "ci_dispatch",
+    "ci_recover",
+    "ci_rerun",
+    "fix_checks",
+    "conflict",
+    "ready",
+    "merge_request",
+    "ask",
+]
+WRITES: frozenset[IntentKind] = frozenset(
+    {"ci_cancel", "draft_hold", "status", "ci_dispatch", "ci_recover", "ci_rerun", "ready"}
+)
+"""The intents that are a GitHub write of the hub; review orders, session jobs, asks and merge requests are not."""
+
+
+@dataclass(frozen=True)
+class Assessment:
+    """The decision engine's verdict on exactly one head (the consumed contract of ADR-1661 §5).
+
+    For a release step the engine reports the reviews as its release rules count them (a release pull request gets no
+    A38 review comments, so a waived run is `clean`), and `light` as the push runs of the head commit (ADR-957); a
+    repository whose trusted lifecycle names no light check for the base reports `not_required`.
+    """
+
+    head_sha: str
+    review1: ReviewState
+    review2: ReviewState
+    light: LightState
+    ready_allowed: bool
+    merge_allowed: bool
+    holds: tuple[str, ...] = ()
+    """Reasons that keep the head from Ready and the merge (a hard fail, a policy migration, a person's hold)."""
+    explanation: str = ""
+    light_rerunnable: bool = True
+    """A red light run of the head may be re-run (ADR-1467 §3: not still going, below its third attempt, not held,
+    not the failure of an older head); the engine reports a run still going as `pending`."""
+    light_red_after_rerun: bool = False
+    """The red light state comes from an attempt newer than the hub's re-run of the head."""
+
+
+@dataclass(frozen=True)
+class Done:
+    """What the hub already recorded for the pull request: the keys of its intents and the facts of its CI."""
+
+    keys: frozenset[str] = frozenset()
+    dispatched_at: datetime | None = None
+    """When the newest `ci_dispatch` or `ci_recover` of the view's head in the view's open cycle (the intent's detail
+    `cycle`) was carried out; None while none was carried out."""
+    recovered: bool = False
+    """The `ci_recover` of the view's head in the view's open cycle was carried out (not only recorded), so
+    `dispatched_at` is its time; a recorded recovery that was not carried out yet leaves it False, and its key in
+    `keys` keeps the planner from recording it again."""
+    light_seen: bool = False
+    """A light check run of the head exists (any state). The planner does not read it for the recovery: the
+    assessment's `light` decides, and a run that was seen and is gone is recovered like one that never came."""
+    rerun_at: datetime | None = None
+    """When the executor carried out the `ci_rerun` of the view's head; None while it was not carried out."""
+    transitions: int = 0
+    """How many `ready` and `draft_hold` intents the view's head got: the attempt of the next one, so a pull request
+    held back to draft and released again on the same head is marked Ready again."""
+    last_transition: Literal["ready", "draft_hold"] | None = None
+    """The kind of the newest of those intents: the planner never plans the same kind twice in a row while the view
+    has not caught up with it (`transition_shown`), so a view that still shows the state before a recorded transition
+    gets no second one."""
+    transition_shown: bool = False
+    """A view of the head showed the result of `last_transition` after it was recorded (a draft after `draft_hold`,
+    Ready after `ready`); a new transition resets it. After a shown `draft_hold`, a view that is Ready again was made
+    Ready by a person, and a held head goes back to draft once more. A shown `ready` repeats nothing: a person who
+    returns a pull request to draft restricts, and the hub never overrides a restriction."""
+    status: str | None = None
+    """The explanation the newest `status` intent of the view's head carried."""
+    status_writes: int = 0
+    """How many `status` intents the view's head got: the attempt of the next one, so an explanation that returns to
+    an earlier text is written again."""
+
+
+@dataclass(frozen=True)
+class Intent:
+    kind: IntentKind
+    key: str
+    head_sha: str
+    detail: Mapping[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Plan:
+    intents: tuple[Intent, ...]
+    deferred: tuple[Intent, ...]
+    explanation: str
+
+
+def intent_key(repo: str, number: int, head_sha: str, kind: str, attempt: str = "") -> str:
+    """The idempotency key of one intent: the same pull request, head, kind and attempt are one key."""
+    text = f"{repo}#{number}@{head_sha}:{kind}:{attempt}"
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _explain(view: View, step: routes.Step, assessment: Assessment | None) -> str:
+    """The first reason that holds, in the order of the process (the text of the status `CONTEXT`)."""
+    if view.state != "open":
+        return f"pull_{view.state}"
+    if step.kind == "off_route":
+        return step.explanation
+    if assessment is None or assessment.head_sha != view.head_sha:
+        return "assessment_pending"
+    reasons: tuple[tuple[bool, str], ...] = (
+        (bool(assessment.holds), "held:" + ",".join(sorted(assessment.holds))),
+        (view.conflict, "conflict"),
+        (assessment.review1 != "clean", f"review1_{assessment.review1}"),
+        (assessment.light not in {"passed", "not_required"}, f"light_{assessment.light}"),
+        (assessment.review2 != "clean", f"review2_{assessment.review2}"),
+        (view.draft, "ready_allowed" if assessment.ready_allowed else "ready_refused"),
+        (step.kind == "release", "release_needs_person"),
+    )
+    for applies, text in reasons:
+        if applies:
+            return text
+    return "merge_allowed" if assessment.merge_allowed else "merge_refused"
+
+
+def plan(
+    view: View,
+    assessment: Assessment | None,
+    chain: routes.Chain,
+    done: Done,
+    *,
+    now: datetime,
+    budget: int,
+) -> Plan:
+    """The intents for `view` (module docstring); `budget` is the GitHub writes this pass may still make."""
+    if view.tied:
+        return Plan((), (), "tied_awaiting_reconciliation")
+    step = routes.classify(chain, head_ref=view.head_ref, base=view.base, fork=view.fork)
+    explanation = _explain(view, step, assessment)
+    wanted: list[Intent] = []
+
+    def want(kind: IntentKind, head: str = view.head_sha, attempt: str = "", **detail: str) -> None:
+        key = intent_key(view.repo, view.number, head, kind, attempt)
+        if key not in done.keys:
+            wanted.append(Intent(kind, key, head, detail))
+
+    own_branch = not view.fork and not chain.is_long_lived(view.head_ref)
+    cycle = cycle_attempt(view)
+    if view.previous_head is not None and own_branch:
+        want("ci_cancel", view.previous_head, attempt=cycle, reason="head_moved", cycle=str(view.cycle))
+    if view.state != "open":
+        if own_branch:
+            want("ci_cancel", attempt=cycle, reason=f"pull_{view.state}", cycle=str(view.cycle))
+        return _bounded(wanted, budget, explanation)
+    if step.kind != "off_route" and assessment is not None and assessment.head_sha == view.head_sha:
+        _transitions(view, assessment, step, done=done, now=now, want=want)
+    if explanation != done.status:
+        want("status", attempt=f"{done.status_writes}:{explanation}", description=explanation)
+    return _bounded(wanted, budget, explanation)
+
+
+def cycle_attempt(view: View) -> str:
+    """The attempt component of the open cycle (`View.cycle`): empty for the first cycle, so its keys stay those of a
+    pull request that was never reopened."""
+    return "" if view.cycle == 0 else f"cycle{view.cycle}"
+
+
+def _transitions(
+    view: View, assessment: Assessment, step: routes.Step, *, done: Done, now: datetime, want: _Want
+) -> None:
+    """The intents of an open pull request on a route whose assessment names its head."""
+    if assessment.holds:
+        if not view.draft and (done.last_transition != "draft_hold" or done.transition_shown):
+            want("draft_hold", attempt=str(done.transitions), reason=",".join(sorted(assessment.holds)))
+        return
+    if view.conflict:
+        if step.kind == "ordinary":
+            want("conflict")
+        return
+    if step.kind == "ordinary":
+        _reviews_and_ci(view, assessment, done, now, want)
+    if assessment.review1 != "clean" or assessment.review2 != "clean":
+        return
+    if assessment.light not in {"passed", "not_required"}:
+        return
+    if view.draft:
+        if assessment.ready_allowed and done.last_transition != "ready":
+            want("ready", attempt=str(done.transitions))
+    elif assessment.merge_allowed:
+        want("merge_request", needs_person=str(step.needs_person).lower(), route=step.explanation)
+
+
+def _reviews_and_ci(view: View, assessment: Assessment, done: Done, now: datetime, want: _Want) -> None:
+    if assessment.review1 in {"missing", "invalid"}:
+        want("review_1", attempt=assessment.review1)
+        return
+    if assessment.review1 == "defects":
+        want("fix_review", attempt="review_1")
+        return
+    if assessment.light not in {"passed", "not_required"}:
+        _light(view, assessment, done, now, want)
+        return
+    if assessment.review2 in {"missing", "invalid"}:
+        want("review_2", attempt=assessment.review2)
+    elif assessment.review2 == "defects":
+        want("fix_review", attempt="review_2")
+
+
+def _light(view: View, assessment: Assessment, done: Done, now: datetime, want: _Want) -> None:
+    """The light checks of the head are not green: dispatch, recover, re-run, fix or ask (module docstring)."""
+    if assessment.light == "unreadable":
+        want("ask", attempt="light_unreadable", reason="light_unreadable")
+        return
+    if view.fork:
+        return
+    if assessment.light == "failed":
+        _red(view, assessment, done, now, want)
+        return
+    if assessment.light != "missing":
+        return
+    cycle = cycle_attempt(view)
+    if done.dispatched_at is None:
+        want("ci_dispatch", attempt=cycle, cycle=str(view.cycle))
+    elif now - done.dispatched_at >= timedelta(seconds=CI_WAIT_SECONDS):
+        if not done.recovered:
+            want("ci_recover", attempt=cycle, cycle=str(view.cycle))
+        else:
+            want("ask", attempt=f"ci_lost{cycle}", reason="ci_lost", cycle=str(view.cycle))
+
+
+def _red(view: View, assessment: Assessment, done: Done, now: datetime, want: _Want) -> None:
+    """A red light check: re-run once, then fix only once the re-run is red again or had its time (ADR-1467 §2)."""
+    rerun = intent_key(view.repo, view.number, view.head_sha, "ci_rerun")
+    if rerun not in done.keys:
+        want("ci_rerun" if assessment.light_rerunnable else "fix_checks")
+        return
+    if done.rerun_at is None and assessment.light_rerunnable:
+        return
+    waited = done.rerun_at is not None and now - done.rerun_at >= timedelta(seconds=RERUN_WAIT_SECONDS)
+    if assessment.light_red_after_rerun or waited or not assessment.light_rerunnable:
+        want("fix_checks")
+
+
+class _Want(Protocol):
+    """The signature of `want` in `plan`."""
+
+    def __call__(self, kind: IntentKind, head: str = ..., attempt: str = ..., **detail: str) -> None: ...
+
+
+def _bounded(wanted: list[Intent], budget: int, explanation: str) -> Plan:
+    taken: list[Intent] = []
+    deferred: list[Intent] = []
+    left = budget
+    for intent in wanted:
+        if intent.kind in WRITES:
+            if left <= 0:
+                deferred.append(intent)
+                continue
+            left -= 1
+        taken.append(intent)
+    return Plan(tuple(taken), tuple(deferred), explanation)

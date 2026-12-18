@@ -1000,6 +1000,9 @@ the task's workgroup key it holds and opens them with the key of the epoch they 
 Refused: bytes without the prefix or shorter than its header, or a key the device does not hold (`sealed_invalid`,
 `key_missing`).
 Like the conflict key the format is runner-only and has no reference in `agent_hub/crypto`.
+The hub reads only the plain head - the prefix and the epoch - of the current check version and of the newest
+successful run's state (`agent_hub.monitor.keys`), to place the monitor's session only on a device that holds those
+epochs (a device assigned later holds only the epochs from its assignment on); it never opens a part.
 
 ### 4.12 Log of a test run or work VM job **(new, KOR-43)**
 
@@ -2256,6 +2259,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   the restart prompts and dead-man messages of the self-heal and the dead-man alert (ADR-1495; `hub.monitor_message`: task, owner, channel, event, the session, the outcome, times,
   and the hub's own fixed text - the task's number, a time and fixed words such as `Monitor #1635 läuft seit 01:15 nicht mehr: die Sitzung hängt. Neustart läuft.`, never a title or any content of the monitor) and the told dead-man state (`hub.monitor.down_since`, `down_restart`, `down_ok_at`: the time of the last successful run the hub knew when it told the monitor down).
   The check script with its salt (`hub.monitor_check`, with the SHA-256 of the sealed bytes and the size of the script), the result of a run (hits with key, text and data, the note) and the state the check keeps (`hub.monitor_run`) are sealed under the workgroup key on the device; the hub stores the sealed bytes and never opens them
+  - Plain head of the sealed parts: the hub reads only the key epoch of the current check version and of the newest successful run's state (§4.11d).
   - Purpose: the schedule of the runs, which hits are new, changed or cleared, the wakes, the brakes (degraded, wake cap, cost cap, pause), the monitor of the monitors and their notices (`monitor.alert`), the notices to the owner's hosted orchestrator and when they are delivered, the restart of a failed monitor session and the dead-man alert to the owner's Telegram chats (ADR-1495)
 - Data: Milestones (ADR-1049; `hub.milestone`, `hub.milestone_pr`, `hub.milestone_task`, `hub.milestone_item`, `hub.milestone_transition`): IDs, organization, workgroup, responsible person, target day, time and zone, the computed due time, the IDs of linked tasks and of linked pull-request link rows, checklist positions, who ticked an item and when, every state and its reason codes.
   Title, goal and item texts stay sealed (`milestone.profile`, `milestone.item`)

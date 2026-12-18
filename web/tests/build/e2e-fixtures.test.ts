@@ -185,6 +185,47 @@ describe('e2e environment', () => {
     ).rejects.toThrow();
   });
 
+  it('hands a volume lane its start deadline, so it stops waiting for the other lane in time', async () => {
+    const base = join(WEB_DIR, 'node_modules', '.tmp');
+    mkdirSync(base, { recursive: true });
+    const dir = mkdtempSync(join(base, 'hub-args-'));
+    try {
+      const script = join(dir, 'hub.cjs');
+      const seen = join(dir, 'argv.json');
+      writeFileSync(
+        script,
+        `require('node:fs').writeFileSync(${JSON.stringify(seen)}, JSON.stringify(process.argv.slice(2))); process.exit(5);`,
+      );
+      const run = (options: { volumeCache?: string; readyTimeoutMs?: number }) =>
+        startHub({ python: process.execPath, script, port: 9, rootKey: 'k', ...options });
+      await expect(run({ volumeCache: '/cache', readyTimeoutMs: 1_500_000 })).rejects.toThrow('exited with 5');
+      expect(JSON.parse(readFileSync(seen, 'utf8'))).toEqual([
+        '--port',
+        '9',
+        '--root-key',
+        'k',
+        '--volume-cache',
+        '/cache',
+        '--ready-within',
+        '1500',
+      ]);
+      // without the cache there is no other lane to wait for, without a wait no deadline
+      await expect(run({ readyTimeoutMs: 1_500_000 })).rejects.toThrow('exited with 5');
+      expect(JSON.parse(readFileSync(seen, 'utf8'))).toEqual(['--port', '9', '--root-key', 'k']);
+      await expect(run({ volumeCache: '/cache' })).rejects.toThrow('exited with 5');
+      expect(JSON.parse(readFileSync(seen, 'utf8'))).toEqual([
+        '--port',
+        '9',
+        '--root-key',
+        'k',
+        '--volume-cache',
+        '/cache',
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('maps every spelling of an app source', () => {
     expect(sourcePath('../../../../web/src/main.tsx')).toBe('src/main.tsx');
     expect(sourcePath('localhost-1/assets/src/ui/x.tsx')).toBe('src/ui/x.tsx');
@@ -311,6 +352,33 @@ describe('the switch of the start page of net free in the Playwright suites', ()
     const bare = configRoute({ ok: true, json: async () => ({ rp_id: 'x' }) });
     await routes[0]!.handler(bare.route);
     expect(bare.fulfilled[0]!.json).toEqual({ rp_id: 'x', features: { [START_NET_FREE]: true } });
+  });
+
+  it('drops a read that the end of the test or a closed context cut off, and reports every other failure', async () => {
+    const { context, routes } = fakeContext();
+    await startNetFreeSwitch(context as never, () => false);
+    const failing = (message: string) => {
+      const fulfilled: unknown[] = [];
+      return {
+        fulfilled,
+        route: {
+          fetch: async () => Promise.reject(new Error(message)),
+          fulfill: async (options: unknown) => fulfilled.push(options),
+        },
+      };
+    };
+    for (const message of [
+      'route.fetch: Test ended.',
+      'route.fetch: Request context disposed.',
+      'route.fetch: Target page, context or browser has been closed',
+    ]) {
+      const cut = failing(message);
+      await expect(routes[0]!.handler(cut.route)).resolves.toBeUndefined();
+      expect(cut.fulfilled).toEqual([]);
+    }
+    const broken = failing('route.fetch: net::ERR_CONNECTION_REFUSED');
+    await expect(routes[0]!.handler(broken.route)).rejects.toThrow('ERR_CONNECTION_REFUSED');
+    await expect(routes[0]!.handler({ fetch: async () => Promise.reject('no error') })).rejects.toBe('no error');
   });
 
   it('gives every context and page of a switched browser the switch, and keeps the rest of the browser', async () => {

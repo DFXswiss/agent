@@ -126,6 +126,9 @@ export async function startHub(options: {
   const args = [options.script, '--port', String(options.port), '--root-key', options.rootKey];
   if (options.directorPort !== undefined) args.push('--director-port', String(options.directorPort));
   if (options.volumeCache !== undefined) args.push('--volume-cache', options.volumeCache);
+  // the lane stops waiting for another lane's cached data set when a restore no longer fits this wait
+  if (options.volumeCache !== undefined && options.readyTimeoutMs !== undefined)
+    args.push('--ready-within', String(options.readyTimeoutMs / 1000));
   const child = spawn(options.python, args, { stdio: ['ignore', 'inherit', 'inherit'] });
   const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()));
   const stop = async () => {

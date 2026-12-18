@@ -21,9 +21,11 @@ from agent_hub.models import access
 from agent_hub.notifications import rules
 from agent_hub.orgs.logs import platform_state
 from agent_hub.scheduler import settings
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import T0, _decide, _session
 from tests.platform.hub.models.test_access_none import _admins, _platform, _used_up
+from tests.platform.hub.quiet import quiet
 
 BOUND = 0.1
 """ADR-1191 section 1: every call within 100 ms, each single one."""
@@ -36,6 +38,8 @@ OTHERS = 200_000
 """Decisions of other organizations."""
 NOTIFICATIONS = 100_000
 """Other notifications of each admin."""
+SEEDED = ("hub.access_decision", "hub.notification", "hub.org_member")
+"""The tables `_estate` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`, CONTRIBUTING)."""
 
 _LOG = """
 INSERT INTO hub.access_decision (id, session_id, seq, org_id, device_id, trigger, kind, source, chosen, wait, reason,
@@ -116,8 +120,9 @@ def _started(keys: Keys) -> None:
 
 
 @pytest.mark.timing
-def test_the_outage_notice_answers_within_100_ms_at_production_volume(keys: Keys) -> None:
+def test_the_outage_notice_answers_within_100_ms_at_production_volume(keys: Keys, migrated_db: HubDatabase) -> None:
     admins = _estate(keys)
+    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     org = UUID(keys.org)
     served = _plan(keys, rules._SERVED, (org,))
     assert "Limit" in served, served

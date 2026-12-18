@@ -1274,6 +1274,26 @@
       "group": "settings"
     },
     {
+      "action": "workgroup.merge_grant",
+      "group": "settings"
+    },
+    {
+      "action": "workgroup.merge_grant_revoke",
+      "group": "settings"
+    },
+    {
+      "action": "org.merge_freeze",
+      "group": "settings"
+    },
+    {
+      "action": "org.merge_manager",
+      "group": "settings"
+    },
+    {
+      "action": "org.merge_manager_end",
+      "group": "settings"
+    },
+    {
       "action": "workgroup.agent_default",
       "group": "settings"
     },
@@ -1283,6 +1303,10 @@
     },
     {
       "action": "pr.auto_merge",
+      "group": "pr"
+    },
+    {
+      "action": "pr.merge_request",
       "group": "pr"
     },
     {
@@ -1299,6 +1323,22 @@
     },
     {
       "action": "read.workgroup.merge_orders",
+      "group": "read"
+    },
+    {
+      "action": "read.workgroup.merge_grants",
+      "group": "read"
+    },
+    {
+      "action": "read.workgroup.merge_requests",
+      "group": "read"
+    },
+    {
+      "action": "read.org.merge_freeze",
+      "group": "read"
+    },
+    {
+      "action": "read.org.merge_managers",
       "group": "read"
     },
     {
