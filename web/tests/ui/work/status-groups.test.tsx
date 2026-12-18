@@ -4,7 +4,7 @@
 // and back at its old one with the refusal in words; while the switch is off the groups are as before.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../../src/core/i18n';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
@@ -461,6 +461,32 @@ describe('the status groups of the task list', () => {
       nav.remove();
       if (original === undefined) delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView;
       else Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', original);
+    }
+  });
+
+  it("show the title alone as the preview's heading and the key beside the agent, as the prototype", async () => {
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn((query: string) => ({
+        matches: query === '(min-width: 1100px)' || query === '(min-width: 861px)',
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      })),
+    );
+    try {
+      const t = await workWorld();
+      serve(t);
+      await mount(t, '');
+      const preview = await screen.findByTestId('tasks.preview');
+      // the rows keep their key; the preview's heading is the title alone
+      expect(screen.getAllByTestId('tasks.row.key').length).toBeGreaterThan(0);
+      expect(
+        within(preview).getByRole('heading', { level: 2 }).querySelector('[data-testid="tasks.row.key"]'),
+      ).toBeNull();
+      // the key stands in the fact "Agent" (the prototype's `model + PROTO.id(task.id)`)
+      expect(within(preview).getByTestId('tasks.preview.key')).toHaveTextContent(/^#\d+$/);
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
 

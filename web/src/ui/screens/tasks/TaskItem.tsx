@@ -535,7 +535,8 @@ export function TaskPreview({ item }: { readonly item: TaskItemData }) {
     >
       <div className="flex min-w-0 flex-col gap-2 px-4 pb-2 pt-4">
         <h2 id={headingId} className="min-w-0 text-lg font-bold tracking-tight [overflow-wrap:anywhere]">
-          <TaskTitle title={item.title} overview={false} row={row} />
+          {/* the title alone, as the prototype's preview; the task's key stands in the fact "Agent" */}
+          <TaskTitle title={item.title} overview={false} row={row} withKey={false} />
         </h2>
         <RowState item={item} />
       </div>
@@ -630,6 +631,8 @@ function PreviewFacts({ item, className }: { readonly item: TaskItemData; readon
           titled
           handle={label?.kind !== 'handle'}
         />
+        {/* the task's key (or handle) beside the agent, as the prototype's "Agent" (`model + PROTO.id(task.id)`) */}
+        <TaskKey row={row} testId="tasks.preview.key" />
       </Fact>
       <Fact label={t('tickets.field.status')}>
         <span data-testid="tasks.row.status" data-status={taskStatus(row)}>
