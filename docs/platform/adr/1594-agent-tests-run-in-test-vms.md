@@ -15,7 +15,7 @@ Status: Proposed (2026-12-18); amends [ADR-080](080-test-runs-as-operations.md) 
 
 In the words of the order: "Owner decision: separate AI/control, Ubuntu development, short-lived test and independent CI environments.
 Owner expects one core sufficient for ~90% after offloading tests (hypothesis, not a quota)."
-KONZEPT [E-90](../KONZEPT.md#e-90) records it.
+[E-90](../KONZEPT.md#e-90) records it.
 
 ## Context
 
