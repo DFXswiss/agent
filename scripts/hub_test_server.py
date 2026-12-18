@@ -125,9 +125,16 @@ def volume_cache() -> Any:
 
 WAIT_SECONDS = 2.0
 """How often a lane waiting for another lane's seed looks for the entry."""
+STARTED = time.monotonic()
+"""When this process started: the caller's wait for the hub (`--ready-within`) runs from its spawn."""
 RESTORE_RESERVE = 240.0
 """Seconds of a lane's start deadline (`--ready-within`) kept for restoring an entry and starting the hub: a lane waits
 for another lane's entry only until `deadline - RESTORE_RESERVE`, then seeds its own data set."""
+
+
+def deadline_of(ready_within: float | None) -> float | None:
+    """The moment (on `time.monotonic`) the hub must answer: `ready_within` seconds after this process started."""
+    return None if ready_within is None else STARTED + ready_within
 
 
 def volume_data(
@@ -135,6 +142,7 @@ def volume_data(
     admin_url: str,
     signing_key: str,
     renew: Callable[[], None],
+    *,
     deadline: float | None = None,
     clock: Callable[[], float] = time.monotonic,
 ) -> tuple[str, dict[str, str]]:
@@ -146,7 +154,8 @@ def volume_data(
     `deadline` (on `clock`) is the moment the lane's hub must answer: once a restore no longer fits before it
     (`RESTORE_RESERVE`), the lane stops waiting and takes no entry any more; it returns no environment, so its device
     double seeds when the lane's first volume worker asks for the data set (`POST /volume/seed`), and that seed is not
-    stored. Waiting longer could only make the lane miss its start; the other lane's seed runs on untouched until then."""
+    stored. Waiting longer could only make the lane miss its start; the other lane's seed runs on untouched until
+    then."""
     module = volume_cache()
     name = module.key(server_major=module.server_major(admin_url))
     waiting = False
@@ -204,7 +213,6 @@ def arguments(argv: Sequence[str] | None) -> argparse.Namespace:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = arguments(argv)
-    deadline = None if args.ready_within is None else time.monotonic() + args.ready_within
     environ = dict(os.environ)
     params = admin_params(environ)
     suffix = secrets.token_hex(6)
@@ -247,7 +255,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         signing_key = secrets.token_hex(32)
         if args.volume_cache is not None:
             admin_url = make_conninfo(**{**params, "dbname": name})
-            signing_key, volume_env = volume_data(args.volume_cache, admin_url, signing_key, renew, deadline)
+            signing_key, volume_env = volume_data(
+                args.volume_cache, admin_url, signing_key, renew, deadline=deadline_of(args.ready_within)
+            )
         hub_env = {
             **base,
             "AGENT_HUB_PUBLIC_URL": f"http://localhost:{args.port}",

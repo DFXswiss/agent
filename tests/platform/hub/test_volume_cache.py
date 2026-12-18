@@ -324,7 +324,10 @@ def test_a_waiting_lane_seeds_its_own_once_a_restore_no_longer_fits_its_start(
 
     def data(deadline: float) -> tuple[str, dict[str, str]]:
         now[0] = 0.0
-        return server.volume_data(tmp_path, admin_url, "11" * 32, lambda: renewed.append(True), deadline, clock)
+        found: tuple[str, dict[str, str]] = server.volume_data(
+            tmp_path, admin_url, "11" * 32, lambda: renewed.append(True), deadline=deadline, clock=clock
+        )
+        return found
 
     # it waits while a restore would still fit, then seeds its own data set: no snapshot, no lock of its own
     assert data(server.RESTORE_RESERVE + 5) == ("11" * 32, {})
@@ -339,6 +342,9 @@ def test_a_waiting_lane_seeds_its_own_once_a_restore_no_longer_fits_its_start(
     assert now[0] == 1.0
     assert not renewed
     lock.unlink()
+    # the deadline runs from the start of the hub test server's process
+    assert server.deadline_of(None) is None
+    assert server.deadline_of(1500.0) == server.STARTED + 1500.0
 
 
 class Director:

@@ -213,7 +213,14 @@ describe('e2e environment', () => {
       await expect(run({ readyTimeoutMs: 1_500_000 })).rejects.toThrow('exited with 5');
       expect(JSON.parse(readFileSync(seen, 'utf8'))).toEqual(['--port', '9', '--root-key', 'k']);
       await expect(run({ volumeCache: '/cache' })).rejects.toThrow('exited with 5');
-      expect(JSON.parse(readFileSync(seen, 'utf8'))).toEqual(['--port', '9', '--root-key', 'k', '--volume-cache', '/cache']);
+      expect(JSON.parse(readFileSync(seen, 'utf8'))).toEqual([
+        '--port',
+        '9',
+        '--root-key',
+        'k',
+        '--volume-cache',
+        '/cache',
+      ]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
