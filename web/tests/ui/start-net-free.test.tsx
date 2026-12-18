@@ -540,6 +540,25 @@ describe('the start page of net free', () => {
   });
 });
 
+describe('the organization card of the start page', () => {
+  it('opens under a tile exactly the tasks the hub counts for it, "Finished today" with the hub filter done_today', async () => {
+    const t = await world();
+    start(t);
+    const listed = (query: string) =>
+      t.client.calls.some((call) => call.target.startsWith(`/v1/workgroups/${t.wg}/tasks?${query}`));
+    fireEvent.click(await screen.findByTestId('home.org-card.tile.waiting'));
+    expect(screen.getByTestId('home.org-card.tile.waiting')).toHaveAttribute('aria-pressed', 'true');
+    await waitFor(() => expect(listed('work_state=waiting')).toBe(true));
+    // the counters are read without `tz`: the list of "Finished today" takes the hub's UTC day, as `done_today` counts
+    fireEvent.click(screen.getByTestId('home.org-card.tile.done'));
+    await waitFor(() => expect(listed('done_today=UTC')).toBe(true));
+    expect(screen.getByTestId('home.org-card.result')).toBeInTheDocument();
+    expect(t.client.calls.some((call) => call.target.includes('situation=closed'))).toBe(false);
+    fireEvent.click(screen.getByTestId('home.org-card.clear'));
+    expect(screen.queryByTestId('home.org-card.result')).toBeNull();
+  });
+});
+
 describe('the start page of net free as the owner tidied it up (2026-12-15)', () => {
   it('shows the overview of the tasks as the hub counted them, each number a link to its sub-page, and no task', async () => {
     const t = await world();

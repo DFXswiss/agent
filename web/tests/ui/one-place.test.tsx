@@ -177,19 +177,19 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'the page "All tasks" and its scope of one workgroup – one navigation entry (`tasks`, `also`); each as a ' +
       'landing page with the first ten rows and the sub-page of the full list (ADR-796: the overview is the ' +
       'beginning of the list, not a second form of it); on Home the tasks of the task state whose tile is pressed ' +
-      '(the organization card of the DFX Work design: the same list under the hub filter `work_state`) and the ' +
+      '(the organization card of the DFX Work design: the same list under the hub filter `work_state`, "Finished today" under ' +
+      '`done_today`) and the ' +
       'reader\'s own tasks (the card "My tasks": the same list under the hub filter `mine`)',
   },
   AttentionGroup: {
     modules: [
       'src/ui/screens/home/HomeCards.tsx',
       'src/ui/screens/home/HomeScreen.tsx',
-      'src/ui/screens/home/OrgCard.tsx',
       'src/ui/screens/tasks/OverviewScreen.tsx',
     ],
     reason:
-      'Home lists open tasks by situation (HOT-53), what waits for the reader ("Waiting for you") and the tasks ' +
-      'finished today (the tile "Finished today" of the organization card); "All tasks" offers the situation ' +
+      'Home lists open tasks by situation (HOT-53) and what waits for the reader ("Waiting for you"); "All tasks" ' +
+      'offers the situation ' +
       'filter and, in board mode, the ' +
       "hub's attention.overview columns (ADR-108, E-58) – each classification shown once; a landing page shows the " +
       'first ten entries of the list its sub-page shows in full (ADR-796)',

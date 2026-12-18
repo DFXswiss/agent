@@ -6,23 +6,20 @@
 // tile; rule E-58 - the client adds nothing up). A hub of before DFX-WORK-STATES names none: every tile then shows "–".
 // A tile is a switch: pressed, the tasks of that state stand below the tiles in the same card (the hub's filter
 // `work_state`, `withWorkState`, so the rows are the tasks the hub counts for it), newest activity first, as the card
-// table of the task list; "Finished today" lists the tasks closed since the start of the reader's day (the hub's
-// attention list `situation=closed` with that `since`). A second click on the tile or "Clear" hides them.
+// table of the task list; "Finished today" lists exactly the tasks `done_today` counts (the hub's filter `done_today`
+// in the zone the counters were read in, `withDoneToday`). A second click on the tile or "Clear" hides them.
 import { useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
 import type { OrgState } from '../../../core/log/state';
 import type { Directory } from '../../../core/tasks/directory';
 import { readableWorkgroups } from '../../../core/tasks/overview';
-import { WORK_STATES, type WorkState, withWorkState } from '../../../core/tasks/workStates';
+import { WORK_STATES, type WorkState, withDoneToday, withWorkState } from '../../../core/tasks/workStates';
 import { RingMark } from '../../calm/ring';
 import { useI18n } from '../../i18n';
 import { useTaskCounts } from '../tasks/TaskCounters';
 import { TaskTable } from '../tasks/TaskTable';
 import { WORK_RING } from '../tasks/WorkStateLabel';
-import { tileList } from '../../../core/attention/tiles';
-import { useNow } from '../../countdown/useNow';
-import { AttentionGroup } from './AttentionGroup';
 import { useAcross } from './Overview';
 import '../../../core/i18n/lazy/tasks';
 
@@ -33,6 +30,11 @@ const GHOST =
 /** The word of a tile: "Finished today" for the finished tasks, else the state's word. */
 const tileLabel = (t: (key: string) => string, state: WorkState): string =>
   state === 'done' ? t('attention.overview.done') : t(`task.work-state.${state}`);
+
+/** The list key of a tile: the hub's filter `work_state`, and for "Finished today" its filter `done_today` in the zone
+ *  the counters were read in - none (`countsTarget` names no `tz`), so the hub's UTC day, as `done_today` counts it. */
+const tileFilter = (state: WorkState): string | null =>
+  state === 'done' ? withDoneToday(null, null) : withWorkState(null, state);
 
 export interface OrgCardProps {
   readonly org: string;
@@ -58,8 +60,6 @@ export function OrgCard({ org, state, userId, directory }: OrgCardProps) {
   // the hub's number of the organization's open tasks (its attention summary), never a sum of the tiles
   const open = across?.orgs.find((entry) => entry.org_id === org)?.summary.open_total ?? null;
   const name = directory.orgName ?? t('home.org.unnamed');
-  const now = useNow(true, 30_000);
-  const done = tileList('done', userId, now);
   const clear = (
     <button type="button" className={GHOST} onClick={() => setShown(null)} data-testid="home.org-card.clear">
       {t('home.org.clear')}
@@ -123,32 +123,7 @@ export function OrgCard({ org, state, userId, directory }: OrgCardProps) {
           );
         })}
       </div>
-      {shown === 'done' && (
-        // "Finished today": the tasks of the organization closed since the start of the reader's day, the hub's list
-        // `situation=closed` with that `since` (the attention list "Finished today" reads): the task list cannot
-        // filter by the time of the close (`GET /v1/workgroups/{wg}/tasks` has no such parameter)
-        <div
-          id={resultId}
-          className="flex min-w-0 flex-col border-t border-gray-200"
-          data-testid="home.org-card.result"
-        >
-          <AttentionGroup
-            org={org}
-            category={done.category}
-            filter={done.filter}
-            title={tileLabel(t, 'done')}
-            empty={t('home.org.empty')}
-            state={state}
-            userId={userId}
-            directory={directory}
-            now={now}
-            total={count('done')}
-            extra={clear}
-            table="bare"
-          />
-        </div>
-      )}
-      {shown !== null && shown !== 'done' && (
+      {shown !== null && (
         <div
           id={resultId}
           className="flex min-w-0 flex-col border-t border-gray-200"
@@ -166,7 +141,7 @@ export function OrgCard({ org, state, userId, directory }: OrgCardProps) {
               org={org}
               listId="tasks.overview"
               wgs={wgs}
-              state={withWorkState(null, shown)}
+              state={tileFilter(shown)}
               showWorkgroup
               owner
               layout="list"
