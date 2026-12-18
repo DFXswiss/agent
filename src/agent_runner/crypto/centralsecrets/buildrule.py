@@ -22,6 +22,24 @@ of the form of a commit SHA (`TAG_RESERVED`), cores that are no size of the pack
 caller passes the sizes, `vm_size.ALL_SIZES` of its side) and every other field out of form (`RULE_INVALID`).
 `conflict` is the check across the rules: one image and tag once, one image built from one repository only, and one
 branch of a repository named once.
+
+**Two kinds of rule** (ADR-538 section 4c, amendment of pull request #1632). A rule without the field `kind` is a
+**branch rule**: it builds the repository's root `Dockerfile` at every head of its branch and moves its channel tag
+`tag`, as described above; it is unchanged and stays the default. A rule with `kind` `external` is an **external
+image rule**: it builds an image of a third party's source from a recipe kept in the rule's repository, pinned and
+immutable. Its fields (`EXTERNAL_NAMES`) are those of a branch rule without `tag`, plus:
+
+- `path` - the recipe directory in the repository (`PATH_RE`; it holds `Dockerfile` and `build.conf`);
+- `sources` - the allowlist of the source repositories' git URLs (`SOURCE_RE`, `https` only, no credential, no query,
+  at most `MAX_SOURCES`, each once): the `REPO` of `build.conf` must be one of them;
+- `fail_on` - the lowest severity of a finding of the vulnerability scan that refuses the image (`SEVERITIES`; the CLI's
+  default `critical`);
+- `signing` - the name of the `image_signing` central secret the executor signs the image's digest with.
+
+An external rule writes no channel tag: its tags are the immutable revision tags `<TAG>-<sha8>-r<REVISION>` of its
+`build.conf` (`agent_runner.central.external`), never `latest` and never written again with another digest. Across the
+rules, an image is built by one kind only: an external rule's image is named by no other rule, and two external rules
+of one repository and branch name different recipe directories.
 """
 
 from __future__ import annotations
@@ -83,6 +101,26 @@ RULE_INVALID, BRANCH_PRODUCTION, TAG_RESERVED, SIZE_INVALID, CONFLICT = (
     "build_rule_conflict",
 )
 """The codes of `rule_refusal` and `conflict`."""
+EXTERNAL = "external"
+"""The `kind` of an external image rule (module docstring); a rule without `kind` is a branch rule."""
+EXTERNAL_NAMES = (RULE_NAMES - {"tag"}) | {"kind", "path", "sources", "fail_on", "signing"}
+PATH_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}(/[A-Za-z0-9][A-Za-z0-9._-]{0,99}){0,9}$")
+"""The recipe directory of an external rule: segments that start with a letter or digit, never `..`."""
+SOURCE_RE = re.compile(
+    r"^https://[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+"
+    r"(?:/[A-Za-z0-9][A-Za-z0-9._-]{0,99}){2,5}$"
+)
+"""A source repository's git URL of an external rule: `https`, a host without port or credential, two to five path
+segments that start with a letter or digit, no query and no fragment."""
+MAX_SOURCES = 16
+SEVERITIES = ("low", "medium", "high", "critical")
+"""The severities of a scan's finding, lowest first; `fail_on` names one of them."""
+FAIL_ON_DEFAULT = "critical"
+
+
+def kind_of(rule: Mapping[str, Any]) -> str:
+    """`external` for an external image rule, `branch` for every other rule (module docstring)."""
+    return EXTERNAL if rule.get("kind") == EXTERNAL else "branch"
 
 
 def _matches(value: object, *patterns: re.Pattern[str]) -> bool:
@@ -128,14 +166,33 @@ def _fields_fit(data: Mapping[str, Any]) -> bool:
     )
 
 
+def _external_fit(data: Mapping[str, Any]) -> bool:
+    """The fields only an external rule has (module docstring): the recipe directory, the sources, the severity and the
+    signing record's name."""
+    path, sources = data["path"], data["sources"]
+    return (
+        _matches(path, PATH_RE)
+        and ".." not in str(path)
+        and isinstance(sources, list)
+        and 1 <= len(sources) <= MAX_SOURCES
+        and all(_matches(source, SOURCE_RE) and ".." not in str(source) for source in sources)
+        and len(set(sources)) == len(sources)
+        and data["fail_on"] in SEVERITIES
+        and _matches(data["signing"], NAME_RE)
+    )
+
+
 def rule_refusal(rule: object, sizes: Collection[int]) -> str | None:
     """The code a rule is refused with (module docstring), None for a rule that may be built; `sizes` are the cores of
     the package catalogue."""
-    if not isinstance(rule, Mapping) or set(rule) != RULE_NAMES:
+    if not isinstance(rule, Mapping):
         return RULE_INVALID
     data = cast(Mapping[str, Any], rule)
-    found = _branch_refusal(data["branch"]) or _tag_refusal(data["tag"])
-    if found is None and not _fields_fit(data):
+    external = "kind" in data
+    if set(data) != (EXTERNAL_NAMES if external else RULE_NAMES) or (external and data["kind"] != EXTERNAL):
+        return RULE_INVALID
+    found = _branch_refusal(data["branch"]) or (None if external else _tag_refusal(data["tag"]))
+    if found is None and (not _fields_fit(data) or (external and not _external_fit(data))):
         found = RULE_INVALID
     cpus = data["cpus"]
     if found is None and (isinstance(cpus, bool) or not isinstance(cpus, int) or cpus not in sizes):
@@ -143,17 +200,25 @@ def rule_refusal(rule: object, sizes: Collection[int]) -> str | None:
     return found
 
 
+def _clashes(rule: Mapping[str, Any], other: Mapping[str, Any]) -> bool:
+    """Two rules in force that may not stand together (`conflict`)."""
+    same_repo = str(other["repo"]).casefold() == str(rule["repo"]).casefold()
+    same_branch = bool(same_repo and other["branch"] == rule["branch"])
+    kinds = (kind_of(rule), kind_of(other))
+    if other["image"] == rule["image"] and (
+        not same_repo or kinds != ("branch", "branch") or other["tag"] == rule["tag"]
+    ):  # one image from one repository, of one kind; a branch rule's image and tag once, an external image once
+        return True
+    if kinds == ("branch", "branch"):
+        return same_branch
+    return bool(same_branch and kinds == (EXTERNAL, EXTERNAL) and other["path"] == rule["path"])
+
+
 def conflict(rule: Mapping[str, Any], others: Iterable[Mapping[str, Any]]) -> str | None:
     """`CONFLICT` when one of the other rules in force names the same image and tag, the same image from another
-    repository, or the same branch of the same repository (module docstring); None otherwise."""
-    for other in others:
-        same_repo = other["repo"].casefold() == rule["repo"].casefold()
-        same_image = other["image"] == rule["image"]
-        if (same_image and (other["tag"] == rule["tag"] or not same_repo)) or (
-            same_repo and other["branch"] == rule["branch"]
-        ):
-            return CONFLICT
-    return None
+    repository or of another kind, the same branch of the same repository (two branch rules), or the same recipe
+    directory of the same branch (two external rules; module docstring); None otherwise."""
+    return CONFLICT if any(_clashes(rule, other) for other in others) else None
 
 
 def check_fields(fields: Mapping[str, Any]) -> dict[str, Any]:

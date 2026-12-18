@@ -40,14 +40,16 @@ def test_every_token_of_a_fully_configured_runner_fits() -> None:
         runner_ws.OAUTH_APP,
         runner_ws.OPERATOR_GITHUB,
         runner_ws.CI_CHECKS,
+        runner_ws.CENTRAL_BUILD,
         runner_ws.PROGRAM_LOGIN,
         *runner_ws.RELAY_FEATURES,
         *runner_ws.CENTRAL_FEATURES,
         *runner_ws.RUNTIME_FEATURES.values(),
     )
     # capacity.move (ADR-1284), review.once (ADR-1145), subagent.retry (the owner's order of 2026-12-15),
-    # code.runner_outdated (agent_hub.compat.KNOWS_CODE) and central.revocation (ADR-538 P4)
-    assert len(announced) == 44
+    # code.runner_outdated (agent_hub.compat.KNOWS_CODE), central.revocation (ADR-538 P4) and ci.central_build (the
+    # device's end of the archive channel, D-538-6)
+    assert len(announced) == 45
     assert len(set(announced)) == len(announced) < features.MAX_FEATURES
     assert features.parse_features(",".join(announced)) == tuple(sorted(announced))
     assert features.CI_CHECKS in announced

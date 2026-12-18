@@ -53,7 +53,10 @@ Commands (entries they append):
 - `secret --kind K ...` (ADR-538 sections 4c and 5): appends nothing; seals one of the operator's secrets to every
   central executor (`put_secret`);
 - `build-rule --label L ...` (ADR-538 section 4c point 1): appends nothing; signs and stores one version of a build
-  rule of the image builds (`put_build_rule`);
+  rule of the image builds (`put_build_rule`), a branch rule or with `--kind external` an external image rule
+  (`--path`, `--source` once per allowed source, `--fail-on`, `--signing`, amendment of #1632);
+- `central-builds`: appends nothing; lists the newest image every external rule published with its signed digest and
+  revision tag (`published` of `GET /v1/platform/build-rules`, `show_published`);
 - `waiting`: appends nothing; lists the workgroups whose tasks wait for the operator (`GET /v1/platform/waiting`,
   ADR-075 section 7): a device the operator must provide, or - ADR-079 - credit (`credit_exhausted`): organization,
   workgroup, reason, number of tasks, oldest, and whether the organization has platform access.
@@ -566,6 +569,7 @@ SECRET_KINDS = {
     "pool": "operator_subscription",
     "registry": secretformat.REGISTRY_TOKEN,
     "github-app": secretformat.GITHUB_APP,
+    "image-signing": secretformat.IMAGE_SIGNING,
 }
 """The `--kind` of `secret` and the kind of the central secret (ADR-538 sections 4c and 5)."""
 NAMED_KINDS = frozenset(kind for kind, name in secretformat.KINDS.items() if name is None)
@@ -596,6 +600,20 @@ RULE_OPTIONS: tuple[tuple[str, Callable[[str], Any], str], ...] = (
 )
 """The options of `build-rule` (ADR-538 section 4c point 1); all but the last two are required unless `--remove`."""
 RULE_DEFAULTS = {"timeout_seconds": buildrule.TIMEOUT_DEFAULT, "max_bytes": buildrule.MAX_BYTES_DEFAULT}
+EXTERNAL_OPTIONS: tuple[tuple[str, Callable[[str], Any], str], ...] = (
+    ("--path", str, "--kind external: the recipe directory (Dockerfile and build.conf) in the repository"),
+    (
+        "--fail-on",
+        str,
+        f"--kind external: the lowest severity of a finding that refuses the image (default "
+        f"{buildrule.FAIL_ON_DEFAULT})",
+    ),
+    ("--signing", str, "--kind external: the name of the image-signing record the digest is signed with"),
+)
+"""The options of `build-rule --kind external` besides `--source` (amendment of #1632); `--tag` is not taken."""
+EXTERNAL_DEFAULTS = {"fail_on": buildrule.FAIL_ON_DEFAULT}
+MAX_SIGNING_KEY_BYTES = 1024
+"""What `--kind image-signing` reads at most: an ECDSA P-256 key in PKCS#8 PEM form (`secretformat.signing_key`)."""
 STDIN = "-"
 """`--file -`: the secret is read from standard input."""
 MAX_SECRET_BYTES = 4096
@@ -654,6 +672,16 @@ def key_value(file: str) -> str:
     return found
 
 
+def signing_key_value(file: str) -> str:
+    """The private key of an image-signing record in PEM form from a file or from standard input (`--file -`), never
+    echoed; anything but an unencrypted ECDSA P-256 key in PKCS#8 form is refused (`secret_invalid`)."""
+    data = _secret_bytes(file, MAX_SIGNING_KEY_BYTES)
+    found = None if len(data) > MAX_SIGNING_KEY_BYTES else secretformat.pem(data.decode("ascii", errors="replace"))
+    if found is None or secretformat.signing_key(found) is None:
+        raise Refused("secret_invalid")
+    return found
+
+
 def _kind_options(kind: str, args: argparse.Namespace) -> None:
     """The options of one kind (`KIND_OPTIONS`): only with that kind, and all of them unless `--remove`."""
     for other, names in KIND_OPTIONS.items():
@@ -675,6 +703,8 @@ def secret_body(kind: str, args: argparse.Namespace) -> dict[str, object]:
         return {"secret": None}
     if kind == secretformat.GITHUB_APP:
         return {"secret": key_value(args.file), "app_id": args.app_id}
+    if kind == secretformat.IMAGE_SIGNING:
+        return {"secret": signing_key_value(args.file)}
     body: dict[str, object] = {"secret": secret_value(args.file)}
     if kind == secretformat.REGISTRY_TOKEN:
         body.update({"username": args.username, "token_host": args.token_host})
@@ -723,15 +753,16 @@ def put_secret(operator: Operator, args: argparse.Namespace, out: TextIO) -> Non
     """`secret`: import one of the operator's secrets sealed to every central executor (ADR-538 sections 2, 4c and 5):
     the platform key, the management key of the DFX key issuer, a token of the operator's pool (`--name` its label,
     `--owner` the operator's account its `use: pool` record belongs to), the token of a registry (`--name` its host,
-    `--username`, `--token-host`) or the private key of a GitHub App (`--name` its slug, `--app-id`); `--remove` ends
-    it. A token or a key is read only from `--file`, `-` for standard input, never from an argument, and a body that
-    does not fit is refused before anything is sealed (`secretformat.body_refusal`). Repeating it writes a new version;
-    after a new central executor is named it seals the newest value for it as well."""
+    `--username`, `--token-host`), the private key of a GitHub App (`--name` its slug, `--app-id`) or the image signing
+    key of the external image rules (`--name` the rules' `signing`, an ECDSA P-256 key in PKCS#8 PEM form); `--remove`
+    ends it. A token or a key is read only from `--file`, `-` for standard input, never from an argument, and a body
+    that does not fit is refused before anything is sealed (`secretformat.body_refusal`). Repeating it writes a new
+    version; after a new central executor is named it seals the newest value for it as well."""
     kind = SECRET_KINDS[args.kind]
     if (kind == "operator_subscription") != (args.owner is not None):
         raise UsageError("--owner with --kind pool only, and then required")
     if (kind in NAMED_KINDS) != (args.name is not None):
-        raise UsageError("--name with --kind pool, registry and github-app only, and then required")
+        raise UsageError("--name with --kind pool, registry, github-app and image-signing only, and then required")
     _kind_options(kind, args)
     if args.remove == (args.file is not None):
         raise UsageError("exactly one of --file and --remove")
@@ -741,7 +772,7 @@ def put_secret(operator: Operator, args: argparse.Namespace, out: TextIO) -> Non
     ):
         raise Refused("name_invalid")
     body = secret_body(kind, args)
-    if kind in KIND_OPTIONS:
+    if kind in secretformat.BUILD_KINDS:
         refusal = secretformat.body_refusal(kind, body)
         if refusal is not None:
             body.clear()
@@ -753,18 +784,35 @@ def put_secret(operator: Operator, args: argparse.Namespace, out: TextIO) -> Non
     print(f"secret {kind} {name} version {version}: {' '.join(results)}", file=out)
 
 
+def _option_names(options: Sequence[tuple[str, Any, str]]) -> list[str]:
+    return [flag[2:].replace("-", "_") for flag, _type, _text in options]
+
+
 def rule_of(args: argparse.Namespace) -> dict[str, Any] | None:
-    """The rule of `build-rule` (`RULE_OPTIONS`), None with `--remove`."""
-    names = [flag[2:].replace("-", "_") for flag, _type, _text in RULE_OPTIONS]
-    given = [name for name in names if getattr(args, name) is not None]
+    """The rule of `build-rule` (`RULE_OPTIONS`; with `--kind external` without `--tag` and with `EXTERNAL_OPTIONS`
+    and `--source`), None with `--remove`."""
+    external = getattr(args, "kind", None) == buildrule.EXTERNAL
+    names = [name for name in _option_names(RULE_OPTIONS) if not (external and name == "tag")]
+    extra = _option_names(EXTERNAL_OPTIONS)
+    given = [name for name in names + extra + ["sources"] if getattr(args, name, None) is not None]
     if args.remove:
-        if given:
+        if given or getattr(args, "kind", None) is not None:
             raise UsageError("--remove takes only --label")
         return None
-    missing = [name for name in names if name not in RULE_DEFAULTS and name not in given]
+    if external and getattr(args, "tag", None) is not None:
+        raise UsageError("--kind external takes no --tag: its tags are the revision tags of its build.conf")
+    if not external and any(name in given for name in [*extra, "sources"]):
+        raise UsageError("--path, --source, --fail-on and --signing only with --kind external")
+    wanted = names + ([*extra, "sources"] if external else [])
+    defaults = {**RULE_DEFAULTS, **(EXTERNAL_DEFAULTS if external else {})}
+    missing = [name for name in wanted if name not in defaults and name not in given]
     if missing:
-        raise UsageError("build-rule needs " + ", ".join("--" + name.replace("_", "-") for name in missing))
-    return {name: getattr(args, name) if getattr(args, name) is not None else RULE_DEFAULTS[name] for name in names}
+        flags = ["--source" if name == "sources" else "--" + name.replace("_", "-") for name in missing]
+        raise UsageError("build-rule needs " + ", ".join(flags))
+    rule = {name: getattr(args, name) if getattr(args, name, None) is not None else defaults[name] for name in wanted}
+    if external:
+        rule["kind"] = buildrule.EXTERNAL
+    return rule
 
 
 def put_build_rule(operator: Operator, args: argparse.Namespace, out: TextIO) -> None:
@@ -799,6 +847,20 @@ def put_build_rule(operator: Operator, args: argparse.Namespace, out: TextIO) ->
     print(f"build-rule {args.label} version {fields['version']}: {answer['result']}{reason}", file=out)
     if answer["result"] == "refused":
         raise Refused(str(answer["reason"]))
+
+
+def show_published(operator: Operator, out: TextIO) -> None:
+    """Print the newest image every external rule published, one line each: its label, the image with its signed
+    digest (the reference a consumer pins), the revision tag and the head of the recipe it was built from."""
+    images = list(operator.request("GET", "/v1/platform/build-rules").get("published", []))
+    if not images:
+        print("no external image published", file=out)
+    for image in images:
+        print(
+            f"{image['label']} {image['image']}@{image['digest']} tag {image['tag']} head {image['head']}"
+            f" at {image['at']}",
+            file=out,
+        )
 
 
 def show_waiting(operator: Operator, out: TextIO) -> None:
@@ -908,7 +970,7 @@ def dispatch(args: argparse.Namespace, http: httpx.Client | None, clock: Clock, 
         simple(operator, {"type": "platform_policy", "name": args.name, "on": args.value == "on"}, out)
     elif command == "grant-operator-subscriptions":
         simple(operator, {"type": "org_operator_subscriptions", "org": args.org, "granted": not args.revoke}, out)
-    elif command in ("central", "secret", "build-rule"):
+    elif command in ("central", "secret", "build-rule", "central-builds"):
         central_command(operator, args, out)
     else:
         roles(operator, args, out)
@@ -916,11 +978,13 @@ def dispatch(args: argparse.Namespace, http: httpx.Client | None, clock: Clock, 
 
 
 def central_command(operator: Operator, args: argparse.Namespace, out: TextIO) -> None:
-    """`central`, `secret` and `build-rule` (ADR-538 sections 1, 4c and 5)."""
+    """`central`, `secret`, `build-rule` and `central-builds` (ADR-538 sections 1, 4c and 5)."""
     if args.platform_command == "central":
         certify_central(operator, args.device, out)
     elif args.platform_command == "build-rule":
         put_build_rule(operator, args, out)
+    elif args.platform_command == "central-builds":
+        show_published(operator, out)
     else:
         put_secret(operator, args, out)
 
@@ -978,8 +1042,18 @@ def _rule_command(rules: argparse.ArgumentParser) -> None:
     """The arguments of `build-rule` (`put_build_rule`)."""
     rules.add_argument("--label", required=True, help="the operator's name of the rule")
     rules.add_argument("--remove", action="store_true", help="end the rule")
-    for flag, value_type, text in RULE_OPTIONS:
+    rules.add_argument(
+        "--kind", choices=[buildrule.EXTERNAL], default=None, help="external: an external image rule (default: branch)"
+    )
+    for flag, value_type, text in RULE_OPTIONS + EXTERNAL_OPTIONS:
         rules.add_argument(flag, type=value_type, default=None, help=text)
+    rules.add_argument(
+        "--source",
+        dest="sources",
+        action="append",
+        default=None,
+        help="--kind external: an allowed source repository's git URL (https), once per source",
+    )
 
 
 def register(subparsers: argparse._SubParsersAction[Any]) -> None:
@@ -1011,6 +1085,7 @@ def register(subparsers: argparse._SubParsersAction[Any]) -> None:
     named = command("support-name", "set the display name of a support person (ADR-096)")
     named.add_argument("--user", type=uuid_text, required=True)
     named.add_argument("--name", required=True)
+    command("central-builds", "list the signed digest of the newest image of every external image rule")
     command("waiting", "list the organizations and workgroups whose tasks wait for the operator (device, credit)")
     command("settings", "print the switches and the operator-subscription list of the verified platform log")
     policy = command("set-policy", "turn a switch of the platform log on or off (ADR-079)")

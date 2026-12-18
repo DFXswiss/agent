@@ -346,7 +346,9 @@ def test_a_placed_build_whose_fixed_task_lost_its_main_sessions_ends_no_owner(
         assert _last_audit(connection)["reason"] == "no_owner"
 
 
+@pytest.mark.parametrize("digest", [False, True])
 def test_the_steps_the_placement_and_the_reports(
+    digest: bool,
     desk: Desk,
     executor: Actor,
     *,
@@ -386,6 +388,7 @@ def test_the_steps_the_placement_and_the_reports(
             "org_id": ORG_ID,
             "wg_id": WG_ID,
             "session_id": SESSION_ID,  # the newest main session of the fixed task, never a subagent's
+            "kind": "branch",  # the fixed command of a branch rule
             "cpus": 4,
             "timeout_seconds": 3600,
             "max_bytes": 8 * 1024**3,
@@ -405,13 +408,41 @@ def test_the_steps_the_placement_and_the_reports(
         assert (order["step"], order["device"], order["size"], order["sha256"]) == ("publish", runner.id, 9, "c" * 64)
         store.step_report(connection, me, build, step="publish", outcome="received", reason=None, now=now)
         assert store.device_orders(connection, UUID(runner.id)) == []
-        store.step_report(connection, me, build, step="publish", outcome="published", reason=None, now=now)
+        if not digest:
+            store.step_report(connection, me, build, step="publish", outcome="published", reason=None, now=now)
+            assert store.published(connection) == {"published": []}  # a branch rule's image names no digest
+        else:  # an external rule's image: its signed digest and revision tag, both or neither
+            tagged = {"digest": "sha256:" + "d" * 64, "tag": "0.28.3-a2732768-r1"}
+            alone = store.step_report(  # a digest without its tag does not fit: nothing changes
+                connection,
+                me,
+                build,
+                step="publish",
+                outcome="published",
+                reason=None,
+                now=now,
+                digest=tagged["digest"],
+            )
+            assert alone == {"state": "publish"}
+            store.step_report(
+                connection, me, build, step="publish", outcome="published", reason=None, now=now, **tagged
+            )
+            [image] = store.published(connection)["published"]
+            assert (image["label"], image["digest"], image["tag"], image["head"]) == (
+                "api-beta",
+                tagged["digest"],
+                tagged["tag"],
+                HEAD,
+            )
         assert _rows(connection)[-1] == ("published", None, 8)
         ended = connection.execute(
             "SELECT detail FROM hub.audit WHERE action = 'central_build.state' ORDER BY seq DESC LIMIT 1"
         ).fetchone()
         assert ended is not None
-        assert ended[0] == {"build_id": build, "label": "api-beta", "state": "published", "reason": None}
+        expected = {"build_id": build, "label": "api-beta", "state": "published", "reason": None}
+        if digest:
+            expected.update({"digest": "sha256:" + "d" * 64, "tag": "0.28.3-a2732768-r1"})
+        assert ended[0] == expected
 
 
 def test_no_device_with_room_keeps_the_build_placing(

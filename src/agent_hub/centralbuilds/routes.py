@@ -9,7 +9,11 @@
 
 Both answer `{state}`, the build's state after the report (`agent_hub.centralbuilds.store`), `404 not_found` for a
 build that is not the caller's; the build's executor and device are told to read their desired state (`reconcile`) -
-except after `unreachable`, whose step the job orders again at its next poll.
+except after `unreachable`, whose step the job orders again at its next poll. The step `publish` of an external rule
+reports `published` with `digest` and `tag`: the signed manifest digest and the immutable revision tag it wrote.
+
+The newest image every external rule published, with its digest and revision tag, is listed with the build rules
+(`GET /v1/platform/build-rules`, field `published`, `store.published`).
 """
 
 from __future__ import annotations
@@ -41,8 +45,12 @@ class Closed(BaseModel):
 
 
 class StepReport(Closed):
+    """`digest` and `tag` only with `published` of an external rule, both or neither (`loop.on_step`)."""
+
     build_id: Annotated[StrictStr, Field(pattern=UUID_PATTERN)]
     step: Literal["judge", "fetch", "publish"]
+    digest: Annotated[StrictStr, Field(pattern=r"^sha256:[0-9a-f]{64}$")] | None = None
+    tag: Annotated[StrictStr, Field(pattern=r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$")] | None = None
     outcome: Literal[
         "build",
         "unchanged",
@@ -94,7 +102,15 @@ async def post_step(context: Context, principal: ActiveDevice, body: StepReport)
     return await _run(
         context,
         lambda connection: store.step_report(
-            connection, executor, body.build_id, step=body.step, outcome=body.outcome, reason=body.reason, now=now
+            connection,
+            executor,
+            body.build_id,
+            step=body.step,
+            outcome=body.outcome,
+            reason=body.reason,
+            now=now,
+            digest=body.digest,
+            tag=body.tag,
         ),
         body.build_id,
         tell=body.outcome != "unreachable",  # the step is ordered again at the job's next poll, not at once

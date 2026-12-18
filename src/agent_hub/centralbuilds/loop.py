@@ -15,8 +15,9 @@ and what happened, without a database, so every rule of the section is one funct
   waits and is judged once the first ended).
 - `on_step` - the executor reported a step: `judge` ends `unchanged` or `retagged`, or goes on to `fetch`; `fetch`
   goes on to `placing`; `publish` takes the image archive (`received`, then `publish`) and ends `published` or
-  `failed`. `head_moved` ends any step `superseded`; `unreachable` (a GitHub or registry call that did not answer)
-  keeps the step with that reason and orders nothing new; `error` ends it with the executor's reason.
+  `failed`; `published` of an external rule keeps the signed digest and the revision tag the executor names.
+  `head_moved` ends any step `superseded`; `unreachable` (a GitHub or registry call that did not answer) keeps the
+  step with that reason and orders nothing new; `error` ends it with the executor's reason.
 - `retry` - the job's next pass orders a step reported `unreachable` again (its next attempt), at most `MAX_RETRIES`
   times per head; the report after the last one ends the build `error` with `unreachable`.
 - `place` - a build `placing` is placed on a runner device (`building`), at most `MAX_PLACEMENTS` times per head.
@@ -110,6 +111,10 @@ class Build:
     retries: int = 0
     size: int | None = None
     sha256: str | None = None
+    digest: str | None = None
+    """The signed manifest digest an external rule's build published (`on_step`), None for every other row."""
+    tag: str | None = None
+    """The immutable revision tag an external rule's build wrote with `digest`."""
 
     @property
     def step(self) -> str | None:
@@ -167,10 +172,22 @@ def start(build: Build, executor: str | None, others: list[Build]) -> Build | No
     return replace(build, state=JUDGE, executor=executor, reason=None)
 
 
-def on_step(build: Build, step: str, outcome: str, reason: str | None = None) -> Build | None:  # noqa: PLR0911 - one return per outcome
-    """The executor's report of `step` (module docstring); None when it does not fit the build's state."""
-    if build.step != step:
+def on_step(  # noqa: PLR0911 - one return per outcome
+    build: Build,
+    step: str,
+    outcome: str,
+    reason: str | None = None,
+    *,
+    digest: str | None = None,
+    tag: str | None = None,
+) -> Build | None:
+    """The executor's report of `step` (module docstring); None when it does not fit the build's state. `published` of
+    an external rule names the signed digest and the revision tag the executor wrote (both or neither); the row keeps
+    them, so the hub lists the digest a consumer pins."""
+    if build.step != step or (digest is None) != (tag is None) or (digest is not None and outcome != PUBLISHED):
         return None
+    if digest is not None:  # `published` of the step `publish` (checked above)
+        return replace(build, state=PUBLISHED, reason=None, digest=digest, tag=tag)
     if outcome == HEAD_MOVED:
         return ended(build, SUPERSEDED, HEAD_MOVED)
     if outcome == UNREACHABLE:

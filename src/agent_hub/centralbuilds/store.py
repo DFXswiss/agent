@@ -38,8 +38,13 @@ the newest signed item of every rule, removed ones included, in `central.build_r
 executor verifies them and judges a rule's conflict with the other rules against that set, so a removal or a new
 version it was never ordered for still reaches it. The device reads its
 builds in `central_builds` (`device_orders`): the build, the executor and its archive channel, the rule's fixed task
-with its organization, workgroup and main session (`with_owners`), the cores, the time limit, the size limit, the
-head and the placement - no repository, branch, image or tag.
+with its organization, workgroup and main session (`with_owners`), the kind of the rule (which fixed build command
+runs), the cores, the time limit, the size limit, the head and the placement - no repository, branch, path, image or
+tag.
+
+**Published images** (`published`): the newest `published` row of every external rule with the signed digest and the
+revision tag the executor reported (ADR-538 section 4c, amendment of #1632), which `GET /v1/platform/build-rules`
+lists for the operator next to the rules (`published`), so a consumer pins exactly that digest.
 
 **Reports** (`step_report`, `device_report`): only from the build's executor (a step) or the build's device; a report
 that does not fit the build's state changes nothing. Every row the hub appends writes the audit row
@@ -59,6 +64,7 @@ import psycopg
 
 from agent_hub.audit import recorder
 from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.central import buildrule
 from agent_hub.central import store as central
 from agent_hub.centralbuilds import loop, seams
 from agent_hub.crypto.ids import uuid7
@@ -83,7 +89,8 @@ LOCK = 538_0005
 LOG = logging.getLogger("agent_hub.centralbuilds")
 NOT_FOUND = "not_found"
 COLUMNS = (
-    "id, rule_id, version, label, image, head, state, reason, executor_id, device_id, placements, retries, size, sha256"
+    "id, rule_id, version, label, image, head, state, reason, executor_id, device_id, placements, retries, size,"
+    " sha256, digest, tag"
 )
 NEWEST = (
     f"SELECT b.* FROM unnest(%s::uuid[]) AS r(id) CROSS JOIN LATERAL (SELECT {COLUMNS} FROM hub.central_build"
@@ -94,7 +101,7 @@ of the rule's newest build (`loop.on_head`)."""
 BUILD = f"SELECT {COLUMNS} FROM hub.central_build WHERE id = %s ORDER BY seq DESC LIMIT 1"
 INSERT = (
     f"INSERT INTO hub.central_build ({COLUMNS}, seq, at)"
-    " SELECT %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
+    " SELECT %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
     " coalesce(max(seq), 0) + 1, %s FROM hub.central_build WHERE id = %s"
 )
 LAST_READ = (
@@ -181,6 +188,8 @@ def _build(row: tuple[Any, ...]) -> loop.Build:
         retries=int(row[11]),
         size=None if row[12] is None else int(row[12]),
         sha256=row[13],
+        digest=row[14],
+        tag=row[15],
     )
 
 
@@ -216,6 +225,8 @@ def append(connection: Connection, build: loop.Build, now: datetime, reporter: U
         build.retries,
         build.size,
         build.sha256,
+        build.digest,
+        build.tag,
     )
     connection.execute(INSERT, (*values, now, build.id))
     detail: dict[str, str | int | bool | None] = {
@@ -224,6 +235,8 @@ def append(connection: Connection, build: loop.Build, now: datetime, reporter: U
         "state": build.state,
         "reason": build.reason,
     }
+    if build.digest is not None and build.tag is not None:  # the image an external rule published: a consumer pins it
+        detail.update({"digest": build.digest, "tag": build.tag})
     kind = "hub" if reporter is None else "device"
     row = AuditRow(at=now, actor_kind=kind, action=AUDIT, result="ok", device_id=reporter, detail=detail)
     append_audit(connection, row)
@@ -605,6 +618,9 @@ def device_orders(connection: Connection, device: UUID) -> list[dict[str, Any]]:
                 "executor": executor,
                 "channel": channels[executor],
                 "task_id": str(rule["task"]),
+                # the fixed command the device runs: the root `Dockerfile` of a branch rule, or the recipe's of an
+                # external rule (`agent_runner.ci.build.external_command`); never the repository or the recipe's path
+                "kind": buildrule.kind_of(rule),
                 "cpus": int(rule["cpus"]),
                 "timeout_seconds": int(rule["timeout_seconds"]),
                 "max_bytes": int(rule["max_bytes"]),
@@ -640,6 +656,35 @@ def with_owners(connection: Connection, orders: list[dict[str, Any]]) -> list[di
     return [{**order, **found[order["task_id"]]} for order in orders if order["task_id"] in found]
 
 
+# -- the published images --------------------------------------------------------------------------------------------
+
+PUBLISHED_ROWS = (
+    "SELECT DISTINCT ON (rule_id) rule_id, label, image, head, digest, tag, at FROM hub.central_build"
+    " WHERE state = 'published' AND digest IS NOT NULL ORDER BY rule_id, n DESC LIMIT %s"
+)
+"""The newest published image of every external rule (`published`)."""
+PUBLISHED_LIMIT = 500
+
+
+def published(connection: Connection) -> dict[str, Any]:
+    """The newest image every external rule published, by label (module docstring, **Published images**): `{label,
+    rule_id, image, head, digest, tag, at}`, the digest the executor signed and read back after the push."""
+    rows = connection.execute(PUBLISHED_ROWS, (PUBLISHED_LIMIT,)).fetchall()
+    images = [
+        {
+            "rule_id": str(row[0]),
+            "label": str(row[1]),
+            "image": str(row[2]),
+            "head": str(row[3]),
+            "digest": str(row[4]),
+            "tag": str(row[5]),
+            "at": cast(datetime, row[6]).strftime("%Y-%m-%dT%H:%M:%S.") + f"{row[6].microsecond // 1000:03d}Z",
+        }
+        for row in rows
+    ]
+    return {"published": sorted(images, key=lambda image: (image["label"], image["rule_id"]))}
+
+
 # -- the reports -----------------------------------------------------------------------------------------------------
 
 
@@ -654,14 +699,25 @@ def _reported(
 
 
 def step_report(
-    connection: Connection, executor: UUID, build_id: str, *, step: str, outcome: str, reason: str | None, now: datetime
+    connection: Connection,
+    executor: UUID,
+    build_id: str,
+    *,
+    step: str,
+    outcome: str,
+    reason: str | None,
+    now: datetime,
+    digest: str | None = None,
+    tag: str | None = None,
 ) -> dict[str, Any]:
-    """The executor's report of a step (module docstring); `404 not_found` for a build that is not its own."""
+    """The executor's report of a step (module docstring); `404 not_found` for a build that is not its own. `digest`
+    and `tag` name the image an external rule's build published (`loop.on_step`)."""
     lock(connection)
     build = build_of(connection, build_id)
     if build is None or build.executor != str(executor):
         raise HubError("not_found")
-    return _reported(connection, build, now, loop.on_step(build, step, outcome, reason), executor)
+    changed = loop.on_step(build, step, outcome, reason, digest=digest, tag=tag)
+    return _reported(connection, build, now, changed, executor)
 
 
 def device_report(

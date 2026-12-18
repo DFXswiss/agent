@@ -15,6 +15,63 @@
   "additionalProperties": false,
   "$defs": {
     "rule": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/branch_rule"
+        },
+        {
+          "$ref": "#/$defs/external_rule"
+        }
+      ]
+    },
+    "build_rule": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "label": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,64}$"
+        },
+        "removed": {
+          "type": "boolean"
+        },
+        "rule": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/rule"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "sig": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{85}[AQgw]$"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "label",
+        "removed",
+        "rule",
+        "created_at",
+        "sig"
+      ],
+      "additionalProperties": false
+    },
+    "branch_rule": {
       "type": "object",
       "properties": {
         "task": {
@@ -72,54 +129,99 @@
         "timeout_seconds",
         "max_bytes"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "A branch rule (ADR-538 section 4c point 1): it builds the root Dockerfile at every head of its branch and moves its channel tag."
     },
-    "build_rule": {
+    "external_rule": {
       "type": "object",
       "properties": {
-        "id": {
+        "task": {
           "$ref": "../common.json#/$defs/uuid"
         },
-        "version": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 2147483647
+        "repo": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"
         },
-        "label": {
+        "branch": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,1099}$"
+        },
+        "app": {
           "type": "string",
           "pattern": "^[A-Za-z0-9._-]{1,64}$"
         },
-        "removed": {
-          "type": "boolean"
+        "registry": {
+          "type": "string",
+          "pattern": "^[a-z0-9.-]{1,64}$"
         },
-        "rule": {
-          "oneOf": [
-            {
-              "$ref": "#/$defs/rule"
-            },
-            {
-              "type": "null"
-            }
+        "image": {
+          "type": "string",
+          "pattern": "^[a-z0-9._/-]{3,255}$"
+        },
+        "cpus": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64
+        },
+        "timeout_seconds": {
+          "type": "integer",
+          "minimum": 60,
+          "maximum": 21600
+        },
+        "max_bytes": {
+          "type": "integer",
+          "minimum": 1048576,
+          "maximum": 68719476736
+        },
+        "kind": {
+          "const": "external"
+        },
+        "path": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,1099}$"
+        },
+        "sources": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^https://[a-z0-9.-]{1,253}(/[A-Za-z0-9][A-Za-z0-9._-]{0,99}){2,5}$"
+          }
+        },
+        "fail_on": {
+          "type": "string",
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "critical"
           ]
         },
-        "created_at": {
-          "$ref": "../common.json#/$defs/time"
-        },
-        "sig": {
+        "signing": {
           "type": "string",
-          "pattern": "^[A-Za-z0-9_-]{85}[AQgw]$"
+          "pattern": "^[A-Za-z0-9._-]{1,64}$"
         }
       },
       "required": [
-        "id",
-        "version",
-        "label",
-        "removed",
-        "rule",
-        "created_at",
-        "sig"
+        "task",
+        "repo",
+        "branch",
+        "app",
+        "registry",
+        "image",
+        "cpus",
+        "timeout_seconds",
+        "max_bytes",
+        "kind",
+        "path",
+        "sources",
+        "fail_on",
+        "signing"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "An external image rule (ADR-538 section 4c, amendment of #1632): the fields of a branch rule without tag, plus the recipe directory, the allowed source git URLs, the lowest severity of a scan finding that refuses the image and the name of its image_signing record."
     }
   }
 }

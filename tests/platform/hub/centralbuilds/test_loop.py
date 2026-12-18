@@ -149,3 +149,19 @@ def test_a_lost_executor_ends_every_running_build() -> None:
         assert (ended.state, ended.reason) == (loop.ERROR, loop.EXECUTOR_LOST)
     assert loop.on_executor_lost(build()) is None
     assert loop.on_executor_lost(build(loop.PUBLISHED)) is None
+
+
+def test_published_of_an_external_rule_keeps_its_digest_and_tag() -> None:
+    """ADR-538 section 4c, amendment of #1632: the digest and the revision tag come with `published` only, both or
+    neither."""
+    build = loop.Build("b", "r", 1, "lnurl", "example-org/lnurl", "a" * 40, loop.PUBLISH, executor="e")
+    digest, tag = "sha256:" + "d" * 64, "0.28.3-a2732768-r1"
+    done = loop.on_step(build, "publish", "published", digest=digest, tag=tag)
+    assert done is not None
+    assert (done.state, done.digest, done.tag) == (loop.PUBLISHED, digest, tag)
+    assert loop.on_step(build, "publish", "published", digest=digest) is None
+    assert loop.on_step(build, "publish", "failed", "x", digest=digest, tag=tag) is None
+    assert loop.on_step(build, "judge", "published", digest=digest, tag=tag) is None
+    plain = loop.on_step(build, "publish", "published")
+    assert plain is not None
+    assert (plain.digest, plain.tag) == (None, None)

@@ -2457,7 +2457,7 @@
         "central_builds": {
           "type": "array",
           "maxItems": 1000,
-          "description": "ADR-538 section 4c point 3: for a platform runner device that announced ci.central_build, the central image builds placed on it that it builds or uploads (agent_hub.centralbuilds.store.device_orders): the executor and its archive channel (null while it reports none), the rule's fixed task the VM belongs to and is billed to with its organization, workgroup and newest main session (org_id, wg_id, session_id: the device checks and ends the build by that organization's credit, and the CI VM is billed to that session, ADR-865 section 2), the cores, the time limit, the size limit of the image archive, the head and the placement - no repository, branch, image or tag. Absent for every other device",
+          "description": "ADR-538 section 4c point 3: for a platform runner device that announced ci.central_build, the central image builds placed on it that it builds or uploads (agent_hub.centralbuilds.store.device_orders): the executor and its archive channel (null while it reports none), the rule's fixed task the VM belongs to and is billed to with its organization, workgroup and newest main session (org_id, wg_id, session_id: the device checks and ends the build by that organization's credit, and the CI VM is billed to that session, ADR-865 section 2), the kind of the rule (which fixed command runs), the cores, the time limit, the size limit of the image archive, the head and the placement - no repository, branch, image or tag. Absent for every other device",
           "items": {
             "type": "object",
             "properties": {
@@ -2518,6 +2518,14 @@
                   "building",
                   "upload"
                 ]
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "branch",
+                  "external"
+                ],
+                "description": "The fixed command the device runs: the root Dockerfile's of a branch rule, or the recipe's of an external image rule (agent_runner.ci.build.external_command, amendment of #1632)."
               }
             },
             "required": [
@@ -2533,7 +2541,8 @@
               "max_bytes",
               "head",
               "placement",
-              "state"
+              "state",
+              "kind"
             ],
             "additionalProperties": false
           }

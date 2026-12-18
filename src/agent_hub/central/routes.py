@@ -192,7 +192,7 @@ class SecretItem(Closed):
         Field(
             pattern=(
                 r"^(platform_model_key|platform_management_key|operator_subscription|registry_token"
-                r"|github_app)$"
+                r"|github_app|image_signing)$"
             )
         ),
     ]
@@ -232,16 +232,25 @@ async def get_secrets(context: Context) -> dict[str, Any]:
 
 
 class BuildRuleBody(Closed):
+    """The rule of a branch rule, or with `kind` `external` of an external image rule (`agent_hub.central.buildrule`):
+    the fields a rule does not name stay unset, so the stored rule is exactly the signed one (`model_dump` with
+    `exclude_unset`); `buildrule.rule_refusal` decides which set of fields a kind takes."""
+
     task: StrictStr
     repo: StrictStr
     branch: StrictStr
     app: StrictStr
     registry: StrictStr
     image: StrictStr
-    tag: StrictStr
+    tag: StrictStr | None = None
     cpus: StrictInt
     timeout_seconds: StrictInt
     max_bytes: StrictInt
+    kind: Literal["external"] | None = None
+    path: StrictStr | None = None
+    sources: Annotated[list[StrictStr], Field(max_length=16)] | None = None
+    fail_on: StrictStr | None = None
+    signing: StrictStr | None = None
 
 
 class BuildRuleItem(Closed):
@@ -262,13 +271,22 @@ class BuildRuleRequest(Closed):
 async def post_build_rule(context: Context, body: BuildRuleRequest) -> dict[str, Any]:
     """One version of a root-signed build rule (ADR-538 section 4c point 1, `agent_hub.central.build_rules`)."""
     now, root = context.clock(), context.config.platform_root_key
-    item = body.item.model_dump()
+    item = body.item.model_dump(exclude_unset=True)  # the signed fields exactly: a branch rule names no `kind`
     return await _run(context, lambda connection: build_rules.store(connection, root, item, now))
 
 
 @router.get("/v1/platform/build-rules", auth="root", right="root", read_resource="platform.build_rules")
 async def get_build_rules(context: Context) -> dict[str, Any]:
-    return await _run(context, build_rules.listing)
+    """The newest version of every build rule (`build_rules.listing`) and the newest image every external rule
+    published with its signed digest and revision tag (`agent_hub.centralbuilds.store.published`, amendment of
+    #1632)."""
+
+    def listing(connection: Any) -> dict[str, Any]:
+        from agent_hub.centralbuilds import store as builds  # noqa: PLC0415 - the build loop imports the central area
+
+        return {**build_rules.listing(connection), **builds.published(connection)}
+
+    return await _run(context, listing)
 
 
 @router.get("/v1/device/central-secrets", auth="device", right="device:session", read_resource="device.central_secrets")
