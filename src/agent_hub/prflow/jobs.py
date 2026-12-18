@@ -110,7 +110,7 @@ def decide(
         assessment, outcome = None, "assessor_failed"
     if assessment is not None and assessment.head_sha != pull.view.head_sha:
         assessment, outcome = None, "stale_assessment"
-    done = store.read_done(connection, pull)
+    done = store.read_done(connection, pull, now)
     planned = plan.plan(pull.view, assessment, chain, done, now=now, budget=budget)
     added = store.record_new(connection, pull, planned.intents, now, mode)
     if handed is not None:

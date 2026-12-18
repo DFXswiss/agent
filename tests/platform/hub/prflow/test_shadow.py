@@ -283,7 +283,7 @@ def test_intents_are_live_only_while_the_switch_is_on_and_the_writer_is_there(
 def test_a_live_dispatch_counts_from_its_run_not_from_its_record(
     hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
 ) -> None:
-    """A `live` intent is carried out once `prflow.live` ran it `done`, at that time; a `shadow` one when recorded."""
+    """A `live` intent counts from its run, whatever the outcome, or from its record once it can no longer run."""
     repo = _repo(owner)
     _pull(owner, repo, 7)
     jobs.ASSESSOR[0] = Fixed(review2="missing", light="missing")
@@ -297,12 +297,20 @@ def test_a_live_dispatch_counts_from_its_run_not_from_its_record(
     assert store.read_done(owner, pull).dispatched_at is None
     key = owner.execute("SELECT key FROM hub.core_pull_intent WHERE kind = 'ci_dispatch'").fetchone()
     assert key is not None
-    ran = FIXED + timedelta(seconds=30)
+    # not run yet: pending within the window, at its record once the window is over (it never runs then)
+    recorded = clock()
+    assert store.read_done(owner, pull, recorded).dispatched_at is None
+    late = recorded + store.LIVE_WINDOW + timedelta(seconds=1)
+    assert store.read_done(owner, pull, late).dispatched_at == recorded
+    ran = recorded + timedelta(seconds=30)
     owner.execute(
-        "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, 'done', %s)",
+        "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at)"
+        " VALUES (%s, %s, %s, 'refused:github_502', %s)",
         (uuid7(), ORG, key[0], ran),
     )
+    # a refused dispatch counts from its run as well, so the recovery and the question to a person follow it
     assert store.read_done(owner, pull).dispatched_at == ran
+    assert store.read_done(owner, pull, late).dispatched_at == ran
 
 
 def test_only_a_check_run_of_the_head_is_a_seen_light_check(owner: psycopg.Connection[Any]) -> None:

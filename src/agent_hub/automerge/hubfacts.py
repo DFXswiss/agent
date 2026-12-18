@@ -79,7 +79,7 @@ PAGE = 100
 MAX_AGE_S = 600
 """Kept facts older than this are not decided on (module docstring, "Decided on"): GitHub's merge commit and the
 workflow runs, which the reader does not follow, may have changed since."""
-HUB_STATUS = "agent/hub"
+HUB_STATUS = checks.HUB_STATUS
 """The commit status the hub's pull request orchestration writes with its explanation (`agent_hub.prflow.plan.CONTEXT`,
 ADR-1661 step 5): like the verdicts on A38 it is no check of the head, so neither `checks` nor `red_checks` reads it."""
 REBUILD_S = 300

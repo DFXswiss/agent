@@ -31,7 +31,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any, Protocol, cast
 from uuid import UUID
 
@@ -40,12 +40,13 @@ from agent_hub.db.pool import transaction
 from agent_hub.features import HUB_PR_LIVE, HUB_PR_ORCHESTRATION
 from agent_hub.jobs import Job
 
+from . import store
 from .plan import CONTEXT, WRITES
 
 LOG = logging.getLogger("agent_hub.prflow")
 LIVE_INTERVAL_SECONDS = 30.0
 LIVE_LIMIT = 100
-LIVE_WINDOW = timedelta(hours=1)
+LIVE_WINDOW = store.LIVE_WINDOW
 DESCRIPTION_MAX = 140
 """GitHub's limit of a commit status description, in characters."""
 LOCK = 1661_0005

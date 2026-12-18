@@ -13,6 +13,9 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 GOOD_CONCLUSIONS = frozenset({"success", "neutral", "skipped"})
+HUB_STATUS = "agent/hub"
+"""The status the hub's pull request orchestration writes with its explanation of a head (ADR-1661 step 5,
+`agent_runner.github.merge.HUB_STATUS`): no check of the head, so neither the gate nor the facts count it."""
 """`merge.GOOD_CONCLUSIONS`: the conclusions Ready's state takes as passed."""
 BAD_STATUSES = frozenset({"failure", "error"})
 CANCELLER_JOB = "nothing to run"

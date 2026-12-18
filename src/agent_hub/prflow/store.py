@@ -11,10 +11,12 @@
   the newest intent recorded for another head while it was current - every intent but a `ci_cancel`, which a pass
   records for the head it left at the same instant as the new head's intents, so their order would be a guess.
 - `read_done`: what the hub recorded for the view's head (`plan.Done`). An intent of the mode `shadow` counts as
-  carried out when it was recorded, since nothing carries it out; one of the mode `live` (ADR-1661 step 5) only once
-  `prflow.live` recorded its run `done`, at the time of that run. `dispatched_at` and `rerun_at` are those times of the
-  newest `ci_dispatch`/`ci_recover` and `ci_rerun`; the transitions and statuses count as recorded, so a write that
-  failed is not planned again for the same head. `light_seen`: the reader keeps a check run of the head
+  carried out when it was recorded, since nothing carries it out; one of the mode `live` (ADR-1661 step 5) once
+  `prflow.live` recorded its run, whatever the outcome, at the time of that run, or - when it never ran within
+  `LIVE_WINDOW` - at its record, so the recovery, the fix and the question to a person follow a write that did not
+  happen as they follow one that did not help. `dispatched_at` and `rerun_at` are those times of the newest
+  `ci_dispatch`/`ci_recover` and `ci_rerun`; the transitions and statuses count as recorded, so a write that failed is
+  not planned again for the same head. `light_seen`: the reader keeps a check run of the head
   (`hub.core_check`); a commit status - the hub's own `agent/hub` among them - is no run.
 - `record`: the planned intents in a mode (`SHADOW` or `LIVE`), once per key and organization
   (`INSERT ... ON CONFLICT DO NOTHING`); the number of new rows.
@@ -49,6 +51,9 @@ SHADOW = "shadow"
 """The mode of an intent that stays a record (ADR-1661 step 2)."""
 LIVE = "live"
 """The mode of an intent `prflow.live` carries out (ADR-1661 step 5)."""
+LIVE_WINDOW = timedelta(hours=1)
+"""How long after its record `prflow.live` still carries out a `live` intent (`live.LIVE_WINDOW`); one that has not
+run by then never runs."""
 
 _OPEN = (
     "SELECT p.repo_id, p.number FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
@@ -76,7 +81,8 @@ _PULL = (
 )
 _DONE = (
     "SELECT i.key, i.kind, i.head_sha, i.detail,"
-    " CASE WHEN i.mode = 'shadow' THEN i.recorded_at WHEN r.outcome = 'done' THEN r.ran_at END"
+    " CASE WHEN i.mode = 'shadow' THEN i.recorded_at WHEN r.key IS NOT NULL THEN r.ran_at"
+    "   WHEN i.recorded_at <= %s::timestamptz THEN i.recorded_at END"
     " FROM hub.core_pull_intent i"
     " LEFT JOIN hub.core_pull_intent_run r ON r.org_id = i.org_id AND r.key = i.key"
     " WHERE i.repo_id = %s AND i.number = %s AND i.head_sha = ANY(%s) AND i.org_id = %s"
@@ -139,11 +145,13 @@ def read_pull(connection: Connection[Any], repo_id: UUID, number: int) -> Pull |
     return Pull(cast(UUID, row[0]), repo_id, str(row[1]), row[2], view, bool(row[11]))
 
 
-def read_done(connection: Connection[Any], pull: Pull) -> Done:
-    """What the hub recorded for the head and the head it left (module docstring)."""
+def read_done(connection: Connection[Any], pull: Pull, now: datetime | None = None) -> Done:
+    """What the hub recorded for the head and the head it left (module docstring); without `now` a `live` intent that
+    has not run counts as not carried out."""
     view = pull.view
+    expired = None if now is None else now - LIVE_WINDOW
     heads = [view.head_sha] if view.previous_head is None else [view.head_sha, view.previous_head]
-    rows = connection.execute(_DONE, (pull.repo_id, view.number, heads, pull.org_id, KEYS_LIMIT)).fetchall()
+    rows = connection.execute(_DONE, (expired, pull.repo_id, view.number, heads, pull.org_id, KEYS_LIMIT)).fetchall()
     keys = frozenset(str(row[0]) for row in rows)
     own = [row for row in rows if row[2] == view.head_sha]
     dispatched = sorted(row[4] for row in own if row[1] in ("ci_dispatch", "ci_recover") and row[4] is not None)
