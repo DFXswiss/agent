@@ -726,6 +726,13 @@ class Estate:
                 (new_id(), org, wg, self.task, self.session, device.id, device.id, new_id(), now, now),
             ),
             (
+                # a work VM start of the session the device granted and closed, kept as its record (WORK-START,
+                # migration 20261217193407_work_start_queue); the hub numbers it (identity column)
+                "INSERT INTO hub.work_start (session_id, caller, ticket, cpus, memory_mib, kind, created_at,"
+                " expires_at, retry_at, target, closed_at) VALUES (%s, %s, %s, 2, 4096, 'work', %s, %s, %s, NULL, %s)",
+                (self.session, device.id, "0123456789abcdef", now, now + timedelta(minutes=2), now, now),
+            ),
+            (
                 "INSERT INTO hub.dedupe_slot (wg_id, epoch, tag, operation_id, expires_at)"
                 " VALUES (%s, 1, 'tag-1', %s, %s)",
                 (wg, operation, now + timedelta(days=1)),
