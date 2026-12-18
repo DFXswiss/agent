@@ -13,13 +13,14 @@ import pytest
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.query import (
     ACCOUNT_ROWS,
+    SEQ_MAX,
     decode_before,
     encode_before,
     list_account_audit,
     list_audit,
     parse_window,
 )
-from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.errors import HubError
 from tests.platform.contracts.audit_details import valid_detail
 from tests.platform.hub.agents.support import stored_agent
@@ -361,6 +362,9 @@ def test_limits_and_refusals(watch: Watch) -> None:
         "WzFd",  # [1]
         "e30",  # {}
         "!!",
+        # beyond the largest cursor (`SEQ_MAX`) and beyond a bigint, which the driver would send as numeric, no bound of
+        # the window's index (Review 2 of #1709); canonical JSON cannot write them, so the texts are built by hand
+        *(b64u_encode(f'{{"seq":{seq}}}'.encode()) for seq in (SEQ_MAX + 1, 2**63 - 1, 2**63, 2**64)),
     ],
 )
 def test_cursors(text: str) -> None:
@@ -368,6 +372,7 @@ def test_cursors(text: str) -> None:
         decode_before(text)
     assert raised.value.code == "request_invalid"
     assert decode_before(encode_before(17)) == 17
+    assert decode_before(encode_before(SEQ_MAX)) == SEQ_MAX  # the largest bigint is still a cursor
 
 
 def test_rows_are_logged_as_reads(watch: Watch) -> None:

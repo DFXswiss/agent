@@ -1,4 +1,5 @@
 -- 20261218203702_audit_target_action: the indexes of the audit rows of an organization by target (and action) newest first, the only ones that serve the order of the target window
+-- requires: 20261218190123_audit_target
 -- transaction: none
 --
 -- `GET /v1/orgs/{org}/audit` with `target` reads at most a window of the target's newest rows per request

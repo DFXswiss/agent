@@ -14,6 +14,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.audit import query
+from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.merging import managers
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
@@ -230,6 +231,10 @@ def test_the_audit_filters_by_its_target(checkpoints: Checkpoints) -> None:
     assert too_long == (400, {"error": "request_invalid", "detail": {"pointers": ["/target"]}})
     control = error(admin.get(path, params={"target": "a\tb"}, extensions=NOT_CONTRACT))
     assert control == (400, {"error": "request_invalid", "detail": {"pointers": ["/target"]}})
+    # a cursor beyond a bigint is refused before any statement (Review 2 of #1709)
+    beyond = {"target": one["id"], "before": b64u_encode(f'{{"seq":{2**63}}}'.encode())}
+    refused = error(admin.get(path, params=beyond, extensions=NOT_CONTRACT))
+    assert refused == (400, {"error": "request_invalid", "detail": {"pointers": ["/before"]}})
 
 
 def test_the_target_filter_reads_a_bounded_window_and_pages_on(

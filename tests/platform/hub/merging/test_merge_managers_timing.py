@@ -18,14 +18,15 @@ Beside it 20,000 rows of `hub.merge_manager` of other organizations, and in the 
 Statements (`cases`): every combination as an admin's first page, the pages behind a cursor deep in the organization's
 dense target (alone, with the group `org` and with the leaf `org.merge_freeze`), and a member's statements with the
 member clause of `list_audit` (the organization's target, the merge request's target with `wg`, and the group behind
-the deep cursor). For each the test asserts `EXPLAIN EXECUTE` of the real statement with its real parameters, as a
-forced custom and as a forced generic plan: the window reads `audit_org_target_newest` (or
-`audit_org_target_action_newest` for a leaf action) and never `audit_pkey`. Calls: the same combinations as an admin,
-two as a member, and the next pages (`before` the deep cursor) as an admin (alone, group, leaf) and as a member
-(group). With `AGENT_HUB_AUDIT_TIMING_BASE=1` the test first measures the base's
-statement of the same lists (before Review 2 of #1687: `target` as a plain filter, ordered by `seq DESC`, over
-`audit_org_target`, which it builds for that and drops again), printed only, for the report "before" (hub-call
-inventory M52).
+the deep cursor), and the largest cursor `decode_before` admits (`query.SEQ_MAX`, alone and with the leaf). For each
+the test asserts `EXPLAIN EXECUTE` of the real statement with its real parameters, as a forced custom and as a forced
+generic plan: the window reads `audit_org_target_newest` (or `audit_org_target_action_newest` for a leaf action) and
+never `audit_pkey` - first with no column statistics of the seeded audit (no ANALYZE, autovacuum held, as after a
+restore or an upgrade), then analyzed; the statements are timed in both states. Calls: the same combinations as an
+admin, two as a member, and the next pages (`before` the deep cursor) as an admin (alone, group, leaf) and as a member
+(group). With `AGENT_HUB_AUDIT_TIMING_BASE=1` the test also measures the base's statement of the same lists (before
+Review 2 of #1687: `target` as a plain filter, ordered by `seq DESC`, over `audit_org_target`, which it builds for
+that and drops again), printed only, for the report "before" (hub-call inventory M52).
 
 Each call is measured as ADR-1191 section 2 says, by the auto-fix timing test's timer around the hub app's whole ASGI
 stack (`Timer`, `Bench`), every one of `CALLS` calls of each route below 100 ms (section 1); each statement is timed on
@@ -136,8 +137,9 @@ def _audit(owner: psycopg.Connection[Any], org: str, wg: str) -> int:
         "freeze": FREEZE_EVERY,
         "count": count,
     }
+    # no statistics of the seed until the test measured that state (`test_...`): no ANALYZE, no autovacuum
+    owner.execute("ALTER TABLE hub.audit SET (autovacuum_enabled = false)")
     owner.execute(_AUDIT, values)
-    owner.execute("ANALYZE hub.audit")
     seq = int(found[0]) + deep
     row = owner.execute("SELECT target_id FROM hub.audit WHERE seq = %s", (seq,)).fetchone()
     assert row is not None
@@ -279,6 +281,10 @@ def cases(org: str, wg: str, admin: str, member: str, deep: int) -> dict[str, Ca
     found["member: org target"] = ({"target": org}, member, None)
     found["member: target&wg"] = ({"target": TARGET, "wg": wg}, member, None)
     found["member: org target&action group, deep cursor"] = ({"target": org, "action": "org"}, member, deep)
+    # the largest cursor `decode_before` admits (a larger one is `400 request_invalid`): still a bigint bound
+    found["org target, largest cursor"] = ({"target": org}, None, query.SEQ_MAX)
+    leaf = {"target": org, "action": "org.merge_freeze"}
+    found["org target&action leaf, largest cursor"] = (leaf, None, query.SEQ_MAX)
     return found
 
 
@@ -296,7 +302,7 @@ def _clauses(
         )
         params.extend([UUID(member), UUID(org), UUID(member)])
     if cursor is not None:
-        clauses.append("seq < %s")
+        clauses.append("seq < %s::bigint")
         params.append(cursor)
     for key, value in filters.items():
         if key == "action":
@@ -397,31 +403,45 @@ def test_every_route_of_merge_managers_and_the_audit_target_filter_stay_below_10
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     bench, deep = prepare(checkpoints, owner, monkeypatch)
-    quiet(migrated_db, *SEEDED)
     org, wg, admin = str(checkpoints.scene.org), str(checkpoints.scene.wg), checkpoints.scene.admin.id
     all_cases = cases(org, wg, admin, checkpoints.scene.reader.id, deep)
+    windows = statements(org, all_cases)
     pool = checkpoints.outbox.hub.pool
 
     def connect() -> psycopg.Connection[Any]:
         """A new connection of the hub's own role and database (the pool's settings), outside the pool."""
         return psycopg.connect(pool.conninfo, **{**(pool.kwargs or {}), "autocommit": True})
 
+    def assert_plans(state: str) -> None:
+        for name, modes in plans(connect, windows).items():
+            raw = all_cases[name][0]
+            leaf = "action" in raw and query._leaf(raw["action"])
+            index = "audit_org_target_action_newest" if leaf else "audit_org_target_newest"
+            for mode, plan in modes.items():
+                assert f"using {index} on audit" in plan, (state, name, mode, plan)
+                assert "audit_pkey" not in plan, (state, name, mode, plan)
+
     print("audit rows", audit_rows())
+    # no column statistics of the seeded audit, as after a restore or an upgrade (Review 2 of #1709)
+    columns = owner.execute(
+        "SELECT count(*) FROM pg_catalog.pg_stats WHERE schemaname = 'hub' AND tablename = 'audit'"
+    ).fetchone()
+    assert columns == (0,), columns
+    assert_plans("no statistics")
+    unanalyzed = executions(connect, windows)
+    _report("window, no statistics", unanalyzed)
+    owner.execute("ALTER TABLE hub.audit RESET (autovacuum_enabled)")
+    quiet(migrated_db, *SEEDED)
     if os.environ.get("AGENT_HUB_AUDIT_TIMING_BASE") == "1":
         owner.execute(BASE_INDEX)
         owner.execute("ANALYZE hub.audit")
         _report("base", executions(connect, statements(org, all_cases, base=True)))
         owner.execute("DROP INDEX hub.audit_org_target")
-    windows = statements(org, all_cases)
-    for name, modes in plans(connect, windows).items():
-        raw = all_cases[name][0]
-        leaf = "action" in raw and query._leaf(raw["action"])
-        index = "audit_org_target_action_newest" if leaf else "audit_org_target_newest"
-        for mode, plan in modes.items():
-            assert f"using {index} on audit" in plan, (name, mode, plan)
-            assert "audit_pkey" not in plan, (name, mode, plan)
+    assert_plans("analyzed")
     measured_statements = executions(connect, windows)
     _report("window", measured_statements)
+    slow_unanalyzed = {name: pair for name, pair in unanalyzed.items() if max(pair) >= BOUND_SECONDS}
+    assert not slow_unanalyzed, slow_unanalyzed
     measured = {name: bench.measure(name) for name in bench.routes}
     for name, durations in measured.items():
         print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])

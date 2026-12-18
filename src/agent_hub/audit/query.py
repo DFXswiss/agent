@@ -66,7 +66,7 @@ from agent_hub.audit.actions import AUDIT_ACTIONS
 from agent_hub.audit.anchor import anchor_json, anchor_valid, read_anchor, verify_anchored
 from agent_hub.audit.chain import AuditRow, read_audit, row_json
 from agent_hub.audit.checkpoint import AuditCheckpoint, checkpoint_valid, newest_checkpoint
-from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
+from agent_hub.crypto.encoding import MAX_SAFE_INTEGER, b64u_decode, b64u_encode, canonical, format_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
 from agent_hub.orgs.rights import org_role
@@ -111,11 +111,17 @@ def encode_before(seq: int) -> str:
     return b64u_encode(canonical({"seq": seq}))
 
 
+SEQ_MAX = MAX_SAFE_INTEGER
+"""The largest cursor `seq`: the largest integer of canonical JSON (2^53 - 1, `encode_before`), far below the largest
+bigint (`hub.audit.seq`). A cursor above it is `400 request_invalid`, so every cursor reaches the database as a bigint
+(the statements cast it, `::bigint`) and stays a bound of the window's index (Review 2 of #1709)."""
+
+
 def decode_before(text: str) -> int:
-    """The `seq` of a cursor; anything else is `400 request_invalid`."""
+    """The `seq` of a cursor, 1 to `SEQ_MAX`; anything else is `400 request_invalid`."""
     try:
         seq = json.loads(b64u_decode(text))["seq"]
-        if isinstance(seq, bool) or not isinstance(seq, int) or seq < 1 or encode_before(seq) != text:
+        if isinstance(seq, bool) or not isinstance(seq, int) or not 1 <= seq <= SEQ_MAX or encode_before(seq) != text:
             raise ValueError("not a cursor")
     except (CryptoError, ValueError, TypeError, KeyError):
         raise HubError("request_invalid", detail={"pointers": ["/before"]}) from None
@@ -224,7 +230,7 @@ def list_audit(
         )
         params.extend([user, org, user])
     if cursor is not None:
-        clauses.append("seq < %s")
+        clauses.append("seq < %s::bigint")
         params.append(cursor)
     for name, value in filters.items():
         if name == "action":
@@ -288,7 +294,7 @@ def target_window_statement(
         scan.append("action = %s")
         scan_params.append(action)
     if cursor is not None:
-        scan.append("(- seq) > %s")
+        scan.append("(- seq) > %s::bigint")  # a bigint bound of the index, never a numeric filter
         scan_params.append(-cursor)
     # the window is materialized with its rows, and the page reads only the window: no plan walks past it
     statement = (
@@ -348,7 +354,7 @@ def list_account_audit(
     clauses = [ACCOUNT_ROWS, HIDDEN]
     params: list[Any] = [user, user]
     if cursor is not None:
-        clauses.append("seq < %s")
+        clauses.append("seq < %s::bigint")
         params.append(cursor)
     window.apply(clauses, params)
     found = connection.execute(
