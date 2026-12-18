@@ -2369,6 +2369,9 @@
   "src/agent_hub/merging/grants.py": {
    "MAX_OPEN": "open"
   },
+  "src/agent_hub/merging/managers.py": {
+   "MAX_LIVE": "open"
+  },
   "src/agent_hub/prflow/events.py": {
    "MAX_LABELS": "external",
    "MAX_LABEL_CHARS": "external",
@@ -4723,6 +4726,9 @@
   },
   "contracts/api/workgroup-merge-requests.response.json": {
    "/properties/requests/maxItems": "page"
+  },
+  "contracts/api/org-merge-managers.response.json": {
+   "/properties/managers/maxItems": "page"
   },
   "contracts/audit/pr.merge_request.json": {
    "/properties/attempts/maximum": "retry"
