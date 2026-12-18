@@ -43,12 +43,12 @@ export const LOOPBACK_PORT = 40123;
  * rule allows (`tests/platform/test_hygiene.py`). The lane's hub trusts only 127.0.0.1 as a reverse proxy
  * (`AGENT_HUB_TRUSTED_PROXIES` of `scripts/hub_test_server.py`), so it counts the pairing for that address, as it
  * counts a real agent's behind the production proxy; the address is only named, no socket binds it, so it works on
- * macOS as on Linux. The hub keeps at most three unexpired open
- * pairings per source address and ten per network (`MAX_OPEN_PER_SOURCE` and `NETWORK_LIMITS` of
- * `agent_hub.agents.store`), and a pairing stays open for ten minutes unless it is claimed: from the one shared
- * loopback address the specs of a lane that run side by side (`connect.spec.ts`, `invite-agent.spec.ts`) used one
- * budget, so the pairings one of them left open (on purpose, or a test that failed before its claim) made the next
- * pairing of another `rate_limited`. The limits themselves are covered by the hub's tests (`tests/platform/hub/agents`).
+ * macOS as on Linux. The hub keeps at most three unexpired open pairings per source address and ten per network
+ * (`MAX_OPEN_PER_SOURCE` and `NETWORK_LIMITS` of `agent_hub.agents.store`), and a pairing stays open for ten minutes
+ * unless it is claimed: from the one shared source 127.0.0.1 the specs of a lane that run side by side
+ * (`connect.spec.ts`, `invite-agent.spec.ts`) used one budget, so the pairings one of them left open (on purpose, or a
+ * test that failed before its claim) made the next pairing of another `rate_limited`. The limits themselves are
+ * covered by the hub's tests (`tests/platform/hub/agents`).
  */
 function ownComputer(): string {
   const [second, third, fourth] = random(3);
