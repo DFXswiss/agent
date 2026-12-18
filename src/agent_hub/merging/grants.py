@@ -70,8 +70,8 @@ def list_grants(connection: Connection, user: UUID, wg: UUID) -> dict[str, Any]:
     ended = [row for row in rows if row[-1] is not None]
     cut = len(ended) > ENDED_SHOWN
     dropped = ended[-1] if cut else None
-    org = rights.wg_org(connection, wg)
-    can_manage = org is not None and managers.is_manager(connection, org, user)
+    org = cast(UUID, rights.wg_org(connection, wg))  # the workgroup exists: `wg:read` passed, and none is deleted
+    can_manage = managers.is_manager(connection, org, user)
     return {"grants": [_view(row) for row in rows if row is not dropped], "cut": cut, "can_manage": can_manage}
 
 
