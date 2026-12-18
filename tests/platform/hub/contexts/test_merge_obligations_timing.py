@@ -132,7 +132,8 @@ SEEDED = (
     "hub.merge_obligation_step",
     "hub.merge_review",
 )
-"""The tables `seed` and a report's own links fill, quieted before the warm-up (`tests/platform/hub/quiet.py`)."""
+"""The tables `seed`, the report's tasks and sessions (`checkpoints.outbox.session`) and its own links fill, quieted
+before the warm-up (`tests/platform/hub/quiet.py`)."""
 
 
 def seed(checkpoints: Checkpoints, owner: psycopg.Connection[Any], own: list[str]) -> None:
@@ -218,8 +219,8 @@ VOLUME_SEEDED = (
     "hub.pr_link",
     "hub.merge_review",
 )
-"""The tables `VOLUME`, `OWN` and a completing page's links fill, quieted before the warm-up
-(`tests/platform/hub/quiet.py`)."""
+"""The tables `VOLUME`, `OWN`, the pages' tasks and sessions (`checkpoints.outbox.session`), their links and, for the
+watched merges, `WATCHED` fill, quieted before the warm-up (`tests/platform/hub/quiet.py`)."""
 OWN = f"""
 INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state, created_at,
   decided_at, finished_at)
@@ -268,7 +269,8 @@ def heads(owner: psycopg.Connection[Any], wg: str) -> dict[str, int]:
 
 
 def seed_volume(checkpoints: Checkpoints, owner: psycopg.Connection[Any]) -> None:
-    """`VOLUME` beside the workgroup's own rows, analyzed as the owner of the tables."""
+    """`VOLUME` beside the workgroup's own rows, written as the owner of the tables; the test analyzes them with
+    `quiet` (`VOLUME_SEEDED`)."""
     scene = checkpoints.scene
     params = {
         "org": scene.org,
