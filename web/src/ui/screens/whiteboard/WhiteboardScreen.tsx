@@ -10,7 +10,6 @@ import { Board } from '../../whiteboard/Board';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { Unlocking } from '../../unlock/Unlocking';
 import { PAGE, PageHead } from '../../calm/Page';
-import { CARD } from '../task/look';
 
 export function WhiteboardScreen() {
   const { org, wg } = useParams() as { readonly org: string; readonly wg?: string };
@@ -64,16 +63,14 @@ export function WhiteboardScreen() {
           </NavLink>
         ))}
       </nav>
-      {/* the board in one card of the design */}
-      <div className={`${CARD} p-4`}>
-        {wg === undefined ? (
-          <Board location={location} />
-        ) : (
-          <Unlocking org={org} wg={wg}>
-            <Board location={location} />
-          </Unlocking>
-        )}
-      </div>
+      {/* the board as the design's card "Entries" */}
+      {wg === undefined ? (
+        <Board location={location} card />
+      ) : (
+        <Unlocking org={org} wg={wg}>
+          <Board location={location} card />
+        </Unlocking>
+      )}
     </main>
   );
 }

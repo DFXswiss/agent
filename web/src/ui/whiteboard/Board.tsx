@@ -1,6 +1,7 @@
-// One whiteboard (06-web.md section 6.1; shared by the org and workgroup screens and the task tab): the entries newest
-// first with the decrypted Markdown, author, time and "edited"; "New entry" with the optional notification, Edit and
-// Delete only with the board's write right (org level: admin; workgroup and task level: wg write) – without it the
+// One whiteboard (06-web.md section 6.1; shared by the org and workgroup screens and the task tab) as the DFX Work
+// design's board: the entries newest first as sticky notes on a canvas (decrypted Markdown, author, time and "edited"),
+// below it the inline "New entry" with the optional notification; Edit and Delete (in each note's row menu) and the
+// form only with the board's write right (org level: admin; workgroup and task level: wg write) – without it the
 // controls are not rendered and a notice says so; and the history drawer with the line diff.
 // New entries of others appear live: their events arrive over the org channel and enter the projection.
 //
@@ -21,6 +22,7 @@ import { Editor } from './Editor';
 import { type EntryActions, entryAttributes, EntryContext, EntryItem, itemKey, sameItem } from './EntryItem';
 import { History } from './History';
 import { personName } from '../names/names';
+import { CARD, CARD_BODY, CARD_HEAD, CARD_TITLE, COUNT } from '../screens/task/look';
 import { selectBoardEvents } from './select';
 
 /** Entries rendered at first, added per move, and at most. */
@@ -31,9 +33,11 @@ export const MAX_ROWS = 60;
 export interface BoardProps {
   /** Must be stable (memoized by the caller): a new object reloads the board. */
   readonly location: BoardLocation;
+  /** The board as the design's card "Entries" with its count (the whiteboard page; the task tab has its own frame). */
+  readonly card?: boolean;
 }
 
-export function Board({ location }: BoardProps) {
+export function Board({ location, card = false }: BoardProps) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
   const { state, userId } = useOrgView(location.org);
@@ -43,7 +47,8 @@ export function Board({ location }: BoardProps) {
   const select = useMemo(() => selectBoardEvents(scopeId), [scopeId]);
   const scope = useStore(select, app.store);
   const load = useStore((s) => s.whiteboards.boards[key] ?? null, app.store);
-  const [creating, setCreating] = useState(false);
+  // a new round of the inline form after each saved entry: an empty field again
+  const [round, setRound] = useState(0);
   const [history, setHistory] = useState<BoardEntry | null>(null);
   useEffect(() => {
     void loadBoard(app.tasks, location);
@@ -70,29 +75,8 @@ export function Board({ location }: BoardProps) {
   );
   // the drawer stays open (with the entry as opened) while an event of the entry is being re-read by the reader
   const open = history === null ? null : (view.entries.get(history.id) ?? history);
-  return (
-    <section className="flex flex-col gap-4" data-testid="whiteboard.board" data-level={location.level}>
-      {writer && !creating && (
-        <button
-          type="button"
-          className="inline-flex min-h-11 items-center justify-center self-start rounded-lg bg-blue-700 px-4 text-sm font-medium text-white"
-          onClick={() => setCreating(true)}
-          data-testid="whiteboard.create"
-        >
-          {t('whiteboard.create')}
-        </button>
-      )}
-      {writer && creating && (
-        <Editor
-          initial=""
-          withNotify
-          onSave={async (text, notify) => {
-            await createEntry(app.tasks, location, text, notify);
-            setCreating(false);
-          }}
-          onCancel={() => setCreating(false)}
-        />
-      )}
+  const body = (
+    <>
       {!writer && (
         <p className="text-sm text-gray-600" data-testid="whiteboard.readonly">
           {t('whiteboard.readonly')}
@@ -110,32 +94,75 @@ export function Board({ location }: BoardProps) {
           </button>
         </div>
       )}
-      {view.items.length === 0 && load?.status === 'ready' && (
-        <p className="text-sm text-gray-600" data-testid="whiteboard.empty">
-          {t('whiteboard.empty')}
-        </p>
-      )}
-      <EntryContext.Provider value={actions}>
-        <WindowedList
-          listId="whiteboard.entries"
-          items={view.items}
-          getKey={itemKey}
-          Row={EntryItem}
-          same={sameItem}
-          newest="start"
-          size={WINDOW}
-          page={PAGE}
-          maxRows={MAX_ROWS}
-          className="flex flex-col gap-4"
-          rowAttributes={entryAttributes}
-          rowHeight="lg"
-          testId="whiteboard.list"
-          hasMore={paging.hasMore}
-          loading={paging.loading}
-          onLoadMore={paging.loadMore}
+      {/* the design's canvas: the notes on the page's ground, side by side as far as the width allows */}
+      <div className="min-w-0 rounded-xl border border-gray-200 bg-gray-50 p-4" data-testid="whiteboard.canvas">
+        {view.items.length === 0 && load?.status === 'ready' && (
+          <p className="text-sm text-gray-600" data-testid="whiteboard.empty">
+            {t('whiteboard.empty')}
+          </p>
+        )}
+        <EntryContext.Provider value={actions}>
+          <WindowedList
+            listId="whiteboard.entries"
+            items={view.items}
+            getKey={itemKey}
+            Row={EntryItem}
+            same={sameItem}
+            newest="start"
+            size={WINDOW}
+            page={PAGE}
+            maxRows={MAX_ROWS}
+            className="grid grid-cols-1 items-start gap-4 sm:grid-cols-[repeat(auto-fill,minmax(14rem,1fr))]"
+            rowAttributes={entryAttributes}
+            rowHeight="lg"
+            testId="whiteboard.list"
+            hasMore={paging.hasMore}
+            loading={paging.loading}
+            onLoadMore={paging.loadMore}
+          />
+        </EntryContext.Provider>
+      </div>
+      {writer && (
+        <Editor
+          key={round}
+          initial=""
+          withNotify
+          label={t('whiteboard.create')}
+          labelTestId="whiteboard.create"
+          onSave={async (text, notify) => {
+            await createEntry(app.tasks, location, text, notify);
+            setRound((value) => value + 1);
+          }}
         />
-      </EntryContext.Provider>
+      )}
       {open !== null && <History location={location} entry={open} name={name} onClose={() => setHistory(null)} />}
+    </>
+  );
+  if (!card) {
+    return (
+      <section className="flex flex-col gap-4" data-testid="whiteboard.board" data-level={location.level}>
+        {body}
+      </section>
+    );
+  }
+  return (
+    <section
+      className={CARD}
+      aria-labelledby="whiteboard-entries"
+      data-testid="whiteboard.board"
+      data-level={location.level}
+    >
+      <div className={CARD_HEAD}>
+        <h2 id="whiteboard-entries" className={CARD_TITLE}>
+          {t('whiteboard.entries')}
+        </h2>
+        {load?.status === 'ready' && (
+          <span className={COUNT} data-testid="whiteboard.count">
+            {view.items.length}
+          </span>
+        )}
+      </div>
+      <div className={CARD_BODY}>{body}</div>
     </section>
   );
 }

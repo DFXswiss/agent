@@ -1,5 +1,6 @@
-// One row of a board (06-web.md sections 1 and 6.1): an entry with its decrypted Markdown, author, updated time and the
-// "edited" marker, Edit/Delete only for writers (not rendered otherwise), History for everybody; a deleted entry as a
+// One note of a board (06-web.md sections 1 and 6.1, the sticky note of the DFX Work design): an entry with its
+// decrypted Markdown, author, updated time and the "edited" marker; its row menu holds History for everybody and
+// Edit/Delete only for writers (not rendered otherwise); a deleted entry as a
 // muted row that keeps its history; unverifiable, locked and not yet loaded entries as neutral rows with the reason –
 // never content.
 //
@@ -21,6 +22,8 @@ import { ChunkBoundary } from '../lazy/ChunkBoundary';
 import { Near } from '../lists/near';
 import type { RowAttributes } from '../lists/WindowedList';
 import { LinkedText } from '../task-tabs/chat/LinkedText';
+import { RowMenu } from '../calm/RowMenu';
+import { BUTTON } from '../screens/task/look';
 import { Editor } from './Editor';
 import { Time } from './Time';
 
@@ -77,21 +80,16 @@ function DeleteConfirm({
   };
   return (
     <div className="flex flex-wrap items-center gap-2" role="group" data-testid="whiteboard.item.delete.dialog">
-      <span className="text-sm">{t('whiteboard.delete.confirm')}</span>
+      <span className="w-full text-sm">{t('whiteboard.delete.confirm')}</span>
       <button
         type="button"
-        className="min-h-11 rounded bg-red-700 px-4 text-white"
+        className="inline-flex min-h-11 items-center justify-center rounded-lg bg-red-800 px-4 text-sm font-medium text-white"
         onClick={() => void remove()}
         data-testid="whiteboard.item.delete.confirm"
       >
         {t('whiteboard.delete.yes')}
       </button>
-      <button
-        type="button"
-        className="min-h-11 rounded border border-gray-300 px-4"
-        onClick={onCancel}
-        data-testid="whiteboard.item.delete.cancel"
-      >
+      <button type="button" className={BUTTON} onClick={onCancel} data-testid="whiteboard.item.delete.cancel">
         {t('whiteboard.delete.no')}
       </button>
       {code !== null && (
@@ -103,83 +101,84 @@ function DeleteConfirm({
   );
 }
 
-function Controls({ entry, actions, onEdit }: { entry: BoardEntry; actions: EntryActions; onEdit: () => void }) {
-  const { t } = useI18n();
-  const [confirm, setConfirm] = useState(false);
-  if (confirm) return <DeleteConfirm entry={entry} actions={actions} onCancel={() => setConfirm(false)} />;
-  return (
-    <>
-      <button type="button" className="min-h-11 min-w-11 underline" onClick={onEdit} data-testid="whiteboard.item.edit">
-        {t('whiteboard.edit')}
-      </button>
-      <button
-        type="button"
-        className="min-h-11 min-w-11 text-red-800 underline"
-        onClick={() => setConfirm(true)}
-        data-testid="whiteboard.item.delete"
-      >
-        {t('whiteboard.delete')}
-      </button>
-    </>
-  );
-}
-
+/** A note of the DFX Work design's board: its text with the row menu (History, Edit, Delete), below it who and when. */
 function Entry({ entry, actions }: { readonly entry: BoardEntry; readonly actions: EntryActions }) {
   const { t } = useI18n();
   const [editing, setEditing] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  const changeable = actions.writer && !entry.deleted && !editing && !confirm;
   return (
     <>
-      <div className="flex flex-wrap items-baseline gap-2 text-sm">
-        <span className="font-medium" data-testid="whiteboard.item.author">
-          {actions.name(entry.author)}
-        </span>
-        <Time at={entry.updatedAt} testId="whiteboard.item.time" />
-        {entry.edited && (
-          <span className="text-xs text-gray-500" data-testid="whiteboard.item.edited">
-            {t('whiteboard.edited')}
-          </span>
-        )}
-      </div>
-      {entry.deleted && (
-        <p className="text-sm italic text-gray-600" data-testid="whiteboard.item.deleted">
-          {t('whiteboard.deleted')}
-        </p>
-      )}
-      {!entry.deleted && editing && (
-        <Editor
-          initial={entry.text}
-          withNotify={false}
-          onSave={async (text) => {
-            await actions.onEdit(entry, text);
-            setEditing(false);
-          }}
-          onCancel={() => setEditing(false)}
-        />
-      )}
-      {!entry.deleted && !editing && (
-        <div data-testid="whiteboard.item.text">
-          <Near text={entry.text}>
-            <ChunkBoundary fallback={<PlainText text={entry.text} />}>
-              <Suspense fallback={<PlainText text={entry.text} keys={false} />}>
-                <Markdown text={entry.text} />
-              </Suspense>
-            </ChunkBoundary>
-          </Near>
+      <div className="flex min-w-0 items-start gap-2">
+        <div className="min-w-0 flex-1">
+          {entry.deleted && (
+            <p className="text-sm italic text-gray-600" data-testid="whiteboard.item.deleted">
+              {t('whiteboard.deleted')}
+            </p>
+          )}
+          {!entry.deleted && editing && (
+            <Editor
+              initial={entry.text}
+              withNotify={false}
+              onSave={async (text) => {
+                await actions.onEdit(entry, text);
+                setEditing(false);
+              }}
+              onCancel={() => setEditing(false)}
+            />
+          )}
+          {!entry.deleted && !editing && (
+            <div className="text-sm [overflow-wrap:anywhere]" data-testid="whiteboard.item.text">
+              <Near text={entry.text}>
+                <ChunkBoundary fallback={<PlainText text={entry.text} />}>
+                  <Suspense fallback={<PlainText text={entry.text} keys={false} />}>
+                    <Markdown text={entry.text} />
+                  </Suspense>
+                </ChunkBoundary>
+              </Near>
+            </div>
+          )}
         </div>
-      )}
-      <div className="flex flex-wrap gap-4 text-sm">
-        <button
-          type="button"
-          className="min-h-11 min-w-11 underline"
-          onClick={() => actions.onHistory(entry)}
-          data-testid="whiteboard.item.history"
-        >
-          {t('whiteboard.history')}
-        </button>
-        {actions.writer && !entry.deleted && !editing && (
-          <Controls entry={entry} actions={actions} onEdit={() => setEditing(true)} />
+        {!editing && (
+          <RowMenu
+            name={entry.deleted ? t('whiteboard.item.actions') : entry.text.slice(0, 40)}
+            testId="whiteboard.note"
+            items={[
+              {
+                id: 'history',
+                label: t('whiteboard.history'),
+                testId: 'whiteboard.item.history',
+                onSelect: () => actions.onHistory(entry),
+              },
+              ...(changeable
+                ? [
+                    {
+                      id: 'edit',
+                      label: t('whiteboard.edit'),
+                      testId: 'whiteboard.item.edit',
+                      onSelect: () => setEditing(true),
+                    },
+                    {
+                      id: 'delete',
+                      label: t('whiteboard.delete'),
+                      danger: true,
+                      testId: 'whiteboard.item.delete',
+                      onSelect: () => setConfirm(true),
+                    },
+                  ]
+                : []),
+            ]}
+          />
         )}
       </div>
+      {confirm && !entry.deleted && (
+        <DeleteConfirm entry={entry} actions={actions} onCancel={() => setConfirm(false)} />
+      )}
+      <p className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-xs text-gray-500">
+        <span data-testid="whiteboard.item.author">{actions.name(entry.author)}</span>
+        <Time at={entry.updatedAt} testId="whiteboard.item.time" />
+        {entry.edited && <span data-testid="whiteboard.item.edited">{t('whiteboard.edited')}</span>}
+      </p>
     </>
   );
 }
@@ -193,14 +192,16 @@ export function EntryItem({ item }: { readonly item: BoardItem }) {
 /** The key of a board item (stable across projections). */
 export const itemKey = (item: BoardItem): string => item.key;
 
-const ENTRY = 'flex flex-col gap-2 rounded border p-4';
-const NEUTRAL = 'rounded border border-dashed border-gray-300 p-4 text-sm text-gray-600';
+// the design's sticky note: radius 8, a 1 px line on the surface; the row menu opens beyond the note, so the note
+// keeps no paint containment of the list's rows
+const ENTRY = 'flex min-w-0 flex-col gap-2 rounded-lg border p-4 ![content-visibility:visible]';
+const NEUTRAL = 'rounded-lg border border-dashed border-gray-300 p-4 text-sm text-gray-600';
 
 /** The `<li>` attributes of a board item: its look and the test hooks `whiteboard.item` with type, entry and code. */
 export function entryAttributes(item: BoardItem): RowAttributes {
   if (item.type === 'entry')
     return {
-      className: `${ENTRY} ${item.deleted ? 'border-gray-200 bg-gray-50' : 'border-gray-300'}`,
+      className: `${ENTRY} border-gray-200 ${item.deleted ? 'bg-gray-50' : 'bg-white'}`,
       'data-testid': 'whiteboard.item',
       'data-type': 'entry',
       'data-entry': item.id,
