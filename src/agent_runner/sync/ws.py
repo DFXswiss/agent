@@ -73,16 +73,15 @@ WS_TARGET = "/v1/device/ws"
 FEATURES_HEADER = "Agent-Features"
 NAME_HEADER = "Agent-Device-Name"
 VERSION_HEADER = "Agent-Runner-Version"
-RUNNER_VERSION = 6
+RUNNER_VERSION = 5
 """The runner version of this release (KONZEPT E-89, ADR-1299), named in `VERSION_HEADER` on every connection: a
 release raises it when its hub needs the runner of that release (2 since ADR-1316 P5: the hub orders attempts with its
 own head key and the head in the clear, which a runner of version 1 never carries out; 3 since ADR-1417: the hub lists
 notices of the kind `coordinator`, which a runner of version 2 drops; 4 since ADR-1517: the hub lists notices of the
 kind `pull`, which a runner of version 3 drops; 5 since ADR-1490: the hub lists notices of the kind `supervision`,
-which a runner of version 4 drops; 6 since ADR-1661 step 5: the hub writes its explaining status `agent/hub` on a head,
-which the merge gate, the approval gate and the brief read of a runner of version 5 count as a check). The hub gives a
-device whose running runner is below the version it expects (`agent_hub.device.runner_version.MINIMUM`, kept equal to
-this by a test) no work. A fact of the release that the runner only reports; it decides nothing with it (rule E-76)."""
+which a runner of version 4 drops). The hub gives a device whose
+running runner is below the version it expects (`agent_hub.device.runner_version.MINIMUM`, kept equal to this by a
+test) no work. A fact of the release that the runner only reports; it decides nothing with it (rule E-76)."""
 FEATURES = (
     "log.admit",
     "log.org_assign",

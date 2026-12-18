@@ -14,11 +14,13 @@ change. Each one at most once:
    a repository still listed and coordinated: an intent of another head than the current one, or of a pull request
    that is no longer open, is `stale`; a `ci_cancel`, made for exactly a head the pull request left or a closed pull
    request, is `stale` the other way round, once the pull request is open at that head again. A `ready`,
-   `draft_hold`, `ci_dispatch` or `ci_rerun` is decided on the assessment of the head, so the job asks the assessor
-   (`jobs.ASSESSOR`, the hub's own facts) again and records `stale` unless it still allows the write (`RECHECK`):
-   Ready needs `ready_allowed`, a draft hold a hold, a dispatch a clean Review 1 and missing light checks, a re-run
-   failed light checks; no assessment of exactly the head allows none of them. A stale intent is recorded at once;
-   any other is claimed (`claimed`), and the transaction commits.
+   `draft_hold`, `ci_dispatch`, `ci_recover` or `ci_rerun` is decided on the assessment of the head, so the job asks
+   the assessor (`jobs.ASSESSOR`, the hub's own facts) again (`RECHECK`): Ready needs `ready_allowed`, a draft hold a
+   hold, a dispatch or recovery a clean Review 1 and missing light checks, a re-run failed light checks. An
+   assessment of exactly the head that refuses makes the intent `stale`; without one (the facts are not fresh, the
+   assessor failed or answered another head) nothing is recorded and the intent is tried again by the next pass,
+   until `LIVE_WINDOW` ends (`deferred`). A stale intent is recorded at once; any other is claimed (`claimed`), and
+   the transaction commits.
 2. The job hands the claimed write to the writer outside every database transaction, so a call to GitHub holds no row
    and no lock a request waits for (ADR-1191 section 3).
 3. In a second transaction it records the outcome: `done`, `refused:<code>` (`WriteRefused`) or `failed` (any other
@@ -27,6 +29,12 @@ change. Each one at most once:
 An intent with a claim is never run again, whether or not its outcome was recorded: a hub that stopped after the call,
 or a second transaction that failed, leaves the claim, which counts as carried out at its time (`store.read_done`).
 So a write happens at most once, never twice; the next head is planned and recorded anew.
+
+The status `CONTEXT` (`agent/hub`) is always posted with the state `success` (`STATUS_STATE`), the explanation in its
+description: until part 6 of ADR-1661 retires the A38 guard, readers still count every commit status as a check - the
+guard's lifecycle (`agent_cli.pr_lifecycle`), the hub's derived class of a pull request (`agent_hub.pulls.derive`) and
+the merge and approval gates of older runners - so a pending or failed explanation would hold a pull request or send it
+back to draft. `state_of` is the state each explanation is to carry once that holds no more; it is not posted yet.
 
 The hub has exactly one GitHub App credential for its writes: the merge App installation of the merge executor
 (ADR-1316 decision D-1, the owner's decision; ADR-1660 section 7), which #1682 brings as `HubConfig.merge_app`
@@ -69,14 +77,25 @@ CLAIMED = "claimed"
 """The row a write gets before its GitHub call (module docstring, step 1)."""
 RUN_PAGES = 5
 """The most pages of a head's workflow runs (`per_page` 100) a cancellation or re-run reads."""
+STATUS_STATE = "success"
+"""The only state the hub posts its status `CONTEXT` with until part 6 of ADR-1661 (module docstring)."""
 SUCCESS = frozenset({"merge_allowed", "ready_allowed", "release_needs_person"})
-"""The explanations the status `CONTEXT` shows as `success`; a hold, a defect, a failure or an off-route pull request
-shows `failure` (`FAILURE_MARKS`), everything else `pending`."""
+"""The explanations `state_of` maps to `success`; a hold, a defect, a failure or an off-route pull request maps to
+`failure` (`FAILURE_MARKS`), everything else to `pending`."""
 FAILURE_MARKS = ("held:", "defects", "failed", "refused", "not_a_route", "back_merge", "conflict")
+DEFERRED = "deferred"
+"""The count of an intent the pass left for the next one: no assessment of exactly its head (module docstring)."""
+
+
+def _light_missing(assessment: Assessment) -> bool:
+    return assessment.review1 == "clean" and assessment.light == "missing"
+
+
 RECHECK: Mapping[str, Callable[[Assessment], bool]] = {
     "ready": lambda assessment: assessment.ready_allowed,
     "draft_hold": lambda assessment: bool(assessment.holds),
-    "ci_dispatch": lambda assessment: assessment.review1 == "clean" and assessment.light == "missing",
+    "ci_dispatch": _light_missing,
+    "ci_recover": _light_missing,
     "ci_rerun": lambda assessment: assessment.light == "failed",
 }
 """The writes decided on the assessment of the head, and what the assessment must still say right before the write
@@ -145,7 +164,8 @@ answer."""
 
 
 def state_of(explanation: str) -> str:
-    """The commit status of the hub's explanation (`SUCCESS`, `FAILURE_MARKS`)."""
+    """The state the hub's explanation is to carry once part 6 of ADR-1661 retires the guard (`SUCCESS`,
+    `FAILURE_MARKS`); until then every status is posted with `STATUS_STATE` (module docstring)."""
     if explanation in SUCCESS:
         return "success"
     if any(mark in explanation for mark in FAILURE_MARKS):
@@ -229,7 +249,7 @@ class GitHubWriter:
 
     def _status(self, write: Write) -> None:
         explanation = str(write.detail.get("description", ""))
-        body = {"state": state_of(explanation), "context": CONTEXT, "description": explanation[:DESCRIPTION_MAX]}
+        body = {"state": STATUS_STATE, "context": CONTEXT, "description": explanation[:DESCRIPTION_MAX]}
         self._ok("POST", f"/repos/{write.repo}/statuses/{write.head_sha}", body)
 
     def _lifecycle(self, write: Write) -> None:
@@ -264,8 +284,9 @@ class GitHubWriter:
         self._each((f"/repos/{write.repo}/actions/workflows/{name}/dispatches", body) for name in files)
 
 
-def _allowed(connection: Any, pull: store.Pull, kind: str, assessor: Assessor) -> bool:
-    """The assessment of the head still allows a write decided on it (`RECHECK`); any other write is allowed."""
+def _allowed(connection: Any, pull: store.Pull, kind: str, assessor: Assessor) -> bool | None:
+    """The assessment of the head still allows a write decided on it (`RECHECK`); any other write is allowed. None
+    without an assessment of exactly the head: the assessor answered none or another head, or failed."""
     check = RECHECK.get(kind)
     if check is None:
         return True
@@ -273,31 +294,38 @@ def _allowed(connection: Any, pull: store.Pull, kind: str, assessor: Assessor) -
         # a savepoint: a statement of the assessor that fails rolls back to here, so the claim goes on
         with connection.transaction():
             assessment = assessor.assess(connection, pull)
-    except Exception:  # an assessor's failure allows nothing that needs an assessment
+    except Exception:  # an assessor's failure is no assessment: the intent waits for the next pass
         LOG.exception("prflow.live assessor repo=%s number=%d failed", pull.repo_id, pull.view.number)
-        return False
-    return assessment is not None and assessment.head_sha == pull.view.head_sha and check(assessment)
+        return None
+    if assessment is None or assessment.head_sha != pull.view.head_sha:
+        return None
+    return check(assessment)
 
 
-def _revalidated(connection: Any, row: Sequence[Any], assessor: Assessor) -> Write | None:
-    """The write of a pending row against the reader's newest row (module docstring, step 1); None when it is stale."""
+def _revalidated(connection: Any, row: Sequence[Any], assessor: Assessor) -> Write | str:
+    """The write of a pending row against the reader's newest row (module docstring, step 1); `stale` when it is
+    stale, `DEFERRED` when the head has no assessment now."""
     _, repo_id, number, head_sha, kind, _, detail = row
     pull = store.read_pull(connection, cast(UUID, repo_id), int(number))
     if pull is None:
-        return None
+        return "stale"
     view = pull.view
     at_head = view.state == "open" and view.head_sha == head_sha
     # a cancellation is for a head the pull request left or a closed one: stale once it is open at that head again
     if at_head == (kind == "ci_cancel"):
-        return None
-    if not _allowed(connection, pull, str(kind), assessor):
-        return None
+        return "stale"
+    allowed = _allowed(connection, pull, str(kind), assessor)
+    if allowed is None:
+        return DEFERRED
+    if not allowed:
+        return "stale"
     return Write(pull.full_name, int(number), view.head_ref, str(head_sha), str(kind), dict(detail))
 
 
 def _claim(connection: Any, row: Sequence[Any], now: datetime, assessor: Assessor) -> tuple[str | None, Write | None]:
-    """Step 1 of the module docstring: (`stale`, None) for an intent recorded stale, (`claimed`, its write) for one
-    claimed, (None, None) when another process holds its lock or claimed it first."""
+    """Step 1 of the module docstring: (`stale`, None) for an intent recorded stale, (`DEFERRED`, None) for one left
+    for the next pass without a record, (`claimed`, its write) for one claimed, (None, None) when another process
+    holds its lock or claimed it first."""
     org, key = cast(UUID, row[0]), str(row[5])
     locked = connection.execute("SELECT pg_try_advisory_xact_lock(%s, hashtext(%s))", (LOCK, key)).fetchone()
     if not locked or not locked[0]:
@@ -305,7 +333,10 @@ def _claim(connection: Any, row: Sequence[Any], now: datetime, assessor: Assesso
     # another process may have claimed it and committed between the pending read and this lock
     if connection.execute(_RAN, (org, key)).fetchone() is not None:
         return None, None
-    write = _revalidated(connection, row, assessor)
+    found = _revalidated(connection, row, assessor)
+    if found == DEFERRED:
+        return DEFERRED, None
+    write = found if isinstance(found, Write) else None
     outcome = "stale" if write is None else CLAIMED
     connection.execute(_RUN, (uuid7(), org, key, outcome, now))
     return outcome, write
@@ -325,7 +356,7 @@ def _carried_out(row: Sequence[Any], write: Write, writer: Writer) -> str:
 
 def run_pass(pool: Any, now: datetime, writer: Writer, assessor: Assessor | None = None) -> dict[str, int]:
     """One pass of the live job (module docstring); the count of each outcome (`locked` for an intent another process
-    holds, `error` for one whose transaction failed)."""
+    holds, `deferred` for one left for the next pass, `error` for one whose transaction failed)."""
     if not writer.available():
         return {}
     deciding = FactsAssessor() if assessor is None else assessor

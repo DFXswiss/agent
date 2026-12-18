@@ -82,14 +82,17 @@ def test_the_status_state_of_an_explanation(explanation: str, state: str) -> Non
     assert state_of(explanation) == state
 
 
-def test_a_status_is_posted_on_the_head() -> None:
+@pytest.mark.parametrize("explanation", ["review1_missing", "held:draft_hold:held", "merge_allowed"])
+def test_a_status_is_posted_on_the_head_as_success_with_its_explanation(explanation: str) -> None:
+    """Until part 6 retires the guard, every reader counts a commit status as a check: the hub posts `agent/hub` only
+    as `success` and explains in the description, so it never holds a pull request."""
     fake = Fake()
-    GitHubWriter(fake, {}).write(_write("status", description="review1_missing"))
+    GitHubWriter(fake, {}).write(_write("status", description=explanation))
     assert fake.calls == [
         (
             "POST",
             f"/repos/{REPO}/statuses/{HEAD}",
-            {"state": "pending", "context": "agent/hub", "description": "review1_missing"},
+            {"state": "success", "context": "agent/hub", "description": explanation},
         )
     ]
 
@@ -386,6 +389,8 @@ def test_a_cancellation_of_the_head_the_open_pull_request_is_at_is_stale(
         ("draft_hold", dataclasses.replace(ALLOWING, holds=())),
         ("ci_dispatch", dataclasses.replace(ALLOWING, review1="defects")),
         ("ci_dispatch", dataclasses.replace(ALLOWING, light="pending")),
+        ("ci_recover", dataclasses.replace(ALLOWING, review1="defects")),
+        ("ci_recover", dataclasses.replace(ALLOWING, light="passed")),
         ("ci_rerun", ALLOWING),
     ],
 )
@@ -412,21 +417,54 @@ def test_a_rerun_the_assessment_still_allows_is_written(
     assert (_runs(owner), [write.kind for write in writer.writes]) == ({key: "done"}, ["ci_rerun"])
 
 
+def test_a_recovery_the_assessment_still_allows_is_written(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """A `ci_recover` is rechecked like the dispatch it repeats: a clean Review 1 and still no light check run."""
+    repo = _seed(owner)
+    key = _intent(owner, repo, "ci_recover", clock())
+    writer = Recording()
+    assert live.run_pass(hub_pool, clock(), writer, Assessing()) == {"done": 1}
+    assert (_runs(owner), [write.kind for write in writer.writes]) == ({key: "done"}, ["ci_recover"])
+
+
 @pytest.mark.parametrize(
     "assessor",
     [Assessing(None), Assessing(dataclasses.replace(ALLOWING, head_sha=NEXT), own_head=False), Assessing(fail=True)],
     ids=["no_assessment", "another_head", "assessor_failed"],
 )
-def test_without_an_assessment_of_the_head_no_write_decided_on_one_is_made(
+def test_without_an_assessment_of_the_head_a_write_waits_for_the_next_pass(
     hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, assessor: Assessing
 ) -> None:
+    """A write decided on the assessment is never given up because the hub had none at that moment: nothing is
+    recorded, the next pass tries it again, and with an assessment that allows it, it is written."""
     repo = _seed(owner)
     ready = _intent(owner, repo, "ready", clock())
     status = _intent(owner, repo, "status", clock())
     writer = Recording()
-    assert live.run_pass(hub_pool, clock(), writer, assessor) == {"done": 1, "stale": 1}
-    assert _runs(owner) == {ready: "stale", status: "done"}
+    assert live.run_pass(hub_pool, clock(), writer, assessor) == {"deferred": 1, "done": 1}
+    assert (_runs(owner), _claims(owner)) == ({status: "done"}, {status})
     assert assessor.asked == 1  # the status needs no assessment
+    assert live.run_pass(hub_pool, clock() + timedelta(seconds=30), writer, assessor) == {"deferred": 1}
+    assert live.run_pass(hub_pool, clock() + timedelta(seconds=60), writer, Assessing()) == {"done": 1}
+    assert _runs(owner) == {status: "done", ready: "done"}
+    assert [write.kind for write in writer.writes] == ["status", "ready"]
+
+
+def test_a_write_deferred_until_its_window_ends_is_never_written(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    repo = _seed(owner)
+    ready = _intent(owner, repo, "ready", clock())
+    writer = Recording()
+    assert live.run_pass(hub_pool, clock(), writer, Assessing(None)) == {"deferred": 1}
+    late = clock() + live.LIVE_WINDOW + timedelta(seconds=1)
+    assert live.run_pass(hub_pool, late, writer, Assessing()) == {}
+    assert (_runs(owner), writer.writes) == ({}, [])
+    pull = store.read_pull(owner, repo, 7)
+    assert pull is not None
+    # it never ran, so it counts from its record, as a write that did not happen
+    assert store.read_done(owner, pull, late).keys == frozenset({ready})
 
 
 def test_a_write_of_a_repository_no_longer_listed_or_coordinated_is_stale(
@@ -539,11 +577,12 @@ def test_nothing_runs_without_a_writer_or_with_a_switch_off(
 def test_the_shipped_assessor_of_a_pass_is_the_hub_s_own_facts(
     hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
 ) -> None:
-    """Without facts of the head the hub's own assessor answers nothing, so a Ready is not written."""
+    """Without facts of the head the hub's own assessor answers nothing, so a Ready waits and is not written."""
     repo = _seed(owner)
-    ready = _intent(owner, repo, "ready", clock())
-    assert live.run_pass(hub_pool, clock(), Recording()) == {"stale": 1}
-    assert _runs(owner) == {ready: "stale"}
+    _intent(owner, repo, "ready", clock())
+    writer = Recording()
+    assert live.run_pass(hub_pool, clock(), writer) == {"deferred": 1}
+    assert (_runs(owner), writer.writes) == ({}, [])
 
 
 def test_the_run_table_refuses_rows_out_of_form_and_a_second_outcome(owner: psycopg.Connection[Any]) -> None:
