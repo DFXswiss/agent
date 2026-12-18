@@ -47,7 +47,9 @@ const TONE: Readonly<Record<NonNullable<AutoMerge['state']>, Tone>> = {
 export const shownLine = (autoMerge: AutoMerge): boolean =>
   autoMerge.setting !== 'inherit' || autoMerge.effective || autoMerge.state !== null;
 
-export function AutoMergeLine({ autoMerge }: { readonly autoMerge: AutoMerge }) {
+/** The words of the line: the state alone ("Auto-merge: waiting") and the whole line with its reason, when the hub
+ *  names one (null: none). */
+function useLineWords(autoMerge: AutoMerge): { readonly short: string; readonly full: string | null } {
   const { t } = useI18n();
   const state =
     autoMerge.state === null
@@ -59,10 +61,16 @@ export function AutoMergeLine({ autoMerge }: { readonly autoMerge: AutoMerge }) 
       : t('pulls.auto-merge.reason.not_eligible.why', {
           why: t(`pulls.auto-merge.class-reason.${autoMerge.classReason}`),
         });
-  const label =
-    autoMerge.reason === null
-      ? t('pulls.auto-merge.line', { state })
-      : t('pulls.auto-merge.line.reason', { state, reason });
+  return {
+    short: t('pulls.auto-merge.line', { state }),
+    full: autoMerge.reason === null ? null : t('pulls.auto-merge.line.reason', { state, reason }),
+  };
+}
+
+export function AutoMergeLine({ autoMerge }: { readonly autoMerge: AutoMerge }) {
+  const { short, full } = useLineWords(autoMerge);
+  const tone = autoMerge.state === null ? 'neutral' : TONE[autoMerge.state];
+  const code = autoMerge.state ?? autoMerge.setting;
   return (
     <div
       className="flex flex-wrap items-center gap-x-3 text-sm"
@@ -72,14 +80,21 @@ export function AutoMergeLine({ autoMerge }: { readonly autoMerge: AutoMerge }) 
       data-reason={autoMerge.reason ?? ''}
       data-class-reason={autoMerge.classReason ?? ''}
     >
-      <StateLabel
-        label={label}
-        tone={autoMerge.state === null ? 'neutral' : TONE[autoMerge.state]}
-        code={autoMerge.state ?? autoMerge.setting}
-        testId="pulls.auto-merge.state"
-        // the state with its reason is a sentence: it wraps on a phone instead of making the page scroll sideways
-        wrap
-      />
+      {full === null ? (
+        <StateLabel label={short} tone={tone} code={code} testId="pulls.auto-merge.state" wrap />
+      ) : (
+        <>
+          {/* the state with its reason is a sentence: from `sm` on the row says it whole (wrapping, never sideways);
+              a phone's row says the state alone and its "Details" the whole sentence (`AutoMergeReason`, calm pages
+              C2 and C6: ten rows of the landing page within three screens) */}
+          <span className="max-sm:hidden">
+            <StateLabel label={full} tone={tone} code={code} testId="pulls.auto-merge.state" wrap />
+          </span>
+          <span className="sm:hidden">
+            <StateLabel label={short} tone={tone} code={code} testId="pulls.auto-merge.state.short" wrap />
+          </span>
+        </>
+      )}
       {autoMerge.detail !== null && <AutoMergeDetailText detail={autoMerge.detail} />}
       {autoMerge.refusals > 0 && (
         <span className="text-gray-700" data-testid="pulls.auto-merge.refusals">
@@ -87,6 +102,18 @@ export function AutoMergeLine({ autoMerge }: { readonly autoMerge: AutoMerge }) 
         </span>
       )}
     </div>
+  );
+}
+
+/** In the row's "Details" of a phone: the whole line with its reason, which the phone's row says by its state alone
+ *  (`AutoMergeLine`); nothing where the hub names no reason or from `sm` on, where the row says it whole. */
+function AutoMergeReason({ autoMerge }: { readonly autoMerge: AutoMerge }) {
+  const { full } = useLineWords(autoMerge);
+  if (full === null) return null;
+  return (
+    <p className="[overflow-wrap:anywhere] sm:hidden" data-testid="pulls.auto-merge.reason">
+      {full}
+    </p>
   );
 }
 
@@ -266,6 +293,9 @@ export function AutoMergeBlock({
     <>
       {part !== 'settings' && autoMerge !== undefined && shownLine(autoMerge) && (
         <AutoMergeLine autoMerge={autoMerge} />
+      )}
+      {part === 'settings' && autoMerge !== undefined && shownLine(autoMerge) && (
+        <AutoMergeReason autoMerge={autoMerge} />
       )}
       {part !== 'line' && writer && link.pull !== null && link.outcome === null && (
         <Disclosure summary={t('pulls.auto-merge.open')} testId="pulls.auto-merge.settings">

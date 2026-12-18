@@ -69,10 +69,23 @@ describe('the auto-merge of a linked pull request', () => {
     // the state with its reason is a sentence: it wraps instead of making a phone's page scroll sideways (C12)
     expect(screen.getByTestId('pulls.auto-merge.state')).not.toHaveClass('whitespace-nowrap');
     expect(screen.getByTestId('pulls.auto-merge.state')).toHaveClass('min-w-0', 'max-w-full');
+    // a phone's row says the state alone, the whole sentence stands in its "Details" (calm pages C2, C6)
+    expect(screen.getByTestId('pulls.auto-merge.state').parentElement).toHaveClass('max-sm:hidden');
+    expect(screen.getByTestId('pulls.auto-merge.state.short')).toHaveTextContent(/^Auto-merge: waiting$/);
+    expect(screen.getByTestId('pulls.auto-merge.state.short').parentElement).toHaveClass('sm:hidden');
     expect(screen.getByTestId('pulls.auto-merge.refusals')).toHaveTextContent('Refused attempts on this head: 2');
     // the settings are closed until asked for, in the row's details
     expect(screen.queryByTestId('pulls.auto-merge.form')).toBeNull();
+    expect(screen.queryByTestId('pulls.auto-merge.reason')).toBeNull();
     details();
+    expect(screen.getByTestId('pulls.auto-merge.reason')).toHaveTextContent(
+      /^Auto-merge: waiting – the checks are not green$/,
+    );
+    expect(screen.getByTestId('pulls.auto-merge.reason')).toHaveClass('sm:hidden');
+    // "Details" stands right after the task, so a phone's row puts both on one line
+    const second = screen.getByTestId('pulls.details.toggle').closest('.col-start-1')!;
+    const order = [...second.querySelectorAll('[data-testid]')].map((node) => (node as HTMLElement).dataset.testid);
+    expect(order.indexOf('pulls.details.toggle')).toBeLessThan(order.indexOf('pulls.person'));
     expect(screen.queryByTestId('pulls.auto-merge.form')).toBeNull();
     fireEvent.click(screen.getByTestId('pulls.auto-merge.settings.toggle'));
     const form = await screen.findByTestId('pulls.auto-merge.form');

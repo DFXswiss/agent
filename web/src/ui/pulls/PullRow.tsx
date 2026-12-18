@@ -13,14 +13,15 @@
 // - "Check again" (reads the state once more) in the quiet menu, and "Unlink" for a link a person made (users with
 //   write access to the workgroup) apart in it, in the danger tone.
 //
-// The second line: the task it is linked to (the workgroup's pages), its responsible person and its age (`Person.tsx`,
+// The second line: the task it is linked to (the workgroup's pages) with "Details" right beside it (on a phone one line
+// for both; the auto-merge line there says the state alone and Details the whole sentence), its responsible person and its age (`Person.tsx`,
 // PR-AGE-RESPONSIBLE: "Older than 24 h" where the hub says so), the hub's reader of the repository when it is not
 // `ok` (`ReaderLine`: throttled by GitHub until a time, or without the hub's GitHub App - the row is its last read,
 // REVIEW.md E-88), the migration check in one sentence (HOT-54, ADR-386:
 // the commit status `agent/migrations` of the head from the hub's row - "Not mergeable" while it fails, else passed or
 // running), the task's newest review verdict with its head (marked when the head has moved on since), the auto-merge
 // line as the hub decided it (ADR-695, `AutoMerge.tsx`), the one-line conflict auto-fix state as the hub decided it
-// (ADR-1088, `AutoFix.tsx`), and "Details".
+// (ADR-1088, `AutoFix.tsx`).
 //
 // "Details" (C6, closed until asked for): which GitHub account opened it ("Opened by <login>": the task owner's own
 // account or a company account, ADR-113, ADR-636), the responsible person by hand and the auto-merge settings for
@@ -100,8 +101,9 @@ function TaskLink({ org, task }: { readonly org: string; readonly task: string }
   const named = useKeyedText(task, text);
   return (
     <Link
-      // one line: a long title is cut, the whole stands on the task's page
-      className="inline-flex min-h-11 min-w-0 max-w-full items-center text-blue-800 underline sm:-my-3"
+      // one line: a long title is cut, the whole stands on the task's page; on a phone it leaves room for "Details"
+      // beside it (5.5rem: its toggle and the gap)
+      className="inline-flex min-h-11 min-w-0 max-w-full items-center text-blue-800 underline max-sm:max-w-[calc(100%-5.5rem)] sm:-my-3"
       to={`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(task)}`}
       data-testid="pulls.task"
     >
@@ -401,13 +403,8 @@ export function PullRow({
             </span>
           )}
           {showTask && <TaskLink org={org} task={task} />}
-          <PersonLine org={org} link={link} />
-          <AgeLine link={link} />
-          {display.kind === 'found' && display.reader !== null && <ReaderLine reader={display.reader} />}
-          {migrations !== null && <MigrationSummary status={migrations} />}
-          {verdict !== null && <VerdictLine verdict={verdict} applies={verdictApplies(verdict, head)} />}
-          <AutoMergeBlock link={link} writer={writer} part="line" />
-          <AutoFixBlock org={org} link={link} writer={writer} part="line" />
+          {/* "Details" right after the task: on a phone both share one line of 44 px targets instead of two, so ten
+              rows of the landing page stay within three screens (calm pages C2); its panel opens below the line */}
           <Disclosure inline summary={t('pulls.details')} testId="pulls.details">
             <div className="flex min-w-0 flex-col gap-2 text-sm text-gray-900">
               {display.kind === 'failed' && (
@@ -426,6 +423,13 @@ export function PullRow({
               <Involved org={org} link={link} />
             </div>
           </Disclosure>
+          <PersonLine org={org} link={link} />
+          <AgeLine link={link} />
+          {display.kind === 'found' && display.reader !== null && <ReaderLine reader={display.reader} />}
+          {migrations !== null && <MigrationSummary status={migrations} />}
+          {verdict !== null && <VerdictLine verdict={verdict} applies={verdictApplies(verdict, head)} />}
+          <AutoMergeBlock link={link} writer={writer} part="line" />
+          <AutoFixBlock org={org} link={link} writer={writer} part="line" />
         </div>
       </div>
       {fixed !== null && (
