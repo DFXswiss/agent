@@ -1619,6 +1619,7 @@ may only read and insert; 08-monitoring.md section 4.1).
     The final flush of a stop and a sweep while more windows wait than the read log's `MAX_KEYS` wait for the lock (background work, never a request).
     `GET /v1/orgs/{org}/audit/verify` names how many rows wait and since when (`reads_waiting`).
     Class `kept` (§2.10), hub-wide and exported, so a restored hub appends the rows that still wait.
+    `agent-hub rebuild-projections` neither locks nor digests it (`agent_hub.backup.rebuild.NOT_PROJECTED`): no rebuilder touches it, and a lock would make reads wait for the rebuild.
 - Table: `audit_verify`
   - Columns: `id` smallint PK (= 1), `seq` bigint, `hash` NULL, `broken_seq` NULL, `checked_at`, `sweep_started_at` NULL, `sweep_seq` bigint, `sweep_hash` NULL, `sweep_broken_seq` NULL, `swept_started_at` NULL, `swept_seq` NULL
   - Notes: the stored verification of the chain that `GET /v1/orgs/{org}/audit/verify` answers (ADR-1191 §4, `agent_hub.audit.verification`, migration `20261215151724_audit_verify`).
