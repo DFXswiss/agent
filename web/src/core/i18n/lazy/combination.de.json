@@ -27,7 +27,6 @@
   "task.model": "Modell: {model}",
   "task.model.default": "Modell: Standard des Anbieters",
   "wg.title": "Standard-Agent",
-  "wg.intro": "Neue Tasks dieser Arbeitsgruppe starten mit diesem Agenten, wenn ihr Ersteller keinen anderen wählt. Ein Task behält seinen Agenten sein ganzes Leben lang; eine Änderung hier ändert keinen bestehenden Task.",
   "wg.agent": "Agent",
   "wg.model": "Modell",
   "wg.model.hint": "Leer: das Standardmodell des Anbieters.",

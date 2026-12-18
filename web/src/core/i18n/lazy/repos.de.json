@@ -4,7 +4,6 @@
   "loading": "Übersicht wird gelesen…",
   "failed": "Die Übersicht konnte nicht gelesen werden: {error}",
   "empty": "Der Hub führt für diese Organisation kein Kern-Repository.",
-  "show-all": "Alle {count} Repositories anzeigen",
   "all.title": "Alle Kern-Repositories",
   "all.search": "Repository suchen",
   "blocked": "Rote CI auf develop oder staging blockiert dort jeden Merge: {repos}",

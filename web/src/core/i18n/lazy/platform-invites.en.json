@@ -13,8 +13,6 @@
   "done": "Done",
   "list.title": "Invitations",
   "list.empty": "No platform invitations yet.",
-  "list.created": "Created {time}",
-  "list.expires": "Expires {time}",
   "list.used": "Used {time}",
   "list.revoked": "Revoked {time}",
   "list.registered": "Passkey registered",

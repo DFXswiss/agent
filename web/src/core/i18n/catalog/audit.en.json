@@ -14,7 +14,6 @@
   "filter.to": "Until",
   "filter.anyone": "Anyone",
   "filter.all": "All",
-  "filter.apply": "Apply",
   "filter.reset": "Reset",
   "filter.invalid": "Check the marked filters: actions are lower-case words joined by dots, IDs are UUIDs.",
   "verify.run": "Verify chain",

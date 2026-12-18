@@ -14,7 +14,6 @@
   "filter.to": "Bis",
   "filter.anyone": "Alle Akteure",
   "filter.all": "Alle",
-  "filter.apply": "Anwenden",
   "filter.reset": "Zurücksetzen",
   "filter.invalid": "Bitte die markierten Filter prüfen: Aktionen sind kleingeschriebene, mit Punkten verbundene Wörter, IDs sind UUIDs.",
   "verify.run": "Kette prüfen",

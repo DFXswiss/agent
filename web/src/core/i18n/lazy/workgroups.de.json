@@ -67,7 +67,6 @@
   "vm-switch.requested": "Wechsel angefordert um {time}.",
   "list.more": "{count} weitere Workgroups – anzeigen",
   "list.above": "{count} Workgroups darüber – anzeigen",
-  "list.top": "Zurück zum Anfang",
   "column.name": "Name",
   "column.access": "Zugriff",
   "column.devices": "Geräte",

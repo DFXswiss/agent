@@ -1,6 +1,5 @@
 {
   "title": "Rights profiles",
-  "hint": "A profile restricts what the agent of a task may do. Without a profile an agent may do everything you may do. Assign a profile to a task on the task page.",
   "scope": "Defined for",
   "scope.builtin": "built-in role",
   "scope.org": "organization",

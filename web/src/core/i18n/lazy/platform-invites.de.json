@@ -13,8 +13,6 @@
   "done": "Fertig",
   "list.title": "Einladungen",
   "list.empty": "Noch keine Plattform-Einladungen.",
-  "list.created": "Erstellt {time}",
-  "list.expires": "Läuft ab {time}",
   "list.used": "Verwendet {time}",
   "list.revoked": "Widerrufen {time}",
   "list.registered": "Passkey registriert",

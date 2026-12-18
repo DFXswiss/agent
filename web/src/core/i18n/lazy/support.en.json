@@ -1,6 +1,5 @@
 {
   "section.title": "DFX support",
-  "section.intro": "Release this workgroup to DFX support so that it can help you. Without a release support has no access.",
   "section.none": "Not released to support.",
   "section.read": "Released to support: read (since {since}).",
   "section.write": "Released to support: read and write (since {since}).",
