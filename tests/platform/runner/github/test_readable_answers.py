@@ -647,6 +647,26 @@ def test_an_older_guest_gets_a_valid_answer_without_the_new_fields(store_dsn: st
     asyncio.run(main())
 
 
+def test_an_older_guest_never_gets_a_comment_page_above_its_contract(store_dsn: str) -> None:
+    """Page 1000 of one with comment 1001 after it: a guest with `READABLE` is named page 1001 (the depth rule), a
+    guest without it gets null as before, since its contract bounds `comments_next_page` to 1000 and it would refuse
+    the answer."""
+
+    async def main() -> None:
+        async with mocked(store_dsn, github_double(Budget(), "Short text.", review_comments(1001, 10))) as env:
+            await seed_guests(env.pool)
+            params = {**ISSUE, "comments_per_page": 1, "comments_page": 1000}
+            newer = await EXECUTORS["github.get_issue"](on_vm(env, params, NEW_VM))
+            assert ([c["id"] for c in newer["comments"]], newer["comments_next_page"]) == ([1000], 1001)
+            result = await EXECUTORS["github.get_issue"](on_vm(env, params, OLD_VM))
+            answer = {"operation_id": "o", "status": "succeeded", "result": result}
+            older = (await guest_features.answer_for(env.pool, OLD_VM, answer, "github.get_issue"))["result"]
+            assert ([c["id"] for c in older["comments"]], older["comments_next_page"]) == ([1000], None)
+            assert SCHEMAS.errors("ops/github.get_issue.result.json", older) == []
+
+    asyncio.run(main())
+
+
 @pytest.mark.parametrize("op_type", ["github.get_issue", "github.get_pull_request"])
 def test_body_offset_is_checked_by_the_contract_and_the_runner(op_type: str) -> None:
     rule = checks.TYPES[op_type].fields["body_offset"]

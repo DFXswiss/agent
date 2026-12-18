@@ -5,9 +5,10 @@ The listing types read exactly **one** GitHub page per operation (`per_page`, `p
 result stays bounded and the session pages on with `next_page`:
 
 - `rows(answer)`: the JSON array of the answer (anything else is `upstream_error`);
-- `next_page(headers)`: the page number of the `Link: <...>; rel="next"` header - only the number is taken from the
-  link, never its URL; a missing link, a link without a decimal `page` or a page outside 2-1000 (the contract's range)
-  is `None`;
+- `next_page(headers, highest)`: the page number of the `Link: <...>; rel="next"` header - only the number is taken
+  from the link, never its URL; a missing link, a link without a decimal `page` or a page outside 2-`highest` (the
+  caller's contract range: `MAX_PAGE` for the listings, `MAX_COMMENT_DEPTH // comments_per_page` for the comment pages
+  of `github.get_issue`, and `MAX_PAGE` for a guest without `READABLE`) is `None`;
 - `fit(result, key)`: drops the last entries of `result[key]` while the result is larger than `RESULT_BUDGET` bytes
   of body JSON (these types carry no file contents, so their `operation.result` event holds the whole result,
   `operations.contentfree.result`), each drop sets `truncated`. This budget is not yet the bound of what a session

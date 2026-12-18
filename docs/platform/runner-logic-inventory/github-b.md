@@ -256,11 +256,11 @@
 - risk: low
 
 ### GB-17  Result cuts, list defaults and counts
-- where: `src/agent_runner/github/pages.py` `fit`, `next_page` (42-57);
+- where: `src/agent_runner/github/pages.py` `fit`, `next_page` (47-64);
   `src/agent_runner/github/pulls.py` `get_pull_request`, `fit`, `_head`, `_prefix`, `readable`, `window`, `follow` (181-343);
-  `src/agent_runner/github/issues.py` `get_issue`, `comment_note` (233-300); `src/agent_runner/github/pull_list.py` `list_pull_requests` (56-79);
+  `src/agent_runner/github/issues.py` `get_issue`, `comment_note` (233-303); `src/agent_runner/github/pull_list.py` `list_pull_requests` (56-79);
   `src/agent_runner/github/repos.py` `list_repositories` (72-88); `src/agent_runner/github/push.py` `brought`, `list_commits` (205-247)
-- names: `agent_runner.github.pages:RESULT_BUDGET`, `agent_runner.github.pages:MAX_PAGE`, `agent_runner.github.pages:fit`,
+- names: `agent_runner.github.pages:RESULT_BUDGET`, `agent_runner.github.pages:MAX_PAGE`, `agent_runner.github.pages:MAX_COMMENT_DEPTH`, `agent_runner.github.pages:fit`,
   `agent_runner.github.pulls:RESULT_BUDGET`, `agent_runner.github.pulls:PATCH_LIMIT`, `agent_runner.github.pulls:MAX_TITLE`, `agent_runner.github.pulls:MAX_TEXT`,
   `agent_runner.github.pulls:MAX_FILES`, `agent_runner.github.pulls:MAX_COMMENTS`, `agent_runner.github.pulls:fit`, `agent_runner.github.pulls:window`, `agent_runner.github.pulls:follow`,
   `agent_runner.github.pulls:PULL_KEYS`, `agent_runner.github.pulls:OLDER_PULL_KEYS`, `agent_runner.github.pulls:_head`, `agent_runner.github.pulls:_prefix`,

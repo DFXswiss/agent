@@ -3434,9 +3434,9 @@ covers that.
   - Risk: low
   - Verdict: moves
   - Kind: threshold, rank, fallback
-  - Where: `src/agent_runner/github/pages.py` `fit`, `next_page` (42-57);
+  - Where: `src/agent_runner/github/pages.py` `fit`, `next_page` (47-64);
     `src/agent_runner/github/pulls.py` `get_pull_request`, `fit`, `_head`, `_prefix`, `readable`, `window`, `follow` (181-343);
-    `src/agent_runner/github/issues.py` `get_issue`, `comment_note` (233-300); `src/agent_runner/github/pull_list.py` `list_pull_requests` (56-79);
+    `src/agent_runner/github/issues.py` `get_issue`, `comment_note` (233-303); `src/agent_runner/github/pull_list.py` `list_pull_requests` (56-79);
     `src/agent_runner/github/repos.py` `list_repositories` (72-88); `src/agent_runner/github/push.py` `brought`, `list_commits` (205-247)
   - Decides: what is dropped first when a result is too large (`github.get_pull_request` and `github.get_issue`: the body first, continued by `body_offset`, then the newest comments, the last one cut instead of left out, then files, title, within 48 KiB;
     the listings within 200 KiB; patches by a 1 MiB total), the list defaults when a parameter is absent (`open`, `created`, `desc`, 30, page 1), and how many entries a result names.

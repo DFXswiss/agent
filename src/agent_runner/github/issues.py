@@ -244,6 +244,10 @@ async def get_issue(ctx: OperationContext, client: GitHubClient) -> dict[str, An
     per_page = int(params.get("comments_per_page", 100))
     comments: list[dict[str, Any]] = []
     next_page: int | None = None
+    current = await readable(ctx)
+    # the last page an answer may name: by depth for a guest with `READABLE`, the former 1000 for an older one, whose
+    # contract refuses a `comments_next_page` above it
+    highest = pages.MAX_COMMENT_DEPTH // per_page if current else pages.MAX_PAGE
     if offset == 0:  # a continuation of the body reads no comments (module docstring)
         query = {"per_page": per_page, "page": int(params.get("comments_page", 1))}
         answer = await client.request("GET", f"/repos/{repo}/issues/{number}/comments", params=query)
@@ -254,7 +258,7 @@ async def get_issue(ctx: OperationContext, client: GitHubClient) -> dict[str, An
                 continue
             comments.append(made[0])
             truncated = truncated or made[1]
-        next_page = pages.next_page(answer.headers, pages.MAX_COMMENT_DEPTH // per_page)
+        next_page = pages.next_page(answer.headers, highest)
     result.update(
         body=window(body, offset),
         pull_request="pull_request" in issue,
@@ -265,7 +269,6 @@ async def get_issue(ctx: OperationContext, client: GitHubClient) -> dict[str, An
         body_offset=offset,
         body_next_offset=MAX_TEXT,  # its widest value while `fit` measures (`follow` sets it)
     )
-    current = await readable(ctx)
     single = current and offset == 0 and per_page == 1
     whole = comments[0]["body"] if single and comments else None
     if single:  # a page of one comment: its text from `comment_offset` on, continued by `comment_next_offset`
