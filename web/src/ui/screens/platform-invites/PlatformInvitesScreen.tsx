@@ -8,6 +8,8 @@
 // ("Load more"); a capped answer of an old hub says so.
 import '../../../core/i18n/lazy/platform-invites';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { exactTime } from '../../../core/calm/time';
+import { localTimeZone } from '../../../core/i18n';
 import type { ListPaging } from '../../../core/lists/window';
 import { actionErrorCode } from '../../../core/org/batch';
 import {
@@ -25,7 +27,7 @@ import { CopyButton } from '../../calm/CopyButton';
 import { Page, PageHead } from '../../calm/Page';
 import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
 import { RowMenu } from '../../calm/RowMenu';
-import { SHORT_ID, ShortId } from '../../calm/ShortId';
+import { ShortId } from '../../calm/ShortId';
 import { StateLabel } from '../../calm/StateLabel';
 import type { Tone } from '../../calm/tone';
 import { useStore } from '../../hooks/useStore';
@@ -168,7 +170,8 @@ export function PlatformInviteRows(props: {
   readonly paging?: ListPaging;
 }) {
   const { rows, busy, onRevoke, paging } = props;
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const timeOptions = useMemo(() => ({ locale, timeZone: localTimeZone() }), [locale]);
   // the prototype's columns: the invitation (its short ID in bold, the code is never stored), its state as the ring
   // (with "Passkey registered" of an open one beside it), and when that state began, relative; Revoke in the menu
   const columns = useMemo((): readonly Column<PlatformInviteRow>[] => {
@@ -216,7 +219,9 @@ export function PlatformInviteRows(props: {
         cell: (row) =>
           row.state === 'open' ? (
             <RowMenu
-              name={row.invite_id.slice(0, SHORT_ID)}
+              // the invitation has no name: the menu is named by when it was made (its ID stands in the title cell
+              // as the short ID with its copy control)
+              name={t('platform-invites.menu.name', { time: exactTime(Date.parse(row.created_at), timeOptions) })}
               items={[
                 {
                   id: 'revoke',
@@ -232,7 +237,7 @@ export function PlatformInviteRows(props: {
           ) : null,
       },
     ];
-  }, [t, busy, onRevoke]);
+  }, [t, busy, onRevoke, timeOptions]);
   const window = useRowWindow(rows);
   return (
     <>

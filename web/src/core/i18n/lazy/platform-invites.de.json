@@ -24,6 +24,7 @@
   "column.state": "Zustand",
   "column.when": "Wann",
   "column.actions": "Aktionen",
+  "menu.name": "Einladung vom {time}",
   "list.above": "{count} Einladungen darüber – anzeigen",
   "list.more": "{count} weitere Einladungen – anzeigen"
 }
