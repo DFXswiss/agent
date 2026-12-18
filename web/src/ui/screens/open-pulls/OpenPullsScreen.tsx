@@ -16,17 +16,22 @@
 // The page computes nothing and keeps nothing across loads (owner rule 2026-12-10). Before the first answer it says
 // that it reads; after a failed read it shows the failure with "Reload" and no row, never a stale or false figure.
 //
-// The landing page has the compact look the owner chose on 2026-12-18: the heading "<org> · Open PRs" with the time of
-// the newest answer of the Agent API beside it - the time the page read the hub, never a claim on how fresh GitHub's
-// figures are -, the hub's summary in one line, and the framed two-column table at most 680 px wide. Besides the live
-// frames the page reads again `FALLBACK_MS` after its newest read while it is visible, through the same Agent API
-// endpoint, never while a read of it still runs.
+// The landing page has the compact look the owner chose on 2026-12-18: the heading "<org> · Open PRs" with
+// "Agent API · HH:MM:SS · every 20 s" beside it - the time the page last read the hub, never a claim on how fresh
+// GitHub's figures are -, the hub's summary in one line, and the framed two-column table at most 680 px wide.
+//
+// One read of the org runs at a time: a live frame, "Reload" or the fallback that comes while one runs asks for at most
+// one follow-up read, which starts when it ends, so frames faster than the answers neither pile up reads nor starve
+// the page of an answer. Besides the live frames the page reads again `FALLBACK_MS` after its newest read, only while
+// it is visible; it checks at once when it becomes visible or gets the focus again. An answer for another org, of an
+// older read or after the page closed is dropped.
 import '../../../core/i18n/lazy/repos';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
 import { loadOpenCounts, type OpenCount, type OpenCounts } from '../../../core/repos/openCounts';
-import { orgEntry } from '../../../core/store/slices/orgs';
+import { selectDirectory } from '../../../core/tasks/directory';
+import type { TasksContext } from '../../../core/tasks/pull';
 import { sendErrorCode } from '../../../core/tasks/send';
 import { FullListPage } from '../../calm/FullListPage';
 import { type Figure, Overview, OVERVIEW_LIMIT } from '../../calm/Overview';
@@ -38,7 +43,6 @@ import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 import { useChanges } from '../repos/hooks';
-import { useDirectory } from '../tasks/hooks';
 
 /** The address of the landing page of `org`. */
 export const openPullsPath = (org: string): string => `/o/${encodeURIComponent(org)}/open-pulls`;
@@ -55,66 +59,135 @@ export interface OpenCountsRead extends HubReadView {
   readonly readAt: number | null;
 }
 
-const visible = (): boolean => typeof document === 'undefined' || document.visibilityState !== 'hidden';
+const visible = (): boolean => document.visibilityState !== 'hidden';
 
-/** The counts of `org`, read again on every live frame, on "Reload" and as the visible-only fallback; an answer a newer
- *  read replaced is dropped. A failed read drops the rows it replaced, so no figure looks current that is not; the
- *  time of the newest answer stays. */
+/** What the hook keeps across renders to run one read at a time (module comment). */
+interface ReadControl {
+  /** The org the page shows now and the context its reads go through. */
+  org: string;
+  tasks: TasksContext;
+  /** The number of the newest read started; an answer of an older one is dropped. */
+  seq: number;
+  /** The number and org of the read that runs, null while none runs. */
+  running: number | null;
+  runningOrg: string | null;
+  /** A follow-up read of `org` is asked for while one runs (at most one). */
+  queued: boolean;
+  /** When the newest read started (Unix milliseconds), for the fallback. */
+  started: number;
+  /** False once the page closed: nothing is set and nothing more is read. */
+  alive: boolean;
+}
+
+/** The counts of `org`, read again on every live frame, on "Reload" and as the visible-only fallback, one read at a
+ *  time with at most one follow-up (module comment). A failed read drops the rows it replaced, so no figure looks
+ *  current that is not; the time of the newest answer stays. */
 export function useOpenCounts(org: string): OpenCountsRead {
   const { app } = useAppEnv();
   const changes = useChanges(org);
-  const [again, setAgain] = useState(0);
   const [state, setState] = useState<{
     readonly org: string;
     readonly answer: OpenCounts | null;
     readonly error: string | null;
     readonly readAt: number | null;
   } | null>(null);
-  // the reads still running (also one a newer read replaced) and when the newest started: the fallback adds no read
-  // beside a running one and none sooner than `FALLBACK_MS` after the newest
-  const running = useRef(0);
-  const started = useRef(0);
-  useEffect(() => {
-    let current = true;
-    running.current += 1;
-    started.current = Date.now();
-    loadOpenCounts(app.tasks, org)
+  const control = useRef<ReadControl>({
+    org,
+    tasks: app.tasks,
+    seq: 0,
+    running: null,
+    runningOrg: null,
+    queued: false,
+    started: 0,
+    alive: false,
+  });
+  const request = useCallback(function read(): void {
+    const c = control.current;
+    if (!c.alive) return;
+    // a read of this org runs: one follow-up, however many asks come before it ends
+    if (c.running !== null && c.runningOrg === c.org) {
+      c.queued = true;
+      return;
+    }
+    const target = c.org;
+    const seq = c.seq + 1;
+    c.seq = seq;
+    c.running = seq;
+    c.runningOrg = target;
+    c.queued = false;
+    c.started = Date.now();
+    const current = () => c.alive && c.org === target && c.seq === seq;
+    loadOpenCounts(c.tasks, target)
       .then(
         (answer) => {
-          if (current) setState({ org, answer, error: null, readAt: Date.now() });
+          if (current()) setState({ org: target, answer, error: null, readAt: Date.now() });
         },
         (failure: unknown) => {
-          if (current)
+          if (current())
             setState((before) => ({
-              org,
+              org: target,
               answer: null,
               error: sendErrorCode(failure),
-              readAt: before?.org === org ? before.readAt : null,
+              readAt: before?.org === target ? before.readAt : null,
             }));
         },
       )
       .finally(() => {
-        running.current -= 1;
+        // a read of another org started meanwhile: that one runs now and owns the follow-up
+        if (c.running !== seq) return;
+        c.running = null;
+        c.runningOrg = null;
+        if (c.alive && c.queued) read();
       });
-    return () => {
-      current = false;
-    };
-  }, [app, org, changes, again]);
+  }, []);
   useEffect(() => {
-    const due = () => {
-      if (!visible() || running.current > 0 || Date.now() - started.current < FALLBACK_MS) return;
-      setAgain((value) => value + 1);
-    };
-    const timer = window.setInterval(due, FALLBACK_CHECK_MS);
-    document.addEventListener('visibilitychange', due);
+    const c = control.current;
+    c.alive = true;
     return () => {
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', due);
+      c.alive = false;
+      c.queued = false;
     };
   }, []);
-  const reload = useCallback(() => setAgain((value) => value + 1), []);
+  // the first read, a new org (its read starts at once, a follow-up asked for the old org is dropped) and every live
+  // frame of the org
+  useEffect(() => {
+    const c = control.current;
+    c.tasks = app.tasks;
+    if (c.org !== org) {
+      c.org = org;
+      c.queued = false;
+    }
+    request();
+  }, [app, org, changes, request]);
+  // the fallback: checked every second only while the page is visible, at once when it becomes visible or gets the
+  // focus; a check sends nothing unless `FALLBACK_MS` passed since the newest read and none runs
+  useEffect(() => {
+    let timer: number | undefined;
+    const due = () => {
+      const c = control.current;
+      if (!visible() || c.running !== null || Date.now() - c.started < FALLBACK_MS) return;
+      request();
+    };
+    const sync = () => {
+      if (!visible()) {
+        window.clearInterval(timer);
+        timer = undefined;
+        return;
+      }
+      due();
+      if (timer === undefined) timer = window.setInterval(due, FALLBACK_CHECK_MS);
+    };
+    sync();
+    document.addEventListener('visibilitychange', sync);
+    window.addEventListener('focus', sync);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', sync);
+      window.removeEventListener('focus', sync);
+    };
+  }, [request]);
   const mine = state?.org === org ? state : null;
-  return { answer: mine?.answer ?? null, error: mine?.error ?? null, readAt: mine?.readAt ?? null, reload };
+  return { answer: mine?.answer ?? null, error: mine?.error ?? null, readAt: mine?.readAt ?? null, reload: request };
 }
 
 /** The count of one repository: the number, or a dash where the hub holds none (a zero the hub counts is a zero). */
@@ -127,12 +200,13 @@ function Count({ open }: { readonly open: number | null }) {
   );
 }
 
-/** The heading: the organization's name as its directory names it, then "Open PRs"; without a name "Open PRs" alone. */
+/** The heading: the organization's name as the verified directory in the store already names it, then "Open PRs";
+ *  without a name "Open PRs" alone. The page fetches no profile for it. */
 function Heading({ org }: { readonly org: string }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
-  const verified = useStore((state) => orgEntry(state.orgs, org).log !== null, app.store);
-  const name = useDirectory(org, verified).orgName;
+  const select = useMemo(() => selectDirectory(org), [org]);
+  const name = useStore(select, app.store).orgName;
   return (
     <h1 className="min-w-0 text-lg font-bold text-gray-900 [overflow-wrap:anywhere]" data-testid="open-pulls.title">
       {name === null ? t('repos.open.heading.unnamed') : t('repos.open.heading', { org: name })}
@@ -140,9 +214,10 @@ function Heading({ org }: { readonly org: string }) {
   );
 }
 
-/** The time of the newest answer of the Agent API, named as such; nothing before the first. */
+/** "Agent API · HH:MM:SS · every 20 s": the time of the newest answer of the Agent API and the fallback; nothing before
+ *  the first answer. */
 function ReadAt({ at }: { readonly at: number | null }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   if (at === null) return null;
   return (
     <p
@@ -151,7 +226,12 @@ function ReadAt({ at }: { readonly at: number | null }) {
       data-at={at}
     >
       <span>{t('repos.open.read-at')}</span>
-      <TimeLabel at={at} testId="open-pulls.read-at.time" />
+      <span aria-hidden="true">·</span>
+      <TimeLabel at={at} variant="log" testId="open-pulls.read-at.time" />
+      <span aria-hidden="true">·</span>
+      <span data-testid="open-pulls.read-at.fallback">
+        {t('repos.open.fallback', { seconds: formatNumber(FALLBACK_MS / 1000, locale) })}
+      </span>
     </p>
   );
 }

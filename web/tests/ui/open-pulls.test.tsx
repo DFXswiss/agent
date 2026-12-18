@@ -78,7 +78,9 @@ describe('the page "Open pull requests"', () => {
     // the compact heading "<org> · Open PRs" (or "Open PRs" while the directory names no org) and the time of the
     // newest Agent API answer beside it
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/Open PRs$/);
-    expect(screen.getByTestId('open-pulls.read-at')).toHaveTextContent('Agent API, read');
+    expect(screen.getByTestId('open-pulls.read-at')).toHaveTextContent(/^Agent API/);
+    expect(screen.getByTestId('open-pulls.read-at.time')).toHaveAttribute('data-variant', 'log');
+    expect(screen.getByTestId('open-pulls.read-at.fallback')).toHaveTextContent('every 20 s');
     expect(screen.getByTestId('open-pulls.table.frame')).toContainElement(table);
     expect(screen.getByTestId('open-pulls.overview.figure.total')).toHaveTextContent('1,234');
     expect(screen.getByTestId('open-pulls.overview.figure.uncounted')).toHaveTextContent('1');
@@ -147,14 +149,14 @@ describe('the page "Open pull requests"', () => {
   it.each([
     ['answer', true],
     ['failure', false],
-  ] as const)('drops an older %s that arrives after a newer read', async (_kind, succeeds) => {
+  ] as const)('coalesces live frames during a pending read into one follow-up after its %s', async (_kind, succeeds) => {
     const t = await taskWorld();
     let release: (() => void) | null = null;
     let calls = 0;
     t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => {
       calls += 1;
       if (calls === 1) {
-        // the first read waits until the newer one has answered
+        // the first read waits while the live frames come
         return new Promise((resolve, reject) => {
           release = () =>
             succeeds
@@ -166,15 +168,19 @@ describe('the page "Open pull requests"', () => {
     });
     mount(t, PAGES, `/o/${t.org}/open-pulls`);
     await waitFor(() => expect(release).not.toBeNull());
+    // frames faster than the answer start no second read beside the running one
     act(() => frames.pulls(t.store, { org_id: t.org }));
-    await waitFor(() =>
-      expect(screen.getAllByTestId('open-pulls.table.row').map((row) => row.dataset.repo)).toEqual(['example-org/new']),
-    );
+    act(() => frames.pulls(t.store, { org_id: t.org }));
+    expect(calls).toBe(1);
     await act(async () => {
       release!();
       await Promise.resolve();
     });
-    expect(screen.getAllByTestId('open-pulls.table.row').map((row) => row.dataset.repo)).toEqual(['example-org/new']);
+    // exactly one follow-up read, whose answer the page shows
+    await waitFor(() =>
+      expect(screen.getAllByTestId('open-pulls.table.row').map((row) => row.dataset.repo)).toEqual(['example-org/new']),
+    );
+    expect(calls).toBe(2);
   });
 
   it('shows the first ten of a long setting and every repository on its sub-page (C3, C4)', async () => {
