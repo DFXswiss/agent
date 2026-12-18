@@ -274,6 +274,13 @@ describe('who used how much: the landing page', () => {
     expect(within(me).getByTestId('subusage.people.consumed')).toHaveTextContent(/^≈ 75% of one subscription$/);
     expect(within(me).getByTestId('subusage.people.secondary')).toHaveTextContent(/^13K tokens · 3 sessions$/);
     expect(within(persons()[1]!).getByTestId('subusage.people.secondary')).toHaveTextContent(/ · 1 session$/);
+    // one line per row from `lg` (calm pages C2): the figures hold their texts on one line, the name keeps one line
+    // with the whole name as its title, and the toggle's target takes a line of 28 px
+    expect(within(me).getByTestId('subusage.people.consumed')).toHaveClass('lg:w-64', 'lg:whitespace-nowrap');
+    expect(within(me).getByTestId('subusage.people.secondary')).toHaveClass('lg:w-52', 'lg:whitespace-nowrap');
+    expect(within(me).getByTestId('subusage.people.name')).toHaveClass('truncate');
+    expect(within(me).getByTestId('subusage.people.name')).toHaveAttribute('title', 'you');
+    expect(me).toHaveClass('[&>div>button]:-my-2');
     // which subscriptions: a detail, closed until asked for
     const toggle = within(me).getByTestId('subusage.people.detail.toggle');
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
