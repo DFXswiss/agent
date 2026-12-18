@@ -619,10 +619,10 @@ def test_store_before_the_first_read_is_unknown(tmp_path: Path) -> None:
 
 
 def test_job_is_registered() -> None:
-    """One job of the health area, discovered by the runner, every 15 s, its first run at once when the runner
+    """The backup job of the health area, discovered by the runner, every 15 s, its first run at once when the runner
     starts, and not `at_start`, so a hung mount never stops the start of the hub."""
     assert dict(discover(JOBS))["health"] == health_jobs.JOBS
-    (job,) = health_jobs.JOBS
+    job = health_jobs.JOBS[0]
     assert (job.name, job.interval_seconds, job.initial_delay_seconds, job.at_start) == (
         "health.backup_state",
         15.0,
@@ -688,7 +688,7 @@ def test_job_an_error_of_the_read_is_unknown(
     monkeypatch.setattr(backup, "read_status", broken)
     clock = MovingClock()
     context = job_context(tmp_path, clock)
-    (job,) = health_jobs.JOBS
+    job = health_jobs.JOBS[0]
     assert asyncio.run(JobRunner([job], context).run_once(job)) is True
     assert states.served(tmp_path, clock()) == Served(UNKNOWN_STATE, 60)
 
