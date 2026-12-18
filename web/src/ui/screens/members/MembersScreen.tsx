@@ -6,8 +6,8 @@
 // the key), ungrant an explicit access, remove – each change through the confirmation dialog ("Saving …",
 // `submitBatch`). An access an admin has only by its role shows "reads as admin" and has nothing to ungrant (ADR-058).
 // Every member can leave (hidden for the last admin). Controls the user's verified rights do not allow are not
-// rendered (section 1.2). The rows are a `WindowedList` (ADR-086 section 1: at most `MEMBER_MAX_ROWS` rendered), built once
-// per log change; a member's workgroup chips show the first `CHIP_LIMIT` and "N more – show".
+// rendered (section 1.2). The rows are a `WindowedList` (ADR-086 section 1: at most `MEMBER_MAX_ROWS` rendered), built
+// once per log change; a member's workgroup chips show the first `CHIP_LIMIT` and "N more – show".
 import '../../../core/i18n/lazy/members';
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';

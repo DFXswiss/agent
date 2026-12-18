@@ -1,7 +1,7 @@
 // U-WEB-ui-org-lists (ADR-086 section 1, 06-web.md sections 7.1–7.4): the organization lists at volume – members,
 // workgroups, devices, the open org and device invitations and the platform invitations render only their window
-// (two pages at first, at most `MAX_ROWS`; the heavy member rows two pages, `MEMBER_MAX_ROWS`, and the heavy device cards
-// one page, `DEVICE_MAX_ROWS`), the chips of a row are bounded with "N more – show", server paging shows
+// (two pages at first, at most `MAX_ROWS`; the heavy member rows two pages, `MEMBER_MAX_ROWS`, and the heavy device
+// cards one page, `DEVICE_MAX_ROWS`), the chips of a row are bounded with "N more – show", server paging shows
 // "Load more", and the rows' memo compares content (`sameValue`).
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
