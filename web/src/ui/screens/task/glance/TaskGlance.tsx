@@ -393,7 +393,10 @@ export function TaskGlance(props: TaskGlanceProps) {
             {heading}
           </h1>
           <p className="flex flex-wrap items-center gap-x-1 text-sm text-gray-600" data-testid="glance.started">
-            <span data-testid="glance.owner">{t('glance.started', { name: owner })}</span>
+            {/* a long name without a space breaks inside: the page never scrolls sideways on a phone (06-web.md 12.1) */}
+            <span className="min-w-0 [overflow-wrap:anywhere]" data-testid="glance.owner">
+              {t('glance.started', { name: owner })}
+            </span>
             <span aria-hidden="true">·</span>
             <TimeLabel at={parseTime(row.created_at)} testId="glance.created" />
           </p>

@@ -27,6 +27,9 @@ async function capture(page: Page, title: string, fields: { person?: string; urg
   await page.getByTestId('tickets.capture.open').click();
   const form = page.getByTestId('tickets.capture');
   await form.getByTestId('tickets.capture.title').fill(title);
+  // without an agent: the form preselects the organization's handling once read, and the default is "One session",
+  // which starts an agent (ADR-1012 section 4, 06-web.md "The dialog New task"); a to-do is the person's choice
+  await form.getByTestId('tickets.capture.handling.todo').check();
   if (fields.person !== undefined) {
     await form.getByTestId('tickets.capture.person').selectOption({ label: fields.person });
   }
@@ -152,8 +155,11 @@ test('the dashboard lists, counts, filters and sorts the tasks of every organiza
   await rows.filter({ hasText: 'Weekly report' }).getByRole('link').first().click();
   // the task's fields are in the header of every tab but "Claude Code", the first one (KONZEPT E-43)
   await page.getByTestId('task.tabs.chat').click();
-  await page.getByTestId('task.fields.status').selectOption('inProgress');
-  await expect(page.getByTestId('task.fields.status')).toHaveValue('inProgress');
+  // with work management on (the suite's hub has every feature on) the status is the status button with the hub's
+  // moves, not a select (06-web.md section 5.2e, WM-08): "Begun" is the default status of the category inProgress
+  await page.getByTestId('task.status.button').click();
+  await page.getByRole('menuitem', { name: 'Begun' }).click();
+  await expect(page.getByTestId('task.status.lozenge')).toHaveText('Begun');
   // the landing page's summary counts the same (the hub's figures over both organizations); a figure leads to the
   // full list with its filter set
   const bottom = page.getByTestId('shell.bottom.tasks');

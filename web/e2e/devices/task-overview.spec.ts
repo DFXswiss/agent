@@ -62,7 +62,9 @@ test('the overview explains how to create a task, then lists it; Tasks sits dire
 }) => {
   const user = await freshUser(page, baseURL!);
   if (await page.getByTestId('shell.nav').isVisible()) {
-    const entries = page.getByTestId('shell.nav').locator('[data-testid^="shell.nav."]');
+    // the entries are the links of the navigation: `[data-testid^="shell.nav."]` would also match the parts inside a
+    // link (`shell.nav.<id>.anchor`, `.badges`, `.label`)
+    const entries = page.getByTestId('shell.nav').getByRole('link');
     await expect(entries.nth(0)).toHaveAttribute('data-testid', 'shell.nav.home');
     await expect(entries.nth(1)).toHaveAttribute('data-testid', 'shell.nav.work');
     // Home is the current page only on its own path
@@ -275,6 +277,9 @@ test('a member sees the tasks of the workgroups they can read, never those of an
   await expect(page).not.toHaveURL(/[?&]wg=|#q=/);
   await page.getByTestId('tickets.capture.open').click();
   await page.getByTestId('tickets.capture.title').fill(longTitle);
+  // a task without an agent (the board's column "No agent"): the form preselects the organization's handling once
+  // read, by default "One session", which starts one (ADR-1012 section 4); a to-do is the person's choice
+  await page.getByTestId('tickets.capture.handling.todo').check();
   await page.getByTestId('tickets.capture.submit').click();
   await expect(page.getByTestId('tickets.capture.done')).toBeVisible();
   await expect(rows).toHaveCount(4);
