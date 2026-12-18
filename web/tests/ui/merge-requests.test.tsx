@@ -107,7 +107,7 @@ function serveEmpty(t: TaskWorld) {
 function confirmDanger(prefix: string) {
   fireEvent.click(screen.getAllByTestId(`${prefix}.actions.more`)[0]!);
   fireEvent.click(screen.getByTestId(prefix));
-  fireEvent.click(screen.getByTestId(`${prefix}.yes`));
+  fireEvent.click(screen.getByTestId(`${prefix}.confirm.confirm`));
 }
 
 const onlyHub = (t: TaskWorld) => t.client.calls.every((call) => call.target.startsWith('/v1/'));
@@ -537,6 +537,52 @@ describe('review findings of the merged head 1349635', () => {
     expect(screen.queryByTestId('merge.target.failed')).toBeNull();
   });
 
+  it('reads the target again after a followed request ended also when none is shown, and says a failure', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const t = await taskWorld();
+    let reads = 0;
+    let lists = 0;
+    let second: 'ok' | 'fail' = 'ok';
+    t.client.on(pullPath(t), () => {
+      reads += 1;
+      if (reads === 1 || second === 'fail') throw new HubError('unavailable', 503);
+      return row({ head_sha: NEW_HEAD });
+    });
+    t.client.on(`GET ${requestsPath(t)}`, () => {
+      lists += 1;
+      return { requests: [request(t, { state: lists === 1 ? 'running' : 'refused' })], cut: false };
+    });
+    t.client.on(auditPath(t), () => ({ rows: [] }));
+    const { unmount } = renderSection(t);
+    expect(await screen.findByTestId('merge.target.failed')).toBeVisible();
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    // no target was shown: the read after the ended request shows it, with no confirmation given
+    await waitFor(() => expect(screen.getByTestId('merge.target.head')).toHaveAttribute('data-sha', NEW_HEAD));
+    expect(screen.getByTestId('merge.confirm.exact')).not.toBeChecked();
+    unmount();
+    reads = 0;
+    lists = 0;
+    second = 'fail';
+    renderSection(t);
+    expect(await screen.findByTestId('merge.target.failed')).toBeVisible();
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await waitFor(() => expect(reads).toBe(2));
+    // that read failed too: the failure stays said
+    expect(screen.getByTestId('merge.target.failed')).toBeVisible();
+  });
+
+  it('says truthfully what cancelling a running request does', async () => {
+    const t = await taskWorld();
+    serveEmpty(t);
+    t.client.on(`GET ${requestsPath(t)}`, () => ({ requests: [request(t, { state: 'running' })], cut: false }));
+    renderSection(t);
+    const menu = await screen.findByTestId('merge.cancel.actions.more');
+    expect(menu).toHaveAccessibleName(/dfxswiss\/agent#42/);
+    fireEvent.click(menu);
+    fireEvent.click(screen.getByTestId('merge.cancel'));
+    expect(screen.getByTestId('merge.cancel.question')).toHaveTextContent('unless the merge is already being written');
+  });
+
   it('reads a request, grant and freeze without their optional fields as null', async () => {
     const t = await taskWorld();
     serveEmpty(t);
@@ -588,10 +634,12 @@ describe('review findings of the merged head 1349635', () => {
     expect(row).toHaveAttribute('data-revoked', 'false');
     expect(screen.queryByTestId('merge.grants.until.line')).toBeNull();
     expect(screen.getByTestId('merge.freeze')).toHaveAttribute('data-frozen', 'false');
+    // the menu of each grant is named with person, repository and base
+    expect(screen.getByTestId('merge.grants.revoke.actions.more')).toHaveAccessibleName(/dfxswiss\/agent, develop/);
     fireEvent.click(screen.getByTestId('merge.grants.revoke.actions.more'));
     fireEvent.click(screen.getByTestId('merge.grants.revoke'));
-    expect(screen.getByTestId('merge.grants.revoke.confirm')).toHaveTextContent('dfxswiss/agent into develop');
-    fireEvent.click(screen.getByTestId('merge.grants.revoke.no'));
+    expect(screen.getByTestId('merge.grants.revoke.question')).toHaveTextContent('dfxswiss/agent into develop');
+    fireEvent.click(screen.getByTestId('merge.grants.revoke.confirm.cancel'));
     expect(screen.queryByTestId('merge.grants.revoke.confirm')).toBeNull();
     expect(t.client.of(`POST /v1/workgroups/${t.wg}/merge-grants/${id}/revoke`)).toHaveLength(0);
   });

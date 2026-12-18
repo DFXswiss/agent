@@ -39,7 +39,6 @@
   "history.by.hub": "the hub",
   "history.attempt": "attempt {attempt}",
   "cancel": "Cancel request",
-  "cancelling": "Cancelling …",
   "merge_commit": "Merge commit {sha}",
   "reason": "Reason",
   "reason.code": "Code: {code}",
@@ -99,7 +98,6 @@
   "history.all": "Show all {count} transitions",
   "request.read_failed": "The state of this request could not be read; the last known state stays shown, and it is read again.",
   "grants.revoke.question": "Revoke the grant of {person} for merges of {repo} into {base}? Queued requests it covers are refused.",
-  "cancel.question": "Cancel the merge request of {pull} into {base}? A running request stops before its merge.",
-  "confirm.yes": "Confirm",
-  "confirm.no": "Keep"
+  "cancel.question": "Cancel the merge request of {pull} into {base}? A queued request ends at once; a running one is asked to stop and stops before its merge unless the merge is already being written.",
+  "confirm.yes": "Confirm"
 }

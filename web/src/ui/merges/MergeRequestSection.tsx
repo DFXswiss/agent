@@ -279,6 +279,7 @@ function Current({
       {live && mayCancel && !request.cancel_requested && (
         <ConfirmDanger
           label={t('merge.cancel')}
+          menuLabel={`${t('merge.cancel')}: ${request.repo}#${request.number}`}
           question={t('merge.cancel.question', { pull: `${request.repo}#${request.number}`, base: request.base })}
           busy={busy}
           onConfirm={onCancel}

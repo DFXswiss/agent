@@ -39,7 +39,6 @@
   "history.by.hub": "der Hub",
   "history.attempt": "Versuch {attempt}",
   "cancel": "Anfrage abbrechen",
-  "cancelling": "Wird abgebrochen …",
   "merge_commit": "Merge-Commit {sha}",
   "reason": "Grund",
   "reason.code": "Code: {code}",
@@ -99,7 +98,6 @@
   "history.all": "Alle {count} Schritte zeigen",
   "request.read_failed": "Der Stand dieser Anfrage konnte nicht gelesen werden; der letzte bekannte Stand bleibt gezeigt, und er wird erneut gelesen.",
   "grants.revoke.question": "Die Berechtigung von {person} für Merges von {repo} nach {base} widerrufen? Wartende Anfragen, die sie abdeckt, werden abgelehnt.",
-  "cancel.question": "Die Merge-Anfrage von {pull} nach {base} abbrechen? Eine laufende Anfrage hält vor ihrem Merge an.",
-  "confirm.yes": "Bestätigen",
-  "confirm.no": "Behalten"
+  "cancel.question": "Die Merge-Anfrage von {pull} nach {base} abbrechen? Eine wartende Anfrage endet sofort; eine laufende wird gebeten anzuhalten und hält vor ihrem Merge an, außer der Merge wird schon geschrieben.",
+  "confirm.yes": "Bestätigen"
 }

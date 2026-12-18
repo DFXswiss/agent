@@ -95,6 +95,7 @@ function GrantRow({ item }: RowProps<GrantItem>) {
       {manage && !revoked && (
         <ConfirmDanger
           label={t('merge.grants.revoke')}
+          menuLabel={`${t('merge.grants.revoke')}: ${person}, ${grant.repo}, ${grant.base}`}
           question={t('merge.grants.revoke.question', { person, repo: grant.repo, base: grant.base })}
           busy={busy}
           onConfirm={() => onRevoke(grant.id)}
