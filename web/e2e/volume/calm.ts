@@ -4,10 +4,10 @@
 //
 // - C2 height: `document.documentElement.scrollHeight` at most 1385 px (desktop) and 2532 px (phone), not checked for
 //   the landing pages of `C2_ACCEPTED`;
-// - C3 rows, for every landing page without exception (the owner's decision of 2026-12-18 on release #1560): no list inside `main` with more than 10 rendered, visible direct items (`ul`, `ol`, `tbody`,
-//   `[role=list]`, `[role=rowgroup]`, `[data-calm-list]`; the rows of the shared `WindowedList` count by `data-shown`),
-//   and no more than 10 siblings that share one `data-testid` and stand in at least three rows (cards without list
-//   markup);
+// - C3 rows, for every landing page without exception (the owner's decision of 2026-12-18 on release #1560): no list
+//   inside `main` with more than 10 rendered, visible direct items (`ul`, `ol`, `tbody`, `[role=list]`,
+//   `[role=rowgroup]`, `[data-calm-list]`; the rows of the shared `WindowedList` count by `data-shown`), and no more
+//   than 10 siblings that share one `data-testid` and stand in at least three rows (cards without list markup);
 // - C12 overflow: the document never scrolls sideways (`horizontalOverflow` of `helpers/layout-checks.ts`), and no box
 //   inside `main` holds more than it shows sideways, except `pre`, `.xterm`, Markdown and `[data-scroll-ok]`; a line cut
 //   with an ellipsis is a visible cut, not a hidden one, and does not count;

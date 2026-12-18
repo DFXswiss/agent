@@ -2393,7 +2393,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
     Sie kommen aus denselben Antworten des Hubs und aus denselben Komponenten wie auf der Monitoring-Seite; nichts wird ein zweites Mal berechnet.
   - **Umsetzung:** [ADR-1291](adr/1291-device-capacity-on-the-start-page.md); die Prüfung `web/tests/ui/one-place.test.tsx` nennt die beiden Module von `CapacityChart` mit diesem Entscheid als Grund.
 - **Keine Ausnahme (2026-12-18) – Offene Pull Requests je Repository:**
-  - **Wortlaut** (Entscheid des Auftraggebers zum Release #1560, Befund B2, wie der Auftrag ihn weitergab): „NO exceptions for open pull request overview. Apply normal C2 C3 C14 E-61 rules to /o/:org/open-pulls.“
+  - **Wortlaut** (Entscheid des Auftraggebers zum Release #1560, Befund B2, wie der Auftrag ihn weitergab): „NO exceptions for open pull request overview“ · „Apply normal C2 C3 C14 E-61 rules to /o/:org/open-pulls“
   - **Geltungsbereich:** Die Ausnahme vom 2026-12-17 (#1516) ist aufgehoben.
     Die Seite `/o/:org/open-pulls` ist eine ruhige Seite wie jede andere, ihre ganze Tabelle steht auf der Unterseite `/o/:org/open-pulls/all`.
     Ihre Zahl der offenen Pull Requests laut GitHub ist eine eigene Kennzahl, nicht die Zahl „Offen“ der Seite „Repositories“ (die nur gezählte Pull Requests der Kern-Repositories nennt); jede steht an genau einem Ort, und keine Seite zeigt die der anderen.

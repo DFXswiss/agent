@@ -157,7 +157,10 @@ export function OpenPullsScreen() {
 function OpenPullLine({ item }: RowProps<OpenCount>) {
   const { t } = useI18n();
   return (
-    <div className="flex min-h-11 min-w-0 flex-wrap items-center justify-between gap-2" data-testid="open-pulls.all.row">
+    <div
+      className="flex min-h-11 min-w-0 flex-wrap items-center justify-between gap-2"
+      data-testid="open-pulls.all.row"
+    >
       <span className="min-w-0 [overflow-wrap:anywhere]">{item.repo}</span>
       <span className="text-sm text-gray-700">
         <span className="sr-only">{t('repos.open.column.open')}: </span>

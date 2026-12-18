@@ -68,7 +68,7 @@ describe('the page "Open pull requests"', () => {
     expect(paths).toContain('/o/:org/settings/pull-overview');
   });
 
-  it('opens with its heading and the hub summary, then the table in order, a dash for a missing count, live', async () => {
+  it('opens with its heading and the hub summary, then the table, a dash for a missing count, live', async () => {
     const t = await taskWorld();
     const state = serveCounts(t);
     mount(t, PAGES, `/o/${t.org}/open-pulls`);
@@ -190,7 +190,9 @@ describe('the page "Open pull requests"', () => {
     const back = await screen.findByTestId('open-pulls.all.back');
     expect(back).toHaveAttribute('href', `/o/${t.org}/open-pulls`);
     expect(screen.getByTestId('open-pulls.all')).toHaveAttribute('data-calm-page', 'full-list');
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('All repositories with their open pull requests');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
+      'All repositories with their open pull requests',
+    );
     expect(await screen.findByTestId('open-pulls.all.count')).toHaveAttribute('data-count', '50');
     const shown = () => screen.getAllByTestId('open-pulls.all.row').map((row) => row.textContent);
     await waitFor(() => expect(shown().length).toBeGreaterThan(10));
