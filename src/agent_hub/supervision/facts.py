@@ -16,7 +16,10 @@
   reports for it (the watch of ADR-608 and the fix of ADR-1088 tell that) are left out, and so is a pull request of a
   repository that is listed but not coordinated (`hub.core_repo.coordinated` false: the hub reads it only for the
   overview of ADR-1516, and no coordination of A38 takes it, the guard of ADR-1517 neither; links written while it
-  was a core repository stay, E-66, and must not wake a session for it). The reviews are the newest
+  was a core repository stay, E-66, and must not wake a session for it). A conflict stored at the current head that
+  is not current (`mergeable_current` false: every push to the base sets it so for all its open pull requests until
+  GitHub answers again, `agent_hub.pulls.handoff`) keeps the pull request with `Pull.conflicted`: the rule holds the
+  decision for it (`rules.case`) and never takes it for a case. The reviews are the newest
   record of each run at the current head (`hub.core_review`), as the coordinator mode reads them.
 - A pull request is read since the turn end when the hub wrote its row since then (`hub.core_pull.read_at`, written
   only when the reader or a webhook rewrites the row) or a reconciliation of its repository that started since then
@@ -81,7 +84,8 @@ _PULLS = (
     + ", "
     + _REVIEW.format(run=2)
     + ", (%s AND EXISTS (SELECT 1 FROM hub.core_pull_order o WHERE o.repo_id = p.repo_id AND o.number = p.number"
-    " AND o.head_sha = p.head_sha AND o.kind IN ('notice', 'start')))"
+    " AND o.head_sha = p.head_sha AND o.kind IN ('notice', 'start'))),"
+    " (p.mergeable = 'conflict' AND p.mergeable_head_sha = p.head_sha)"
     " FROM hub.core_pull_task ct JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number"
     " JOIN hub.core_repo r ON r.id = p.repo_id"
     " WHERE ct.task_id = %s AND ct.role = ANY(%s) AND ct.at > %s AND r.full_name IS NOT NULL AND r.unlisted_at IS NULL"
@@ -132,8 +136,11 @@ def read(connection: Connection, task_id: UUID, now: datetime, *, guard: bool = 
     unread = False
     if person_at is not None:
         for row in connection.execute(_PULLS, (guard, task_id, list(HEAD_ROLES), person_at)).fetchall():
-            pull_id, repo, number, head, read_at, review1, review2, guarded = row
-            pulls.append(Pull(cast(UUID, pull_id), repo, number, head, review1, review2, guarded=bool(guarded)))
+            pull_id, repo, number, head, read_at, review1, review2, guarded, conflicted = row
+            pull = Pull(
+                cast(UUID, pull_id), repo, number, head, review1, review2, guarded=bool(guarded), conflicted=bool(conflicted)
+            )
+            pulls.append(pull)
             unread = unread or (ended is not None and read_at < ended)
     return Facts(
         task_open=bool(task_open),

@@ -72,7 +72,8 @@ The owner answered the orchestrator's finding that open draft pull requests of D
 - The skip is per head: a new head is decided again, unless the supervision woke or escalated that head too.
 - The guard reads those rows only under the pull request's lock (`PULL_LOCK` of `agent_hub.supervision.facts`, a transaction-level advisory lock keyed by the pull request's row), which it tries after the task's row and never waits for; the supervision takes the same lock before it reads the guard's orders, so two decisions of one pull request for different tasks never both wake a session.
   A held lock makes the step `busy`, decided on the next pass; ADR-1490 §5 describes the lock order and the converse rule of the supervision.
-- With the switch `pull_supervision` off the guard reads no row of the supervision, takes no lock of the pull request and acts as this ADR describes, whatever rows exist.
+- With the switch `pull_supervision` off the guard reads no row of the supervision and acts as this ADR describes, whatever rows exist.
+- With the switch `pull_supervision` off the guard takes no lock of the pull request (`PULL_LOCK`) either.
 
 ## Consequences
 
