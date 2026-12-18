@@ -6,6 +6,8 @@ Red on the old state: no route and no record; a person merged by hand on GitHub 
 
 from __future__ import annotations
 
+import pytest
+
 from agent_hub.merging import freeze, grants, requests
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
@@ -179,6 +181,30 @@ def test_the_freeze_stops_new_requests_and_is_audited(checkpoints: Checkpoints) 
     assert error(scene_.admin.browser.put(freeze_path(checkpoints), json={"frozen": False}))[1]["frozen"] is False
     assert ask(checkpoints, scene_.writer, 21)[0] == 200
     assert [row[3] for row in audit_rows(desk, freeze.AUDIT)] == [{"frozen": True}, {"frozen": False}]
+
+
+def test_a_grant_needs_an_active_member_room_and_a_live_workgroup(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene_, desk = checkpoints.scene, checkpoints.outbox.desk
+    assert grant(checkpoints, new_id())[1]["detail"] == {"pointers": ["/person_id"]}
+    body = {"person_id": scene_.writer.id, "repo": REPO, "base": "develop"}
+    assert error(scene_.admin.browser.post(f"/v1/workgroups/{new_id()}/merge-grants", json=body))[0] == 404
+    monkeypatch.setattr(grants, "MAX_OPEN", 1)
+    assert grant(checkpoints, scene_.writer.id)[0] == 200
+    assert grant(checkpoints, scene_.admin.id)[1]["detail"] == {"pointers": [""]}
+    desk.execute("UPDATE hub.wg SET is_default = false, archived_seq = created_seq + 1 WHERE id = %s", desk.wg)
+    assert grant(checkpoints, scene_.reader.id) == (403, {"error": "forbidden"})
+
+
+def test_thawing_an_organization_that_was_never_frozen_changes_nothing(checkpoints: Checkpoints) -> None:
+    desk, admin = checkpoints.outbox.desk, checkpoints.scene.admin.browser
+    assert error(admin.put(freeze_path(checkpoints), json={"frozen": False})) == (
+        200,
+        {"frozen": False, "set_by": None, "set_at": None},
+    )
+    assert desk.rows("SELECT count(*) FROM hub.merge_freeze") == [(0,)]
+    assert audit_rows(desk, freeze.AUDIT) == []
 
 
 @switched_off

@@ -14,8 +14,9 @@ when the hub's own records (ADR-1137, no GitHub read) show:
 
 `idempotency_key` makes a repetition safe: the same actor with the same key and the same pinned fields answers the
 first request unchanged; the same key with other fields is `409 conflict` `idempotency_mismatch`. At most one live
-request exists per pull request (`409 conflict` `duplicate`, with the live request's ID). A session never requests a
-merge (`403 mode_needs_instruction`); the person's hosted orchestrator does for its person (ADR-1528).
+request of an organization exists per pull request (`409 conflict` `duplicate`; the unique index `merge_request_live`
+decides, also between two concurrent requests). A session never requests a merge (`403 mode_needs_instruction`); the
+person's hosted orchestrator does for its person (ADR-1528).
 
 The hub's automatic paths enter the same queue through `enqueue_automatic` (`actor_kind` `hub`), pinned the same way.
 """
@@ -34,7 +35,7 @@ from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
-from agent_hub.merging import ENDED_SHOWN, MERGE_REPOS, freeze, grants, policy
+from agent_hub.merging import ENDED_SHOWN, MERGE_REPOS, freeze, grants, is_release, policy
 from agent_hub.orgs import rights
 
 Connection = psycopg.Connection[Any]
@@ -46,7 +47,7 @@ LIVE_SHOWN = 500
 COLUMNS = (
     "id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, origin, grant_id, order_id,"
     " policy_version, idempotency_key, state, reason, cancel_requested, attempts, lease_until, merge_sha, created_at,"
-    " updated_at, ended_at"
+    " updated_at, ended_at, claim_id"
 )
 _LIST = (
     f"(SELECT {COLUMNS} FROM hub.merge_request WHERE wg_id = %(wg)s AND state IN ('queued', 'running')"
@@ -108,6 +109,7 @@ def view(row: tuple[Any, ...]) -> dict[str, Any]:
         created,
         updated,
         ended,
+        _claim,
     ) = row
     return {
         "id": str(ident),
@@ -212,12 +214,6 @@ def _insert(
     key: str,
     now: datetime,
 ) -> tuple[Any, ...]:
-    live = connection.execute(
-        "SELECT id FROM hub.merge_request WHERE repo = %s AND number = %s AND state IN ('queued', 'running')",
-        (repo, number),
-    ).fetchone()
-    if live is not None:
-        raise HubError("conflict", detail={"reason": "duplicate"})
     row = connection.execute(
         "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, origin,"
         " grant_id, order_id, policy_version, idempotency_key, state, created_at, updated_at)"
@@ -242,16 +238,16 @@ def _insert(
             now,
         ),
     ).fetchone()
-    if row is None:  # a concurrent request took the pull request or the key first (the unique indexes)
+    if row is None:  # a live request of the organization holds the pull request (`merge_request_live`)
         raise HubError("conflict", detail={"reason": "duplicate"})
     audit(connection, row, "queued", now=now, actor=actor)
     return cast(tuple[Any, ...], row)
 
 
-def _lock(connection: Connection, repo: str, number: int) -> None:
-    """Serialize the requests of one pull request, so the checks and the insert see each other."""
+def _lock(connection: Connection, org: UUID, repo: str, number: int) -> None:
+    """Serialize the requests of one pull request of an organization, so the checks and the insert see each other."""
     connection.execute(
-        "SELECT pg_catalog.pg_advisory_xact_lock(hashtextextended(%s::text, 1660))", (f"{repo}#{number}",)
+        "SELECT pg_catalog.pg_advisory_xact_lock(hashtextextended(%s::text, 1660))", (f"{org}:{repo}#{number}",)
     )
 
 
@@ -276,7 +272,7 @@ def create(
     name = repo.lower()
     if name not in MERGE_REPOS:
         raise HubError("request_invalid", detail={"pointers": ["/repo"]})
-    _lock(connection, name, number)
+    _lock(connection, org, name, number)
     again = connection.execute(
         f"SELECT {COLUMNS} FROM hub.merge_request WHERE wg_id = %s AND actor_kind = 'user' AND actor_id = %s"
         " AND idempotency_key = %s",
@@ -331,12 +327,14 @@ def enqueue_automatic(
     if origin not in AUTOMATIC:
         raise ValueError("origin")
     name = repo.lower()
-    if name not in MERGE_REPOS or base.lower() in ("staging", "main"):
+    if name not in MERGE_REPOS:
+        raise HubError("request_invalid", detail={"pointers": ["/repo"]})
+    if is_release(base):
         raise HubError("request_invalid", detail={"pointers": ["/base"]})
     org = rights.wg_org(connection, wg)
     if org is None:
         raise HubError("not_found")
-    _lock(connection, name, number)
+    _lock(connection, org, name, number)
     again = connection.execute(
         f"SELECT {COLUMNS} FROM hub.merge_request WHERE wg_id = %s AND actor_kind = 'hub' AND origin = %s"
         " AND idempotency_key = %s",

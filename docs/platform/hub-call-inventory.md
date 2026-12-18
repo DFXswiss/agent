@@ -904,14 +904,14 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 ### M49
 
 - Calls: the eight routes of merge grants, merge requests and the merge freeze (ADR-1660), 200 requests each after 20 warm ones, slowest / p99 / median in ms; 0 of 2,000 over 100 ms.
-- `GET /v1/workgroups/{wg}/merge-requests` (the 99 live and the newest 100 of 1,901 ended requests, `cut`): 3.8 / 3.8 / 3.2.
-- `POST /v1/workgroups/{wg}/merge-requests`: a new request with its audit row 6.6 / 5.4 / 3.6; the repetition with the same key (unchanged) 5.2 / 4.8 / 2.7.
-- `POST /v1/workgroups/{wg}/merge-requests/{request}/cancel` (a queued request, with its audit row): 13.5 / 13.1 / 2.9.
-- `GET /v1/workgroups/{wg}/merge-grants` (198 open and the newest 100 revoked grants): 4.1 / 3.5 / 3.1.
-- `POST /v1/workgroups/{wg}/merge-grants`: a new grant with its audit row 5.1 / 4.8 / 3.1; the same open grant again 2.7 / 2.6 / 2.3.
-- `POST /v1/workgroups/{wg}/merge-grants/{grant}/revoke` (with its audit row): 3.5 / 3.5 / 2.8.
-- `GET /v1/orgs/{org}/merge-freeze`: 2.7 / 2.7 / 1.9; `PUT /v1/orgs/{org}/merge-freeze` (a freeze with its audit row): 7.4 / 6.3 / 3.2.
-- Volume: the core pull requests' timing scene (50 repositories with 1,000 pull requests each, about 303,000 task links), 1,000 pull requests of `dfxswiss/agent` linked to the measured task, 100,000 merge requests (98,000 of other workgroups) and 10,298 merge grants (10,000 of other workgroups).
+- `GET /v1/workgroups/{wg}/merge-requests` (the 500 live requests, the list's cap, and the newest 100 of 1,901 ended ones, `cut`): 7.2 / 6.0 / 4.9.
+- `POST /v1/workgroups/{wg}/merge-requests`: a new request with its audit row 4.1 / 3.7 / 3.0; the repetition with the same key (unchanged) 2.6 / 2.5 / 2.2.
+- `POST /v1/workgroups/{wg}/merge-requests/{request}/cancel` (a queued request, with its audit row): 3.2 / 3.2 / 2.8.
+- `GET /v1/workgroups/{wg}/merge-grants` (199 open and the newest 100 revoked grants): 5.5 / 4.3 / 2.9.
+- `POST /v1/workgroups/{wg}/merge-grants`: a new grant with its audit row 3.9 / 3.6 / 2.9; the same open grant again 2.8 / 2.7 / 2.3.
+- `POST /v1/workgroups/{wg}/merge-grants/{grant}/revoke` (with its audit row): 3.2 / 3.1 / 2.7.
+- `GET /v1/orgs/{org}/merge-freeze`: 2.3 / 2.2 / 1.8; `PUT /v1/orgs/{org}/merge-freeze` (a freeze with its audit row): 3.3 / 3.2 / 2.6.
+- Volume: the core pull requests' timing scene (50 repositories with 1,000 pull requests each, about 303,000 task links), 1,000 pull requests of `dfxswiss/agent` linked to the measured task, 100,401 merge requests (98,000 of other workgroups, 500 live of the measured one) and 10,298 merge grants (10,000 of other workgroups).
 - Measured: 2026-12-18 by #1660 at the hub, from the request handed to the application to the last byte, in the test `tests/platform/hub/merging/test_merging_timing.py` on a work VM with 4 cores and PostgreSQL 16.
 
 ## Partly measured

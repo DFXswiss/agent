@@ -63,22 +63,27 @@ CREATE TABLE hub.merge_request (
   created_at       timestamptz NOT NULL,
   updated_at       timestamptz NOT NULL,
   ended_at         timestamptz,
+  -- the fencing token of the claim that runs the request: a write of the executor matches it, so a worker whose lease
+  -- ran out and whose request another worker claimed again changes nothing (ADR-1660 section 4)
+  claim_id         uuid,
   CHECK ((actor_kind = 'user') = (actor_id IS NOT NULL)),
   CHECK (actor_kind <> 'user' OR (grant_id IS NOT NULL AND origin = 'api')),
   CHECK (actor_kind <> 'hub' OR origin <> 'api'),
   CHECK ((state = 'running') = (lease_until IS NOT NULL)),
+  CHECK ((state = 'running') = (claim_id IS NOT NULL)),
   CHECK ((state IN ('merged', 'refused', 'cancelled', 'failed')) = (ended_at IS NOT NULL)),
   CHECK ((state = 'merged') = (merge_sha IS NOT NULL))
 );
-CREATE UNIQUE INDEX merge_request_live ON hub.merge_request (repo, number) WHERE state IN ('queued', 'running');
-CREATE UNIQUE INDEX merge_request_running ON hub.merge_request (repo, base) WHERE state = 'running';
+-- every key of the queue names the organization: one tenant never blocks or sees another's requests
+CREATE UNIQUE INDEX merge_request_live ON hub.merge_request (org_id, repo, number) WHERE state IN ('queued', 'running');
+CREATE UNIQUE INDEX merge_request_running ON hub.merge_request (org_id, repo, base) WHERE state = 'running';
 CREATE UNIQUE INDEX merge_request_key_user ON hub.merge_request (wg_id, actor_id, idempotency_key)
   WHERE actor_kind = 'user';
 CREATE UNIQUE INDEX merge_request_key_hub ON hub.merge_request (wg_id, origin, idempotency_key) WHERE actor_kind = 'hub';
 CREATE INDEX merge_request_wg ON hub.merge_request (wg_id, created_at DESC, id DESC);
 CREATE INDEX merge_request_wg_live ON hub.merge_request (wg_id, created_at DESC, id DESC)
   WHERE state IN ('queued', 'running');
-CREATE INDEX merge_request_queued ON hub.merge_request (repo, base, created_at, id) WHERE state = 'queued';
+CREATE INDEX merge_request_queued ON hub.merge_request (org_id, repo, base, created_at, id) WHERE state = 'queued';
 CREATE INDEX merge_request_leased ON hub.merge_request (lease_until) WHERE state = 'running';
 
 CREATE TABLE hub.merge_freeze (

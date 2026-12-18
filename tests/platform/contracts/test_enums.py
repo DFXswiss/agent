@@ -621,8 +621,10 @@ ADR1106_AUDIT = "mac_booking.end mac_booking.book mac_booking.assign"
 """A member books a dedicated Mac for an agent, gives it to another agent or ends it after its minimum period
 (ADR-1106)."""
 ADR1433_AUDIT = "workgroup.merge_order workgroup.merge_order_end"
-ADR1660_AUDIT = "workgroup.merge_grant workgroup.merge_grant_revoke org.merge_freeze pr.merge_request"
 """An admin of the organization sets or ends a merge order of a person (ADR-1433, contracts/changes/ADR-1433.md)."""
+ADR1660_AUDIT = "workgroup.merge_grant workgroup.merge_grant_revoke org.merge_freeze pr.merge_request"
+"""An admin sets or revokes a merge grant or freezes the organization's merges, and a merge request changes its state
+(ADR-1660, contracts/changes/ADR-1660.md)."""
 URGENCY_HOLD_AUDIT = "session.urgency_held session.urgency_released"
 """ADR-1148 section 8 (contracts/changes/URGENCY-HOLD.md): the hub held a main session by its task's urgency while
 the free subscription quota of its organization was low, and released it."""

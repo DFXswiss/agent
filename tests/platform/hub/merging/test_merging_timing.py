@@ -1,10 +1,10 @@
 """U-HUB-merging (timing, ADR-1660, ADR-1191): every route of merge grants, merge requests and the merge freeze answers
 each call within 100 ms in the hub's process, on a real PostgreSQL, over the core pull requests' own timing volume
 (`tests/platform/hub/pulls/routes/test_pulls_read_timing.py`: 50 repositories with 1,000 pull requests each, about
-303,000 task links) plus 1,000 pull requests of `dfxswiss/agent` linked to the measured task, 100,000 rows of
-`hub.merge_request` (98,000 ended ones of other workgroups, 1,901 ended and 99 live ones of the measured workgroup) and
-10,300 rows of `hub.merge_grant` (10,000 of other workgroups, 100 revoked and 198 open ones of the measured workgroup,
-two below `grants.MAX_OPEN` with the measured person's own grant).
+303,000 task links) plus 1,000 pull requests of `dfxswiss/agent` linked to the measured task, 100,401 rows of
+`hub.merge_request` (98,000 ended ones of other workgroups, 1,901 ended and 500 live ones of the measured workgroup) and
+10,298 rows of `hub.merge_grant` (10,000 of other workgroups, 100 revoked and 198 open ones of the measured workgroup,
+two below `grants.MAX_OPEN` with the measured person's own grant); 500 live requests are the list's cap.
 
 Each call is measured as ADR-1191 section 2 says, by the auto-fix timing test's timer around the hub app's whole ASGI
 stack (`Timer`, `Bench`), every one of `CALLS` calls of each route below 100 ms (section 1); the 99th percentile and the
@@ -62,7 +62,7 @@ SELECT {V7}, %(org)s, %(wg)s, 'dfxswiss/backend', n, 'develop', repeat('a', 40),
 INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, origin, grant_id,
   policy_version, idempotency_key, state, created_at, updated_at)
 SELECT {V7}, %(org)s, %(wg)s, 'dfxswiss/front-api', n, 'develop', repeat('a', 40), 'user', %(admin)s, 'api', {V7},
-  'v1', 'live-key-' || n, 'queued', %(now)s, %(now)s FROM generate_series(1, 99) n;
+  'v1', 'live-key-' || n, 'queued', %(now)s, %(now)s FROM generate_series(1, 500) n;
 ANALYZE hub.merge_request;
 ANALYZE hub.merge_grant;
 ANALYZE hub.core_pull;
@@ -95,7 +95,13 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
     own = ok(admin.post(grants_path, json={"person_id": scene_.admin.id, "repo": "DFXswiss/agent", "base": "develop"}))
     timed = {"person_id": scene_.writer.id, "repo": "dfxswiss/app", "base": "develop"}
     keys = (f"timed-key-{n}" for n in itertools.count())
-    repeated = {"repo": "dfxswiss/agent", "number": 499, "base": "develop", "head_sha": HEAD, "idempotency_key": "same-key"}
+    repeated = {
+        "repo": "dfxswiss/agent",
+        "number": 499,
+        "base": "develop",
+        "head_sha": HEAD,
+        "idempotency_key": "same-key",
+    }
     fresh: list[str] = []
 
     def end_live(number: int) -> None:

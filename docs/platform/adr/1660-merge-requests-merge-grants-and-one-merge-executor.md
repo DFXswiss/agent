@@ -60,7 +60,8 @@ What existed before this decision:
   - a grant covers person, repository and base (section 1), and the organization is not frozen (`conflict` reason `frozen`).
 - A session never requests a merge (`403 mode_needs_instruction`); the person's hosted orchestrator requests it for its person (ADR-1528).
 - `idempotency_key` (8 to 64 characters of `[A-Za-z0-9_-]`) makes a repetition safe: the same person with the same key and the same pinned fields answers the first request unchanged; the same key with other fields is `conflict` reason `idempotency_mismatch`.
-- At most one live request (`queued` or `running`) exists per pull request: a second one is `conflict` reason `duplicate` with the live request's ID, whoever asks.
+- At most one live request (`queued` or `running`) of an organization exists per pull request: a second one is `conflict` reason `duplicate`, whoever of the organization asks.
+- Every key of the queue names the organization (the unique indexes, the locks, the claim), so one tenant never blocks another tenant's requests and never learns of them.
 - `POST /v1/workgroups/{wg}/merge-requests/{request}/cancel` (`wg:write`): the requesting person or an admin cancels a queued request at once; a running one is marked `cancel_requested`, and the executor honours that before its write.
 - `GET /v1/workgroups/{wg}/merge-requests` (`wg:read`): the newest 500 live requests of the workgroup and its newest 100 ended ones, newest first, with `cut`.
 
@@ -73,38 +74,47 @@ What existed before this decision:
 ### 4. One executor per base revalidates everything right before the write
 
 - The executor runs on the hub only (E-88), outside every request, in passes.
-- It serializes per base: at most one request of a repository and base is `running` (a partial unique index), and a pass claims the oldest queued request of a base under a transaction-scoped advisory lock with `FOR UPDATE SKIP LOCKED`, so two hub processes never run two merges into one base.
-- A claim holds a lease (`lease_until`, 120 s); a running request whose lease ran out returns to `queued` with one more attempt, and after three attempts it ends `failed` (`attempts_exhausted`).
-- Right before the write, inside the claim, it checks again and ends the request `refused` with the first reason that fails:
-  - `frozen` keeps the request queued instead (section 6); it is not refused;
-  - `cancelled` when cancellation was requested;
+- It serializes per base: at most one request of an organization's repository and base is `running` (a partial unique index), and a pass claims the oldest queued request of a base under a transaction-scoped advisory lock with `FOR UPDATE SKIP LOCKED`, so two hub processes never run two merges into one base.
+- A pass takes the bases with the oldest queued request first, so no base starves.
+- A claim holds a lease (`lease_until`, 120 s) and a fencing token (`claim_id`); every later write of the claim matches the token, so a worker whose lease ran out and whose request another worker claimed again writes nothing.
+- A running request whose lease ran out returns to `queued` with one more attempt.
+- The executor checks everything once before the assessment and once after it, right before the write; the second check also needs the lease to still hold and renews it, and the assessor and the writer each answer within 30 s (`policy.ANSWER_SECONDS`).
+- The checks run in this order:
+  - a requested cancellation ends the request `cancelled`;
+  - a freeze puts it back to `queued` without an attempt (section 6);
+  - every other failed check ends it `refused` with its reason;
   - `rights_lost` when a person actor is no longer an active member of the organization or no longer has `wg:write`;
   - `grant_revoked` when the covering grant was revoked or ended, or no longer covers the request;
-  - `stale_head` when the pull request's head in the hub's reader is no longer the pinned head;
+  - `switch_off` when the workgroup's auto-merge switch of ADR-695 is off for a request of the hub's own paths, and `order_ended` when the merge order of such a request ended;
+  - `pull_unknown` when the hub's reader no longer holds the pull request linked to the workgroup;
   - `not_open` or `base_mismatch` when the pull request closed, merged by someone else or changed its base;
+  - `stale_head` when the pull request's head in the hub's reader is no longer the pinned head;
+  - `assessment_unavailable` while the hub knows no trusted policy version (section 5);
   - `policy_changed` when the trusted policy version is no longer the pinned one;
-  - `assessment_failed` with the assessment's reasons when the decision engine does not pass exactly this head (section 5).
-- Only then it calls the writer once with the pinned head as GitHub's expected head SHA (`sha`), so GitHub itself refuses a moved head, and records the merge commit.
-- An unclear answer (a timeout, a lost response) is never retried blindly: the request returns to `queued`, and the next attempt first reads whether the pull request is merged at the pinned head; it then ends `merged` without a second write.
+  - `assessment_failed` when the decision engine does not pass exactly this head under the pinned version; its own reasons stay the decision engine's record.
+- Only then it calls the writer once with the pinned head as GitHub's expected head SHA (`sha`), so GitHub itself refuses a moved head, and records the merge commit; a refusal of GitHub ends the request `refused` with `github_refused`.
+- A cancellation, a revoke or a freeze that arrives between the second check and the write is not honoured for that write; GitHub's expected head still refuses a moved head.
+- An unclear answer (a timeout, a lost response) and a lost lease are never written again blindly: the request returns to `queued`, and every later attempt first reads whether the pull request is merged at the pinned head and then ends `merged` without a second write.
+- After three attempts, and only after that read found no merge, the request ends `failed` (`attempts_exhausted`).
 - Every transition is audited (`pr.merge_request`) with the request, the actor, the origin, the reason and the attempt.
 
 ### 5. The decision engine decides, the executor obeys
 
-- The executor asks one assessor (`agent_hub.merging.executor.Assessor`) whether exactly this pull request at exactly this head may merge now, and with which policy version and method.
-- The assessment is the hub policy decision of the sibling task "Hub-only merge 1" (the guard's evaluation, the approval policy, the trusted versioned configuration); until it is on `develop`, the assessor is `Unassessed`, which refuses every request with `assessment_unavailable`, fail-closed.
+- The executor asks one assessor (`agent_hub.merging.policy.Assessor`) whether exactly this pull request at exactly this head may merge now, and with which policy version and method.
+- The assessment is the hub policy decision of the sibling task "Hub-only merge 1" (the guard's evaluation, the approval policy, the trusted versioned configuration, the link's auto-merge setting and the coordinator's mode); until it is on `develop`, the assessor is `Unassessed`, which knows no policy version, so the executor refuses every request with `assessment_unavailable`, fail-closed.
 - The executor never runs code of the pull request and never weakens a condition: an assessment that is missing, unreadable or of another head fails.
 
 ### 6. Emergency freeze
 
 - `PUT /v1/orgs/{org}/merge-freeze` (`org:admin`, never a session) with `{frozen}` freezes or thaws every merge of the organization at once; `GET /v1/orgs/{org}/merge-freeze` (`org:member`) shows it with who set it and when.
 - The freeze holds no free text: the hub keeps no text a person typed in the clear, so why it was frozen is said where people talk.
-- While frozen, the executor claims nothing, new requests are refused `conflict` reason `frozen`, and queued requests wait; a running request checks the freeze right before its write.
-- Freezing and thawing are audited (`org.merge_freeze`); the workgroup switch of ADR-695 stays the emergency stop of auto-merge as well.
+- While frozen, the executor claims nothing of the organization, new requests are refused `conflict` reason `frozen`, and queued requests wait; a running request checks the freeze right before its write.
+- Freezing and thawing are audited (`org.merge_freeze`); the workgroup switch of ADR-695 stays the emergency stop of auto-merge as well, and the executor checks it for every request of the hub's own paths (section 4).
 
 ### 7. Staged behind safe defaults
 
 - The executor runs only when the hub's setting `merge_executor` is `on`; it ships `off`.
-- Its writer is `Unconfigured` until the owner decides D-1 of ADR-1316: with it the executor claims nothing and every queued request waits with the reason `executor_unavailable`.
+- Its writer is `Unconfigured` until the owner decides D-1 of ADR-1316: with it the executor claims and changes nothing, and every queued request waits as it is.
 - Only the hub's isolated installation may hold the writer's credential; no token is handed to a device, a session or a work VM, and this decision creates none.
 - While the executor is off, requests and grants are recorded and shown, so the web client, the agent tool and the orchestration can be built and tested against them (sibling tasks 3, 4 and 6), and nothing merges through them.
 

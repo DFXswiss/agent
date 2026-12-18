@@ -4,6 +4,7 @@ keeps it, linked to a task of the scene's workgroup; the routes; a fake decision
 from __future__ import annotations
 
 import secrets
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
@@ -137,31 +138,65 @@ def session_client(checkpoints: Checkpoints, user: str) -> Any:
     return agent.client(hub)
 
 
+def switch_on(checkpoints: Checkpoints, enabled: bool = True) -> None:
+    """The workgroup's auto-merge switch of ADR-695 (`hub.auto_merge_release`), on or off."""
+    desk = checkpoints.outbox.desk
+    desk.execute(
+        "INSERT INTO hub.auto_merge_release (wg_id, org_id, enabled, set_by, set_at) VALUES (%s, %s, %s, %s, now())"
+        " ON CONFLICT (wg_id) DO UPDATE SET enabled = EXCLUDED.enabled",
+        desk.wg,
+        desk.org,
+        enabled,
+        checkpoints.scene.admin.id,
+    )
+
+
+def open_order(checkpoints: Checkpoints) -> str:
+    """An open merge order of ADR-1433 of the workgroup; its ID."""
+    desk, ident = checkpoints.outbox.desk, uuid7()
+    desk.execute(
+        "INSERT INTO hub.auto_merge_order (id, org_id, wg_id, person_id, repo, base, set_by, set_at)"
+        " VALUES (%s, %s, %s, %s, 'dfxswiss/agent', 'develop', %s, now())",
+        ident,
+        desk.org,
+        desk.wg,
+        checkpoints.scene.writer.id,
+        checkpoints.scene.admin.id,
+    )
+    return str(ident)
+
+
 @dataclass
 class Engine:
-    """A fake decision engine: `VERSION`, and a verdict that passes unless `refuse` names reasons."""
+    """A fake decision engine: `VERSION`, and a verdict that passes unless `refuse` names reasons; `during` runs inside
+    the assessment (another worker acting meanwhile)."""
 
     version_now: str | None = VERSION
     refuse: tuple[str, ...] = ()
     method: str | None = "squash"
     assessed: list[str] = field(default_factory=list)
+    during: Callable[[], None] | None = None
 
     def version(self, connection: Any, repo: str, base: str) -> str | None:
         return self.version_now
 
     def assess(self, request: Pinned) -> Assessment:
         self.assessed.append(request.id)
+        if self.during is not None:
+            self.during()
         return Assessment(not self.refuse, request.head_sha, self.version_now, self.method, self.refuse)
 
 
 @dataclass
 class Writer:
-    """A fake writer that records its calls: `answer` is the next outcome, `done` what `merged_at` finds."""
+    """A fake writer that records its calls: `answer` is the next outcome, `done` what `merged_at` finds; `during` runs
+    inside the write (another worker acting meanwhile)."""
 
     answer: str = "merged"
     done: str | None = None
     calls: list[tuple[str, str, str]] = field(default_factory=list)
     on: bool = True
+    during: Callable[[], None] | None = None
 
     def available(self) -> bool:
         return self.on
@@ -171,6 +206,8 @@ class Writer:
 
     def merge(self, request: Pinned, method: str) -> Written:
         self.calls.append((request.id, request.head_sha, method))
+        if self.during is not None:
+            self.during()
         if self.answer == "merged":
             return Written("merged", merge_sha="c" * 40)
         return Written(self.answer, code="upstream_error" if self.answer == "unclear" else "merge_refused")

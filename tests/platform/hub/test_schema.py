@@ -1234,6 +1234,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("created_at", TS),
         ("updated_at", TS),
         ("ended_at", TS),
+        ("claim_id", U),
     ],
     "merge_freeze": [
         ("org_id", U),

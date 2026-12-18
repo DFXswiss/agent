@@ -16,6 +16,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+ANSWER_SECONDS = 30
+"""The longest an assessment or a write may take: an implementation bounds its own calls by it, so each fits well
+inside the executor's lease (`executor.LEASE_SECONDS`), which the executor renews right before the write."""
+
 
 @dataclass(frozen=True)
 class Pinned:
@@ -66,7 +70,8 @@ class Writer(Protocol):
 
 
 class Unassessed:
-    """No decision engine yet: no version, and every assessment fails (`assessment_unavailable`)."""
+    """No decision engine yet: no version, so the executor refuses every request (`assessment_unavailable`) before it
+    would assess it, and an assessment never passes."""
 
     def version(self, connection: Any, repo: str, base: str) -> str | None:
         return None
