@@ -29,7 +29,7 @@ import { useStore } from '../../src/ui/hooks/useStore';
 import { I18nProvider } from '../../src/ui/i18n';
 import { LINE_MAX, PullLine } from '../../src/ui/screens/home/PullLine';
 import { nav } from '../../src/ui/screens/pulls/nav';
-import { PullsAllScreen } from '../../src/ui/screens/pulls/PullsAllScreen';
+import { PULLS_MAX_ROWS, PullsAllScreen } from '../../src/ui/screens/pulls/PullsAllScreen';
 import { PullsObligationsScreen } from '../../src/ui/screens/pulls/PullsObligationsScreen';
 import { PullsPeopleScreen } from '../../src/ui/screens/pulls/PullsPeopleScreen';
 import { PullsScreen } from '../../src/ui/screens/pulls/PullsScreen';
@@ -2017,6 +2017,28 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     expect(chips).toHaveTextContent('Responsible');
     expect(chips).not.toHaveTextContent(SOMEONE);
   });
+
+  it('renders at most PULLS_MAX_ROWS rows of the full list, below the window of a table (KOR-35)', async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    const items = [];
+    for (let number = 1; number <= PULLS_MAX_ROWS + 50; number += 1)
+      items.push({ ...(await sealedRow(t, { task: TASK, ref: ref(number) })), watch: kept('clean') });
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: null }));
+    mount(t, SCREEN, `/o/${t.org}/pulls/all`);
+    await waitFor(() => expect(shown().length).toBeGreaterThan(0));
+    // a pull request row is heavy: four pages of 25, not the 200 of a table
+    expect(PULLS_MAX_ROWS).toBe(100);
+    let moves = 0;
+    while (screen.queryByTestId('pulls.all.rows.older') !== null && moves < 10) {
+      fireEvent.click(screen.getByTestId('pulls.all.rows.older'));
+      moves += 1;
+      expect(shown().length).toBeLessThanOrEqual(PULLS_MAX_ROWS);
+    }
+    expect(shown()).toHaveLength(PULLS_MAX_ROWS);
+    expect(screen.getByTestId('pulls.all.rows')).toHaveAttribute('data-shown', String(PULLS_MAX_ROWS));
+    // 150 sealed links and a window of 100 rendered rows per move take longer than the default bound in jsdom
+  }, 30_000);
 
   it('reads every page for "Oldest first"', async () => {
     const t = await taskWorld();
