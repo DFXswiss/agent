@@ -77,8 +77,8 @@ describe('sessions tab under volume', () => {
     expect(tree).toHaveAttribute('data-total', String(COUNT + 2));
     // depth first: the first main session, its child, the grandchild, then the next main session
     expect(nodes.slice(0, 4).map((node) => node.getAttribute('data-depth'))).toEqual(['0', '1', '2', '0']);
-    expect(nodes[1]).toHaveClass('ml-4');
-    expect(nodes[2]).toHaveClass('ml-8');
+    expect(nodes[1]).toHaveClass('pl-6');
+    expect(nodes[2]).toHaveClass('pl-10');
     expect(nodes[2]).toHaveTextContent('Subagent 1.1');
     expect(screen.getByTestId('sessions.tree.older')).toHaveTextContent(String(COUNT + 2 - WINDOW));
     fireEvent.click(screen.getByTestId('sessions.tree.older'));

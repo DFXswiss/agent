@@ -212,6 +212,8 @@ interface Item extends Shown {
   readonly handle: string | null;
   /** The task's GitHub identity (a subagent with another one shows its own). */
   readonly taskIdentity: string | null;
+  /** The session of the page that shows the tree (the session page). */
+  readonly current: boolean;
 }
 
 /** A subagent's own GitHub identity and its purpose, below its link (nothing for a main session without them). */
@@ -272,8 +274,11 @@ function Node({ item }: { readonly item: Item }) {
   return (
     <>
       <Link
-        className="flex min-h-11 flex-wrap items-center gap-x-4 gap-y-2 rounded-lg px-2 py-2 hover:bg-gray-50"
+        className={`flex min-h-11 flex-wrap items-center gap-x-4 gap-y-2 rounded-lg px-2 py-2 ${
+          item.current ? 'bg-blue-50' : 'hover:bg-gray-50'
+        }`}
         to={`/o/${encodeURIComponent(org)}/s/${encodeURIComponent(id)}`}
+        aria-current={item.current ? 'page' : undefined}
         data-testid="sessions.link"
       >
         <span className="font-semibold text-gray-900">{sessionName(t, node, handle)}</span>
@@ -304,30 +309,28 @@ export const sameItem = (a: Item, b: Item): boolean =>
   a.taskIdentity === b.taskIdentity &&
   a.device === b.device &&
   a.reachable === b.reachable &&
-  a.usage === b.usage;
+  a.usage === b.usage &&
+  a.current === b.current;
 
 const key = (item: Item): string => item.node.entry.row.session_id;
 
 /** Indentation of a subagent row by its depth (static classes, `indentLevel`: deeper rows keep the last one). */
-const INDENT: readonly string[] = [
-  '',
-  'ml-4 border-l border-gray-200 pl-4',
-  'ml-8 border-l border-gray-200 pl-4',
-  'ml-12 border-l border-gray-200 pl-4',
-  'ml-16 border-l border-gray-200 pl-4',
-];
+const INDENT: readonly string[] = ['pl-2', 'pl-6', 'pl-10', 'pl-14', 'pl-[72px]'];
+
+/** A row of the card table: a hairline below it (none below the last), 8 px of the card's inset beside the link's own. */
+const ROW = 'min-w-0 border-b border-gray-100 py-1 pr-2 last:border-b-0';
 
 const attributes = (item: Item): RowAttributes => ({
-  className: INDENT[indentLevel(item.node.depth)]!,
+  className: `${ROW} ${INDENT[indentLevel(item.node.depth)]!}`,
   'data-testid': 'sessions.node',
   'data-session': key(item),
   'data-depth': item.node.depth,
   'data-handle': item.handle ?? '',
 });
 
-export function SessionsTab({ orgId, taskId }: TaskTabProps) {
+/** The sessions of a task in their tree order, with what the rows show (the one source of `TaskSessionTree`). */
+function useTreeItems(orgId: string, taskId: string, current: string | null): readonly Item[] {
   const { app } = useAppEnv();
-  const { t, locale } = useI18n();
   const own = useStore(
     useMemo(() => selectTaskSessions(taskId), [taskId]),
     app.store,
@@ -360,10 +363,69 @@ export function SessionsTab({ orgId, taskId }: TaskTabProps) {
           device: row.device_id === null ? null : placementText(name(row.device_id), sessionVm(row)),
           reachable: row.device_id === null ? undefined : presence?.get(row.device_id),
           usage: own.usage[row.session_id]!,
+          current: row.session_id === current,
         };
       }),
-    [nodes, orgId, number, taskIdentity, name, presence, own.usage],
+    [nodes, orgId, number, taskIdentity, name, presence, own.usage, current],
   );
+  return items;
+}
+
+/**
+ * The tree of a task's sessions: the one implementation of it (rule E-61), the body of the task tab "Sessions" and of
+ * the expanded card "Sessions" of the session page (`screens/session/SessionGraph.tsx`), where `current` marks the
+ * page's own session. Its rows have the card table's look: a hairline between them, the depth as an indent.
+ */
+export function TaskSessionTree({
+  orgId,
+  taskId,
+  current = null,
+}: {
+  readonly orgId: string;
+  readonly taskId: string;
+  /** The session of the page that shows the tree (`aria-current`), null on the task tab. */
+  readonly current?: string | null;
+}) {
+  const { t } = useI18n();
+  const items = useTreeItems(orgId, taskId, current);
+  return (
+    <WindowedList
+      listId="task.sessions"
+      items={items}
+      getKey={key}
+      Row={Node}
+      same={sameItem}
+      newest="start"
+      size={WINDOW}
+      page={PAGE}
+      maxRows={MAX_ROWS}
+      as="ul"
+      className="flex min-w-0 flex-col border-t border-gray-200"
+      rowHeight="sm"
+      rowAttributes={attributes}
+      testId="sessions.tree"
+      empty={
+        <p className="px-4 py-4 text-sm text-gray-500" data-testid="sessions.empty">
+          {t('task.sessions.empty')}
+        </p>
+      }
+    />
+  );
+}
+
+/** The number of a task's sessions in its tree (the count beside the title of a card "Sessions"). */
+export function useSessionCount(taskId: string): number {
+  const { app } = useAppEnv();
+  const own = useStore(
+    useMemo(() => selectTaskSessions(taskId), [taskId]),
+    app.store,
+  );
+  return useMemo(() => flatten(sessionTree(own.sessions, taskId)).length, [own.sessions, taskId]);
+}
+
+export function SessionsTab({ orgId, taskId }: TaskTabProps) {
+  const { t, locale } = useI18n();
+  const count = useSessionCount(taskId);
   return (
     // the design's card "Sessions" (the prototype's `pages/task.js`): its title with the count, the way to who started
     // whom in its head, the tree below
@@ -371,7 +433,7 @@ export function SessionsTab({ orgId, taskId }: TaskTabProps) {
       <div className={CARD_HEAD}>
         <h2 className={CARD_TITLE}>{t('task.sessions.label')}</h2>
         <span className={COUNT} data-testid="sessions.count">
-          {formatNumber(items.length, locale)}
+          {formatNumber(count, locale)}
         </span>
         <div className={TOOLS}>
           <Link
@@ -383,27 +445,7 @@ export function SessionsTab({ orgId, taskId }: TaskTabProps) {
           </Link>
         </div>
       </div>
-      <WindowedList
-        listId="task.sessions"
-        items={items}
-        getKey={key}
-        Row={Node}
-        same={sameItem}
-        newest="start"
-        size={WINDOW}
-        page={PAGE}
-        maxRows={MAX_ROWS}
-        as="ul"
-        className="flex flex-col gap-2 px-4 pb-4"
-        rowHeight="sm"
-        rowAttributes={attributes}
-        testId="sessions.tree"
-        empty={
-          <p className="px-4 pb-4 text-sm text-gray-500" data-testid="sessions.empty">
-            {t('task.sessions.empty')}
-          </p>
-        }
-      />
+      <TaskSessionTree orgId={orgId} taskId={taskId} />
     </section>
   );
 }

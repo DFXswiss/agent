@@ -390,6 +390,14 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
       'who works on an entry of the situation view now; the tab "Sessions" is the list where a session is chosen, ' +
       'with its figures',
   },
+  // the whole session tree of a task has one implementation (`TaskSessionTree`), shown on the task's tab "Sessions"
+  // and, collapsed until "Show all", in the card "Sessions" of the session page (the DFX Work design)
+  TaskSessionTree: {
+    modules: ['src/ui/screens/session/SessionGraph.tsx', 'src/ui/task-tabs/sessions/SessionsTab.tsx'],
+    reason:
+      'the tree of the sessions of one task, its one implementation: the body of the tab "Sessions", and on the ' +
+      'session page the card "Sessions" expanded, with the page\'s session marked',
+  },
   CardBody: {
     modules: ['src/ui/chat-items/operation/Card.tsx', 'src/ui/task-tabs/operations/OperationsTab.tsx'],
     reason:
@@ -554,9 +562,6 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/screens/tasks/TaskItem.tsx',
     'src/ui/screens/task/glance/TaskGlance.tsx',
   ],
-  // the whole session tree of a task: "Show all" of the card "Sessions" on the session page leads to its one place,
-  // the task's tab "Sessions" (the DFX Work design)
-  '?tab=sessions': ['src/ui/screens/session/SessionGraph.tsx'],
   // the charges total of a task (`charges.ts`): on the tab "Details", or as "Cost so far" in the head with the glance
   '?tab=charges': ['src/ui/task-tabs/details/charges.ts'],
   // the drill-down of the cost monitoring: person -> tasks -> the task's consumption (ADR-1010 section 7)
