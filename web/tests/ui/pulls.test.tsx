@@ -146,9 +146,8 @@ async function linkForm() {
   return screen.findByTestId('pulls.link');
 }
 
-/** Opens "Who worked on a pull request?" of the landing page (closed until asked for). */
+/** The form of the card "Who worked on a pull request?" of the landing page. */
 async function lookupForm() {
-  fireEvent.click(await screen.findByTestId('pulls.lookup.toggle'));
   return screen.findByTestId('pulls.involved.lookup');
 }
 
@@ -357,11 +356,32 @@ describe('Pull requests screen', () => {
     expect(levels.map((node) => node.dataset.wg)).toEqual([t.wg, one]);
     expect(levels[0]).toHaveAttribute('aria-current', 'page');
     expect(levels[0]).toHaveTextContent('Main');
-    expect(screen.getByTestId('pulls.title')).toHaveTextContent('Pull requests of Main');
+    // the workgroup is named by its tab, the heading is the page's
+    expect(screen.getByTestId('pulls.title')).toHaveTextContent(/^Pull requests$/);
     expect(levels[1]).toHaveTextContent('Unnamed workgroup');
     fireEvent.click(levels[1]!);
     await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}/w/${one}/pulls`));
     expect(await screen.findByTestId('pulls.screen')).toHaveAttribute('data-wg', one);
+  });
+
+  it('leads from the filter card to the full list with the chosen state, order or search', async () => {
+    const t = await taskWorld();
+    base(t, []);
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: null }));
+    const { router } = mount(t, SCREEN, `/o/${t.org}/pulls`);
+    const all = `/o/${t.org}/w/${t.wg}/pulls/all`;
+    expect(await screen.findByTestId('pulls.filters.head')).toHaveTextContent('Filters');
+    fireEvent.change(screen.getByTestId('pulls.filter.state'), { target: { value: 'conflict' } });
+    await waitFor(() => expect(router.state.location.pathname).toBe(all));
+    expect(router.state.location.search).toBe('?state=conflict');
+    await act(() => router.navigate(`/o/${t.org}/pulls`));
+    fireEvent.change(await screen.findByTestId('pulls.filter.sort'), { target: { value: 'oldest' } });
+    await waitFor(() => expect(router.state.location.search).toBe('?sort=oldest'));
+    await act(() => router.navigate(`/o/${t.org}/pulls`));
+    fireEvent.change(await screen.findByTestId('pulls.filter.search'), { target: { value: 'Org/App#7' } });
+    fireEvent.submit(screen.getByTestId('pulls.filter.search').closest('form')!);
+    await waitFor(() => expect(router.state.location.pathname).toBe(all));
+    expect(router.state.location.hash).toBe('#q=Org%2FApp%237');
   });
 
   it('shows a reader the rows without controls', async () => {
@@ -1255,10 +1275,8 @@ describe('Who is responsible (PR-LIST-OPEN)', () => {
     };
     t.client.on('GET /v1/me/pr-involvement', () => answer);
     mount(t, SCREEN, `/o/${t.org}/pulls`);
-    // one form on the page, closed until asked for: "Who worked on a pull request?" answers who is responsible first
-    // (calm pages C2, C6)
-    expect(await screen.findByTestId('pulls.lookup')).toHaveAttribute('data-open', 'false');
-    expect(screen.queryByTestId('pulls.involved.lookup')).toBeNull();
+    // one form on the page, the design's card "Who worked on a pull request?": it answers who is responsible first
+    expect(await screen.findByTestId('pulls.lookup.head')).toHaveTextContent('Who worked on a pull request?');
     await lookupForm();
     expect(await screen.findAllByTestId('pulls.involved.lookup')).toHaveLength(1);
     expect(screen.queryByTestId('pulls.responsible.input')).toBeNull();

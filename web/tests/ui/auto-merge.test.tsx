@@ -82,8 +82,8 @@ describe('the auto-merge of a linked pull request', () => {
       /^Auto-merge: waiting – the checks are not green$/,
     );
     expect(screen.getByTestId('pulls.auto-merge.reason')).toHaveClass('sm:hidden');
-    // "Details" stands right after the task, so a phone's row puts both on one line
-    const second = screen.getByTestId('pulls.details.toggle').closest('.col-start-1')!;
+    // "Details" stands with the pull request, before the responsible person of the column "Author"
+    const second = screen.getByTestId('pulls.details.toggle').closest('[data-testid="pulls.item"]')!;
     const order = [...second.querySelectorAll('[data-testid]')].map((node) => (node as HTMLElement).dataset.testid);
     expect(order.indexOf('pulls.details.toggle')).toBeLessThan(order.indexOf('pulls.person'));
     expect(screen.queryByTestId('pulls.auto-merge.form')).toBeNull();

@@ -14,6 +14,7 @@ import { pullLabel } from '../../../core/pulls/address';
 import { FullListPage } from '../../calm/FullListPage';
 import { useI18n } from '../../i18n';
 import { type LinkEntry, LinkError, linkKey, LinkRow, LinkState, useLinks } from '../../pulls/LinkList';
+import { PullHead } from '../../pulls/PullRow';
 import { Unlocking } from '../../unlock/Unlocking';
 import { sameValue } from '../members/lists';
 import { Levels, type PullsScope, ScopeGate, useLocked } from './parts';
@@ -57,6 +58,7 @@ function Obligations({ scope }: { readonly scope: PullsScope }) {
       items={entries}
       getKey={linkKey}
       Row={LinkRow}
+      tableHead={<PullHead />}
       same={sameValue}
       text={searchText}
       ready={!locked && (list.status === 'ready' || items.length > 0)}

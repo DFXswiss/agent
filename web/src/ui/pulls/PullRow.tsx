@@ -38,6 +38,11 @@
 // (`GlanceListed`, 06-web.md sections 5.1e and 5.6);
 // "Fix conflicts" and everything else of the row stay.
 //
+// In the lists (`table`) the same parts stand in the columns of the design's card table under `PullHead`: the pull
+// request with "Details" and what asks for a step, the state (with the auto-merge and auto-fix lines), the checks (the
+// reader, the migration check, the verdict), the task, the author (the GitHub account that opened it) with the
+// responsible person, the age and the actions; the deep link keeps the two lines.
+//
 // Text from GitHub (the title, the branch) is untrusted and only ever rendered as text. The lines wrap on a phone.
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -283,6 +288,7 @@ export function PullRow({
   link,
   writer,
   showTask,
+  table = false,
 }: {
   readonly org: string;
   readonly link: PullLink;
@@ -290,6 +296,8 @@ export function PullRow({
   readonly writer: boolean;
   /** Name the linked task (the workgroup's pages; not inside the task's own tab). */
   readonly showTask: boolean;
+  /** A row of the design's card table under `PullHead` (the lists), not the stand-alone row (the deep link). */
+  readonly table?: boolean;
 }) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
@@ -355,92 +363,85 @@ export function PullRow({
   const notConnected =
     (display.kind === 'failed' && display.code === 'github_not_connected') ||
     (display.kind === 'kept' && display.failed === 'github_not_connected');
-  return (
-    <div
-      className="flex min-w-0 flex-col gap-1"
-      data-testid="pulls.item"
-      data-pull={pull === null ? '' : pullLabel(pull)}
-      data-task={task}
-      data-state={state}
-      data-conflict={conflict ?? ''}
-      data-glance={glanced ? 'yes' : 'no'}
-      data-source={display.kind === 'kept' ? 'platform' : display.kind === 'found' ? 'hub' : ''}
-    >
-      {/* the pull request and its title, then its state and what belongs to it; the actions at the right of both
-          lines (on a phone a row with "Fix conflicts" takes them onto a line of their own) */}
-      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1">
-        <PullName pull={pull} url={urlOf(display)} title={display.kind === 'found' ? display.title : null} />
-        {(primary !== undefined || more.length + destructive.length > 0) && (
-          <div
-            className={`row-span-2 flex self-start justify-end ${primary === undefined ? '' : 'max-sm:order-last max-sm:col-span-2 max-sm:row-span-1 max-sm:justify-start'}`}
-          >
-            <ActionGroup
-              {...(primary !== undefined && { primary })}
-              more={more}
-              destructive={destructive}
-              label={t('pulls.actions', { name: pull === null ? t('pulls.unavailable') : pullLabel(pull) })}
-              testId="pulls.actions"
-            />
-          </div>
+  const attributes = {
+    'data-testid': 'pulls.item',
+    'data-pull': pull === null ? '' : pullLabel(pull),
+    'data-task': task,
+    'data-state': state,
+    'data-conflict': conflict ?? '',
+    'data-glance': glanced ? 'yes' : 'no',
+    'data-source': display.kind === 'kept' ? 'platform' : display.kind === 'found' ? 'hub' : '',
+  };
+  const name = <PullName pull={pull} url={urlOf(display)} title={display.kind === 'found' ? display.title : null} />;
+  const actions = (primary !== undefined || more.length + destructive.length > 0) && (
+    <ActionGroup
+      {...(primary !== undefined && { primary })}
+      more={more}
+      destructive={destructive}
+      label={t('pulls.actions', { name: pull === null ? t('pulls.unavailable') : pullLabel(pull) })}
+      testId="pulls.actions"
+    />
+  );
+  const stateWords = (
+    <>
+      {pull !== null && !headWords && <StateWord display={display} hideOpen={showTask} />}
+      {conflict !== null && (
+        <span className="inline-flex shrink-0" data-testid="pulls.conflict" data-conflict={conflict}>
+          <StateLabel
+            label={t(`pulls.conflict.${conflict}`)}
+            tone={CONFLICT_TONE[conflict]!}
+            code={conflict}
+            testId="pulls.conflict.label"
+          />
+        </span>
+      )}
+      <MergeObligation link={link} testId="pulls.obligation" />
+      {display.kind === 'kept' && !display.current && display.failed === null && (
+        <span data-testid="pulls.kept-updating" data-at={display.at}>
+          {t('pulls.kept.updating')}
+        </span>
+      )}
+      {display.kind === 'kept' && display.failed !== null && (
+        <span data-testid="pulls.kept-failed" data-code={display.failed}>
+          {t('pulls.state.failed', { reason: reason(display.failed) })}
+        </span>
+      )}
+      {pull === null && (
+        <span data-testid="pulls.unavailable" data-code={link.code!}>
+          {t(link.code === 'legacy' ? 'pulls.unavailable.legacy' : 'pulls.unavailable.body')}
+        </span>
+      )}
+    </>
+  );
+  const details = (
+    <Disclosure inline summary={t('pulls.details')} testId="pulls.details">
+      <div className="flex min-w-0 flex-col gap-2 text-sm text-gray-900">
+        {display.kind === 'failed' && (
+          <p className="[overflow-wrap:anywhere]" data-testid="pulls.state.reason" data-code={display.code}>
+            {t('pulls.state.failed', { reason: reason(display.code) })}
+          </p>
         )}
-        <div className="col-start-1 flex min-w-0 flex-wrap items-center gap-x-4 text-sm text-gray-700 sm:gap-y-1 sm:[&>div>button]:-my-4">
-          {pull !== null && !headWords && <StateWord display={display} hideOpen={showTask} />}
-          {conflict !== null && (
-            <span className="inline-flex shrink-0" data-testid="pulls.conflict" data-conflict={conflict}>
-              <StateLabel
-                label={t(`pulls.conflict.${conflict}`)}
-                tone={CONFLICT_TONE[conflict]!}
-                code={conflict}
-                testId="pulls.conflict.label"
-              />
-            </span>
-          )}
-          <MergeObligation link={link} testId="pulls.obligation" />
-          {display.kind === 'kept' && !display.current && display.failed === null && (
-            <span data-testid="pulls.kept-updating" data-at={display.at}>
-              {t('pulls.kept.updating')}
-            </span>
-          )}
-          {display.kind === 'kept' && display.failed !== null && (
-            <span data-testid="pulls.kept-failed" data-code={display.failed}>
-              {t('pulls.state.failed', { reason: reason(display.failed) })}
-            </span>
-          )}
-          {pull === null && (
-            <span data-testid="pulls.unavailable" data-code={link.code!}>
-              {t(link.code === 'legacy' ? 'pulls.unavailable.legacy' : 'pulls.unavailable.body')}
-            </span>
-          )}
-          {showTask && <TaskLink org={org} task={task} />}
-          {/* "Details" right after the task: on a phone both share one line of 44 px targets instead of two, so ten
-              rows of the landing page stay within three screens (calm pages C2); its panel opens below the line */}
-          <Disclosure inline summary={t('pulls.details')} testId="pulls.details">
-            <div className="flex min-w-0 flex-col gap-2 text-sm text-gray-900">
-              {display.kind === 'failed' && (
-                <p className="[overflow-wrap:anywhere]" data-testid="pulls.state.reason" data-code={display.code}>
-                  {t('pulls.state.failed', { reason: reason(display.code) })}
-                </p>
-              )}
-              {display.kind === 'found' && display.openedBy !== null && (
-                <p className="break-all text-gray-700" data-testid="pulls.opened-by">
-                  {t('pulls.opened-by', { login: display.openedBy })}
-                </p>
-              )}
-              {writer && <PersonChange org={org} link={link} />}
-              <AutoMergeBlock link={link} writer={writer} part="settings" />
-              <AutoFixBlock org={org} link={link} writer={writer} part="details" />
-              <Involved org={org} link={link} />
-            </div>
-          </Disclosure>
-          <PersonLine org={org} link={link} />
-          <AgeLine link={link} />
-          {display.kind === 'found' && display.reader !== null && <ReaderLine reader={display.reader} />}
-          {migrations !== null && <MigrationSummary status={migrations} />}
-          {verdict !== null && <VerdictLine verdict={verdict} applies={verdictApplies(verdict, head)} />}
-          <AutoMergeBlock link={link} writer={writer} part="line" />
-          <AutoFixBlock org={org} link={link} writer={writer} part="line" />
-        </div>
+        {display.kind === 'found' && display.openedBy !== null && (
+          <p className="break-all text-gray-700" data-testid="pulls.opened-by">
+            {t('pulls.opened-by', { login: display.openedBy })}
+          </p>
+        )}
+        {writer && <PersonChange org={org} link={link} />}
+        <AutoMergeBlock link={link} writer={writer} part="settings" />
+        <AutoFixBlock org={org} link={link} writer={writer} part="details" />
+        <Involved org={org} link={link} />
       </div>
+    </Disclosure>
+  );
+  const checks = (
+    <>
+      {display.kind === 'found' && display.reader !== null && <ReaderLine reader={display.reader} />}
+      {migrations !== null && <MigrationSummary status={migrations} />}
+      {verdict !== null && <VerdictLine verdict={verdict} applies={verdictApplies(verdict, head)} />}
+    </>
+  );
+  const notes = (
+    <>
       {fixed !== null && (
         <p role="status" className="text-sm text-green-800" data-testid="pulls.fixed" data-commit={fixed.commit}>
           {t('pulls.fixed', { commit: fixed.commit.slice(0, 7) })}
@@ -467,6 +468,109 @@ export function PullRow({
           {error(action.code).title}
         </p>
       )}
+    </>
+  );
+  if (table)
+    // the design's card table (`PullHead` names the columns): the pull request with "Details" and what asks for a
+    // step, the state, the checks, the task, the author and the responsible person, the age, the actions
+    return (
+      <div className={`${TABLE_ROW} ${showTask ? PULL_GRID : PULL_GRID_TASK}`} {...attributes}>
+        <div className={`${CELL_TITLE} flex flex-col gap-1`}>
+          {name}
+          <div className="flex min-w-0 flex-wrap items-center gap-x-4 text-sm text-gray-700 md:[&>div>button]:-my-3">
+            {details}
+          </div>
+          {notes}
+        </div>
+        <div className={`${CELL} flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-gray-700`}>
+          {stateWords}
+          <AutoMergeBlock link={link} writer={writer} part="line" />
+          <AutoFixBlock org={org} link={link} writer={writer} part="line" />
+        </div>
+        <div className={`${CELL} flex flex-col gap-1 text-sm text-gray-700`} data-testid="pulls.checks">
+          {checks}
+        </div>
+        {showTask && (
+          <div className={`${CELL} text-sm`}>
+            <TaskLink org={org} task={task} />
+          </div>
+        )}
+        <div className={`${CELL} flex flex-col gap-1 text-sm text-gray-700`}>
+          {display.kind === 'found' && display.openedBy !== null && (
+            <span className="break-all text-gray-900" data-testid="pulls.author">
+              {display.openedBy}
+            </span>
+          )}
+          <PersonLine org={org} link={link} />
+        </div>
+        <div className={`${CELL} text-sm text-gray-700`}>
+          <AgeLine link={link} />
+        </div>
+        <div className={CELL_MENU}>{actions}</div>
+      </div>
+    );
+  return (
+    <div className="flex min-w-0 flex-col gap-1" {...attributes}>
+      {/* the pull request and its title, then its state and what belongs to it; the actions at the right of both
+          lines (on a phone a row with "Fix conflicts" takes them onto a line of their own) */}
+      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1">
+        {name}
+        {actions !== false && (
+          <div
+            className={`row-span-2 flex self-start justify-end ${primary === undefined ? '' : 'max-sm:order-last max-sm:col-span-2 max-sm:row-span-1 max-sm:justify-start'}`}
+          >
+            {actions}
+          </div>
+        )}
+        <div className="col-start-1 flex min-w-0 flex-wrap items-center gap-x-4 text-sm text-gray-700 sm:gap-y-1 sm:[&>div>button]:-my-4">
+          {stateWords}
+          {showTask && <TaskLink org={org} task={task} />}
+          {/* "Details" right after the task: on a phone both share one line of 44 px targets instead of two, so ten
+              rows of the landing page stay within three screens (calm pages C2); its panel opens below the line */}
+          {details}
+          <PersonLine org={org} link={link} />
+          <AgeLine link={link} />
+          {checks}
+          <AutoMergeBlock link={link} writer={writer} part="line" />
+          <AutoFixBlock org={org} link={link} writer={writer} part="line" />
+        </div>
+      </div>
+      {notes}
+    </div>
+  );
+}
+
+// the card table of the pull requests (the design's `pullTable`): below `md` two lines – the pull request beside the
+// actions, then the state and the further cells –, from `md` one grid row per pull request under `PullHead`
+const TABLE_ROW = 'flex min-w-0 flex-wrap items-start gap-x-4 gap-y-1 md:grid md:items-start';
+/** The columns: pull request, state, checks, task, author, age, actions (`_TASK`: without the task, on its own tab). */
+export const PULL_GRID =
+  'md:grid-cols-[minmax(0,2.2fr)_minmax(0,1.3fr)_minmax(0,1.1fr)_minmax(0,1.4fr)_minmax(0,1.1fr)_minmax(0,1fr)_2.75rem]';
+export const PULL_GRID_TASK =
+  'md:grid-cols-[minmax(0,2.4fr)_minmax(0,1.4fr)_minmax(0,1.2fr)_minmax(0,1.2fr)_minmax(0,1fr)_2.75rem]';
+const CELL_TITLE = 'order-1 min-w-0 flex-1 basis-[calc(100%-60px)] md:order-none md:basis-auto';
+const CELL = 'order-3 min-w-0 basis-full empty:hidden md:order-none md:basis-auto md:empty:block';
+const CELL_MENU = 'order-2 ml-auto flex shrink-0 justify-end md:order-none md:ml-0';
+
+/** The head of the card table of the pull requests (the columns of a `PullRow` with `table`), from `md`; `task`: with
+ *  the column of the task (the workgroup's lists, not the task's own tab). */
+export function PullHead({ task = true }: { readonly task?: boolean }) {
+  const { t } = useI18n();
+  return (
+    <div
+      className={`hidden min-w-0 gap-x-4 border-b border-gray-200 px-4 py-2 text-xs font-medium text-gray-600 md:grid ${
+        task ? PULL_GRID : PULL_GRID_TASK
+      }`}
+      aria-hidden="true"
+      data-testid="pulls.head"
+    >
+      <span>{t('pulls.col.pull')}</span>
+      <span>{t('pulls.col.state')}</span>
+      <span>{t('pulls.col.checks')}</span>
+      {task && <span>{t('pulls.col.task')}</span>}
+      <span>{t('pulls.col.author')}</span>
+      <span>{t('pulls.col.age')}</span>
+      <span className="sr-only">{t('pulls.col.actions')}</span>
     </div>
   );
 }
