@@ -800,6 +800,11 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
   Median 18.1 and 16.7 ms, p99 25.5 and 26.9 ms, slowest 26.3 and 27.2 ms; 0 of 400 over 100 ms.
 - Measured 2026-12-17 by #1495 (second Review 1 round) on one 4-core work VM with PostgreSQL 16, same test and timer; the ordered and repeated requests of that run: median 5.7 and 4.4 ms, slowest 8.8 and 7.6 ms (ordered), median 3.6 and 2.8 ms, slowest 4.8 and 4.6 ms (open).
 - On a scene without the recorded routing starts the first placement records all 2,000 of them, and until `hub.prompt_route_start` is analyzed the next placements read every one of them (`agent_hub.sessions.prompts.STARTS_OF_TASKS_SQL`, about 120 to 200 ms); in production the job `prompts.route_starts` records them and the table carries statistics, so the scene records and analyzes them first.
+- Measured again 2026-12-18 for #1607 (the route locks the orchestrator's task before the audit row of the test message) on one 4-core work VM with PostgreSQL 16, same test and timer, interleaved base, head, base, head, 200 requests per call and run after 20 warm ones, base f3279eb (`develop`) and head 98fe729; median, p99 and slowest in ms per run.
+  - Ordered: base 3.1/4.7/4.8 and 3.1/4.2/4.3; head 3.1/4.3/4.4 and 3.2/4.2/4.7.
+  - Repeat while one is open: base 2.1/2.9/4.5 and 2.1/3.0/3.0; head 2.7/3.9/3.9 and 2.3/2.8/2.9.
+  - Placing the orchestrator: base 13.4/18.8/19.7 and 13.2/17.3/21.1; head 13.3/18.0/19.0 and 13.3/17.1/18.1.
+  - 0 of 1,200 head requests and 0 of 1,200 base requests over 100 ms.
 
 ### M38
 
