@@ -20,7 +20,7 @@
 // The look is the DFX Work design's, as the other cards of the page: one card (`CARD_SECTION`) whose title names the
 // workgroup, the target as a quiet list of labels and values, the confirmation as the design's form with the primary
 // button left below it, the request's state as ring and word, and its history as the kit's card table.
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { uuid7 } from '../../core/encoding/ids';
 import {
   cancelRequest,
@@ -47,7 +47,8 @@ import { useI18n } from '../i18n';
 import { BUTTON as KIT_BUTTON, PRIMARY as KIT_PRIMARY } from '../screens/members/ActionDialog';
 import { useDirectory, useOrgView } from '../screens/tasks/hooks';
 import { useAppEnv } from '../shell/context';
-import { PersonName } from './MergeGrantsSection';
+import { ConfirmDanger } from './ConfirmDanger';
+import { PersonName } from './parts';
 import '../../core/i18n/lazy/merge';
 
 const BUTTON = `${KIT_BUTTON} self-start disabled:opacity-50`;
@@ -339,15 +340,18 @@ function Current({
           )}
         </p>
         {live && mayCancel && !request.cancel_requested && (
-          <button
-            type="button"
-            className={`${BUTTON} ml-auto`}
-            onClick={onCancel}
-            disabled={busy}
-            data-testid="merge.cancel"
-          >
-            {busy ? t('merge.cancelling') : t('merge.cancel')}
-          </button>
+          // Cancel in the row's menu, behind the confirmation that says what a cancel does
+          <span className="ml-auto">
+            <ConfirmDanger
+              label={t('merge.cancel')}
+              name={`${request.repo}#${request.number}`}
+              row
+              question={t('merge.cancel.question', { pull: `${request.repo}#${request.number}`, base: request.base })}
+              busy={busy}
+              onConfirm={onCancel}
+              testId="merge.cancel"
+            />
+          </span>
         )}
       </div>
       {request.reason !== null && <Reason code={request.reason} testId="merge.request.reason" />}
@@ -395,6 +399,8 @@ export function MergeRequestSection({
   const [reads, setReads] = useState(0);
   // the request and ended state the target was read again for
   const [targetAfter, setTargetAfter] = useState<string | null>(null);
+  // the request this page saw waiting or running
+  const [followed, setFollowed] = useState<string | null>(null);
   const [exact, setExact] = useState(false);
   const [release, setRelease] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -428,6 +434,7 @@ export function MergeRequestSection({
       ).then(
         (found) => {
           setCurrent(found);
+          if (found !== null && isLive(found)) setFollowed(found.id);
           setReadFailed(null);
           setReads((value) => value + 1);
         },
@@ -476,19 +483,35 @@ export function MergeRequestSection({
   }, [wait, current, readRequest, reads]);
 
   // an ended request changed the pull request (merged, or a new head may follow): read the target again once
-  const endedKey = current !== null && !isLive(current) ? `${current.id} ${current.state}` : null;
+  // only a request this page followed while it waited or ran: a request that had ended before the page opened changes
+  // nothing the first read of the target did not see
+  const endedKey =
+    current !== null && !isLive(current) && followed === current.id ? `${current.id} ${current.state}` : null;
+  // the target the person sees and confirms, for the read after an ended request
+  const shownTarget = useRef<MergeTarget | null>(null);
+  useEffect(() => {
+    shownTarget.current = target.kind === 'ready' ? target.value : null;
+  }, [target]);
   useEffect(() => {
     if (endedKey === null || endedKey === targetAfter) return undefined;
     let live = true;
     loadTarget(app.tasks, org, wg, repo, number).then(
       (value) => {
         if (!live) return;
+        // another base or head than the one shown: a confirmation of the one shown never counts for it
+        const shown = shownTarget.current;
+        if (shown === null || shown.base !== value.base || shown.headSha !== value.headSha) {
+          setExact(false);
+          setRelease(false);
+          setKey(undefined);
+        }
         setTarget({ kind: 'ready', value });
         setTargetAfter(endedKey);
       },
       (caught: unknown) => {
         if (!live) return;
-        setTarget({ kind: 'failed', code: requestErrorCode(caught) });
+        // a target read fine stays; the failure is said only where there is none
+        if (shownTarget.current === null) setTarget({ kind: 'failed', code: requestErrorCode(caught) });
         setTargetAfter(endedKey);
       },
     );
@@ -505,6 +528,7 @@ export function MergeRequestSection({
     setKey(chosen);
     try {
       const request = await requestMerge(app.tasks, target.value, chosen);
+      setFollowed(request.id);
       setKey(undefined);
       setExact(false);
       setRelease(false);
@@ -653,7 +677,7 @@ export function MergeRequestSection({
           data-testid="merge.request.read_failed"
           data-code={readFailed}
         >
-          {t('merge.unavailable')}
+          {t('merge.request.read_failed')}
         </p>
       )}
       {current === null ? (

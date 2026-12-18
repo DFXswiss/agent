@@ -147,6 +147,20 @@ The job of step 2 runs outside every request, each pull request in a statement o
 - Since the employee cannot change `.github/`, the branch keeps the workflow files of its base.
 - The light checks still run the scripts of the employee's branch after Review 1, as they run a session's today; a light workflow therefore holds no deploy or production secret, which part 5 checks per repository before the migration.
 
+### 8. Addendum of 2026-12-18: the findings of Review 2
+
+The second review of this ADR's first pull request found seven defects; the follow-up changes the behaviour as follows.
+
+- Triggers: the inventory also names the comment event (`event:issue_comment`) that starts `ci-after-review-1.yml` and the release gate, the workflows `pull_request` and `schedule` start, and the guard's reporting records `PR-GUARD:APPROVAL:v1`, `PR-GUARD:CI-CANCEL:v1`, `PR-GUARD:CI-MANUAL:v1` and `PR-GUARD:CI-RESULT:v1`, none of which acts today.
+- The trigger test reads the `on` of every workflow as YAML in every form and compares the inventory both ways with the events of the workflows and with the record markers of the workflows and of `src/agent_cli`.
+- Draft holds: a recorded hold is repeated no more only until a view of the head showed its draft (`Done.transition_shown`); a person's next Ready click on the same held head is returned to draft again.
+- CI recovery: a light check that the assessment still reports `missing` `CI_WAIT_SECONDS` after the dispatch is recovered once, also when a run of the head was seen and is gone.
+- `Done.recovered` means the recovery was carried out, and `ci_lost` is asked only `CI_WAIT_SECONDS` after that.
+- A pull request reopened on the same head starts a new open cycle (`View.cycle`); `ci_cancel`, `ci_dispatch`, `ci_recover` and the `ci_lost` question carry it in their keys, so the reopened pull request gets new CI.
+- Events: a snapshot of exactly the view's second decides only when its read began (`View.read_at`) after the view's newest pull request event arrived at the hub (`View.arrived_at`, from `Event.received_at`); an earlier or unknown read changes nothing and, when it differs, marks the view `tied`.
+- Labels are compared as a set.
+- Write path: a branch name follows the rules of `agent_runner.operations.rules.branch_valid` (repeated in the hub, which does not ship `agent_runner`, and compared by the tests), and the repository's protected branches are matched as patterns as `agent_runner.operations.rules.protected` matches them, without case.
+
 ## Consequences
 
 - No GitHub command, label or bot comment starts or permits anything in a migrated repository; the hub alone decides from validated facts.

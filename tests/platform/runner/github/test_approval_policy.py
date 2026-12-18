@@ -96,7 +96,9 @@ def test_the_shipped_policy_serves_dfx_by_the_release_rule() -> None:
     assert develop is not None
     assert develop.reviews == "a38"
     assert rule.checks_for("staging") == ("A38 / report (staging)",)
-    assert rule.release_held_runs is False  # off until the guards stop approving (ADR-871 section 8)
+    # on since the hub-only merge of 2026-12-18; the gate releases only where `a38.guard_removed` names the repository
+    # (`approval_gate.judge`), so a guard that still approves never gets a second approver
+    assert rule.release_held_runs is True
     assert rule.never_release == frozenset()
     assert (rule.waiver_prefix, rule.waiver_accounts) == ("ohne review 2:", frozenset())
 
@@ -147,7 +149,7 @@ def change(path: list[Any], value: Any) -> dict[str, Any]:
         (["required_checks"], ["bad\ncheck"], "out of form"),
         (["a38"], DELETE, "misses keys"),
         (["a38", "inline"], "DFXswiss/*", "a38.inline"),
-        (["a38", "guard_removed"], ["DFXswiss/app"], "left unjudged"),
+        (["a38", "guard_removed"], ["DFXswiss/other"], "left unjudged"),
         (["a38", "accounts"], [], "a38.accounts"),
         (["a38", "accounts"], ["not a login!"], "out of form"),
         (["bases"], {}, "non-empty"),
@@ -173,9 +175,11 @@ def test_every_form_error_fails_closed(path: list[Any], value: Any, message: str
 
 
 def test_the_a38_switch_over_goes_repository_by_repository_and_never_leaves_one_unjudged() -> None:
-    assert policy.load().a38_for("DFXswiss/app") == (False, False)  # shipped: the guards still judge the adopters
-    # shipped: this repository is in phase 3 (ADR-871 section 7): the gate judges A38 alone, no guard status required
-    assert policy.load().a38_for("DFXswiss/agent") == (True, True)
+    # shipped: this repository and the six whose guard the owner retired on 2026-12-18 are in phase 3 (ADR-871
+    # section 7): the gate judges A38 alone, no guard status required; any other repository keeps its guard
+    for repo in ("agent", "app", "backend", "front-api", "wallet-api", "packages", "docs"):
+        assert policy.load().a38_for(f"DFXswiss/{repo}") == (True, True)
+    assert policy.load().a38_for("DFXswiss/other") == (False, False)
     accounts = ["github-actions[bot]"]
     data = change(
         ["a38"], {"inline": ["DFXswiss/app", "DFXswiss/agent"], "guard_removed": ["DFXswiss/app"], "accounts": accounts}

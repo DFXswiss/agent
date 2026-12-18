@@ -802,6 +802,10 @@ The owner's order of the addendum above, carried to its end: the separate A38 ru
   before it set Ready, which gated no merge.
   With the guard gone, auto-merge still demands it
   (`lifecycle.required_workflows`, ADR-695); for a person's merge it is the ruleset's to require (follow-up 9).
+  Who starts them (2026-12-18): this repository keeps its gate `ci-after-review-1.yml`; a repository whose phase 3
+  also retired that gate names its light workflows in `lifecycle.light_workflows` of its trusted `.github/pr-guard.json`,
+  and the platform's CI controller dispatches them after the defect-free Review 1 comment of the head (ADR-902,
+  addendum of 2026-12-18), so the gate's verdict and auto-merge find their runs there as well.
 - **Auto-merge.**
   ADR-695's hub condition `guard` demanded the guard's status; for a repository in
   `a38.guard_removed` the watching device now reports the gate's verdict in that fact instead
@@ -868,3 +872,25 @@ The owner's order of the addendum above, carried to its end: the separate A38 ru
   follow the merge as usual.
 - **Rollback** (section 9): revert this pull request; the guard workflows, their exclusions and the demanded status
   come back together.
+
+## Addendum (2026-12-18): phase 3 for the six adopters, held runs released where the guard is gone
+
+The owner decided the hub-only merge on 2026-12-18 in the words "ich will das vollständig umgesetzt haben, nichts anderes, jetzt umsetzen! so wie ich es verlangt habe, nichts anderes!!!".
+The owner merged the retirement of the guard in `DFXswiss/app` (#2259), `DFXswiss/backend` (#7070), `DFXswiss/front-api` (#96), `DFXswiss/wallet-api` (#220), `DFXswiss/packages` (#382) and `DFXswiss/docs` (#171) himself.
+None of them runs `a38-guard.yml` or `a38-pr-event.yml` any more, so nothing posts `A38 / report (<base>)` there.
+The week of both judging that section 8 step 6 asks was not held; the owner's order replaces it.
+
+- Policy: `a38.inline` and `a38.guard_removed` name the six repositories next to `DFXswiss/agent`, in the runner's `approval-policy.json` and in the hub's copy (`agent_hub.automerge.rules.policy.SHIPPED`).
+  Before, the gate and auto-merge still demanded the guard's status there, which no workflow posts any more, so every merge was held.
+- Auto-merge and the hub's merge assessment read the gate's `agent/approval` for them, as for this repository (`guard_source` `approval`); a missing check run holds nothing there since the owner decision of 2026-12-14.
+  The golden corpus of ADR-1658 changes only by the observation `guard_divergence`, which no longer applies to these repositories; no verdict changes.
+- Held runs: `release_held_runs.enabled` is true, and the gate releases held runs only in a repository `a38.guard_removed` names (`approval_gate.judge`).
+  `release_held_runs` is one switch for every repository the policy serves (`DFXswiss/*`); without that scope the gate would become a second approver beside a guard that still runs with `workflow_approval.enabled` true.
+  The six repositories set `workflow_approval.enabled` false in their `.github/pr-guard.json` (`docs` names no `workflow_approval`), and no guard workflow runs there, so the gate is the only approver of their held runs.
+  In this repository no light workflow has a `pull_request` trigger (ADR-902), so a fork's pull request has hardly any held run to release.
+- The gate's own A38 assessment needs the Actions variable `A38_ATTRIBUTION_PATTERNS` (section 7, phase 2) and with it the App's permission Variables read, for the repository and the organization (section 8 step 2).
+  This ADR records that permission as missing on 2026-12-10 and 2026-12-12 (follow-up 7), and no later record says it was granted.
+  Until it is granted, every inline assessment of the seven repositories fails closed (`patterns_of` reads nothing, the guard's attribution scan refuses), so `agent/approval` stays red wherever the gate runs; auto-merge is not held by a missing `agent/approval`, but it is held by a red one.
+  A failed assessment also leaves the report gate unmet (`report_ok`), so no held run is released either.
+- Light checks: four of the six also lost the gate `ci-after-review-1.yml`; the CI controller dispatches their light workflows once their `.github/pr-guard.json` names `lifecycle.light_workflows` (ADR-902, addendum of 2026-12-18).
+- Rollback (section 9): take a repository out of both lists and set `workflow_approval.enabled` true in its `.github/pr-guard.json` once its guard workflows are back.

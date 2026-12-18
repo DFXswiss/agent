@@ -4,7 +4,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   cancelRequest,
+  endManager,
   listGrants,
+  listManagers,
+  setManager,
   listRequests,
   loadFreeze,
   loadTarget,
@@ -239,6 +242,7 @@ describe('calls', () => {
     expect(Object.fromEntries(new URLSearchParams(call!.target.split('?')[1]))).toEqual({
       action: 'pr.merge_request',
       wg: WG,
+      target: ID,
       from: TIME,
       limit: '200',
     });
@@ -294,7 +298,10 @@ describe('calls', () => {
     }));
     client.on(`GET /v1/orgs/${ORG}/merge-freeze`, () => ({ frozen: false, set_by: null, set_at: null }));
     client.on(`PUT /v1/orgs/${ORG}/merge-freeze`, (body) => ({ ...(body as object), set_by: PERSON, set_at: TIME }));
-    expect(await listGrants(context(client), WG)).toEqual({ grants: [grant()], cut: true });
+    // a hub without `can_manage` gives no right
+    expect(await listGrants(context(client), WG)).toEqual({ grants: [grant()], cut: true, canManage: false });
+    client.on(`GET /v1/workgroups/${WG}/merge-grants`, () => ({ grants: [], cut: false, can_manage: true }));
+    expect((await listGrants(context(client), WG)).canManage).toBe(true);
     await setGrant(context(client), WG, { personId: PERSON, repo: 'DFXswiss/agent', base: 'main', until: null });
     expect(client.of(`POST /v1/workgroups/${WG}/merge-grants`)[0]!.body).toEqual({
       person_id: PERSON,
@@ -306,6 +313,53 @@ describe('calls', () => {
     expect((await loadFreeze(context(client), ORG)).frozen).toBe(false);
     expect((await setFreeze(context(client), ORG, true)).frozen).toBe(true);
     expect(client.of(`PUT /v1/orgs/${ORG}/merge-freeze`)[0]!.body).toEqual({ frozen: true });
+    client.on(`GET /v1/orgs/${ORG}/merge-freeze`, () => ({ frozen: false, can_manage: false }));
+    expect((await loadFreeze(context(client), ORG)).can_manage).toBe(false);
+    for (const bad of [{ frozen: false, can_manage: 'no' }]) {
+      client.on(`GET /v1/orgs/${ORG}/merge-freeze`, () => bad);
+      await expect(loadFreeze(context(client), ORG)).rejects.toThrow('unavailable');
+    }
+    client.on(`GET /v1/workgroups/${WG}/merge-grants`, () => ({ grants: [], cut: false, can_manage: 1 }));
+    await expect(listGrants(context(client), WG)).rejects.toThrow('unavailable');
+    expect(onlyHub(client)).toBe(true);
+  });
+
+  it('lists, appoints and ends merge managers', async () => {
+    const client = new FakeClient();
+    const manager = (changes: Record<string, unknown> = {}) => ({
+      id: ID,
+      person_id: PERSON,
+      set_by: PERSON,
+      set_at: TIME,
+      ...changes,
+    });
+    client.on(`GET /v1/orgs/${ORG}/merge-managers`, () => ({ managers: [manager()], cut: false, can_manage: true }));
+    client.on(`POST /v1/orgs/${ORG}/merge-managers`, () => ({ manager: manager() }));
+    client.on(`POST /v1/orgs/${ORG}/merge-managers/${ID}/end`, () => manager({ ended_by: PERSON, ended_at: TIME }));
+    // the optional fields the hub leaves out read as null
+    expect(await listManagers(context(client), ORG)).toEqual({
+      managers: [{ ...manager(), ended_by: null, ended_at: null }],
+      cut: false,
+      canManage: true,
+    });
+    expect((await setManager(context(client), ORG, PERSON)).person_id).toBe(PERSON);
+    expect(client.of(`POST /v1/orgs/${ORG}/merge-managers`)[0]!.body).toEqual({ person_id: PERSON });
+    expect((await endManager(context(client), ORG, ID)).ended_at).toBe(TIME);
+    expect(client.of(`POST /v1/orgs/${ORG}/merge-managers/${ID}/end`)[0]!.body).toEqual({});
+    // another person or another manager than asked for is never taken
+    await expect(setManager(context(client), ORG, ID)).rejects.toThrow('unavailable');
+    client.on(`POST /v1/orgs/${ORG}/merge-managers/${PERSON}/end`, () => manager());
+    await expect(endManager(context(client), ORG, PERSON)).rejects.toThrow('unavailable');
+    for (const bad of [
+      { managers: [manager({ ended_by: PERSON })], cut: false },
+      { managers: [manager({ set_by: 'x' })], cut: false },
+      { managers: [], cut: false, can_manage: 'x' },
+      { managers: ['x'], cut: false },
+      { managers: [] },
+    ]) {
+      client.on(`GET /v1/orgs/${ORG}/merge-managers`, () => bad);
+      await expect(listManagers(context(client), ORG)).rejects.toThrow('unavailable');
+    }
     expect(onlyHub(client)).toBe(true);
   });
 

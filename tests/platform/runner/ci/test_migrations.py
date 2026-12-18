@@ -180,6 +180,9 @@ def test_the_controller_runs_the_gate_for_every_repository(tmp_path: Path) -> No
         async def definition(self, repository: Repository, ref: str) -> bytes | None:
             return None
 
+        async def light_workflows(self, repository: Repository) -> tuple[str, ...] | None:
+            return None  # no `lifecycle.light_workflows`: the repository keeps the gate (ADR-902, 2026-12-18)
+
         async def first_review(self, repository: Repository, number: int, sha: str) -> bool:
             return False  # no Review 1 comment: the gate of GitHub Actions is not started (ADR-1145)
 
