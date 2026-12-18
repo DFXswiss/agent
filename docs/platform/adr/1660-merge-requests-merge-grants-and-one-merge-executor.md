@@ -28,7 +28,7 @@ What existed before this decision:
 
 - ADR-695 and ADR-1276: the hub decides auto-merge of a link and the watching device carries out the merge call with the organization's merge account.
 - ADR-1433: an admin's merge order lifts `not_eligible` for a person's pull requests into `develop`; no session merges; `staging` and `main` are never a base of an order.
-- ADR-1316 D-1: the hub held no GitHub write credential; P6 (the hub merges itself) waited for the owner, who decided it on 2026-12-18: "ich will das vollständig umgesetzt haben, nichts anderes, jetzt umsetzen! so wie ich es verlangt habe, nichts anderes!!!" - the owner merges and creates the hub's write App and its key himself.
+- ADR-1316 D-1: the hub held no GitHub write credential; P6 (the hub merges itself) waited for the owner, who decided it on 2026-12-18: "ich will das vollständig umgesetzt haben, nichts anderes, jetzt umsetzen! so wie ich es verlangt habe, nichts anderes!!!" - the owner creates the hub's merge App and its key.
 - ADR-1471: a base with a merge queue needs the hub's own enqueue, which waited for P6 as well (section 4 now does it).
 - Nothing let a person ask the hub for one merge, and nothing gave a person a scoped right to do so: a person with write on GitHub merged by hand.
 
