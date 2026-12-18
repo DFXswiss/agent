@@ -1,43 +1,26 @@
-// The app header: brand (link into the app, `/app`, while unlocked, else to the landing page `/`), the state of the live
-// connection as a ring with its words (`ConnectionBanner`), the discovered header items (`shell/header/<area>.tsx`,
-// e.g. org switcher, notification bell) and the account entry while unlocked, else the sign-in link. The header holds no navigation (ADR-765): the account entry is the one way to the category
-// "Account" (`/settings` and its pages), an icon named "Account and settings", current on each page of the category.
-// The fixed-height bar is a shell-grid item with the brand and header actions in keyboard order; its notice row is
-// the next shell-grid item, directly below the bar.
+// The app header, the design's topbar (06-web.md section 12.3a): 64 px, the surface with a 1 px line below it and an
+// inset of 16 px. Signed in it stands in the content column beside the sidebar (full width below `md`): the organization
+// switcher at its left, then at its right the state of the live connection as a ring with its words
+// (`ConnectionBanner`), the further discovered header items (`shell/header/<area>.tsx`, e.g. the credit and the
+// notification bell) and the account entry with its menu (`AccountMenu`). Signed out, without a sidebar, it spans the
+// page with the brand at its left and the sign-in link at its right. The header holds no navigation (ADR-765): the
+// account entry is the one way to the category "Account" (`/settings` and its pages). Its notice row is the next
+// shell-grid item, directly below the bar.
 import { useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
-import { APP_START } from '../screens/login/StartRedirect';
+import { Link } from 'react-router-dom';
 import { headerItems, type HeaderItem } from '../registries/header-items';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
+import { AccountMenu } from './AccountMenu';
+import { Brand } from './Brand';
 import { ConnectionBanner } from './ConnectionBanner';
 import { useAppEnv } from './context';
-import { DfxLogo } from './DfxLogo';
 import { HeaderNoticeSlot } from './header/joined';
-import { HEADER_ICON_BUTTON, ShellIcon } from './icons';
 
-/** Whether `pathname` is a page of the category "Account" (`/settings` and the pages below it). */
-export function isAccountPage(pathname: string): boolean {
-  return pathname === '/settings' || pathname.startsWith('/settings/');
-}
+export { isAccountPage } from './AccountMenu';
 
-function AccountLink() {
-  const { t } = useI18n();
-  const { pathname } = useLocation();
-  const label = t('shell.settings');
-  return (
-    <Link
-      className={`${HEADER_ICON_BUTTON} aria-[current=page]:bg-blue-50`}
-      to="/settings"
-      aria-label={label}
-      title={label}
-      aria-current={isAccountPage(pathname) ? 'page' : undefined}
-      data-testid="shell.settings"
-    >
-      <ShellIcon id="account" className="h-6 w-6" />
-    </Link>
-  );
-}
+/** The header item at the bar's left (the design's topbar starts with the organization switcher). */
+export const START_ITEM = 'org-switcher';
 
 export function Header({ items = headerItems() }: { readonly items?: readonly HeaderItem[] }) {
   const { app } = useAppEnv();
@@ -45,36 +28,32 @@ export function Header({ items = headerItems() }: { readonly items?: readonly He
   const phase = useStore((state) => state.session.phase, app.store);
   const unlocked = phase === 'unlocked';
   const [noticeSlot, setNoticeSlot] = useState<HTMLDivElement | null>(null);
+  const Start = items.find((item) => item.id === START_ITEM)?.Component;
+  const end = items.filter((item) => item.id !== START_ITEM);
   return (
     <>
       <header
-        className="col-span-2 row-start-1 grid h-16 min-w-0 grid-cols-[8rem_minmax(0,1fr)] sm:grid-cols-[10rem_minmax(0,1fr)] lg:grid-cols-[15rem_minmax(0,1fr)]"
+        className={`row-start-1 flex h-16 min-w-0 items-center gap-2 border-b border-gray-200 bg-white px-4 ${
+          unlocked ? 'col-start-1 md:col-start-2' : 'col-span-full'
+        }`}
         data-testid="shell.header"
       >
-        <Link
-          className="relative z-10 col-start-1 row-start-1 flex h-16 min-w-0 items-center gap-4 border-b border-gray-200 bg-white px-2 [&_.dfx-logo]:w-12 sm:px-4 sm:[&_.dfx-logo]:w-[70px] lg:border-r lg:px-6"
-          to={unlocked ? APP_START : '/'}
-          aria-label={t('shell.brand')}
-          data-testid="shell.brand"
-        >
-          <DfxLogo label={t('shell.logo.alt')} />
-          <span className="font-bold tracking-tight" data-testid="shell.brand.text">
-            {t('shell.brand')}
-          </span>
-        </Link>
-        <div
-          className="col-span-2 col-start-1 row-start-1 flex h-16 min-w-0 justify-end border-b border-gray-200 bg-white pl-32 pr-2 sm:pl-40 sm:pr-4 lg:col-span-1 lg:col-start-2 lg:pl-0"
-          data-testid="shell.header.actions"
-        >
-          <HeaderNoticeSlot.Provider value={noticeSlot}>
-            <div
-              className="flex h-16 min-w-0 flex-1 items-center justify-end gap-0 sm:gap-1"
-              data-testid="shell.header.items"
-            >
+        {!unlocked && (
+          <Brand
+            className="flex h-16 min-w-0 shrink-0 items-center gap-4 [&_.dfx-logo]:h-[22px] [&_.dfx-logo]:w-[70px]"
+            textClassName="text-base font-bold tracking-tight"
+          />
+        )}
+        <HeaderNoticeSlot.Provider value={noticeSlot}>
+          <div className="flex h-16 min-w-0 flex-1 items-center gap-2" data-testid="shell.header.actions">
+            <div className="mr-auto flex min-w-0 items-center" data-testid="shell.header.start">
+              {unlocked && Start !== undefined && <Start />}
+            </div>
+            <div className="flex h-16 min-w-0 items-center justify-end gap-2" data-testid="shell.header.items">
               {unlocked && <ConnectionBanner />}
-              {unlocked && items.map(({ id, Component }) => <Component key={id} />)}
+              {unlocked && end.map(({ id, Component }) => <Component key={id} />)}
               {unlocked ? (
-                <AccountLink />
+                <AccountMenu />
               ) : (
                 <Link
                   className="flex min-h-11 shrink-0 items-center text-blue-800 hover:underline"
@@ -85,12 +64,14 @@ export function Header({ items = headerItems() }: { readonly items?: readonly He
                 </Link>
               )}
             </div>
-          </HeaderNoticeSlot.Provider>
-        </div>
+          </div>
+        </HeaderNoticeSlot.Provider>
       </header>
       <div
         ref={setNoticeSlot}
-        className="col-span-2 col-start-1 row-start-2 flex min-w-0 flex-col gap-2 empty:hidden md:col-span-1 md:col-start-2"
+        className={`row-start-2 flex min-w-0 flex-col gap-2 empty:hidden ${
+          unlocked ? 'col-start-1 md:col-start-2' : 'col-span-full'
+        }`}
         data-testid="shell.header.notices"
       />
     </>

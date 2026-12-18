@@ -96,3 +96,74 @@ describe('the person at the foot of the sidebar', () => {
     expect(initials('')).toBe('');
   });
 });
+
+describe('the account menu', () => {
+  it('opens from the account entry with the person, the account places and Sign out, without the theme', async () => {
+    const { harness, own } = await shell('/o/o1');
+    const me = '0190f000-0000-7000-8000-0000000000e1';
+    act(() => harness.app.store.update('me', (state) => ({ ...state, userId: me })));
+    const button = own.getByTestId('shell.settings');
+    expect(own.queryByTestId('shell.account.menu')).toBeNull();
+    act(() => button.click());
+    expect(button).toHaveAttribute('aria-expanded', 'true');
+    const menu = own.getByRole('menu', { name: 'Account and settings' });
+    expect(menu).toHaveAttribute('id', button.getAttribute('aria-controls'));
+    // the design's menu: 288 px, radius 12, a line, no shadow
+    expect(menu).toHaveClass('w-72', 'rounded-lg', 'border', 'p-2');
+    expect(menu.className).not.toContain('shadow');
+    const person = own.getByTestId('shell.account.person');
+    expect(within(person).getByTestId('shell.account.initials')).toHaveClass('rounded-full');
+    // the short user ID in the monospace, the whole ID as its tooltip
+    expect(person).toHaveTextContent('0190f000');
+    expect(within(person).getByTitle(me)).toHaveClass('font-mono');
+    const items = within(menu).getAllByRole('menuitem');
+    expect(items.map((item) => item.textContent)).toEqual([
+      'Profile',
+      'Settings',
+      'AI subscriptions',
+      'Devices',
+      'Sign out',
+    ]);
+    expect(items.slice(0, 4).map((item) => item.getAttribute('href'))).toEqual([
+      '/settings',
+      '/settings/preferences',
+      '/subscriptions',
+      '/o/o1/devices',
+    ]);
+    expect(within(menu).getAllByRole('separator')).toHaveLength(2);
+    expect(menu).not.toHaveTextContent(/Light|Dark|System|Appearance/);
+    // the first entry has the focus; the arrows move, Escape closes with the focus back on the button
+    expect(document.activeElement).toBe(items[0]);
+    act(() => {
+      menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+    });
+    expect(document.activeElement).toBe(items[4]);
+    act(() => {
+      menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+    });
+    expect(document.activeElement).toBe(items[0]);
+    act(() => {
+      menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(own.queryByTestId('shell.account.menu')).toBeNull();
+    expect(document.activeElement).toBe(button);
+  });
+
+  it('signs out as the account page does', async () => {
+    const { harness, own } = await shell('/o/o1');
+    const signOut = vi.spyOn(harness.app, 'signOut').mockResolvedValue(undefined);
+    act(() => own.getByTestId('shell.settings').click());
+    await act(async () => own.getByTestId('shell.account.signout').click());
+    expect(signOut).toHaveBeenCalledOnce();
+    expect(own.queryByTestId('shell.account.menu')).toBeNull();
+  });
+
+  it('leaves the devices out without an active organization and is current on the account pages', async () => {
+    const { harness, own } = await shell('/settings/preferences');
+    act(() => harness.app.store.update('session', (session) => ({ ...session, activeOrg: null })));
+    expect(own.getByTestId('shell.settings')).toHaveAttribute('aria-current', 'page');
+    act(() => own.getByTestId('shell.settings').click());
+    expect(own.queryByTestId('shell.account.devices')).toBeNull();
+    expect(own.getByTestId('shell.account.subscriptions')).toBeInTheDocument();
+  });
+});

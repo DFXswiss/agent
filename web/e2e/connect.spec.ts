@@ -164,6 +164,7 @@ test('connects the main orchestrator with one gesture; a second one is added nex
 
   // the dialogs say what happens
   await page.getByTestId('shell.settings').click();
+  await page.getByTestId('shell.account.profile').click();
   await helper.getByTestId('agents.item.menu.more').click();
   await helper.getByTestId('agents.item.disconnect').click();
   await expect(page.getByTestId('agents.dialog.body')).toHaveText(

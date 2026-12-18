@@ -14,7 +14,6 @@ import { ChunkBoundary } from '../../lazy/ChunkBoundary';
 import { Sheet } from '../../responsive/Sheet';
 import { useDirectory } from '../../screens/tasks/hooks';
 import { useAppEnv } from '../context';
-import { ShellIcon } from '../icons';
 
 export interface CreateOrgDialogProps {
   readonly onClose: () => void;
@@ -88,20 +87,21 @@ export function OrgSwitcher({
   return (
     <>
       <details key={openKey} className="relative min-w-0" data-testid="org-switcher">
+        {/* the design's organization switch: a quiet button with the organization's name at the header's left */}
         <summary
-          className="flex h-11 w-11 min-w-0 cursor-pointer items-center justify-center px-2 sm:w-auto sm:max-w-48"
+          className="flex h-11 min-w-0 max-w-[12rem] cursor-pointer list-none items-center rounded px-4 text-sm font-semibold text-gray-900 hover:bg-gray-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 sm:max-w-[16rem] [&::-webkit-details-marker]:hidden"
           data-testid="org-switcher.current"
           aria-label={activeLabel}
         >
-          <ShellIcon id="org" className="h-5 w-5 sm:hidden" />
-          <span className="hidden min-w-0 truncate sm:inline">{activeName}</span>
+          <span className="min-w-0 truncate">{activeName}</span>
         </summary>
-        <div className="absolute right-0 z-10 flex w-64 flex-col gap-1 rounded border border-gray-200 bg-white p-2 shadow">
+        {/* the design's menu: radius 12, a 1 px line and no shadow, entries of 44 px */}
+        <div className="absolute left-0 top-full z-40 mt-2 flex w-64 max-w-[calc(100vw-2rem)] flex-col rounded-lg border border-gray-200 bg-white p-2">
           <ul aria-label={t('orgs.switcher.label')} data-testid="org-switcher.list">
             {orgs.map((org) => (
               <li key={org.org_id}>
                 <Link
-                  className="flex min-h-11 items-center px-2 aria-[current=true]:font-semibold"
+                  className="flex min-h-11 items-center rounded px-4 text-sm font-medium text-gray-900 hover:bg-gray-100 aria-[current=true]:text-blue-800"
                   to={`/o/${encodeURIComponent(org.org_id)}`}
                   aria-current={org.org_id === active}
                   onClick={close}
@@ -116,7 +116,7 @@ export function OrgSwitcher({
           </ul>
           <button
             type="button"
-            className="min-h-11 px-2 text-left underline"
+            className="flex min-h-11 items-center rounded px-4 text-left text-sm font-medium text-gray-900 hover:bg-gray-100"
             onClick={() => {
               close();
               setCreating(true);

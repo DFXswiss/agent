@@ -1,10 +1,11 @@
 // The app shell (registration point `src/ui/shell/layout.tsx`, export `Layout`, see `ui/router.tsx`): skip link,
 // header (with the state of the live connection), navigation, the banners (an orchestrator on another computer, session
 // renewal, recovery reminder), the sub-navigation of the current page's category (`CategoryNav`, ADR-642) and the screen.
-// Responsive layout of 06-web.md section 12.1: below `md` a bottom navigation (hidden while the on-screen keyboard is
-// open; the page is then padded by the keyboard's height so a composer can stay above it), from `md` a narrow left
-// column with the icon rail, from `lg` the full left sidebar in that column; from `md` the notices and the screen sit
-// in the content column next to it. Routes that need an unlocked identity send a locked or anonymous browser to
+// Responsive layout of 06-web.md section 12.1 in the DFX Work design (section 12.3a): below `md` a bottom navigation
+// (hidden while the on-screen keyboard is open; the page is then padded by the keyboard's height so a composer can stay
+// above it), from `md` a narrow left column with the icon rail, from `lg` the full left sidebar in that column, each the
+// whole height of the page with the brand at its top; from `md` the header, the notices and the screen sit in the
+// content column next to it. Signed out there is no sidebar: the header spans the page. Routes that need an unlocked identity send a locked or anonymous browser to
 // `/login?next=…`; inside `/o/:org` the org becomes the active one (its live channel runs), outside an org path the
 // landing org does when none is active yet (`AppSession.landingOrg`, KOR-68). The hosted orchestrator belongs to no org:
 // an old link to its task below the user's private org opens `/orchestrator` instead and never makes that org the
@@ -123,17 +124,24 @@ export function Layout() {
   const docked = unlocked && keyboard === 0;
   return (
     <div
-      className={`grid min-h-screen grid-cols-[4rem_minmax(0,1fr)] grid-rows-[4rem_auto_auto_minmax(0,1fr)] bg-gray-50 sm:grid-cols-[10rem_minmax(0,1fr)] md:grid-cols-[4.5rem_minmax(0,1fr)] md:grid-rows-[4rem_auto_minmax(0,1fr)] lg:grid-cols-[15rem_minmax(0,1fr)] ${docked ? 'pb-14 md:pb-0' : ''}`}
+      className={`grid min-h-screen grid-cols-[minmax(0,1fr)] grid-rows-[4rem_auto_minmax(0,1fr)] bg-gray-50 ${
+        unlocked ? 'md:grid-cols-[4.5rem_minmax(0,1fr)] lg:grid-cols-[15rem_minmax(0,1fr)]' : ''
+      } ${docked ? 'pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-0' : ''}`}
       style={keyboard > 0 ? { paddingBottom: keyboard } : undefined}
       data-testid="shell.layout"
       data-keyboard={keyboard}
     >
       <SkipLink />
+      {/* the design's sidebar from `md` (signed in): the whole height of the page beside the header and the content */}
+      {unlocked && (
+        <div className="hidden min-w-0 md:col-start-1 md:row-span-3 md:row-start-1 md:block" data-testid="shell.side">
+          <Nav />
+        </div>
+      )}
       <Header />
-      <div className="col-span-2 row-start-3 min-h-0 min-w-0 bg-white md:col-span-1 md:col-start-1 md:row-span-2 md:row-start-2 md:border-r md:border-gray-200 md:[&>nav]:border-r-0">
-        <Nav />
-      </div>
-      <div className="col-span-2 row-start-4 flex min-h-0 min-w-0 flex-col md:col-span-1 md:col-start-2 md:row-start-3">
+      <div
+        className={`row-start-3 flex min-h-0 min-w-0 flex-col ${unlocked ? 'col-start-1 md:col-start-2' : 'col-span-full'}`}
+      >
         {unlocked && <RemoteAgentBanner />}
         <RenewalNotice />
         {/* a page marked `data-fill` (the community's chat, which fills the window to its bottom) makes the column a

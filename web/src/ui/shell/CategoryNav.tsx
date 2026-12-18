@@ -26,7 +26,8 @@ export function CategoryNav({ entries = navEntries() }: { readonly entries?: rea
   return (
     <nav
       aria-label={t(found.category.labelKey)}
-      className={`${look.bar} px-4`}
+      // the design's tab bar under the header: on the surface, 16 px inset; on a phone it fades out at its right end
+      className={`${look.bar} bg-white px-4 max-md:[mask-image:linear-gradient(90deg,#000_calc(100%-48px),transparent)]`}
       data-testid="shell.subnav"
       data-category={found.category.id}
     >

@@ -171,7 +171,8 @@ describe('bottom navigation', () => {
     expect(within(bar).getByTestId('shell.bottom.tasks')).toHaveAttribute('href', `/o/${ids.org}/tasks`);
     expect(within(bar).getByTestId('shell.bottom.home')).toHaveAttribute('href', `/o/${ids.org}`);
     for (const id of ['home', 'orchestrator', 'tasks', 'notifications', 'more']) {
-      expect(within(bar).getByTestId(`shell.icon.${id}`)).toHaveClass('h-6', 'w-6');
+      // the design's bottom bar: 20 px icons
+      expect(within(bar).getByTestId(`shell.icon.${id}`)).toHaveClass('h-5', 'w-5');
     }
     expect(within(bar).getByTestId('shell.bottom.more')).toHaveAttribute('aria-current', 'page');
     fireEvent.click(within(bar).getByTestId('shell.bottom.more'));
@@ -190,7 +191,8 @@ describe('bottom navigation', () => {
     // the settings are the account entry of the header on every width, not an item of "More" (ADR-765)
     expect(within(sheet).queryByTestId('shell.more.settings')).toBeNull();
     expect(within(sheet).queryByTestId('shell.more.account')).toBeNull();
-    expect(within(sheet).getByTestId('shell.more.org')).toHaveClass('min-h-12', 'border-gray-200');
+    // the design's More list: rows of 44 px with a line
+    expect(within(sheet).getByTestId('shell.more.org')).toHaveClass('h-11', 'border-b', 'border-gray-200');
     expect(within(sheet).getByTestId('shell.more.close')).toHaveClass('min-h-11');
     fireEvent.click(within(sheet).getByTestId('shell.more.security'));
     expect(harness.router.state.location.pathname).toBe('/security');
@@ -221,7 +223,7 @@ describe('bottom navigation', () => {
     expect(screen.getByTestId('shell.bottom.tasks')).toHaveAttribute('href', `/o/${ids.org}/tasks`);
     expect(screen.getByTestId('shell.bottom.tasks')).toHaveClass(
       'aria-[current=page]:font-semibold',
-      'aria-[current=page]:text-blue-700',
+      'aria-[current=page]:text-blue-800',
     );
     // the sidebar lists the readable workgroups of the active org and marks the one in view
     await act(async () => harness.router.navigate(`/o/${ids.org}/w/${ids.wg}`));

@@ -5333,7 +5333,7 @@ Both are self-hosted under OFL.
 Buttons and list rows use an 8 px radius; text fields, selects and text areas use 10 px; cards use 12 px.
 The page background is `gray-50`, with white header and
 navigation surfaces.
-The header shows the DFX logo and the word "Agent".
+Signed in, the sidebar shows the DFX logo and the word "Agent" at its top (the logo alone on the icon rail); signed out, the header does.
 The desktop navigation follows the DFX
 Work sidebar with medium neutral links and an active entry in `blue-800` on `blue-50` for WCAG AA contrast.
 
@@ -5383,6 +5383,15 @@ The rules of the DFX Work design for every page of the app (the parts with a loo
   An ID a page shows is `ShortId`: its first eight characters in the monospace, the whole ID in the tooltip, and a click copies the whole ID.
 - **Connection.**
   The state of the live connection is a ring with its word in the header (`ui/shell/ConnectionBanner.tsx`), never a coloured strip across the page (§12.5).
+- **Shell.**
+  Signed in, the sidebar (`ui/shell/Nav.tsx`) spans the whole height of the page and stays in view: 240 px from `lg`, the 72 px icon rail from `md`.
+  It holds the brand, the entries as rows of 36 px with a 16 px icon (18 px on the rail) and the current entry on `blue-50`, the workgroups below their sentence-case group label, and at its foot the person with the initials, the own name and the organization, leading to `/settings`.
+  A count of an entry is a quiet monospace count, left out on the rail; Home's own badge keeps its look.
+  The 64 px header stands beside it with the organization switch at its left and the connection, the credit, the bell (from `md`) and the account entry at its right.
+  The account entry opens the account menu (`ui/shell/AccountMenu.tsx`): the person, Profile, Settings, AI subscriptions, the organization's devices and Sign out; the theme stays on Settings, Preferences (ADR-765).
+  Below `md` the bottom bar is 64 px high with 20 px icons and 12 px labels, and More opens the sheet of the other entries with their quiet counts.
+- **Phone table rows.**
+  A row of the card table keeps 8 px above and below on a phone: the 12 px of the design's prototype is no value of the spacing rule above, which allows 2 or 4 px only inside one item.
 - **Summary figures.**
   The figures of an overview (`ui/calm/Overview.tsx`) are tiles: as many in a row as fit at 180 px (140 px below `md`), equal heights, the label above and the number at the foot; on a phone the label and the number share one line.
 

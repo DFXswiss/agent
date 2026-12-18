@@ -2,7 +2,7 @@ import { createPortal } from 'react-dom';
 import { Link, useLocation } from 'react-router-dom';
 import { useI18n } from '../i18n';
 import type { NavEntry } from '../nav';
-import { DialogActions, Sheet } from '../responsive/Sheet';
+import { DIALOG_BUTTON, DialogActions, Sheet } from '../responsive/Sheet';
 import { NavBadge, useMenuLinks } from './Nav';
 
 const BAR_IDS = ['home', 'orchestrator', 'work'];
@@ -32,26 +32,22 @@ export default function MoreNav({
       <ul className="flex flex-col">
         {links.map((link) => (
           <li key={link.id}>
+            {/* the design's More list: rows of 44 px with a 1 px line, the label in medium weight, a quiet count */}
             <Link
-              className="flex min-h-12 items-center border-b border-gray-200 px-2 aria-[current=page]:font-semibold aria-[current=page]:text-blue-800"
+              className="flex h-11 items-center gap-2 border-b border-gray-200 text-sm font-medium text-gray-900 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700"
               to={link.to}
               aria-current={link.current ? 'page' : undefined}
               onClick={onClose}
               data-testid={`shell.more.${link.id}`}
             >
               {link.label}
-              <NavBadge count={link.count} testId={`shell.more.${link.id}.badge`} />
+              <NavBadge count={link.count} testId={`shell.more.${link.id}.badge`} rail={false} />
             </Link>
           </li>
         ))}
       </ul>
       <DialogActions>
-        <button
-          type="button"
-          className="min-h-11 rounded border border-gray-200 bg-white px-4 font-medium text-gray-900 hover:border-gray-400"
-          onClick={onClose}
-          data-testid="shell.more.close"
-        >
+        <button type="button" className={DIALOG_BUTTON} onClick={onClose} data-testid="shell.more.close">
           {t('shell.more.close')}
         </button>
       </DialogActions>

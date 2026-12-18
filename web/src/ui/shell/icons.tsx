@@ -29,10 +29,18 @@ const PATHS: Readonly<Record<string, string>> = {
   settings:
     'M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zm0-13v3m0 13v3M2.5 12h3m13 0h3M5.3 5.3l2.1 2.1m9.2 9.2 2.1 2.1m0-13.4-2.1 2.1M7.4 16.6l-2.1 2.1',
   chevron: 'M9 6l6 6-6 6',
+  // the account menu (the design's shell): preferences, devices, sign out
+  preferences: 'M3 6h4m4 0h10M3 18h10m4 0h4M11 6a2 2 0 1 1-4 0 2 2 0 0 1 4 0M17 18a2 2 0 1 1-4 0 2 2 0 0 1 4 0',
+  devices: 'M3 4h13v6M3 4v13h9M1 20h11M16 11h6v10h-6z',
+  signout: 'M10 3H4v18h6M9 12h12m-5-5 5 5-5 5',
 };
 
+/** An icon button of the header (the design's topbar): 44 x 44, the 20 px icon in the secondary text colour, current
+ *  in the accent. */
 export const HEADER_ICON_BUTTON =
-  'relative flex h-11 w-11 shrink-0 items-center justify-center rounded text-blue-800 hover:bg-gray-100';
+  'relative flex h-11 w-11 shrink-0 items-center justify-center rounded text-gray-600 hover:bg-gray-100 ' +
+  'hover:text-gray-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 ' +
+  'aria-[current=page]:text-blue-800';
 
 /** The shared stroke icon of a shell item; unknown extension items deliberately keep their text-only form. */
 export function ShellIcon({ id, className = 'h-5 w-5' }: { readonly id: string; readonly className?: string }) {

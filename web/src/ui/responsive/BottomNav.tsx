@@ -3,8 +3,9 @@
 // first page of the category "Tasks" (ADR-642), and is current on each of its pages. More opens a sheet with every
 // other item of the main navigation (the top level of the navigation tree, `useMenuLinks`: AI subscriptions, Community,
 // Organization, Monitoring, Platform for the platform roles, …; a category current on each of its pages) and the
-// security page; the settings are the account entry of the header on every width (ADR-765). An item's badge shows there
-// and as a dot on More. Shown only with an active org (signed in).
+// security page; the settings are the account entry of the header on every width (ADR-765). An item's count shows in the
+// sheet (no dot on More, as the design's bar has none; a screen reader hears "New messages" on More). Shown only with an
+// active org (signed in).
 import { useState } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
 import { useStore } from '../hooks/useStore';
@@ -18,9 +19,11 @@ import { useMenuLinks } from '../shell/Nav';
 /** Items of the bar itself (the category "Tasks" is the bar's Tasks); the rest of the main navigation goes to "More". */
 export const BAR_IDS = ['home', 'orchestrator', 'work'];
 
+/** An item of the bar (the design's bottom bar): the 20 px icon 8 px from the top, its label 8 px below in 12 px type,
+ *  the secondary text colour, current in the accent's text and semibold. */
 const ITEM =
-  'flex min-h-14 min-w-11 flex-col items-center justify-center gap-0.5 px-1 text-center text-xs leading-tight text-gray-600 ' +
-  'aria-[current=page]:font-semibold aria-[current=page]:text-blue-700';
+  'flex h-full min-h-11 min-w-0 flex-col items-center justify-start gap-2 px-1 pt-2 text-center text-xs leading-[1.2] ' +
+  'text-gray-600 [overflow-wrap:anywhere] aria-[current=page]:font-semibold aria-[current=page]:text-blue-800';
 
 export function BottomNav({ entries = navEntries() }: { readonly entries?: readonly NavEntry[] }) {
   const { app } = useAppEnv();
@@ -47,15 +50,16 @@ export function BottomNav({ entries = navEntries() }: { readonly entries?: reado
   return (
     <nav
       aria-label={t('shell.bottom.label')}
-      className="fixed inset-x-0 bottom-0 z-20 border-t border-gray-200 bg-white md:hidden"
+      // 64 px and the safe area below it, the surface with a 1 px line above
+      className="fixed inset-x-0 bottom-0 z-30 box-content h-16 border-t border-gray-200 bg-white pb-[env(safe-area-inset-bottom)] md:hidden"
       data-testid="shell.bottom"
     >
-      <ul className="flex justify-around">
+      <ul className="grid h-full grid-cols-5">
         {items.map((item) => {
           const content = (
             <>
               <span className="relative">
-                <ShellIcon id={item.icon} className="h-6 w-6" />
+                <ShellIcon id={item.icon} className="h-5 w-5" />
                 {item.Badge !== undefined && (
                   <span className="absolute -right-3 -top-2 [&>span]:ml-0">
                     <item.Badge org={org} />
@@ -66,7 +70,7 @@ export function BottomNav({ entries = navEntries() }: { readonly entries?: reado
             </>
           );
           return (
-            <li key={item.id} className="flex-1">
+            <li key={item.id} className="min-w-0">
               {item.current === undefined ? (
                 <NavLink className={ITEM} to={item.to} end data-testid={`shell.bottom.${item.id}`}>
                   {content}
@@ -84,7 +88,7 @@ export function BottomNav({ entries = navEntries() }: { readonly entries?: reado
             </li>
           );
         })}
-        <li className="flex-1">
+        <li className="min-w-0">
           <button
             type="button"
             className={`${ITEM} relative w-full`}
@@ -93,17 +97,10 @@ export function BottomNav({ entries = navEntries() }: { readonly entries?: reado
             aria-current={moreCurrent ? 'page' : undefined}
             onClick={() => setMore(true)}
             data-testid="shell.bottom.more"
+            data-unread={dot ? 'yes' : 'no'}
           >
-            <span className="relative">
-              <ShellIcon id="more" className="h-6 w-6" />
-              {dot && (
-                <span
-                  aria-hidden="true"
-                  className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-red-700"
-                  data-testid="shell.bottom.more.dot"
-                />
-              )}
-            </span>
+            {/* no dot on More (the design has none): the counts stand in the sheet, a screen reader hears it here */}
+            <ShellIcon id="more" className="h-5 w-5" />
             <span>{t('shell.more')}</span>
             {dot && <span className="sr-only">{t('shell.more.unread')}</span>}
           </button>

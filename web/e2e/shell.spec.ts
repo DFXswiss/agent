@@ -38,6 +38,7 @@ test('an expired session offers to sign in again without leaving the page', asyn
   await addAuthenticator(page);
   await onboard(page, { origin: baseURL! });
   await page.getByTestId('shell.settings').click();
+  await page.getByTestId('shell.account.profile').click();
   await page.getByTestId('shell.subnav.settings-preferences').click();
   await page.route('**/v1/me/settings', (route) => route.fulfill({ status: 401, json: { error: 'session_expired' } }), {
     times: 1,
@@ -133,18 +134,21 @@ test('the header actions of a platform member fit the fixed bar at 360 and 375 p
   await page.reload();
   await page.getByTestId('login.submit').click();
   // The credit badge needs operator-activated hub billing, which this e2e hub does not offer.
-  const actionIds = ['org-switcher.current', 'bell.link', 'shell.settings'];
-  for (const id of actionIds) await expect(page.getByTestId(id)).toBeVisible();
+  for (const id of ['org-switcher.current', 'bell.link', 'shell.settings'])
+    await expect(page.getByTestId(id)).toBeVisible();
+  // below md the design's header holds the organization switch and the account entry: the bottom bar's Notifications
+  // replaces the bell, and the brand heads the sidebar from md
+  const actionIds = ['org-switcher.current', 'shell.settings'];
   for (const width of [360, 375]) {
     await page.setViewportSize({ width, height: 720 });
     const bar = await page.getByTestId('shell.header').boundingBox();
-    const brand = await page.getByTestId('shell.brand').boundingBox();
     expect(bar).not.toBeNull();
-    expect(brand).not.toBeNull();
+    await expect(page.getByTestId('bell.link')).toBeHidden();
+    await expect(page.getByTestId('shell.brand')).toBeHidden();
     for (const id of actionIds) {
       const box = await page.getByTestId(id).boundingBox();
       expect(box).not.toBeNull();
-      expect(box!.x).toBeGreaterThanOrEqual(brand!.x + brand!.width);
+      expect(box!.x).toBeGreaterThanOrEqual(bar!.x);
       expect(box!.x + box!.width).toBeLessThanOrEqual(width);
       expect(box!.y).toBeGreaterThanOrEqual(bar!.y);
       expect(box!.y + box!.height).toBeLessThanOrEqual(bar!.y + bar!.height);
@@ -176,8 +180,8 @@ test('the main navigation is an icon rail from md to lg that never wraps, and th
   await navigateInApp(page, (await page.getByTestId('shell.nav.work').getAttribute('href'))!);
   await expect(page.getByTestId('shell.nav.work')).toHaveAttribute('aria-current', 'page');
   const nav = page.getByTestId('shell.nav');
-  // the shell's left column that holds the navigation (its right border included)
-  const column = nav.locator('xpath=..');
+  // the design's sidebar that holds the brand, the navigation and the person (its right border included)
+  const column = page.getByTestId('shell.sidebar');
   const links = nav.getByRole('list').first().getByRole('link');
   const boxes = async () => {
     const found = [];
@@ -190,21 +194,22 @@ test('the main navigation is an icon rail from md to lg that never wraps, and th
     const rail = (await column.boundingBox())!;
     const header = (await page.getByTestId('shell.header').boundingBox())!;
     const main = (await page.locator('#content').boundingBox())!;
-    // a 72 px column at the left, directly below the 64 px header, with the content next to it
+    // the design's 72 px rail at the left over the whole height, the 64 px header and the content beside it
     expect(rail.x).toBe(0);
     expect(rail.width).toBe(72);
-    expect(rail.y).toBe(header.y + header.height);
+    expect(rail.y).toBe(0);
+    expect(header.x).toBe(rail.x + rail.width);
     expect(header.height).toBe(64);
     expect(main.x).toBeGreaterThanOrEqual(rail.x + rail.width);
     // one column, one entry per row, never a second row of entries next to the first: every link has the same x and
-    // stands below the one before it, each a target of at least 44 × 44 px with the label as its tooltip
+    // stands below the one before it, each a row of the design's 36 px (wider than 44 px) with the label as its tooltip
     const all = await boxes();
     expect(all.length).toBeGreaterThanOrEqual(8);
     for (const [index, box] of all.entries()) {
       expect(box.x).toBe(all[0]!.x);
       expect(box.x + box.width).toBeLessThanOrEqual(rail.x + rail.width);
       expect(box.width).toBeGreaterThanOrEqual(44);
-      expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(box.height).toBeGreaterThanOrEqual(36);
       if (index > 0) expect(box.y).toBeGreaterThanOrEqual(all[index - 1]!.y + all[index - 1]!.height);
     }
     // the name of every entry is exactly its label, which is also its tooltip; without a badge it has no description

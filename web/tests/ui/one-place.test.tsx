@@ -494,6 +494,8 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     // why a session runs on its subscription: the line names the chosen one and counts the others, whose list is
     // "My subscriptions" (ADR-818 section 8)
     'src/ui/screens/session/SessionAccess.tsx',
+    // the account menu of the header (the DFX Work design's shell): "AI subscriptions"
+    'src/ui/shell/AccountMenu.tsx',
   ],
   '/subscriptions/usage': [
     'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
@@ -531,7 +533,12 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   ],
   // the hosted orchestrator's page: the bottom bar, and the link of the section "Telegram" when linking needs it
   '/orchestrator': ['src/ui/responsive/BottomNav.tsx', 'src/ui/settings/sections/telegram/TelegramLink.tsx'],
-  '/o/:org/devices': ['src/ui/screens/home/Actions.tsx', 'src/ui/screens/monitoring/MonitoringScreen.tsx'],
+  // the account menu of the header (the DFX Work design's shell) names the devices of the active organization
+  '/o/:org/devices': [
+    'src/ui/screens/home/Actions.tsx',
+    'src/ui/screens/monitoring/MonitoringScreen.tsx',
+    'src/ui/shell/AccountMenu.tsx',
+  ],
   // the open pull request overview (ADR-1516): from the page of its setting, whose list it shows, and the way back of
   // its full table
   '/o/:org/open-pulls': [

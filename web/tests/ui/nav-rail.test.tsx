@@ -1,7 +1,7 @@
-// U-WEB-ui-nav-rail (06-web.md section 12.1): from `md` to `lg` the main navigation is a narrow icon rail at the left
-// that never wraps – one column, each entry its icon in a 44 px target with the label as its accessible name
-// (visually hidden) and as its tooltip, the badges on the icon's corner, the current page marked – and from `lg` the
-// same column is the full sidebar with the labels, as before. The geometry at 861, 960, 1099 and 1280 px is checked by
+// U-WEB-ui-nav-rail (06-web.md sections 12.1 and 12.3a): from `md` to `lg` the main navigation is a narrow icon rail at
+// the left that never wraps – one column, each entry its icon in a row of the design's 36 px with the label as its
+// accessible name (visually hidden) and as its tooltip, the badges on the icon's corner, the current page marked – and
+// from `lg` the same column is the full sidebar with the labels, in the design's sidebar with the brand and the person. The geometry at 861, 960, 1099 and 1280 px is checked by
 // `e2e/shell.spec.ts`.
 import { cleanup, render, screen, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
@@ -95,8 +95,8 @@ describe('the icon rail between md and lg', () => {
       // in a layer over the link, never in it
       expect(link).toHaveTextContent(new RegExp(`^${label(id)}$`));
       expect(within(link).queryByTestId(`shell.nav.${id}.badges`)).toBeNull();
-      // a 44 px target, centred in the rail, the full row from `lg`
-      expect(link).toHaveClass('min-h-11', 'min-w-11', 'justify-center', 'lg:justify-start', 'lg:px-4');
+      // the design's 36 px row, centred in the rail, the full row from `lg`
+      expect(link).toHaveClass('h-9', 'min-w-9', 'justify-center', 'lg:justify-start', 'lg:px-4');
     }
   });
 
@@ -107,7 +107,13 @@ describe('the icon rail between md and lg', () => {
     const anchor = screen.getByTestId('shell.nav.community.anchor');
     expect(anchor).toHaveClass('relative', 'inline-flex', 'lg:contents');
     expect(community.parentElement).toBe(anchor);
-    expect(within(anchor).getByTestId('shell.nav.community.slot')).toHaveClass('h-5', 'w-5', 'shrink-0');
+    expect(within(anchor).getByTestId('shell.nav.community.slot')).toHaveClass(
+      'h-[18px]',
+      'w-[18px]',
+      'lg:h-4',
+      'lg:w-4',
+      'shrink-0',
+    );
     expect(screen.getByTestId('shell.nav.community')).not.toHaveClass('relative');
     // the slot's layer repeats the link's row over it, without taking a pointer, as a sibling of the link in its item
     const link = screen.getByTestId('shell.nav.community');
@@ -115,7 +121,7 @@ describe('the icon rail between md and lg', () => {
     expect(overlay.parentElement).toBe(link.parentElement);
     expect(link.parentElement).toHaveClass('relative');
     expect(overlay).toHaveClass('pointer-events-none', 'absolute', 'inset-0', 'lg:px-4');
-    const row = ['flex', 'min-h-11', 'min-w-11', 'items-center', 'justify-center', 'gap-4', 'lg:justify-start'];
+    const row = ['flex', 'h-9', 'min-w-9', 'items-center', 'justify-center', 'gap-4', 'lg:justify-start'];
     expect(link).toHaveClass(...row);
     expect(overlay).toHaveClass(...row);
     expect(within(overlay).getByTestId('shell.nav.community.anchor')).toBe(anchor);
@@ -124,6 +130,9 @@ describe('the icon rail between md and lg', () => {
     const badge = within(community).getByTestId('shell.nav.community.badge');
     expect(badge).toHaveTextContent(/^3$/);
     expect(badge).toHaveAttribute('aria-hidden', 'true');
+    // the design's quiet count: monospace, tertiary, left out on the rail
+    expect(badge).toHaveClass('font-mono', 'text-gray-500', 'hidden', 'lg:inline');
+    expect(badge).not.toHaveClass('bg-red-700');
     expect(screen.getByTestId('shell.nav.community')).toHaveAccessibleName('Community');
     expect(screen.getByTestId('shell.nav.community')).toHaveAccessibleDescription('3 new');
     // a category shows the sum of its pages' counts, capped at 99+ for the eye, the full count for screen readers
@@ -179,10 +188,17 @@ describe('the icon rail between md and lg', () => {
 
   it('is one column that never wraps, and from `lg` the full sidebar as before', () => {
     const nav = rail('/o/o1');
-    expect(nav).toHaveClass('hidden', 'md:block', 'md:p-2', 'lg:overflow-y-auto', 'lg:border-r');
+    // the design's sidebar: the whole height, in view while the page scrolls, the brand above the navigation and the
+    // person below it
+    const side = screen.getByTestId('shell.sidebar');
+    expect(side).toHaveClass('sticky', 'top-0', 'hidden', 'md:flex', 'h-screen', 'flex-col', 'border-r', 'bg-white');
+    expect(side.firstElementChild).toBe(screen.getByTestId('shell.brand'));
+    expect(side.lastElementChild).toBe(screen.getByTestId('shell.sidebar.person'));
+    expect(screen.getByTestId('shell.brand.text')).toHaveClass('hidden', 'lg:inline');
+    expect(nav).toHaveClass('flex', 'flex-1', 'overflow-y-auto', 'p-2', 'lg:px-4');
     expect(nav).not.toHaveClass('border-b', 'col-span-2');
     const list = within(nav).getByRole('list');
-    expect(list).toHaveClass('flex', 'flex-col', 'gap-1', 'lg:px-2');
+    expect(list).toHaveClass('flex', 'flex-col', 'gap-2', 'lg:gap-0');
     expect(list).not.toHaveClass('flex-wrap');
     expect(screen.getByTestId('shell.nav.home')).toHaveClass(
       'rounded',
@@ -191,7 +207,7 @@ describe('the icon rail between md and lg', () => {
       'aria-[current=page]:text-blue-800',
     );
     // the workgroups of the active org stay in the full sidebar only
-    expect(nav.lastElementChild).toHaveClass('hidden', 'lg:mt-4', 'lg:block');
+    expect(nav.lastElementChild).toHaveClass('hidden', 'lg:block');
     expect(nav.lastElementChild).not.toBe(list);
   });
 });

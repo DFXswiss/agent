@@ -142,7 +142,9 @@ test.describe('on a phone', () => {
     expect(shown.noticeTop).toBeLessThanOrEqual(shown.barBottom + 1);
     expect(shown.toast!.top).toBeGreaterThanOrEqual(shown.barBottom);
     expect(shown.toast!.bottom).toBeLessThanOrEqual(640 / 2);
-    for (const id of ['shell.brand', 'bell.link', 'shell.settings', 'shell.bottom']) {
+    // below md the design's header holds the organization switch and the account entry (the bottom bar's
+    // Notifications replaces the bell there, the brand heads the sidebar from md)
+    for (const id of ['org-switcher.current', 'shell.settings', 'shell.bottom']) {
       const other = (await bob.page.getByTestId(id).boundingBox())!;
       const apart =
         shown.toast!.right <= other.x ||
@@ -155,7 +157,7 @@ test.describe('on a phone', () => {
     await expect(toast).toHaveCount(0);
     // without a toast the separate notice row has no height again
     expect((await layout()).noticeHeight).toBe(0);
-    await bob.page.getByTestId('bell.link').click();
+    await bob.page.getByTestId('shell.bottom.notifications').click();
     await expect(bob.page.getByTestId('notifications.item')).toHaveCount(1);
     expect(bob.page.viewportSize()!.width).toBeLessThan(500);
     await expect(bob.page.getByTestId('bell.link')).toBeInViewport();

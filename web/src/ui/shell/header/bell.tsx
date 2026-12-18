@@ -77,16 +77,19 @@ export function Bell() {
   useLiveReload(app.store, () => void app.loadMe().catch(() => null));
   return (
     <>
+      {/* the design's bell: the 20 px icon with the unread count quiet at its top right (monospace, tertiary); below
+          `md` the bottom bar's Notifications takes its place */}
       <Link
         to="/notifications"
-        className={HEADER_ICON_BUTTON}
+        className={`${HEADER_ICON_BUTTON} max-md:hidden`}
         aria-label={unread > 0 ? t('notifications.bell.unread', { count: unread }) : t('notifications.bell')}
         data-testid="bell.link"
       >
-        <ShellIcon id="notifications" className="h-6 w-6" />
+        <ShellIcon id="notifications" />
         {unread > 0 && (
           <span
-            className="absolute right-0 top-0 min-w-5 rounded-full bg-red-700 px-1 text-center text-xs text-white"
+            className="absolute right-0.5 top-1 font-mono text-[11px] leading-4 text-gray-500"
+            aria-hidden="true"
             data-testid="bell.badge"
           >
             {unread > 99 ? '99+' : unread}

@@ -715,10 +715,8 @@ describe('muted users', () => {
 
 describe('community navigation', () => {
   function shell(w: World, entries: NavEntry[]) {
-    // the sidebar's profile row names the signed-in person: the stand-in carries the user ID
-    const app = appStandIn({ ...w.app, userId: ME });
     return render(
-      <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
+      <AppEnvProvider value={{ app: appStandIn(w.app), credentials: {} as never, origin: 'https://hub.example' }}>
         <I18nProvider value={createI18n('en')}>
           <MemoryRouter>
             <Nav entries={entries} />
@@ -729,19 +727,20 @@ describe('community navigation', () => {
     );
   }
 
-  it('shows the entry with the unread badge, on the phone in More and as a dot', () => {
+  it('shows the entry with the unread count, on the phone in More (More says so to a screen reader)', () => {
     const w = world();
     setActiveOrg(w.store, 'o1');
     const entries = [{ id: 'home', order: 10, to: '/o/:org', labelKey: 'home.nav' }, ...nav];
     shell(w, entries);
     expect(screen.getByTestId('shell.nav.community')).toHaveAttribute('href', '/community');
     expect(screen.queryByTestId('shell.nav.community.badge')).toBeNull();
-    expect(screen.queryByTestId('shell.bottom.more.dot')).toBeNull();
+    expect(screen.getByTestId('shell.bottom.more')).toHaveAttribute('data-unread', 'no');
     // the badge is the hub's count of the shared fixture as it is
     act(() => ready(w.store));
     act(() => applyFigures(w.store, { unread: READER.unread, head: READER.head_seq, lastRead: 1, posted: true }));
     expect(screen.getByTestId('shell.nav.community.badge')).toHaveTextContent(String(READER.unread));
-    expect(screen.getByTestId('shell.bottom.more.dot')).toBeInTheDocument();
+    expect(screen.getByTestId('shell.bottom.more')).toHaveAttribute('data-unread', 'yes');
+    expect(screen.getByTestId('shell.bottom.more')).toHaveAccessibleName(/New messages/);
     fireEvent.click(screen.getByTestId('shell.bottom.more'));
     expect(screen.getByTestId('shell.more.community.badge')).toHaveTextContent(String(READER.unread));
     expect(screen.queryByTestId('shell.more.security.badge')).toBeNull();
@@ -750,7 +749,7 @@ describe('community navigation', () => {
     act(() => patchCommunity(w.store, { phase: 'absent' }));
     expect(screen.queryByTestId('shell.nav.community')).toBeNull();
     expect(screen.queryByTestId('shell.more.community')).toBeNull();
-    expect(screen.queryByTestId('shell.bottom.more.dot')).toBeNull();
+    expect(screen.getByTestId('shell.bottom.more')).toHaveAttribute('data-unread', 'no');
   });
 
   it('hides the entry while signed out', () => {
