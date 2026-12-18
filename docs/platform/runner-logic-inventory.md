@@ -505,8 +505,9 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: admit, policy-check
-  - Where: `src/agent_runner/ci/controller.py` `light_allowed` (316), `Head.held` (475), `Head.paused` (480), `Head.unstarted` (499), `Head.summary` (505), `Controller._followed` (1610), `Controller._pause` (1630)
-  - Decides: that a head's light checks start only while its pull request is no draft or carries the label `ci`, that a running one is stopped and paused when the pull request becomes such a draft again, that every check waits for Review 1, and that `agent/ci` stays `pending` while a light check has no run ([additions-ci-start-rule.md](runner-logic-inventory/additions-ci-start-rule.md)).
+  - Where: `src/agent_runner/ci/controller.py` `light_allowed` (316), `Head.held` (475), `Head.paused` (480), `Head.unstarted` (499), `Head.summary` (505), `Controller._followed` (1610), `Controller._pause` (1630); `src/agent_runner/ci/light.py` `refusal`, `workflows_of`, `dispatch_inputs`, `inputs_for`
+  - Decides: that a head's light checks start only while its pull request is no draft or carries the label `ci`, that a running one is stopped and paused when the pull request becomes such a draft again, that every check waits for Review 1, and that `agent/ci` stays `pending` while a light check has no run ([additions-ci-start-rule.md](runner-logic-inventory/additions-ci-start-rule.md));
+    for a repository whose trusted `.github/pr-guard.json` names `lifecycle.light_workflows` (ADR-902 addendum of 2026-12-18), that the light workflows are dispatched only for a pull request of the repository itself into `develop` from a branch that is not long-lived, only when the workflow at the head declares the input `head`, and with exactly the inputs it declares among `pr`, `head` and `base`.
   - Package: WP-20
 - ID: EE-02
   - Risk: high
@@ -4975,6 +4976,8 @@ covers that.
   - Items: DW-01, EE-03, MQ-01, MQ-07, MQ-13
 - Module: `src/agent_runner/ci/install.py`
   - Items: MQ-19, MQ-20
+- Module: `src/agent_runner/ci/light.py`
+  - Items: EE-01
 - Module: `src/agent_runner/ci/link.py`
   - Items: none - local socket transport
 - Module: `src/agent_runner/ci/links.py`
