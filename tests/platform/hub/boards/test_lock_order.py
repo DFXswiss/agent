@@ -184,6 +184,38 @@ def test_a_move_beside_an_insert_that_names_its_task_never_deadlocks(desk: Desk)
     assert rank_of(desk, second) < rank_of(desk, first)
 
 
+def test_a_drop_with_a_spread_beside_an_insert_that_names_a_neighbour_never_deadlocks(desk: Desk) -> None:
+    """Review 1 of #1554 on 5e041ba: a drop (`rank` with `status`) into a gap too narrow for a midpoint shifts a
+    neighbour, whose `rank` is a key too, and its status takes the audit lock (the attention refresh) before the
+    neighbours are written. I, an insert that names the neighbour, holds its row `FOR KEY SHARE`; F, the drop, starts
+    and waits; I then takes the audit lock, as `append_audit` after such an insert does. The drop locks the neighbours
+    `FOR UPDATE` when it plans the spread (`ranks.lock_neighbours`), before any audit lock, so it waits for I holding
+    no audit lock and I takes the audit lock at once; locked only where they are written, the drop would hold the audit
+    lock and wait for I, and I for it (`DeadlockDetected` after `deadlock_timeout`). Bounded: I's statements have a
+    `statement_timeout`, its wait for the audit lock is asserted below 0.5 s, the drop's thread is joined."""
+    first, neighbour = capture(desk), capture(desk)
+    desk.execute("UPDATE hub.task SET rank = %s WHERE id = %s", "1" + "0" * (rank.MAX - 2) + "1", first)
+    desk.execute("UPDATE hub.task SET rank = %s WHERE id = %s", "1" + "0" * (rank.MAX - 2) + "2", neighbour)
+    mover = capture(desk)
+    shifted_from = rank_of(desk, neighbour)
+    with desk.hub.pool.connection() as inserter, inserter.transaction():
+        inserter.execute("SET LOCAL statement_timeout = '5s'")
+        inserter.execute("SELECT 1 FROM hub.task WHERE id = %s FOR KEY SHARE", (neighbour,))
+        dropped = _Run(lambda: move(desk, mover, after=first, status="inProgress"))
+        deadline = time.monotonic() + WAIT
+        while _waiting(desk) < 1:
+            assert time.monotonic() < deadline, "the drop never waited for the insert's share"
+            time.sleep(0.02)
+        started = time.monotonic()
+        inserter.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        assert time.monotonic() - started < 0.5  # the drop holds no audit lock while it waits for the share
+    answer = dropped.done()
+    assert isinstance(answer, httpx.Response), answer
+    assert answer.status_code == 200, answer.text
+    assert rank_of(desk, first) < rank_of(desk, mover) < rank_of(desk, neighbour)
+    assert rank_of(desk, neighbour) != shifted_from  # the spread shifted the neighbour
+
+
 # ------------------------------------------------------------------------------------------------ the order itself
 
 

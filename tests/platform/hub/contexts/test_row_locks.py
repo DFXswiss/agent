@@ -2,8 +2,8 @@
 writer locks these rows `FOR NO KEY UPDATE`, never `FOR UPDATE`, so an insert that names the row - whose foreign key
 holds it `FOR KEY SHARE` until its commit and which then waits for the global audit lock - never waits for a writer
 that holds the audit lock, and that writer never waits for it. The one exception is a write of a task's `rank`, a key:
-a board move and `PUT /v1/tasks/{task}/fields` with `rank` take `FOR UPDATE` from the start (`EXEMPT`, `KEY_WRITES`,
-`taskstate.KEY_LOCK`), as their update would anyway.
+a board move and `PUT /v1/tasks/{task}/fields` with `rank` take `FOR UPDATE` of the moved task and of a spread's
+neighbours before the audit lock (`KEY_WRITES`, `taskstate.KEY_LOCK`), as their update would anyway.
 
 The rule twice: in the source (no other statement of the hub takes `FOR UPDATE` of `hub.task` or `hub.session`), and
 on a real PostgreSQL (a writer's lock and the updates the writers make leave a foreign key's share free, and still
@@ -29,17 +29,31 @@ from tests.platform.hub.operations.support import Ops
 SOURCE = Path(__file__).resolve().parents[4] / "src" / "agent_hub"
 GUARDED = frozenset({"task", "session"})
 """The tables whose rows no statement locks `FOR UPDATE`."""
-EXEMPT = frozenset({"boards/ranks.py"})
-"""A board move writes `rank`, a key of the task (`task_rank_unique`): its update takes the row `FOR UPDATE` whatever it
-locked before, so it locks `FOR UPDATE` from the start (its lock order: the organization's rank lock, the rows, the
-audit lock - it never holds the audit lock while it waits for a row)."""
+EXEMPT: frozenset[str] = frozenset()
+"""Files the scan leaves out: none (each deliberate lock is one entry of `KEY_WRITES`)."""
 KEY_WRITES: dict[tuple[str, str], str] = {
     ("sessions/taskstate.py", 'KEY_LOCK = "FOR UPDATE"'): (
         "the lock of a write of a task's `rank` (`PUT /v1/tasks/{task}/fields`, `lock_task(..., key=True)`), taken"
         " first because the update takes it anyway (boards/test_lock_order.py, the move beside an insert)"
     ),
+    (
+        "boards/ranks.py",
+        'f"SELECT {_ROW}, rank FROM hub.task WHERE id = ANY(%s::uuid[]) ORDER BY id FOR UPDATE", (list(tasks),)',
+    ): "the moved tasks of `POST /v1/tasks/rank` (`move_many`): the rank lock, these rows, then the audit lock",
+    ("boards/ranks.py", '"SELECT id FROM hub.task WHERE id = ANY(%s::uuid[]) ORDER BY id FOR UPDATE",'): (
+        "the neighbours of a spread (`lock_neighbours`), locked when the spread is planned, before the audit lock"
+        " (boards/test_lock_order.py, the drop with a spread beside an insert)"
+    ),
+    (
+        "boards/ranks.py",
+        'connection.execute("SELECT id FROM hub.task WHERE id = ANY(%s::uuid[]) ORDER BY id FOR UPDATE", (ids,))',
+    ): (
+        "the neighbours again where they are written (`store_neighbours`): `move_many` writes them before its audit"
+        " rows, the fields route after `lock_neighbours` took them, so it waits for nothing there"
+    ),
 }
-"""The other `FOR UPDATE` of a task the hub takes on purpose, each with why: a writer that changes a key."""
+"""The `FOR UPDATE` of a task the hub takes on purpose, each with why: a writer that changes a key (`rank`) and takes
+the lock before the audit lock."""
 _SUFFIX = 'suffix = " FOR UPDATE" if lock else ""'
 SEEN: dict[tuple[str, str], str] = {
     ("auth/passkeys_manage.py", _SUFFIX): "passkey",
@@ -161,7 +175,9 @@ def _locked(head: str, of: str | None) -> set[str]:
     return {aliases.get(name.strip(), UNKNOWN) for name in of.split(",")}
 
 
-def offenders(root: Path = SOURCE, exempt: frozenset[str] = EXEMPT) -> list[str]:
+def offenders(
+    root: Path = SOURCE, exempt: frozenset[str] = EXEMPT, keys: dict[tuple[str, str], str] | None = None
+) -> list[str]:
     """Every `file:line` of the hub's code (but `exempt`) whose statement locks a row of `GUARDED` `FOR UPDATE`, or
     whose locked table the scan cannot tell (not listed in `SEEN`). Every code line counts, not docstrings and
     comments; module constants a statement names are read as their SQL (`_TASK + " FOR UPDATE"`)."""
@@ -180,7 +196,7 @@ def offenders(root: Path = SOURCE, exempt: frozenset[str] = EXEMPT) -> list[str]
             if index + 1 in prose or stripped.startswith("#"):
                 continue
             code = stripped.split("  # ")[0]
-            if (name, stripped) in KEY_WRITES:
+            if (name, stripped) in (KEY_WRITES if keys is None else keys):
                 continue
             if _STRENGTH.search(code) and (name, stripped) not in STRENGTHS:
                 found.append(f"{name}:{index + 1}")
@@ -200,9 +216,9 @@ def test_no_statement_locks_a_task_or_a_session_for_update() -> None:
     assert taskstate.ROW_LOCK == "FOR NO KEY UPDATE"
     assert taskstate.KEY_LOCK == "FOR UPDATE"
     assert offenders() == []
-    seen = offenders(exempt=frozenset())  # the scan sees the board move's two locks
-    assert len(seen) == 2
-    assert all(entry.startswith("boards/ranks.py:") for entry in seen)
+    seen = offenders(keys={})  # the scan sees every deliberate lock of `KEY_WRITES`, one per entry
+    assert len(seen) == len(KEY_WRITES)
+    assert {entry.split(":")[0] for entry in seen} == {name for name, _line in KEY_WRITES}
 
 
 def test_the_scan_finds_the_locks_it_guards_against(tmp_path: Path) -> None:
@@ -284,7 +300,7 @@ one): an update of such a column takes the row `FOR UPDATE` by itself, whatever 
 
 def test_only_a_write_of_the_rank_updates_a_key_of_a_task_or_a_session(ops: Ops) -> None:
     """The keys of both tables are columns no writer changes after the insert (the ID, the organization's number, a
-    session's place under its task) except a task's `rank`, which a board move (`agent_hub.boards.ranks`, `EXEMPT`) and
+    session's place under its task) except a task's `rank`, which a board move (`agent_hub.boards.ranks`) and
     `PUT /v1/tasks/{task}/fields` with `rank` write, both under `FOR UPDATE` from the start (`KEY_WRITES`): every other
     update takes the row `FOR NO KEY UPDATE` like the writer's own lock. A new unique index on a column the writers
     update would bring the deadlock back: it fails here first."""

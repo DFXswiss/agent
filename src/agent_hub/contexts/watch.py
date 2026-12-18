@@ -736,7 +736,7 @@ def _conflict(
         _drop_notice(connection, item)
         return "told"
     if not _task_free(connection, scope.task_id, write=False):
-        return "waits"  # a writer holds the task row (a session's transition): the device reports it again next tick
+        return "waits"  # the row is held `FOR UPDATE` (a write of its rank): the device reports it again next tick
     _keep_notice(connection, item, scope.task_id, now)
     return "live" if scope.session_state not in ENDING else cast(str, wake(scope.task_id, scope.session_id))
 

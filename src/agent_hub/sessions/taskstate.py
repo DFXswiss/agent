@@ -93,9 +93,10 @@ never a foreign key's `FOR KEY SHARE`."""
 KEY_LOCK = "FOR UPDATE"
 """The row lock of a writer that changes a key of the task (`rank`, `task_rank_unique`: a move on a board,
 `agent_hub.boards.ranks`, or `PUT /v1/tasks/{task}/fields` with `rank`): its update takes the row `FOR UPDATE` anyway,
-so it takes that lock first (`lock_task(..., key=True)`). Upgrading a held `ROW_LOCK` would wait for the key share of an
-insert that names the task while holding a lock a writer under the audit lock waits for - the cycle this lock order
-removes; waiting for the key share before holding anything keeps it open."""
+so it takes that lock first (`lock_task(..., key=True)`; a spread's neighbours:
+`agent_hub.boards.ranks.lock_neighbours`), before the audit lock. Upgrading a held `ROW_LOCK` would wait for the key
+share of an insert that names the task while holding a lock a writer under the audit lock waits for - the cycle this
+lock order removes; waiting for the key share before holding anything keeps it open."""
 
 
 def _task(row: tuple[Any, ...]) -> TaskRow:
