@@ -48,6 +48,13 @@ CONFIG = "/v1/config"
 SWITCHED_OFF = "merge_requests_off"
 RELEASE_BASES = frozenset({"staging", "main"})
 """The release bases of ADR-1660 section 1: a request into one needs `--release`, a grant for one `--release`."""
+
+
+def is_release(base: object) -> bool:
+    """`base` is a release base, compared in lower case as the hub compares it (`agent_hub.merging.is_release`)."""
+    return isinstance(base, str) and base.lower() in RELEASE_BASES
+
+
 LIVE = ("queued", "running")
 ENDED = ("merged", "refused", "failed", "cancelled")
 STATES = (*LIVE, *ENDED)
@@ -102,11 +109,7 @@ def refusal(error: PlatformError) -> PlatformError:
     code, detail, status = error.fields.get("hub_error"), error.detail, error.fields.get("status")
     reason = detail.get("reason")
     if code == "conflict" and reason in CONFLICT_REASONS:
-        facts: dict[str, object] = {}
-        found = detail.get("request_id")
-        if reason == "duplicate" and isinstance(found, str) and is_uuid7(found):
-            facts["request_id"] = found
-        return PlatformError("hub_refused", hub_error=code, status=status, reason=reason, **facts)
+        return PlatformError("hub_refused", hub_error=code, status=status, reason=reason)
     if code == "forbidden" and reason == "no_grant":
         return PlatformError("hub_refused", hub_error=code, status=status, reason=reason)
     return error
@@ -227,7 +230,7 @@ def grant_of(answer: object) -> dict[str, Any]:
         and _text(base, BRANCH)
         and isinstance(release, bool)
         # a release grant names only a release base, and a release base needs a release grant
-        and release == (base in RELEASE_BASES)
+        and release == is_release(base)
         and (get("until") is None or _is_time(get("until")))
         and _is_id(get("set_by"))
         and _is_time(get("set_at"))
@@ -288,7 +291,7 @@ def merge_target(account: Account, wg: str, ref: str) -> dict[str, Any]:
         "state": row["state"],
         "draft": row["draft"],
         "read_at": read_at,
-        "release": base in RELEASE_BASES,
+        "release": is_release(base),
     }
 
 
@@ -302,7 +305,7 @@ def merge_request(
         raise PlatformError("invalid_argument", reason="head")
     if key is not None and KEY.fullmatch(key) is None:
         raise PlatformError("invalid_argument", reason="key")
-    if (base in RELEASE_BASES) != release:
+    if is_release(base) != release:
         raise PlatformError("invalid_argument", reason="release_unconfirmed" if not release else "release_mismatch")
     target = merge_target(account, wg, ref)
     if target["base"] != base:
@@ -438,7 +441,7 @@ def merge_grant_set(
         raise PlatformError("invalid_argument", reason="repo")
     if BRANCH.fullmatch(base) is None:
         raise PlatformError("invalid_argument", reason="base")
-    if (base in RELEASE_BASES) != release:
+    if is_release(base) != release:
         raise PlatformError("invalid_argument", reason="release_unconfirmed" if not release else "release_mismatch")
     if until is not None and TIME.fullmatch(until) is None:
         raise PlatformError("invalid_argument", reason="until")

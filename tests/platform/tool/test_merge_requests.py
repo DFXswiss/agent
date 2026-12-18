@@ -289,11 +289,10 @@ def test_refusals_of_the_hub_in_the_tools_words(tool: Tool, hub: HubFake, wg: st
         serve(hub, "POST", path, 409, conflict(reason))
         found = tool.run(*argv)[1]
         assert (found["error"], found["hub_error"], found["reason"]) == ("hub_refused", "conflict", reason)
-    live = uuid7()
-    serve(hub, "POST", path, 409, conflict("duplicate", request_id=live))
-    assert tool.run(*argv)[1]["request_id"] == live
-    serve(hub, "POST", path, 409, conflict("duplicate", request_id="x"))
-    assert "request_id" not in tool.run(*argv)[1]
+    serve(hub, "POST", path, 409, conflict("duplicate"))
+    found = tool.run(*argv)[1]
+    assert (found["error"], found["reason"]) == ("hub_refused", "duplicate")
+    assert "request_id" not in found  # the hub names no live request (ADR-1660 section 2)
     # no grant, or a grant revoked between the read and the write
     serve(hub, "POST", path, 403, {"error": "forbidden", "detail": {"reason": "no_grant"}})
     found = tool.run(*argv)[1]
@@ -532,6 +531,12 @@ def test_grants_are_listed_set_and_revoked(tool: Tool, hub: HubFake, account: Us
     ]
     serve(hub, "POST", f"{path}/{given['id']}/revoke", 200, {"grant": revoked})
     assert tool.run("merge", "grant-revoke", given["id"], "--wg", wg)[1]["grant"] == revoked
+    # a release base in another case is a release base, as the hub compares it
+    cased = grant(base="Main", release=True)
+    serve(hub, "POST", path, 201, {"grant": cased})
+    assert tool.run(*argv, "--base", "Main", "--release")[1]["grant"] == cased
+    assert bodies(hub, "POST", "/merge-grants")[-1]["release"] is True
+    assert tool.run(*argv, "--base", "Main")[1]["reason"] == "release_unconfirmed"
 
 
 def test_grant_refusals(tool: Tool, hub: HubFake, wg: str) -> None:

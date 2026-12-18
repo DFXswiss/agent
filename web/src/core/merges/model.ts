@@ -173,7 +173,7 @@ export function isMergeGrant(value: unknown): value is MergeGrant {
     isBranch(value.base) &&
     typeof value.release === 'boolean' &&
     // a release grant names only a release base, and a release base needs a release grant
-    value.release === RELEASE_BASES.includes(value.base) &&
+    value.release === isReleaseBase(value.base) &&
     orNull(value.until ?? null, isTime) &&
     isId(value.set_by) &&
     isTime(value.set_at) &&
@@ -204,4 +204,5 @@ export const reasonKey = (code: string): string =>
   (REASONS as readonly string[]).includes(code) ? `merge.reason.${code}` : 'merge.reason.other';
 
 /** Whether `base` is a release base (ADR-1660 section 1): only a confirmation of the person, never a decision. */
-export const isReleaseBase = (base: string): boolean => RELEASE_BASES.includes(base);
+/** A release base, compared in lower case as the hub compares it (`agent_hub.merging.is_release`). */
+export const isReleaseBase = (base: string): boolean => RELEASE_BASES.includes(base.toLowerCase());

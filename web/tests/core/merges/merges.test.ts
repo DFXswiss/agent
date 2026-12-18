@@ -152,6 +152,9 @@ describe('forms', () => {
     expect(isMergeGrant(bare)).toBe(true);
     expect(isMergeGrant(grant())).toBe(true);
     expect(isMergeGrant(grant({ base: 'main', release: true }))).toBe(true);
+    // a release base in another case is a release base, as the hub compares it
+    expect(isMergeGrant(grant({ base: 'Main', release: true }))).toBe(true);
+    expect(isMergeGrant(grant({ base: 'Main', release: false }))).toBe(false);
     expect(isMergeGrant(grant({ release: true }))).toBe(false);
     expect(isMergeGrant(grant({ base: 'staging' }))).toBe(false);
     expect(isMergeGrant(grant({ revoked_by: PERSON }))).toBe(false);
