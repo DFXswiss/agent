@@ -30,6 +30,9 @@ import { FROM, moveRow, TO } from '../core/sessions/move-rows';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
 
+/** The chat reads newest first (the DFX Work design's conversation card): its rows in the order they happened. */
+const oldestFirst = <T,>(nodes: readonly T[]): T[] => [...nodes].reverse();
+
 afterEach(() => vi.useRealTimers());
 
 /**
@@ -1239,7 +1242,7 @@ describe('task page', () => {
       ]),
     );
     expect(screen.getByTestId('task.title')).toHaveTextContent('Hello');
-    expect(screen.getAllByTestId('chat.prompt.text')[0]).toHaveTextContent('Hello there');
+    expect(oldestFirst(screen.getAllByTestId('chat.prompt.text'))[0]).toHaveTextContent('Hello there');
     fireEvent.click(screen.getByTestId('countdown.retry'));
     await waitFor(() => expect(t.client.of(`POST /v1/tasks/${row.task_id}/prompts`)).toHaveLength(1));
   });

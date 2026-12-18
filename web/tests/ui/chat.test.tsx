@@ -23,6 +23,9 @@ import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/wo
 import { MAIN, mount, TASK, verified } from './chat-world';
 import { labelDevice } from './device-labels';
 
+/** The chat reads newest first (the DFX Work design's conversation card): its rows in the order they happened. */
+const oldestFirst = <T,>(nodes: readonly T[]): T[] => [...nodes].reverse();
+
 afterEach(() => vi.useRealTimers());
 
 const PAGE = '/o/:org/t/:task';
@@ -265,11 +268,14 @@ describe('chat timeline and items', () => {
     expect(screen.getByTestId('chat.operation.invalid')).toHaveTextContent('Unverifiable item (params_invalid)');
     // kinds without a renderer are not shown
     expect(kinds).not.toContain('platform.read');
-    expect(screen.getAllByTestId('chat.prompt.author').map((item) => item.textContent)).toEqual(['You', 'Member']);
-    expect(screen.getAllByTestId('chat.prompt.text').map((item) => item.textContent)).toEqual(['Hi', '']);
+    expect(oldestFirst(screen.getAllByTestId('chat.prompt.author')).map((item) => item.textContent)).toEqual([
+      'You',
+      'Member',
+    ]);
+    expect(oldestFirst(screen.getAllByTestId('chat.prompt.text')).map((item) => item.textContent)).toEqual(['Hi', '']);
     expect(screen.getByTestId('chat.output.truncated')).toBeInTheDocument();
     expect(await screen.findAllByTestId('markdown')).toHaveLength(2);
-    const tools = screen.getAllByTestId('chat.tool');
+    const tools = oldestFirst(screen.getAllByTestId('chat.tool'));
     expect(tools[0]).toHaveAttribute('data-error', 'true');
     expect(within(tools[0]!).getByTestId('chat.tool.error')).toHaveTextContent('Error');
     expect(within(tools[1]!).getByTestId('chat.tool.summary')).toHaveTextContent('');
@@ -297,7 +303,7 @@ describe('chat timeline and items', () => {
     expect(screen.getAllByTestId('chat.file')[0]).toHaveTextContent('Deleted');
     expect(screen.queryByTestId('chat.file.patch')).toBeNull();
     expect(screen.getByTestId('chat.hook')).toHaveTextContent('Blocked: action');
-    const statuses = screen.getAllByTestId('chat.status');
+    const statuses = oldestFirst(screen.getAllByTestId('chat.status'));
     expect(statuses[0]).toHaveTextContent(`Session failed: ${createI18n('en').error('unavailable').title}`);
     expect(within(statuses[0]!).getByTestId('chat.status.cause')).toHaveTextContent(
       'The VM refused the session request (HTTP 400 request_invalid).',
@@ -396,7 +402,7 @@ describe('chat timeline and items', () => {
       }),
       verified(t, 'workvm.state', 'odd', { session: MAIN, ts: '2026-11-21T12:00:09.000Z' }),
     );
-    const runs = screen.getAllByTestId('chat.workvm.run');
+    const runs = oldestFirst(screen.getAllByTestId('chat.workvm.run'));
     // the running item of the first job is replaced by its final one (after the browse job)
     expect(runs.map((item) => item.getAttribute('data-job'))).toEqual([
       'j-bbbbbbbbbbbb',
@@ -420,7 +426,7 @@ describe('chat timeline and items', () => {
     expect(within(done).getByTestId('chat.workvm.run.duration')).toHaveTextContent('2.5 s');
     expect(within(done).queryByTestId('chat.workvm.run.tail')).toBeNull();
     expect(within(done).getByTestId('chat.workvm.run.text').textContent).toBe('line 1\nok\n');
-    const states = screen.getAllByTestId('chat.workvm.state');
+    const states = oldestFirst(screen.getAllByTestId('chat.workvm.state'));
     expect(states.map((item) => item.getAttribute('data-state'))).toEqual(['created', 'deleted', 'deleted']);
     expect(states[0]).toHaveTextContent('Work VM created');
     expect(states[0]).toHaveTextContent('Standard: 4 CPU, 8 GiB RAM, 50 GiB disk');
@@ -429,7 +435,7 @@ describe('chat timeline and items', () => {
     expect(states[1]).toHaveTextContent('Large: 4 CPU, 1.5 GiB RAM');
     expect(within(states[1]!).getByTestId('chat.workvm.state.runtime')).toHaveTextContent('Runtime 2 h 5 min 3 s');
     expect(within(states[2]!).getByTestId('chat.workvm.state.title')).toHaveTextContent(/^Work VM deleted$/);
-    expect(screen.getAllByTestId('chat.workvm.invalid').map((item) => item.textContent)).toEqual([
+    expect(oldestFirst(screen.getAllByTestId('chat.workvm.invalid')).map((item) => item.textContent)).toEqual([
       'Unverifiable item (body_invalid)',
       'Unverifiable item (body_invalid)',
     ]);

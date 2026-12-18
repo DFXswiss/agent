@@ -19,6 +19,9 @@ import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/wo
 import { MAIN, mount, TASK } from './chat-world';
 import { labelDevice } from './device-labels';
 
+/** The chat reads newest first (the DFX Work design's conversation card): its rows in the order they happened. */
+const oldestFirst = <T,>(nodes: readonly T[]): T[] => [...nodes].reverse();
+
 const DEVICE = '0190f000-0000-7000-8000-0000000000d1';
 const OP = '0190f000-0000-7000-8000-0000000000b1';
 const OP2 = '0190f000-0000-7000-8000-0000000000b2';
@@ -208,12 +211,9 @@ describe('operation cards in the chat', () => {
     expect(within(by('op-5')).getByTestId('operation.fact')).toHaveTextContent(`Commit: ${'a'.repeat(12)}`);
     expect(within(by('op-6')).getByTestId('operation.type')).toHaveTextContent('custom.thing');
     expect(within(by('op-7')).getByTestId('operation.params.unverifiable')).toHaveTextContent('header_invalid');
-    expect(screen.getAllByTestId('chat.operation-result').map((row) => row.getAttribute('data-status'))).toEqual([
-      'failed',
-      'succeeded',
-      'succeeded',
-      'succeeded',
-    ]);
+    expect(
+      oldestFirst(screen.getAllByTestId('chat.operation-result')).map((row) => row.getAttribute('data-status')),
+    ).toEqual(['failed', 'succeeded', 'succeeded', 'succeeded']);
   });
 
   it('marks unverifiable results and result rows of operations it has no row for', async () => {

@@ -51,7 +51,8 @@ function SessionChat({ entry }: { readonly entry: SessionEntry }) {
   const select = useMemo(() => selectTimeline(wg, task, session), [wg, task, session]);
   const items = useStore(select, app.store);
   const paging = useChatPaging(org, wg, task, session);
-  return <Timeline listId="session.chat" items={items} paging={paging} empty={t('session.chat.empty')} />;
+  // newest first, as the conversation card of the design (the task tab "Chat" reads the same way)
+  return <Timeline listId="session.chat" items={items} paging={paging} newestFirst empty={t('session.chat.empty')} />;
 }
 
 const NO_BLOCKS: readonly (SessionSubscriptions | null)[] = [];

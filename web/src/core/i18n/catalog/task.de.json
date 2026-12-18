@@ -124,5 +124,8 @@
   "work-state.waiting": "Wartet",
   "work-state.working": "Läuft",
   "work-state.noagent": "Kein Agent",
-  "work-state.done": "Fertig"
+  "work-state.done": "Fertig",
+  "history.col.when": "Wann",
+  "history.col.who": "Wer",
+  "history.col.change": "Änderung"
 }

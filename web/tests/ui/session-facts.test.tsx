@@ -13,6 +13,9 @@ import { GUEST_ERROR_CODES } from '../../src/ui/chat-items/session.error';
 import { sessionRow, SMALL_FIGURES, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { MAIN, mount, TASK, verified } from './chat-world';
 
+/** The chat reads newest first (the DFX Work design's conversation card): its rows in the order they happened. */
+const oldestFirst = <T,>(nodes: readonly T[]): T[] => [...nodes].reverse();
+
 afterEach(() => vi.useRealTimers());
 
 const DEVICE = '0190f000-0000-7000-8000-0000000000d1';
@@ -62,7 +65,7 @@ describe('session.error in the chat', () => {
         verified(t, 'session.error', null, { session: MAIN }),
       ]),
     );
-    const rows = screen.getAllByTestId('chat.guest-error');
+    const rows = oldestFirst(screen.getAllByTestId('chat.guest-error'));
     expect(rows.map((row) => row.getAttribute('data-code'))).toEqual([
       'turn_unconfirmed',
       'context_overflow',

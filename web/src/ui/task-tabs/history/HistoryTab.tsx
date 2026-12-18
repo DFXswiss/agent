@@ -267,6 +267,17 @@ export function HistoryTab({ orgId, taskId }: TaskTabProps) {
             {t('ticketing.history.empty')}
           </p>
         )}
+        {/* the card table's head: quiet column names on the card's surface with a line below them */}
+        {entries.length > 0 && (
+          <div
+            className={`${COLUMNS} -mx-4 hidden border-b border-gray-200 px-4 pb-2 text-xs font-medium text-gray-500 md:grid`}
+            aria-hidden="true"
+          >
+            <span>{t('task.history.col.when')}</span>
+            <span>{t('task.history.col.who')}</span>
+            <span>{t('task.history.col.change')}</span>
+          </div>
+        )}
         <WindowedList
           listId="task.history"
           items={entries.map((entry): Shown => ({
@@ -289,8 +300,8 @@ export function HistoryTab({ orgId, taskId }: TaskTabProps) {
           page={PAGE}
           maxRows={MAX_ROWS}
           as="ol"
-          className="-mx-4 -mb-4 flex flex-col border-t border-gray-200"
-          rowClassName="flex flex-col gap-1 border-b border-gray-100 px-4 py-2 text-sm last:border-b-0"
+          className="-mx-4 -mb-4 flex flex-col"
+          rowClassName={`${COLUMNS} items-baseline gap-y-1 border-b border-gray-100 px-4 py-2 text-sm last:border-b-0`}
           rowAttributes={entryAttributes}
           testId="task.history.list"
         />
@@ -325,20 +336,31 @@ function EntryRow({ item }: RowProps<Shown>) {
   const { entry } = item;
   return (
     <>
-      <div className="flex flex-wrap items-center gap-x-2 text-xs text-gray-500">
-        <time className="font-mono" dateTime={new Date(entry.at).toISOString()} data-testid="task.history.time">
-          {item.time}
-        </time>
+      <time
+        className="font-mono text-xs text-gray-500"
+        dateTime={new Date(entry.at).toISOString()}
+        data-testid="task.history.time"
+      >
+        {item.time}
+      </time>
+      <span className="flex min-w-0 flex-wrap items-center gap-x-2 text-xs text-gray-500 md:text-sm md:text-gray-900">
         <span data-testid="task.history.who">{item.who}</span>
         {entry.byAgent && (
           <span className="text-gray-500" data-testid="task.history.by-agent">
             {item.byAgent}
           </span>
         )}
-      </div>
-      <p className="whitespace-pre-wrap text-gray-900 [overflow-wrap:anywhere]" data-testid="task.history.what">
+      </span>
+      <p
+        className="col-span-2 whitespace-pre-wrap text-gray-900 [overflow-wrap:anywhere] md:col-span-1"
+        data-testid="task.history.what"
+      >
         {item.what}
       </p>
     </>
   );
 }
+
+/** The columns of a history row and of its head: the time and who on one line and the change below on a phone; from
+ *  `md` the card table's three columns When, Who and Change. */
+const COLUMNS = 'grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 md:grid-cols-[160px_200px_minmax(0,1fr)] md:gap-x-4';

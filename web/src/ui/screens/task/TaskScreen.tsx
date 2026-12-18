@@ -19,9 +19,9 @@
 // name and handle of the task's main agent, with "Rename" for writers (`TaskAgent.tsx`, ADR-095).
 // An analysis task carries the badge "Analysis" next to its state (ADR-097 section 6). Below identity and profile the
 // task's working modes as chips with "Switch off" and the notice line of the newest choice (`TaskModes.tsx`, ADR-098).
-// Below the header the ticket fields with "Edit", the status as a choice and, for a task without an agent, "Start
-// agent" (`TaskFields.tsx`, E-41, ADR-107 section 7) – on every tab but "Details", which shows them itself (06-web.md
-// section 5.2b).
+// The ticket fields with "Edit", the status as a choice and, for a task without an agent, "Start agent" (`TaskFields.tsx`,
+// E-41, ADR-107 section 7) are the tab "Details" (06-web.md section 5.2b); the other tabs show their own content only, as
+// the DFX Work design does.
 // While the hub answers the task at a glance (`GET /v1/tasks/{task}/glance`, feature `task_glance`) the head is the
 // glance instead (`glance/TaskGlance.tsx`): where the task belongs, title and starter, what it waits for with its next
 // step, its state with the last step and its figures, and its pull requests with their stages; the parts of the head
@@ -60,7 +60,6 @@ import { GlanceListed, GlanceShown, glancePullKey } from './glance/context';
 import { SHOWN } from './glance/GlancePulls';
 import { TaskGlance } from './glance/TaskGlance';
 import { useGlance } from './glance/useGlance';
-import { TaskFields } from './TaskFields';
 import { activeTab, Tabs } from './Tabs';
 import { TaskIdentity } from './TaskIdentity';
 import { TaskModes } from './TaskModes';
@@ -398,8 +397,8 @@ function TaskView({ row, back }: { readonly row: TaskRow; readonly back: string 
       data-glance={glance.read.status}
     >
       {head}
-      {/* the tab "Details" holds the fields panel itself: the page never shows it twice */}
-      {active.id !== 'details' && <TaskFields row={row} writer={writer} directory={directory} />}
+      {/* the fields of the task are the tab "Details" (its cards "About this task", "Agent" and "Labels"): the other
+          tabs show their own content only, as the design does */}
       <ContextNotice sessionId={row.main_session_id} />
       <DeviceFailureNotice row={row} />
       <TaskMoveNote row={row} />

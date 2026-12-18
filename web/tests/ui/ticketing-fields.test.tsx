@@ -26,6 +26,7 @@ import { loadTasks } from '../../src/core/tasks/list';
 import type { Label } from '../../src/core/tasks/labels';
 import { I18nProvider } from '../../src/ui/i18n';
 import { TaskCustomFields } from '../../src/ui/screens/task/TaskCustomFields';
+import { TaskLabels } from '../../src/ui/screens/task/TaskLabels';
 import { FieldsDialog } from '../../src/ui/screens/tasks/FieldsDialog';
 import {
   FieldInput,
@@ -856,7 +857,14 @@ describe('the custom fields and labels of a task', () => {
   /** Mounts the panel and waits until the task's own set was read from the hub. */
   async function panel(t: TaskWorld, row: TaskRow, writer = true) {
     act(() => putTasks(t.store, [row]));
-    const mounted = mount(t, <TaskCustomFields row={row} writer={writer} />);
+    // the custom fields of the card "About this task" and, beside them, the card "Labels" of the tab "Details"
+    const mounted = mount(
+      t,
+      <>
+        <TaskCustomFields row={row} writer={writer} />
+        <TaskLabels row={row} writer={writer} />
+      </>,
+    );
     await waitFor(() => expect(screen.queryByTestId('task.custom.loading')).toBeNull());
     return mounted;
   }
@@ -1213,8 +1221,8 @@ describe('the custom fields and labels of a task', () => {
     await panel(t, row);
     expect(screen.getAllByTestId('task.labels.chips.chip').map((node) => node.textContent)).toEqual(['Old (archived)']);
     fireEvent.click(screen.getByTestId('task.labels.edit'));
-    expect(screen.queryByTestId('task.labels.chips')).toBeNull();
-    expect(screen.queryByTestId('task.labels.edit')).toBeNull();
+    // "Add label" opens the dialog; the card keeps its labels behind it
+    expect(screen.getByTestId('task.labels.dialog')).toBeInTheDocument();
     const options = () => screen.getAllByTestId('task.labels.picker.option');
     expect(options().map((node) => node.getAttribute('data-label'))).toEqual([
       '2804bad6-fe94-7a55-8f18-b2b37e300919',
@@ -1227,7 +1235,7 @@ describe('the custom fields and labels of a task', () => {
     expect(await screen.findByTestId('task.labels.error')).toHaveAttribute('data-code', 'forbidden');
     refuse = null;
     fireEvent.click(screen.getByTestId('task.labels.save'));
-    await waitFor(() => expect(screen.queryByTestId('task.labels.picker')).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId('task.labels.dialog')).toBeNull());
     expect(screen.queryByTestId('task.labels.error')).toBeNull();
     // "Bug" added, the archived "Old" removed; the value of Points kept
     expect(await lastWritten(t)).toEqual({
@@ -1236,17 +1244,16 @@ describe('the custom fields and labels of a task', () => {
     });
     fireEvent.click(screen.getByTestId('task.labels.edit'));
     fireEvent.click(screen.getByTestId('task.labels.cancel'));
-    expect(screen.queryByTestId('task.labels.picker')).toBeNull();
+    expect(screen.queryByTestId('task.labels.dialog')).toBeNull();
 
-    // "Fields of this topic" and "Manage labels" (one dialog at a time)
+    // "Fields of this topic" of the card "About this task" and "Manage labels" of the card "Labels"
     fireEvent.click(screen.getByTestId('task.custom.define'));
     expect(screen.getByTestId('fields.dialog')).toHaveTextContent('Billing');
     expect(screen.queryByTestId('task.custom.define')).toBeNull();
-    expect(screen.queryByTestId('task.labels.manage')).toBeNull();
     fireEvent.click(screen.getByTestId('fields.close'));
     fireEvent.click(screen.getByTestId('task.labels.manage'));
     expect(screen.getByTestId('labels.dialog')).toBeInTheDocument();
-    expect(screen.queryByTestId('task.custom.define')).toBeNull();
+    expect(screen.queryByTestId('task.labels.manage')).toBeNull();
     fireEvent.click(screen.getByTestId('labels.close'));
     expect(screen.queryByTestId('labels.dialog')).toBeNull();
   });

@@ -308,14 +308,17 @@ describe('the tab Details', () => {
     expect(screen.getByTestId('task.fields.description')).toHaveTextContent('Check the totals.');
   });
 
-  it('keeps an open edit form and a typed "Start agent" prompt when the panel moves between the tabs', async () => {
-    const { t, router } = await detailsPage({ search: '?tab=chat', task: { main_session_id: null, state: 'idle' } });
-    // below the header on Chat: open the edit form and type
+  it('keeps an open edit form and a typed "Start agent" prompt across a switch to another tab and back', async () => {
+    const { t, router } = await detailsPage({ task: { main_session_id: null, state: 'idle' } });
+    // on the tab Details: open the edit form and type
     fireEvent.click(screen.getByTestId('task.fields.edit'));
     fireEvent.change(screen.getByTestId('task.fields.form.title'), { target: { value: 'Review all invoices' } });
     fireEvent.click(screen.getByTestId('task.start.open'));
     fireEvent.change(screen.getByTestId('task.start.prompt'), { target: { value: 'Start with October' } });
-    // inside the tab Details: the same form with the typed values
+    // another tab shows its own content only (the DFX Work design): no fields panel there
+    await act(() => router.navigate(`/o/${t.org}/t/${TASK}?tab=chat`));
+    expect(screen.queryByTestId('task.fields')).toBeNull();
+    // back on Details: the same form with the typed values
     fireEvent.click(screen.getByTestId('task.tabs.details'));
     await screen.findByTestId('task.details');
     expect(within(screen.getByTestId('task.details')).getByTestId('task.fields.form.title')).toHaveValue(
@@ -326,6 +329,7 @@ describe('the tab Details', () => {
     fireEvent.click(screen.getByTestId('task.fields.cancel'));
     fireEvent.click(screen.getByTestId('task.start.cancel'));
     await act(() => router.navigate(`/o/${t.org}/t/${TASK}?tab=chat`));
+    await act(() => router.navigate(`/o/${t.org}/t/${TASK}`));
     expect(screen.queryByTestId('task.fields.form')).toBeNull();
     expect(screen.queryByTestId('task.start.prompt')).toBeNull();
   });
@@ -359,9 +363,10 @@ describe('the tab Details', () => {
     expect(screen.getByTestId('draft')).toHaveTextContent('none');
   });
 
-  it('shows the fields panel below the header on the other tabs, and the tab is one click from there', async () => {
+  it('shows the fields on the tab Details only, one click from every other tab', async () => {
     const { router } = await detailsPage({ search: '?tab=chat' });
-    expect(screen.getAllByTestId('task.fields')).toHaveLength(1);
+    // the other tabs show their own content only, as the design does
+    expect(screen.queryByTestId('task.fields')).toBeNull();
     expect(screen.queryByTestId('task.details')).toBeNull();
     fireEvent.click(screen.getByTestId('task.tabs.details'));
     await screen.findByTestId('task.details');

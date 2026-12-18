@@ -6,8 +6,9 @@
 // `task.meta` with the full set – over the task's own current sealed fields, read first (`editMeta`: a field left as
 // the form showed it when it opened keeps its current value; nothing is written while they are unknown or locked). A
 // task without a main session (a captured task) offers "Start agent": its first prompt, preset with the title, a blank
-// line and the description, editable. Below the fields the custom fields and labels
-// (`TaskCustomFields.tsx`) and the links (`TaskLinks.tsx`) of ADR-455.
+// line and the description, editable. Below the fields the custom fields (`TaskCustomFields.tsx`) and the links
+// (`TaskLinks.tsx`) of ADR-455. The panel is the card "About this task" of the tab "Details" (the DFX Work design), its
+// one place on the task page; the task's labels are the card "Labels" beside it (`TaskLabels.tsx`).
 import { type ReactNode, useCallback, useId, useMemo, useState } from 'react';
 import type { Store } from '../../../core/store/store';
 import { checkMove } from '../../../core/tasks/fields';
@@ -63,8 +64,8 @@ import {
 
 /**
  * The open forms of the panel per task – the edit form's values, the "Start agent" prompt – kept while the panel is
- * remounted: it stands below the page header on most tabs and inside the tab "Details" (06-web.md section 5.2b), so a
- * switch between them must not drop what a writer typed. Per store generation: after a sign-out nothing is found.
+ * remounted: it stands on the tab "Details" (06-web.md section 5.2b), so a switch to another tab and back must not
+ * drop what a writer typed. Per store generation: after a sign-out nothing is found.
  */
 const drafts = new Map<string, unknown>();
 
@@ -100,7 +101,6 @@ export function TaskFields({
   writer,
   directory,
   content,
-  about = false,
 }: {
   readonly row: TaskRow;
   readonly writer: boolean;
@@ -111,9 +111,6 @@ export function TaskFields({
    * the task - follows the description. Absent: the panel as before.
    */
   readonly content?: ReactNode;
-  /** The panel as the card "About this task" of the tab "Details" (the DFX Work design): its title is the tab's and the
-   *  labels stand in the tab's own card "Labels" (`TaskLabels.tsx`). Absent: the panel "Fields" with its labels. */
-  readonly about?: boolean;
 }) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
@@ -191,7 +188,7 @@ export function TaskFields({
     <section className={CARD} aria-labelledby={`${statusId}-heading`} data-testid="task.fields">
       <div className={CARD_HEAD}>
         <h2 id={`${statusId}-heading`} className={CARD_TITLE}>
-          {t(about ? 'task.details.heading' : 'tickets.panel.heading')}
+          {t('task.details.heading')}
         </h2>
         {writer && editing === null && (
           <div className={TOOLS}>
@@ -237,7 +234,7 @@ export function TaskFields({
         )}
         {editing === null ? (
           // the card "About this task" in the wide left column: four facts side by side, the description below them
-          <dl className={about ? `${FACTS} [@container_(min-width:1100px)]:grid-cols-4` : FACTS}>
+          <dl className={`${FACTS} [@container_(min-width:1100px)]:grid-cols-4`}>
             {!columns && (
               <>
                 <Field
@@ -328,7 +325,7 @@ export function TaskFields({
         {/* the tab in two columns: the children of the task follow its description (WM-08) */}
         {content}
         {/* kept per task and topic: a new topic (or task) starts with no draft, editor or dialog of the old one */}
-        <TaskCustomFields key={`${row.task_id}|${row.topic_id ?? ''}`} row={row} writer={writer} labels={!about} />
+        <TaskCustomFields key={`${row.task_id}|${row.topic_id ?? ''}`} row={row} writer={writer} />
         <TaskLinks key={row.task_id} row={row} writer={writer} />
         {/* the hub's `start_agent` (an open task without a main session; contracts/changes/TASK-SESSION-FACTS.md) */}
         {taskAction(row, 'start_agent') && (

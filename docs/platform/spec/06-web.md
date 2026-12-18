@@ -231,8 +231,8 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     The chosen one is named as the reader may read it - a token file by its label, a record as "My subscriptions" names it, one the hub sent without a name as "a subscription of the organization".
     The client computes and compares no figure (E-58).
     Nothing is shown for a session the hub never decided for.
-    Below the head stands the card "Sessions" (`session.graph`, `SessionGraph.tsx`): the sessions above this one, from the task's main session down, each a plain link named as the task tab "Sessions" names them, with the handle where the task has a number (`sessionName` of `SessionsTab.tsx`; their states are that tab's rows); this session itself is the page's heading.
-    Its head holds "Show all", the link to the task tab "Sessions" (`?tab=sessions`, the one place of the whole tree, `one-place.test.tsx`), and "Back to the task".
+    Below the head stands the card "Sessions" (`session.graph`, `SessionGraph.tsx`) with the number of the task's sessions; it starts collapsed: the path from the task's main session down to this one, each session above a plain link named as the task tab "Sessions" names them, with the handle where the task has a number (`sessionName` of `SessionsTab.tsx`), then this session with its state.
+    Its head holds "Show all" and "Back to the task"; "Show all" expands the whole tree of the task's sessions - the one implementation of that tree, `TaskSessionTree` of `SessionsTab.tsx`, the body of the task tab "Sessions", with this session marked - and "Hide" collapses it again (E-61: one implementation, shown on the task tab and, collapsed, on the session page; `one-place.test.tsx`).
   - Right: task:read
 - Route: `/o/:org/whiteboard` and `/o/:org/w/:wg/whiteboard`
   - Screen: whiteboards (§6.1)
@@ -2662,11 +2662,12 @@ The task list links here
   mode).
 - While the workgroup's key is missing (ADR-058 §2) the "being unlocked" line stands above the tab instead of replacing
   it: the metadata stays visible; the title shows as loading and the panel's sealed fields (description, GitHub
-  organisation, repository) as "–", as the panel shows them on the other tabs (one status line, not two).
+  organisation, repository) as "–" (one status line, not two).
 - Phone: one column, long values wrap; the tab never scrolls sideways at 375 px.
 - From 1100 px of content the tab has the two columns of the DFX Work design (§12.3a), one column below: on the left the card "About this task" (the fields panel) and the card "Activity" (the facts of the task); on the right the card "Agent", the card "Labels", the way to the pull requests and the milestones.
 - The card "Agent" holds the model, the handling, the main session as a link with its short ID and its state, and the monitor, each a part of the one card with its own actions.
-- The card "Labels" shows the task's labels with their count; "Add label" opens the dialog in which a writer adds labels to the task or removes them, the same request as the labels of the fields panel, which the panel keeps on the other tabs.
+- The card "Labels" shows the task's labels with their count; "Add label" opens the dialog in which a writer adds labels to the task or removes them (the organization's labels as a choice), and "Manage labels" opens the organization's own list.
+- The fields of the task stand on this tab only: the other tabs show their own content, as the design does (the owner's order of 2026-12-18), and every field is one click away, on this tab.
 - The head names below the title the task's number, its workgroup and its pull requests (as links to the tab "Pull requests", where the page holds them), and on the right the state of the task in the five words of the design with its ring.
 - While the hub has work management on, the tab is in two columns (§5.2e); this section describes it while the switch
   is off, as before.
@@ -2696,8 +2697,7 @@ blocks (§12.3c).
   detail column (`task.detail`), the card "Agent", the card "Labels", the way to the pull requests and the milestones (§5.2b).
   On a phone one column in the order of reading: the status, the
   content, the details; nothing scrolls sideways at 390 px.
-  Every other tab keeps the fields panel above it, with the
-  status button in place of the status choice.
+  The other tabs show their own content only (§5.2b); the status button stands on this tab.
 - **The status button** (`task.status`): the lozenge of the status (an own status by its sealed name, the category
   for a default status and for a reader without the organization key, ADR-906 §12 invariant 16).
   The moves are the shared drag and drop of WM-06 (§12.3a, `web/src/ui/work/DragDrop.tsx`): the button is its
@@ -2907,6 +2907,8 @@ one the hub refuses (`not_found`, `forbidden`) reads "a task you cannot read".
 
 ### 5.2 Chat (`/o/:org/t/:task?tab=chat`, tab Chat)
 
+- Order of the DFX Work design's conversation card (§12.3a, the owner's order of 2026-12-18): for writers the composer on top (readers see that they have read access), then the queue of waiting instructions, then the timeline with the newest item first; "Show earlier items" and "Load more" stand at its end.
+  The chat of the session page (§1, `/o/:org/s/:session`) reads newest first as well; the page "Claude Code" (§5.2a) keeps the order of a protocol, the newest last.
 - When the main session failed with `model_access_unavailable`, the task's owner sees a card "Connect your Claude
   subscription – the task continues by itself once it is connected" that leads to the connection (§8.2); others see
   that the owner was asked.
@@ -5633,6 +5635,7 @@ The former exception "another page may show the same information in its own cont
 withdrawn.
 One exception stands by the owner's order of 2026-12-14: while the feature `start_net_free` is on, the figure "Net free (DFX Workspace)" and the chart "Net free over time" of "My subscriptions" also stand on the start page, as the same components from the same reads ([ADR-1189](../adr/1189-start-page-net-free.md) §7).
 The exception is recorded in KONZEPT at [E-61](../KONZEPT.md#e-61) ("Ausnahme (2026-12-14)"); everything else of the subscriptions stays at its one place.
+A second exception stands by the owner's order of 2026-12-18 (the DFX Work design): the tree of a task's sessions has one implementation (`TaskSessionTree`), shown on the task tab "Sessions" and, collapsed until "Show all", in the card "Sessions" of the session page (§1, the route `/o/:org/s/:session`).
 `web/tests/ui/one-place.test.tsx` checks it.
 Reviews check this rule for every change of the web client: a
 second rendering of the same data is a defect (REVIEW.md "Every view in one place").

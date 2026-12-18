@@ -15,6 +15,9 @@ import { BILLING, totals } from '../core/billing/world';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { MAIN, mount, TASK, verified } from './chat-world';
 
+/** The chat reads newest first (the DFX Work design's conversation card): its rows in the order they happened. */
+const oldestFirst = <T,>(nodes: readonly T[]): T[] => [...nodes].reverse();
+
 const BOB = '0190f000-0000-7000-8000-0000000000b0';
 const CAROL = '0190f000-0000-7000-8000-0000000000c0';
 const QUEUE = `GET /v1/tasks/${TASK}/queue`;
@@ -199,14 +202,11 @@ describe('withdrawn prompts in the timeline', () => {
       ]),
     );
     await waitFor(() =>
-      expect(screen.getAllByTestId('chat.prompt').map((item) => item.getAttribute('data-withdrawal'))).toEqual([
-        'withdrawn',
-        'withdrawing',
-        'too_late',
-        null,
-      ]),
+      expect(
+        oldestFirst(screen.getAllByTestId('chat.prompt')).map((item) => item.getAttribute('data-withdrawal')),
+      ).toEqual(['withdrawn', 'withdrawing', 'too_late', null]),
     );
-    expect(screen.getAllByTestId('chat.prompt.withdrawal').map((item) => item.textContent)).toEqual([
+    expect(oldestFirst(screen.getAllByTestId('chat.prompt.withdrawal')).map((item) => item.textContent)).toEqual([
       'Withdrawn',
       'Being withdrawn',
       'Could not be withdrawn: it had already reached the AI',

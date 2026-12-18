@@ -6,7 +6,8 @@
 // Long chats (HOT-05, ADR-086 section 1): runs of file changes are one `file-group` row (`core/chat/files.ts`); the
 // rows are a `WindowedList` in follow mode at the end (`WINDOW` rows at first, "Show earlier items" adds `PAGE`, at
 // most `MAX_ROWS`), memoized on their content (`sameItem`) so a new event renders only the new row. "Jump to the
-// latest item" scrolls to and focuses the last row.
+// latest item" scrolls to and focuses the last row. The chat of the DFX Work design (`newestFirst`, the tab "Chat" and
+// the session page) shows the same rows newest first, below its composer: the list's newest end is then its start.
 //
 // The tab "Claude Code" renders the same rows in Claude Code's look (`look="claude"`, ADR-105 addendum of 2026-12-02):
 // its renderers (`ui/claude-items/<kind>.tsx`), a queued prompt after the turn it waited for, an edit drawn once as its
@@ -123,6 +124,7 @@ export function Timeline({
   look = 'chat',
   working = false,
   withdrawn = NONE,
+  newestFirst = false,
 }: {
   readonly items: readonly TimelineItem[];
   readonly empty: string;
@@ -135,14 +137,18 @@ export function Timeline({
   readonly working?: boolean;
   /** Event IDs of withdrawn prompts: they start no turn (Claude Code's look). */
   readonly withdrawn?: ReadonlySet<string>;
+  /** The newest item first, below a composer that stands above the list (the DFX Work design's conversation card);
+   *  absent: the newest last, as a protocol reads (Claude Code's look). */
+  readonly newestFirst?: boolean;
 }) {
   const claude = look === 'claude';
+  const first = newestFirst && !claude;
   const rows = useMemo(() => {
     const known = renderers(look);
     const rendered = items.filter(
       (item) => item.kind === 'unverifiable' || item.kind === REMOVED_KIND || known.has(item.kind),
     );
-    if (!claude) return groupFiles(rendered);
+    if (!claude) return first ? [...groupFiles(rendered)].reverse() : groupFiles(rendered);
     // Claude Code shows a queued prompt after the turn it waited for and draws an edit once, as its file change; its
     // normal view folds runs of tool calls into one line and ends a finished turn with a line; an edit's file change
     // stays its own `● Update(path)`, also when two edits follow without text between them
@@ -150,7 +156,7 @@ export function Timeline({
     const edits = editedFiles(ordered);
     const files = groupFiles(withoutFileCalls(ordered), (item) => edits.has(item.key));
     return turns(groupTools(files), working, withdrawn);
-  }, [items, look, claude, working, withdrawn]);
+  }, [items, look, claude, working, withdrawn, first]);
   return (
     <LookContext.Provider value={look}>
       <WindowedList
@@ -159,7 +165,7 @@ export function Timeline({
         getKey={key}
         Row={Row}
         same={sameItem}
-        newest="end"
+        newest={first ? 'start' : 'end'}
         size={WINDOW}
         page={PAGE}
         maxRows={MAX_ROWS}

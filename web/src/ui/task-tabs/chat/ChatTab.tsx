@@ -1,7 +1,7 @@
-// Tab "Chat" of a task (06-web.md section 5.2): the usage slot, the timeline (task events by time, system rows,
-// countdowns), the queue of waiting instructions (ADR-083, `PromptQueue.tsx`) and – for writers – the composer with the
-// session controls; readers see "You have read access" and no controls (section 1: controls the rights do not allow
-// are not rendered). A main session that failed for want of model access shows the card that starts the connection
+// Tab "Chat" of a task (06-web.md section 5.2), in the order of the DFX Work design's conversation card: the usage slot,
+// for writers the composer with the session controls on top (readers see "You have read access" and no controls;
+// section 1: controls the rights do not allow are not rendered), the queue of waiting instructions (ADR-083,
+// `PromptQueue.tsx`), then the timeline (task events by time, system rows, countdowns) with the newest item first. A main session that failed for want of model access shows the card that starts the connection
 // (`ModelAccessCard`, ADR-079).
 import { useMemo } from 'react';
 import { loadChat } from '../../../core/chat/actions';
@@ -54,21 +54,25 @@ function ChatView({ task }: { readonly task: TaskRow }) {
           </button>
         </p>
       )}
-      <Timeline
-        listId="task.chat"
-        items={items}
-        paging={paging}
-        empty={t(load?.status === 'loading' ? 'task.chat.loading' : 'task.chat.empty')}
-      />
-      <ModelAccessCard task={task} main={main} userId={userId} />
-      <PromptQueue task={task} writer={writer} prompts={promptCount(items)} />
+      {/* the design's order: the composer on top, then what waits for it, then the conversation, newest first */}
       {writer ? (
         <ChatComposer task={task} main={main} />
       ) : (
-        <p className="border-t border-gray-200 pt-4 text-sm text-gray-500" data-testid="chat.read-only">
+        <p className="text-sm text-gray-500" data-testid="chat.read-only">
           {t('task.chat.read-only')}
         </p>
       )}
+      <PromptQueue task={task} writer={writer} prompts={promptCount(items)} />
+      <ModelAccessCard task={task} main={main} userId={userId} />
+      <div className="border-t border-gray-200 pt-4">
+        <Timeline
+          listId="task.chat"
+          items={items}
+          paging={paging}
+          newestFirst
+          empty={t(load?.status === 'loading' ? 'task.chat.loading' : 'task.chat.empty')}
+        />
+      </div>
     </section>
   );
 }

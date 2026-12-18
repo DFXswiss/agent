@@ -309,7 +309,7 @@ export function DetailsTab({ orgId, taskId }: TaskTabProps) {
   return (
     <div className={COLUMNS} data-testid="task.details" data-writer={writer}>
       <div className="grid min-w-0 content-start gap-6">
-        <TaskFields row={row} writer={writer} directory={directory} about />
+        <TaskFields row={row} writer={writer} directory={directory} />
         <Summary row={row} directory={directory} />
       </div>
       <div className="grid min-w-0 content-start gap-6">{rest}</div>
@@ -338,7 +338,7 @@ function WorkTab({
       writer={writer}
       directory={directory}
       agent={<AgentStateLine attention={record} now={now} testId="task.details.agent" />}
-      fields={(after) => <TaskFields row={row} writer={writer} directory={directory} content={after} about />}
+      fields={(after) => <TaskFields row={row} writer={writer} directory={directory} content={after} />}
       summary={<Summary row={row} directory={directory} work />}
       rest={rest}
     />

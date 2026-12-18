@@ -136,17 +136,14 @@ describe('the tab Details in two columns', () => {
   });
 });
 
-describe('the fields panel above another tab', () => {
-  it('has the status button instead of the status choice, in the width of the page', async () => {
+describe('another tab', () => {
+  it('shows its own content only, in the width of the page: the fields are the tab Details', async () => {
     await page('sessions');
     // the design's page frame is the same on every tab: the whole content column (06-web.md section 12.3a)
     expect(screen.getByTestId('task.screen').className).not.toContain('max-w');
-    const fields = screen.getByTestId('task.fields');
-    expect(within(fields).queryByTestId('task.fields.status')).toBeNull();
-    expect(within(fields).getByTestId('task.status.button')).toBeInTheDocument();
-    expect(within(fields).getByTestId('task.fields.urgency')).toBeInTheDocument();
-    // the person, the topic and GitHub stay in the panel where no detail column stands
-    expect(within(fields).getByTestId('task.fields.person')).toBeInTheDocument();
+    expect(screen.queryByTestId('task.fields')).toBeNull();
+    expect(screen.queryByTestId('task.status.button')).toBeNull();
+    expect(screen.getByTestId('sessions')).toBeInTheDocument();
   });
 });
 
