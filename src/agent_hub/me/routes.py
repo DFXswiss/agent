@@ -7,7 +7,9 @@
   the user's browser can tell from this list that a device it cannot see in any verified log still holds the `CK` and
   rotate it (AUD-01 A-07). `access_decisions`: how many model access decisions concerning the user's live sessions
   the hub makes right after the answers of the changes are still open, when the oldest one's change was made and how
-  many failed and wait for their next try (`agent_hub.models.pending.open_count`, ADR-1191 section 4).
+  many failed and wait for their next try (`agent_hub.models.pending.open_count`, ADR-1191 section 4); for a user
+  with a platform role also `platform`, the same of the decisions after the readings of the platform's token files,
+  which concern no single person.
 - `GET /v1/me/bundles/recovery`: the recovery slot (unlock without PRF, 04-crypto.md section 5.4).
 - `PUT /v1/me/bundles/{slot}`: `passkey:<own active credential>` (marks the passkey `prf_seen`: the browser could
   derive `KEK_i` from its PRF output) or `recovery` together with `new_recovery_id` (a new recovery code replaces
@@ -218,7 +220,7 @@ def load_me(context: HubContext, user_id: uuid.UUID) -> dict[str, Any]:
         # the notification preferences of work management, read by name and only while the feature is on
         notified = preferences.answer(connection, user_id, context.config.features)
         # the decisions of the person's changes the hub makes right after their answers, still open (ADR-1191)
-        decisions = pending.open_count(connection, user_id)
+        decisions = pending.open_count(connection, user_id, platform=bool(roles))
     return {
         "user_id": str(user_id),
         "identity": {"kem_pub": b64url_encode(bytes(identity[0])), "sig_pub": b64url_encode(bytes(identity[1]))},

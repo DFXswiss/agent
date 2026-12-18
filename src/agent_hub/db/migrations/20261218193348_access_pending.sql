@@ -27,7 +27,7 @@
 -- device's write of it), the person who changed the task's model or consent, the owner of the session a device reported
 -- on, and the owner of an access key that names one (an own subscription, a further subscription's record); null only
 -- for the platform's token files, which belong to no person. `GET /v1/me` serves the count of that person's open and
--- failed rows. Additive: the previous hub code starts on this schema and ignores the table.
+-- failed rows, and to a person with a platform role also those of the rows that name nobody. Additive: the previous hub code starts on this schema and ignores the table.
 
 CREATE TABLE hub.access_pending (
   occasion     text        NOT NULL CHECK (occasion IN ('owner', 'task', 'session', 'access', 'credential')),

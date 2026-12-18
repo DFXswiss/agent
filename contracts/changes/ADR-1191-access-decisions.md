@@ -11,5 +11,8 @@ No new route, no new audit action, no new error code; the answers of those calls
   concerning the user's live sessions are still open (the user's own changes, a device's write of the user's record,
   a device's report on the user's session), the time of the oldest one's change (null while none is open) and how
   many of them failed and wait for their next try.
+  For a user with a platform role it also carries `platform` with the same three fields for the decisions after the
+  readings of the platform's token files, which concern no single person.
   The hub always sends it; an older client reads past it, and an older hub sends none.
-- Fixtures: `api/me.response/valid/access-decisions.json`, `invalid/access-decisions-missing-pending.json`.
+- Fixtures: `api/me.response/valid/{access-decisions,access-decisions-platform}.json`,
+  `invalid/access-decisions-missing-pending.json`.

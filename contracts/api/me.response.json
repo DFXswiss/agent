@@ -155,6 +155,34 @@
         },
         "failed": {
           "$ref": "../common.json#/$defs/count"
+        },
+        "platform": {
+          "description": "For a user with a platform role: the same of the decisions after the readings of the platform's token files, which concern no single person.",
+          "type": "object",
+          "properties": {
+            "pending": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "oldest_requested_at": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "failed": {
+              "$ref": "../common.json#/$defs/count"
+            }
+          },
+          "required": [
+            "pending",
+            "oldest_requested_at",
+            "failed"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [

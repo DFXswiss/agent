@@ -187,6 +187,11 @@ def test_a_device_report_and_a_reading_are_served_to_the_person_they_concern(key
         ]
     )
     assert _me(keys)["pending"] == 3
+    # the token file's row is served to the platform's operators (`GET /v1/me` of a user with a platform role)
+    with keys.hub.pool.connection() as connection:
+        served = pending.open_count(connection, UUID(writer), platform=True)
+    assert served["platform"] == {"pending": 1, "oldest_requested_at": format_time(_now(keys)), "failed": 0}
+    assert "platform" not in _me(keys)
     drained(keys)
     assert _me(keys) == ME_NONE
 

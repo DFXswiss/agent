@@ -110,6 +110,12 @@ _COUNT = (
     " WHERE user_id = %s AND decided_at IS NULL"
 )
 """A person's open rows, the time of the oldest and how many of them failed (`access_pending_user_open`)."""
+_PLATFORM_COUNT = (
+    "SELECT count(*), min(requested_at), count(*) FILTER (WHERE attempts > 0) FROM hub.access_pending"
+    " WHERE user_id IS NULL AND decided_at IS NULL"
+)
+"""The open rows that name no person - the platform's token files - for the platform's operators
+(`access_pending_open`: only the open rows are read)."""
 
 
 @dataclass(frozen=True)
@@ -214,16 +220,24 @@ def credential(
     _write(connection, effects, CREDENTIAL, [subject], trigger, at, user, kind, record, removed)
 
 
-def open_count(connection: Connection, user: UUID) -> dict[str, Any]:
+def _counted(row: Any) -> dict[str, Any]:
+    found = cast(tuple[int, datetime | None, int], row)
+    return {
+        "pending": int(found[0]),
+        "oldest_requested_at": None if found[1] is None else format_time(found[1]),
+        "failed": int(found[2]),
+    }
+
+
+def open_count(connection: Connection, user: UUID, *, platform: bool = False) -> dict[str, Any]:
     """`access_decisions` of `GET /v1/me`: how many decisions that concern the person's live sessions are still open,
     the time of the oldest one's change (null while none is open) and how many of them failed and wait for their
-    next try."""
-    row = cast(tuple[int, datetime | None, int], connection.execute(_COUNT, (user,)).fetchone())
-    return {
-        "pending": int(row[0]),
-        "oldest_requested_at": None if row[1] is None else format_time(row[1]),
-        "failed": int(row[2]),
-    }
+    next try; for a person with a platform role (`platform`) also `platform`, the same of the rows that name no
+    person - the decisions after the readings of the platform's token files."""
+    found = _counted(connection.execute(_COUNT, (user,)).fetchone())
+    if platform:
+        found["platform"] = _counted(connection.execute(_PLATFORM_COUNT).fetchone())
+    return found
 
 
 def asked(connection: Connection, row: Pending, now: datetime, config: Any, verified: access.Pass) -> list[UUID]:
