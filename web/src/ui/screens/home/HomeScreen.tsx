@@ -82,10 +82,11 @@ export function HomeScreen() {
   const directory = useDirectory(org, state !== null);
   const { app } = useAppEnv();
   const across = useStore((store) => store.attention.across, app.store);
-  // The store keeps an org's counters while its start page is closed, and only an open start page reads them again: the
-  // counters the page opens on may be of an earlier visit, of before the org's first task. "No task yet" therefore
-  // counts only on counters read during this visit – the org's first counters, or any answer newer than the one the
-  // page opened on – so "New task" never opens on a stale "none" and closes again under the user once the hub answers.
+  // The store keeps an org's counters between reads: the counters the page opens on are those of the last answer, which
+  // may be of before the org's first task (a task sent since has not been counted by any answer yet). "No task yet"
+  // therefore counts only on counters read during this visit – the org's first counters, or any answer newer than the
+  // one the page opened on – so "New task" never opens on a stale "none" and closes again under the user once the hub
+  // answers.
   const opened = useMemo(() => app.store.getState().attention.summaries[org], [app, org]);
   const fresh = useStore((store) => store.attention.summaries[org] !== opened, app.store);
   const none = useStore(
@@ -114,6 +115,15 @@ export function HomeScreen() {
   }, [app, subscriptions.rows]);
   const [chosen, setChosen] = useState<string | null>(null);
   const [chips, setChips] = useState(false);
+  // the route keeps this page when another org is opened (`/o/A` -> `/o/B`): what the person did with the composer of
+  // one org – used it, chose a workgroup, opened the suggestions – is not carried into the next org's page
+  const [shownOrg, setShownOrg] = useState(org);
+  if (shownOrg !== org) {
+    setShownOrg(org);
+    setUsed(false);
+    setChosen(null);
+    setChips(false);
+  }
   const [search, setSearch] = useSearchParams();
   const by: GroupBy = search.get('by') === 'person' ? 'person' : 'situation';
   const show = shownTile(search.get('show'));
