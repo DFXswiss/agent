@@ -651,15 +651,15 @@ describe('review findings of the merged head 1349635', () => {
     t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => ({ grants: [], cut: false }));
     t.client.on(`GET /v1/orgs/${t.org}/merge-freeze`, () => ({ frozen: false, set_by: null, set_at: null }));
     inProviders(t, <MergeGrantsSection org={t.org} wg={t.wg} manage candidates={[first, second]} />);
-    const select = await screen.findByLabelText('Person');
-    const options = within(select)
-      .getAllByRole('option')
-      .map((option) => option.textContent);
-    expect(options).toHaveLength(2);
-    expect(new Set(options).size).toBe(2);
-    expect(options[0]).toContain('Name not known yet');
-    expect(options[0]).toContain(first);
-    expect(options[1]).toContain(second);
+    await screen.findAllByTestId('merge.grants.person.choice');
+    const names = within(screen.getByTestId('merge.grants.person'))
+      .getAllByRole('radio')
+      .map((radio) => radio.closest('label')!.textContent);
+    expect(names).toHaveLength(2);
+    expect(new Set(names).size).toBe(2);
+    expect(names[0]).toContain('Name not known yet');
+    expect(names[0]).toContain(first);
+    expect(names[1]).toContain(second);
   });
 });
 
@@ -696,8 +696,11 @@ describe('merge grants', () => {
     ...changes,
   });
 
-  const renderGrants = (t: TaskWorld, manage: boolean) =>
-    inProviders(t, <MergeGrantsSection org={t.org} wg={t.wg} manage={manage} candidates={[t.me.id]} />);
+  const renderGrants = (t: TaskWorld, manage: boolean, candidates: readonly string[] = [t.me.id]) =>
+    inProviders(t, <MergeGrantsSection org={t.org} wg={t.wg} manage={manage} candidates={candidates} />);
+
+  const others = (count: number): string[] =>
+    Array.from({ length: count }, (_, index) => `0193002d-0000-7000-8000-0000000002${String(index).padStart(2, '0')}`);
 
   const thawed = { frozen: false, set_by: null, set_at: null };
 
@@ -790,6 +793,59 @@ describe('merge grants', () => {
     fireEvent.click(screen.getByTestId('merge.grants.save'));
     await waitFor(() => expect(t.client.of(`POST /v1/workgroups/${t.wg}/merge-grants`)).toHaveLength(1));
     expect(screen.getByTestId('merge.grants.action_failed')).toHaveAttribute('data-code', 'forbidden');
+  });
+
+  it('chooses the person of a grant in the searchable picker', async () => {
+    const t = await taskWorld();
+    const [other] = others(1) as [string];
+    t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => ({ grants: [], cut: false }));
+    t.client.on(`GET /v1/orgs/${t.org}/merge-freeze`, () => thawed);
+    t.client.on(`POST /v1/workgroups/${t.wg}/merge-grants`, (body) => grant(t, { ...(body as object) }));
+    renderGrants(t, true, [t.me.id, other]);
+    const choices = await screen.findAllByTestId('merge.grants.person.choice');
+    expect(choices).toHaveLength(2);
+    expect(choices[0]).toBeChecked();
+    // a few persons: no search field
+    expect(screen.queryByTestId('merge.grants.person.search')).toBeNull();
+    fireEvent.click(choices[1]!);
+    expect(screen.getAllByTestId('merge.grants.person.choice')[1]).toBeChecked();
+    fireEvent.change(screen.getByLabelText('Repository (owner/name)'), { target: { value: 'DFXswiss/agent' } });
+    fireEvent.click(screen.getByTestId('merge.grants.save'));
+    await waitFor(() => expect(t.client.of(`POST /v1/workgroups/${t.wg}/merge-grants`)).toHaveLength(1));
+    expect(t.client.of(`POST /v1/workgroups/${t.wg}/merge-grants`)[0]!.body).toMatchObject({ person_id: other });
+  });
+
+  it('searches many persons, keeps a choice the search hides, and sends nothing without a person', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => ({ grants: [], cut: false }));
+    t.client.on(`GET /v1/orgs/${t.org}/merge-freeze`, () => thawed);
+    const { unmount } = renderGrants(t, true, others(25));
+    expect(await screen.findAllByTestId('merge.grants.person.choice')).toHaveLength(20);
+    expect(screen.getByTestId('merge.grants.person.more')).toHaveTextContent('Showing 20 of 25');
+    fireEvent.click(screen.getAllByTestId('merge.grants.person.choice')[3]!);
+    const search = screen.getByTestId('merge.grants.person.search');
+    expect(search).toHaveAccessibleName('Search persons');
+    fireEvent.change(search, { target: { value: 'no such person' } });
+    expect(screen.queryAllByTestId('merge.grants.person.choice')).toHaveLength(0);
+    expect(screen.getByTestId('merge.grants.person.none')).toBeVisible();
+    // the search finds a person without a known name by the ID beside the words
+    fireEvent.change(search, { target: { value: '0193002d-0000-7000-8000-0000000002' } });
+    expect(screen.getAllByTestId('merge.grants.person.choice')[3]).toBeChecked();
+    // Enter in the search field never submits the grant form, also with a valid repository
+    fireEvent.change(screen.getByLabelText('Repository (owner/name)'), { target: { value: 'DFXswiss/agent' } });
+    expect(screen.getByTestId('merge.grants.save')).toBeEnabled();
+    expect(fireEvent.keyDown(search, { key: 'Enter' })).toBe(false);
+    // another key, and Enter outside the search field, keep their default
+    expect(fireEvent.keyDown(search, { key: 'a' })).toBe(true);
+    expect(fireEvent.keyDown(screen.getAllByTestId('merge.grants.person.choice')[3]!, { key: 'Enter' })).toBe(true);
+    expect(t.client.of(`POST /v1/workgroups/${t.wg}/merge-grants`)).toHaveLength(0);
+    unmount();
+    renderGrants(t, true, []);
+    expect(await screen.findByTestId('merge.grants.person.none')).toBeVisible();
+    fireEvent.change(screen.getByLabelText('Repository (owner/name)'), { target: { value: 'DFXswiss/agent' } });
+    expect(screen.getByTestId('merge.grants.save')).toBeDisabled();
+    fireEvent.click(screen.getByTestId('merge.grants.save'));
+    expect(t.client.of(`POST /v1/workgroups/${t.wg}/merge-grants`)).toHaveLength(0);
   });
 
   it('freezes and thaws, and sends no text with the freeze', async () => {
