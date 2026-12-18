@@ -871,6 +871,8 @@ def test_the_bump_columns_are_a_seventh_argument_only_where_a_table_has_some() -
         # ADR-1316 P5: a build of the facts of auto-merge that changes nothing but its times
         # (20261215213012_core_pull_facts)
         "core_pull_facts",
+        # WORK-START: a poll that only renews the lease or moves the retry time (20261218024906_work_start_history)
+        "work_start",
     }
 
 
