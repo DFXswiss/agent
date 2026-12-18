@@ -1,4 +1,4 @@
--- 20261218192546_merge_request_enqueued: the time the executor put a merge request into its base's merge queue (ADR-1660 section 4)
+-- 20261218192545_merge_request_enqueued: the time the executor put a merge request into its base's merge queue (ADR-1660 section 4)
 -- requires: 20261218170000_merge_requests
 --
 -- A base that requires GitHub's merge queue (ADR-1471) refuses the direct merge; the executor then enqueues the pull

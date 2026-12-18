@@ -73,6 +73,8 @@ ENQUEUED = "enqueued"
 without an attempt (module docstring, "In the merge queue")."""
 RECHECK_SECONDS = 60
 """How long an enqueued request waits between two looks at GitHub's merge queue, unless a cancel was asked."""
+READ_FAILED = "read_failed"
+"""The reason of a retried request whose read of GitHub keeps failing (`_unread`)."""
 UNWRITTEN = "writer_unavailable"
 """The reason of a request the writer could not even begin (its token did not come): back without an attempt."""
 _EXPIRED = (
@@ -249,7 +251,7 @@ def _running(connection: Connection, row: tuple[Any, ...], now: datetime) -> tup
 def _claim(pool: Pool, now: datetime, org: UUID, repo: str, base: str) -> tuple[Any, ...] | None:
     """Claim the oldest queued request of one base of an organization (module docstring), None when none may run. A
     request that waits in the merge queue is only looked at: it stays `queued`, and only its `looked_at` moves - a bump
-    column of its row history, so waiting adds no version (migration `20261218192546_merge_request_enqueued`)."""
+    column of its row history, so waiting adds no version (migration `20261218192545_merge_request_enqueued`)."""
     with pool.connection() as connection, connection.transaction():
         if not _lock_base(connection, org, repo, base):
             return None
@@ -415,9 +417,7 @@ def _taken(
         return _merged(pool, clock, taken, sha)
     if reason is not None:
         return _out_of_queue(pool, clock, taken, writer, reason)
-    left = _left_queue(pool, clock, taken)
-    if left is None:
-        return "lost"  # pragma: no cover - the claim was taken just now in this pass
+    left = cast(tuple[Any, ...], _left_queue(pool, clock, taken))  # the claim was taken just now in this pass
     return _run(pool, clock, left, assessor, writer)
 
 
@@ -442,10 +442,34 @@ def _out_of_queue(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...
 def _retried(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], writer: Writer) -> str | None:
     """A request after an unclear answer or a lost lease: never a second write of a done merge - `merged` when GitHub
     merged it at the pinned head, `failed` once its attempts ran out, None when it may be tried again."""
-    sha = writer.merged_at(pinned(row))
+    try:
+        sha = writer.merged_at(pinned(row))
+    except WriterError:  # GitHub does not answer the read (the App cannot see the repository, for example)
+        return _unread(pool, clock, row)
     if sha is not None:
         return _merged(pool, clock, row, sha)
     return _exhausted(pool, clock, row) if int(row[ATTEMPTS]) >= MAX_ATTEMPTS else None
+
+
+def _unread(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) -> str:
+    """A retried request whose read of GitHub fails (`_retried`): never written blindly, and never held without end -
+    a cancel ends it, after `MAX_ATTEMPTS` it ends `failed` (`read_failed`), else it waits `RECHECK_SECONDS`."""
+    with pool.connection() as connection, connection.transaction():
+        now = clock()
+        if row[CANCEL]:
+            ended = _end(connection, row, "cancelled", "cancelled", now)
+            return "cancelled" if ended else "lost"
+        if int(row[ATTEMPTS]) >= MAX_ATTEMPTS:
+            return "read_failed" if _end(connection, row, "failed", READ_FAILED, now) else "lost"
+        done = _update(
+            connection,
+            row,
+            "state = 'queued', reason = %s, lease_until = NULL, claim_id = NULL, updated_at = %s, looked_at = %s",
+            (READ_FAILED, now, now),
+        )
+        if done is not None:
+            requests.audit(connection, done, "requeued", now=now, actor=None)
+    return "lost" if done is None else READ_FAILED
 
 
 def _run(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], assessor: Assessor, writer: Writer) -> str:
@@ -479,7 +503,7 @@ def _record(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], wri
     none)."""
     if written.outcome == "merged" and written.merge_sha is not None:
         return _merged(pool, clock, row, written.merge_sha)
-    if written.outcome == "refused":
+    if written.outcome == "refused" and int(row[ATTEMPTS]) > 0:  # only an earlier write of it can have merged it
         sha = writer.merged_at(pinned(row))
         if sha is not None:
             return _merged(pool, clock, row, sha)

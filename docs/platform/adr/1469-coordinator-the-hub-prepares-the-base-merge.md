@@ -6,7 +6,7 @@ Status: Proposed (2026-12-17); amends [ADR-1417](1417-coordinator-mode-the-pull-
 - Deviates from DESIGN.md: no
 - Summary: For a task in the working mode `coordinator` whose head GitHub reports as conflicting, the hub's reader lists the files both sides changed since the merge base, and the conflict job names them with the steps that avoid the refusals measured in 30 days.
   A merge the list predicts as clean gets a job without resolution and without tests.
-  A clean merge without any model turn is not possible today, because the hub holds no GitHub write credential (section "The gap").
+  A clean merge without any model turn is not possible today, because the hub's only GitHub write credential is its merge App, which writes only merges (section "The gap").
   The option has its own switch, `coordinator_base_merge` in `src/agent_hub/features.json`.
 
 (Numbered after its pull request, `adr/README.md`.)

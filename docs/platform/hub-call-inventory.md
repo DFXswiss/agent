@@ -442,12 +442,15 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - On `develop` 2c4f35f the request took 13.6 ms beside a pass over 21 links, 34.7 ms over 101 and 118.9 and 127.5 ms over 401 (its `FOR KEY SHARE` 106.9 and 116.8 ms).
 - With #1669, where each link is a transaction of its own, 10.4, 11.3, 14.1 and 11.9 ms, and in `tests/platform/hub/contexts/test_untold_pass_timing.py` (401 links, five passes) slowest 8.6 and 11.0 ms in two runs, no `hub.statement` line.
 - Repair of that lock wait: #1669 (open on 2026-12-18); the pass itself takes longer (616 to 637 ms over 401 links instead of 124 to 134 ms), outside any request.
-- A fix-order outcome or a setting that changes nothing (#1679): a repeated `handed`, any outcome of an order that is no longer open and the setting a pull request has already took the pull request's decision row and the order `FOR UPDATE`, a write of the transaction, so their commit waited for one flush of the write-ahead log although nothing changed; #1679 answers them from a read without a lock.
-- Measured by #1679 at the hub (the timer of the auto-fix timing test) at its volume, 200 requests per cell after 20, on a work VM with 4 cores, PostgreSQL 16 on a device-mapper `delay` device (3 ms per write, 10 ms per flush: a synchronous commit 13 ms) and on the VM's own disk; slowest, p99 and median in ms, then transactions with a write per request (the replay nonce's, which waits for no flush, included), statements and the time of the request's COMMITs (median).
+- A fix-order outcome or a setting that changes nothing (#1679): a repeated `handed`, any outcome of an order that is no longer open and the setting a pull request has already took the pull request's decision row and the order `FOR UPDATE`, a write of the transaction, so their commit waited for one flush of the write-ahead log although nothing changed;
+  #1679 answers them from a read without a lock.
+- Measured by #1679 at the hub (the timer of the auto-fix timing test) at its volume, 200 requests per cell after 20, on a work VM with 4 cores, PostgreSQL 16 on a device-mapper `delay` device (3 ms per write, 10 ms per flush: a synchronous commit 13 ms) and on the VM's own disk;
+  slowest, p99 and median in ms, then transactions with a write per request (the replay nonce's, which waits for no flush, included), statements and the time of the request's COMMITs (median).
 - Repeated `handed` on the slow disk: 31.4, 31.1, 19.1 before, 6.1, 6.0, 3.7 after; 2 transactions with a write before, 1 after (the nonce's); 21 statements before, 16 after; COMMITs 13.8 ms before, 0.19 ms after; on the own disk 7.1, 7.0, 4.9 before, 5.2, 5.1, 3.7 after.
 - `taken` of an order that is no longer open on the slow disk: 29.7, 29.3, 18.6 before, 4.7, 4.6, 3.4 after; on the own disk 7.6, 6.7, 5.0 before, 5.0, 4.7, 3.0 after; the same transactions and statements as the repeated `handed`.
 - `PUT .../auto-fix` with the setting it has on the slow disk: 38.6, 33.3, 19.1 before, 6.9, 5.7, 4.3 after; 2 transactions with a write before, 1 after; 21 statements before, 17 after; on the own disk 8.5, 8.2, 5.8 before, 5.4, 5.2, 3.9 after.
-- Unchanged by #1679, one necessary durable commit each: the first `handed` (slow disk 33.1, 32.9, 20.1 before, 30.7, 30.7, 19.0 after), a `PUT .../auto-fix` that changes the setting (95.9, 37.6, 19.1 before, 32.8, 30.0, 19.3 after; the 95.9 ms request's COMMIT took 90.7 ms, a flush of the disk) and `POST /v1/device/pr-watch`, which writes the time of every report it receives (`checked_at`, `polled_at`; 32.6, 30.8, 18.9 before, 29.7, 20.5, 18.1 after).
+- Unchanged by #1679, one necessary durable commit each: the first `handed` (slow disk 33.1, 32.9, 20.1 before, 30.7, 30.7, 19.0 after), a `PUT .../auto-fix` that changes the setting (95.9, 37.6, 19.1 before, 32.8, 30.0, 19.3 after;
+  the 95.9 ms request's COMMIT took 90.7 ms, a flush of the disk) and `POST /v1/device/pr-watch`, which writes the time of every report it receives (`checked_at`, `polled_at`; 32.6, 30.8, 18.9 before, 29.7, 20.5, 18.1 after).
 
 ### V18
 
@@ -940,6 +943,9 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Volume: the core pull requests' timing scene (50 repositories with 1,000 pull requests each, about 303,000 task links), 1,000 pull requests of `dfxswiss/agent` linked to the measured task, 100,401 merge requests (98,000 of other workgroups, 500 live of the measured one) and 10,298 merge grants (10,000 of other workgroups).
 - Measured: 2026-12-18 by #1660 at the hub, from the request handed to the application to the last byte, in the test `tests/platform/hub/merging/test_merging_timing.py` on a work VM with 4 cores and PostgreSQL 16.
 - Since #1687 the writes of grants and the freeze also check the merge manager, and the two reads answer `can_manage`; the same test on #1687's head, on a work VM with 2 cores: slowest 11.3 ms (a new grant), every other route at most 7.7 ms.
+- Since #1682 a new request is pinned to `mergepolicy.engine.VERSION`, writes the index `merge_request_next`, and a cancel of a request that waits in its base's merge queue marks it; the same test on #1682's head on a work VM with 4 cores, slowest / p99 / median in ms over 200 requests after 20 warm ones.
+- `GET .../merge-requests` 16.1 / 14.9 / 4.8; a new request 4.5 / 3.8 / 3.1; its repetition 2.6 / 2.6 / 2.3; the cancel of a queued request 3.8 / 3.5 / 2.9; the cancel of an enqueued request 7.9 / 5.6 / 2.8.
+- `GET .../merge-grants` 3.7 / 3.4 / 3.0; a new grant 4.0 / 3.4 / 2.9; the same grant again 2.8 / 2.8 / 2.3; a revoke 3.4 / 3.4 / 2.8; `GET` and `PUT` of the freeze 2.5 / 2.3 / 1.9 and 4.7 / 3.9 / 3.0.
 
 ### M51
 

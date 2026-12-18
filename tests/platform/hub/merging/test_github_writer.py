@@ -348,3 +348,11 @@ def test_the_merge_app_is_configured_by_its_own_three_variables() -> None:
             {MERGE_APP_ID: "11", MERGE_APP_INSTALLATION_ID: "22", MERGE_APP_KEY: "bm9wZQ=="},
             (MERGE_APP_ID, MERGE_APP_INSTALLATION_ID, MERGE_APP_KEY),
         )
+
+
+@pytest.mark.parametrize("status", [405, 409])
+def test_a_moved_base_is_unclear_not_refused(status: int) -> None:
+    github = GitHub()
+    github.on("PUT", MERGE, httpx.Response(status, json={"message": "Base branch was modified. Review and try again."}))
+    found = writer(github).merge(REQUEST, "squash")
+    assert (found.outcome, found.code) == ("unclear", "base_moved")

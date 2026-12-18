@@ -30,7 +30,7 @@ His words: "macht das alles sinn? falls ja dann go".
 - GitHub's merge queue builds the merge result on a branch of its own, `gh-readonly-queue/develop/pr-<n>-<sha>`, sends the event `merge_group` to the workflows there, and merges into `develop` only when every check the ruleset requires passed on that branch.
   GitHub sends `merge_group` only where a ruleset of the base requires a merge queue.
 - Today the hub decides auto-merge and the watching device carries out its merge call with the merge account (`PUT /repos/{r}/pulls/{n}/merge`, ADR-695 §10).
-  The hub carries out merges itself only once it holds a write credential (work package P6 of [ADR-1316](1316-hub-work-runs-only-on-the-hub.md), the owner's open decision D-1).
+  The hub carries out merges itself only once it holds a write credential (work package P6 of [ADR-1316](1316-hub-work-runs-only-on-the-hub.md); the owner decided D-1 for it on 2026-12-18, and [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 4 enqueues).
 
 ## Decision
 
@@ -58,7 +58,7 @@ His words: "macht das alles sinn? falls ja dann go".
   A person then puts the finished pull request into the queue ("Merge when ready", or `gh pr merge <n> --squash`).
 - No new reason, route, table, migration or runner version: the hub's rules read (`GET /repos/{r}/rules/branches/{base}`) already brings the rule.
 - `github.merge` of a session calls the same merge call on the device; GitHub refuses it on such a base, and the operation reports GitHub's refusal.
-- The hub enqueues by itself (`enqueuePullRequest` with `expectedHeadOid`) only once it carries out merges itself (P6 of ADR-1316, after the owner's decision D-1).
+- The hub enqueues by itself (`enqueuePullRequest` with `expectedHeadOid`) once it carries out merges itself (P6 of ADR-1316, D-1 decided on 2026-12-18; the executor of ADR-1660 section 4).
   Building it on the device now would add coordination to the device, which E-88 forbids.
 
 ### 4. What stays
@@ -77,7 +77,7 @@ The order:
 3. The next finished pull request goes into the queue with "Merge when ready"; its run of `check` on `gh-readonly-queue/develop/...` shows that the queue works.
 
 The owner creates the ruleset of step 2 only when ADR-1458 section 4 step 1 holds: once the hub's merge enqueues the pull requests it merges by itself.
-That merge is the hub's own merge of P6 of [ADR-1316](1316-hub-work-runs-only-on-the-hub.md), after the open decision D-1 (the hub's own GitHub write credential), since the device never enqueues (section 3, E-88).
+That merge is the hub's own merge of P6 of [ADR-1316](1316-hub-work-runs-only-on-the-hub.md), with the hub's merge App of D-1 (decided by the owner on 2026-12-18, ADR-1660 section 4), since the device never enqueues (section 3, E-88).
 The queue is a ruleset of its own, not a change of the existing ruleset of `develop` (ID 21100948, which ADR-1458 section 4 step 2 named): disabling it leaves that ruleset as it is.
 Should the ruleset be on earlier, section 3 keeps the hub from merge calls GitHub would refuse, and those pull requests wait for a person's "Merge when ready".
 
@@ -139,12 +139,12 @@ With the ruleset disabled, GitHub sends no `merge_group`, the rules read brings 
 
 - `develop` gets only merge results whose `check` passed, one at a time; a pull request that would break `develop` with the ones before it leaves the queue instead.
 - A pull request waits for one run of `check` (a few minutes) in the queue after it is finished.
-- The pull requests the hub merges by their class (ADR-1276) wait for a person's "Merge when ready" while the queue is on, until P6 lets the hub enqueue them.
+- The pull requests the hub merges by their class (ADR-1276) wait for a person's "Merge when ready" while the queue is on, until the hub's executor of ADR-1660 runs with its merge App and enqueues them (P6).
 - The push run of `develop` checks the merged commit again; removing that second run is a later, separate change.
 
 ## Alternatives considered
 
 - **Batching** (several entries per group): faster under load, but a red group hides which pull request broke it; the owner's item names no batching.
 - **A bypass of the queue for the merge account**: the hub's merges would keep their speed, but they would skip the check of the merge result, which this decision is about.
-- **The device enqueues the hub's merge**: forbidden by E-88 ([ADR-1316](1316-hub-work-runs-only-on-the-hub.md)); it waits for P6.
+- **The device enqueues the hub's merge**: forbidden by E-88 ([ADR-1316](1316-hub-work-runs-only-on-the-hub.md)); the hub enqueues itself (ADR-1660 section 4).
 - **`static` as a second required check**: the gate starts it only for its paths, so a pull request without them could never enter the queue.

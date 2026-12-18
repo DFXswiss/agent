@@ -120,14 +120,28 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
             (hub.clock(), hub.clock(), number),
         )
 
-    def queue_one() -> None:
+    def queue_one(enqueued: bool = False) -> None:
         end_live(CANCELLED)
         ident = uuid7()
+        at = hub.clock() if enqueued else None
         owner.execute(
             "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id,"
-            " origin, grant_id, idempotency_key, state, created_at, updated_at) VALUES (%s, %s, %s, 'dfxswiss/agent',"
-            " %s, 'develop', %s, 'user', %s, 'api', %s, %s, 'queued', %s, %s)",
-            (ident, org, wg, CANCELLED, HEAD, scene_.admin.id, own["id"], f"queued-{ident}", hub.clock(), hub.clock()),
+            " origin, grant_id, idempotency_key, state, created_at, updated_at, enqueued_at, looked_at) VALUES (%s, %s,"
+            " %s, 'dfxswiss/agent', %s, 'develop', %s, 'user', %s, 'api', %s, %s, 'queued', %s, %s, %s, %s)",
+            (
+                ident,
+                org,
+                wg,
+                CANCELLED,
+                HEAD,
+                scene_.admin.id,
+                own["id"],
+                f"queued-{ident}",
+                hub.clock(),
+                hub.clock(),
+                at,
+                at,
+            ),
         )
         fresh.append(ident)
 
@@ -184,6 +198,9 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
         "POST /v1/workgroups/{wg}/merge-requests/{request}/cancel": ticked(
             lambda: ok(admin.post(f"{requests_path}/{fresh[-1]}/cancel", json={}))
         ),
+        "POST /v1/workgroups/{wg}/merge-requests/{request}/cancel (enqueued)": ticked(
+            lambda: ok(admin.post(f"{requests_path}/{fresh[-1]}/cancel", json={}))
+        ),
         "GET /v1/workgroups/{wg}/merge-grants": ticked(lambda: ok(reader.get(grants_path))),
         "POST /v1/workgroups/{wg}/merge-grants (new)": ticked(lambda: ok(admin.post(grants_path, json=timed))),
         "POST /v1/workgroups/{wg}/merge-grants (unchanged)": ticked(lambda: ok(admin.post(grants_path, json=timed))),
@@ -196,6 +213,7 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
     bench.resets = {
         "POST /v1/workgroups/{wg}/merge-requests (new)": lambda: end_live(MEASURED),
         "POST /v1/workgroups/{wg}/merge-requests/{request}/cancel": queue_one,
+        "POST /v1/workgroups/{wg}/merge-requests/{request}/cancel (enqueued)": lambda: queue_one(enqueued=True),
         "POST /v1/workgroups/{wg}/merge-grants (new)": revoke_timed,
         "POST /v1/workgroups/{wg}/merge-grants/{grant}/revoke": grant_one,
         "PUT /v1/orgs/{org}/merge-freeze": thaw,

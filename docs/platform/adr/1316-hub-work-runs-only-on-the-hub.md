@@ -31,7 +31,7 @@ Amends:
 - [ADR-820](820-a-device-decides-nothing.md): its split "the hub decides, the device carries out" no longer holds for coordination (section 7).
 - [ADR-538](538-a-runner-is-only-hardware.md) §1 and §6: a runner device takes orders only for the three kinds of execution; the branch keeper's round that §6 keeps on the runner moves to the hub.
 - [ADR-695](695-auto-merge-per-task-and-pull-request.md) §5 and §10: the hub merges itself; "the watching device carries the merge out" is replaced.
-- [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md): the hub's state of the pull requests becomes the source of coordination; whether the hub holds a second App that writes is the open decision D-1.
+- [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md): the hub's state of the pull requests becomes the source of coordination; the hub's second App that writes is its merge App of D-1, decided by the owner on 2026-12-18 for the merge.
 
 ## Context
 

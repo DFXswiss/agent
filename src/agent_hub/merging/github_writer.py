@@ -38,13 +38,22 @@ from typing import Any
 import httpx
 
 from agent_hub.merging.policy import ANSWER_SECONDS, Pinned, Written
-from agent_hub.pulls.github_app import API_URL, API_VERSION, AppCredentials, app_jwt
+from agent_hub.pulls.github_app import (
+    API_URL,
+    API_VERSION,
+    TIMEOUT_SECONDS,
+    TOKEN_EXPIRY_MARGIN_SECONDS,
+    TOKEN_RENEW_SECONDS,
+    AppCredentials,
+    app_jwt,
+)
 
 USER_AGENT = "agent-hub-merge"
-TIMEOUT_SECONDS = 20.0
-"""The bound of one call to GitHub, below `policy.ANSWER_SECONDS`."""
-TOKEN_RENEW_SECONDS = 50 * 60
-TOKEN_MARGIN_SECONDS = 5 * 60
+TOKEN_MARGIN_SECONDS = TOKEN_EXPIRY_MARGIN_SECONDS
+"""The bound of one call (`TIMEOUT_SECONDS`, below `policy.ANSWER_SECONDS`) and the renewal of a token are the
+reader's own (`pulls.github_app`): the same GitHub, the same installation tokens."""
+BASE_MOVED = "base branch was modified"
+"""The words of GitHub's refusal of a merge whose base moved meanwhile: a second try may pass, so it is unclear."""
 SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 REFUSED = frozenset({403, 404, 405, 409, 422})
 """The answers of the merge call that are GitHub's refusal of exactly this merge."""
@@ -139,13 +148,14 @@ class AppWriter:
 
     def _call(self, method: str, path: str, *, headers: dict[str, str] | None = None, **options: Any) -> httpx.Response:
         """One call with the installation token; a 401 drops the token and asks once more, with the same headers."""
-        for attempt in (1, 2):
-            sent = {"Authorization": f"token {self._token_value()}", **(headers or {})}
-            answer = self._client.request(method, path, headers=sent, **options)
-            if answer.status_code != 401 or attempt == 2:
-                return answer
+        answer = self._client.request(method, path, headers=self._sent(headers), **options)
+        if answer.status_code == 401:
             self._token = None
-        raise AssertionError("unreachable")  # pragma: no cover
+            answer = self._client.request(method, path, headers=self._sent(headers), **options)
+        return answer
+
+    def _sent(self, headers: dict[str, str] | None) -> dict[str, str]:
+        return {"Authorization": f"token {self._token_value()}", **(headers or {})}
 
     def _read(self, method: str, path: str) -> httpx.Response:
         """A read: its answer, `WriterError` for a failed call or one other than `200` (a `404` too)."""
@@ -240,6 +250,8 @@ class AppWriter:
             return self._enqueue(request)
         if status == 403 and _rate_limited(answer):
             return Written("unclear", code="rate_limited")
+        if status in (405, 409) and BASE_MOVED in str(_json_or_empty(answer).get("message", "")).lower():
+            return Written("unclear", code="base_moved")
         return Written("refused" if status in REFUSED else "unclear", code=f"http_{status}")
 
     def _enqueue(self, request: Pinned) -> Written:
