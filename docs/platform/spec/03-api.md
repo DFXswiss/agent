@@ -3092,8 +3092,9 @@ answered request never links again.
 Wrong codes are counted per Telegram account: an account's
 fifth wrong code bars that account from the request and never ends it, so a stranger cannot end the user's link.
 The
-user's own agent sends the same request (`agent-platform telegram link`); the hosted orchestrator's agent cannot
-(`POST /v1/device-requests` is not one of its writes).
+user's own agent sends the same request (`agent-platform telegram link`), and since ADR-1528 so does the hosted
+orchestrator's agent for its user, signing the envelope as itself: the request is stored as the user's, in the user's
+slot.
 Such a request expires after 10 minutes.
 Its one follow-up is
 `{cancel: true}` (the web's "Close" while the request is open): the device drops the open link, so the code links

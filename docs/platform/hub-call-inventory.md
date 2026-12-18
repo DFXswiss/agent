@@ -26,9 +26,12 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 
 - Routes: 549 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
 - Measured per request: 79 rows - 27 with a violation (two of them, `POST /v1/device/outbox` and `POST /v1/device/pr-watch`, also open calls) and 52 held (two of them, `GET /v1/device/pull` and `GET /{rest:path}`, also open calls; section [Held](#held)).
+- Partly measured: 23 rows (since #1568: the eight rows of [P8](#p8), two of them, `POST /v1/me/host/poll` and `POST /v1/orgs/{org}/log`, also open calls).
+- Not measured: 330 rows besides the 116 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - Partly measured: 14 rows.
 - Not measured: 338 rows besides the 118 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - These counts are the rows of the section [Routes](#routes) by their state, recounted by #1495 after its merge of `develop` 6eb2d9b (#1507, #1524, #1527, #1535, #1393, #1516 and #1536 had counted them before, #1393 with 534 rows; earlier, several blocks of counts written by different pull requests stood here side by side).
+- #1568 recounted them from the route table after its merge of `develop` 942695a, with its eight rows.
 - How these counts came about: since #1382 P3 became M8 and M6 became the violation V12 on run 9 of its volume test, since #1437 the violation V15 of #1415 became M32, since #1433 three merge-order routes hold, since #1447 M7 became the violation [V16](#v16), since #1499 six routes are the violation [V17](#v17), since #1508 two routes hold.
 - Since #1395: `GET /v1/me/github-identities` holds as [M25](#m25).
 - Since #1433: the three merge-order routes `/v1/workgroups/{wg}/merge-orders` hold as [M34](#m34) to [M36](#m36).
@@ -46,6 +49,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1587: the page `/o/{org}/open-pulls/all`, the sub-page of the full table of the open pull request overview, is not measured (counted above); the answer of [M41](#m41) gained two figures from the same rows, with no further statement, and #1587 measured it again (p95 5.6 ms, slowest 9.2 ms).
 - Since #1495: its new route `POST /v1/me/telegram/test` holds as [M45](#m45) (counted above; #1507, #1527, #1516 and #1536 had taken the IDs M37, M40, M41 to M43 and M44 first), and [P4](#p4) carries its figures with the dead-man messages and the restart prompts.
 - Since #1575: the new route `GET /v1/health/subscriptions` holds as [M46](#m46) (counted above; #1495 had taken M45 first).
+- Since #1568: the routes ADR-1528 opened to the hosted orchestrator and the four writes of the laptop bridge are partly measured as [P8](#p8), at the volume scene before and after.
 - Statements: 10 known reads without a fitting index ([Statements](#statements)): 9 of hub.audit, suspected, not measured; 1 of hub.notification ([A10](#a10)), measured on a small scene.
 - The newest entries: #1417 and #1419 [M10](#m10), M11 (now [V18](#v18)) and [M12](#m12), #1415 [M16](#m16) to [M21](#m21), #1437 [M32](#m32) (the violation V15 of #1415, repaired), #1397 [M22](#m22) to [M24](#m24) (their IDs since #1438), #1384 M30 (now V19) and [M31](#m31) (renumbered by #1446 and before by #1440), #1394 [M26](#m26), #1478 the light check of [M31](#m31).
 
@@ -964,6 +968,30 @@ There is no P3 since #1382: its call `GET /v1/me/host` was measured at a volume 
 - Run 8 of [M27](#m27) (the served hub, 100,000 tasks in the topic, on 9f34435), 500 requests each: the change to Kanban that settles a planned sprint of 50 tasks (5 of them unread) 20.8, 33.7, 41.8 ms; the change back to Scrum 4.3, 7.9, 21.9 ms; none over 100 ms.
 - The route's other cases (a board's columns, swimlane and unit) are not measured here, so the call is partly measured.
 
+### P8
+
+- Calls: the routes ADR-1528 (#1528) opened to the hosted orchestrator and the four writes of the laptop bridge whose refusal #1568 moved from the gate to the handler, each in the cases named below, for the person and for an agent paired to a session whose task is the hosted orchestrator's.
+- Volume: the volume scene of `tests/platform/hub/volume/scene.py`, as `test_hub_calls_at_volume.py` builds it: 1,625 tasks, 12,036,018 audit rows, 5,385,500 session transitions, 5,295,875 task transitions, 2,642,256 events, 22,750 sessions, 15.8 GB, vacuumed and analyzed with its unvacuumed tail.
+- On the scene: a watched pull request link, a pull request of the central state for auto-fix, a monitor and the paired agents of the writer and the admin.
+- Measured: 2026-12-18 by #1568 at the hub (`agent_hub.http.timing`, from the outermost middleware to the last body byte), 20 warm requests per case and side, one side after the other on one 8-core work VM with PostgreSQL 16, each side in a scene of its own, with a measurement copied into the clones and not committed; the page cache was warm.
+- Sides: before is 191b1ac (the base of #1528) for the routes of #1528 and c09a79b (the base of #1568) for the bridge; after is 1663cd4 (#1568).
+- Figures: median and slowest in ms, statements of the slowest request; a refusal is named with its status.
+- `PUT /v1/tasks/{task}/modes/{mode}`, the mode `test`: person 6.2, 7.4 (21) before and 6.4, 7.3 (21) after; the orchestrator 403 4.6, 7.4 before and 6.6, 7.6 (23) after.
+- `DELETE /v1/tasks/{task}/modes/{mode}`, the mode `test`: person 6.1, 8.5 (19) before and 6.0, 8.1 (19) after; the orchestrator 4.6, 6.5 (21) before and 6.2, 6.9 (21) after.
+- `PUT /v1/tasks/{task}/monitor`, a pause and a resume: person 8.3, 43.8 (36; its statements 40.8 ms) before and 7.9, 11.2 (36) after; the orchestrator 9.5, 12.0 (38) before and 8.4, 9.0 (38) after.
+- `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge`, the setting `on` and `off`: person 6.5, 13.2 (19) before and 6.3, 46.1 (19; its statements 9.1 ms) after; the orchestrator 403 2.0, 3.6 before and 6.6, 8.2 (21) after.
+- `POST /v1/orgs/{org}/log`, a workgroup's creation by the admin: person 9.8, 54.6 (276) before and 9.5, 12.0 (23) after; the orchestrator 403 3.0, 3.5 before and 12.9, 22.7 (50) after.
+- `POST /v1/orgs/{org}/log`, the paired agent's batch with a `trust` entry: 403 3.1, 3.8 before and 403 4.6, 5.3 after (`orgs.append.trust_entry`, a check of the posted entries without a statement).
+- The org log's extra statements are not the route's own: every accepted append revokes the organization's session orchestrators whose session no longer fits (`agents.orchestrator.revoke_unfit` from `orgs/append.py`), and the scene's paired session fits none (`not_private`), so each accepted batch also revoked the agents the measurement had paired, 42 at once in the person's first batch before.
+- The laptop bridge's four writes for the writer's agent paired to a session, refused before by the gate (`403 forbidden`) and after by the handler's `hostbridge.service.require_personal` (`403 forbidden` `personal_agent_only`), in a run of their own on the same scene.
+- The bridge: `PUT /v1/me/host` 2.9, 4.3 (10) before and 5.2, 6.9 (16) after; `PUT /v1/workgroups/{wg}/host` 3.1, 4.5 (12) and 5.6, 6.6 (18); `POST /v1/me/host/poll` 2.9, 3.7 (10) and 5.3, 5.8 (16); `POST /v1/me/host/answer` 2.9, 3.4 (10) and 5.2, 6.9 (16).
+- The refused poll answers at once: `require_personal` runs in the first round's transaction, before the hold of 20 s; the six more statements are the handler's work up to the refusal, among them that check's read of the agent by its primary key.
+- Measured besides, in the same runs: `PUT /v1/tasks/{task}/fields` with `urgency` ([P6](#p6)): person 7.0, 8.4 (23) before and 7.0, 9.4 (23) after, the orchestrator 403 2.5, 4.9 before and 7.1, 8.8 (25) after.
+- Besides as well: `PUT .../auto-fix` ([V17](#v17)): person 4.9, 7.0 (22) before and 4.8, 6.9 (22) after, the orchestrator 403 2.2, 3.3 before and 5.6, 6.8 (22) after; `POST .../merge-orders` ([M35](#m35)) and `.../end` ([M36](#m36)) by the admin: 4.2 to 5.0 median, slowest 6.0 ms, before and after.
+- The resolver's statement alone, by `EXPLAIN ANALYZE` on copied rows (300,000 sessions, 200,000 tasks, 100,000 agents): an index scan, 0.010 to 0.016 ms before and 0.009 to 0.014 ms after the added `a.session_id IS NOT NULL`.
+- 0 of the 900 requests of this entry over 100 ms.
+- Partly measured because only these cases are: the other modes, the monitor's other changes, the link's conditions, every other batch of the org log and the bridge's paths for the personal agent tool are not.
+
 ## Findings
 
 These are listed as the owner asked; they are no calls of their own.
@@ -1342,9 +1370,9 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/me/devices` | browser | plain | holds [M38](#m38) |
 | GET | `/v1/me/github-identities` | browser | plain | holds [M25](#m25) |
 | GET | `/v1/me/host` | browser | plain | holds [M8](#m8) |
-| PUT | `/v1/me/host` | browser | plain | not measured |
-| POST | `/v1/me/host/answer` | browser | plain | not measured |
-| POST | `/v1/me/host/poll` | browser | long_poll | open, section 5 |
+| PUT | `/v1/me/host` | browser | plain | partly measured [P8](#p8) |
+| POST | `/v1/me/host/answer` | browser | plain | partly measured [P8](#p8) |
+| POST | `/v1/me/host/poll` | browser | long_poll | open, section 5; partly measured [P8](#p8) |
 | GET | `/v1/me/invitees` | browser | plain | holds [M5](#m5) |
 | GET | `/v1/me/mailboxes` | browser | plain | not measured |
 | GET | `/v1/me/model-credentials` | browser | plain | not measured |
@@ -1413,7 +1441,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/orgs/{org}/issue-types/{type_id}/archive` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/issue-types/{type_id}/unarchive` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/log` | browser | plain | not measured |
-| POST | `/v1/orgs/{org}/log` | browser | plain | open, section 5 |
+| POST | `/v1/orgs/{org}/log` | browser | plain | open, section 5; partly measured [P8](#p8) |
 | GET | `/v1/orgs/{org}/main-agents` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/market-prices` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/milestones` | browser | plain | not measured |
@@ -1551,10 +1579,10 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/tasks/{task}/mentions` | browser | plain | not measured |
 | PUT | `/v1/tasks/{task}/model` | browser | plain | not measured |
 | POST | `/v1/tasks/{task}/model-consent` | browser | plain | not measured |
-| DELETE | `/v1/tasks/{task}/modes/{mode}` | browser | plain | not measured |
-| PUT | `/v1/tasks/{task}/modes/{mode}` | browser | plain | not measured |
+| DELETE | `/v1/tasks/{task}/modes/{mode}` | browser | plain | partly measured [P8](#p8) |
+| PUT | `/v1/tasks/{task}/modes/{mode}` | browser | plain | partly measured [P8](#p8) |
 | GET | `/v1/tasks/{task}/monitor` | browser | plain | not measured |
-| PUT | `/v1/tasks/{task}/monitor` | browser | plain | not measured |
+| PUT | `/v1/tasks/{task}/monitor` | browser | plain | partly measured [P8](#p8) |
 | GET | `/v1/tasks/{task}/operations` | browser | plain | not measured |
 | DELETE | `/v1/tasks/{task}/pin` | browser | plain | not measured |
 | PUT | `/v1/tasks/{task}/pin` | browser | plain | not measured |
@@ -1597,7 +1625,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | PUT | `/v1/workgroups/{wg}/auto-merge` | browser | plain | not measured |
 | GET | `/v1/workgroups/{wg}/charges` | browser | plain | not measured |
 | GET | `/v1/workgroups/{wg}/device-candidates` | browser | plain | not measured |
-| PUT | `/v1/workgroups/{wg}/host` | browser | plain | not measured |
+| PUT | `/v1/workgroups/{wg}/host` | browser | plain | partly measured [P8](#p8) |
 | GET | `/v1/workgroups/{wg}/logs` | browser | plain | not measured |
 | PUT | `/v1/workgroups/{wg}/logs` | browser | plain | not measured |
 | GET | `/v1/workgroups/{wg}/mac-booking` | browser | plain | not measured |
@@ -1616,7 +1644,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | DELETE | `/v1/workgroups/{wg}/pr-links/{epoch}/{tag}` | browser | plain | not measured |
 | GET | `/v1/workgroups/{wg}/pr-links/{epoch}/{tag}` | browser | plain | not measured |
 | PUT | `/v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee` | browser | plain | not measured |
-| PUT | `/v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge` | browser | plain | not measured |
+| PUT | `/v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge` | browser | plain | partly measured [P8](#p8) |
 | GET | `/v1/workgroups/{wg}/tasks` | browser | plain | violation [V16](#v16) |
 | POST | `/v1/workgroups/{wg}/vms/{vm}/switch` | browser | plain | not measured |
 | GET | `/v1/wraps` | browser | plain | not measured |
