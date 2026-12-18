@@ -11,11 +11,13 @@ any org export (#1600 added the rule). This light test reads the same fact from 
 `load_migrations` (comments removed) and compares the tables that remain with the rules, so such a migration fails the
 required check of its own pull request.
 
-A table the replay does not see would pass both comparisons silently (it is neither in the replay nor in the rules),
+A relation the replay does not see would pass both comparisons silently (it is neither in the replay nor in the rules),
 so `test_the_replay_reads_every_table_statement` fails for every form the replay does not read: a `CREATE`, `DROP` or
-`ALTER ... RENAME TO` of a table that its pattern does not match (another schema, a temporary table, a table name
-built in a string), an `ALTER ... SET SCHEMA` and dynamic SQL (`EXECUTE`) that may create, drop, rename or move a table
-(`DYNAMIC_TABLE`). Such a migration then teaches the replay its form, or is written in a form it reads.
+`ALTER ... RENAME TO` of a table that its pattern does not match (another schema, a temporary or foreign table, a table
+name built in a string, a drop list it reads only in part), a view of any kind (`export_tables` compares the relations
+of `information_schema.columns`, views included), `SELECT ... INTO hub.<name>`, an `ALTER ... SET SCHEMA` and dynamic
+SQL (`EXECUTE`) that may create, drop, rename or move a table (`DYNAMIC_TABLE`). Such a migration then teaches the
+replay its form, or is written in a form it reads.
 """
 
 from __future__ import annotations
@@ -30,12 +32,39 @@ SCHEMA = r"\"?hub\"?\s*\.\s*"
 CREATE = re.compile(
     rf"\bCREATE\s+(?:UNLOGGED\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?{SCHEMA}\"?(\w+)\"?(?=[\s(])", re.IGNORECASE
 )
-DROP = re.compile(rf"\bDROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?((?:{SCHEMA}\w+\s*,\s*)*{SCHEMA}\w+)\b", re.IGNORECASE)
+QUOTED = r"\"?\w+\"?"
+DROP = re.compile(
+    rf"\bDROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?((?:{SCHEMA}{QUOTED}\s*,\s*)*{SCHEMA}{QUOTED})"
+    r"(?=\s*(?:CASCADE|RESTRICT)?\s*(?:;|$))",
+    re.IGNORECASE,
+)
+"""A whole drop list up to the end of its statement; a list the pattern reads only in part does not match at all."""
 RENAME = re.compile(
     rf"\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?{SCHEMA}\"?(\w+)\"?\s+RENAME\s+TO\s+\"?(\w+)\"?", re.IGNORECASE
 )
-NAME = re.compile(rf"{SCHEMA}(\w+)", re.IGNORECASE)
-ANY_CREATE = re.compile(r"\bCREATE\s+(?:(?:GLOBAL|LOCAL|TEMP|TEMPORARY|UNLOGGED)\s+)*TABLE\b", re.IGNORECASE)
+NAME = re.compile(rf"{SCHEMA}\"?(\w+)\"?", re.IGNORECASE)
+ANY_CREATE = re.compile(r"\bCREATE\s+(?:(?:GLOBAL|LOCAL|TEMP|TEMPORARY|UNLOGGED|FOREIGN)\s+)*TABLE\b", re.IGNORECASE)
+VIEW = re.compile(
+    r"\b(?:CREATE|DROP|ALTER)\s+(?:OR\s+REPLACE\s+)?(?:(?:TEMP|TEMPORARY|RECURSIVE|MATERIALIZED)\s+)*VIEW\b",
+    re.IGNORECASE,
+)
+"""A view of the schema `hub` is a relation of `information_schema.columns` as well, which `export_tables` compares."""
+INTO_HUB = re.compile(rf"\bINTO\s+(?:(?:TEMP|TEMPORARY|UNLOGGED)\s+)?(?:TABLE\s+)?{SCHEMA}", re.IGNORECASE)
+INSERT_BEFORE = re.compile(r"\b(?:INSERT|MERGE)\s*$", re.IGNORECASE)
+SELECT_WORD = re.compile(r"\bSELECT\b", re.IGNORECASE)
+
+
+def select_into(body: str) -> bool:
+    """A `SELECT ... INTO hub.<name>`, which creates a table: an `INTO` of the schema `hub` in a statement with a
+    `SELECT` before it that is no `INSERT INTO` or `MERGE INTO` (also after a `WITH` whose queries select). A plpgsql
+    `SELECT ... INTO <variable>` names no schema."""
+    for found in INTO_HUB.finditer(body):
+        statement = body[body.rfind(";", 0, found.start()) + 1 : found.start()]
+        if not INSERT_BEFORE.search(statement) and SELECT_WORD.search(statement):
+            return True
+    return False
+
+
 ANY_DROP = re.compile(r"\bDROP\s+TABLE\b", re.IGNORECASE)
 ANY_RENAME = re.compile(r"\bALTER\s+TABLE\b[^;]*?\bRENAME\s+TO\b", re.IGNORECASE)
 SET_SCHEMA = re.compile(r"\bSET\s+SCHEMA\b", re.IGNORECASE)
@@ -86,6 +115,10 @@ def unread(text: str) -> list[str]:
         found.append("rename")
     if SET_SCHEMA.search(body):
         found.append("schema")
+    if VIEW.search(body):
+        found.append("view")
+    if select_into(body):
+        found.append("select_into")
     dynamic = [match.group(0) for match in DYNAMIC.finditer(body)]
     if any(DYNAMIC_TABLE.search(ALTER_TABLE.sub("", text)) for text in dynamic):
         found.append("execute")
@@ -121,6 +154,17 @@ def test_a_form_the_replay_does_not_read_is_named() -> None:
     assert unread("DROP TABLE scratch;") == ["drop"]
     assert unread("ALTER TABLE scratch RENAME TO kept;") == ["rename"]
     assert unread("ALTER TABLE other.e SET SCHEMA hub;") == ["schema"]
+    assert unread("CREATE FOREIGN TABLE hub.f (id uuid) SERVER s;") == ["create"]
+    assert unread("CREATE OR REPLACE VIEW hub.v AS SELECT 1 AS x;") == ["view"]
+    assert unread("CREATE MATERIALIZED VIEW hub.m AS SELECT 1 AS x;") == ["view"]
+    assert unread('DROP TABLE hub.a, hub."b" CASCADE;') == []
+    assert replay(['CREATE TABLE hub.a (id uuid); CREATE TABLE hub.b (id uuid); DROP TABLE hub.a, hub."b";']) == set()
+    assert unread("DROP TABLE hub.a, b;") == ["drop"]
+    assert unread("SELECT id INTO hub.copy FROM hub.a;") == ["select_into"]
+    assert unread("SELECT * INTO UNLOGGED TABLE hub.copy FROM hub.a;") == ["select_into"]
+    assert unread("INSERT INTO hub.a (id) SELECT id FROM hub.b;") == []
+    assert unread("WITH s AS (SELECT id FROM hub.b) INSERT  INTO hub.a (id) SELECT id FROM s;") == []
+    assert unread("DO $$ DECLARE n int; BEGIN SELECT count(*) INTO n FROM hub.a; END $$;") == []
     assert unread("DO $$ BEGIN EXECUTE format('CREATE TABLE hub.%I (id uuid)', 'x'); END $$;") == [
         "create",
         "execute",
