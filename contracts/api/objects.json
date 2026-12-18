@@ -138,7 +138,7 @@
         },
         "theme": {
           "$ref": "#/$defs/theme",
-          "description": "WM-04 (ADR-906 section 10): sent only while the feature work_management is on; absent from an older hub and while the feature is off (the web client then keeps its one look)"
+          "description": "WM-04 (ADR-906 section 10): always sent by a hub of the owner decision of 2026-12-18, whether the feature work_management is on or off; absent from an older hub (the web client then keeps its one look)"
         },
         "subagent_model_id": {
           "anyOf": [
