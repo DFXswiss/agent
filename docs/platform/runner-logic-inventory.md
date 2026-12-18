@@ -8,6 +8,7 @@ refers to fc9d22e (#778 replaced the method it named), and the items of
 `additions-develop.md` and `additions-review.md`, which refer to the merged head of this pull request; the line numbers of every item in a module the pull request of the ADR-072 addendum of 2026-12-12 (a checkpoint holds no workspace) changed - `contexts/` of the runner and the guest, `taskwipe/wipe.py`, `github/checkout.py`, `guestlink/client.py`, `subagents/guest_features.py`,
 `control_routes/context.py` - refer to that pull request's head, here and in the additions files.
 For the modules this pull request (#1075) changes - `contexts/checkpoint.py`, `contexts/gitpart.py`, `contexts/gittree.py` and `github/commit.py` of the runner and `contexts.py` of the guest - the line numbers of every item refer to this pull request's head, here and in the detail files.
+The line numbers of GB-17 and GB-25 refer to the head of pull request #1681 (readable answers of `github.get_issue` and `github.get_pull_request`), here and in the detail files.
 The device modules `develop` added up to fc9d22e (the skill sets of
 ADR-433, the continuation after a model limit) were read and added as well
 ([additions-develop.md](runner-logic-inventory/additions-develop.md), AD-01 to AD-04); changes of `develop` to modules
@@ -3433,8 +3434,12 @@ covers that.
   - Risk: low
   - Verdict: moves
   - Kind: threshold, rank, fallback
-  - Where: `src/agent_runner/github/pages.py` `fit`, `next_page` (42-57); `src/agent_runner/github/pulls.py` `get_pull_request`, `fit`, `_head`, `_prefix`, `readable`, `window`, `follow` (181-345); `src/agent_runner/github/issues.py` `get_issue` (226-279); `src/agent_runner/github/pull_list.py` `list_pull_requests` (56-79); `src/agent_runner/github/repos.py` `list_repositories` (72-88); `src/agent_runner/github/push.py` `brought`, `list_commits` (205-247)
-  - Decides: what is dropped first when a result is too large (`github.get_pull_request` and `github.get_issue`: the body first, continued by `body_offset`, then the newest comments, the last one cut instead of left out, then files, title, within 48 KiB; the listings within 200 KiB; patches by a 1 MiB total), the list defaults when a parameter is absent (`open`, `created`, `desc`, 30, page 1), and how many entries a result names.
+  - Where: `src/agent_runner/github/pages.py` `fit`, `next_page` (42-57);
+    `src/agent_runner/github/pulls.py` `get_pull_request`, `fit`, `_head`, `_prefix`, `readable`, `window`, `follow` (181-343);
+    `src/agent_runner/github/issues.py` `get_issue` (227-282); `src/agent_runner/github/pull_list.py` `list_pull_requests` (56-79);
+    `src/agent_runner/github/repos.py` `list_repositories` (72-88); `src/agent_runner/github/push.py` `brought`, `list_commits` (205-247)
+  - Decides: what is dropped first when a result is too large (`github.get_pull_request` and `github.get_issue`: the body first, continued by `body_offset`, then the newest comments, the last one cut instead of left out, then files, title, within 48 KiB;
+    the listings within 200 KiB; patches by a 1 MiB total), the list defaults when a parameter is absent (`open`, `created`, `desc`, 30, page 1), and how many entries a result names.
   - Package: WP-27
 - ID: GB-23
   - Risk: low
@@ -3447,7 +3452,7 @@ covers that.
   - Risk: low
   - Verdict: moves
   - Kind: fallback
-  - Where: `src/agent_runner/github/pulls.py` `_brief` (331-348)
+  - Where: `src/agent_runner/github/pulls.py` `_brief` (459-482)
   - Decides: that a lasting refusal of the checks reads returns the answer without `checks`, while rate limits, `401` and SSO fail the read.
   - Package: WP-27
 - ID: GB-33

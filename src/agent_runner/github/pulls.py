@@ -266,11 +266,9 @@ def fit(
         if isinstance(value, list):
             minimum = 1 if key == "comments" else 0
             if len(value) > minimum:
-                keep = _head(result, key, minimum)
-                if keep < len(value):
-                    del value[keep:]
-                    result["truncated"] = True
-                    used = len(body_json(result))
+                del value[_head(result, key, minimum) :]  # `_head` keeps fewer than all: the whole list is too large
+                result["truncated"] = True
+                used = len(body_json(result))
             if key == "comments" and value and used > RESULT_BUDGET and len(value[0]["body"]) > 1:
                 value[0] = {**value[0], "body": _prefix(value[0]["body"], used - RESULT_BUDGET, 1)}
                 if not comment_continued:

@@ -27,7 +27,7 @@
 - `src/agent_runner/github/gitwire.py` | none - wire parsing only
 - `src/agent_runner/github/heavy.py` | none - docstring only, removed
 - `src/agent_runner/github/identity.py` | GA-30, GA-31, GA-32, GA-33, GA-34, GA-35, GA-36
-- `src/agent_runner/github/issues.py` | GA-37
+- `src/agent_runner/github/issues.py` | GA-37, GB-17
 - `src/agent_runner/github/joblogs.py` | GA-03
 - `src/agent_runner/github/keeper.py` | DW-04, GA-38, GA-39, GA-40, GA-41, GA-42, GA-43, GA-44
 - `src/agent_runner/github/keeper_migrations.py` | DY-01, GA-45

@@ -256,8 +256,15 @@
 - risk: low
 
 ### GB-17  Result cuts, list defaults and counts
-- where: `src/agent_runner/github/pages.py` `fit`, `next_page` (42-57); `src/agent_runner/github/pulls.py` `get_pull_request`, `fit`, `_head`, `_prefix`, `readable`, `window`, `follow` (181-345); `src/agent_runner/github/issues.py` `get_issue` (226-279); `src/agent_runner/github/pull_list.py` `list_pull_requests` (56-79); `src/agent_runner/github/repos.py` `list_repositories` (72-88); `src/agent_runner/github/push.py` `brought`, `list_commits` (205-247)
-- names: `agent_runner.github.pages:RESULT_BUDGET`, `agent_runner.github.pages:MAX_PAGE`, `agent_runner.github.pages:fit`, `agent_runner.github.pulls:RESULT_BUDGET`, `agent_runner.github.pulls:PATCH_LIMIT`, `agent_runner.github.pulls:MAX_TITLE`, `agent_runner.github.pulls:MAX_TEXT`, `agent_runner.github.pulls:MAX_FILES`, `agent_runner.github.pulls:MAX_COMMENTS`, `agent_runner.github.pulls:fit`, `agent_runner.github.pulls:window`, `agent_runner.github.pulls:follow`, `agent_runner.github.pulls:PULL_KEYS`, `agent_runner.github.pulls:OLDER_PULL_KEYS`, `agent_runner.github.pulls:_head`, `agent_runner.github.pulls:_prefix`, `agent_runner.github.pulls:readable`, `agent_runner.github.issues:get_issue`, `agent_runner.github.issues:COMMENTS_NOTE`,
+- where: `src/agent_runner/github/pages.py` `fit`, `next_page` (42-57);
+  `src/agent_runner/github/pulls.py` `get_pull_request`, `fit`, `_head`, `_prefix`, `readable`, `window`, `follow` (181-343);
+  `src/agent_runner/github/issues.py` `get_issue` (227-282); `src/agent_runner/github/pull_list.py` `list_pull_requests` (56-79);
+  `src/agent_runner/github/repos.py` `list_repositories` (72-88); `src/agent_runner/github/push.py` `brought`, `list_commits` (205-247)
+- names: `agent_runner.github.pages:RESULT_BUDGET`, `agent_runner.github.pages:MAX_PAGE`, `agent_runner.github.pages:fit`,
+  `agent_runner.github.pulls:RESULT_BUDGET`, `agent_runner.github.pulls:PATCH_LIMIT`, `agent_runner.github.pulls:MAX_TITLE`, `agent_runner.github.pulls:MAX_TEXT`,
+  `agent_runner.github.pulls:MAX_FILES`, `agent_runner.github.pulls:MAX_COMMENTS`, `agent_runner.github.pulls:fit`, `agent_runner.github.pulls:window`, `agent_runner.github.pulls:follow`,
+  `agent_runner.github.pulls:PULL_KEYS`, `agent_runner.github.pulls:OLDER_PULL_KEYS`, `agent_runner.github.pulls:_head`, `agent_runner.github.pulls:_prefix`,
+  `agent_runner.github.pulls:readable`, `agent_runner.github.issues:get_issue`, `agent_runner.github.issues:COMMENTS_NOTE`,
   `agent_runner.github.pull_list:MAX_PULLS`, `agent_runner.github.pull_list:list_pull_requests`, `agent_runner.github.repos:MAX_REPOSITORIES`, `agent_runner.github.push:MAX_BROUGHT`, `agent_runner.github.push:MAX_PULL_COMMITS`
 - kind: threshold, rank, fallback
 - decides: what is dropped first when a result is too large (`github.get_pull_request` and `github.get_issue`: the body first, continued by `body_offset`, then the newest comments, the last one cut instead of left out, then files, title; patches by a 1 MiB total), the list defaults when a parameter is absent (`open`, `created`, `desc`, 30, page 1), and how many entries a result names.
@@ -335,7 +342,7 @@
 - risk: medium
 
 ### GB-25  `brief` without checks
-- where: `src/agent_runner/github/pulls.py` `_brief` (331-348)
+- where: `src/agent_runner/github/pulls.py` `_brief` (459-482)
 - names: `agent_runner.github.pulls:_brief`
 - kind: fallback
 - decides: that a lasting refusal of the checks reads returns the answer without `checks`, while rate limits, `401` and SSO fail the read.

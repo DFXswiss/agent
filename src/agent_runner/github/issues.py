@@ -18,7 +18,8 @@
   comment count. The result stays within what a session reads in one answer (`pulls.RESULT_BUDGET`, 48 KiB of body
   JSON): the body is cut first, to a part of at least one character that `body_next_offset` continues (not
   `truncated`), then the newest comments of the page are left out (`truncated` and `COMMENTS_NOTE`, ask with a smaller
-  `comments_per_page`) - the last one is cut instead, so a page of one comment always shows it -, then the title
+  `comments_per_page`) - the last one is cut instead, so a page of one comment always shows it, and on a page of
+  several its cut sets `COMMENTS_NOTE` as well -, then the title
   (`pulls.fit`). A page of one comment (`comments_per_page` 1) answers `comment_offset` and `comment_next_offset`: its
   text starts at `comment_offset` and a cut one goes on there (not `truncated`), so a comment longer than an answer is
   read whole. A guest without `guest_features.READABLE` gets the former order (comments before the body, the body cut
@@ -268,9 +269,11 @@ async def get_issue(ctx: OperationContext, client: GitHubClient) -> dict[str, An
         result.update(comment_offset=start, comment_next_offset=MAX_TEXT)
     keys = ("body", "comments", "title") if current else ("comments", "body", "title")
     continued = "body" if current else None
-    listed = len(comments)
+    listed = [comment["body"] for comment in comments]
     fit(result, keys, continued, single)
-    if len(comments) < listed:
+    # a left-out comment, or the kept last one cut on a page of several: a page of one reads it (`comment_offset`)
+    shortened = per_page != 1 and len(comments) == 1 and comments[0]["body"] != listed[0]
+    if len(comments) < len(listed) or shortened:
         result["note"] = COMMENTS_NOTE
         fit(result, keys, continued, single)  # room for the note as well
     if single:

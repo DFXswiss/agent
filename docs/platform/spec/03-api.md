@@ -5670,9 +5670,14 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Formal checks (runner): allow-list (when set); number ≥ 1; `body_offset` 0-262144, not with `brief: true`
   - Dedupe fields: –
   - Window: –
-  - Result: `brief` true or absent (HOT-52; the default since 2026-12-09, PR 844): `{number,title,body:null,state,draft,mergeable,mergeable_state,head,base,url,files:[],comments:[],truncated,brief:true,checks?:{state}}` - the header and the state of the head's checks (as `github.get_checks`), no body, files or comments; `truncated` names a cut title only;
+  - Result: `brief` true, or absent without `body_offset` (HOT-52; the default since 2026-12-09, PR 844):
+    `{number,title,body:null,state,draft,mergeable,mergeable_state,head,base,url,files:[],comments:[],truncated,brief:true,checks?:{state}}` - the header and the state of the head's checks (as `github.get_checks`), no body, files or comments; `truncated` names a cut title only;
     without `checks` GitHub refused reading them for good (their state is unknown), a rate limit or a failure a retry may mend fails the read as any other;
-    `brief: false`: `{number,title,body,state,draft,mergeable?,mergeable_state?,head:{ref,sha},base:{ref,sha},url,files:[{path,status,additions,deletions,patch?}],comments:[{id,author,body,created_at}],truncated,body_offset,body_next_offset}` (patches ≤ 1 MiB total, flagged `truncated`); the result stays within 48 KiB of JSON, what a session reads in one answer: the body gives way first, to a part of at least one character from `body_offset` on that `body_next_offset` continues (null at its end; not `truncated`), then the newest comments (the last one cut instead of left out), the last files and the title (`truncated`); `body_offset` alone asks for the full answer, `brief: true` with it is `params_invalid`; with `body_offset` above 0 the answer continues the body only - one read of the pull request, `files` and `comments` empty, no second read for `mergeable`;
+    `brief: false`: `{number,title,body,state,draft,mergeable?,mergeable_state?,head:{ref,sha},base:{ref,sha},url,files:[{path,status,additions,deletions,patch?}],comments:[{id,author,body,created_at}],truncated,body_offset,body_next_offset}`
+    (patches ≤ 1 MiB total, flagged `truncated`); the result stays within 48 KiB of JSON, what a session reads in one answer:
+    the body gives way first, to a part of at least one character from `body_offset` on that `body_next_offset` continues (null at its end; not `truncated`), then the newest comments (the last one cut instead of left out), the last files and the title (`truncated`);
+    `body_offset` alone asks for the full answer, `brief: true` with it is `params_invalid`;
+    with `body_offset` above 0 the answer continues the body only - one read of the pull request, `files` and `comments` empty, no second read for `mergeable`;
     `mergeable` `true`/`false`/`null` – GitHub computes it asynchronously: an open pull request read with `null` is read again after 1 s and 2 s, still `null` is passed on and means "being checked", never "no conflict" (KOR-48, ADR-084 §2)
 - Type: `github.create_branch`
   - Params: `{repo,branch,from}`
@@ -5759,7 +5764,10 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Formal checks (runner): allow-list (when set); number ≥ 1; `comments_page` 1–1000 (1); `comments_per_page` 1–100 (100); `body_offset` 0–262144 (0); `comment_offset` 0–262144 (0) only with `comments_per_page` 1 and not above 0 with a `body_offset` above 0
   - Dedupe fields: –
   - Window: –
-  - Result: `{number,title,body,state,state_reason,author,labels,assignees,created_at,updated_at,closed_at,url,pull_request,comments_total,comments:[{id,author,body,created_at}],comments_next_page,truncated,body_offset,body_next_offset,comment_offset?,comment_next_offset?,note?}`: one page of comments, oldest first; the result stays within 48 KiB of JSON, what a session reads in one answer: the body gives way first, to a part of at least one character that `body_next_offset` continues (not `truncated`), then the newest comments of the page (`truncated`, `note`; the last one is cut instead of left out, and on a page of one comment its text starts at `comment_offset` and goes on with `comment_next_offset`, not `truncated`); `body_offset` (0-262144) starts the body there, above 0 without reading comments;
+  - Result: `{number,title,body,state,state_reason,author,labels,assignees,created_at,updated_at,closed_at,url,pull_request,comments_total,comments:[{id,author,body,created_at}],comments_next_page,truncated,body_offset,body_next_offset,comment_offset?,comment_next_offset?,note?}`: one page of comments, oldest first;
+    the result stays within 48 KiB of JSON, what a session reads in one answer: the body gives way first, to a part of at least one character that `body_next_offset` continues (not `truncated`), then the newest comments of the page (`truncated`, `note`);
+    the last one is cut instead of left out (on a page of several with `note` as well), and on a page of one comment its text starts at `comment_offset` and goes on with `comment_next_offset`, not `truncated`;
+    `body_offset` (0-262144) starts the body there, above 0 without reading comments;
     `pull_request:true` when the number is a pull request (read it with `github.get_pull_request`)
 - Type: `github.create_issue`
   - Params: `{repo,title,body?,labels?}`

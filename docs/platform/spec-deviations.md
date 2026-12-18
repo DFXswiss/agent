@@ -458,7 +458,8 @@ ADRs exist in both repositories and are cited by number only.
   - Source: agent: decisions/RUN-09.md #18; agent: decisions/DBL-02.md #3; agent: decisions/DBL-02.md #21
   - Handling: spec updated
 - §: §9 `github.get_pull_request`
-  - As built: Besides patches ≤ 1 MiB, the whole result is limited to 48 KiB of JSON, what a session reads in one answer (it fits one `operation.result` event of ≤ 256 KiB as well); the body is cut first and continued with `body_offset`/`body_next_offset`, then comments, files and title are cut before patches, flagged `truncated` (agent: `src/agent_runner/github/pulls.py` `RESULT_BUDGET`, `fit`, `window`, `follow`; 2026-12-18, PR 1681).
+  - As built: Besides patches ≤ 1 MiB, the whole result is limited to 48 KiB of JSON, what a session reads in one answer (it fits one `operation.result` event of ≤ 256 KiB as well).
+    The body is cut first and continued with `body_offset`/`body_next_offset`, then comments, files and title are cut before patches, flagged `truncated` (agent: `src/agent_runner/github/pulls.py` `RESULT_BUDGET`, `fit`, `window`, `follow`; 2026-12-18, PR 1681).
   - Source: agent: decisions/RUN-09.md #20
   - Handling: as built
 - §: §9 `github.push` (commit check)
