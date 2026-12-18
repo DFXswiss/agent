@@ -27,7 +27,9 @@ test('the first task assigns a platform device and lands on the task page', asyn
   const task = await sendPrompt(page, 'What is 2+2?', 'terminal');
   expect(posts).toEqual(expect.arrayContaining([`/v1/orgs/${user.org}/log`, '/v1/wraps', '/v1/tasks']));
   expect(posts.indexOf(`/v1/orgs/${user.org}/log`)).toBeLessThan(posts.indexOf('/v1/tasks'));
-  await expect(page.getByTestId('task.title')).toHaveText('What is 2+2?');
+  // the heading names the task by its handle before its title (work management on in the suite's hub; 06-web.md
+  // section 12.3a), also in the slim bar of "Claude Code"
+  await expect(page.getByTestId('task.title')).toHaveText('#1 What is 2+2?');
   // the task opens on "Claude Code" (KONZEPT E-43, E-46): the start as lines of the TUI, the Claude Code input below
   await expect(page.getByTestId('task.tabs.terminal')).toHaveAttribute('aria-current', 'page');
   await expect(page.getByTestId('terminal.start.step.requested')).toBeVisible();
@@ -48,7 +50,7 @@ test('the first task assigns a platform device and lands on the task page', asyn
   await expect(await tileOf(page, 'working')).toHaveAttribute('data-count', '1');
   await showTile(page, 'working');
   await expect(page.getByTestId('attention.item')).toHaveCount(1);
-  await expect(page.getByTestId('attention.item').getByTestId('tasks.row.title')).toHaveText('What is 2+2?');
+  await expect(page.getByTestId('attention.item').getByTestId('tasks.row.title')).toHaveText('#1 What is 2+2?');
   // with a task the composer waits behind "New task" (`?new=1` names it in the address) …
   await expect(page.getByTestId('home.new')).toHaveAttribute('data-open', 'false');
   await expect(page.getByTestId('composer.prompt')).toHaveCount(0);
@@ -62,7 +64,7 @@ test('the first task assigns a platform device and lands on the task page', asyn
   posts.length = 0;
   await page.getByTestId('composer.prompt').fill('And 3+3?');
   await page.keyboard.press('Control+Enter');
-  await expect(page.getByTestId('task.title')).toHaveText('And 3+3?');
+  await expect(page.getByTestId('task.title')).toHaveText('#2 And 3+3?');
   expect(posts).toEqual(['/v1/tasks']);
 });
 

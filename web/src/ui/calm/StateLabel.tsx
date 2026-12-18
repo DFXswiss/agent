@@ -30,7 +30,8 @@ export interface StateLabelProps {
   readonly data?: Readonly<Record<`data-${string}`, string>>;
   /** `status` for a state a screen reader announces when it changes (a warning with its reasons). */
   readonly role?: 'status';
-  /** A long label (a state with its reasons) wraps instead of staying on one line. */
+  /** A label that is a sentence (a state with its reason): it wraps within its line instead of staying on one line,
+   *  so it never makes a phone's page scroll sideways (06-web.md section 12.1). */
   readonly wrap?: boolean;
   /** A lozenge: the word on the surface of this category instead of the ring (module comment). */
   readonly fill?: Fill;
@@ -39,7 +40,7 @@ export interface StateLabelProps {
 }
 
 export function StateLabel(props: StateLabelProps) {
-  const { label, tone = 'neutral', code, testId = 'calm.state', fill, spoken, data } = props;
+  const { label, tone = 'neutral', code, testId = 'calm.state', fill, spoken, data, wrap = false } = props;
   if (fill !== undefined) {
     return (
       <span
@@ -56,7 +57,7 @@ export function StateLabel(props: StateLabelProps) {
   }
   return (
     <span
-      className={`inline-flex items-center gap-2 text-sm font-medium text-gray-900 ${props.wrap === true ? 'min-w-0' : 'whitespace-nowrap'}`}
+      className={`inline-flex items-center gap-2 text-sm font-medium text-gray-900 ${wrap ? 'min-w-0 max-w-full' : 'whitespace-nowrap'}`}
       data-testid={testId}
       data-tone={tone}
       data-state={code}
@@ -64,7 +65,7 @@ export function StateLabel(props: StateLabelProps) {
       {...data}
     >
       <RingMark kind={props.ring ?? TONE_RING[tone]} />
-      {label}
+      {wrap ? <span className="min-w-0 [overflow-wrap:anywhere]">{label}</span> : label}
     </span>
   );
 }

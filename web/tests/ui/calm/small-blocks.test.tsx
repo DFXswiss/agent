@@ -96,6 +96,17 @@ describe('StateLabel', () => {
     expect(badge).not.toHaveClass('whitespace-nowrap');
     expect(badge).toHaveClass('min-w-0');
   });
+
+  it('keeps a word on one line, and lets a sentence wrap within its line', () => {
+    mount(<StateLabel label="Open" testId="word" />);
+    expect(screen.getByTestId('word').className).toContain('whitespace-nowrap');
+    mount(<StateLabel label="The state could not be read: the hub does not keep this repository yet." wrap />);
+    const sentence = screen.getByTestId('calm.state');
+    expect(sentence.className).not.toContain('whitespace-nowrap');
+    expect(sentence.className).toContain('min-w-0 max-w-full');
+    expect(sentence).toHaveTextContent(/^The state could not be read: the hub does not keep this repository yet\.$/);
+    expect(sentence.querySelector(':scope > span:not([aria-hidden])')!.className).toContain('[overflow-wrap:anywhere]');
+  });
 });
 
 describe('UsageBar', () => {

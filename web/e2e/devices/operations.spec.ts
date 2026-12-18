@@ -84,7 +84,8 @@ test('shows operation cards, duplicates, renames and the Operations tab', async 
     { title: 'Fix the login bug' },
     { state: 'succeeded', result: {} },
   );
-  await expect(page.getByTestId('task.title')).toHaveText('Fix the login bug');
+  // the renamed title with the task's handle before it (work management on in the suite's hub; 06-web.md 12.3a)
+  await expect(page.getByTestId('task.title')).toHaveText('#1 Fix the login bug');
   await expect(page.getByTestId('task.renamed')).toHaveText('Renamed by session');
 
   // the Operations tab: newest first, the detail of the push

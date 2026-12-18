@@ -1,9 +1,10 @@
 // Main agents with names, their people and their actors (KOR-52, ADR-095, 06-web.md section 4.0a) against the real hub
 // and the device double, on the desktop and on the phones (`MOBILE_DEVICE_SPECS`):
 // - by person: the switch kept in the URL, the user's own row first ("You") with the counts, the agents as calm
-//   lines (the task's title as the link; ADR-796) with, in their detail, their handles (`#1`, `#2`; a name only when
-//   a person gave one), the GitHub identity they act as ("Automatic"; a chosen account is
-//   covered by E2E-71 with the runner), their helpers and the agent tree with the subagent's handle and purpose;
+//   lines (the task's handle `#1`, `#2` and title as the link - the suite's hub has work management on, WM-06;
+//   ADR-796) with, in their detail, a name only when a person gave one, the GitHub identity they act as
+//   ("Automatic"; a chosen account is covered by E2E-71 with the runner), their helpers and the agent tree with the
+//   subagent's handle and purpose;
 // - rename: the task page names the agent `<name> #<number>`, "Rename" seals `task.agent_name` (the hub holds the
 //   header only), the name survives a reload and follows into the person view, "Automatic name" goes back;
 // - actor: the audit names the main agent and the subagent as actors ("Main agent <name> #1 …", "Subagent #1.1 of
@@ -88,26 +89,34 @@ test('groups the situation by person with the agents, their handles, identities 
   await expect(me.getByTestId('agents.person.count.agents')).toHaveText('2');
   await me.getByTestId('agents.person.toggle').click();
   await expect(me.getByTestId('agents.item')).toHaveCount(2);
-  // an agent is one line: the task's title once, as the link to the task; the handle, the identity and the helpers
-  // are its detail, closed until it is asked for
+  // an agent is one line: the task's handle and title once, as the link to the task (the suite's hub has work
+  // management on: the handle stands before the title, 06-web.md section 12.3a "The part that names a task", WM-06);
+  // the identity and the helpers are its detail, closed until it is asked for
   const first = agentRow(page, login);
-  await expect(first.getByTestId('agents.item.open')).toHaveText(LOGIN_TITLE);
+  await expect(first.getByTestId('agents.item.open')).toHaveText(`#1 ${LOGIN_TITLE}`);
+  await expect(first.getByTestId('agents.item.open').getByTestId('tasks.row.key')).toHaveText('#1');
+  await expect(first.getByTestId('agents.item.open').getByTestId('tasks.row.key')).toHaveAttribute(
+    'data-kind',
+    'handle',
+  );
   await expect(first.getByTestId('agents.item.open')).toHaveAttribute('href', `/o/${user.org}/t/${login}`);
   await expect(first.getByTestId('agents.item.handle')).toHaveCount(0);
   await expect(first.getByTestId('agents.item.detail.toggle')).toHaveText('Details');
   await openDetail(first, 'agents.item');
   // the automatic name is the title again (its first words): it is not shown a second time beside the title, only
-  // a name a person gave is (the second test)
+  // a name a person gave is (the second test); the handle stands before the title, so the agent's label in the
+  // detail leaves its own `#1` out - the number is shown once
   await expect(first.getByTestId('agents.item.name')).toHaveAttribute('data-status', 'automatic');
   await expect(first.getByTestId('agents.item.name')).toHaveText('');
-  await expect(first.getByTestId('agents.item.handle')).toHaveText('#1');
+  await expect(first.getByTestId('agents.item.handle')).toHaveCount(0);
   await expect(first.getByTestId('agents.item.identity')).toHaveText('GitHub: Automatic');
   await expect(first.getByTestId('agents.item.subagents')).toHaveAttribute('data-total', '1');
   const second = agentRow(page, notes);
-  await expect(second.getByTestId('agents.item.open')).toHaveText(NOTES_TITLE);
+  await expect(second.getByTestId('agents.item.open')).toHaveText(`#2 ${NOTES_TITLE}`);
+  await expect(second.getByTestId('agents.item.open').getByTestId('tasks.row.key')).toHaveText('#2');
   await openDetail(second, 'agents.item');
   await expect(second.getByTestId('agents.item.name')).toHaveText('');
-  await expect(second.getByTestId('agents.item.handle')).toHaveText('#2');
+  await expect(second.getByTestId('agents.item.handle')).toHaveCount(0);
   await expect(second.getByTestId('agents.item.identity')).toHaveText('GitHub: Automatic');
   // the agent tree names the subagent by its handle with the purpose its main agent gave
   await first.getByTestId('agents.item.toggle').click();
@@ -167,11 +176,13 @@ test('renames an agent, keeps the name across a reload and names the agents as a
   // the task list row shows the name with the handle
   await navigateInApp(page, `/o/${user.org}?by=person`);
   await page.getByTestId('agents.person.toggle').click();
-  // a given name is shown with the handle, in the agent's detail (the line itself shows the task's title)
-  await expect(agentRow(page, task).getByTestId('agents.item.open')).toHaveText('Prepare the quarterly report');
+  // a given name is shown in the agent's detail; the line itself shows the task's handle and title (work management
+  // on: the handle before the title, so the detail leaves its own `#1` out, 06-web.md section 12.3a)
+  await expect(agentRow(page, task).getByTestId('agents.item.open')).toHaveText('#1 Prepare the quarterly report');
+  await expect(agentRow(page, task).getByTestId('agents.item.open').getByTestId('tasks.row.key')).toHaveText('#1');
   await openDetail(agentRow(page, task), 'agents.item');
   await expect(agentRow(page, task).getByTestId('agents.item.name')).toHaveText('Report writer');
-  await expect(agentRow(page, task).getByTestId('agents.item.handle')).toHaveText('#1');
+  await expect(agentRow(page, task).getByTestId('agents.item.handle')).toHaveCount(0);
 
   // the main agent and its subagent act: the audit names them as actors
   const main = await working(task);

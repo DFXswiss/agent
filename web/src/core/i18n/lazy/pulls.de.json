@@ -306,6 +306,7 @@
   "responsible.unresolved.opener_unresolved": "Wer den Task eröffnet hat, konnte nicht ermittelt werden. Bitte melde das.",
   "responsible.unresolved.task_unread": "Die Angaben des Tasks waren nicht Teil der Antwort. Bitte melde das.",
   "responsible.others.all": "Weitere beteiligte Tasks",
+  "responsible.others.all.more": "Weitere beteiligte Tasks: {count}. Die Pull Requests ihrer Workgroups zeigen sie.",
   "deeplink.title": "Pull Request {name}",
   "deeplink.github": "Auf GitHub öffnen",
   "deeplink.loading": "Der Pull Request wird in den Organisationen und Workgroups gesucht, die du liest…",
