@@ -126,6 +126,10 @@ describe('the card table', () => {
     expect(cell(row, 'name').className).toContain('basis-[calc(100%-44px-8px)]');
     // never also the whole line, which would win and push the menu to the second line
     expect(cell(row, 'name').className).not.toMatch(/\bbasis-full\b/);
+    // no cell keeps the browser's 1 px of a td below `md` (it made the 44 px menu wrap); the table's padding from `md`
+    expect(cell(row, 'menu').className).toMatch(/(^|\s)p-0(\s|$)/);
+    expect(cell(row, 'name').className).toMatch(/(^|\s)p-0(\s|$)/);
+    expect(cell(row, 'name').className).toContain('md:px-4');
     expect(cell(row, 'menu').className).toContain('order-2');
     expect(cell(row, 'menu').className).toContain('ml-auto');
     expect(cell(row, 'state').className).toContain('order-3');

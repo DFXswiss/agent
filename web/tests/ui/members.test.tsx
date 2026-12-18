@@ -82,6 +82,30 @@ describe('member screen', () => {
     expect(one).toBeTruthy();
   });
 
+  it('lays out a member row on a phone as the prototype: the menu top right beside the name, the role below', async () => {
+    const { w } = await membersWorld();
+    mount(w, at('/x'), `/o/${w.org}/members`);
+    const [row] = await screen.findAllByTestId('members.item');
+    const cell = (column: string) => row!.querySelector<HTMLElement>(`td[data-column="${column}"]`)!;
+    // the row wraps its cells into two lines below `md`
+    expect(row!.className).toMatch(/\bflex-wrap\b/);
+    // first line: the name takes the rest beside the 44 px menu, never the whole line; the menu at its end
+    expect(cell('name').className).toContain('order-1');
+    expect(cell('name').className).toContain('basis-[calc(100%-44px-8px)]');
+    expect(cell('name').className).not.toMatch(/\bbasis-full\b/);
+    expect(cell('menu').className).toContain('order-2');
+    expect(cell('menu').className).toContain('ml-auto');
+    // no cell keeps the browser's 1 px of a td below `md`, which made the menu too wide to stay beside the name
+    for (const column of ['name', 'role', 'menu']) {
+      expect(cell(column).className, column).toMatch(/(^|\s)p-0(\s|$)/);
+      expect(cell(column).className, column).toContain('md:px-4');
+    }
+    // second line: the role first
+    expect(cell('role').className).toContain('order-3');
+    expect(cell('role').className).toContain('mr-auto');
+    expect(within(cell('menu')).getByTestId('members.item.menu.more')).toHaveClass('h-11', 'w-11');
+  });
+
   it('says loading before the log and not found for a non-member', async () => {
     const { w } = await membersWorld();
     mount(w, at('/x'), `/o/other/members`);

@@ -140,6 +140,9 @@ const KIND_CELL: Readonly<Record<ColumnKind | 'plain', string>> = {
   menu: 'order-2 ml-auto shrink-0 self-start md:table-cell md:w-[1%] md:text-right',
   plain: 'order-3 min-w-0 md:table-cell',
 };
+/** A cell of the card table on a phone has no padding (the browser gives a `td` 1 px); its `md:` padding comes later in
+ *  the style sheet and holds from `md`. */
+const PHONE_CELL = 'p-0';
 /** The title beside the row's menu on a phone: the rest of the first line, the 44 px menu at its end. */
 const TITLE_BESIDE_MENU = 'basis-[calc(100%-44px-8px)] flex-1';
 /** The inner corner of the card's frame (its radius of 12 px less its 1 px line). */
@@ -248,8 +251,10 @@ function cellClass<T>(column: Column<T>, kit: boolean, menu: boolean, rounded: b
   const wide = column.priority === 3 && column.kind !== 'menu' ? ' hidden lg:table-cell' : '';
   const corner = rounded ? ` ${INNER.lastCells}` : '';
   const fill = column.fill === true ? ' md:w-full md:max-w-0' : '';
-  // from `md` the hover tint is the cells', so the last row's corners can round it (a row's tint cannot be rounded)
-  return `${base} md:border-b md:border-gray-200 md:group-last:border-b-0 md:group-hover:bg-gray-50 ${kind}${wide}${corner}${fill}`;
+  // from `md` the hover tint is the cells', so the last row's corners can round it (a row's tint cannot be rounded);
+  // below `md` no padding of its own (`PHONE_CELL`): the browser's 1 px of a `td` would make the 44 px menu 46 px, too
+  // wide for the first line beside its title, so it wrapped to the second line left of the status
+  return `${base} ${PHONE_CELL} md:border-b md:border-gray-200 md:group-last:border-b-0 md:group-hover:bg-gray-50 ${kind}${wide}${corner}${fill}`;
 }
 
 export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
