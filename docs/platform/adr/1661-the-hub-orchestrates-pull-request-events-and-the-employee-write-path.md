@@ -201,8 +201,9 @@ The second review of this ADR's first pull request found seven defects; the foll
 - A person's merge order, the link's own conditions, the workgroup's switch and the merge account are not read by the assessor: the executor of ADR-1660 revalidates every request against them before it merges.
 - `light` follows the facts the CI gate of ADR-902 decides by (`red_checks`, `light_missing`, `checks`), and only a person's hold (`draft_hold` `held`) is a hold; an unread timeline never sends a pull request back to draft.
 - The hub's own status `agent/hub` is no check of the head (`hubfacts.HUB_STATUS`), so the explanation never counts against the head it explains.
-- Its delivery back to the hub moves no `hub.core_pull.changed_at` (migration `20261218195431_core_pull_changed_own_status`), so the facts stay fresh after the hub's own write and the explanation is not followed by `assessment_pending` and back again.
-- The status itself stays in `hub.core_check`, so the reader's checks still match GitHub's rollup.
+- Its delivery back to the hub moves no `hub.core_pull.changed_at`, so the facts stay fresh after the hub's own write and the explanation is not followed by `assessment_pending` and back again.
+- Its `hub.core_check` row moves nothing (migration `20261218195431_core_pull_changed_own_status`), and a change of only the pull request's CI rollup (`ci`, `ci_counts`) and of the class and merge readiness derived from it moves nothing either (migration `20261218204032_core_pull_changed_ci`); every other check still moves `changed_at` through its own row.
+- The status itself stays in `hub.core_check` and in the CI rollup of the pull request, which the reader compares with GitHub's `statusCheckRollup`, so the overview's rollup stays GitHub's.
 - The decision engine of ADR-1658 keeps its own shadow comparison with these decisions; it replaces this assessor only after that comparison shows parity.
 
 ### Step 5: the hub carries out its recorded writes
@@ -222,6 +223,7 @@ The second review of this ADR's first pull request found seven defects; the foll
 - A cancellation, re-run or dispatch of several runs or workflows goes on after a refusal, takes GitHub's `409` (the run already ended) as done and reports the first other refusal after the last one; the runs of a head are read in pages of 100, at most five.
 - The status `agent/hub` is no check for the merge gate either: the device's `merge._decide` and the hub's `rules.gate` leave it out like the hub's facts, so an explanation never holds a merge auto-merge would make.
 - Nor is it a check for the approval gate (`approval_gate.read_facts`) or the state of a head's checks that `github.get_checks`, a brief `github.get_pull_request` and `github.merge` read (`merge.checks_state`, with the hub's copy `rules.checks.checks_state`), so a pending or failed explanation never turns `agent/approval` red.
+- The hub relies on runners that leave the status out, so the release raises the runner version to 6 ([KONZEPT E-89](../KONZEPT.md#e-89), `RUNNER_VERSION` and `MINIMUM`) and releases its runners before its hub ([platform-release.md §1.2](../runbooks/platform-release.md#12-a-release-that-raises-the-runner-version)).
 - The CI rollup of the pull request overview stays GitHub's own (`statusCheckRollup`, which the reader compares to find changed heads), so it shows the explanation as GitHub shows it.
 - A re-run starts only the red runs of the repository's light workflows again; a heavy suite, the guard or a release workflow starts only by hand (ADR-902).
 - The writer is the hub's own GitHub write installation; `GitHubWriter` carries a write out over one authenticated call of it and never holds a token, and the light workflows a dispatch starts are named with it per repository.

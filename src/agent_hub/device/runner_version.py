@@ -45,12 +45,14 @@ Connection = psycopg.Connection[Any]
 HEADER = "agent-runner-version"
 """The header of the upgrade request of `GET /v1/device/ws` that names the runner's version (lower case, as Starlette
 gives the headers)."""
-MINIMUM = 5
+MINIMUM = 6
 """The runner version this hub release expects (module docstring); equal to `agent_runner.sync.ws.RUNNER_VERSION` of
 the same release (a test keeps them equal). 2 since ADR-1316 P5: a runner of version 1 reads the facts itself and never
 carries out an attempt the hub orders with its own head key. 3 since ADR-1417: a runner of version 2 drops the notices
 of the kind `coordinator`. 4 since ADR-1517: a runner of version 3 drops the notices of the kind `pull`. 5 since
-ADR-1490: a runner of version 4 drops the notices of the kind `supervision`."""
+ADR-1490: a runner of version 4 drops the notices of the kind `supervision`. 6 since ADR-1661 step 5: a runner of
+version 5 counts the hub's explaining status `agent/hub` as a check in its merge gate, its approval gate and its brief
+read of a pull request, so a pending or failed explanation would hold a merge and turn `agent/approval` red."""
 VERSION_MAX = 2**31 - 1
 """The largest version: an `integer` column of PostgreSQL."""
 BELOW_MINIMUM_VERSION = "below_minimum_version"

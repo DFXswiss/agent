@@ -10,9 +10,11 @@
 --
 -- `hub.core_pull_changed_by()` is replaced with the function of `20261215213012_core_pull_facts`, unchanged except
 -- that a commit status named `agent/hub` (`agent_hub.automerge.rules.checks.HUB_STATUS`) never moves `changed_at`. The
--- row itself stays in `hub.core_check`: the reader compares the checks with GitHub's rollup, which shows the status,
--- and auto-merge and the CI gate leave the context out where they count checks (`hubfacts.HUB_STATUS`). The triggers
--- and the function's rights stay as they are (`CREATE OR REPLACE` keeps both). No row is written.
+-- row itself stays in `hub.core_check`, and the pull request's CI rollup (`ci`, `ci_counts`) keeps counting it, as
+-- GitHub's `statusCheckRollup` does, which the reader compares it with; that rollup's change alone moves nothing since
+-- `20261218204032_core_pull_changed_ci`. The facts of auto-merge and the merge and approval gates leave the context out
+-- where they judge checks (`hubfacts.HUB_STATUS`). The triggers and the function's rights stay as they are
+-- (`CREATE OR REPLACE` keeps both). No row is written.
 
 CREATE OR REPLACE FUNCTION hub.core_pull_changed_by() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN

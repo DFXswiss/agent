@@ -16,6 +16,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.prflow import facts, jobs, store
 from agent_hub.prflow.routes import Chain
+from agent_hub.pulls import handoff
 from tests.platform.hub.automerge.test_conditions import NOW, PASSING
 
 HEAD = "a" * 40
@@ -147,6 +148,48 @@ def test_the_hub_s_own_status_coming_back_keeps_the_facts_fresh_and_writes_no_se
     assert decide() == 0
     assert statuses() == ["merge_allowed"]
     _deliver(owner, pull, "check_run", "lint")
+    assert facts.FactsAssessor().assess(owner, pull) is None
+
+
+def test_the_hub_s_own_status_through_the_webhook_hand_off_moves_no_change_but_counts_in_the_rollup(
+    owner: psycopg.Connection[Any],
+) -> None:
+    """Review 1 of #1674 (migration 20261218204032_core_pull_changed_ci): the hand-off keeps the status `agent/hub` in
+    the pull request's CI rollup, as GitHub's rollup shows it, and that change of `ci` alone moves no `changed_at`, so
+    the facts stay fresh, also where the failed rollup turns the class `red`; a real check status still moves it."""
+    pull = _seed(owner, built_ago=timedelta(seconds=1))
+    # the seed's repository lists no counting base, so the hand-off derives `counted` false; an update that leaves
+    # `read_at` keeps `changed_at` where it is
+    owner.execute("UPDATE hub.core_pull SET counted = false WHERE repo_id = %s", (pull.repo_id,))
+
+    def deliver(context: str, state: str, seq: int) -> None:
+        payload = {
+            "repository": {"full_name": pull.full_name},
+            "sha": HEAD,
+            "context": context,
+            "state": state,
+            "id": seq,
+            "created_at": "2026-12-18T20:00:00Z",
+            "updated_at": "2026-12-18T20:00:00Z",
+        }
+        with owner.transaction():
+            now = owner.execute("SELECT now()").fetchone()[0]  # type: ignore[index]
+            handoff.hand_off(owner, "status", payload, seq, now)
+
+    def row() -> tuple[str, str, Any]:
+        found = owner.execute(
+            "SELECT ci, class, changed_at FROM hub.core_pull WHERE repo_id = %s AND number = 7", (pull.repo_id,)
+        ).fetchone()
+        assert found is not None
+        return str(found[0]), str(found[1]), found[2]
+
+    before = row()
+    deliver("agent/hub", "failure", 1)
+    # counted in the rollup as GitHub counts it, the class derived from it, and nothing moved
+    assert row() == ("failure", "red", before[2])
+    assert facts.FactsAssessor().assess(owner, pull) is not None
+    deliver("ci/lint", "failure", 2)
+    assert row()[2] > before[2]
     assert facts.FactsAssessor().assess(owner, pull) is None
 
 
