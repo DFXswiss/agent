@@ -45,9 +45,11 @@ from agent_hub.sessions.taskstate import TaskRow
 Connection = psycopg.Connection[Any]
 
 RESTING_MONITORS = (
-    "SELECT s.task_id, s.device_id, m.wg_id, t.owner_id FROM hub.monitor m JOIN hub.task t ON t.id = m.task_id"
+    "SELECT s.task_id, s.device_id, m.wg_id, t.owner_id, d.kind, d.owner_org FROM hub.monitor m"
+    " JOIN hub.task t ON t.id = m.task_id"
     " JOIN LATERAL (SELECT x.task_id, x.device_id, x.state FROM hub.session x WHERE x.task_id = m.task_id"
     " AND x.depth = 0 ORDER BY x.created_at DESC, x.id DESC LIMIT 1) s ON true"
+    " JOIN hub.device d ON d.id = s.device_id"
     f" WHERE {monitors.ACTIVE} AND m.check_version IS NOT NULL AND s.device_id IS NOT NULL"
     " AND s.state IN ('idle', 'suspended')"
     " AND NOT EXISTS (SELECT 1 FROM hub.monitor_run r WHERE r.task_id = m.task_id AND r.state = 'ordered')"
@@ -62,14 +64,14 @@ def due(connection: Connection, now: datetime, online_seconds: int) -> list[UUID
     (`load.monitor_holder`), read without a lock; `handle` checks them again under it. A monitor that cannot move
     takes no lock and no scheduler turn."""
     found: list[UUID] = []
-    for task_id, device_id, wg_id, owner in connection.execute(RESTING_MONITORS).fetchall():
+    for task_id, device_id, wg_id, owner, kind, owner_org in connection.execute(RESTING_MONITORS).fetchall():
         task = UUID(str(task_id))
         if not keys.lacking(connection, wg_id, [str(device_id)], keys.needed(connection, task)):
             continue
         if not outdated.monitor_work(connection, [task], now):
             continue
-        holder = load.MonitorTask(task, wg_id, owner)
-        if load.monitor_holder(connection, holder, now, online_seconds, without=str(device_id)):
+        source = load.Source(str(device_id), kind, None if owner_org is None else str(owner_org))
+        if load.monitor_holder(connection, load.MonitorTask(task, wg_id, owner), source, now, online_seconds):
             found.append(task)
     return found
 

@@ -407,17 +407,21 @@ class MonitorTask:
 
 
 def monitor_holder(
-    connection: Connection, task: MonitorTask, now: datetime, online_seconds: int, *, without: str
+    connection: Connection, task: MonitorTask, source: Source, now: datetime, online_seconds: int
 ) -> bool:
-    """Whether a usable candidate of the task other than the device `without` holds every key epoch its monitor needs,
-    judged as a placement of its session judges it (`inputs` and the model filter): what
-    `agent_hub.failover.keyless` checks before it takes a lock."""
-    found = for_model(
+    """Whether a usable candidate the task's session may move to off `source` holds every key epoch its monitor needs,
+    judged exactly as the move judges it (`elsewhere` with the task's model, as `agent_hub.failover.outdated.decision`
+    does): what `agent_hub.failover.keyless` checks before it takes a lock."""
+    rest = elsewhere(
         connection,
-        inputs(connection, task.wg_id, now, online_seconds, owner=task.owner, task=task.task_id),
-        task_model(connection, task.task_id),
+        task.wg_id,
+        source,
+        now,
+        task_id=task.task_id,
+        owner=task.owner,
+        online_seconds=online_seconds,
+        model=task_model(connection, task.task_id),
     ).candidates
-    rest = [item for item in found if item.device_id != without]
     missing = _monitor_missing(connection, rest, task.wg_id, task.task_id)
     return any(usable(item) and item.device_id not in missing for item in rest)
 

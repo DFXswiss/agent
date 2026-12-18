@@ -231,6 +231,37 @@ def test_the_monitor_s_placement_takes_a_device_that_holds_the_epoch_while_one_i
     assert mains(two, task)[1][1:4] == ("requested", None, other.id)
 
 
+def test_a_monitor_with_a_chosen_model_is_placed_only_where_its_model_runs(two: Desk) -> None:
+    """The only holder does not run the task's chosen model: the monitor's placement judges it as every placement of
+    a main session does (KONZEPT E-65) - it counts as no holder, and the session goes where the model runs."""
+    device, other = two.scene.device, two.scene.other_device
+    task, lost = _resting_monitor(two)
+    _wrap(two, other)
+    two.execute("UPDATE hub.task SET model_id = 'claude-opus-5-5', model_by_role = false WHERE id = %s", task)
+    two.execute(
+        "UPDATE hub.device SET features = array_append(array_remove(features, 'task.model'), 'task.model')"
+        " WHERE id = %s",
+        device.id,
+    )
+    two.execute("UPDATE hub.device SET features = array_remove(features, 'task.model') WHERE id = %s", other.id)
+    two.transition(lost, "stopped")
+    assert _place(two, task)
+    assert mains(two, task)[1][1:4] == ("requested", None, device.id)
+
+
+def test_a_holder_the_move_may_not_take_counts_as_none(two: Desk) -> None:
+    """The session rests on an organization's own device and only a platform device holds the epochs: a move off an
+    organization's device stays within the organization (`load.elsewhere`), so the task is not due and takes no lock."""
+    other = two.scene.other_device
+    task, _lost = _resting_monitor(two)
+    _wrap(two, other)
+    with two.hub.pool.connection() as connection:
+        assert _due(two, connection) == [UUID(task)]  # an organization's device of the same organization: it may
+    two.execute("UPDATE hub.device SET kind = 'platform', owner_org = NULL WHERE id = %s", other.id)
+    with two.hub.pool.connection() as connection:
+        assert _due(two, connection) == []
+
+
 def test_a_holder_the_scheduler_cannot_choose_counts_as_none(two: Desk) -> None:
     """The only holder runs below the minimum runner version: the monitor is neither moved nor kept waiting for it -
     its placement takes the device without the epoch, as without any holder."""
