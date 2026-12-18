@@ -389,6 +389,76 @@ describe('merge through the hub', () => {
   });
 });
 
+describe('merge through the hub: states and lists', () => {
+  it('keeps reading after a failed read, and reads the target again once the hub merged', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const t = await taskWorld();
+    let reads = 0;
+    let merged = false;
+    t.client.on(pullPath(t), () => row(merged ? { state: 'merged' } : {}));
+    t.client.on(auditPath(t), () => ({ rows: [] }));
+    t.client.on(`GET ${requestsPath(t)}`, () => {
+      reads += 1;
+      if (reads === 2) throw new HubError('unavailable', 503);
+      if (reads >= 3) merged = true;
+      return { requests: [request(t, merged ? { state: 'merged', merge_sha: 'c'.repeat(40) } : {})], cut: false };
+    });
+    renderSection(t);
+    expect(await screen.findByTestId('merge.request.state')).toHaveAttribute('data-state', 'queued');
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(await screen.findByTestId('merge.request.read_failed')).toHaveAttribute('data-code', 'unavailable');
+    // the next tick reads again after the failure
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await waitFor(() => expect(screen.getByTestId('merge.request.state')).toHaveAttribute('data-state', 'merged'));
+    expect(screen.queryByTestId('merge.request.read_failed')).toBeNull();
+    // the target is read again: no confirmation is offered for a merged pull request
+    expect(await screen.findByTestId('merge.target.not_open')).toBeVisible();
+    expect(screen.queryByTestId('merge.form')).toBeNull();
+  });
+
+  it('says a draft, a requested cancel, attempts and reasons of the history', async () => {
+    const t = await taskWorld();
+    t.client.on(pullPath(t), () => row({ draft: true }));
+    t.client.on(`GET ${requestsPath(t)}`, () => ({
+      requests: [request(t, { state: 'running', cancel_requested: true })],
+      cut: false,
+    }));
+    t.client.on(auditPath(t), () => ({
+      rows: [auditRow(REQUEST_ID, { event: 'requeued', state: 'queued', reason: 'attempts_exhausted', attempts: 2 })],
+    }));
+    renderSection(t);
+    expect(await screen.findByTestId('merge.target.draft')).toBeVisible();
+    expect(screen.getByTestId('merge.request.cancel_requested')).toHaveTextContent('Cancel requested');
+    // a cancel was asked already: no second one
+    expect(screen.queryByTestId('merge.cancel')).toBeNull();
+    expect(await screen.findByTestId('merge.history.attempt')).toHaveTextContent('attempt 2');
+    expect(screen.getByTestId('merge.history.reason')).toHaveAttribute('data-reason', 'attempts_exhausted');
+  });
+
+  it('names a person by name or in words, never by the bare ID, and shows the newest ten transitions', async () => {
+    const t = await taskWorld();
+    const stranger = '0193002d-0000-7000-8000-0000000000c1';
+    serveEmpty(t);
+    t.client.on(`GET ${requestsPath(t)}`, () => ({ requests: [request(t, { state: 'refused' })], cut: false }));
+    const rows = Array.from({ length: 12 }, (_, index) =>
+      auditRow(
+        REQUEST_ID,
+        {},
+        { at: `2026-12-18T17:00:${String(index).padStart(2, '0')}.000Z`, actor_kind: 'user', actor_id: stranger },
+      ),
+    );
+    t.client.on(auditPath(t), () => ({ rows }));
+    renderSection(t);
+    await waitFor(() =>
+      expect(within(screen.getByTestId('merge.history')).getAllByTestId('merge.history.row')).toHaveLength(10),
+    );
+    expect(screen.getByTestId('merge.history.all')).toHaveTextContent('Show all 12 transitions');
+    const names = screen.getAllByTestId('merge.history.person');
+    expect(names[0]).toHaveTextContent('A person whose name is not known yet');
+    expect(screen.getByTestId('merge.section').textContent).not.toContain(stranger);
+  });
+});
+
 describe('the sections of a pull request page', () => {
   it('shows one section per workgroup, named with it, only while the switch is on', async () => {
     const t = await taskWorld();
@@ -488,6 +558,37 @@ describe('merge grants', () => {
     renderGrants(t, true);
     fireEvent.click(await screen.findByTestId('merge.freeze.toggle'));
     expect(await screen.findByTestId('merge.freeze.failed')).toHaveAttribute('data-code', 'forbidden');
+  });
+
+  it('says a refused grant and revoke, shows the first ten grants and names unknown persons in words', async () => {
+    const t = await taskWorld();
+    const stranger = '0193002d-0000-7000-8000-0000000000c2';
+    const many = Array.from({ length: 12 }, (_, index) =>
+      grant(t, { id: `0193002d-0000-7000-8000-0000000001${String(index).padStart(2, '0')}`, person_id: stranger }),
+    );
+    t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => ({ grants: many, cut: false }));
+    t.client.on(`GET /v1/orgs/${t.org}/merge-freeze`, () => thawed);
+    t.client.on(`POST /v1/workgroups/${t.wg}/merge-grants`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    t.client.on(`POST /v1/workgroups/${t.wg}/merge-grants/${String(many[0]!.id)}/revoke`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    renderGrants(t, true);
+    await waitFor(() =>
+      expect(within(screen.getByTestId('merge.grants.list')).getAllByTestId('merge.grants.row')).toHaveLength(10),
+    );
+    expect(screen.getByTestId('merge.grants.all')).toHaveTextContent('Show all 12 grants');
+    expect(screen.getAllByTestId('merge.grants.person.name')[0]).toHaveTextContent(
+      'A person whose name is not known yet',
+    );
+    expect(screen.getByTestId('merge.grants').textContent).not.toContain(stranger);
+    fireEvent.click(screen.getAllByTestId('merge.grants.revoke')[0]!);
+    expect(await screen.findByTestId('merge.grants.action_failed')).toHaveAttribute('data-code', 'forbidden');
+    fireEvent.change(screen.getByLabelText('Repository (owner/name)'), { target: { value: 'DFXswiss/agent' } });
+    fireEvent.click(screen.getByTestId('merge.grants.save'));
+    await waitFor(() => expect(t.client.of(`POST /v1/workgroups/${t.wg}/merge-grants`)).toHaveLength(1));
+    expect(screen.getByTestId('merge.grants.action_failed')).toHaveAttribute('data-code', 'forbidden');
   });
 
   it('freezes and thaws with a reason', async () => {

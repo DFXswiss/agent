@@ -306,6 +306,43 @@ describe('calls', () => {
     expect(onlyHub(client)).toBe(true);
   });
 
+  it('refuses every answer out of form', async () => {
+    const client = new FakeClient();
+    client.on(`GET /v1/orgs/${ORG}/pulls/DFXswiss/agent/42`, () => row());
+    const target = await loadTarget(context(client), ORG, WG, 'DFXswiss/agent', 42);
+    const bad = { id: 'x' };
+    client.on(`POST /v1/workgroups/${WG}/merge-requests`, () => bad);
+    client.on(`POST /v1/workgroups/${WG}/merge-requests/${ID}/cancel`, () => bad);
+    client.on(`POST /v1/workgroups/${WG}/merge-grants`, () => bad);
+    client.on(`POST /v1/workgroups/${WG}/merge-grants/${ID}/revoke`, () => bad);
+    client.on(`GET /v1/orgs/${ORG}/merge-freeze`, () => bad);
+    client.on(`PUT /v1/orgs/${ORG}/merge-freeze`, () => bad);
+    const draft = { personId: PERSON, repo: 'DFXswiss/agent', base: 'develop', until: null };
+    for (const call of [
+      () => requestMerge(context(client), target),
+      () => cancelRequest(context(client), WG, ID),
+      () => setGrant(context(client), WG, draft),
+      () => revokeGrant(context(client), WG, ID),
+      () => loadFreeze(context(client), ORG),
+      () => setFreeze(context(client), ORG, true, null),
+    ]) {
+      await expect(call()).rejects.toThrow('unavailable');
+    }
+    // a cancel or revoke answer of another request or grant is never taken
+    client.on(`POST /v1/workgroups/${WG}/merge-requests/${ID}/cancel`, () => request({ id: PERSON }));
+    await expect(cancelRequest(context(client), WG, ID)).rejects.toThrow('unavailable');
+    client.on(`POST /v1/workgroups/${WG}/merge-grants/${ID}/revoke`, () => grant({ id: PERSON }));
+    await expect(revokeGrant(context(client), WG, ID)).rejects.toThrow('unavailable');
+    for (const answer of [
+      { grants: [] },
+      { grants: 'x', cut: false },
+      { grants: [grant({ release: true })], cut: false },
+    ]) {
+      client.on(`GET /v1/workgroups/${WG}/merge-grants`, () => answer);
+      await expect(listGrants(context(client), WG)).rejects.toThrow('unavailable');
+    }
+  });
+
   it('names the reason of a refusal', () => {
     expect(mergeErrorReason(new HubError('conflict', 409, { reason: 'stale_head' }))).toBe('stale_head');
     expect(mergeErrorReason(new HubError('forbidden', 403, { reason: 'no_grant' }))).toBe('no_grant');

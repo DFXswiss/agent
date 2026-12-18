@@ -11,7 +11,11 @@ import { useCallback, useEffect, useId, useState } from 'react';
 import { type GrantList, listGrants, loadFreeze, revokeGrant, setFreeze, setGrant } from '../../core/merges/api';
 import { FREEZE_REASON_MAX, isBranch, isReleaseBase, type MergeFreeze, type MergeGrant } from '../../core/merges/model';
 import { requestErrorCode } from '../../core/requests/client';
+import { NameWithId } from '../calm/NameWithId';
+import { OVERVIEW_LIMIT, OverviewList } from '../calm/Overview';
+import { Disclosure } from '../calm/Disclosure';
 import { TimeLabel } from '../calm/TimeLabel';
+import type { RowProps } from '../lists/WindowedList';
 import { useI18n } from '../i18n';
 import { knownPersonName } from '../names/names';
 import { useDirectory } from '../screens/tasks/hooks';
@@ -28,33 +32,51 @@ type Load<T> =
   | { readonly kind: 'ready'; readonly value: T }
   | { readonly kind: 'failed'; readonly code: string };
 
-function GrantRow({
-  org,
-  grant,
-  manage,
-  busy,
-  onRevoke,
-}: {
+/** A grant of the list with what its row needs from the section. */
+interface GrantItem {
   readonly org: string;
   readonly grant: MergeGrant;
   readonly manage: boolean;
   readonly busy: boolean;
   readonly onRevoke: (id: string) => void;
+}
+
+const grantKey = (item: GrantItem): string => item.grant.id;
+
+/** The name of a person, or the words for one whose name the browser does not know (calm pages C9: never the bare
+ *  ID); the ID only on demand, behind the shared copy control. */
+export function PersonName({
+  org,
+  id,
+  testId,
+}: {
+  readonly org: string;
+  readonly id: string;
+  readonly testId: string;
 }) {
   const { t } = useI18n();
   const directory = useDirectory(org, true);
-  const person = knownPersonName(t, directory, grant.person_id) ?? grant.person_id;
+  const known = knownPersonName(t, directory, id);
+  if (known !== undefined) return <span data-testid={testId}>{known}</span>;
+  return <NameWithId name={t('merge.person.unknown')} id={id} testId={testId} />;
+}
+
+function GrantRow({ item }: RowProps<GrantItem>) {
+  const { org, grant, manage, busy, onRevoke } = item;
+  const { t } = useI18n();
+  const directory = useDirectory(org, true);
+  const person = knownPersonName(t, directory, grant.person_id) ?? t('merge.person.unknown');
   const revoked = grant.revoked_at !== null;
   return (
-    <li
-      className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm"
+    <div
+      className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-sm"
       data-testid="merge.grants.row"
       data-grant={grant.id}
       data-revoked={revoked}
     >
+      <PersonName org={org} id={grant.person_id} testId="merge.grants.person.name" />
       <span className={revoked ? 'text-gray-600 line-through' : ''}>
         {t(grant.release ? 'merge.grants.row.release' : 'merge.grants.row', {
-          person,
           repo: grant.repo,
           base: grant.base,
         })}
@@ -81,7 +103,36 @@ function GrantRow({
           {t('merge.grants.revoke')}
         </button>
       )}
-    </li>
+    </div>
+  );
+}
+
+/** The first ten grants, the rest in place on request (calm pages C3). */
+function GrantList({ items }: { readonly items: readonly GrantItem[] }) {
+  const { t } = useI18n();
+  const rest = items.slice(OVERVIEW_LIMIT);
+  return (
+    <div className="flex flex-col gap-2">
+      <OverviewList
+        items={items}
+        getKey={grantKey}
+        Row={GrantRow}
+        label={t('merge.grants.title')}
+        testId="merge.grants.list"
+      />
+      {rest.length > 0 && (
+        <Disclosure summary={t('merge.grants.all', { count: String(items.length) })} testId="merge.grants.all">
+          <OverviewList
+            items={rest}
+            getKey={grantKey}
+            Row={GrantRow}
+            label={t('merge.grants.title')}
+            limit={rest.length}
+            testId="merge.grants.rest"
+          />
+        </Disclosure>
+      )}
+    </div>
   );
 }
 
@@ -128,7 +179,7 @@ function GrantForm({
         >
           {candidates.map((candidate) => (
             <option key={candidate} value={candidate}>
-              {knownPersonName(t, directory, candidate) ?? candidate}
+              {knownPersonName(t, directory, candidate) ?? t('merge.person.unknown')}
             </option>
           ))}
         </select>
@@ -330,18 +381,15 @@ export function MergeGrantsSection({
             {t('merge.grants.none')}
           </p>
         ) : (
-          <ul className="flex flex-col gap-1" data-testid="merge.grants.list">
-            {grants.value.grants.map((grant) => (
-              <GrantRow
-                key={grant.id}
-                org={org}
-                grant={grant}
-                manage={manage}
-                busy={busy}
-                onRevoke={(id) => void act(() => revokeGrant(app.tasks, wg, id))}
-              />
-            ))}
-          </ul>
+          <GrantList
+            items={grants.value.grants.map((grant) => ({
+              org,
+              grant,
+              manage,
+              busy,
+              onRevoke: (id: string) => void act(() => revokeGrant(app.tasks, wg, id)),
+            }))}
+          />
         ))}
       {grants.kind === 'ready' && grants.value.cut && <p className="text-xs text-gray-700">{t('merge.grants.cut')}</p>}
       {manage ? (

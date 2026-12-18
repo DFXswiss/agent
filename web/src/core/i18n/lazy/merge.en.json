@@ -67,8 +67,8 @@
   "grants.loading": "Loading the merge grants …",
   "grants.failed": "The merge grants could not be read.",
   "grants.none": "No merge grant: nobody of this workgroup may ask for merges.",
-  "grants.row": "{person} may ask merges of {repo} into {base}",
-  "grants.row.release": "{person} may ask releases of {repo} into {base}",
+  "grants.row": "may ask merges of {repo} into {base}",
+  "grants.row.release": "may ask releases of {repo} into {base}",
   "grants.until": "until",
   "grants.revoked": "Revoked",
   "grants.revoke": "Revoke",
@@ -92,5 +92,8 @@
   "freeze.retry": "Read again",
   "history.failed": "The decision history could not be read.",
   "history.refused": "You may not read the decision history of this request; its state and reason above are the hub's current ones.",
-  "history.cut": "Older transitions of this request are not shown."
+  "history.cut": "Older transitions of this request are not shown.",
+  "person.unknown": "A person whose name is not known yet",
+  "grants.all": "Show all {count} grants",
+  "history.all": "Show all {count} transitions"
 }

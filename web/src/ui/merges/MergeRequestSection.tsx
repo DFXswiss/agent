@@ -32,11 +32,14 @@ import {
 import { nextReadIn, requestOf } from '../../core/merges/live';
 import { isLive, type MergeEvent, type MergeRequest, reasonKey } from '../../core/merges/model';
 import { requestErrorCode } from '../../core/requests/client';
+import { Disclosure } from '../calm/Disclosure';
+import { OVERVIEW_LIMIT, OverviewList } from '../calm/Overview';
 import { TimeLabel } from '../calm/TimeLabel';
+import type { RowProps } from '../lists/WindowedList';
 import { useI18n } from '../i18n';
-import { knownPersonName } from '../names/names';
 import { useDirectory, useOrgView } from '../screens/tasks/hooks';
 import { useAppEnv } from '../shell/context';
+import { PersonName } from './MergeGrantsSection';
 import '../../core/i18n/lazy/merge';
 
 const BUTTON =
@@ -116,24 +119,38 @@ function Target({ target }: { readonly target: MergeTarget }) {
   );
 }
 
-/** One transition of the decision history. */
-function HistoryRow({ event, org }: { readonly event: MergeEvent; readonly org: string }) {
+/** A transition of the history with what its row needs. */
+interface HistoryItem {
+  readonly org: string;
+  readonly event: MergeEvent;
+  readonly index: number;
+}
+
+const historyItemKey = (item: HistoryItem): string => `${item.event.at} ${item.index}`;
+
+/** One transition of the decision history: when, the state it led to, who (a person by name, never the bare ID, or
+ *  the hub), the attempt and the reason. */
+function HistoryRow({ item }: RowProps<HistoryItem>) {
+  const { org, event } = item;
   const { t } = useI18n();
-  const directory = useDirectory(org, true);
-  const who =
-    event.actorKind === 'user' && event.actorId !== null
-      ? t('merge.history.by.person', { name: knownPersonName(t, directory, event.actorId) ?? event.actorId })
-      : t('merge.history.by.hub');
   return (
-    <li className="flex flex-col gap-0.5" data-testid="merge.history.row" data-state={event.state}>
+    <div className="flex flex-col gap-0.5 px-3 py-2 text-sm" data-testid="merge.history.row" data-state={event.state}>
       <span className="flex flex-wrap gap-x-2">
         <TimeLabel at={Date.parse(event.at)} testId="merge.history.at" />
         <span className="font-medium">{t(`merge.state.${event.state}`)}</span>
-        <span>{who}</span>
-        {event.attempts > 0 && <span>{t('merge.history.attempt', { attempt: String(event.attempts) })}</span>}
+        {event.actorKind === 'user' && event.actorId !== null ? (
+          <PersonName org={org} id={event.actorId} testId="merge.history.person" />
+        ) : (
+          <span>{t('merge.history.by.hub')}</span>
+        )}
+        {event.attempts > 0 && (
+          <span data-testid="merge.history.attempt">
+            {t('merge.history.attempt', { attempt: String(event.attempts) })}
+          </span>
+        )}
       </span>
       {event.reason !== null && <Reason code={event.reason} testId="merge.history.reason" />}
-    </li>
+    </div>
   );
 }
 
@@ -164,6 +181,10 @@ function HistoryView({
       </p>
     );
   const { events, cut } = history.value;
+  // the newest ten transitions on the page, the older ones in place on request (calm pages C3); oldest first in each
+  const items = events.map((event, index) => ({ org, event, index }));
+  const older = items.slice(0, Math.max(0, items.length - OVERVIEW_LIMIT));
+  const newest = items.slice(older.length);
   return (
     <>
       {events.length === 0 ? (
@@ -171,11 +192,27 @@ function HistoryView({
           {t('merge.history.empty')}
         </p>
       ) : (
-        <ol className="flex flex-col gap-1 text-sm" data-testid="merge.history">
-          {events.map((event, index) => (
-            <HistoryRow key={`${event.at} ${index}`} event={event} org={org} />
-          ))}
-        </ol>
+        <>
+          {older.length > 0 && (
+            <Disclosure summary={t('merge.history.all', { count: String(items.length) })} testId="merge.history.all">
+              <OverviewList
+                items={older}
+                getKey={historyItemKey}
+                Row={HistoryRow}
+                label={t('merge.history')}
+                limit={older.length}
+                testId="merge.history.older"
+              />
+            </Disclosure>
+          )}
+          <OverviewList
+            items={newest}
+            getKey={historyItemKey}
+            Row={HistoryRow}
+            label={t('merge.history')}
+            testId="merge.history"
+          />
+        </>
       )}
       {cut && (
         <p className="text-xs text-gray-700" data-testid="merge.history.cut">
@@ -277,6 +314,10 @@ export function MergeRequestSection({
   } | null>(null);
   const [historyAttempt, setHistoryAttempt] = useState(0);
   const [readFailed, setReadFailed] = useState<string | null>(null);
+  // every finished read of the request, also a failed one: the next tick of the live progress follows each
+  const [reads, setReads] = useState(0);
+  // the request and ended state the target was read again for
+  const [targetAfter, setTargetAfter] = useState<string | null>(null);
   const [exact, setExact] = useState(false);
   const [release, setRelease] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -311,9 +352,13 @@ export function MergeRequestSection({
         (found) => {
           setCurrent(found);
           setReadFailed(null);
+          setReads((value) => value + 1);
         },
         // the last answer stays; the next tick reads again
-        (caught: unknown) => setReadFailed(requestErrorCode(caught)),
+        (caught: unknown) => {
+          setReadFailed(requestErrorCode(caught));
+          setReads((value) => value + 1);
+        },
       ),
     [app, wg, repo, number],
   );
@@ -351,7 +396,29 @@ export function MergeRequestSection({
     if (wait === null || current === null) return undefined;
     const timer = window.setTimeout(() => void readRequest(current), wait);
     return () => window.clearTimeout(timer);
-  }, [wait, current, readRequest]);
+  }, [wait, current, readRequest, reads]);
+
+  // an ended request changed the pull request (merged, or a new head may follow): read the target again once
+  const endedKey = current !== null && !isLive(current) ? `${current.id} ${current.state}` : null;
+  useEffect(() => {
+    if (endedKey === null || endedKey === targetAfter) return undefined;
+    let live = true;
+    loadTarget(app.tasks, org, wg, repo, number).then(
+      (value) => {
+        if (!live) return;
+        setTarget({ kind: 'ready', value });
+        setTargetAfter(endedKey);
+      },
+      (caught: unknown) => {
+        if (!live) return;
+        setTarget({ kind: 'failed', code: requestErrorCode(caught) });
+        setTargetAfter(endedKey);
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [app, org, wg, repo, number, endedKey, targetAfter]);
 
   const ask = async () => {
     if (target.kind !== 'ready') return;

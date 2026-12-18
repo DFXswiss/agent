@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from agent_platform import mergerequests, relay
+from agent_platform.errors import NEXT_FOR_REASON
 from agent_runner.crypto.ids import uuid7
 
 from .conftest import Tool
@@ -164,6 +165,9 @@ def test_every_command_ends_while_the_switch_is_off(tool: Tool, hub: HubFake, ac
             before = len(hub.requests)
             found = tool.run(*argv)[1]
             assert (found["error"], found["reason"]) == ("hub_refused", "merge_requests_off"), (features, argv)
+            # its own next step, not the general text of a refusal
+            assert found["next"] == NEXT_FOR_REASON[("hub_refused", "merge_requests_off")]
+            assert "switched off" in found["next"]
             # nothing of merges is asked: only the switch (and the tool's own account reads, such as /v1/agent/me)
             asked = asked_paths(hub)[before:]
             assert "/v1/config" in asked
