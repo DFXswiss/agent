@@ -27,6 +27,9 @@ test('the connection banner shows offline and reconnecting', async ({ page, cont
     route.fulfill({ status: 200, headers: { 'content-type': 'text/event-stream' }, body: ': hi\n\n' }),
   );
   await onboard(page, { origin: baseURL! });
+  // the state stands in the account menu, under the person; the account button describes a state that is not Live
+  await expect(page.getByTestId('shell.settings')).toHaveAccessibleDescription('Connection lost, reconnecting');
+  await page.getByTestId('shell.settings').click();
   await expect(page.getByTestId('shell.connection.reconnecting')).toBeVisible();
   await context.setOffline(true);
   await expect(page.getByTestId('shell.connection.offline')).toHaveText('Offline');

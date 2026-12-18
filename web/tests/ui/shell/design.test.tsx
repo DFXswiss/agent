@@ -1,9 +1,10 @@
 // The shell in the DFX Work design (06-web.md sections 12.3a and 12.5): the state of the live connection as a ring with
-// its words in the header instead of a coloured strip, and the person at the foot of the sidebar.
-import { act, render, within } from '@testing-library/react';
+// its words in the account menu instead of a coloured strip, and the person at the foot of the sidebar.
+import { act, fireEvent, render, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { setLiveState } from '../../../src/core/store/slices/connection';
+import { sidebarOrder } from '../../../src/ui/responsive/Workgroups';
 import { CONNECTION_RING } from '../../../src/ui/shell/ConnectionBanner';
 import { AppEnvProvider } from '../../../src/ui/shell/context';
 import { Header } from '../../../src/ui/shell/Header';
@@ -29,14 +30,38 @@ async function shell(path = '/o/o1') {
   return { harness, own: within(page.container) };
 }
 
-describe('the connection in the header', () => {
-  it('is a ring with its words among the header items, never a coloured strip', async () => {
+describe('the connection in the account menu', () => {
+  it('is a ring with its words under the person, announced and described while the menu is closed', async () => {
     const { harness, own } = await shell();
     const store = harness.app.store;
     act(() => setLiveState(store, { status: 'live', retryAt: null, attempt: 0, error: null }));
     const items = own.getByTestId('shell.header.items');
-    const live = own.getByTestId('shell.connection.live');
-    expect(items.firstElementChild).toBe(live);
+    // the header shows no state: only its live region, which says each change
+    expect(items.querySelector('[data-ring]')).toBeNull();
+    expect(own.getByTestId('shell.connection.announce')).toHaveTextContent('Connection is live');
+    const button = own.getByTestId('shell.settings');
+    // while Live the account button has no description; the state is in the menu
+    expect(button).not.toHaveAttribute('aria-describedby');
+    expect(own.queryByTestId('shell.connection.live')).toBeNull();
+    act(() => setLiveState(store, { status: 'idle', retryAt: null, attempt: 0, error: null }));
+    Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
+    act(() => {
+      window.dispatchEvent(new Event('offline'));
+    });
+    expect(button).toHaveAccessibleDescription('You are offline');
+    expect(button).toHaveAttribute('title', 'Account and settings – You are offline');
+    Object.defineProperty(navigator, 'onLine', { value: true, configurable: true });
+    act(() => {
+      window.dispatchEvent(new Event('online'));
+    });
+    act(() => setLiveState(store, { status: 'live', retryAt: null, attempt: 0, error: null }));
+    fireEvent.click(button);
+    const menu = own.getByTestId('shell.account.menu');
+    const live = within(menu).getByTestId('shell.connection.live');
+    // directly under the person, before the first separator
+    expect(own.getByTestId('shell.account.person').nextElementSibling).toBe(
+      own.getByTestId('shell.account.connection'),
+    );
     expect(live).toHaveTextContent(/^Live$/);
     expect(live).toHaveAttribute('data-ring', 'ok');
     expect(live.querySelector('svg[data-ring="ok"]')).not.toBeNull();
@@ -53,7 +78,7 @@ describe('the connection in the header', () => {
       }),
     );
     const limited = own.getByTestId('shell.connection.limited');
-    // the long sentence keeps its whole text, in smaller type within the header, and as the tooltip
+    // the long sentence keeps its whole text, in smaller type within the menu, and as the tooltip
     expect(limited).toHaveTextContent(
       'Too many open windows or devices – the live connection waits for a free place (15 s left)',
     );
@@ -70,9 +95,26 @@ describe('the connection in the header', () => {
       limited: 'wait',
       offline: 'bad',
     });
-    // the content column of the layout holds no strip any more: the state is in the header only
+    // the content column of the layout holds no strip any more: the state is in the account menu only
     const column = harness.view.container.querySelector('#content')?.parentElement ?? null;
     if (column !== null) expect(column.querySelector('[data-testid^="shell.connection."]')).toBeNull();
+  });
+});
+
+describe('the workgroups of the sidebar', () => {
+  it('lists the default workgroup first, then the others by name, an unnamed one last', () => {
+    const row = (id: string, name: string | null, isDefault = false) => ({
+      id,
+      name,
+      isDefault,
+      archived: false,
+      myAccess: 'write' as const,
+      devices: [],
+    });
+    const rows = [row('w1', 'standard team'), row('w2', null), row('w3', 'Backend'), row('w4', 'Zeta', true)];
+    expect(sidebarOrder(rows, 'en').map((r) => r.id)).toEqual(['w4', 'w3', 'w1', 'w2']);
+    // equal names keep the order of their IDs
+    expect(sidebarOrder([row('b', 'Ops'), row('a', 'ops')], 'en').map((r) => r.id)).toEqual(['a', 'b']);
   });
 });
 

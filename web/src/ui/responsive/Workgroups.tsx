@@ -1,26 +1,39 @@
 // The workgroups of the active org in the sidebar from `lg` (06-web.md section 12.1): the ones the user can read, by
-// name (verified `wg.profile`), linking to their task lists; the one in view is marked. Their heading is the design's
-// quiet group label in sentence case (12 px, the secondary text colour), no uppercase eyebrow; the names stand indented
-// below it, in line with the labels of the entries above.
+// name (verified `wg.profile`), linking to their task lists; the one in view is marked. As the design lists them: the
+// default workgroup first, then the others by name (`sidebarOrder`). Their heading is the design's quiet group label in
+// sentence case (12 px, the secondary text colour, 16 px above and 8 px below), no uppercase eyebrow; the names stand
+// directly below it as rows of 32 px, indented in line with the labels of the entries above.
 import { Link, matchPath, useLocation } from 'react-router-dom';
-import { workgroupRows } from '../../core/org/workgroups';
+import { type WorkgroupRow, workgroupRows } from '../../core/org/workgroups';
 import { useI18n } from '../i18n';
 import { useDirectory, useOrgView } from '../screens/tasks/hooks';
 
+/** The order of the sidebar: the default workgroup first, then by name (a workgroup without a read name last), then by
+ *  ID. */
+export function sidebarOrder(rows: readonly WorkgroupRow[], locale: string): WorkgroupRow[] {
+  const collator = new Intl.Collator(locale, { sensitivity: 'base', numeric: true });
+  return [...rows].sort(
+    (a, b) =>
+      Number(b.isDefault) - Number(a.isDefault) ||
+      Number(a.name === null) - Number(b.name === null) ||
+      collator.compare(a.name ?? '', b.name ?? '') ||
+      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+  );
+}
+
 export function SidebarWorkgroups({ org }: { readonly org: string }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const location = useLocation();
   const { state, userId } = useOrgView(org);
   const directory = useDirectory(org, state !== null);
   if (state === null || userId === null) return null;
   const current = matchPath('/o/:org/w/:wg/*', location.pathname)?.params.wg ?? null;
-  const rows = workgroupRows(state, userId, directory).filter((row) => row.myAccess !== null && !row.archived);
+  const rows = sidebarOrder(
+    workgroupRows(state, userId, directory).filter((row) => row.myAccess !== null && !row.archived),
+    locale,
+  );
   return (
-    <section
-      aria-labelledby="sidebar-workgroups"
-      className="flex flex-col gap-1"
-      data-testid="shell.sidebar.workgroups"
-    >
+    <section aria-labelledby="sidebar-workgroups" className="flex flex-col" data-testid="shell.sidebar.workgroups">
       <h2 id="sidebar-workgroups" className="px-4 pb-2 pt-4 text-xs font-normal text-gray-600">
         {t('shell.sidebar.workgroups')}
       </h2>

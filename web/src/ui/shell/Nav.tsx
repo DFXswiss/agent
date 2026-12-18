@@ -109,7 +109,8 @@ export function Nav({ entries = navEntries() }: { readonly entries?: readonly Na
     >
       <Brand
         className="flex min-w-0 shrink-0 items-center justify-center gap-4 pb-4 pt-6 [&_.dfx-logo]:h-[14px] [&_.dfx-logo]:w-11 lg:justify-start lg:px-6 lg:[&_.dfx-logo]:h-[22px] lg:[&_.dfx-logo]:w-[70px]"
-        textClassName="hidden whitespace-nowrap text-base font-bold tracking-tight lg:inline"
+        // "Agent" as the design's brand word: 18 px bold, tight, at the body's line height of 1.45
+        textClassName="hidden whitespace-nowrap text-lg font-bold leading-[1.45] tracking-tight lg:inline"
       />
       {links.length > 0 && (
         <nav

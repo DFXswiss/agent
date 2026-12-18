@@ -1,8 +1,9 @@
 // The app header, the design's topbar (06-web.md section 12.3a): 64 px, the surface with a 1 px line below it and an
 // inset of 16 px. Signed in it stands in the content column beside the sidebar (full width below `md`): the organization
-// switcher at its left, then at its right the state of the live connection as a ring with its words
-// (`ConnectionBanner`), the further discovered header items (`shell/header/<area>.tsx`, e.g. the credit and the
-// notification bell) and the account entry with its menu (`AccountMenu`). Signed out, without a sidebar, it spans the
+// switcher at its left, then at its right the further discovered header items (`shell/header/<area>.tsx`, e.g. the
+// credit and the notification bell) and the account entry with its menu (`AccountMenu`). The state of the live
+// connection is in the account menu, as in the design; the header keeps its polite live region
+// (`ConnectionAnnouncer`), which announces each change while the menu is closed. Signed out, without a sidebar, it spans the
 // page with the brand at its left and the sign-in link at its right. The header holds no navigation (ADR-765): the
 // account entry is the one way to the category "Account" (`/settings` and its pages). Its notice row is the next
 // shell-grid item, directly below the bar.
@@ -13,7 +14,7 @@ import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { AccountMenu } from './AccountMenu';
 import { Brand } from './Brand';
-import { ConnectionBanner } from './ConnectionBanner';
+import { ConnectionAnnouncer } from './ConnectionBanner';
 import { useAppEnv } from './context';
 import { HeaderNoticeSlot } from './header/joined';
 
@@ -41,7 +42,7 @@ export function Header({ items = headerItems() }: { readonly items?: readonly He
         {!unlocked && (
           <Brand
             className="flex h-16 min-w-0 shrink-0 items-center gap-4 [&_.dfx-logo]:h-[22px] [&_.dfx-logo]:w-[70px]"
-            textClassName="text-base font-bold tracking-tight"
+            textClassName="text-lg font-bold tracking-tight"
           />
         )}
         <HeaderNoticeSlot.Provider value={noticeSlot}>
@@ -50,7 +51,7 @@ export function Header({ items = headerItems() }: { readonly items?: readonly He
               {unlocked && Start !== undefined && <Start />}
             </div>
             <div className="flex h-16 min-w-0 items-center justify-end gap-2" data-testid="shell.header.items">
-              {unlocked && <ConnectionBanner />}
+              {unlocked && <ConnectionAnnouncer />}
               {unlocked && end.map(({ id, Component }) => <Component key={id} />)}
               {unlocked ? (
                 <AccountMenu />

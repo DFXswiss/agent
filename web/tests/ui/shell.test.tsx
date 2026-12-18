@@ -450,6 +450,8 @@ describe('layout', () => {
     await screen.findByTestId('settings.page');
     const store = harness.app.store;
     act(() => setLiveState(store, { status: 'live', retryAt: null, attempt: 0, error: null }));
+    // the state stands in the account menu (the design's shell)
+    fireEvent.click(screen.getByTestId('shell.settings'));
     expect(screen.getByTestId('shell.connection.live')).toHaveTextContent('Live');
     act(() => setLiveState(store, { status: 'connecting', retryAt: null, attempt: 0, error: null }));
     expect(screen.getByTestId('shell.connection.connecting')).toBeInTheDocument();

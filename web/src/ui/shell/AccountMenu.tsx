@@ -1,6 +1,7 @@
 // The account entry of the header (ADR-765; the design's shell): the 44 px account icon "Account and settings", current
 // on every page of the category "Account", opens the account menu. The menu is the design's: the person (the initials,
-// the own name and the short user ID in the monospace), then Profile (`/settings`), Settings (`/settings/preferences`),
+// the own name and the short user ID in the monospace, below them the live connection's ring and word,
+// `ConnectionBanner`), then Profile (`/settings`), Settings (`/settings/preferences`),
 // AI subscriptions (`/subscriptions`) and the devices of the active organization (`/o/:org/devices`), then Sign out (the
 // same sign-out as the account page: push off, then sign out, then the sign-in page). The theme is not in it: it stays
 // on Settings, Preferences (ADR-765). It is a keyboard menu: the arrow keys, Home and End move, Escape closes it with
@@ -9,6 +10,7 @@ import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useI18n } from '../i18n';
 import { signOutHere } from '../push/start';
+import { ConnectionBanner, useConnectionNote } from './ConnectionBanner';
 import { useAppEnv } from './context';
 import { HEADER_ICON_BUTTON, ShellIcon } from './icons';
 import { Avatar, usePerson } from './person';
@@ -42,6 +44,8 @@ export function AccountMenu() {
   const button = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const menuId = useId();
+  const noteId = useId();
+  const note = useConnectionNote();
   const label = t('shell.settings');
   useEffect(() => {
     if (open) menu.current!.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
@@ -83,7 +87,8 @@ export function AccountMenu() {
         type="button"
         className={HEADER_ICON_BUTTON}
         aria-label={label}
-        title={label}
+        aria-describedby={note === null ? undefined : noteId}
+        title={note === null ? label : `${label} – ${note}`}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={menuId}
@@ -98,6 +103,11 @@ export function AccountMenu() {
       >
         <ShellIcon id="account" />
       </button>
+      {note !== null && (
+        <span id={noteId} hidden data-testid="shell.account.note">
+          {note}
+        </span>
+      )}
       {open && (
         <div
           ref={menu}
@@ -124,6 +134,10 @@ export function AccountMenu() {
                 </span>
               )}
             </span>
+          </div>
+          {/* the live connection's ring and word under the person (the design's account menu shows the Live ring) */}
+          <div className="flex min-w-0 px-2 pb-2 empty:hidden" data-testid="shell.account.connection">
+            <ConnectionBanner />
           </div>
           <div role="separator" className={SEPARATOR} />
           <Link role="menuitem" tabIndex={-1} className={ITEM} to="/settings" data-testid="shell.account.profile">
