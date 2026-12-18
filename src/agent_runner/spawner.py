@@ -17,8 +17,8 @@ CPython 3.11 to 3.13 (`Popen._execute_child`) start through `os.posix_spawn` onl
   the parent has one of them closed).
 
 `end(process)` ends a process of `start` without waiting for it (a descendant may hold its pipes as long as it lives):
-SIGTERM, SIGKILL after a grace, drain and reap in a task of its own. `abandon(process)` ends one at once for a caller
-that is cancelled: SIGKILL and its pipes closed, no task.
+SIGTERM, SIGKILL after a grace, drain and reap in a task of its own. `abandon(process)` ends one for a caller that is
+cancelled: SIGTERM and its pipes closed now, SIGKILL after the grace by a timer of the loop, no task.
 
 `run(argv, **options)` (blocking, `subprocess.run`) and `start(argv, **options)` (asyncio,
 `asyncio.create_subprocess_exec`) check these conditions before anything starts and refuse a call that would fall back
@@ -227,9 +227,30 @@ def end(process: asyncio.subprocess.Process, done: Callable[[], None] | None = N
 
 
 def abandon(process: asyncio.subprocess.Process) -> None:
-    """End a process of `start` at once, for a caller that is cancelled (also while the event loop ends): SIGKILL when
-    it still runs and the runner's ends of its pipes closed, nothing awaited and no task made. The process itself is
-    reaped by the event loop's child watcher; a descendant that held a pipe gets EPIPE when it writes."""
+    """End a process of `start` for a caller that is cancelled (also while the event loop ends), with nothing awaited
+    and no task made: SIGTERM now (`sudo` relays it to its command, which SIGKILL could not reach) and the runner's
+    ends of its pipes closed now (stdin with what is still buffered dropped; a descendant that held stdout gets EPIPE
+    when it writes); after `END_GRACE_S` a timer of
+    the loop sends SIGKILL if it still runs. A loop that closes within the grace runs no timer: the process then has
+    SIGTERM only, and nothing sends SIGKILL after the loop closed (with Linux's pidfd watcher asyncio's transport does
+    when it is collected; macOS's threaded watcher holds the transport until the process exits). The process itself
+    is reaped by the event loop's child watcher."""
+    if process.returncode is None:
+        with contextlib.suppress(ProcessLookupError):
+            process.terminate()
+    transport = process._transport  # type: ignore[attr-defined]  # asyncio's own
+    for descriptor in (0, 1, 2):  # only the pipes: closing the transport itself would SIGKILL at once
+        pipe = transport.get_pipe_transport(descriptor)
+        if pipe is None:
+            continue
+        if descriptor == 0 and pipe.get_write_buffer_size():
+            pipe.abort()  # stdin with data still buffered: dropped (`close` would keep it open until it is written)
+        else:
+            pipe.close()
+    asyncio.get_running_loop().call_later(END_GRACE_S, _kill_and_close, process)
+
+
+def _kill_and_close(process: asyncio.subprocess.Process) -> None:
     if process.returncode is None:
         with contextlib.suppress(ProcessLookupError):
             process.kill()
@@ -239,7 +260,7 @@ def abandon(process: asyncio.subprocess.Process) -> None:
 def _ended(process: asyncio.subprocess.Process, done: Callable[[], None] | None, task: asyncio.Task[None]) -> None:
     _ends.discard(task)
     if task.cancelled() or task.exception() is not None:
-        abandon(process)
+        _kill_and_close(process)  # its SIGTERM and grace were `end`'s
     if done is not None:
         done()
 

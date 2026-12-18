@@ -26,7 +26,7 @@
 - `src/agent_runner/workvm/resources.py` | WV-03
 - `src/agent_runner/workvm/service.py` | WV-02, WV-10, WV-17, WV-18, WV-20, WV-22, WV-27, WV-28, WV-29
 - `src/agent_runner/workvm/session_state.py` | WV-24
-- `src/agent_runner/workvm/shell.py` | WV-22
+- `src/agent_runner/workvm/shell.py` | WV-22, WV-48
 - `src/agent_runner/workvm/shutdown.py` | none - ends own processes
 - `src/agent_runner/workvm/sync.py` | WV-34, WV-42
 - `src/agent_runner/workvm/tasks.py` | WV-45
@@ -454,8 +454,8 @@
 - where: `src/agent_runner/workvm/browser.py` `Browsers._run` (470), `Browsers._ensure` (653), `Browsers._start_vm` (617), `Browsers._lose` (674), `Browsers.sweep` (769); `browser_live.py` `LiveStreams._stream` (171)
 - names: `agent_runner.workvm.browser:Browsers._run`, `agent_runner.workvm.browser:Browsers._ensure`, `agent_runner.workvm.browser:Browsers._start_vm`, `agent_runner.workvm.browser:Browsers._lose`, `agent_runner.workvm.browser:Browsers.sweep`, `agent_runner.workvm.browser:CALL_TIMEOUT`, `agent_runner.workvm.browser:PROBE_TIMEOUT`, `agent_runner.workvm.browser:START_PROBE_TIMEOUT`
 - kind: fallback, retry-policy, threshold
-- decides: a helper that fails its probe (10 s) or answers outside the schema loses its VM with all cookies and sign-ins; the next call starts a fresh VM by itself; a start is probed twice at 45 s.
-- inputs: helper answers, constants.
+- decides: a helper that fails its probe (10 s) or answers outside the schema loses its VM with all cookies and sign-ins, and so does a call the linger bound refused (WV-48) of a VM whose silence alarm is raised (`WorkVms.alerted`, WV-44); the next call starts a fresh VM by itself; a start is probed twice at 45 s.
+- inputs: helper answers, the silence alarm of the health pass (`WorkVms.alerted`), constants.
 - hub knows today: the outcome (a sealed `browser.state` `restarted`, the meter).
 - two devices differ: a loaded device throws signed-in browsers away that a faster one keeps.
 - verdict: moves
@@ -616,7 +616,7 @@
 - where: `src/agent_runner/workvm/manager.py` `WorkVms.unheard` (2904), `WorkVms.health_pass` (2922), `WorkVms._measured` (1376), `WorkVms._slow_start` (1379)
 - names: `agent_runner.workvm.manager:UNRESPONSIVE_SECONDS`, `agent_runner.workvm.manager:HEALTH_TIMEOUT`, `agent_runner.workvm.manager:SLOW_QUEUE_SECONDS`, `agent_runner.workvm.manager:WorkVms.unheard`, `agent_runner.workvm.manager:WorkVms._slow_start`
 - kind: threshold, measure-decide
-- decides: when a silent VM (120 s) or a waiting start (60 s) becomes an alarm, and skips asking an alarmed VM at teardown.
+- decides: when a silent VM (120 s) or a waiting start (60 s) becomes an alarm, and skips asking an alarmed VM at teardown; the browser loses an alarmed VM on a call the linger bound refused (`browser.py` `Browsers._run`, WV-32, WV-48).
 - inputs: probes, queue times.
 - hub knows today: the audit rows; it decides the same 60 s itself as `WORK_WAIT_SECONDS` in `src/agent_hub/scheduler/core.py` from the queue sample.
 - two devices differ: other alarm points per version.
@@ -635,6 +635,19 @@
 - two devices differ: none that matters.
 - verdict: stays
 - why: the rhythm at which the device looks at its own hypervisor; the passes that carry policy are their own items (WV-13, WV-15, WV-16, WV-24) and shrink to reporting once those move.
+- adr538: none
+- risk: low
+
+### WV-48  Bound of the lingering shell calls of a VM
+- where: `src/agent_runner/workvm/shell.py` `VmShell.__call__`, `LINGER_LIMIT`, `EXIT_REFUSED`, `lingering`
+- names: `agent_runner.workvm.shell:LINGER_LIMIT`, `agent_runner.workvm.shell:EXIT_REFUSED`
+- kind: admit
+- decides: that a `limactl shell` call to a VM with `LINGER_LIMIT` calls still lingering (timed out, their descendant still holding stdout) starts no process, answers `EXIT_REFUSED` and logs `runner.workvm shell_refused slot=<n> vm=<name> lingering=<n>`.
+- inputs: the device's own lingering processes per VM.
+- hub knows today: nothing of the refusal itself; the callers read the code as no answer from the VM, as a time-out (the job helper's answers `workvm_answer_invalid`, the health pass a silent VM with its alarm, the browser `timeout`, or a lost VM once that alarm is raised).
+- two devices differ: none that matters.
+- verdict: stays
+- why: a bound of the device's own processes and descriptors (ADR-820 section 3 item 2, like `MAX_PER_VM` of WV-47): without it a guest that answers nothing leaves a new orphan `ssh` and pipe per sampling round; a refusal code of its own in the answers and a metric for the hub (ADR-820 section 5) are still missing, so today only the runner's log line tells a refusal from a time-out.
 - adr538: none
 - risk: low
 
@@ -659,7 +672,7 @@
 - **Device settings found in this group** (each listed once above): `WORKVM_MAX_SIZE`, since ADR-1085 `WORKVM_MAX_CPUS` (WV-02), `WORKVM_QUEUE_SECONDS` (WV-09),
    `WORKVM_DISK_QUOTA_GIB` (WV-10), `WORKVM_IDLE_SECONDS` and `WORKVM_KEEP_STOPPED_SECONDS` (WV-15), `WORKVM_POOL_SIZE` (WV-16), `LOG_MAX_MIB` (WV-27), `WORKVM_TEMPLATE` (WV-28), `BROWSER_IDLE_SECONDS` (WV-30), `BROWSER_SEARCH_URL` (WV-31), `BROWSER_LIVE_MAX_KBPS` (WV-35).
   `WORKVM_SSH_PORT_BASE`, `VM_PREFIX` and `WORKVM_SLOTS_SELF` are hardware-local naming and test mode, with no item.
-- **Stays, but needs a report to the hub that is missing today:** WV-19 (the scheduler does not use the device's "no work VM possible" state), WV-21 (version of the filter rules), WV-28 (image tag), WV-13 (stops made under memory pressure), WV-35 (the device's rate cap).
+- **Stays, but needs a report to the hub that is missing today:** WV-19 (the scheduler does not use the device's "no work VM possible" state), WV-21 (version of the filter rules), WV-28 (image tag), WV-13 (stops made under memory pressure), WV-35 (the device's rate cap), WV-48 (shell calls refused by the linger bound).
 - **The login scope** (`obtain_login`, `LOGIN_SCOPE`, `manager.py` 1204) starts a VM with no credit check and no billing; ADR-538 section 2 removes it from runner devices with P6.
   No item of its own.
 - **The move of a task** (`withdraw`, `_held`, `_withdrawn_meanwhile`, `in_flight`, `waiting`, `booting`, `calls_in`, `jobs_running`, `vm_lock`) supplies facts and carries out a cut.

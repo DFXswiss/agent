@@ -25,20 +25,24 @@ banner of a guest that does not answer - keeps the write end of stdout open afte
 round stalled in it, and the test runs' reconciliation hung before `wait_clear` for hours). So a call never waits for
 its process after its end: at its time limit it answers `EXIT_TIMEOUT` at once and hands the process to `spawner.end`
 (SIGTERM, which `sudo` relays to the slot's `limactl`; SIGKILL after a grace; drain and reap in a task of its own); a
-call that is cancelled or fails while reading re-raises at once after `spawner.abandon` (SIGKILL, its pipes closed, no
-task: the event loop may be ending). Only the started process itself is signalled: a descendant of a slot account is
-not the runner's to signal, and the shared SSH multiplexer of an instance (`ssh -o ControlMaster`, a daemon of its own
-session) is never touched.
+call that is cancelled or fails while reading re-raises at once after `spawner.abandon` (SIGTERM and its pipes closed
+now, SIGKILL after the grace by a timer, no task: the event loop may be ending). Only the started process itself is
+signalled: a descendant of a slot account is not the runner's to signal, and the shared SSH multiplexer of an
+instance (`ssh -o ControlMaster`, a daemon of its own session) is never touched.
 
-While `spawner.end` waits for the end of the stdout of a call that timed out, the call lingers (`lingering`). A new
-call with the same argv to the same VM, or any call to a VM with `LINGER_LIMIT` lingering calls, answers
-`EXIT_TIMEOUT` at once without starting a process: the guest has not answered the same question yet, and another
-`limactl shell` would hang so. The lingering calls of one VM are therefore bounded however often a sampler or a
-reconciliation asks - the probes of the monitoring every round, `workvm-job list` of the test runs' reconciliation -
-instead of a new orphan per round. A cancelled call never lingers, so its retry on a guest that answers is never
-refused. A lingering call ends with its descendant: when the guest answers or goes (its instance stopped or deleted,
-the forwarded SSH port closed), and at the latest with its event loop: the registry is kept per loop, so what a loop
-left behind never refuses a call of another one.
+While `spawner.end` waits for the end of the stdout of a call that timed out, the call lingers (`lingering`): the
+descendant that holds it is a process of the device, and the runner holds a pipe and a task for it. `LINGER_LIMIT`
+bounds them per VM (inventory item WV-48, a bound of the device's own processes and descriptors like `MAX_PER_VM` of
+WV-47, ADR-820 section 3): a call to a VM with that many lingering calls starts no process, answers `EXIT_REFUSED`
+(never a time-out) and is logged (`runner.workvm shell_refused slot=<n> vm=<name> lingering=<n>`). Every caller reads
+the code as no answer from the VM, as it reads a time-out: the job helper's answers as `workvm_answer_invalid`, the
+health pass as a silent VM (its alarm), the browser as `timeout` without a probe (or as a lost VM once that alarm is
+raised); a refusal code of its own at the hub is not there yet (WV-48). So a guest that
+answers nothing costs the device at most `LINGER_LIMIT` processes however often a sampler or a reconciliation asks -
+the probes of the monitoring every round, `workvm-job list` of the test runs' reconciliation - instead of a new
+orphan per round. A cancelled call never lingers. A lingering call ends with its descendant: when the guest answers or
+goes (its instance stopped or deleted, the forwarded SSH port closed), and at the latest with its event loop: the
+registry is kept per loop, so what a loop left behind never refuses a call of another one.
 """
 
 from __future__ import annotations
@@ -53,7 +57,7 @@ import shutil
 import subprocess
 import weakref
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import BinaryIO
 
@@ -76,8 +80,10 @@ _REFUSED = re.compile(r"partial clone NOT removed: ([a-z_]+)")
 """The closed reason of a refusal of the wrapper's removal (`accounts.wrapper_script`)."""
 CHUNK = 65536
 LINGER_LIMIT = 4
-"""Lingering calls of one VM beyond which every new call to it answers `EXIT_TIMEOUT` at once (module docstring): the
-two probes of the monitoring and a `workvm-job list` fit, a guest that answers none of them gets no more."""
+"""Lingering calls of one VM from which on every new call to it answers `EXIT_REFUSED` without starting a process
+(module docstring, WV-48): the bound of the device's own processes and pipes that a guest answering nothing costs."""
+EXIT_REFUSED = 125
+"""The exit status of a call the linger bound refused: no process was started (module docstring)."""
 Held = dict[tuple[int, str], list[tuple[str, ...]]]
 _lingering: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, Held] = weakref.WeakKeyDictionary()
 """Per event loop, the argv of the lingering calls per (slot, Lima name), one entry per call (module docstring)."""
@@ -183,6 +189,9 @@ class VmShell:
     command: SlotCommand
     slot: int
     lima_name: str
+    log: Callable[[str], None] | None = field(default=None, compare=False)
+    """The runner's log, for the line of a call the linger bound refuses (module docstring); not part of what the
+    shell is."""
 
     def argv(self, argv: Sequence[str]) -> list[str]:
         """The full host argv that runs `argv` in the VM (also the long-lived screencast of the platform browser)."""
@@ -198,9 +207,10 @@ class VmShell:
         out: Path | BinaryIO | None = None,
     ) -> ShellResult:
         key, asked = (self.slot, self.lima_name), tuple(argv)
-        held = _held().get(key, [])
-        if asked in held or len(held) >= LINGER_LIMIT:  # the guest has not answered yet (module docstring)
-            return ShellResult(EXIT_TIMEOUT, b"", False)
+        if (count := len(_held().get(key, []))) >= LINGER_LIMIT:  # the device's own processes (module docstring)
+            if self.log is not None:
+                self.log(f"runner.workvm shell_refused slot={self.slot} vm={self.lima_name} lingering={count}")
+            return ShellResult(EXIT_REFUSED, b"", False)
         process = await spawner.start(
             self.argv(argv),
             stdin=asyncio.subprocess.PIPE if stdin is not None else asyncio.subprocess.DEVNULL,
