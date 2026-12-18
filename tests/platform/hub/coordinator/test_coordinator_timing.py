@@ -71,8 +71,9 @@ def test_the_coordinator_jobs_stay_below_100_ms(
     _jobs(ops)
     owner.execute("ANALYZE hub.task_mode")
     # the seed's checkpoints and autovacuum before the first timed call (`tests/platform/hub/quiet.py`, CONTRIBUTING):
-    # without it autovacuum of the 202,000 seeded sessions began as the measurement began (staging a97edc83 on 4
-    # cores), and the x86_64 release runners measured `delivered (repeated)` at about 109 ms where it takes 7 to 8 ms
+    # without it the x86_64 release runners measured `delivered (repeated)` at about 109 ms (staging a97edc83, run
+    # 50267049231) where it takes 7 to 8 ms; with autovacuum started at once after the seed (`autovacuum_naptime` 1 s,
+    # 4 cores) its vacuum of `hub.session` began as the measurement began
     quiet(migrated_db, *(f"hub.{table}" for table in (*SEEDED, *JOBS_SEEDED)))
     device = ops.fleet.client(ops.device)
     notices = ok(device.get("/v1/device/notices"))["notices"]
