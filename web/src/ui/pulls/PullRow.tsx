@@ -3,7 +3,7 @@
 //
 // The first line: the state in words with its tone (open, draft, merged, closed - for a link the hub knows as merged or
 // closed its outcome, without a device read, contracts/changes/PR-LINKS.md - or what keeps it from being known: being
-// read, not readable, a failed read in two words with its reason in "Details"), for an open one the conflict state ("Conflict", "Being checked" –
+// read, not readable, a failed read in three words with its reason in "Details"), for an open one the conflict state ("Conflict", "Being checked" –
 // never "No conflict" before GitHub computed it – or "No conflict"), the pull request `owner/name#n` as the link to
 // GitHub (https only; "details unavailable" for a link whose body is missing or does not open) and its title, and the
 // actions (`ActionGroup`, C13):
@@ -192,7 +192,7 @@ function StateWord({ display, hideOpen }: { readonly display: PullDisplay; reado
       data-at={display.kind === 'ended' ? display.at : undefined}
     >
       <StateLabel
-        // a failed read in two words on the row; the reason, a sentence of up to four lines on a phone, stands in the
+        // a failed read in three words on the row; the reason, a sentence of up to four lines on a phone, stands in the
         // row's "Details" (`pulls.state.reason`, ADR-796 C6)
         label={display.kind === 'failed' ? t('pulls.state.failed.short') : t(`pulls.state.${state}`)}
         tone={STATE_TONE[state] ?? 'neutral'}
