@@ -364,7 +364,7 @@ Mandatory owner rules of priority 1 for DFXswiss/agent, in the owner's words:
 
 The sections "The frontend shows what the database holds", "Every page within 100 ms" and "Every hub call within 100 ms" below apply these rules; where they are stricter, they stay as they are.
 
-Open deviation for the owner to decide: the agent pairing of an existing account posts the handover secret from the browser to the local agent's loopback listener `http://127.0.0.1:<port>/agent-pairing` ([11-agent-access.md](docs/platform/spec/11-agent-access.md) sections 5.1 and 8.2), not through the Agent API.
+Open deviation for the owner to decide: the agent pairing, of an existing account and of a new account by invitation, posts the handover secret from the browser to the local agent's loopback listener `http://127.0.0.1:<port>/agent-pairing` ([11-agent-access.md](docs/platform/spec/11-agent-access.md) sections 5.1, 5.2 and 8.2), not through the Agent API.
 It stays as it is only until the owner grants it as an exception or orders it rebuilt; being named here is no exemption, and no new frontend access outside the Agent API may follow it.
 
 ## The frontend shows what the database holds
