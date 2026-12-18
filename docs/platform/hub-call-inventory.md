@@ -848,6 +848,9 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Two earlier runs of the same code each had one request of the booked-full path over the bound (154.9 and 161.5 ms, medians 46.7 and 48.8 ms); both ran while the platform copied the 158 MB workspace into the work VM, and no run without that copy (four) had a request over 60 ms.
 - Before the repairs of #1536 the admission read the bookings of every candidate of the workgroup (`room.booked_mib`, 301 calls, 76 ms of 133 in a profile): 129.1 ms with grant and 165.9 ms with move, and 187.1 ms with every target booked full, at the same volume.
 - Measured: 2026-12-17 by #1559 (the repairs of the Review 2 of #1536; first measured by #1536) at the hub, from the request handed to the application to the last byte (ADR-1191 section 2), in `test_the_central_admission_answers_within_100_ms_at_production_volume` of `tests/platform/hub/capacity/test_work_start_timing.py` on a work VM with 4 cores.
+- WORK-DISK (#1602) adds the disk judgement to every admission and three paths with the disk figures on every device: never on the caller but later elsewhere (waits, `_ever_elsewhere`), never anywhere (`impossible`, the ticket closed), and a grant with the ready agent pool's disk (`grant_yield`); 121 idle main sessions on the caller.
+- 2026-12-18 on 8fbdee1 plus the corrected expectation of the last path, the slowest at the hub: renewal 4.8 ms, waiting poll 3.9 ms, admission with grant 44.5 ms, with move 55.5 ms, booked full 51.9 ms, disk later elsewhere 23.2 ms, disk impossible 21.3 ms, grant with the pool's disk 19.3 ms; 0 of 160 over 100 ms.
+- The device monitoring's count (`starts.waiting`, the fleet's `work_starts`) took 0.4 ms for the caller on the same estate.
 
 ### M46
 

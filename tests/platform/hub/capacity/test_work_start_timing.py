@@ -262,7 +262,7 @@ def test_the_central_admission_answers_within_100_ms_at_production_volume(  # no
     # nothing anywhere can ever hold it: the start ends at once and its ticket is closed
     admissions("admission, disk impossible", 4, frozenset({"impossible"}), _DISK_NEVER, cpus=8)
     # the caller's ready agent pool VM closes the gap: a grant with the order to give its disk back
-    admissions("admission, grant with the pool's disk", 5, frozenset({"grant"}), _DISK_YIELD, cpus=8)
+    admissions("admission, grant with the pool's disk", 5, frozenset({"grant_yield"}), _DISK_YIELD, cpus=8)
     with hub.pool.connection() as connection:
         started = time.perf_counter()
         waits = starts.waiting(connection, [scene.device.id], hub.clock())
