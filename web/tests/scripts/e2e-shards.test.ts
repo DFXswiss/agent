@@ -230,6 +230,42 @@ describe('the test inventory', () => {
     );
   });
 
+  it('counts a test without results as not run, also below a suite without specs of its own', () => {
+    // a shard stopped before a test (job timeout, a crashed worker): the report lists the test without `results`, and
+    // a file whose tests all sit in describe blocks has a file suite without `specs`
+    const stopped: Report = {
+      suites: [
+        {
+          title: 'a.spec.ts',
+          suites: [
+            {
+              title: 'group',
+              specs: [
+                {
+                  title: 'one',
+                  file: 'a.spec.ts',
+                  line: 3,
+                  column: 3,
+                  tests: [{ projectName: 'desktop', results: [{}] }],
+                },
+                { title: 'two', file: 'a.spec.ts', line: 3, column: 3, tests: [{ projectName: 'desktop' }] },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    expect(testsOf(stopped)).toEqual([
+      { key: 'desktop › a.spec.ts:3:3 › group › one', ran: true, failed: false },
+      { key: 'desktop › a.spec.ts:3:3 › group › two', ran: false, failed: false },
+    ]);
+    // the merge then names the test the shard never reached instead of counting it as run
+    expect(inventoryGaps(whole, { a: stopped, b: report([['mobile', 'one', 1]]) })).toEqual([
+      'no shard ran desktop › a.spec.ts:3:3 › group › two',
+      'shard a: did not run desktop › a.spec.ts:3:3 › group › two',
+    ]);
+  });
+
   it('names failed tests and errors outside the tests', () => {
     const shards = {
       a: report([
