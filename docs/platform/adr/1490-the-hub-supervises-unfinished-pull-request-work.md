@@ -121,7 +121,7 @@ The owner decided on 2026-12-17 (option A), in the owner's words:
 - Nothing new is written for a skip: the guard's step is `left` with the reason `supervision`, and the supervision's case leaves the head out.
 
 **Locks.**
-- Both decide a task only under the task's row and take it without waiting: the supervision `FOR UPDATE SKIP LOCKED` (`agent_hub.supervision.store.step`), the guard after its tried prompt lock with `watch._task_free` (`FOR UPDATE SKIP LOCKED`), both then `lock_task` on the row they hold.
+- Both decide a task only under the task's row and take it without waiting: the supervision `FOR NO KEY UPDATE SKIP LOCKED` (`agent_hub.supervision.store.step`), the guard after its tried prompt lock with `watch._task_free` (`FOR NO KEY UPDATE SKIP LOCKED`), both with the row lock of every writer of a task (`agent_hub.sessions.taskstate.ROW_LOCK`), both then `lock_task` on the row they hold.
 - The task row no longer covers both sides, because the two may decide different tasks for one pull request.
   So, while both switches are on, each also takes the lock of the pull request before it reads the other's rows, tried and never waited for.
   It is a transaction-level advisory lock keyed by the pull request's row: `pg_try_advisory_xact_lock(PULL_LOCK, hashtext(core_pull.id))`, `PULL_LOCK` 742181490 in `agent_hub.supervision.facts`.
