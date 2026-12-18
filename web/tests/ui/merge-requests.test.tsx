@@ -628,6 +628,14 @@ describe('merge grants', () => {
     expect(screen.getByTestId('merge.grants.person.none')).toBeVisible();
     fireEvent.change(search, { target: { value: 'person' } });
     expect(screen.getAllByTestId('merge.grants.person.choice')[3]).toBeChecked();
+    // Enter in the search field never submits the grant form, also with a valid repository
+    fireEvent.change(screen.getByLabelText('Repository (owner/name)'), { target: { value: 'DFXswiss/agent' } });
+    expect(screen.getByTestId('merge.grants.save')).toBeEnabled();
+    expect(fireEvent.keyDown(search, { key: 'Enter' })).toBe(false);
+    // another key, and Enter outside the search field, keep their default
+    expect(fireEvent.keyDown(search, { key: 'a' })).toBe(true);
+    expect(fireEvent.keyDown(screen.getAllByTestId('merge.grants.person.choice')[3]!, { key: 'Enter' })).toBe(true);
+    expect(t.client.of(`POST /v1/workgroups/${t.wg}/merge-grants`)).toHaveLength(0);
     unmount();
     renderGrants(t, true, []);
     expect(await screen.findByTestId('merge.grants.person.none')).toBeVisible();

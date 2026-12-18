@@ -208,7 +208,16 @@ function GrantForm({
       }}
     >
       <h4 className="text-sm font-semibold">{t('merge.grants.add')}</h4>
-      <fieldset className="flex flex-col gap-1 text-sm" data-testid="merge.grants.person">
+      {/* Enter in the picker's search field narrows the list, never submits the grant form (implicit submission) */}
+      <fieldset
+        className="flex flex-col gap-1 text-sm"
+        data-testid="merge.grants.person"
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' && event.target instanceof HTMLInputElement && event.target.type === 'search') {
+            event.preventDefault();
+          }
+        }}
+      >
         <legend>{t('merge.grants.person')}</legend>
         <Picker
           items={choices}
