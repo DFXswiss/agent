@@ -1,5 +1,5 @@
 // Members and rights (06-web.md section 7.1, route `/o/:org/members`, right org:member, edit: admin), in the DFX Work
-// design: the page head with "Leave organization" and the admin's "+" (the one dialog that invites by link or adds an
+// design: the page head with "Leave organization", the admin's "+" in the head of the members' card (the one dialog that invites by link or adds an
 // existing account, `AddMember`), the members as the design's card table with sortable heads, the invitations below.
 // The list comes from the verified log (names: the member's own `member.profile`, else a provisional name an admin
 // gave – who gave it is the name's tooltip –, else "Name not known yet"; the ID only on request, ADR-073: "Copy ID" of
@@ -159,6 +159,8 @@ export interface MemberTableProps {
   readonly onWrite?: (member: string) => void;
   /** The address of a member's tasks (the task list filtered by the person, `assignee`); absent: the name is no link. */
   readonly tasksOf?: (member: string) => string;
+  /** The tools of the card's head (the admin's "+", as the prototype puts it). */
+  readonly tools?: ReactNode;
 }
 
 const memberKey = (row: MemberRow) => row.id;
@@ -232,7 +234,7 @@ export function MemberList(props: MemberTableProps) {
         sortable: true,
         sortValue: (row) => t(`members.role.${row.role}`),
         cell: (row) => (
-          <span className="text-sm" data-testid="members.item.role">
+          <span className="whitespace-nowrap text-sm" data-testid="members.item.role">
             {t(`members.role.${row.role}`)}
           </span>
         ),
@@ -376,7 +378,12 @@ export function MemberList(props: MemberTableProps) {
   const window = useRowWindow(sorted.rows);
   return (
     <>
-      <Card testId="members.list.card">
+      <Card
+        title={t('members.title')}
+        count={rows.length}
+        {...(props.tools !== undefined && { tools: props.tools })}
+        testId="members.list.card"
+      >
         <ResponsiveTable
           label={t('members.title')}
           columns={columns}
@@ -441,13 +448,14 @@ export function MembersScreen() {
   const close = () => setOpen(null);
   const run = (planner: Planner) => (progress: (step: SubmitProgress) => void) =>
     submitBatch(app.tasks, org, planner, progress);
-  const tools = (
+  // the prototype's page: "Leave organization" in the page head, the admin's "+" in the head of the members' card
+  const tools = !me.lastAdmin ? (
+    <button type="button" className={BUTTON} onClick={() => setOpen({ kind: 'leave' })} data-testid="members.leave">
+      {t('members.leave.open')}
+    </button>
+  ) : undefined;
+  const cardTools = (
     <>
-      {!me.lastAdmin && (
-        <button type="button" className={BUTTON} onClick={() => setOpen({ kind: 'leave' })} data-testid="members.leave">
-          {t('members.leave.open')}
-        </button>
-      )}
       {admin && (
         <button
           type="button"
@@ -467,7 +475,10 @@ export function MembersScreen() {
     </>
   );
   return (
-    <Page head={<PageHead title={t('members.title')} tools={tools} />} testId="members.screen">
+    <Page
+      head={<PageHead title={t('members.title')} {...(tools !== undefined && { tools })} />}
+      testId="members.screen"
+    >
       {admitted !== null && (
         <p role="status" className="text-sm" data-testid="members.admit.done">
           {t('members.admit.done', { name: admitted.name, code: formatAccountCode(admitted.identity.accountCode) })}
@@ -483,6 +494,7 @@ export function MembersScreen() {
         people={counted ? people.people : null}
         onWrite={(member) => navigate(conversationPath(org, member))}
         tasksOf={tasksOf}
+        tools={cardTools}
       />
       {admin && <InviteStatuses org={org} state={state} version={version} directory={directory} />}
       {open?.kind === 'add' && (

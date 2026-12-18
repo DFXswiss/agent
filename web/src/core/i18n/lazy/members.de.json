@@ -28,7 +28,7 @@
   "invite.expiry.hours": "{count} h",
   "invite.expiry.days": "{count} Tage",
   "invite.message": "Persönliche Nachricht (optional)",
-  "invite.submit": "Einladung erstellen",
+  "invite.submit": "Einladung senden",
   "invite.result.title": "Einladung erstellt",
   "invite.result.warning": "Gib den Link oder den Code vertraulich weiter, z. B. persönlich oder über einen verschlüsselten Kanal. Wer ihn hat, kann beitreten, bis er benutzt wurde oder abläuft. Er wird nur jetzt angezeigt.",
   "invite.copy-link": "Link kopieren",

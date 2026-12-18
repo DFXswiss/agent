@@ -28,7 +28,7 @@
   "invite.expiry.hours": "{count} h",
   "invite.expiry.days": "{count} days",
   "invite.message": "Personal message (optional)",
-  "invite.submit": "Create invitation",
+  "invite.submit": "Send invitation",
   "invite.result.title": "Invitation created",
   "invite.result.warning": "Pass the link or the code on confidentially, e.g. in person or through an encrypted channel. Anybody who has it can join until it is used or expires. It is shown only now.",
   "invite.copy-link": "Copy link",
