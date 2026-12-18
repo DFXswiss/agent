@@ -2010,6 +2010,22 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("session_id", U),
         ("recorded_at", TS),
     ],
+    # the central queue of pending work VM starts, unassigned until admission (WORK-START, migration
+    # 20261217193407_work_start_queue); its primary key is the single column `seq`
+    "work_start": [
+        ("seq", BI),
+        ("session_id", U),
+        ("caller", U),
+        ("ticket", T),
+        ("cpus", INT),
+        ("memory_mib", INT),
+        ("kind", T),
+        ("created_at", TS),
+        ("expires_at", TS),
+        ("retry_at", TS),
+        ("target", U),
+        ("closed_at", TS),
+    ],
     # the averaged CPU and memory of a device per step of the capacity chart (20261214230136_device_capacity_step)
     "device_capacity_step": [
         ("device_id", U),
@@ -3979,6 +3995,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "runner_usage_hour_kind",  # derived, never deleted (E-66, migration 20261215132200_runner_usage_hour)
             "runner_usage_person_day",  # derived, never deleted (E-66, migration 20261215132200_runner_usage_hour)
             "ci_vm",  # derived, never deleted (E-66, migration 20261215132200_runner_usage_hour)
+            "work_start",  # a closed or lapsed ticket stays (E-66, migration 20261217193407_work_start_queue)
             "task_combination",
             "wg_agent_default",
             "host_bridge",
