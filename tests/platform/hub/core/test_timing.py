@@ -696,9 +696,9 @@ def _named(names: list[str]) -> int:
 
 
 def test_device_calls_cannot_take_the_threads_of_other_work(figures: timing.Timings) -> None:
-    """ADR-1191 section 3: the work of the device calls runs on a lane of its own. While it holds every device thread
-    and more device work waits, the work of a browser read and of a job starts at once on the general lane; the device
-    lane keeps as many threads as the one lane had."""
+    """ADR-1191: every call answers within 100 ms, also while device calls are busy, so the work of the device calls
+    runs on a lane of its own. While it holds every device thread and more device work waits, the work of a browser
+    read and of a job starts at once on the general lane; the device lane keeps as many threads as the one lane had."""
     executor = timing.TimedExecutor(1)
     assert (executor.max_workers, executor.device_workers, executor.threads) == (1, 1, 2)
     release = threading.Event()
