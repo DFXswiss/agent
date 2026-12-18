@@ -129,6 +129,7 @@ describe('organization lists at volume', () => {
       order: ['u0001'],
       counts: new Map([['u0001', { open: 5, active: 1, byWorkState: states(2, 1) }]]),
       complete: true,
+      workStates: true as const,
     };
     show(<MemberList rows={rows} admin={false} directory={directory} onOpen={vi.fn()} people={people} />);
     // `by_work_state.waiting` alone (the merge state is not added); open and running are the hub's `open` and `active`

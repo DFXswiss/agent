@@ -3,14 +3,18 @@
 // simulated hub). The Playwright specs run the same screens against the real hub; these tests cover the states that
 // are slow or impossible to produce there (refusals, retries, empty and unnamed rows, inherited access).
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { inviteSecrets, openPackage, parseCode } from '../../src/core/crypto/invite';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
+import type { MemberRow } from '../../src/core/org/members';
+import { EMPTY_DIRECTORY } from '../../src/core/tasks/directory';
+import type { PeopleCounts } from '../../src/core/tasks/people';
 import { ActionDialog, advance, NO_PROGRESS, Progress } from '../../src/ui/screens/members/ActionDialog';
 import { Dialog } from '../../src/ui/screens/members/Dialog';
 import { expiryLabel } from '../../src/ui/screens/members/InviteSection';
-import { MembersScreen } from '../../src/ui/screens/members/MembersScreen';
+import { MemberList, MembersScreen } from '../../src/ui/screens/members/MembersScreen';
 import { I18nProvider } from '../../src/ui/i18n';
 import { idOf } from '../core/log/world';
 import { orgWorld } from '../core/org/world';
@@ -415,5 +419,73 @@ describe('dialog and progress', () => {
     expect(screen.getByTestId('a.cancel')).toBeDisabled();
     await act(async () => release());
     expect(done).toHaveBeenCalled();
+  });
+});
+
+describe("the hub's counts per member", () => {
+  const row = (id: string, i: number): MemberRow => ({
+    id,
+    name: `Member ${i}`,
+    role: 'member',
+    access: [],
+    isMe: false,
+    lastAdmin: false,
+    joinedSeq: i + 1,
+    nameSource: { source: 'own', by: null },
+  });
+  const rows = ['u1', 'u2'].map(row);
+  const showList = (people: PeopleCounts, locale: 'en' | 'de' = 'en') =>
+    render(
+      <I18nProvider value={createI18n(locale)}>
+        <MemoryRouter>
+          <MemberList rows={rows} admin={false} directory={EMPTY_DIRECTORY} onOpen={vi.fn()} people={people} />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+  const cells = (id: string) => screen.getAllByTestId(id).map((cell) => cell.textContent);
+  const states = { merge: 0, waiting: 2, working: 0, noagent: 0, done: 0 };
+
+  it('shows "–" for a member the hub did not name when it cut its people, and says so', () => {
+    showList({
+      order: ['u2'],
+      counts: new Map([['u2', { open: 3, active: 1, byWorkState: states }]]),
+      complete: false,
+      workStates: true,
+    });
+    expect(cells('members.item.open')).toEqual(['– open', '3 open']);
+    expect(cells('members.item.waiting')).toEqual(['– waiting', '2 waiting']);
+    expect(cells('members.item.running')).toEqual(['– running', '1 running']);
+    expect(screen.getByTestId('tasks.group.person.incomplete')).toHaveTextContent('The figures name the 1 people');
+    // a figure that is not known sorts below every number, also below a 0
+    fireEvent.click(screen.getAllByTestId('members.list.sort').find((button) => button.dataset.column === 'open')!);
+    expect(cells('members.item.open')).toEqual(['3 open', '– open']);
+  });
+
+  it('shows 0 for a member the hub did not name when its people are complete, and no note', () => {
+    showList({ order: ['u2'], counts: new Map([['u2', { open: 3, active: 1 }]]), complete: true });
+    expect(cells('members.item.open')).toEqual(['0 open', '3 open']);
+    expect(screen.queryByTestId('tasks.group.person.incomplete')).toBeNull();
+  });
+
+  it('keeps the column "Waiting" when nobody has an open task, from the form of the answer', () => {
+    showList({ order: [], counts: new Map(), complete: true, workStates: true });
+    expect(cells('members.item.waiting')).toEqual(['0 waiting', '0 waiting']);
+  });
+
+  it("writes the figures in the reader's locale", () => {
+    const people: PeopleCounts = {
+      order: ['u1'],
+      counts: new Map([['u1', { open: 1234, active: 1001, byWorkState: { ...states, waiting: 1200 } }]]),
+      complete: true,
+      workStates: true,
+    };
+    const { unmount } = showList(people);
+    expect(cells('members.item.open')[0]).toBe('1,234 open');
+    expect(cells('members.item.waiting')[0]).toBe('1,200 waiting');
+    expect(cells('members.item.running')[0]).toBe('1,001 running');
+    unmount();
+    showList(people, 'de');
+    expect(cells('members.item.open')[0]).toMatch(/^1\.234 /);
+    expect(cells('members.item.running')[0]).toMatch(/^1\.001 /);
   });
 });

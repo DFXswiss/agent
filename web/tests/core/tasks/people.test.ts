@@ -108,6 +108,12 @@ describe('the hub figures per person', () => {
     expect(found?.counts.get(P1)).toEqual({ open: 4, active: 1, byWorkState: states });
     // an older hub names none: the entry has no states, never derived ones
     expect('byWorkState' in parsePeople(ANSWER)!.counts.get(P1)!).toBe(false);
+    // whether the hub counts them is the answer's form: an entry's states, or the counters' own `by_work_state` also
+    // when nobody has an open task
+    expect(found?.workStates).toBe(true);
+    expect(parsePeople(ANSWER)!.workStates).toBeUndefined();
+    const nobody = { by_work_state: states, people: { items: [], complete: true } };
+    expect(parsePeople(nobody)).toEqual({ order: [], counts: new Map(), complete: true, workStates: true });
     for (const bad of [
       { ...states, done: undefined },
       { ...states, no_agent: 0, noagent: undefined },

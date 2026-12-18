@@ -7,7 +7,8 @@
 // an admin has only by its role, ADR-058). The prototype's columns "Open tasks", "Waiting" and "Running agents" are the
 // hub's counts by responsible person as it sends them (`usePeopleCounts`, only while the hub has `work_management` on):
 // `open`, `by_work_state.waiting` and `active`, nothing added up; "Waiting" only from a hub that counts the task states
-// per person (DFX-WORK-STATES). Every change - enter or change a provisional name, change the role (not for the last
+// per person (DFX-WORK-STATES, the answer's form), in the reader's locale; a member the answer does not name has 0, or
+// "–" when the hub cut its list of people (`complete` false, said above the card). Every change - enter or change a provisional name, change the role (not for the last
 // admin), grant workgroup access (optionally with history), remove an explicit access, remove the member - is an item of the row
 // menu and runs through the confirmation dialog ("Saving …", `submitBatch`). Every member can leave (not the last
 // admin). Controls the user's verified rights do not allow are not rendered (section 1.2). The rows are windowed
@@ -40,6 +41,8 @@ import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { usePeopleCounts } from '../tasks/usePeopleCounts';
+import { PeopleStatus } from '../tasks/Grouping';
+import { formatNumber } from '../../../core/i18n';
 import { ActionDialog, BUTTON, FIELD, ICON_BUTTON, LABEL, PlusIcon } from './ActionDialog';
 import { AddMember } from './AddMember';
 import type { Admitted } from './AdmitSection';
@@ -185,11 +188,21 @@ export function MemberList(props: MemberTableProps) {
             `${wgName(access.wg)} ${access.inherited ? t('members.access.inherited') : t(`members.access.${access.access}`)}`,
         )
         .join(', ');
-    const count = (row: MemberRow, field: 'open' | 'active') => people?.counts.get(row.id)?.[field] ?? 0;
-    // the hub's waiting tasks per person (`by_work_state.waiting`, DFX-WORK-STATES) as it counts them
-    const waitingCounted =
-      people !== null && [...people.counts.values()].some((entry) => entry.byWorkState !== undefined);
-    const waiting = (row: MemberRow): number => people?.counts.get(row.id)?.byWorkState?.waiting ?? 0;
+    // a member the hub's answer does not name has no open task - unless the hub cut its list (`complete` false, at
+    // most `PEOPLE_MAX` people): then the figure is not known (null, shown as "–"), never a 0 that may be wrong
+    const absent = (): number | null => (people?.complete === false ? null : 0);
+    const count = (row: MemberRow, field: 'open' | 'active'): number | null =>
+      people?.counts.get(row.id)?.[field] ?? absent();
+    // the hub's waiting tasks per person (`by_work_state.waiting`, DFX-WORK-STATES) as it counts them; the column
+    // follows the form of the hub's answer, so it stays when nobody has an open task
+    const waitingCounted = people?.workStates === true;
+    const waiting = (row: MemberRow): number | null => {
+      const entry = people?.counts.get(row.id);
+      return entry === undefined ? absent() : (entry.byWorkState?.waiting ?? 0);
+    };
+    // the figures in the reader's locale, "–" for one that is not known; an unknown one sorts below every number
+    const shown = (value: number | null) => (value === null ? '–' : formatNumber(value, locale));
+    const sortable = (value: number | null) => value ?? -1;
     const list: Column<MemberRow>[] = [
       {
         id: 'name',
@@ -252,10 +265,10 @@ export function MemberList(props: MemberTableProps) {
           header: t('members.column.open'),
           kind: 'num',
           sortable: true,
-          sortValue: (row) => count(row, 'open'),
+          sortValue: (row) => sortable(count(row, 'open')),
           cell: (row) => (
             <span data-testid="members.item.open">
-              {count(row, 'open')}
+              {shown(count(row, 'open'))}
               <span className="md:hidden"> {t('members.count.open')}</span>
             </span>
           ),
@@ -268,10 +281,10 @@ export function MemberList(props: MemberTableProps) {
                 header: t('members.column.waiting'),
                 kind: 'num' as const,
                 sortable: true,
-                sortValue: waiting,
+                sortValue: (row: MemberRow) => sortable(waiting(row)),
                 cell: (row: MemberRow) => (
                   <span data-testid="members.item.waiting">
-                    {waiting(row)}
+                    {shown(waiting(row))}
                     <span className="md:hidden"> {t('members.count.waiting')}</span>
                   </span>
                 ),
@@ -283,10 +296,10 @@ export function MemberList(props: MemberTableProps) {
           header: t('members.column.running'),
           kind: 'num',
           sortable: true,
-          sortValue: (row) => count(row, 'active'),
+          sortValue: (row) => sortable(count(row, 'active')),
           cell: (row) => (
             <span data-testid="members.item.running">
-              {count(row, 'active')}
+              {shown(count(row, 'active'))}
               <span className="md:hidden"> {t('members.count.running')}</span>
             </span>
           ),
@@ -378,11 +391,13 @@ export function MemberList(props: MemberTableProps) {
       },
     );
     return list;
-  }, [t, directory, admin, messagesOrg, people, onOpen, onWrite, tasksOf]);
+  }, [t, locale, directory, admin, messagesOrg, people, onOpen, onWrite, tasksOf]);
   const sorted = useTableSort(columns, rows, { locale });
   const window = useRowWindow(sorted.rows, MEMBER_MAX_ROWS);
   return (
     <>
+      {/* a hub that cut its people says so, as the grouping by person of the task list does */}
+      {people !== null && !people.complete && <PeopleStatus people={people} failed={false} />}
       <Card
         title={t('members.title')}
         count={rows.length}

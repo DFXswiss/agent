@@ -47,6 +47,9 @@ export interface PeopleCounts {
   readonly order: readonly string[];
   readonly counts: ReadonlyMap<string, PersonCount>;
   readonly complete: boolean;
+  /** Whether the hub counts the task states of DFX Work (DFX-WORK-STATES), read from the answer's form: its
+   *  `by_work_state` (also when nobody has an open task) or an entry's; absent from an older hub. */
+  readonly workStates?: true;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -78,7 +81,10 @@ export function parsePeople(body: unknown): PeopleCounts | null {
     const count = { open: item.open, active: item.active };
     counts.set(item.person_id, byWorkState === undefined ? count : { ...count, byWorkState });
   }
-  return { order: [...counts.keys()], counts, complete: people.complete };
+  const workStates =
+    (isRecord(body) && isRecord(body.by_work_state)) ||
+    [...counts.values()].some((count) => count.byWorkState !== undefined);
+  return { order: [...counts.keys()], counts, complete: people.complete, ...(workStates && { workStates: true }) };
 }
 
 /** `by_work_state` of an entry of `people`: `undefined` when absent (an older hub), null for any other form - a
