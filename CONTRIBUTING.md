@@ -179,9 +179,13 @@ The review does not change files.
   A concurrency group holds one running and one pending run: a newly queued run of the group replaces the pending one, and `cancel-in-progress: false` protects only the run in progress.
   So in the groups with `cancel-in-progress: false` (the guard, `auto-release-pr`) a run in progress is never cancelled, a newer run replaces a waiting one of the same group, and the newest run decides; the deploy workflows (`agent-core-dev`, `agent-core-prd`) keep their serialization as it is, which today is no concurrency group at all.
   The canceller of a close keys a pull request whose head is `develop`, `staging` or `main` or a fork's branch by its own `refs/pull/<n>/merge`, built from its number, also when it was merged and `github.ref` is its base branch, so it never cancels the push runs of a long-lived branch.
-  A newer commit or the close of a pull request cancels nothing in four cases, each stated below: the close of a pull request that GitHub reports as conflicting, a newer commit that leaves a release pull request with a merge conflict, a commit with a skip instruction (`[skip ci]` and the like, or the trailer `skip-checks: true`), and a newer commit pushed to a branch created before this rule,
-  until `develop` is merged into it once.
+  A newer commit or the close of a pull request cancels nothing in five cases, each stated below: the close of a pull request that GitHub reports as conflicting, a newer commit that leaves a release pull request with a merge conflict, a commit with a skip instruction (`[skip ci]` and the like, or the trailer `skip-checks: true`), a newer commit pushed to a branch created before this rule,
+  until `develop` is merged into it once, and a push that changes no file (an empty commit, or a forced push to a commit with the same tree).
   A push to develop, staging or main starts no canceller run (its trigger leaves out exactly these three branches and `gh-readonly-queue/**`), so it shows no cancel check and cancels nothing through a canceller, because the push runs of these branches are the light checks themselves and a heavy suite a person started there runs to its end and reports on the commit it started on.
+  A push that changes no file starts no canceller run either (its trigger has a path filter that matches every file, ADR-957 addendum "No canceller run on a release commit"):
+  the creation of a branch at an existing commit, such as the tip of `develop`, by the platform, by `git push` or on GitHub's web page, would otherwise put the six cancel checks on the release pull request whose head is that commit.
+  So an empty commit, or a forced push to a commit with the same tree, does not cancel the runs of the older commit; they go on until they end or until the next push with a change, the close of the pull request or a newer run of the same target cancels them.
+  The close of a pull request into `staging` or `main` starts no canceller run: such a pull request is a release pull request, its close ran on its head (the tip of `develop` or `staging`) and keyed only its own `refs/pull/<n>/merge`, in which no light workflow or heavy suite runs.
   The newer light push run of such a branch still replaces the older one in its own group (`<name>-refs/heads/<branch>`, `cancel-in-progress: true`), as a newer manual run of a heavy suite replaces the older one on the same branch.
   On a release pull request no canceller fires for a newer commit, so every workflow that runs for it has no `paths` or `paths-ignore` filter on its `pull_request` trigger and runs on `synchronize`:
   each newer commit that leaves the pull request without a merge conflict starts a newer run in the same group, which cancels the older run at once, also when the newer commit drops every change such a filter would match.
@@ -311,6 +315,7 @@ The review does not change files.
   A new test that holds the register of a rule's exceptions (an allowlist, an exemption list) or pins CI, workflow, release or gate configuration is added to the `except` list of the tests class in `.github/auto-merge.json` in the same pull request, so that such a change is never tests-only.
   A person still merges the release pull requests, pull requests from forks and every pull request that changes a protected path of ADR-695 §4.
   A person may set a pull request's auto-merge `off` (the opt-out) or stop the workgroup's auto-merge (the emergency stop); an agent never merges and never switches auto-merge on, and it may switch it off.
+  The one exception is the user's hosted orchestrator, which switches auto-merge on for its user on its user's word, as the user may ([ADR-1528](docs/platform/adr/1528-the-hosted-orchestrator-may-do-what-its-user-may.md)); it never merges either.
 - **A test or a review you started yourself runs to the end.**
   This is a rule of an agent's own local work, not of the GitHub CI above: a test run, a suite, a review lane or a review subagent that an agent starts in its session, its work VM or with `test.run` is not cancelled because new commits arrived or because it takes long; its result is recorded and used, also for an older head.
   Only the agent that started it, or a person, may decide to stop it.
@@ -420,6 +425,7 @@ For these tests:
 ### The coverage floor
 
 CI measures line and branch coverage of `src/agent_cli` with `coverage` on every manual run of `.github/workflows/test.yml` (ADR-863: the suite runs only on an explicit manual start, and on the newest staging head on the release gate's start, ADR-1065 section 8; settings under `[tool.coverage]` in `pyproject.toml`).
+On the newest staging head the push to `staging` also runs it as a called workflow of `release suites`, with the same coverage gate ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 9).
 A pull request that changes a file of the legacy side has the suite run by hand before it is merged when it can change the coverage; a pull request that changes only platform areas of ADR-001 leaves the legacy code and its coverage as they are.
 Runs of the same code have measured totals 0.01 apart (86.18 and 86.19), so the floor keeps a margin of 0.1: the floor value of a measured total is that total minus 0.1, rounded down to one decimal.
 `fail_under` holds that floor value.

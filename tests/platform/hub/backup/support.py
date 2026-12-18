@@ -562,6 +562,12 @@ class Estate:
                 (wg, now),
             ),
             (
+                # the hub woke the task's session for its unfinished pull request work (ADR-1490)
+                "INSERT INTO hub.task_supervision (id, org_id, task_id, session_id, event, key, person_at, heads, at)"
+                " VALUES (%s, %s, %s, %s, 'woken', %s, %s, '[]', %s)",
+                (new_id(), org, self.task, self.session, "0" * 64, now, now),
+            ),
+            (
                 # the writer watches the task and was named as mentioned in one of its events (ADR-906 section 9)
                 "INSERT INTO hub.task_watcher (id, task_id, org_id, user_id, since, source)"
                 " VALUES (%s, %s, %s, %s, %s, 'creator')",

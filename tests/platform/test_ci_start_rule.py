@@ -33,6 +33,7 @@ import re
 import shutil
 import subprocess
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -164,10 +165,10 @@ SCRIPT = re.compile(
 WF = ".github/workflows/"
 CONTROL_FILE_PINS = {
     f"{WF}ci-after-review-1.yml": "ec3434d1cb67f039bdcad548008ac36f59aa8c449955bdd4dc6fbcc77ab19e38",
-    f"{WF}ci-cancel.yml": "f6b3ad77b6dcdd869bc3742a076185350bc51ec3c0c144c0d00008e6c919ad46",
+    f"{WF}ci-cancel.yml": "775fd4649c5485c18b246a6fcd922fbfb889ab6b4a087912b9ff5dc26fc36c15",
     f"{WF}ci-cancel-nothing.yml": "c70bc1f7bea3c3df4c007714784e0a458710f66187e114c771ed6b984004e776",
     f"{WF}platform-release-source.yml": "05db067163d90303f127c307c6b838dc55beefcf0310860509868cee17d89286",
-    f"{WF}{RELEASE_GATE_FILE}": "85954d4b84c211fd92ede8f46ba700c5698d48befd27cb530f55f65a37362306",
+    f"{WF}{RELEASE_GATE_FILE}": "9f8e5ad52fc2efc6f3d80e58be0a6e5fb5786afaa605e7d6e109c45cbe32d6e0",
     f"{WF}{RELEASE_SUITES_FILE}": "18e8331f18d1bebf4c92a5d96de6060d9cbc0a9f5d98f4a795959698b3da30b6",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
@@ -270,13 +271,23 @@ LIGHT_TRIGGERS = frozenset({"push", "workflow_dispatch"})
 """A light workflow has no `pull_request` trigger at all (ADR-957): the release pull requests take the result of the
 push run of their head's commit."""
 BRANCHES = frozenset({"develop", "staging", "main"})
-CANCEL_PUSH = {"branches": ["**", "!develop", "!staging", "!main", "!gh-readonly-queue/**"]}
+CANCEL_PATHS = ["**", ".*", ".*/**", "**/.*", "**/.*/**"]
+"""The path filter of the canceller's push (ADR-957, addendum "No canceller run on a release commit"): every file, dot
+files included (the dot patterns are a margin in case GitHub's `**` skipped them). With a path filter GitHub starts a
+push run only when the push changes a file that matches, so the creation of a branch at an existing commit - the tip of
+develop, whose checks would show on the release pull request - starts no run, whoever creates the branch."""
+CANCEL_PUSH = {"branches": ["**", "!develop", "!staging", "!main", "!gh-readonly-queue/**"], "paths": CANCEL_PATHS}
 """The push trigger of the canceller: every branch, nested names included, but exactly develop, staging and main and
 the merge queue's branches (ADR-957, addendum; ADR-1458). A push to develop, staging or main starts no canceller run,
 so it shows no cancel check and cancels nothing: the push runs of these branches are the light checks and the release
 pull requests' results, and a heavy suite a person started there runs to its end. The queue's run of a light workflow
 is keyed by its branch, and a canceller of the queue's push would join that group and cancel the run. A filter of
-branches alone starts no run for a tag push."""
+branches alone starts no run for a tag push. Only a push that changes a file starts one (`CANCEL_PATHS`)."""
+CANCEL_CLOSE = {"types": ["closed"], "branches-ignore": ["staging", "main"]}
+"""The close trigger of the canceller: the close of a pull request into any base but the release bases. A release pull
+request's close ran on its head, the tip of develop or staging - the head of a release pull request - and keyed its own
+`refs/pull/<n>/merge`, in which no light workflow or heavy suite runs, so it cancelled nothing (ADR-957, addendum "No
+canceller run on a release commit")."""
 RELEASE_BASES = frozenset({"staging", "main"})
 """The bases of the release pull requests: the only `pull_request` branch filter a workflow may have."""
 RELEASE_TYPES = ["opened", "synchronize", "reopened"]
@@ -432,9 +443,9 @@ LIGHT_TRIGGER_SET = {
     "push": {"branches": ["develop", "staging", "main"]},
 }
 SIGNAL_TYPES = ["opened", "reopened", "synchronize", "edited", "ready_for_review"]
-CANCEL_TRIGGER_SET = {"push": CANCEL_PUSH, "pull_request": {"types": ["closed"]}}
-"""The canceller: a push to every branch but develop, staging, main and the merge queue's (ADR-957, ADR-1458) and the
-close of a pull request."""
+CANCEL_TRIGGER_SET = {"push": CANCEL_PUSH, "pull_request": CANCEL_CLOSE}
+"""The canceller: a push that changes a file of every branch but develop, staging, main and the merge queue's (ADR-957,
+ADR-1458) and the close of a pull request into any base but staging and main."""
 CANCEL_EXPRESSION = (
     "github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository && "
     "github.head_ref != 'develop' && github.head_ref != 'staging' && github.head_ref != 'main' && "
@@ -473,12 +484,56 @@ def _glob(pattern: str) -> re.Pattern[str]:
     return re.compile(out)
 
 
-def push_starts_a_run(spec: Any, ref: str) -> bool:
-    """Whether GitHub starts a `push` run of a workflow whose push trigger is `spec` for the pushed `ref`: no filter
-    runs for every branch and tag; a filter of branches alone (`branches` or `branches-ignore`) runs for no tag, and a
-    filter of tags alone for no branch. Under `branches` the patterns are read in order, a `!` pattern excludes what an
-    earlier one included, and the last match decides."""
+def _matches(patterns: Any, name: str) -> bool:
+    """GitHub's ordered patterns: a `!` pattern excludes what an earlier one included, and the last match decides."""
+    matched = False
+    for pattern in patterns or []:
+        text = str(pattern)
+        if text.startswith("!"):
+            matched = matched and not _glob(text[1:]).fullmatch(name)
+        elif _glob(text).fullmatch(name):
+            matched = True
+    return matched
+
+
+def paths_start_a_run(spec: Any, changed: Sequence[str]) -> bool:
+    """Whether the path filter of a trigger (`paths` or `paths-ignore`) lets a run start for the `changed` files:
+    without one every push runs; with `paths` at least one changed file must match, with `paths-ignore` at least one
+    must not be ignored. A push that changes no file - the creation of a branch at an existing commit, an empty commit
+    - starts no run under either filter."""
     spec = spec if isinstance(spec, dict) else {}
+    if "paths" in spec:
+        return any(_matches(spec["paths"], path) for path in changed)
+    if "paths-ignore" in spec:
+        return any(not _matches(spec["paths-ignore"], path) for path in changed)
+    return True
+
+
+def close_starts_a_run(spec: Any, base: str) -> bool:
+    """Whether GitHub starts a `pull_request` run for the close of a pull request into `base`: its `branches` and
+    `branches-ignore` name the base branch (never the head)."""
+    spec = spec if isinstance(spec, dict) else {}
+    if "closed" not in (spec.get("types") or []):
+        return False
+    if "branches-ignore" in spec:
+        return not any(_glob(str(pattern)).fullmatch(base) for pattern in spec["branches-ignore"])
+    if "branches" in spec:
+        return _matches(spec["branches"], base)
+    return True
+
+
+def push_starts_a_run(spec: Any, ref: str, changed: Sequence[str] = ("src/app.py",)) -> bool:
+    """Whether GitHub starts a `push` run of a workflow whose push trigger is `spec` for the pushed `ref` that changes
+    the files `changed` (empty: a branch created at an existing commit, or an empty commit): no filter runs for every
+    branch and tag; a filter of branches alone (`branches` or `branches-ignore`) runs for no tag, and a filter of tags
+    alone for no branch. Under `branches` the patterns are read in order, a `!` pattern excludes what an earlier one
+    included, and the last match decides; a path filter decides last (`paths_start_a_run`)."""
+    spec = spec if isinstance(spec, dict) else {}
+    return _ref_starts_a_run(spec, ref) and paths_start_a_run(spec, changed)
+
+
+def _ref_starts_a_run(spec: dict[str, Any], ref: str) -> bool:
+    """The branch and tag part of `push_starts_a_run`."""
     branch = ref.removeprefix("refs/heads/") if ref.startswith("refs/heads/") else None
     tag = ref.removeprefix("refs/tags/") if ref.startswith("refs/tags/") else None
     has_branches = "branches" in spec or "branches-ignore" in spec
@@ -496,14 +551,7 @@ def push_starts_a_run(spec: Any, ref: str) -> bool:
         return False
     if ignore is not None:
         return not any(_glob(str(pattern)).fullmatch(name) for pattern in ignore)
-    matched = False
-    for pattern in include or []:
-        text = str(pattern)
-        if text.startswith("!"):
-            matched = matched and not _glob(text[1:]).fullmatch(name)
-        elif _glob(text).fullmatch(name):
-            matched = True
-    return matched
+    return _matches(include, name)
 
 
 HEAVY_TRIGGER_SET: dict[str, dict[str, Any]] = {"workflow_dispatch": {}, "workflow_call": {}}
@@ -693,9 +741,7 @@ def _pull_request_breaches(name: str, data: dict[Any, Any], on: dict[str, Any]) 
         for event in sorted(set(on) & FORBIDDEN_EVENTS)
     ]
     jobs = data.get("jobs") or {}
-    closed_only = on.get("pull_request") == {"types": ["closed"]} and all(
-        _takes_no_runner(job) for job in jobs.values()
-    )
+    closed_only = on.get("pull_request") == CANCEL_CLOSE and all(_takes_no_runner(job) for job in jobs.values())
     if "pull_request" in on and not (name == CANCEL_FILE and closed_only):
         found += _release_breaches(name, jobs, on.get("pull_request"))
         found += _release_trigger_breaches(name, on.get("pull_request"))
@@ -980,6 +1026,93 @@ def test_the_canceller_runs_for_feature_pushes_only(ref: str, starts: bool) -> N
     assert push_starts_a_run(triggers(committed()[CANCEL_FILE])["push"], ref) is starts
 
 
+@pytest.mark.parametrize("ref", ["refs/heads/feature", "refs/heads/fix/agent-parity-github-pull-screen"])
+def test_a_branch_created_at_an_existing_commit_starts_no_canceller_run(ref: str) -> None:
+    """ADR-957, addendum "No canceller run on a release commit": the creation of a feature branch at the tip of develop
+    - by `github.create_branch`, a `git push` of an existing commit or GitHub's web page - changes no file, so GitHub
+    starts no canceller run and no cancel check lands on the release pull request whose head is that commit (#1537,
+    `5518400`, run 50164700882). An empty commit changes no file either."""
+    on = triggers(committed()[CANCEL_FILE])
+    assert push_starts_a_run(on["push"], ref, changed=()) is False
+    # without the path filter the same push ran (the former trigger)
+    assert push_starts_a_run({"branches": on["push"]["branches"]}, ref, changed=()) is True
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        ["src/agent_runner/github/push.py"],
+        ["README.md"],
+        [".gitignore"],
+        [".github/workflows/ci-cancel.yml"],
+        ["web/.env.example"],
+        ["web/.storybook/main.ts"],
+        ["docs/a.md", "src/b.py"],
+    ],
+)
+def test_a_push_that_changes_a_file_still_starts_a_canceller_run(changed: list[str]) -> None:
+    """Every push of a feature branch that changes any file, a dot file or a file below a dot directory included, still
+    starts the canceller run that cancels the older runs of its branch (no loss of coverage beyond a push without a
+    changed file)."""
+    on = triggers(committed()[CANCEL_FILE])
+    assert push_starts_a_run(on["push"], "refs/heads/feature", changed=changed) is True
+    for branch in sorted(BRANCHES):
+        assert push_starts_a_run(on["push"], f"refs/heads/{branch}", changed=changed) is False
+
+
+@pytest.mark.parametrize(
+    ("base", "starts"),
+    [
+        ("develop", True),
+        ("feature", True),
+        ("fix/a", True),
+        ("staging", False),
+        ("main", False),
+        ("staging2", True),
+        ("main-hotfix", True),
+    ],
+)
+def test_only_the_close_of_a_release_pull_request_starts_no_canceller_run(base: str, starts: bool) -> None:
+    """The close of a pull request into staging or main - a release pull request, whose head is develop or staging -
+    runs on that head and keyed its own `refs/pull/<n>/merge`, in which no target runs, so it starts no run any more;
+    the close of a pull request into develop or any other base (feature, fork, back-merge) cancels as before. The
+    filter of `pull_request` names the base, so the exact names only."""
+    on = triggers(committed()[CANCEL_FILE])
+    assert close_starts_a_run(on["pull_request"], base) is starts
+
+
+def test_no_target_runs_in_the_group_of_a_release_pull_request_s_close() -> None:
+    """Why leaving out the close of a release pull request loses no cancellation: no light workflow or heavy suite runs
+    on `pull_request`, so none of their runs is keyed `refs/pull/<n>/merge`."""
+    workflows = committed()
+    for target in sorted(CANCEL_TARGETS):
+        assert "pull_request" not in triggers(workflows[target]), target
+        assert "pull_request_target" not in triggers(workflows[target]), target
+
+
+@pytest.mark.parametrize(
+    ("spec", "changed", "starts"),
+    [
+        (None, [], True),
+        ({"paths": ["**"]}, [], False),
+        ({"paths": ["**"]}, ["a/b.py"], True),
+        ({"paths": ["src/**"]}, ["docs/a.md"], False),
+        ({"paths": ["**", "!docs/**"]}, ["docs/a.md"], False),
+        ({"paths": ["**", "!docs/**"]}, ["docs/a.md", "src/b.py"], True),
+        ({"paths-ignore": ["docs/**"]}, [], False),
+        ({"paths-ignore": ["docs/**"]}, ["docs/a.md"], False),
+        ({"paths-ignore": ["docs/**"]}, ["src/b.py"], True),
+        ({"paths": ["*"]}, ["a/b.py"], False),
+        ({"paths": [".*"]}, [".gitignore"], True),
+        ({"paths": ["**/.*/**"]}, ["web/.storybook/main.ts"], True),
+    ],
+)
+def test_the_path_filter_model_follows_github_s_rules(spec: Any, changed: list[str], starts: bool) -> None:
+    """The model of `paths_start_a_run`: no filter runs always; `paths` needs one changed file that matches (the last
+    matching pattern decides), `paths-ignore` one that is not ignored; no changed file starts no run under either."""
+    assert paths_start_a_run(spec, changed) is starts
+
+
 @pytest.mark.parametrize(
     ("spec", "ref", "starts"),
     [
@@ -1120,12 +1253,8 @@ def _canceller_breaches(name: str, data: dict[Any, Any], workflows: dict[str, di
         return _nothing_breaches(name, data)
     found: list[str] = []
     on = triggers(data)
-    if (
-        set(on) != {"push", "pull_request"}
-        or on.get("push") != CANCEL_PUSH
-        or on.get("pull_request") != {"types": ["closed"]}
-    ):
-        found.append(f"{name}: canceller trigger is not a push {CANCEL_PUSH!r} and a closed pull request")
+    if set(on) != {"push", "pull_request"} or on.get("push") != CANCEL_PUSH or on.get("pull_request") != CANCEL_CLOSE:
+        found.append(f"{name}: canceller trigger is not a push {CANCEL_PUSH!r} and a close {CANCEL_CLOSE!r}")
     if data.get("permissions") != {}:
         found.append(f"{name}: canceller with permissions")
     if "concurrency" in data:
@@ -2549,7 +2678,8 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         (
             f"X-canceller-push-{label}",
             CANCEL_FILE,
-            lambda d, push=push: d[True].update({"push": push}),
+            # the path filter stays, so only the branch filter of the mutant differs
+            lambda d, push=push: d[True].update({"push": push if push is None else {**push, "paths": CANCEL_PATHS}}),
             "canceller trigger",
         )
         for label, push in (
@@ -2577,6 +2707,37 @@ BREACHES: list[tuple[str, str, Any, str]] = [
                 "with-tags",
                 {"branches": ["**", "!develop", "!staging", "!main", "!gh-readonly-queue/**"], "tags": ["**"]},
             ),
+        )
+    ],
+    # ADR-957 addendum "No canceller run on a release commit": without the path filter the creation of a branch at the
+    # tip of develop runs the canceller on the release pull request's head; a narrower filter or `paths-ignore` would
+    # let a push with a change outside it cancel nothing; the close of a release pull request would run on its head
+    *[
+        (
+            f"X-canceller-paths-{label}",
+            CANCEL_FILE,
+            lambda d, change=change: change(d[True]["push"]),
+            "canceller trigger",
+        )
+        for label, change in (
+            ("removed", lambda push: push.pop("paths")),
+            ("narrowed", lambda push: push.update({"paths": ["src/**", "tests/**"]})),
+            ("no-dot-files", lambda push: push.update({"paths": ["**"]})),
+            ("ignore-instead", lambda push: (push.pop("paths"), push.update({"paths-ignore": ["docs/**"]}))),
+        )
+    ],
+    *[
+        (
+            f"X-canceller-close-{label}",
+            CANCEL_FILE,
+            lambda d, change=change: change(d[True]["pull_request"]),
+            "canceller trigger",
+        )
+        for label, change in (
+            ("takes-the-release-bases", lambda close: close.pop("branches-ignore")),
+            ("takes-main", lambda close: close.update({"branches-ignore": ["staging"]})),
+            ("takes-staging", lambda close: close.update({"branches-ignore": ["main"]})),
+            ("leaves-out-develop", lambda close: close.update({"branches-ignore": ["develop", "staging", "main"]})),
         )
     ],
     # the close of a release pull request cancels its own runs, never a long-lived branch's push runs
@@ -5330,12 +5491,15 @@ def test_the_workflow_comments_state_that_a_bot_s_association_never_counts(relat
 
 
 CANCEL_EXCEPTIONS_RULE = (
-    "A newer commit or the close of a pull request cancels nothing in four cases, each stated below: the close of a "
+    "A newer commit or the close of a pull request cancels nothing in five cases, each stated below: the close of a "
     "pull request that GitHub reports as conflicting, a newer commit that leaves a release pull request with a merge "
-    "conflict, a commit with a skip instruction (`[skip ci]` and the like, or the trailer `skip-checks: true`), and a "
-    "newer commit pushed to a branch created before this rule, until `develop` is merged into it once."
+    "conflict, a commit with a skip instruction (`[skip ci]` and the like, or the trailer `skip-checks: true`), a "
+    "newer commit pushed to a branch created before this rule, until `develop` is merged into it once, and a push that "
+    "changes no file (an empty commit, or a forced push to a commit with the same tree)."
 )
-"""A review of another repository of the rule: the cancellers' exceptions, all four, where the cancel rule is stated."""
+"""A review of another repository of the rule: the cancellers' exceptions, all five, where the cancel rule is stated
+(the fifth is the path filter of ADR-957, addendum "No canceller run on a release commit": no loss of coverage stays
+unstated)."""
 CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
     "CONTRIBUTING.md": (
         "(2) the label `ci` does not lift that gate, and a new commit voids it until a Review 1 comment names the new "
@@ -5358,10 +5522,11 @@ CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
         "The label `ci` does not lift the gate; a new commit voids it.",
         "A newer commit cancels everything of the older one at once, without a runner (`ci-cancel.yml`, one run per "
         "push, [ADR-957](platform/adr/957-fewer-ci-runs-per-head.md)), apart from the "
-        "four cases CONTRIBUTING.md states: the close of a pull request that GitHub reports as conflicting, a newer "
+        "five cases CONTRIBUTING.md states: the close of a pull request that GitHub reports as conflicting, a newer "
         "commit that leaves a release pull request with a merge conflict, a commit with a skip instruction "
-        "(`[skip ci]` and the like, or the trailer `skip-checks: true`), and a newer commit pushed to a branch created "
-        "before this rule, until `develop` is merged into it once.",
+        "(`[skip ci]` and the like, or the trailer `skip-checks: true`), a newer commit pushed to a branch created "
+        "before this rule, until `develop` is merged into it once, and a push that changes no file (an empty commit, "
+        "or a forced push to a commit with the same tree).",
         "A heavy suite a person started by hand on develop, staging or main runs to its end: a newer commit of that "
         "branch does not cancel it, and the suite reports on the commit it started on.",
         "A Review 1 comment for the head is an issue comment by an `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR` "
@@ -5371,20 +5536,21 @@ CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
     "docs/platform/adr/902-no-ci-before-review-1.md": (
         "The label `ci` does not lift that gate, and a new commit voids it.",
         "Then only the light checks start automatically (a draft only with the label `ci`); heavy suites only by hand; "
-        "a newer commit cancels everything of the older one at once without a runner, apart from the four cases of "
+        "a newer commit cancels everything of the older one at once without a runner, apart from the five cases of "
         "section 1 point 3 (a conflicted close, a conflicted release pull request, a skip instruction, a push to a "
-        "branch created before this rule); a heavy suite a person started by hand on develop, staging or main runs to "
-        "its end; the deploy workflows keep their serialization.",
+        "branch created before this rule, a push that changes no file); a heavy suite a person started by hand on "
+        "develop, staging or main runs to its end; the deploy workflows keep their serialization.",
         "Only the bot-opened release pull requests keep their light checks without a Review 1 comment.",
-        "a newer commit cancels everything of the older one at once (apart from the four cases of section 1 point 3; a "
+        "a newer commit cancels everything of the older one at once (apart from the five cases of section 1 point 3; a "
         "heavy suite a person started by hand on develop, staging or main runs to its end);",
         "The only exception to the Review 1 hold: the bot-opened release pull requests",
         CANCEL_EXCEPTIONS_RULE,
     ),
 }
 """The CI start rule itself, pinned word for word in CONTRIBUTING and the ADR's summary: the label `ci` does not lift
-the gate, a new commit voids it, a draft also needs `ci`, heavy suites only by hand (except the release gate's start
-on the newest staging head, `RELEASE_GATE_STARTS`), a newer commit cancels the older
+the gate, a new commit voids it, a draft also needs `ci`, heavy suites only by hand (except on the newest staging
+head: the push run of the release suites, `RELEASE_SUITES_FILE`, and the release gate's start as its fallback,
+`RELEASE_GATE_STARTS`), a newer commit cancels the older
 one apart from the four cases of the cancellers' limits, and the release pull requests are the only exception to the
 Review 1 hold."""
 EXCEPTION_WRONG = (
@@ -5393,6 +5559,9 @@ EXCEPTION_WRONG = (
     "The one exception is the release pull request",
     "a newer commit cancels everything of the older one at once without a runner; the deploy",
     "a newer commit cancels everything of the older one at once; the deploy",
+    # the fifth case (a push that changes no file, ADR-957 addendum "No canceller run on a release commit")
+    "cancels nothing in four cases",
+    "apart from the four cases",
 )
 """A review of another repository of the rule: no text names fewer exceptions than the cancellers' limits list, or calls
 the release pull

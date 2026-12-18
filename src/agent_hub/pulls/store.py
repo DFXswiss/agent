@@ -113,6 +113,16 @@ def set_read_error(connection: Any, repo: Repo, error: str, now: datetime) -> bo
     return repo.read_error != error
 
 
+def write_reconciled(connection: Any, repo: Repo, started: datetime) -> None:
+    """Mark a completed reconciliation of the repository (`hub.core_repo.reconciled_at`, ADR-1490): `started` is the
+    time the reconciliation began; a later mark is never moved back. Only the reader calls it, once every page was
+    answered and every pull request the reconciliation queued was written (`agent_hub.pulls.reader`)."""
+    connection.execute(
+        "UPDATE hub.core_repo SET reconciled_at = %s WHERE id = %s AND (reconciled_at IS NULL OR reconciled_at < %s)",
+        (started, repo.id, started),
+    )
+
+
 FAILURES = frozenset(
     {
         "unauthorized",

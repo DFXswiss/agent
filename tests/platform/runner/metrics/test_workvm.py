@@ -5,6 +5,7 @@ where the probes reach them, the runtime otherwise, and the `workvm` samples for
 from __future__ import annotations
 
 import asyncio
+import os
 import time
 from datetime import timedelta
 from pathlib import Path
@@ -22,10 +23,11 @@ from agent_runner.metrics.vm import HostVm
 from agent_runner.metrics.workvm import GIB, MIB, WorkvmEntry, entries
 from agent_runner.store.migrate import migrate
 from agent_runner.vm.lima import LimaError
-from agent_runner.workvm import records
+from agent_runner.workvm import records, shell
 from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.manager import WorkVms
 from agent_runner.workvm.service import install
+from agent_runner.workvm.shell import SlotCommand, VmShell
 
 from ..workvm.kit import CHILD, PROC_TEXT, SESSION, START, World, session
 from .test_sinks import DEVICE_ID, snapshot
@@ -340,6 +342,94 @@ def test_entries_judge_the_memory_inside_running_work_vms(world: World, monkeypa
     assert (memory.state, memory.alarms, memory.memory.available_bytes) == ("full", ("reserve",), 500000 * 1024)
     assert len(alerts) == 1
     assert alerts[0].startswith(f"alert vm_memory vm_id={running['workvm_id']} state=full alarms=reserve")
+
+
+LIMACTL = """#!/bin/sh
+# limactl shell --workdir / <name> <argv...>: the guest named in {blocked} does not answer, its `ssh` keeps stdout
+name=$4
+shift 4
+printf '%s %s\\n' "$name" "$1" >> "{starts}"
+if [ "$name" = "$(cat "{blocked}")" ]; then
+    sleep 30 & printf '%s\\n' "$!" >> "{orphans}"
+    exec sleep 30
+fi
+case "$1" in
+    cat) exec cat "{proc}" ;;
+    tail) exec cat "{cpu}" ;;
+esac
+exit 2
+"""
+
+
+def test_a_guest_that_does_not_answer_holds_up_neither_the_round_nor_the_other_vms(
+    world: World, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Seen 2026-12-17: two guests did not answer the SSH banner, every metrics round waited in the cleanup of their
+    probes (`VmShell.__call__` <- `read_memory`) until the watchdog restarted the runner, and the device's telemetry
+    stopped. With real `limactl shell` processes whose descendant keeps stdout open: every round ends within the
+    guest probe's limit, the healthy VM is read every round with fresh values, the blocked one is unavailable (never an
+    older value), and its probes are not started again while the first ones linger (no orphan per round)."""
+    monkeypatch.setattr(metrics_vm, "GUEST_TIMEOUT_S", 0.3)
+
+    async def host_values(_tools: Any, _instances: Any) -> dict[str, HostVm]:
+        return {}
+
+    monkeypatch.setattr(metrics_vm, "host_values", host_values)
+    files = {name: tmp_path / name for name in ("starts", "blocked", "orphans", "proc", "cpu")}
+    files["proc"].write_text(PROC, encoding="ascii")
+    files["cpu"].write_bytes(PROC_TEXT)
+    limactl = tmp_path / "limactl"
+    limactl.write_text(LIMACTL.format(**files), encoding="utf-8")
+    limactl.chmod(0o755)
+
+    def lines(name: str) -> list[str]:
+        return files[name].read_text(encoding="utf-8").splitlines() if files[name].exists() else []
+
+    async def until_clear(slot: int, name: str) -> bool:
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + 5.0
+        while shell.lingering(slot, name):
+            if loop.time() >= deadline:
+                return False
+            await asyncio.sleep(0.02)
+        return True
+
+    async def body(vms: WorkVms) -> tuple[Any, ...]:
+        context = SimpleNamespace()
+        install(context, vms)
+        healthy = await vms.request(session(), {"cpus": 4})
+        blocked = await vms.request(session(CHILD), {"scope": "session", "cpus": 4})
+        row = await records.get(vms.deps.db, blocked["workvm_id"])
+        assert row is not None
+        files["blocked"].write_text(row.lima_name, encoding="utf-8")
+        command = SlotCommand((), limactl=str(limactl))
+        vms.deps.shell_for = lambda vm: VmShell(command, vm.slot, vm.lima_name)
+        watch = Watch(lambda: 0.0, lambda _line: None)
+        loop = asyncio.get_running_loop()
+        rounds = []
+        for _ in range(3):
+            began = loop.time()
+            found = await entries(context, None, START, lambda _: None, watch)  # type: ignore[arg-type]
+            rounds.append((loop.time() - began, {entry.workvm_id: entry for entry in found}))
+        for orphan in lines("orphans"):
+            os.kill(int(orphan), 9)  # the guest goes: its descendants end
+        cleared = await until_clear(row.slot, row.lima_name)
+        return healthy["workvm_id"], blocked["workvm_id"], row.lima_name, rounds, cleared
+
+    healthy, blocked, blocked_name, rounds, cleared = world.run(body)
+    for took, by_id in rounds:
+        assert took < 2.0  # the guest probe's limit, not the 30 s of the descendant
+        fresh, silent = by_id[healthy], by_id[blocked]
+        assert fresh.memory is not None
+        assert fresh.memory.memory is not None
+        assert fresh.memory.memory.available_bytes == 6000000 * 1024
+        assert fresh.cpu_reading == cpu.parse_proc(FILES)
+        assert (silent.probed, silent.cpu_reading) == (True, None)
+        assert silent.memory is None or silent.memory.memory is None
+    starts = [line.split() for line in lines("starts")]
+    assert sorted(probe for name, probe in starts if name == blocked_name) == ["cat", "tail"]  # the first round only
+    assert len([name for name, _probe in starts if name != blocked_name]) == 6  # two probes per round
+    assert cleared
 
 
 def test_work_vm_samples_match_the_outbox_contract() -> None:

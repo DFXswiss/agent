@@ -150,6 +150,10 @@ def test_the_counts_are_githubs_open_pull_requests_in_the_settings_order_and_a_d
     seed.repo("example-org/never")  # listed, never read
     failed = seed.repo("example-org/failed", read_at=seed.now, read_error="not_installed")
     seed.pull(failed, 1)
+    # a failed reconciliation records `read_failure` and keeps `read_error` null and the old `read_at` (Review 2 of
+    # #1516): its stored count is no current one
+    unread = seed.repo("example-org/unread", read_at=seed.now, read_failure="unavailable", read_failure_at=seed.now)
+    seed.pull(unread, 1)
     stale = seed.repo("example-org/stale", read_at=seed.now - timedelta(seconds=overview.STALE_SECONDS + 1))
     seed.pull(stale, 1)
     fresh = seed.repo("example-org/fresh", read_at=seed.now - timedelta(seconds=overview.STALE_SECONDS))
@@ -166,6 +170,7 @@ def test_the_counts_are_githubs_open_pull_requests_in_the_settings_order_and_a_d
             "Example-Org/App",
             "example-org/never",
             "example-org/failed",
+            "example-org/unread",
             "example-org/stale",
             "example-org/fresh",
             "example-org/gone",
@@ -180,6 +185,7 @@ def test_the_counts_are_githubs_open_pull_requests_in_the_settings_order_and_a_d
             {"repo": "Example-Org/App", "open": 5},
             {"repo": "example-org/never", "open": None},
             {"repo": "example-org/failed", "open": None},
+            {"repo": "example-org/unread", "open": None},
             {"repo": "example-org/stale", "open": None},
             {"repo": "example-org/fresh", "open": 1},
             {"repo": "example-org/gone", "open": None},

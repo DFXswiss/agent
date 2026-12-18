@@ -132,7 +132,8 @@ def test_cut_never_splits_a_character() -> None:
 def test_the_orchestrator_may_run_it_in_session_mode(tool: Tool) -> None:
     """In session mode (the relay socket set, no network) the command is allowed and calls nobody."""
     assert not relay.refused_in_session(["telegram", "ask", "--question", "q", "--option", "a", "--option", "b"])
-    assert relay.refused_in_session(["telegram", "link"])  # the user's own steps stay refused
+    assert not relay.refused_in_session(["telegram", "link"])  # the user's steps run for the user too (ADR-1528)
+    assert relay.refused_in_session(["telegram-prompt"])  # the guest's own command stays the guest's
     assert ["telegram", "ask"] not in [list(item) for item in connector.REFUSED]
     code, answer = ask(
         tool, "--question", "q", "--option", "a", "--option", "b", env={relay.RELAY_ENV: "/nonexistent/orch.sock"}

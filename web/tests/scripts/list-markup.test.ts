@@ -694,10 +694,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'page (at most OVERVIEW_LIMIT = 10; the whole list is a WindowedList on its sub-page, FullListPage)',
   },
   'src/ui/calm/ResponsiveTable.tsx': {
-    count: 3,
+    count: 4,
     reason:
-      'a real table of the first rows of a list on a landing page (at most OVERVIEW_LIMIT = 10): the header cells ' +
-      'and the cells of its columns (a closed list of its caller) and the rows',
+      'a real table of the first rows of a list on a landing page (at most OVERVIEW_LIMIT = 10): the header cells, ' +
+      'the cells of its columns and the cells of its one footer row (each the closed list of columns of its caller) ' +
+      'and the rows',
   },
   'src/ui/calm/FilterBar.tsx': {
     count: 4,

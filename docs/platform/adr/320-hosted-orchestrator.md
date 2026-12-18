@@ -5,6 +5,7 @@ decision of 2026-12-04, see "Change of 2026-12-04"; its chat is also mirrored to
 chats since ADR-706, see §3, pending the owner's E-57 decision). §1 ("exactly one" and the replacement of another orchestrator)
 superseded by [ADR-432](432-any-number-of-orchestrators.md) (2026-12-02); "exactly one per user" of the hosted
 orchestrator itself restored by [ADR-763](763-one-hosted-orchestrator-per-user.md) (2026-12-07, decision of the owner).
+The limit of §3 to capturing tasks and managing other sessions (the tool's allow-list, the hub's writes and the runner's copy) is replaced by [ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md) (2026-12-17, the owner's decision): on agent.dfx.swiss the hosted orchestrator may do everything its user may, but the person's passkey, account-security and approval steps.
 §3 amended by [ADR-908](908-telegram-pictures-and-files-as-attachments.md) (2026-12-10, the owner's decision of D-835-2):
 the hosted orchestrator's agent may upload and commit prompt attachments, to attach the files its user sends it to the
 tasks it creates or prompts (`--attach`); `--file` stays refused in a session.

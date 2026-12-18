@@ -3,6 +3,7 @@
 Status: Proposed (2026-12-11); built in the packages of §11, the first (P1, the hub) with this ADR, the second (P2,
 the operations, the runs and the wakes) in pull request #949
 Amended by work package P4 of ADR-1316 (rule E-88, pull request #1316): the hub writes the text of the notices to the owner's hosted orchestrator and hands them through its generic notice route (`GET /v1/device/notices`, `POST /v1/device/notices/{id}`); the section `monitor` of the device state no longer lists them, and `PUT /v1/device/monitor/notices/{notice}` is gone (§7, §10).
+Amended by [ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md) (2026-12-17, the owner's decision): the hosted orchestrator sets every field of `PUT /v1/tasks/{task}/monitor` for its user, its interval and bounds included; the limit of §7 to pause and resume and the reason `paused_only` are gone.
 
 - [KONZEPT](../KONZEPT.md): [E-32](../KONZEPT.md#e-32), [E-76](../KONZEPT.md#e-76), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-69](../KONZEPT.md#e-69), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [§10 Punkt 3](../KONZEPT.md#k-10-b3)
 - Deviates from DESIGN.md: no
@@ -412,8 +413,7 @@ run:
   - The orchestrator gains **no working permission**.
     The one route it gets is pause/resume, and it is an
     orchestration write like stopping a session.
-    It joins `ORCHESTRATION_WRITES`, and the hub admits only `paused`
-    from the orchestrator's agent on it (any other field is `403 forbidden` with the reason `paused_only`).
+    Since ADR-1528 the orchestrator's agent sets every field of it for its user.
     The
     notices are prompts of the platform, not instructions of a person.
     ADR-706 §8 (no send tool, no added permission) holds.

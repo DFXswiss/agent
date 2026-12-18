@@ -26,7 +26,7 @@ authorization code typed during `claude.login`). Rules:
   admin of it may send one, and only of kind `github.connect` (`403 forbidden` otherwise); it is stored as
   `device_request.org_id`, and the device stores no record while answering it (`agent_hub.github.routes`);
 - a `telegram.link` (the user links a Telegram account to the bot of its hosted orchestrator) is sent by the user or the
-  user's own agent (the hosted orchestrator's agent is refused at the gate, `agent_hub.agents.scope`) and only to the
+  user's own agent (also the hosted orchestrator's agent for its user, ADR-1528) and only to the
   device of the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator`
   `orchestrator`, also when closed; `agent_hub.agents.hosted.newest_main_device`; any other device is `403
   device_not_assigned`); its slot is the
@@ -438,8 +438,7 @@ def _telegram_slot(connection: Connection, user_id: UUID, device_id: UUID) -> UU
     main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when
     closed), where its Telegram channel runs (`403 device_not_assigned`
     for any other device, as for a device that cannot serve the user). The sender is the user or the user's own agent
-    as for every request; the hosted orchestrator's agent never reaches this route (`POST /v1/device-requests` is not
-    in `agent_hub.agents.scope.ORCHESTRATION_WRITES`: `403 forbidden` at the gate). A device whose runner has not
+    as for every request, also the hosted orchestrator's agent for its user (ADR-1528). A device whose runner has not
     announced the Telegram bridge (`agent_hub.device.features.TELEGRAM`) is `409 peer_outdated` with that device: its
     runner would answer the link `upstream_error` at once and never read the bot (production 2026-12-10, devices left
     on an older runner after the hub's release)."""

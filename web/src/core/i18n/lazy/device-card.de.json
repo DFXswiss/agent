@@ -12,7 +12,7 @@
   "values": "Messwerte",
   "host.source": "Auf dem Host von seinem Runner gemessen: Auslastung, Arbeitsspeicher, Speicherplatz, Netzwerk und Laufzeit des physischen Geräts. Die VMs unten haben ihre eigenen Werte.",
   "host.pressure": "Speicherdruck von macOS: nicht gemessen",
-  "host.swap": "Swap des Hosts: nicht gemessen",
+  "host.swap": "Auslagerung des Hosts: nicht gemessen",
   "sessions-of": "Sessions ({count} von {limit})",
   "monitoring-link": "Die Geräte mit ihren Messwerten, VMs, Sessions und Diagrammen: Geräte",
   "calm": "Keine Warnungen: Kein Gerät ist knapp an Kapazität, und keine VM hat einen Arbeitsspeicher-Alarm."

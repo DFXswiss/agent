@@ -162,12 +162,12 @@ The order is WP-00 first, then the packages without an ADR-538 dependency, then 
   a test per sent field proves that the device refuses with `decision_missing <field>` when the field is absent and applies no default of its own; the allow-list entries of these items are removed from `tests/platform/runner_decisions/WP-12.json` and its `ceiling` is lowered by the same count
 
 ### WP-13  Hosted orchestrator: the hub judges every relayed request and owns the pairing's exemptions
-- items: MI-21, MI-22, MI-24, RV-03, RV-07, EC-02, EC-04
-- files: `src/agent_runner/orchestrator/journal.py`, `src/agent_runner/orchestrator/moves.py`, `src/agent_runner/orchestrator/scope.py`, `src/agent_runner/orchestrator/store.py`, `src/agent_runner/orchestrator/vm_retire.py`, `src/agent_runner/orchestrator/work.py`, `src/agent_hub/agents/orchestrator.py`, `src/agent_hub/agents/device_state.py`, `src/agent_hub/agents/scope.py`,
+- items: MI-22, MI-24, RV-03, RV-07, EC-02, EC-04
+- files: `src/agent_runner/orchestrator/journal.py`, `src/agent_runner/orchestrator/moves.py`, `src/agent_runner/orchestrator/store.py`, `src/agent_runner/orchestrator/vm_retire.py`, `src/agent_runner/orchestrator/work.py`, `src/agent_hub/agents/orchestrator.py`, `src/agent_hub/agents/device_state.py`, `src/agent_hub/agents/scope.py`,
   `src/agent_hub/agents/hosted.py`, `src/agent_runner/orgs/book.py`, `src/agent_guest/orchestrator.py`, `src/agent_guest/transcribe.py`
-- hub decides: the device forwards every signed request of an orchestrator unchanged and the hub alone refuses (`ORCHESTRATION_WRITES` exists once); the entry of `orchestrators` carries `never_suspend` and `never_checkpoint` as properties of the session and the order to move the state (`move_to` with the VM), the state itself travelling sealed through the central executor (ADR-538 P4)
+- hub decides: the device forwards every signed request of an orchestrator unchanged and the hub alone refuses (ADR-1528); the entry of `orchestrators` carries `never_suspend` and `never_checkpoint` as properties of the session and the order to move the state (`move_to` with the VM), the state itself travelling sealed through the central executor (ADR-538 P4)
 - depends on: WP-00, ADR-538 P4 (MI-22, MI-24)
-- acceptance: the copy of the write list and its equality test are gone from the device; a session that continues on another device keeps its orchestrator without a new approval; the exemption from idle suspend and checkpoints follows the hub's pairing, not a local row; an `orchestrators` entry without the two properties is refused with `decision_missing`;
+- acceptance: a session that continues on another device keeps its orchestrator without a new approval; the exemption from idle suspend and checkpoints follows the hub's pairing, not a local row; an `orchestrators` entry without the two properties is refused with `decision_missing`;
   a test per sent field proves that the device refuses with `decision_missing <field>` when the field is absent and applies no default of its own; the allow-list entries of these items are removed from `tests/platform/runner_decisions/WP-13.json` and its `ceiling` is lowered by the same count
 
 ### WP-14  Billing: the hub attributes runtime and orders every credit stop

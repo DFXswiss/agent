@@ -59,6 +59,7 @@ ALL = frozenset(
         "coordinator_check_triage",
         "coordinator_light_on_push",
         "open_pull_guard",
+        "pull_supervision",
     }
 )
 """The features `FILE` switches on in `dev` and for a hub outside the three environments: every known one."""
@@ -135,6 +136,7 @@ def test_the_features_the_hub_knows() -> None:
         "coordinator_check_triage",
         "coordinator_light_on_push",
         "open_pull_guard",
+        "pull_supervision",
     )
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
     assert features.PULLS_STALE_BY_PERSON == "pulls_stale_by_person"
@@ -161,6 +163,8 @@ def test_the_features_the_hub_knows() -> None:
     assert features.COORDINATOR_LIGHT_ON_PUSH not in features.KIND_FEATURES.values()
     assert features.OPEN_PULL_GUARD == "open_pull_guard"
     assert features.OPEN_PULL_GUARD not in features.KIND_FEATURES.values()
+    assert features.PULL_SUPERVISION == "pull_supervision"
+    assert features.PULL_SUPERVISION not in features.KIND_FEATURES.values()
 
 
 def test_auto_fix_conflicts_is_a_feature_with_its_sealed_event_kind() -> None:
@@ -223,8 +227,9 @@ def test_switches_of_an_environment() -> None:
             "features misses keys: ai_value, auto_fix_conflicts, coordinator_base_merge, coordinator_check_triage,"
             " coordinator_light_on_push, coordinator_review1_scope, coordinator_review_carry, cost_monitoring,"
             " device_capacity_charts, device_retirement, direct_messages, mac_booking, milestones, multi_agent,"
-            " open_pull_guard, pulls_stale_by_person, referral, repo_overview, start_device_capacity, start_net_free,"
-            " task_glance, task_handling, urgency_quota_pause, vm_classes, work_management, workspace_usage",
+            " open_pull_guard, pull_supervision, pulls_stale_by_person, referral, repo_overview,"
+            " start_device_capacity, start_net_free, task_glance, task_handling, urgency_quota_pause, vm_classes,"
+            " work_management, workspace_usage",
         ),
         (changed(("features", "ai_value"), drop=True), "features misses keys: ai_value"),
         (changed(("features", "start_device_capacity"), drop=True), "features misses keys: start_device_capacity"),
@@ -380,6 +385,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "coordinator_check_triage",
                 "coordinator_light_on_push",
                 "open_pull_guard",
+                "pull_supervision",
             }
         ),
     )
