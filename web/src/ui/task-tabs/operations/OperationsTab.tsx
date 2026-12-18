@@ -11,9 +11,10 @@
 // move, at most `MAX_ROWS`), older pages from the hub by "Load more"; one selector builds the views of the task's
 // operations (memoized per row and per operation's events), so a change renders only the changed rows. The detail's
 // JSON is pretty-printed and clipped (`Clipped`, "Show more" and "Download"), built only while the detail is open.
+import { BUTTON, CARD, CARD_HEAD, CARD_TITLE, COUNT, LINK } from '../../screens/task/look';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { formatEventTime, localTimeZone } from '../../../core/i18n';
+import { formatEventTime, formatNumber, localTimeZone } from '../../../core/i18n';
 import { prettyJson } from '../../../core/lists/text';
 import {
   OPERATION_KINDS,
@@ -190,7 +191,7 @@ function VerifiedJson({
   return (
     <Clipped
       text={text}
-      className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded bg-gray-50 p-2 text-xs"
+      className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-gray-100 bg-gray-50 p-4 font-mono text-xs text-gray-600"
       testId={testId}
       controls={testId}
       file={file}
@@ -288,12 +289,7 @@ function Detail({
         file="operation-result.json"
         pick={pickResult}
       />
-      <button
-        type="button"
-        className="min-h-11 self-start rounded border border-gray-400 px-4"
-        onClick={onClose}
-        data-testid="operations.detail.close"
-      >
+      <button type="button" className={`${BUTTON} self-start`} onClick={onClose} data-testid="operations.detail.close">
         {t('operations.detail.close')}
       </button>
     </Dialog>
@@ -307,13 +303,13 @@ function Item({ item: view }: { readonly item: OperationView }) {
   const row = view.row!;
   return (
     <div className="flex flex-col gap-1">
-      <time className="text-xs text-gray-500" dateTime={row.created_at}>
+      <time className="font-mono text-xs text-gray-500" dateTime={row.created_at}>
         {time(row.created_at)}
       </time>
       <CardBody view={view} org={row.org_id} wg={row.wg_id} task={row.task_id} />
       <Attribution org={row.org_id} row={row} />
       <Link
-        className="min-h-11 self-start py-2 text-sm text-blue-800 underline"
+        className={`${LINK} self-start text-sm`}
         to={operationLink(row.org_id, row.task_id, row.operation_id)}
         data-testid="operations.open"
       >
@@ -328,7 +324,7 @@ const attributes = (view: OperationView) => ({ 'data-testid': 'operations.item',
 
 export function OperationsTab({ orgId, taskId }: TaskTabProps) {
   const { app } = useAppEnv();
-  const { t, error } = useI18n();
+  const { t, error, locale } = useI18n();
   const location = useLocation();
   const navigate = useNavigate();
   const page = useStore((state) => state.operations.tasks[taskId] ?? null, app.store);
@@ -367,13 +363,22 @@ export function OperationsTab({ orgId, taskId }: TaskTabProps) {
   };
   const close = () => navigate({ pathname: location.pathname, search: '?tab=operations' });
   return (
-    <section aria-label={t('operations.label')} className="flex flex-col gap-4" data-testid="operations">
+    // the design's card "Operations": its title with the count of the loaded operations, the operations as its rows
+    <section aria-label={t('operations.label')} className={CARD} data-testid="operations">
+      <div className={CARD_HEAD}>
+        <h2 className={CARD_TITLE}>{t('operations.label')}</h2>
+        {page !== null && <span className={COUNT}>{formatNumber(views.length, locale)}</span>}
+      </div>
       {failed !== null && (
-        <p role="alert" className="text-red-800" data-testid="operations.failed">
+        <p role="alert" className="px-4 pb-4 text-sm text-red-800" data-testid="operations.failed">
           {t('operations.failed', { reason: error(failed).title })}
         </p>
       )}
-      {page === null && failed === null && <p data-testid="operations.loading">{t('operations.loading')}</p>}
+      {page === null && failed === null && (
+        <p className="px-4 pb-4 text-sm text-gray-500" data-testid="operations.loading">
+          {t('operations.loading')}
+        </p>
+      )}
       <WindowedList
         listId="task.operations"
         items={views}
@@ -384,8 +389,8 @@ export function OperationsTab({ orgId, taskId }: TaskTabProps) {
         page={PAGE}
         maxRows={MAX_ROWS}
         as="ol"
-        className="flex flex-col gap-4"
-        rowClassName="rounded border border-gray-200 p-4"
+        className="flex flex-col border-t border-gray-200"
+        rowClassName="border-b border-gray-100 px-4 py-4 last:border-b-0"
         rowHeight="lg"
         rowAttributes={attributes}
         testId="operations.list"
@@ -395,7 +400,7 @@ export function OperationsTab({ orgId, taskId }: TaskTabProps) {
         onLoadMore={more}
         empty={
           page !== null && (
-            <p className="text-sm text-gray-600" data-testid="operations.empty">
+            <p className="px-4 py-4 text-sm text-gray-500" data-testid="operations.empty">
               {t('operations.empty')}
             </p>
           )

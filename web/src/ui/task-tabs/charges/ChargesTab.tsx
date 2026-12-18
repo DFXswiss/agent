@@ -3,6 +3,7 @@
 // (`GET /v1/tasks/{task}/charges`), read when the tab opens. The sessions
 // are a `WindowedList` (ADR-086 section 1) over the hub's list read page by page, newest first ("Load more",
 // `usePagedList`); a hub without paging answers the whole list and says when its cap cut it.
+import { BUTTON, CARD, CARD_BODY, CARD_HEAD, CARD_TITLE } from '../../screens/task/look';
 import { useCallback, useState } from 'react';
 import {
   formatRuntime,
@@ -62,47 +63,65 @@ export function ChargesTab({ orgId, taskId }: TaskTabProps) {
   const list = usePagedList(read, sessionKey, reload);
   const rows = list.rows ?? NO_ROWS;
   return (
-    <div className="flex flex-col gap-4 p-2" data-testid="charges.tab">
-      {list.code !== null && (
-        <p role="alert" data-testid="charges.load-failed" data-code={list.code}>
-          {t('billing.load-failed', { reason: reason(list.code) })}
-        </p>
-      )}
-      {list.rows !== null && rows.length === 0 && !list.more && (
-        <p data-testid="charges.empty">{t('billing.task.empty')}</p>
-      )}
-      {rows.length > 0 && (
-        <p className="font-semibold" data-testid="charges.total">
-          {t('billing.task.total', { amount: formatUsd(total, locale) })}
-        </p>
-      )}
-      <PagedNotes list={list} note="billing.task.truncated" testId="charges" />
-      {/* without a row yet the list shows only its "Load more", while the hub has older pages */}
-      <WindowedList
-        listId="task.charges"
-        items={rows}
-        getKey={sessionKey}
-        Row={SessionRow}
-        same={sameValue}
-        newest="start"
-        page={PAGE}
-        maxRows={MAX_ROWS}
-        testId="charges.sessions"
-        className="flex flex-col gap-1"
-        rowHeight="sm"
-        hasMore={list.paging.hasMore}
-        loading={list.paging.loading}
-        onLoadMore={list.paging.loadMore}
-      />
+    <div className="flex min-w-0 flex-col gap-6" data-testid="charges.tab">
+      {/* the design's card "Costs": its total in its head, the sessions as its rows */}
+      <section className={CARD} aria-labelledby={`${orgId}-charges`}>
+        <div className={CARD_HEAD}>
+          <h2 id={`${orgId}-charges`} className={CARD_TITLE}>
+            {t('billing.tab')}
+          </h2>
+          {rows.length > 0 && (
+            <span className="font-mono text-xs text-gray-500" data-testid="charges.total">
+              {t('billing.task.total', { amount: formatUsd(total, locale) })}
+            </span>
+          )}
+        </div>
+        <div className={CARD_BODY}>
+          {list.code !== null && (
+            <p role="alert" className="text-sm text-red-800" data-testid="charges.load-failed" data-code={list.code}>
+              {t('billing.load-failed', { reason: reason(list.code) })}
+            </p>
+          )}
+          {list.rows !== null && rows.length === 0 && !list.more && (
+            <p className="text-sm text-gray-500" data-testid="charges.empty">
+              {t('billing.task.empty')}
+            </p>
+          )}
+          <PagedNotes list={list} note="billing.task.truncated" testId="charges" />
+          {/* without a row yet the list shows only its "Load more", while the hub has older pages */}
+          <WindowedList
+            listId="task.charges"
+            items={rows}
+            getKey={sessionKey}
+            Row={SessionRow}
+            same={sameValue}
+            newest="start"
+            page={PAGE}
+            maxRows={MAX_ROWS}
+            testId="charges.sessions"
+            className="flex flex-col gap-2 text-sm"
+            rowHeight="sm"
+            hasMore={list.paging.hasMore}
+            loading={list.paging.loading}
+            onLoadMore={list.paging.loadMore}
+          />
+        </div>
+      </section>
       {rows.length > 0 && people !== null && (
-        <section>
-          <h3 className="font-semibold">{t('billing.task.people')}</h3>
-          <PeopleUsage org={orgId} rows={people} testId="charges.people" />
+        <section className={CARD} aria-labelledby={`${orgId}-charges-people`}>
+          <div className={CARD_HEAD}>
+            <h2 id={`${orgId}-charges-people`} className={CARD_TITLE}>
+              {t('billing.task.people')}
+            </h2>
+          </div>
+          <div className={CARD_BODY}>
+            <PeopleUsage org={orgId} rows={people} testId="charges.people" />
+          </div>
         </section>
       )}
       <button
         type="button"
-        className="min-h-11 self-start rounded border border-gray-400 px-4"
+        className={`${BUTTON} self-start`}
         onClick={() => setReload((n) => n + 1)}
         data-testid="charges.reload"
       >

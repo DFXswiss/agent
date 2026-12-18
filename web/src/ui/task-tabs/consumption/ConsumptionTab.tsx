@@ -17,6 +17,17 @@
 // session row also names the Claude subscriptions that served it with their figures (ADR-103 section 5,
 // `ui/subscriptions/served.ts`). The real charges of the task (its total and per session) are on the tab "Costs" only
 // (rule E-61, ADR-642: until then this tab repeated them).
+import {
+  BUTTON,
+  CARD,
+  CARD_BODY,
+  CARD_HEAD,
+  CARD_TITLE,
+  COUNT,
+  FACT_LABEL,
+  FACT_VALUE,
+  FACTS,
+} from '../../screens/task/look';
 import { useEffect, useId, useMemo, useState } from 'react';
 import { formatRuntime, formatUsd } from '../../../core/billing/billing';
 import {
@@ -249,9 +260,9 @@ function Figure({
   readonly children: string;
 }) {
   return (
-    <div className="flex min-w-0 flex-col">
-      <dt className="text-xs text-gray-600">{label}</dt>
-      <dd className="break-words" data-testid={testId}>
+    <div className="flex min-w-0 flex-col gap-2">
+      <dt className={FACT_LABEL}>{label}</dt>
+      <dd className={FACT_VALUE} data-testid={testId}>
         {children}
       </dd>
     </div>
@@ -388,128 +399,135 @@ function Summary({ found, machines }: { readonly found: TaskConsumption; readonl
   const total = found.total;
   const bases = total.valueBases.map((basis) => t(`consumption.basis.${basis}`)).join(', ');
   return (
-    <section className="flex min-w-0 flex-col gap-4 rounded-lg border border-gray-200 p-4" aria-labelledby={id}>
-      <h2 id={id} className="font-semibold">
-        {t('consumption.heading')}
-      </h2>
-      <p className="text-sm text-gray-700">{t('consumption.intro')}</p>
-      <dl className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-2" data-testid="consumption.summary">
-        <Figure label={t('consumption.equivalent')} testId="consumption.equivalent">
-          {equivalentText(t, locale, total.equivalent)}
-        </Figure>
-        <Figure label={t('consumption.tokens')} testId="consumption.tokens">
-          {t('consumption.tokens.value', {
-            tokens: formatNumber(total.tokens, locale),
-            input: formatNumber(total.inputTokens, locale),
-            output: formatNumber(total.outputTokens, locale),
-            cacheRead: formatNumber(total.cacheReadTokens, locale),
-            cacheWrite: formatNumber(total.cacheWriteTokens, locale),
-            thinking: formatNumber(total.thinkingTokens, locale),
-            requests: formatNumber(total.requests, locale),
-          })}
-        </Figure>
-        <Figure label={t('consumption.value')} testId="consumption.value">
-          {total.valueBases.length === 0
-            ? t('consumption.value.none')
-            : t('consumption.value.value', { amount: formatUsd(total.valueMicroUsd, locale), bases })}
-        </Figure>
-        <Figure label={t('consumption.runtime')} testId="consumption.runtime">
-          {machinesKnown === true
-            ? t('consumption.runtime.value', {
-                sessions: formatRuntime(total.runtimeMs),
-                workvms: formatRuntime(runtime.workvms.ms),
-                macs: formatRuntime(runtime.macs.ms),
-              })
-            : t(
-                machinesKnown === null
-                  ? 'consumption.runtime.machines-loading'
-                  : 'consumption.runtime.machines-unknown',
-                {
+    <section className={CARD} aria-labelledby={id}>
+      <div className={CARD_HEAD}>
+        <h2 id={id} className={CARD_TITLE}>
+          {t('consumption.heading')}
+        </h2>
+      </div>
+      <div className={CARD_BODY}>
+        {/* the design has no sentence under a heading: the explanation is for a screen reader */}
+        <p className="sr-only">{t('consumption.intro')}</p>
+        <dl className={FACTS} data-testid="consumption.summary">
+          <Figure label={t('consumption.equivalent')} testId="consumption.equivalent">
+            {equivalentText(t, locale, total.equivalent)}
+          </Figure>
+          <Figure label={t('consumption.tokens')} testId="consumption.tokens">
+            {t('consumption.tokens.value', {
+              tokens: formatNumber(total.tokens, locale),
+              input: formatNumber(total.inputTokens, locale),
+              output: formatNumber(total.outputTokens, locale),
+              cacheRead: formatNumber(total.cacheReadTokens, locale),
+              cacheWrite: formatNumber(total.cacheWriteTokens, locale),
+              thinking: formatNumber(total.thinkingTokens, locale),
+              requests: formatNumber(total.requests, locale),
+            })}
+          </Figure>
+          <Figure label={t('consumption.value')} testId="consumption.value">
+            {total.valueBases.length === 0
+              ? t('consumption.value.none')
+              : t('consumption.value.value', { amount: formatUsd(total.valueMicroUsd, locale), bases })}
+          </Figure>
+          <Figure label={t('consumption.runtime')} testId="consumption.runtime">
+            {machinesKnown === true
+              ? t('consumption.runtime.value', {
                   sessions: formatRuntime(total.runtimeMs),
-                },
-              )}
-        </Figure>
-        <Figure label={t('consumption.cpu')} testId="consumption.cpu">
-          {total.cpu === null
-            ? t('consumption.not-measured')
-            : t('consumption.cpu.value', {
-                core: formatDuration(total.cpu.coreSeconds),
-                mean: formatCores(total.cpu.meanCores, locale),
-                peak: formatCores(total.cpu.peakCores, locale),
-              })}
-        </Figure>
-        <Figure label={t('consumption.memory')} testId="consumption.memory">
-          {total.memory === null
-            ? t('consumption.not-measured')
-            : t('consumption.memory.value', {
-                mean: formatBytes(total.memory.meanBytes, locale),
-                peak: formatBytes(total.memory.peakBytes, locale),
-                gibHours: formatCores(total.memory.gibHours, locale),
-              })}
-        </Figure>
-        <Figure label={t('consumption.test-runs')} testId="consumption.test-runs">
-          {machineText(
-            t,
-            locale,
-            machines,
-            summary.testRuns,
-            summary.testResults,
-            summary.testWaitingMs,
-            summary.testRunMs,
-          )}
-        </Figure>
-        <Figure label={t('consumption.jobs')} testId="consumption.jobs">
-          {machineText(t, locale, machines, summary.jobs, summary.jobResults, summary.jobWaitingMs, summary.jobRunMs)}
-        </Figure>
-        <Figure label={t('consumption.reserved')} testId="consumption.reserved">
-          {machinesKnown !== true
-            ? t(machinesKnown === null ? 'consumption.machines.loading' : 'consumption.machines.unknown')
-            : t('consumption.reserved.value', {
-                unmeasured:
-                  summary.testRuns === 0 && machines.unmeasured === 0
-                    ? t('consumption.reserved.measured')
-                    : t('consumption.reserved.unmeasured', {
-                        tests: formatNumber(summary.testRuns, locale),
-                        workvms: formatNumber(machines.unmeasured, locale),
-                      }),
-              })}
-        </Figure>
-        <Figure label={t('consumption.measured-at')} testId="consumption.measured-at">
-          {found.measuredAt === null
-            ? t('consumption.measured-at.none')
-            : formatEventTime(parseTime(found.measuredAt), { locale, timeZone: localTimeZone(), now })}
-        </Figure>
-      </dl>
-      {machinesKnown === true && machines.cut && (
-        <p className="text-sm text-gray-700" data-testid="consumption.machines-cut">
-          {t('consumption.machines.cut', { events: formatNumber(MACHINE_PAGES * PAGE_MAX, locale) })}
-        </p>
-      )}
-      {machinesKnown === true && machines.evicted && (
-        <p className="text-sm text-gray-700" data-testid="consumption.machines-evicted">
-          {t('consumption.machines.evicted')}
-        </p>
-      )}
-      {found.models.length > 0 && (
-        <>
-          <h3 className="font-semibold">{t('consumption.models')}</h3>
-          <dl className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-2" data-testid="consumption.models">
-            {found.models.map((model) => (
-              <Figure
-                key={model.modelId ?? ''}
-                label={model.modelId ?? t('consumption.model.unknown')}
-                testId="consumption.model"
-              >
-                {t('consumption.model.row', {
-                  tokens: formatNumber(model.tokens, locale),
-                  requests: formatNumber(model.requests, locale),
-                  value: formatUsd(model.valueMicroUsd, locale),
+                  workvms: formatRuntime(runtime.workvms.ms),
+                  macs: formatRuntime(runtime.macs.ms),
+                })
+              : t(
+                  machinesKnown === null
+                    ? 'consumption.runtime.machines-loading'
+                    : 'consumption.runtime.machines-unknown',
+                  {
+                    sessions: formatRuntime(total.runtimeMs),
+                  },
+                )}
+          </Figure>
+          <Figure label={t('consumption.cpu')} testId="consumption.cpu">
+            {total.cpu === null
+              ? t('consumption.not-measured')
+              : t('consumption.cpu.value', {
+                  core: formatDuration(total.cpu.coreSeconds),
+                  mean: formatCores(total.cpu.meanCores, locale),
+                  peak: formatCores(total.cpu.peakCores, locale),
                 })}
-              </Figure>
-            ))}
-          </dl>
-        </>
-      )}
+          </Figure>
+          <Figure label={t('consumption.memory')} testId="consumption.memory">
+            {total.memory === null
+              ? t('consumption.not-measured')
+              : t('consumption.memory.value', {
+                  mean: formatBytes(total.memory.meanBytes, locale),
+                  peak: formatBytes(total.memory.peakBytes, locale),
+                  gibHours: formatCores(total.memory.gibHours, locale),
+                })}
+          </Figure>
+          <Figure label={t('consumption.test-runs')} testId="consumption.test-runs">
+            {machineText(
+              t,
+              locale,
+              machines,
+              summary.testRuns,
+              summary.testResults,
+              summary.testWaitingMs,
+              summary.testRunMs,
+            )}
+          </Figure>
+          <Figure label={t('consumption.jobs')} testId="consumption.jobs">
+            {machineText(t, locale, machines, summary.jobs, summary.jobResults, summary.jobWaitingMs, summary.jobRunMs)}
+          </Figure>
+          <Figure label={t('consumption.reserved')} testId="consumption.reserved">
+            {machinesKnown !== true
+              ? t(machinesKnown === null ? 'consumption.machines.loading' : 'consumption.machines.unknown')
+              : t('consumption.reserved.value', {
+                  unmeasured:
+                    summary.testRuns === 0 && machines.unmeasured === 0
+                      ? t('consumption.reserved.measured')
+                      : t('consumption.reserved.unmeasured', {
+                          tests: formatNumber(summary.testRuns, locale),
+                          workvms: formatNumber(machines.unmeasured, locale),
+                        }),
+                })}
+          </Figure>
+          <Figure label={t('consumption.measured-at')} testId="consumption.measured-at">
+            {found.measuredAt === null
+              ? t('consumption.measured-at.none')
+              : formatEventTime(parseTime(found.measuredAt), { locale, timeZone: localTimeZone(), now })}
+          </Figure>
+        </dl>
+        {machinesKnown === true && machines.cut && (
+          <p className="text-sm text-gray-700" data-testid="consumption.machines-cut">
+            {t('consumption.machines.cut', { events: formatNumber(MACHINE_PAGES * PAGE_MAX, locale) })}
+          </p>
+        )}
+        {machinesKnown === true && machines.evicted && (
+          <p className="text-sm text-gray-700" data-testid="consumption.machines-evicted">
+            {t('consumption.machines.evicted')}
+          </p>
+        )}
+        {found.models.length > 0 && (
+          <>
+            <h3 className="border-t border-gray-200 pt-4 text-sm font-semibold text-gray-900">
+              {t('consumption.models')}
+            </h3>
+            <dl className={FACTS} data-testid="consumption.models">
+              {found.models.map((model) => (
+                <Figure
+                  key={model.modelId ?? ''}
+                  label={model.modelId ?? t('consumption.model.unknown')}
+                  testId="consumption.model"
+                >
+                  {t('consumption.model.row', {
+                    tokens: formatNumber(model.tokens, locale),
+                    requests: formatNumber(model.requests, locale),
+                    value: formatUsd(model.valueMicroUsd, locale),
+                  })}
+                </Figure>
+              ))}
+            </dl>
+          </>
+        )}
+      </div>
     </section>
   );
 }
@@ -559,7 +577,7 @@ export function useConsumption(
 
 export function ConsumptionTab({ orgId, taskId }: TaskTabProps) {
   const { app } = useAppEnv();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const reason = useReason();
   const breakdownId = useId();
   const row = useStore((state) => state.tasks.tasks[taskId], app.store);
@@ -586,21 +604,24 @@ export function ConsumptionTab({ orgId, taskId }: TaskTabProps) {
     [read, machines, name],
   );
   return (
-    <div className="flex min-w-0 flex-col gap-4 p-2" data-testid="consumption.tab" data-state={read.status}>
-      {read.status === 'loading' && <p>{t('consumption.loading')}</p>}
+    <div className="flex min-w-0 flex-col gap-6" data-testid="consumption.tab" data-state={read.status}>
+      {read.status === 'loading' && <p className="text-sm text-gray-500">{t('consumption.loading')}</p>}
       {read.status === 'error' && (
-        <p role="alert" data-testid="consumption.load-failed" data-code={read.code}>
+        <p role="alert" className="text-sm text-red-800" data-testid="consumption.load-failed" data-code={read.code}>
           {t('consumption.load-failed', { reason: reason(read.code) })}
         </p>
       )}
       {read.status === 'ready' && row !== undefined && <Summary found={read.found} machines={machines} />}
       {items.length > 0 && (
-        <section className="flex min-w-0 flex-col gap-2" aria-labelledby={breakdownId}>
-          <h2 id={breakdownId} className="font-semibold">
-            {t('consumption.breakdown')}
-          </h2>
+        <section className={CARD} aria-labelledby={breakdownId}>
+          <div className={CARD_HEAD}>
+            <h2 id={breakdownId} className={CARD_TITLE}>
+              {t('consumption.breakdown')}
+            </h2>
+            <span className={COUNT}>{formatNumber(items.length, locale)}</span>
+          </div>
           {read.status === 'ready' && read.found.truncated && (
-            <p className="text-sm text-gray-700" data-testid="consumption.truncated">
+            <p className="px-4 pb-4 text-sm text-gray-600" data-testid="consumption.truncated">
               {t('consumption.breakdown.truncated')}
             </p>
           )}
@@ -614,17 +635,12 @@ export function ConsumptionTab({ orgId, taskId }: TaskTabProps) {
             page={PAGE}
             maxRows={MAX_ROWS}
             testId="consumption.breakdown"
-            className="flex flex-col gap-1 text-sm"
+            className="flex flex-col gap-2 px-4 pb-4 text-sm"
             rowHeight="sm"
           />
         </section>
       )}
-      <button
-        type="button"
-        className="min-h-11 self-start rounded border border-gray-400 px-4"
-        onClick={reload}
-        data-testid="consumption.reload"
-      >
+      <button type="button" className={`${BUTTON} self-start`} onClick={reload} data-testid="consumption.reload">
         {t('consumption.reload')}
       </button>
     </div>

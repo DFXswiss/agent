@@ -34,7 +34,12 @@ function ChatView({ task }: { readonly task: TaskRow }) {
   const { state, userId } = useOrgView(task.org_id);
   const writer = state !== null && userId !== null && state.canWriteWg(userId, task.wg_id);
   return (
-    <section className="flex flex-col gap-4" aria-label={t('task.chat.label')} data-testid="chat">
+    // the design's conversation card: the timeline and the composer on one surface
+    <section
+      className="flex min-w-0 flex-col gap-4 rounded-xl border border-gray-200 bg-white p-4"
+      aria-label={t('task.chat.label')}
+      data-testid="chat"
+    >
       <UsageSlot orgId={task.org_id} taskId={task.task_id} />
       {load?.status === 'error' && (
         <p className="text-sm text-red-800" role="alert" data-testid="chat.error" data-code={load.code}>
@@ -60,7 +65,7 @@ function ChatView({ task }: { readonly task: TaskRow }) {
       {writer ? (
         <ChatComposer task={task} main={main} />
       ) : (
-        <p className="rounded bg-gray-100 p-4 text-sm" data-testid="chat.read-only">
+        <p className="border-t border-gray-200 pt-4 text-sm text-gray-500" data-testid="chat.read-only">
           {t('task.chat.read-only')}
         </p>
       )}
