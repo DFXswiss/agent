@@ -8,7 +8,6 @@ import { onboard } from './helpers/onboard.ts';
 import { PageUser } from './helpers/user.ts';
 import { openPage } from './helpers/nav.ts';
 
-
 test('lists, filters, pages and verifies the audit rows of the org @R-7.6', async ({ page, baseURL }) => {
   await addAuthenticator(page);
   const ada = await onboard(page, { origin: baseURL!, name: 'Ada Lovelace' });

@@ -329,8 +329,7 @@ export function InviteStatuses({
         return {
           row,
           invited,
-          title:
-            row.status === 'accepted' && member !== null ? t('members.invites.for', { name: member }) : invited,
+          title: row.status === 'accepted' && member !== null ? t('members.invites.for', { name: member }) : invited,
           named: named !== undefined,
           joined: member ?? named ?? t('members.invites.someone'),
         };
