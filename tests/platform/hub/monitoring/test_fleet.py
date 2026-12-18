@@ -268,6 +268,9 @@ def test_the_fleet_serves_the_figures_of_the_shared_fixture(watch: Watch, monkey
     assert (groups[ids["pool"]], groups[WVM], groups[STOPPED_WVM]) == ("pool", "work", "stopped")
     assert [item["group"] for item in fixture["vms"]] == ["agent", "pool", "stopped", "broken", "work"]
     assert own["group_counts"] == {"agent": 1, "pool": 0, "work": 1, "ci": 0, "stopped": 2, "broken": 1}
+    # no central work start waits in this scene (WORK-DISK.md; the counts: `test_work_start_disk`)
+    assert own["work_starts"] is None
+    assert set(fixture["devices"][0]["work_starts"]) == {"waiting", "oldest_since", "oldest_seconds", "reasons"}
     assert devices[watch.shared.id]["group_counts"] == {
         "agent": 1,
         "pool": 1,

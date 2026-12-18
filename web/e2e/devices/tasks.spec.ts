@@ -7,6 +7,9 @@ import { showTile } from '../helpers/home.ts';
 import { freshUser, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
 
+/** The second task's row and heading: its handle before its title (work management on in the suite's hub). */
+const SECOND = '#2 Second question';
+
 test('lists the tasks newest first with title, state, owner and activity, filters by state', async ({
   page,
   baseURL,
@@ -62,10 +65,14 @@ test('lists the tasks newest first with title, state, owner and activity, filter
   await expect(page).toHaveURL(landing);
   await page.keyboard.press('Enter');
   await expect(activity.getByTestId('tasks.row.activity.exact')).toBeHidden();
-  // the title stands once in a row: the agent's automatic name is not repeated beside its handle
-  await expect(secondRow.getByTestId('tasks.row.title')).toHaveText('Second question');
+  // the title stands once in a row: the agent's automatic name is not repeated; the suite's hub has work management
+  // on, so the handle stands before the title and the agent's label leaves its own `#2` out - the number is shown once
+  // (06-web.md section 12.3a, "The part that names a task")
+  await expect(secondRow.getByTestId('tasks.row.title')).toHaveText(SECOND);
+  await expect(secondRow.getByTestId('tasks.row.key')).toHaveText('#2');
+  await expect(secondRow.getByTestId('tasks.row.key')).toHaveAttribute('data-kind', 'handle');
   await expect(secondRow.getByTestId('tasks.row.agent.name')).toHaveText('');
-  await expect(secondRow.getByTestId('tasks.row.agent.handle')).not.toHaveText('');
+  await expect(secondRow.getByTestId('tasks.row.agent.handle')).toHaveCount(0);
   // ten tasks or fewer: the landing page shows them all, so no "Show all {n}" - the plain link leads to the full list
   await expect(page.getByTestId('tasks.summary.show-all')).toHaveCount(0);
   await expect(page.getByTestId('tasks.summary.remainder')).toHaveText('Show all tasks');
@@ -78,7 +85,7 @@ test('lists the tasks newest first with title, state, owner and activity, filter
   await expect(rows).toHaveCount(2);
   const state = page.locator('[data-testid="calm.filter.select"][data-key="state"]');
   await state.selectOption('working');
-  await expect(rows.getByTestId('tasks.row.title')).toHaveText(['First question']);
+  await expect(rows.getByTestId('tasks.row.title')).toHaveText(['#1 First question']);
   await state.selectOption('closed');
   await expect(page.getByTestId('tasks.empty')).toBeVisible();
   // "Reset" of the bar clears the state filter
@@ -100,7 +107,7 @@ test('lists the tasks newest first with title, state, owner and activity, filter
   await expect(page).toHaveURL(landing);
   await expect(page.getByTestId('tasks.screen')).toBeVisible();
   await secondRow.getByRole('link').click();
-  await expect(page.getByTestId('task.title')).toHaveText('Second question');
+  await expect(page.getByTestId('task.title')).toHaveText(SECOND);
 });
 
 test('loads the next page when the end of the list becomes visible', async ({ page, baseURL }) => {
@@ -120,7 +127,7 @@ test('loads the next page when the end of the list becomes visible', async ({ pa
   // the landing page: the ten tasks with the newest activity, no paging, and the way to all of them with the hub's
   // number
   await expect(rows).toHaveCount(10);
-  await expect(rows.first().getByTestId('tasks.row.title')).toHaveText('Task 55');
+  await expect(rows.first().getByTestId('tasks.row.title')).toHaveText('#56 Task 55');
   await expect(page.getByTestId('tasks.more')).toHaveCount(0);
   await expect(page.getByTestId('tasks.summary.show-all')).toHaveAttribute('data-total', '56');
   await expect(page.getByTestId('tasks.summary.show-all')).toHaveText('Show all 56');
@@ -128,11 +135,11 @@ test('loads the next page when the end of the list becomes visible', async ({ pa
   await expect(page).toHaveURL(new RegExp(`/o/${user.org}/w/${wg}/all$`));
   await expect(page.getByTestId('tasks.all')).toBeVisible();
   await expect(rows).toHaveCount(50);
-  await expect(rows.first().getByTestId('tasks.row.title')).toHaveText('Task 55');
+  await expect(rows.first().getByTestId('tasks.row.title')).toHaveText('#56 Task 55');
   // no infinite scroll (ADR-086 section 1): the next page loads on "Load more"
   await page.getByTestId('tasks.more').click();
   await expect(rows).toHaveCount(56);
-  await expect(rows.last().getByTestId('tasks.row.title')).toHaveText('Task 0');
+  await expect(rows.last().getByTestId('tasks.row.title')).toHaveText('#1 Task 0');
   await expect(page.getByTestId('tasks.more')).toHaveCount(0);
 });
 

@@ -965,7 +965,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `platform settings`
   - State: done
 - Action: platform-fleet
-  - Screen: screens/platform-fleet (every device and VM of the platform for platform admins, role operator or inviter; names only where the admin decrypts them; calm pages, ADR-796: the hub's summary and ten devices on `/platform/fleet`, every device on `/platform/fleet/all`, the VMs of one device on `/platform/fleet/:device`)
+  - Screen: screens/platform-fleet (every device and VM of the platform for platform admins, role operator or inviter; names only where the admin decrypts them; calm pages, ADR-796: the hub's summary and ten devices on `/platform/fleet`, every device on `/platform/fleet/all`, central work starts on `/platform/fleet/work-starts`, the VMs of one device on `/platform/fleet/:device`)
   - Command: `platform fleet`
   - State: done
 - Action: platform-device-retire
@@ -1225,7 +1225,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `repo overview --org --repo --summary --fields --class --author --no-task --release --since`, `repo watch list --org`, `repo watch add --org --wg`, `repo watch remove --org`
   - State: done
 - Action: open-pulls
-  - Screen: screens/open-pulls (the open pull request overview: only the table of the repositories of the organization's setting with GitHub's open pull requests, a dash where the hub holds no count; live; ADR-1516 section 4)
+  - Screen: screens/open-pulls (the open pull request overview, a calm page: the hub's total and the repositories without a count, the first ten repositories of the organization's setting with GitHub's open pull requests and every one on its sub-page, a dash where the hub holds no count; live; ADR-1516 section 4)
   - Command: `api GET /v1/orgs/{org}/pulls/open-counts`
   - State: done
 - Action: pull-overview-setting

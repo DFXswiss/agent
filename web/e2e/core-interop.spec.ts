@@ -76,9 +76,14 @@ test('Chromium reproduces every shared crypto vector with its own WebCrypto', as
     (total, name) => total + invalidCount(name === 'title' ? 'tasks' : 'vectors', name),
     0,
   );
-  expect(consumed.length).toBe(22);
+  // the 23 files of `CONSUMED` and the title cases (the same list `tests/core/crypto/vectors.test.ts` runs in Node)
+  expect(consumed.length).toBe(24);
   // the live frames of the platform browser (KOR-44): HKDF, seal and open with Chromium's AES-GCM
   expect(consumed).toContain('browserframe');
+  // the agent vault (ADR-904 S1e): its items sealed and opened with Chromium's WebCrypto
+  expect(consumed).toContain('vault');
+  // the direct messages between members (ADR-1050): sealed and opened with Chromium's WebCrypto
+  expect(consumed).toContain('direct-message');
   // the attachments of prompts (ADR-109): sealed and opened with Chromium's AES-GCM
   expect(consumed).toContain('attachment');
   // the sign-in methods (ADR-563): OPAQUE in WebAssembly under the hub CSP, the access key and method_sig

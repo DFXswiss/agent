@@ -22,6 +22,7 @@ import {
   PlatformFleetAllScreen,
   PlatformFleetDeviceScreen,
   PlatformFleetScreen,
+  PHONE_ROWS,
   POLL_MS,
   VM_FIRST,
   VM_PAGE,
@@ -1913,6 +1914,27 @@ describe('platform overview: live values first, short names and the total (after
     fireEvent.click(
       screen.getAllByTestId('platform-fleet.devices.sort').find((button) => button.dataset.column === column)!,
     );
+
+  it('shows a phone the first PHONE_ROWS rows of the landing page and every row of it from md on', async () => {
+    await landing();
+    // below `md` a row is a stacked card: the first five stand on a phone, the others from `md` on (06-web.md §12.3c C2)
+    const phone = devices().map((item) => item.dataset.phone);
+    expect(phone).toEqual([...Array<string>(PHONE_ROWS).fill('true'), ...Array<string>(9 - PHONE_ROWS).fill('false')]);
+    for (const item of devices().slice(0, PHONE_ROWS)) expect(item).not.toHaveClass('max-md:hidden');
+    for (const item of devices().slice(PHONE_ROWS)) expect(item).toHaveClass('max-md:hidden', 'md:table-row');
+    // the order decides which rows a phone shows: the first five of the order chosen
+    sortBy('cpu');
+    const shownOnPhone = devices()
+      .filter((item) => item.dataset.phone === 'true')
+      .map((item) => item.dataset.device);
+    expect(shownOnPhone).toEqual(
+      devices()
+        .slice(0, PHONE_ROWS)
+        .map((item) => item.dataset.device),
+    );
+    // every device stays reachable on a phone through the full list
+    expect(screen.getByTestId('platform-fleet.overview.show-all')).toHaveAttribute('href', '/platform/fleet/all');
+  });
 
   it('names each device by its own name only, also from a label that writes the hardware too', async () => {
     await landing();

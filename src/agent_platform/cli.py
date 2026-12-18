@@ -1025,7 +1025,7 @@ def _task_ci_command(tree: Tree) -> None:
         "ci",
         with_account(cmd_task_ci),
         "the platform's CI checks of the task's pull requests: state, exit code, failure tail",
-        example="agent-platform task ci --task <task_id> [--job <check_id|job_id>] [--run <run>] [--log]",
+        example="agent-platform task ci --task <task_id> --log",
         words="ci checks prüfung fehlgeschlagen rot log ausgabe warum failed red output why job check status",
         then="agent-platform task ci --task <task_id> --job <check_id>",
     )

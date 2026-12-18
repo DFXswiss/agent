@@ -7,6 +7,7 @@ Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-08, rule E-76): t
 Amended by [ADR-1085](1085-vm-sizes-are-cpu-packages.md) (2026-12-14, rule E-84): a declaration names `cpus=N` (a size of the class table) and, if it names memory or disk, exactly the memory and disk of that size;
 §3 chooses no named size, the VM has the declared or requested cores; §5 is replaced: without a declaration and without `cpus` a request is refused with `vm_size_invalid`, there is no `standard` default.
 Amended 2026-12-15 (owner decision, [KONZEPT E-84](../KONZEPT.md#e-84) point 2, ADR-1085 addendum): without a declaration and without `cpus` a request gets 1 core, the default the hub names; only an invalid size is refused.
+Amended by [ADR-1594](1594-agent-tests-run-in-test-vms.md) (2026-12-18, [KONZEPT E-90](../KONZEPT.md#e-90)): a test suite's declaration sizes its test run, never the work VM, since the test runs only in `test.run`; the harness rules ask a script to declare cores only when it needs more than one.
 
 - [KONZEPT](../KONZEPT.md): [§3](../KONZEPT.md#k-3), [§5](../KONZEPT.md#k-5)
 - Deviates from DESIGN.md: no

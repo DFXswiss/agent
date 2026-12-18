@@ -89,20 +89,14 @@ ORCHESTRATOR_EXCEPTIONS: Mapping[tuple[str, str], str] = {
     "approval (ADR-082 section 6.4)",
     ("POST", "/v1/agent-pairings/{pairing_id}/orchestrator-handover"): "hands a session's orchestrator the user's "
     "identity: the person's passkey approval (ADR-082 section 6.4)",
-    ("PUT", "/v1/me/host"): "switches the bridge of the person's own laptop: only the personal agent tool there "
-    "(ADR-904 section 4)",
-    ("PUT", "/v1/workgroups/{wg}/host"): "releases the bridge of the person's own laptop to a workgroup: only the "
-    "person or the personal agent tool there (ADR-904 section 4)",
-    ("POST", "/v1/me/host/poll"): "takes the requests of the person's laptop bridge: only the laptop's own agent tool "
-    "(ADR-904 section 4)",
-    ("POST", "/v1/me/host/answer"): "answers a request of the person's laptop bridge: only the laptop's own agent tool "
-    "(ADR-904 section 4)",
 }
 """The writes an agent paired to a platform session may not call, beyond `EXCEPTIONS` (ADR-1528 section 3): each one
 needs the person's passkey or authenticator, guards the account's security, or is an approval of the person. They hold
 for the hosted orchestrator and for a main orchestrator made from a session alike (`session_paired`), so the agent
 tool's generic `api` in a session reaches none of them. Everything else its user may call, such an agent calls for the
-user; the handlers check the user's rights as for every agent."""
+user; the handlers check the user's rights as for every agent. The writes of the person's laptop bridge are no entry:
+their handler already refuses every agent paired to a session (`agent_hub.hostbridge.service.require_personal`, `403
+forbidden` `personal_agent_only`, ADR-904 section 4)."""
 
 
 def orchestrator_agent(principal: Principal) -> bool:

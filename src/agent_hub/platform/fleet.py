@@ -26,7 +26,10 @@ the only text is the reason a platform operator wrote for the `pause` of a devic
   `stale` (no sample or older than 60 s, `agent_hub.monitoring.read`), `cpu_share` (`cpu_ratio` of that sample over
   the CPUs, null without both or above 100 %), `group_counts` (its listed VMs per group) and `active` (the work its
   listed VMs carry now, `active_of`: `sessions`, the occupying sessions of its active agent VMs, and `vms`, its active
-  agent and work VMs; a pool, stopped, broken or stale VM is inventory, never active work).
+  agent and work VMs; a pool, stopped, broken or stale VM is inventory, never active work) and `work_starts` (the
+  central work starts that wait for it now with the age of the oldest and their reasons,
+  `agent_hub.capacity.starts.waiting`; null when none waits - they never count in `capacity.vms_queued`, the device's
+  own queue, which such a start never joins).
 - `vms`: the VMs of the listed devices, in device order, then by kind (`agent`, `pool`, `work`) and ID; at most
   `VMS_MAX` (`vms_truncated: true` when cut):
   - workgroup and pool VMs (`hub.vm`, not `deleted`): kind `agent` (it belongs to a workgroup) or `pool` (reserve, no
@@ -76,6 +79,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub import vm_size
+from agent_hub.capacity import starts
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device import runner_version
 from agent_hub.errors import HubError
@@ -397,8 +401,14 @@ def fleet(connection: Connection, user: UUID, now: datetime, online_seconds: int
         named_by[vm["device_id"]].append(vm["org_id"])
         counts[vm["device_id"]][vm["group"]] += 1
         mine[vm["device_id"]].append(vm)
+    waits = starts.waiting(connection, list(order), now)
     devices = [
-        {**device, "group_counts": counts[device["device_id"]], "active": active_of(mine[device["device_id"]])}
+        {
+            **device,
+            "group_counts": counts[device["device_id"]],
+            "active": active_of(mine[device["device_id"]]),
+            "work_starts": waits.get(device["device_id"]),
+        }
         for device in devices
     ]
     referenced = [

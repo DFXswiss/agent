@@ -25,6 +25,9 @@
 // drill-down), never on the landing page or the full list, never as a value of the device. The page of one device
 // names each host value as measured on the host, the macOS memory pressure and the host's swap as not measured (no
 // runner reports them), and the room for VMs apart from what the hub promised and queued for them (`hostValues`).
+// The central work starts that wait for a device are scheduling, not device monitoring: the landing page and the page
+// of one device show them in a section of their own after the host values (`WorkStarts.tsx`, 08-monitoring.md
+// section 4.3), never in a row, notice, figure, order or filter of the devices.
 //
 // Platform admins – the verified platform log grants them the role `operator` or `inviter` – see every device of the
 // platform (platform and org devices of every org). Anyone else gets the neutral "not available" page (06-web.md
@@ -120,6 +123,15 @@ import { useSecond } from '../monitoring/clock';
 import { Age, Metric, orNone } from '../monitoring/parts';
 import { type Units, useUnits } from '../monitoring/units';
 import { usePlatformAdmin, usePlatformOperator } from './usePlatformAdmin';
+import {
+  DeviceWorkStarts,
+  Unreported,
+  WorkStartsLine,
+  type WorkStartsRow,
+  workStartsRows,
+  WorkStartsSection,
+  WorkStartsSource,
+} from './WorkStarts';
 
 /** The overview is read again this often while the page is visible (the runners sample every 15 s). */
 export const POLL_MS = 15_000;
@@ -775,11 +787,21 @@ function useHardwareFooter(total: HardwareTotal | null): TableFooter | undefined
 
 // --- the landing page ---
 
+/** The rows of the landing page a phone shows (06-web.md section 7.6: at most ten devices; "Show all" leads to every
+ *  one). Below `md` each row is a card of five lines (name, state, active work, VMs, notice), and ten of them with the
+ *  figures and the total's card made the page 2 969 px high, over the 2 532 px of a phone's landing page (§12.3c C2);
+ *  from `md` on the table shows all ten rows. */
+export const PHONE_ROWS = 5;
+
 function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: KnownNames }) {
   const { t, locale } = useI18n();
   const units = useUnits();
   const items = useDeviceItems(fleet, names);
   const footer = useHardwareFooter(fleet.hardware_total);
+  const namedDevices = useMemo(
+    () => items.map((item) => ({ device: item.device, name: item.name, path: devicePath(item.device) })),
+    [items],
+  );
   // the hub's order until a column is chosen; a second click on the column turns it round
   const [sort, setSort] = useState<TableSort | null>(null);
   const rows = useMemo(() => {
@@ -788,6 +810,12 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
     const turn = sort.direction === 'asc' ? 1 : -1;
     return [...items].sort((a, b) => turn * compare(a.device, b.device));
   }, [items, sort, locale]);
+  // a phone shows the first `PHONE_ROWS` of the landing page's rows: each is a stacked card there
+  const onPhone = useMemo(() => new Set(rows.slice(0, PHONE_ROWS).map(deviceKey)), [rows]);
+  const landingAttributes = (item: DeviceItem) => {
+    const phone = onPhone.has(deviceKey(item));
+    return { ...deviceAttributes(item), 'data-phone': String(phone), ...(!phone && { className: 'max-md:hidden' }) };
+  };
   const counts = fleetCounts(fleet);
   const { paused, activeSessions, activeVms } = counts;
   const figures: Figure[] = [
@@ -930,39 +958,51 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
           {t('platform-fleet.empty')}
         </p>
       ) : (
-        <Overview figures={figures} total={items.length} allTo={`${FLEET}/all`} testId="platform-fleet.overview">
-          {/* the devices as a collapsible monitoring section with its lock (`calm/Disclosure.tsx`): the figures above
+        <>
+          {/* "Show all" once a phone shows fewer devices than there are (`PHONE_ROWS`): every device stays reachable */}
+          <Overview
+            figures={figures}
+            total={items.length}
+            limit={PHONE_ROWS}
+            allTo={`${FLEET}/all`}
+            testId="platform-fleet.overview"
+          >
+            {/* the devices as a collapsible monitoring section with its lock (`calm/Disclosure.tsx`): the figures above
               and the way to every device stay in sight; closed while every device is calm, open by itself while one
               needs attention for its host (`deviceNeedsAttention`, the hub's states); a VM's memory alarm opens only its
               group on the device's page (08-monitoring.md section 1.2) */}
-          <Disclosure
-            summary={t('platform-fleet.devices')}
-            hint={units.number(items.length)}
-            heading={2}
-            attention={items.some((item) => deviceNeedsAttention(item.device))}
-            lockId="platform.fleet.devices"
-            testId="platform-fleet.devices.section"
-          >
-            <HostSource />
-            <ResponsiveTable
-              label={t('platform-fleet.devices')}
-              columns={columns}
-              rows={rows}
-              getKey={deviceKey}
-              rowAttributes={deviceAttributes}
-              scroll
-              {...(footer !== undefined && { footer })}
-              {...(sort !== null && { sort })}
-              onSort={(column) => {
-                // a number is asked for with the most first, a name or a state from its start; a second click turns it
-                const first = NUMERIC_SORTS.includes(column as DeviceSort) ? 'desc' : 'asc';
-                const turned = first === 'asc' ? 'desc' : 'asc';
-                setSort({ column, direction: sort?.column === column && sort.direction === first ? turned : first });
-              }}
-              testId="platform-fleet.devices"
-            />
-          </Disclosure>
-        </Overview>
+            <Disclosure
+              summary={t('platform-fleet.devices')}
+              hint={units.number(items.length)}
+              heading={2}
+              attention={items.some((item) => deviceNeedsAttention(item.device))}
+              lockId="platform.fleet.devices"
+              testId="platform-fleet.devices.section"
+            >
+              <HostSource />
+              <ResponsiveTable
+                label={t('platform-fleet.devices')}
+                columns={columns}
+                rows={rows}
+                getKey={deviceKey}
+                rowAttributes={landingAttributes}
+                scroll
+                {...(footer !== undefined && { footer })}
+                {...(sort !== null && { sort })}
+                onSort={(column) => {
+                  // a number is asked for with the most first, a name or a state from its start; a second click turns it
+                  const first = NUMERIC_SORTS.includes(column as DeviceSort) ? 'desc' : 'asc';
+                  const turned = first === 'asc' ? 'desc' : 'asc';
+                  setSort({ column, direction: sort?.column === column && sort.direction === first ? turned : first });
+                }}
+                testId="platform-fleet.devices"
+              />
+            </Disclosure>
+          </Overview>
+          {/* scheduling, apart from the devices' host values (08-monitoring.md sections 1.2 and 4.3), after the overview
+            of the devices, so their "Show all {n}" stays with them */}
+          <WorkStartsSection devices={namedDevices} />
+        </>
       )}
     </>
   );
@@ -1254,6 +1294,87 @@ export function PlatformFleetAllScreen() {
         )
       }
       testId="platform-fleet.all"
+    />
+  );
+}
+
+// --- every device with central work starts (WORK-DISK, `WorkStarts.tsx`) ---
+
+const workStartsKey = (row: WorkStartsRow): string => row.device.device_id;
+const workStartsAttributes = (row: WorkStartsRow) => ({
+  'data-testid': 'platform-fleet.work-starts.row',
+  'data-device': row.device.device_id,
+});
+const workStartsText = (row: WorkStartsRow): string =>
+  [row.named.name, row.device.name_hint ?? '', row.device.device_id].join(' ');
+
+/** Every device with central waits (the sub-page of the section "Scheduling", ADR-796): scheduling, not a list of
+ *  hosts - its rows are the hub's figures of each device, apart from its host values. */
+export function PlatformFleetWorkStartsScreen() {
+  const { t, locale } = useI18n();
+  const page = useFleetPage();
+  const { fleet } = page;
+  const items = useDeviceItems(fleet, page.names);
+  const { view, rows } = useMemo(
+    () =>
+      workStartsRows(items.map((item) => ({ device: item.device, name: item.name, path: devicePath(item.device) }))),
+    [items],
+  );
+  const sorts = useMemo<readonly SortDef<WorkStartsRow>[]>(
+    () => [
+      // the default: the oldest wait first, as the section of the landing page
+      { id: 'oldest', label: t('platform-fleet.work-starts.sort.oldest'), compare: () => 0 },
+      {
+        id: 'waiting',
+        label: t('platform-fleet.work-starts.sort.waiting'),
+        compare: (a, b) => b.starts.waiting - a.starts.waiting,
+      },
+      {
+        id: 'name',
+        label: t('platform-fleet.work-starts.sort.name'),
+        compare: (a, b) => a.named.name.localeCompare(b.named.name, locale),
+      },
+    ],
+    [t, locale],
+  );
+  if (page.admin !== true) return <Gate admin={page.admin} />;
+  return (
+    <FullListPage<WorkStartsRow>
+      title={t('platform-fleet.work-starts.title')}
+      back={{ to: FLEET, label: t('platform-fleet.title') }}
+      listId="platform.fleet.work-starts"
+      items={rows}
+      getKey={workStartsKey}
+      Row={WorkStartsLine}
+      rowAttributes={workStartsAttributes}
+      text={workStartsText}
+      searchLabel={t('platform-fleet.all.search')}
+      sorts={sorts}
+      ready={fleet !== null}
+      intro={
+        <>
+          <Status page={page} />
+          {fleet !== null && <Truncated fleet={fleet} />}
+          {fleet !== null && <WorkStartsSource />}
+          {fleet !== null && <Unreported view={view} />}
+        </>
+      }
+      empty={
+        fleet === null ? null : (
+          <p className="text-gray-600" data-testid="platform-fleet.work-starts.empty">
+            {/* no device listed: nothing to say of the hub's report; else "not reported" only while no listed device
+                carries one */}
+            {t(
+              items.length === 0
+                ? 'platform-fleet.empty'
+                : view.reported === 0
+                  ? 'platform-fleet.work-starts.unreported'
+                  : 'platform-fleet.work-starts.none',
+            )}
+          </p>
+        )
+      }
+      testId="platform-fleet.work-starts.all"
     />
   );
 }
@@ -1730,6 +1851,9 @@ function DeviceDetail({
           <VmRoom device={device} />
         </Disclosure>
       </section>
+      {/* scheduling, apart from the host values above (08-monitoring.md sections 1.2 and 4.3) */}
+      <DeviceWorkStarts device={device} />
+
       <h2 className="font-semibold">{t('platform-fleet.vms')}</h2>
       <FilterBar
         search={{ label: t('platform-fleet.vms.search') }}

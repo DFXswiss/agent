@@ -10,6 +10,16 @@ import { expect, test } from '../fixtures/test.ts';
 import { freshUser, sendPrompt } from '../helpers/tasks.ts';
 
 const API_KEY = 'api-key-not-real';
+/** The default entry while the hub has `task_handling` on ("Default (settings)" only while it is off). */
+const DEFAULT = 'Default';
+/** The line below the select of "New task" while `task_handling` and `multi_agent` are on
+ *  (`model.task.default.order`, 06-web.md section 4.1). */
+const DEFAULT_ORDER =
+  "Without a chosen model: the model of the workgroup's default agent, else the organization's model for how the task is handled, else the model of your settings.";
+/** The line of the tab "Details" for a task whose agent has started (`model.task.default.started`, 06-web.md
+ *  section 5.2b). */
+const STARTED_ORDER =
+  "Without a chosen model: the model of your settings; the organization's model for how a task is handled applies only to a new task and to the first agent of a to-do.";
 
 const isCreate = (request: Request) => request.method() === 'POST' && /\/v1\/tasks$/.test(request.url());
 const isModelChange = (request: Request) =>
@@ -34,7 +44,10 @@ test('the form "New task" lists the models with their reasons and sends the chos
   const user = await freshUser(page, baseURL!);
   const select = page.getByTestId('composer.model');
   await expect(select).toHaveValue('');
-  await expect(select.locator('option').first()).toHaveText('Default (settings)');
+  // the suite's hub has `task_handling` (and `multi_agent`) on: the default entry is "Default", and the line below the
+  // select names what applies without a chosen model (06-web.md section 4.1, ADR-1012 sections 4 and 7, ADR-1027)
+  await expect(select.locator('option').first()).toHaveText(DEFAULT);
+  await expect(page.getByTestId('composer.model.default-order')).toHaveText(DEFAULT_ORDER);
   // no access of the person serves a Claude model yet: listed, not selectable, with the reason
   await expect(option(page, 'claude-opus-5-5')).toHaveText('Claude Opus 5.5 – no access');
   await expect(option(page, 'claude-opus-5-5')).toBeDisabled();
@@ -65,11 +78,15 @@ test('the tab "Details" changes the model of a task and clears it', async ({ pag
   await expect(page.getByTestId('composer.model')).toHaveValue('');
   const created = page.waitForRequest(isCreate);
   await sendPrompt(page, 'Write a short plan', 'terminal');
-  // "Default (settings)": no model_id
+  // "Default": no model_id
   expect((await created).postDataJSON()).not.toHaveProperty('model_id');
   await page.getByTestId('task.tabs.details').click();
   const chosen = page.getByTestId('task.model.chosen');
-  await expect(chosen).toHaveText('Default (settings)');
+  // the default entry of section 4.1 (06-web.md section 5.2b), "Default" while `task_handling` is on; the task's
+  // agent has started (the prompt started its main session), so the line names the settings' model (ADR-1012
+  // section 4, `on_first_start`)
+  await expect(chosen).toHaveText(DEFAULT);
+  await expect(page.getByTestId('task.model.chosen.order')).toHaveText(STARTED_ORDER);
   await page.getByTestId('task.model.change').click();
   await expect(page.getByTestId('task.model.next-turn')).toContainText("applies to the task's next session");
   await page.getByTestId('task.model.select').selectOption('claude-sonnet-5-5');
@@ -86,7 +103,7 @@ test('the tab "Details" changes the model of a task and clears it', async ({ pag
   const cleared = page.waitForRequest(isModelChange);
   await page.getByTestId('task.model.save').click();
   expect((await cleared).postDataJSON()).toEqual({ model_id: null });
-  await expect(chosen).toHaveText('Default (settings)');
+  await expect(chosen).toHaveText(DEFAULT);
   // a touch target of at least 44 px (06-web.md section 12.1)
   expect((await page.getByTestId('task.model.change').boundingBox())!.height).toBeGreaterThanOrEqual(44);
 });

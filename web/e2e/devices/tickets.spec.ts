@@ -32,6 +32,12 @@ async function fitsAt375(page: Page): Promise<void> {
   await page.setViewportSize(size);
 }
 
+// The rows and the task page name a task by its handle before its title (work management on in the suite's hub;
+// 06-web.md section 12.3a): the invoices are the organization's first task, the launch its second.
+const INVOICES = '#1 Review the invoices';
+const OCTOBER = '#1 Review the invoices of October';
+const LAUNCH = '#2 Plan the launch';
+
 interface Ticket {
   readonly title: string;
   readonly description?: string;
@@ -48,6 +54,9 @@ async function capture(page: Page, ticket: Ticket): Promise<string> {
   await page.getByTestId('tickets.capture.open').click();
   const form = page.getByTestId('tickets.capture');
   await form.getByTestId('tickets.capture.title').fill(ticket.title);
+  // without an agent (its agent starts later, by "Start agent"): the form preselects the organization's handling once
+  // read, by default "One session", which starts one (ADR-1012 section 4); a to-do is the person's choice
+  await form.getByTestId('tickets.capture.handling.todo').check();
   if (ticket.description !== undefined) await form.getByTestId('tickets.capture.description').fill(ticket.description);
   if (ticket.person !== undefined)
     await form.getByTestId('tickets.capture.person').selectOption({ label: ticket.person });
@@ -87,11 +96,16 @@ test('captures tasks without an agent, filters them, edits one and starts its ag
   });
   const launch = await capture(page, { title: 'Plan the launch', org: 'acme', urgency: 'low' });
   const rows = page.getByTestId('tasks.row');
-  await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Plan the launch', 'Review the invoices']);
+  // the suite's hub has work management on: each row names its task by the handle before its title (the topic has no
+  // keys; 06-web.md section 12.3a) and shows the ticket parts of WM-06 - the status lozenge, the priority icon, the
+  // person's avatar with the name - instead of the badges of ADR-107 (`ui/work/TicketParts.tsx`)
+  await expect(rows.getByTestId('tasks.row.title')).toHaveText([LAUNCH, INVOICES]);
   const invoiceRow = rows.filter({ hasText: 'Review the invoices' });
-  await expect(invoiceRow.getByTestId('tasks.row.status')).toHaveText('Ticket: To do');
-  await expect(invoiceRow.getByTestId('tasks.row.urgency')).toHaveText('Urgency: High');
-  await expect(invoiceRow.getByTestId('tasks.row.person')).toHaveText('Person: Ada Lovelace');
+  await expect(invoiceRow.getByTestId('tasks.row.ticket.status')).toHaveText('Status: To do');
+  await expect(invoiceRow.getByRole('img', { name: 'Priority: High' })).toBeVisible();
+  await expect(invoiceRow.getByTestId('tasks.row.ticket.avatar')).toHaveText('AL');
+  await expect(invoiceRow.getByTestId('tasks.row.ticket.person')).toContainText('Person: Ada Lovelace');
+  await expect(invoiceRow.getByTestId('tasks.row.status')).toHaveCount(0);
   await expect(invoiceRow.getByTestId('tasks.row.topic')).toHaveText('Topic: Billing');
   // the one state of the start page: captured, no agent started (never "Idle" or "Ready")
   await expect(invoiceRow.getByTestId('tasks.row.state')).toHaveText('No agent started');
@@ -104,16 +118,16 @@ test('captures tasks without an agent, filters them, edits one and starts its ag
 
   // the hub filters (status, urgency, person, topic) and the sealed ones in the browser (organisation, repository)
   await page.getByTestId('tickets.filter.urgency').selectOption('high');
-  await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Review the invoices']);
+  await expect(rows.getByTestId('tasks.row.title')).toHaveText([INVOICES]);
   expect(requested.some((url) => url.includes('/tasks?') && url.includes('urgency=high'))).toBe(true);
   await page.getByTestId('tickets.filter.urgency').selectOption('');
   await page.getByTestId('tickets.filter.topic').selectOption({ label: 'No topic' });
-  await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Plan the launch']);
+  await expect(rows.getByTestId('tasks.row.title')).toHaveText([LAUNCH]);
   await page.getByTestId('tickets.filter.topic').selectOption({ label: 'Billing' });
-  await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Review the invoices']);
+  await expect(rows.getByTestId('tasks.row.title')).toHaveText([INVOICES]);
   await page.getByTestId('tickets.filter.topic').selectOption('');
   await page.getByTestId('tickets.filter.assignee').selectOption({ label: 'Nobody' });
-  await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Plan the launch']);
+  await expect(rows.getByTestId('tasks.row.title')).toHaveText([LAUNCH]);
   await page.getByTestId('tickets.filter.assignee').selectOption('');
   await page.getByTestId('tickets.filter.status').selectOption('completed');
   await expect(page.getByTestId('tasks.empty')).toContainText('No task matches the filters.');
@@ -121,7 +135,7 @@ test('captures tasks without an agent, filters them, edits one and starts its ag
   await expect(rows).toHaveCount(2);
   // the repository filled the organisation with its owner
   await page.getByTestId('tickets.filter.github-org').fill('dfxswiss');
-  await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Review the invoices']);
+  await expect(rows.getByTestId('tasks.row.title')).toHaveText([INVOICES]);
   await page.getByTestId('tickets.filter.github-org').fill('');
   await page.getByTestId('tickets.filter.github-repo').fill('acme/web');
   await expect(page.getByTestId('tasks.empty')).toBeVisible();
@@ -141,22 +155,42 @@ test('captures tasks without an agent, filters them, edits one and starts its ag
   await expect(page.getByTestId('tickets.filter.github-repo')).toHaveValue('');
   await closeMoreFilters(page);
 
-  // the task page opens on its tab "Details": the fields, "Edit", the status choice and "Start agent"
+  // the task page opens on its tab "Details", in two columns while work management is on (06-web.md section 5.2e; the
+  // suite's hub has it on): the status button with the agent's state beside it, the detail column (person, creator,
+  // urgency, topic, GitHub), the content with the description, "Edit" and "Start agent"
   await rows.filter({ hasText: 'Review the invoices' }).getByRole('link').click();
   await expect(page).toHaveURL(new RegExp(`/t/${invoices}\\?tab=details$`));
-  await expect(page.getByTestId('task.details.agent')).toHaveAttribute('data-state', 'none');
-  await expect(page.getByTestId('task.details.title')).toHaveText('Review the invoices');
-  await expect(page.getByTestId('task.details.created-by')).toHaveText('Ada Lovelace');
-  await expect(page.getByTestId('task.details.charges.link')).toBeVisible();
+  await expect(page.getByTestId('task.details')).toHaveAttribute('data-layout', 'columns');
+  const status = page.getByTestId('task.details.status');
+  const agentState = status.getByTestId('task.details.agent.state');
+  await expect(agentState).toHaveAttribute('data-state', 'none');
+  await expect(agentState).toHaveText('No agent started');
+  await expect(status.getByTestId('task.status.lozenge')).toHaveText('To do');
+  await expect(page.getByTestId('task.title')).toHaveText(INVOICES);
+  const detail = page.getByTestId('task.detail');
+  // a detail item's value (`dd`): beside its label (`dt`)
+  const value = (id: string) => detail.getByTestId(id).locator('dd');
+  await expect(value('task.detail.created-by')).toHaveText('Ada Lovelace');
+  await expect(detail.getByTestId('task.detail.person.avatar')).toHaveText('AL');
+  await expect(value('task.detail.person').locator('span').last()).toHaveText('Ada Lovelace');
+  await expect(detail.getByTestId('task.detail.urgency').getByRole('img', { name: 'Priority: High' })).toBeVisible();
+  await expect(value('task.detail.urgency').locator('span').last()).toHaveText('High');
+  await expect(value('task.detail.topic')).toHaveText('Billing');
+  await expect(value('task.detail.github-org')).toHaveText('DFXswiss');
+  await expect(value('task.detail.github-repo')).toHaveText('DFXswiss/agent');
+  // the charges total stands once: in the summary, or as "Cost so far" in the head while it is the task at a glance
+  // (06-web.md section 12.3b)
+  await expect(page.getByTestId('task.details.charges.link').or(page.getByTestId('glance.cost.link'))).toBeVisible();
   await expect(page.getByTestId('task.fields')).toHaveCount(1);
   expect(await layoutProblems(page)).toEqual([]);
   await fitsAt375(page);
   const fields = page.getByTestId('task.fields');
-  await expect(fields.getByTestId('task.fields.status')).toHaveValue('todo');
-  await expect(fields.getByTestId('task.fields.person')).toHaveText('Ada Lovelace');
-  await expect(fields.getByTestId('task.fields.topic')).toHaveText('Billing');
-  await expect(fields.getByTestId('task.fields.github-org')).toHaveText('DFXswiss');
-  await expect(fields.getByTestId('task.fields.github-repo')).toHaveText('DFXswiss/agent');
+  // the fields panel as the content: no status choice and no person, topic or GitHub of its own (the column has them)
+  await expect(page.getByTestId('task.details.content').getByTestId('task.fields')).toHaveCount(1);
+  // the status button stands beside the content (`task.details.status`), never a second time in the panel
+  await expect(fields.getByTestId('task.status')).toHaveCount(0);
+  for (const moved of ['person', 'topic', 'github-org', 'github-repo', 'urgency'])
+    await expect(fields.getByTestId(`task.fields.${moved}`)).toHaveCount(0);
   await expect(fields.getByTestId('task.fields.description')).toHaveText('Check the totals of October.');
   await fields.getByTestId('task.fields.edit').click();
   expect(await layoutProblems(page)).toEqual([]);
@@ -166,12 +200,21 @@ test('captures tasks without an agent, filters them, edits one and starts its ag
   await fields.getByTestId('task.fields.form.person').selectOption('');
   await fields.getByTestId('task.fields.save').click();
   await expect(fields.getByTestId('task.fields.form')).toHaveCount(0);
-  await expect(page.getByTestId('task.title')).toHaveText('Review the invoices of October');
-  await expect(fields.getByTestId('task.fields.urgency')).toHaveText('Urgency: Urgent');
-  await expect(fields.getByTestId('task.fields.person')).toHaveText('Nobody');
-  await expect(fields.getByTestId('task.fields.github-repo')).toHaveText('DFXswiss/agent');
-  await fields.getByTestId('task.fields.status').selectOption('inProgress');
-  await expect(fields.getByTestId('task.fields.status')).toHaveValue('inProgress');
+  await expect(page.getByTestId('task.title')).toHaveText(OCTOBER);
+  await expect(detail.getByTestId('task.detail.urgency').getByRole('img', { name: 'Priority: Urgent' })).toBeVisible();
+  await expect(value('task.detail.urgency').locator('span').last()).toHaveText('Urgent');
+  await expect(value('task.detail.person')).toHaveText('Nobody');
+  await expect(detail.getByTestId('task.detail.person.avatar')).toHaveCount(0);
+  await expect(value('task.detail.github-repo')).toHaveText('DFXswiss/agent');
+  // the status button moves through the hub (the moves of the shared drag and drop, section 5.2e)
+  const lozenge = status.getByTestId('task.status.lozenge');
+  const move = async (to: string) => {
+    await status.getByTestId('task.status.button').click();
+    await page.getByRole('menu').getByRole('menuitem', { name: to, exact: true }).click();
+    await expect(lozenge).toHaveText(to);
+    await expect(status.getByTestId('task.status.pending')).toHaveCount(0);
+  };
+  await move('Begun');
 
   await fields.getByTestId('task.start.open').click();
   await expect(fields.getByTestId('task.start.prompt')).toHaveValue(
@@ -182,10 +225,10 @@ test('captures tasks without an agent, filters them, edits one and starts its ag
   await expect(fields.getByTestId('task.start')).toHaveCount(0);
   const session = await mainSession(invoices);
   expect(session.device_id).toBe(user.device);
-  await expect(fields.getByTestId('task.fields.status')).toHaveValue('inProgress');
+  await expect(lozenge).toHaveText('Begun');
 
   // completed closes the task
-  await fields.getByTestId('task.fields.status').selectOption('completed');
+  await move('Completed');
   await expect(page.getByTestId('task.state')).toHaveAttribute('data-state', 'closed');
 
   // the workgroup's task list captures too and shows the same fields
@@ -195,7 +238,7 @@ test('captures tasks without an agent, filters them, edits one and starts its ag
   const wg = (await launchRow.getByTestId('tasks.row.wg').getAttribute('data-wg'))!;
   await launchRow.getByRole('link').click();
   await expect(page.getByTestId('task.start')).toBeVisible();
-  await expect(page.getByTestId('task.fields.github-org')).toHaveText('acme');
+  await expect(page.getByTestId('task.detail.github-org').locator('dd')).toHaveText('acme');
   // the workgroup's list is a link of its own: a reload unlocks again with the passkey
   await page.goto(`/o/${user.org}/w/${wg}`);
   await page.getByTestId('login.submit').click();
@@ -218,7 +261,7 @@ test('captures tasks without an agent, filters them, edits one and starts its ag
   await expect(listRows).toHaveCount(3);
   await openMoreFilters(page);
   await page.locator('[data-testid="calm.filter.select"][data-key="status"]').selectOption('completed');
-  await expect(listRows.getByTestId('tasks.row.title')).toHaveText(['Review the invoices of October']);
+  await expect(listRows.getByTestId('tasks.row.title')).toHaveText([OCTOBER]);
   await closeMoreFilters(page);
   await page.getByTestId('calm.filter.reset').click();
   await expect(listRows).toHaveCount(3);
@@ -226,7 +269,7 @@ test('captures tasks without an agent, filters them, edits one and starts its ag
   await expect(page).toHaveURL(/\/all\?filters=1$/);
   await expect(page.getByTestId('tickets.filter.status')).toHaveCount(0);
   await page.getByTestId('tickets.filter.urgency').selectOption('low');
-  await expect(listRows.getByTestId('tasks.row.title')).toHaveText(['Plan the launch']);
+  await expect(listRows.getByTestId('tasks.row.title')).toHaveText([LAUNCH]);
   await closeMoreFilters(page);
   const chip = page.locator('[data-testid="calm.filter.chip"][data-key="urgency"]');
   await expect(chip).toContainText('Low');

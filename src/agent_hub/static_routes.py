@@ -55,6 +55,7 @@ SPA_ROUTES = (
     "/o/{org}/w/{wg}/all",
     "/o/{org}/t/{task}",
     "/o/{org}/t/{task}/pulls",
+    "/o/{org}/t/{task}/children",
     "/o/{org}/s/{session}",
     "/o/{org}/whiteboard",
     "/o/{org}/w/{wg}/whiteboard",
@@ -79,6 +80,7 @@ SPA_ROUTES = (
     "/o/{org}/repos/{former}",
     # the open pull request overview (ADR-1516)
     "/o/{org}/open-pulls",
+    "/o/{org}/open-pulls/all",
     "/o/{org}/starts",
     "/o/{org}/w/{wg}/settings",
     "/o/{org}/devices",
@@ -139,6 +141,7 @@ SPA_ROUTES = (
     "/platform/invites",
     "/platform/fleet",
     "/platform/fleet/all",
+    "/platform/fleet/work-starts",
     "/platform/fleet/{device}",
     "/security",
     # the public page of the offers and prices (rule E-84 point 8), linked from the landing page

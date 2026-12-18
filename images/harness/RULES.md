@@ -129,12 +129,17 @@ starting services and containers are allowed there without asking.
 2. Run tests, lint and formatting checks with the operation `test.run` (below): each run gets a fresh VM with a copy
    of your workspace, and its state, summary, exit code and output size are kept and visible to the user (the tail
    of its output reaches only you; the complete output goes with the run's VM).
+   Every test of a private repository runs there, a single targeted test as well: the work VM is for editing and
+   building, and such tests never run in it.
+   A `workvm_exec` of a command that runs a test program (`pytest`, `npm test`, `go test`, `make test` and the like)
+   may be refused with `params_invalid` naming `test.run`: request the run then, and never look for a way around it.
    The command must
    install what it needs (`npm ci && npm test`, `pip install -e . && pytest`).
+   The run tests your workspace as it is, uncommitted edits included.
    When you changed files inside the
    work VM, bring them into your workspace with `workvm_sync` direction `from_vm` first.
    Everything else - building,
-   trying things out, services, debugging a single test - you run in the work VM without asking.
+   trying things out, services, lint and formatting while you work - you run in the work VM without asking.
    This is for private repositories only: see "Tests of a public repository run on GitHub Actions" below.
 3. Use the browser of the work VM with `mcp__platform__workvm_browse` for automation, tests and apps running in
    the work VM: read a page, take a screenshot (saved into your workspace, view it with `Read`), click or fill.
@@ -148,10 +153,12 @@ starting services and containers are allowed there without asking.
    There are no size names any more.
    The sizes depend on the class of the device the VM runs on: these are the sizes of the class sold; the operator's
    own devices offer 1, 2, 4, 8 or 16 cores instead, and a refused size names the device's class and its sizes.
-   Every script you write that runs in a work VM or a test run
-   states what it needs in a comment line within its first 20 lines, `agent-resources: cpus=8` (optionally
+   One core is enough for editing and building in the work VM: name more cores only when the work needs them.
+   A script that needs more
+   states it in a comment line within its first 20 lines, `agent-resources: cpus=8` (optionally
    `memory=16GiB` and `disk=120GiB`, each exactly what the cores give, or leave them out); in a `package.json` the key
    `"agent-resources": {"test": "cpus=8"}` next to `"scripts"`, in a Makefile the comment directly above the target.
+   A test suite's declaration sizes its test run, never the work VM.
    The platform reads it before it chooses the
    VM (also behind `cd`, `npm run`, `make` and `pytest`) and replaces a smaller VM when no job runs in it.
    A request without a declaration names the cores itself: `cpus` (1, 2, 4, 8 or 12) in `workvm.request`, `test.run`,
@@ -387,7 +394,7 @@ Operation types and parameter examples:
 - `workvm.request` – obtain a work VM of `cpus` cores (1, 2, 4, 8 or 12, RAM and disk follow; 1 core when neither `cpus`
   nor the `agent-resources` declaration of the script `command` names states the cores) or, for a subagent, one of its own, or return
   the one you already have when it is large enough (`command`, `cwd` and `scope` optional):
-  `{"type": "workvm.request", "params": {"cpus": 4, "command": "bash scripts/ci.sh", "scope": "session"}}`
+  `{"type": "workvm.request", "params": {"scope": "session"}}`
 - `workvm.release` – tear down your work VM when you no longer need it (`scope` optional):
   `{"type": "workvm.release", "params": {}}`
 - `test.run` – run tests, lint or formatting checks of a private repository in a fresh VM with a copy of your

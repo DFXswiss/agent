@@ -532,10 +532,11 @@
 - risk: low
 
 ### WV-38  Refusal of test runs and A38 runs for public repositories
-- where: `src/agent_runner/workvm/public_ci.py` `decide` (231), `visibility` (217), `is_a38_run` (183), `concerned` (168); `op_prechecks.py` `run_check` (19); `manager.py` `WorkVms._public_a38` (3441)
-- names: `agent_runner.workvm.public_ci:decide`, `agent_runner.workvm.public_ci:refusal`, `agent_runner.workvm.public_ci:visibility`, `agent_runner.workvm.public_ci:is_a38_run`, `agent_runner.workvm.public_ci:concerned`, `agent_runner.workvm.op_prechecks:run_check`, `agent_runner.workvm.manager:WorkVms._public_a38`
+- where: `src/agent_runner/workvm/public_ci.py` `decide` (231), `visibility` (217), `is_a38_run` (183), `concerned` (168); `op_prechecks.py` `run_check` (19); `manager.py` `WorkVms._public_a38` (4182), `WorkVms._test_vm_only` (4201)
+- names: `agent_runner.workvm.public_ci:decide`, `agent_runner.workvm.public_ci:refusal`, `agent_runner.workvm.public_ci:visibility`, `agent_runner.workvm.public_ci:is_a38_run`, `agent_runner.workvm.public_ci:concerned`, `agent_runner.workvm.op_prechecks:run_check`, `agent_runner.workvm.manager:WorkVms._public_a38`, `agent_runner.workvm.manager:WorkVms._test_vm_only`
 - kind: policy-check, admit
 - decides: refuses `test.run` (`repo_not_allowed`) and `workvm_exec` of `agent a38 run` for a public repository.
+  Since ADR-1594 the same answer also lets a `workvm_exec` of a test program the hub's `test_rule` names run in the development VM for a public repository, which `test.run` refuses (one decision, two uses).
 - inputs: the command text, `cwd`, and the device's own `runner.operation` rows of the task (the `public` flag of earlier fetch pre-checks).
 - hub knows today: nothing of the inputs; the denial only as an operation state.
 - two devices differ: visibility comes from this device's store, so after the task moved to another device the fetch rows are absent, the repository "counts as not public", and the run is allowed there.
@@ -545,7 +546,7 @@
 - risk: high
 
 ### WV-39  Hold of the full suite before Review 1
-- where: `src/agent_runner/workvm/full_suite.py` `refusal` (125), `reviewed` (85), `bundle_heads` (70), `targets` (110), `is_full_suite` (65); `op_prechecks.py` `run_check` (26); `manager.py` `WorkVms._public_a38` (3455)
+- where: `src/agent_runner/workvm/full_suite.py` `refusal` (125), `reviewed` (85), `bundle_heads` (70), `targets` (110), `is_full_suite` (65); `op_prechecks.py` `run_check` (26); `manager.py` `WorkVms._public_a38` (4182)
 - names: `agent_runner.workvm.full_suite:refusal`, `agent_runner.workvm.full_suite:reviewed`, `agent_runner.workvm.full_suite:bundle_heads`, `agent_runner.workvm.full_suite:targets`, `agent_runner.workvm.full_suite:is_full_suite`, `agent_runner.workvm.full_suite:declared_head`
 - kind: policy-check, admit
 - decides: refuses `agent a38 run` / `agent a38 job` until a defect-free Review 1 comment of the bundle's head was posted "in any task of this runner".

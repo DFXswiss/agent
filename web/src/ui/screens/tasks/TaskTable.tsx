@@ -64,8 +64,14 @@ import '../../../core/i18n/lazy/work';
 const STATUS_GROUP = 'status';
 import '../../../core/i18n/lazy/tasks';
 
-/** The most rows rendered at once. */
+/** The most rows rendered at once in the grouped list of the dashboard (`GroupedRows`). */
 export const MAX_ROWS = 200;
+/** The most rows the windowed task list and the board render: two pages. A task row is a heavy row (its title with the
+ *  task's key and ticket parts, workgroup, status, owner, activity, attention and the drag handle; a phone card), so
+ *  the list sets its window from that weight, below the 200 of a table (ADR-086 section 1, "Weight, not only rows";
+ *  06-web.md: heavy rows fewer): 200 rows of the full list measured 8 311 elements and 200 board cards 7 259, over the
+ *  page budget of 6 000 (KOR-35). */
+export const LIST_MAX_ROWS = 2 * PAGE_SIZE;
 const NO_COLUMNS: readonly ColumnFilter[] = [];
 
 export type TaskLayout = 'compact' | 'list' | 'board';
@@ -544,7 +550,7 @@ export function TaskTable({
           same={sameTaskItem}
           newest="start"
           page={PAGE_SIZE}
-          maxRows={MAX_ROWS}
+          maxRows={LIST_MAX_ROWS}
           testId="tasks.board.window"
           testIds={{ loadMore: 'tasks.more' }}
           hasMore={paging && view.binding !== null}
@@ -595,7 +601,7 @@ export function TaskTable({
             same={sameTaskItem}
             newest="start"
             page={PAGE_SIZE}
-            maxRows={MAX_ROWS}
+            maxRows={LIST_MAX_ROWS}
             testId="tasks.list"
             {...(layout === 'list'
               ? {

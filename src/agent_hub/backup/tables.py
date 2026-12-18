@@ -387,6 +387,9 @@ RULES: tuple[TableRule, ...] = (
     # the CI checks of the org's sessions handed to a device with room (ADR-631 section 8): after session and device,
     # kept after they ended (KONZEPT E-66); source and target are devices of the org's workgroups
     TableRule("ci_handover", ORG_ROWS),
+    # the work VM starts of the org's sessions, waiting, granted and closed (WORK-START, migration
+    # 20261217193407_work_start_queue): their own record, never deleted; after session and device (foreign keys)
+    TableRule("work_start", SESSION_ROWS),
     # instructions of a child on another device than its parent (ADR-631 section 7): they go with their child
     TableRule("child_prompt", SESSION_ROWS),
     TableRule("child_jobs", SESSION_ROWS),

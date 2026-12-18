@@ -20,6 +20,11 @@ OTHER_BRACES = {
     "20261215092422_urgency_figure": "`GET /v1/tasks/{task}`",
     "20261215135002_event_contents_cleanup": "`GET /v1/scopes/{scope_id}/removed-events`",
     "20261215193222_minted_handover": "'^[0-9a-f]{64}$'",
+    # quantifiers of the central builds (ADR-538 section 4c) and of a work VM start's ticket (WORK-START), and a route
+    # named in a comment of the open pull request counts (ADR-1516)
+    "20261216134418_central_builds": "'^[0-9a-f]{40}$'",
+    "20261217171330_core_pull_open_counts": "`GET /v1/orgs/{org}/pulls/summary`",
+    "20261217193407_work_start_queue": "'^[0-9a-f]{16}$'",
 }
 """Later migrations with a brace the old way read as a placeholder as well, and the text `compose` keeps."""
 REFUSED_THE_OLD_WAY = (*QUANTIFIED, *OTHER_BRACES)

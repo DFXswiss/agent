@@ -118,8 +118,18 @@ test('a workgroup released to support: nothing before, read, write, the organiza
   await navigateInApp(page, `/o/${ada.org}/audit`);
   const write = page.getByTestId('audit.row').filter({ has: page.getByText('support.write', { exact: true }) });
   await expect(write.getByTestId('audit.row.actor')).toHaveText(new RegExp(`^Support ${SUPPORT_NAME} #[A-Z2-7]{4}$`));
-  const read = page.getByTestId('audit.row').filter({ has: page.getByText('read.workgroup.tasks', { exact: true }) });
-  await expect(read.first().getByTestId('audit.row.actor')).toHaveText(new RegExp(`^Support ${SUPPORT_NAME}`));
+  // support's read of the workgroup's tasks: the hub records every authenticated read under its reader (ADR-063
+  // section 3), so the organization's own reads of the list are rows of the same action - the newest of them may be
+  // Ada's; support's row is the one its actor names (the audit filtered to the action, so no other row hides it)
+  await navigateInApp(page, `/o/${ada.org}/audit?action=read.workgroup.tasks`);
+  const reads = page.getByTestId('audit.row').filter({ has: page.getByText('read.workgroup.tasks', { exact: true }) });
+  await expect(reads.first()).toBeVisible();
+  const supportRead = reads.filter({
+    has: page.getByTestId('audit.row.actor').filter({ hasText: `Support ${SUPPORT_NAME}` }),
+  });
+  await expect(supportRead.first().getByTestId('audit.row.actor')).toHaveText(
+    new RegExp(`^Support ${SUPPORT_NAME} #[A-Z2-7]{4}$`),
+  );
   await navigateInApp(page, '/notifications');
   const texts = page.getByTestId('notifications.text');
   await expect(texts.filter({ hasText: 'was released to DFX support (read)' })).toHaveCount(1);
