@@ -525,6 +525,7 @@
   "hub/events/test_rules.py": 3.7,
   "hub/events/test_vectors.py": 65.4,
   "hub/events/test_watched.py": 1.9,
+  "hub/failover/test_keyless.py": 6.5,
   "hub/failover/test_no_agent_predecessor.py": 3.1,
   "hub/failover/test_outdated.py": 15.2,
   "hub/failover/test_overflow.py": 20.9,
