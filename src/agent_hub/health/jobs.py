@@ -8,14 +8,22 @@
   requests' `asyncio.to_thread` calls also use; the job's loop awaits it, so never more than one. The route answers
   `unknown` once the stored state is older than `backup.CACHE_SECONDS`. Nothing runs while the setting is not set.
   Not `at_start`: a hung mount must never stop the hub from starting.
+- `health.subscription_state` (every `subscriptions.REFRESH_SECONDS`): counts the subscriptions of the organization
+  `AGENT_HUB_HEALTH_SUBSCRIPTION_ORG` that wait for their owner (`agent_hub.health.subscriptions`) in one read
+  transaction with the verified platform state, and stores the state in `subscriptions.STATES` for
+  `GET /v1/health/subscriptions`. Nothing runs while the setting is not set, and nothing is stored while the hub holds
+  no such organization (a mistyped ID is `503`, never a green). A failed run stores nothing, so the
+  route answers `503 unavailable` once the last state is older than `subscriptions.CACHE_SECONDS`.
 """
 
 from __future__ import annotations
 
 from typing import Any
+from uuid import UUID
 
-from agent_hub.health import backup
+from agent_hub.health import backup, subscriptions
 from agent_hub.jobs import Job
+from agent_hub.orgs.logs import platform_state
 
 
 def refresh_backup_state(context: Any) -> bool:
@@ -27,4 +35,23 @@ def refresh_backup_state(context: Any) -> bool:
     return True
 
 
-JOBS = (Job("health.backup_state", backup.REFRESH_SECONDS, refresh_backup_state),)
+def refresh_subscription_state(context: Any) -> bool:
+    """One pass of `health.subscription_state` (module docstring); False while `AGENT_HUB_HEALTH_SUBSCRIPTION_ORG` is
+    not set."""
+    org = context.config.health_subscription_org
+    if org is None:
+        return False
+    with context.pool.connection() as connection, connection.transaction():
+        now = context.clock()
+        platform = platform_state(connection, context.config.platform_root_key)
+        state = subscriptions.compute(connection, UUID(org), now, platform)
+    if state is None:
+        return False
+    subscriptions.STATES.put(org, state)
+    return True
+
+
+JOBS = (
+    Job("health.backup_state", backup.REFRESH_SECONDS, refresh_backup_state),
+    Job("health.subscription_state", subscriptions.REFRESH_SECONDS, refresh_subscription_state),
+)

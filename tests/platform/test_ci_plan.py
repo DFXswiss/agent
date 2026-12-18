@@ -186,6 +186,15 @@ def test_the_committed_tables_name_every_test_file_of_the_plan() -> None:
     assert PLAN.affected_tests.unmeasured(REPO_ROOT, [PLAN.affected_tests.TESTS]) == []
 
 
+def test_the_timing_table_names_only_files_with_a_test_marked_timing() -> None:
+    """A removed or renamed file, or one whose last test marked `timing` lost the mark, leaves `timing_seconds.json`
+    with it, as a stale entry of `shard_seconds.json` fails `test_pytest_shard.py::test_the_committed_table`."""
+    script = PLAN.affected_tests
+    table = script.SHARD_PLUGIN.load_seconds(REPO_ROOT / script.TESTS / script.TIMING_TABLE)
+    stale = sorted(set(table) - set(script.timing_files(REPO_ROOT, [script.TESTS])))
+    assert stale == [], f"remove these entries of {script.TESTS}/{script.TIMING_TABLE} (or rename them)"
+
+
 def _coverage_of(root: Path, *modules: str) -> None:
     """Combined coverage data at `root/.coverage` that measured `modules` (paths below `root`), and nothing else."""
     data = CoverageData(basename=str(root / ".coverage"))
