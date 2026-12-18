@@ -396,6 +396,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "open_pull_guard",
                 "pull_supervision",
                 "tests_in_run_vm",
+                "hub_pr_orchestration",
             }
         ),
     )

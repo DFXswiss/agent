@@ -1,0 +1,264 @@
+// The hub calls of merge requests, merge grants and the merge freeze (ADR-1660; contracts/changes/HUB-MERGE-REQUESTS.md;
+// the twin of `agent_platform/mergerequests.py`). Every call is one signed request to the Agent API: nothing here reads
+// GitHub, merges, or keeps an answer across loads.
+//
+// - `loadTarget`: the pull request as the hub's own reader keeps it (`GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`,
+//   ADR-1137): its base, head, state and draft - what a person confirms.
+// - `requestMerge`: `POST /v1/workgroups/{wg}/merge-requests {repo, number, base, head_sha, idempotency_key}` with the
+//   target the person confirmed, never another one; the hub checks it again and pins the request.
+// - `listRequests`, `findRequest` (one request from the list: ADR-1660 has no route of one request), `cancelRequest`.
+// - `loadHistory`: the decision history of a request from the audit the hub writes for every transition
+//   (`GET /v1/orgs/{org}/audit?action=pr.merge_request&wg=`), or why the reader may not see it.
+// - `listGrants`, `setGrant`, `revokeGrant`, `loadFreeze`, `setFreeze`.
+// - `mergeErrorReason`: the reason of a refusal (`409 conflict` or `403 forbidden` with `detail.reason`), else null.
+import { uuid7 } from '../encoding/ids';
+import { HubError } from '../net/signedFetch';
+import { isRecord } from '../registry';
+import type { TasksContext } from '../tasks/pull';
+import {
+  AUDIT_ACTION,
+  eventOfAuditRow,
+  isBranch,
+  isMergeFreeze,
+  isMergeGrant,
+  isMergeRequest,
+  isReleaseBase,
+  isSha,
+  KEY,
+  type MergeEvent,
+  type MergeFreeze,
+  type MergeGrant,
+  type MergeRequest,
+} from './model';
+
+type Client = Pick<TasksContext, 'client' | 'now'>;
+
+/** The pull request a person confirms (module comment). */
+export interface MergeTarget {
+  readonly org: string;
+  readonly wg: string;
+  readonly repo: string;
+  readonly number: number;
+  readonly base: string;
+  readonly headSha: string;
+  readonly state: 'open' | 'merged' | 'closed';
+  readonly draft: boolean;
+  readonly readAt: string | null;
+  /** Whether the base is a release base: the person confirms it as a release (ADR-1660 section 1). */
+  readonly release: boolean;
+}
+
+const invalid = (): never => {
+  throw new HubError('unavailable', 200);
+};
+const enc = encodeURIComponent;
+const requests = (wg: string): string => `/v1/workgroups/${enc(wg)}/merge-requests`;
+const grants = (wg: string): string => `/v1/workgroups/${enc(wg)}/merge-grants`;
+
+/** The object of an answer under `key`, or the answer itself (the hub's schemas of ADR-1660 are not final). */
+const under = (answer: unknown, key: string): unknown => (isRecord(answer) && key in answer ? answer[key] : answer);
+
+export async function loadTarget(
+  context: Client,
+  org: string,
+  wg: string,
+  repo: string,
+  number: number,
+): Promise<MergeTarget> {
+  const [owner, name] = repo.split('/') as [string, string];
+  const row = await context.client.request('GET', `/v1/orgs/${enc(org)}/pulls/${enc(owner)}/${enc(name)}/${number}`);
+  if (
+    !isRecord(row) ||
+    typeof row.repo !== 'string' ||
+    row.repo.toLowerCase() !== repo.toLowerCase() ||
+    row.number !== number ||
+    !isBranch(row.base) ||
+    !isSha(row.head_sha) ||
+    !(row.state === 'open' || row.state === 'merged' || row.state === 'closed') ||
+    typeof row.draft !== 'boolean' ||
+    !(row.read_at === undefined || row.read_at === null || typeof row.read_at === 'string')
+  ) {
+    return invalid();
+  }
+  return {
+    org,
+    wg,
+    repo: row.repo,
+    number,
+    base: row.base,
+    headSha: row.head_sha,
+    state: row.state,
+    draft: row.draft,
+    readAt: (row.read_at as string | null | undefined) ?? null,
+    release: isReleaseBase(row.base),
+  };
+}
+
+/** Asks the hub to merge exactly the confirmed target; `key` repeats an earlier request (a retry), else a new one. */
+export async function requestMerge(context: Client, target: MergeTarget, key?: string): Promise<MergeRequest> {
+  const idempotencyKey = key ?? uuid7(context.now());
+  if (!KEY.test(idempotencyKey)) throw new HubError('request_invalid', 400);
+  const answer = await context.client.request('POST', requests(target.wg), {
+    body: {
+      repo: target.repo,
+      number: target.number,
+      base: target.base,
+      head_sha: target.headSha,
+      idempotency_key: idempotencyKey,
+    },
+  });
+  const found = under(answer, 'request');
+  if (!isMergeRequest(found)) return invalid();
+  // the hub answered another target than the one confirmed: never taken as this request
+  if (
+    found.repo.toLowerCase() !== target.repo.toLowerCase() ||
+    found.number !== target.number ||
+    found.base !== target.base ||
+    found.head_sha !== target.headSha
+  ) {
+    return invalid();
+  }
+  return found;
+}
+
+export interface RequestList {
+  readonly requests: readonly MergeRequest[];
+  readonly cut: boolean;
+}
+
+export async function listRequests(context: Client, wg: string): Promise<RequestList> {
+  const answer = await context.client.request('GET', requests(wg));
+  if (!isRecord(answer) || !Array.isArray(answer.requests) || typeof answer.cut !== 'boolean') return invalid();
+  if (!answer.requests.every(isMergeRequest)) return invalid();
+  return { requests: answer.requests, cut: answer.cut };
+}
+
+/** One request from the workgroup's list (ADR-1660 has no route of one request); `not_found` when the list has none. */
+export async function findRequest(context: Client, wg: string, id: string): Promise<MergeRequest> {
+  const found = (await listRequests(context, wg)).requests.find((item) => item.id === id);
+  if (found === undefined) throw new HubError('not_found', 404);
+  return found;
+}
+
+/** The audit rows of one page of a history: the hub's most (`q_limit_list`). */
+export const HISTORY_ROWS = 200;
+/** The pages a history reads at most; beyond them it says that older transitions are left out (`cut`). */
+export const HISTORY_PAGES = 5;
+
+/** A request's decision history, or why it is not shown. */
+export type History =
+  /** `cut`: the window since the request was created held more rows than `HISTORY_PAGES` pages. */
+  | { readonly kind: 'events'; readonly events: readonly MergeEvent[]; readonly cut: boolean }
+  /** The audit refused the reader (`forbidden`) or is not there (`not_found`): the request stays shown. */
+  | { readonly kind: 'refused'; readonly code: string };
+
+/** The decision history of a request, oldest first: the audit rows `pr.merge_request` of the workgroup since the
+ *  request was created that name it (`GET /v1/orgs/{org}/audit?action=&wg=&from=`, the audit the hub writes for every
+ *  transition), page by page along `next_before`, at most `HISTORY_PAGES` pages. */
+export async function loadHistory(
+  context: Client,
+  org: string,
+  wg: string,
+  request: Pick<MergeRequest, 'id' | 'created_at'>,
+): Promise<History> {
+  const rows: unknown[] = [];
+  let before: string | null = null;
+  for (let page = 0; page < HISTORY_PAGES; page += 1) {
+    const query = new URLSearchParams({
+      action: AUDIT_ACTION,
+      wg,
+      from: request.created_at,
+      limit: String(HISTORY_ROWS),
+      ...(before !== null && { before }),
+    });
+    let answer: unknown;
+    try {
+      answer = await context.client.request('GET', `/v1/orgs/${enc(org)}/audit?${query.toString()}`);
+    } catch (caught) {
+      if (caught instanceof HubError && (caught.code === 'forbidden' || caught.code === 'not_found')) {
+        return { kind: 'refused', code: caught.code };
+      }
+      throw caught;
+    }
+    if (!isRecord(answer) || !Array.isArray(answer.rows)) return invalid();
+    const after = answer.next_before ?? null;
+    if (!(after === null || (typeof after === 'string' && after.length > 0 && after.length <= 256))) return invalid();
+    rows.push(...answer.rows);
+    before = after;
+    if (before === null) break;
+  }
+  const mine = rows.filter((row) => isRecord(row) && row.target_id === request.id).map(eventOfAuditRow);
+  if (mine.some((event) => event === null)) return invalid();
+  const events = (mine as MergeEvent[]).sort((a, b) => a.at.localeCompare(b.at));
+  return { kind: 'events', events, cut: before !== null };
+}
+
+export async function cancelRequest(context: Client, wg: string, id: string): Promise<MergeRequest> {
+  const answer = await context.client.request('POST', `${requests(wg)}/${enc(id)}/cancel`, { body: {} });
+  const found = under(answer, 'request');
+  if (!isMergeRequest(found) || found.id !== id) return invalid();
+  return found;
+}
+
+export interface GrantList {
+  readonly grants: readonly MergeGrant[];
+  readonly cut: boolean;
+}
+
+export async function listGrants(context: Client, wg: string): Promise<GrantList> {
+  const answer = await context.client.request('GET', grants(wg));
+  if (!isRecord(answer) || !Array.isArray(answer.grants) || typeof answer.cut !== 'boolean') return invalid();
+  if (!answer.grants.every(isMergeGrant)) return invalid();
+  return { grants: answer.grants, cut: answer.cut };
+}
+
+export interface GrantDraft {
+  readonly personId: string;
+  readonly repo: string;
+  readonly base: string;
+  readonly until: string | null;
+}
+
+export async function setGrant(context: Client, wg: string, draft: GrantDraft): Promise<MergeGrant> {
+  const answer = await context.client.request('POST', grants(wg), {
+    body: {
+      person_id: draft.personId,
+      repo: draft.repo.toLowerCase(),
+      base: draft.base,
+      release: isReleaseBase(draft.base),
+      ...(draft.until !== null && { until: draft.until }),
+    },
+  });
+  const found = under(answer, 'grant');
+  return isMergeGrant(found) ? found : invalid();
+}
+
+export async function revokeGrant(context: Client, wg: string, id: string): Promise<MergeGrant> {
+  const answer = await context.client.request('POST', `${grants(wg)}/${enc(id)}/revoke`, { body: {} });
+  const found = under(answer, 'grant');
+  return isMergeGrant(found) && found.id === id ? found : invalid();
+}
+
+export async function loadFreeze(context: Client, org: string): Promise<MergeFreeze> {
+  const answer = await context.client.request('GET', `/v1/orgs/${enc(org)}/merge-freeze`);
+  return isMergeFreeze(answer) ? answer : invalid();
+}
+
+export async function setFreeze(
+  context: Client,
+  org: string,
+  frozen: boolean,
+  reason: string | null,
+): Promise<MergeFreeze> {
+  const answer = await context.client.request('PUT', `/v1/orgs/${enc(org)}/merge-freeze`, {
+    body: { frozen, ...(reason !== null && reason !== '' && { reason }) },
+  });
+  return isMergeFreeze(answer) ? answer : invalid();
+}
+
+/** The reason of a refusal the hub names (`detail.reason` of a `409 conflict` or `403 forbidden`), else null. */
+export function mergeErrorReason(error: unknown): string | null {
+  if (!(error instanceof HubError) || !(error.code === 'conflict' || error.code === 'forbidden')) return null;
+  const reason = isRecord(error.detail) ? error.detail.reason : undefined;
+  return typeof reason === 'string' && /^[a-z][a-z0-9_]{0,39}$/.test(reason) ? reason : null;
+}

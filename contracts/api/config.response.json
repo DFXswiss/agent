@@ -266,6 +266,10 @@
         "tests_in_run_vm": {
           "type": "boolean",
           "description": "ADR-1594 (contracts/changes/ADR-1594.md): agent tests run in a test VM of test.run, not in the development VM - the device state names test_rule and the runner refuses a workvm_exec of a command it names; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "hub_pr_orchestration": {
+          "type": "boolean",
+          "description": "ADR-1661 step 2: the shadow of the hub's pull request orchestration - the job prflow.shadow records the planned intents of the core pull requests in the hub and writes nothing on GitHub; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [

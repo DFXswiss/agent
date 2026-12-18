@@ -1263,6 +1263,23 @@ agent-platform wg auto-merge --wg <wg_id>              # the workgroup's switch 
 agent-platform wg merge-orders --wg <wg_id> --person <user_id> --repo <owner>/<name>   # the hub merges that person's pull requests into develop; --until, --end <id>; without options listed (admins, never a session but an admin's hosted orchestrator, ADR-1528)
 ```
 
+**Merge requests** (ADR-1660; only while the hub has the switch `merge_requests` on): the hub alone merges.
+A person with a merge grant asks it to merge exactly one head of one pull request; nobody merges on GitHub.
+`merge target` shows the pull request as the hub keeps it, and `merge request` sends only that base and full head.
+A session never asks for a merge, never grants one and never freezes merges: the tool refuses those commands there.
+
+```
+agent-platform merge target <owner>/<name>#<n> --wg <wg_id>          # base, head, state, draft as the hub keeps them: what you confirm
+agent-platform merge request <owner>/<name>#<n> --wg <wg_id> --base develop --head <full sha>   # --release for staging or main; --key <key> repeats a request
+agent-platform merge list --wg <wg_id>                              # the live requests and the newest ended ones
+agent-platform merge show <request_id> --wg <wg_id> --follow        # state, reason, decision history (from the audit); --follow until it ended, --timeout S
+agent-platform merge cancel <request_id> --wg <wg_id>               # the requester or an admin; a running one stops before its write
+agent-platform merge grants --wg <wg_id>                            # who may ask merges of which repository into which base
+agent-platform merge grant-set --wg <wg_id> --person <user_id> --repo <owner>/<name> --base develop   # --release for staging or main, --until <time>
+agent-platform merge grant-revoke <grant_id> --wg <wg_id>           # revoked, never deleted; a queued request it covered is refused
+agent-platform merge freeze --org <org_id>                          # shown; --on/--off with --reason freezes or thaws every merge of the organization
+```
+
 **Repositories** (ADR-1035 section 8 as ADR-1137 sections 7 and 9 replace its read): the state of the
 organization's core repositories - every open pull request of every author, open issues, the CI of `develop`,
 `staging` and `main` - kept current by the hub itself from GitHub's webhooks and its own reconciliation.

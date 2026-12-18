@@ -163,7 +163,7 @@ The job of step 2 runs outside every request, each pull request in a statement o
 
 ### The next stages, each a pull request of its own
 
-- Step 3, after #1658 is on `develop`: an assessor that adapts `agent_hub.mergepolicy.assess` to `plan.Assessment`; the shadow then records the whole plan, and part 1's comparison reads both.
+- Step 3, now that #1658 is on `develop`: an assessor that adapts `agent_hub.mergepolicy.assess` to `plan.Assessment`; the shadow then records the whole plan, and part 1's comparison reads both.
 - Step 4, after #1660 is on `develop`: a recorded `merge_request` enters the executor's queue with `enqueue_automatic` (origin `coordinator`), still in the shadow while the executor's switch `merge_executor` is off.
 - Live writes of the other intents wait for the hub's own write credential (ADR-1316 D-1, the owner's decision) and for the parity of section 6.
 
