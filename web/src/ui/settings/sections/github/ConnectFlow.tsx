@@ -50,7 +50,8 @@ type Phase =
   | { readonly kind: 'request'; readonly prepared: PreparedRequest }
   | { readonly kind: 'error'; readonly code: string };
 
-const BUTTON = 'min-h-11 self-start rounded border border-gray-400 px-4';
+const BUTTON =
+  'min-h-11 self-start rounded-lg border border-gray-300 bg-white px-4 text-sm font-medium text-gray-900 hover:bg-gray-50';
 const PRIMARY = 'min-h-11 self-start rounded bg-blue-700 px-4 text-white';
 
 export type ConnectMethod = 'device_flow' | 'token';
@@ -202,7 +203,7 @@ function TokenField({ field }: { readonly field: RefObject<HTMLInputElement> }) 
         spellCheck={false}
         data-1p-ignore="true"
         data-lpignore="true"
-        className="min-h-11 rounded border border-gray-400 px-4 font-mono"
+        className="min-h-11 rounded-[10px] border border-gray-300 bg-white px-4 font-mono text-sm"
         data-testid="github.token.input"
       />
     </div>
@@ -316,7 +317,7 @@ export function ConnectFlow({
           <label htmlFor={selectId}>{t('github.devices.label')}</label>
           <select
             id={selectId}
-            className="min-h-11 rounded border border-gray-400 px-4"
+            className="min-h-11 rounded-[10px] border border-gray-300 bg-white px-4 text-sm"
             value={phase.selected}
             onChange={(event) => setPhase({ ...phase, selected: event.target.value })}
             data-testid="github.devices.select"

@@ -23,7 +23,8 @@ import { GithubRelease } from './Release';
 import { useReason } from './reason';
 import '../../../../core/i18n/lazy/credentials';
 
-const BUTTON = 'min-h-11 self-start rounded border border-gray-400 px-4';
+const BUTTON =
+  'min-h-11 self-start rounded-lg border border-gray-300 bg-white px-4 text-sm font-medium text-gray-900 hover:bg-gray-50';
 
 export function GithubSection() {
   const { app } = useAppEnv();

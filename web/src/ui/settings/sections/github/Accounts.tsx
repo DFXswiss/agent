@@ -27,7 +27,8 @@ import { useDate, useIdentities, useIdentityText } from './identities';
 import { useReason } from './reason';
 import '../../../../core/i18n/lazy/identities';
 
-const BUTTON = 'min-h-11 rounded border border-gray-400 px-4 text-sm';
+const BUTTON =
+  'min-h-11 rounded-lg border border-gray-300 bg-white px-4 text-sm font-medium text-gray-900 hover:bg-gray-50';
 
 type Open =
   | { readonly kind: 'add' }

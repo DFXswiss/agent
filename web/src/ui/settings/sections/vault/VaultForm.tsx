@@ -28,7 +28,7 @@ import { useReason } from '../github/reason';
 
 /** Single-line fields typed in a password field. */
 const SECRET = new Set(['password', 'key', 'imap_password', 'seed']);
-const INPUT = 'min-h-11 rounded border border-gray-400 px-4';
+const INPUT = 'min-h-11 rounded-[10px] border border-gray-300 bg-white px-4 text-sm';
 
 /** The expiry of a date field: the end of that day (UTC), or null. */
 export const expiryOfDate = (date: string): string | null => expiryOf(date === '' ? null : `${date}T23:59:59.000Z`);

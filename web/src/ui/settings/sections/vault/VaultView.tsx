@@ -206,7 +206,7 @@ export function VaultSection() {
       <label className="flex flex-col gap-1">
         <span>{t('vault-view.collection')}</span>
         <select
-          className="min-h-11 rounded border border-gray-400 px-2"
+          className="min-h-11 rounded-[10px] border border-gray-300 bg-white px-4 text-sm"
           value={key}
           onChange={(event) => {
             setChosen(event.target.value);

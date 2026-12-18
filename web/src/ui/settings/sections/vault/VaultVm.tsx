@@ -20,7 +20,7 @@ import { BUTTON, PRIMARY } from '../credentials/DevicePicker';
 import { useReason } from '../github/reason';
 import { CopyIds } from './VaultPolicy';
 
-const INPUT = 'min-h-11 rounded border border-gray-400 px-4';
+const INPUT = 'min-h-11 rounded-[10px] border border-gray-300 bg-white px-4 text-sm';
 
 /** The VM release in words: none, or until when, with the confirmation per session and - on demand, by the copy
  *  control - the IDs of the sessions the hub stores as confirmed (no count of them). */

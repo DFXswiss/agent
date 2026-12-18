@@ -29,7 +29,7 @@ export function LanguageSection() {
       <label htmlFor="settings-language">{t('settings.language.label')}</label>
       <select
         id="settings-language"
-        className="min-h-11 self-start rounded border border-gray-400 px-4"
+        className="min-h-11 w-full max-w-[560px] self-start rounded-[10px] border border-gray-300 bg-white px-4 text-sm"
         value={locale}
         onChange={(event) => void change(event)}
         disabled={status === 'saving'}
@@ -58,7 +58,7 @@ export function LanguageSection() {
 export const section: SettingsSection = {
   id: 'language',
   page: 'preferences',
-  order: 90,
+  order: 24,
   titleKey: 'settings.language.title',
   Component: LanguageSection,
 };

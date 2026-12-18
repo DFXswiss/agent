@@ -109,10 +109,7 @@ function ConnectForm({
   const [failure, setFailure] = useState<string | null>(null);
   if (confirmedAt === null)
     return (
-      <div
-        className="flex flex-col gap-2 rounded-lg border border-amber-400 bg-amber-50 p-4"
-        data-testid="telegram.notice"
-      >
+      <div className="flex flex-col gap-2 border-t border-gray-200 pt-4" data-testid="telegram.notice">
         {/* one element per language of `NOTICE_LOCALES`, written out (no list markup: tests/scripts/list-markup) */}
         <NoticeText locale="en" />
         <NoticeText locale="de" />
@@ -169,7 +166,7 @@ function ConnectForm({
         <input
           type="password"
           autoComplete="off"
-          className="min-h-11 rounded border border-gray-400 px-2"
+          className="min-h-11 rounded-[10px] border border-gray-300 bg-white px-4 text-sm"
           value={token}
           onChange={(event) => setToken(event.target.value)}
           data-testid="telegram.token"
@@ -185,7 +182,7 @@ function ConnectForm({
         <input
           type="text"
           autoComplete="off"
-          className="min-h-11 rounded border border-gray-400 px-2"
+          className="min-h-11 rounded-[10px] border border-gray-300 bg-white px-4 text-sm"
           value={username}
           onChange={(event) => setUsername(event.target.value)}
           data-testid="telegram.username"

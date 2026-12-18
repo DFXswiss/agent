@@ -22,7 +22,7 @@ export function LazyPushSection() {
 export const section: SettingsSection = {
   id: 'push',
   page: 'preferences',
-  order: 85,
+  order: 26,
   titleKey: 'push.title',
   Component: LazyPushSection,
 };

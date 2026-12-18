@@ -214,7 +214,7 @@ export function VaultPolicy({
           <label className="flex flex-col gap-1">
             <span>{t('vault-view.policy.task-ids')}</span>
             <textarea
-              className="min-h-20 rounded border border-gray-400 px-4 py-2 font-mono text-sm"
+              className="min-h-20 rounded-[10px] border border-gray-300 bg-white px-4 py-2 font-mono text-sm"
               value={tasks}
               onChange={(event) => setTasks(event.target.value)}
               data-testid="vault.policy.tasks"

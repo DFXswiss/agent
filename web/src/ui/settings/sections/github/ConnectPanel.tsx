@@ -8,7 +8,8 @@ import { useI18n } from '../../../i18n';
 import { type ConnectMethod, ConnectFlow } from './ConnectFlow';
 import '../../../../core/i18n/lazy/identities';
 
-const BUTTON = 'min-h-11 rounded border border-gray-400 px-4';
+const BUTTON =
+  'min-h-11 rounded-lg border border-gray-300 bg-white px-4 text-sm font-medium text-gray-900 hover:bg-gray-50';
 
 export function ConnectPanel({
   title,

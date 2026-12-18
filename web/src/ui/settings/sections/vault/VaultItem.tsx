@@ -83,7 +83,7 @@ export function VaultItem({
         />
       </div>
       {!live && (
-        <p className="self-start rounded bg-red-50 px-2 text-sm text-red-800" data-testid="vault.item.revoked">
+        <p className="self-start text-sm font-medium text-red-800" data-testid="vault.item.revoked">
           {t('vault-view.revoked')} <TimeLabel at={Date.parse(meta.revokedAt!)} testId="vault.item.revoked-at" />
         </p>
       )}

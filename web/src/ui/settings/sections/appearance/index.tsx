@@ -59,7 +59,7 @@ export function AppearanceSection() {
 export const section: SettingsSection = {
   id: 'appearance',
   page: 'preferences',
-  order: 95,
+  order: 22,
   titleKey: 'settings.appearance.title',
   feature: WORK_MANAGEMENT,
   Component: AppearanceSection,
