@@ -89,11 +89,15 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
   the executor's queue (`merging.requests.enqueue_automatic`, origin `auto_merge`, or `merge_order` under a person's
   order, keyed `auto-<attempt>`) instead of to the device: the answer names no attempt, and the link's assignment
   neither an attempt nor a pending one (`Link.handed`). At the link's next report the executor's request is its
-  outcome (`_executed`): `merged`; `outdated` after a stop that refuses nothing about the head; counted against the
-  head after the executor's attempts ran out; `refused` (`rights_denied`) else. A request the hub's own queue refuses
-  (a freeze, a person's live request, facts that moved) counts against the head and is never handed to the device
-  instead; a repository outside the mandate keeps the device's way. The report holds the audit lock, so the hand-over
-  waits for no other lock longer than `HAND_OVER_LOCK_TIMEOUT`: a busy pull request is not handed over that round.
+  outcome (`_executed`): `merged`; `outdated` after a stop that refuses nothing about the head; `refused`
+  (`rights_denied`) only for a refusal of exactly the head and a person's cancel; `outdated` counted as unclear for
+  every other end of the hub's side; a cancel while the attempt's ground went is the hub's own stop, `outdated`. A
+  freeze, a live request of a person or another workgroup on the pull request, and a pull request whose lock the
+  report cannot take within `HAND_OVER_LOCK_TIMEOUT` (the report holds the audit lock; once per report, the report's
+  later hand-overs then wait for nothing) order nothing that round and count nothing: the link is decided again at
+  its next report. Any other refusal of the hub's own queue (facts that
+  moved) is counted as unclear; nothing is ever handed to the device instead, and a repository outside the mandate
+  keeps the device's way.
 - **Settled** (`settled`, `POST /v1/device/auto-merge-attempts`): the device keeps a task's attempt rows until the hub
   no longer awaits them (the wipe's gate `auto_merge`, `agent_runner.taskwipe.wipe`). A row is marked reported when the
   answer of the report that carried its outcome took it, or when the hub answers that no link is `merging` with its
@@ -147,7 +151,7 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
@@ -1013,6 +1017,9 @@ class Prefetched:
 
     kept: Mapping[Key, hubfacts.Kept]
     reads: Mapping[Key, reads.Read]
+    waited: list[bool] = field(default_factory=list)
+    """Filled once a hand-over of this report waited out `HAND_OVER_LOCK_TIMEOUT` (`_hand_over`): the report's later
+    hand-overs then order nothing, so a report waits for a busy pull request at most once."""
 
 
 def prefetch(connection: Connection, keys: Iterable[Key], now: datetime) -> Prefetched:
@@ -1044,12 +1051,13 @@ def _key_of(attempt: UUID) -> str:
     return f"auto-{attempt}"
 
 
-def _executed(connection: Connection, link: Link, state: State) -> Outcome | None:
+def _executed(connection: Connection, link: Link, state: State, *, gone: bool) -> Outcome | None:
     """The outcome of an attempt the hub's executor carries out (module docstring, "Executed by the hub"), None while
     its request waits or runs: `merged`; `outdated` after a stop that refuses nothing about the head (`STOPPED_BY_HUB`),
     or counted against the head after its attempts ran out or for another stop of the hub's side (`UNCLEAR`);
     `refused` (`rights_denied`, the code a device names for a rule the head broke) for a refusal of exactly the head
-    (`HEAD_REFUSALS`) and a person's cancel."""
+    (`HEAD_REFUSALS`) and a person's cancel. A cancel while the attempt's ground went (`gone`, `_gone`) is the hub's own
+    stop (`_stopped`) and `outdated` like it."""
     attempt = cast(UUID, state.attempt)
     row = connection.execute(_EXECUTED, (link.wg_id, _key_of(attempt))).fetchone()
     if row is None or row[0] in ("queued", "running"):
@@ -1057,37 +1065,67 @@ def _executed(connection: Connection, link: Link, state: State) -> Outcome | Non
     ended, reason = str(row[0]), row[1]
     if ended == MERGED:
         return Outcome(attempt, MERGED, None)
-    if reason in STOPPED_BY_HUB:
+    if reason in STOPPED_BY_HUB or (ended == "cancelled" and gone):
         return Outcome(attempt, "outdated", None)
     if ended == "cancelled" or reason in HEAD_REFUSALS:
         return Outcome(attempt, "refused", "rights_denied")
     return Outcome(attempt, "outdated", UNCLEAR)
 
 
-HAND_OVER_LOCK_TIMEOUT = "50ms"
-"""The longest a report waits for a lock of the hub's merge queue when it hands an attempt over (`_hand_over`)."""
+HAND_OVER_LOCK_TIMEOUT = "20ms"
+"""The longest a report waits for a lock of the hub's merge queue when it hands an attempt over (`_hand_over`), at most
+once per report (`Prefetched.waited`): ADR-1191's bound of the report route keeps room for it."""
 
 
-def _not_ordered(decision: Decision, ordered: State, attempt: UUID) -> None:
-    """Take back an attempt the hub could not hand over now (a freeze, a busy pull request): no attempt, no event, and
-    the link is decided again at its next report."""
+def _not_ordered(decision: Decision, before: State | None, ordered: State, attempt: UUID) -> None:
+    """Take back an attempt the hub could not hand over now (a freeze, a busy pull request, a live request of another
+    side on it): no attempt, no event, and the link is decided again at its next report. A link this took back at its
+    last report already keeps its row as it was (`before`), so repeated rounds write nothing; the attempt the hub last
+    ordered (`State.ordered`) stays either way."""
     decision.ordered = None
     decision.events = [event for event in decision.events if event[1] != attempt]
-    decision.state = replace(ordered, state=WAITING, reason="outdated", attempt=None, method=None, facts_key=None)
+    if (
+        before is not None
+        and (before.state, before.reason, before.attempt, before.facts_key) == (WAITING, "outdated", None, None)
+        and before.head_key == ordered.head_key
+    ):
+        decision.state = before
+        return
+    decision.state = replace(
+        ordered,
+        state=WAITING,
+        reason="outdated",
+        attempt=None,
+        method=None,
+        facts_key=None,
+        ordered=None if before is None else before.ordered,
+    )
 
 
-def _hand_over(connection: Connection, link: Link, decision: Decision, found: hubfacts.Kept, now: datetime) -> None:
+def _hand_over(
+    connection: Connection,
+    link: Link,
+    decision: Decision,
+    found: hubfacts.Kept,
+    now: datetime,
+    *,
+    waited: list[bool] | None = None,
+) -> None:
     """Give the attempt ordered now to the hub's merge executor instead of the device (module docstring, "Executed by
     the hub"): a request of the hub's path (`auto_merge`, or `merge_order` under a person's order) pinned to the head,
-    keyed by the attempt. A repository outside the executor's mandate keeps the device's way; a request the hub's own
-    queue refuses (a freeze, a live request of a person, facts that moved) is refused against the head and never
-    handed to the device instead."""
+    keyed by the attempt. A repository outside the executor's mandate keeps the device's way. A freeze, a live request
+    of another side on the pull request or a busy pull request orders nothing this round (`_not_ordered`); any other
+    refusal of the hub's own queue (facts that moved) is counted as unclear. Nothing is ever handed to the device
+    instead."""
     ordered = cast(State, decision.ordered)
     row = connection.execute(_PULL_OF, (found.number, found.repo_id)).fetchone()
     if row is None or str(row[0]).lower() not in MERGE_REPOS:
         return
     origin = "merge_order" if link.merge_order is not None else "auto_merge"
     attempt = cast(UUID, ordered.attempt)
+    if waited:
+        _not_ordered(decision, link.state, ordered, attempt)  # this report waited for a busy pull request already
+        return
     previous = cast(tuple[Any, ...], connection.execute("SELECT current_setting('lock_timeout')").fetchone())[0]
     try:
         with connection.transaction():
@@ -1108,11 +1146,15 @@ def _hand_over(connection: Connection, link: Link, decision: Decision, found: hu
             )
             connection.execute("SELECT set_config('lock_timeout', %s, true)", (previous,))
     except (psycopg.errors.LockNotAvailable, psycopg.errors.DeadlockDetected):
-        _not_ordered(decision, ordered, attempt)  # the pull request is busy: decided again at the next report
+        if waited is not None:
+            waited.append(True)
+        _not_ordered(decision, link.state, ordered, attempt)  # the pull request is busy: decided at the next report
         return
     except HubError as error:
-        if (error.detail or {}).get("reason") == "frozen":
-            _not_ordered(decision, ordered, attempt)  # an emergency freeze orders nothing
+        if (error.detail or {}).get("reason") in ("frozen", "duplicate"):
+            # an emergency freeze orders nothing, and a live request of a person or of another workgroup holds the
+            # pull request: decided again at the next report
+            _not_ordered(decision, link.state, ordered, attempt)
             return
         decision.ordered = None
         _against_head(decision, ordered, Outcome(attempt, "outdated", UNCLEAR))
@@ -1124,7 +1166,7 @@ _STOP_QUEUED = (
     "UPDATE hub.merge_request SET state = 'cancelled', reason = 'cancelled', updated_at = %(now)s, ended_at = %(now)s"
     " WHERE id = (SELECT id FROM hub.merge_request WHERE wg_id = %(wg)s AND actor_kind = 'hub'"
     " AND origin IN ('auto_merge', 'merge_order') AND idempotency_key = %(key)s AND state = 'queued'"
-    " AND enqueued_at IS NULL FOR UPDATE SKIP LOCKED) RETURNING " + merge_requests.COLUMNS
+    " AND enqueued_at IS NULL AND attempts = 0 FOR UPDATE SKIP LOCKED) RETURNING " + merge_requests.COLUMNS
 )
 _STOP_LIVE = (
     "UPDATE hub.merge_request SET cancel_requested = true, updated_at = %(now)s"
@@ -1132,19 +1174,25 @@ _STOP_LIVE = (
     " AND origin IN ('auto_merge', 'merge_order') AND idempotency_key = %(key)s AND state IN ('queued', 'running')"
     " AND NOT cancel_requested FOR UPDATE SKIP LOCKED) RETURNING " + merge_requests.COLUMNS
 )
-"""The stops of a handed attempt (`_stopped`): a queued request that is not in GitHub's merge queue ends at once, any
-other live one is marked for the executor, which takes it out of the merge queue first. A row the executor holds is
+"""The stops of a handed attempt (`_stopped`): a queued request that was never written (not in GitHub's merge queue, no
+attempt) ends at once; any other live one is marked for the executor, which takes it out of the merge queue first or
+reads whether an earlier unclear write merged it. A row the executor holds is
 skipped (`SKIP LOCKED`), never waited for, and stopped at a later report."""
 
 
-def _stopped(connection: Connection, link: Link, state: State, facts: Facts | None, now: datetime) -> Outcome | None:
+def _gone(link: Link, state: State, facts: Facts | None) -> bool:
+    """Whether the ground of a handed attempt went (`_stopped`)."""
+    moved = facts is not None and facts.facts_key != state.facts_key
+    return not merging_policy.hands_over() or not link.candidate or state.restarted or moved
+
+
+def _stopped(connection: Connection, link: Link, state: State, gone: bool, now: datetime) -> Outcome | None:
     """Stop a handed attempt whose ground went (module docstring, "Executed by the hub"): the hand-over is off (the
     executor stopped, its App is gone, D-7 is off), the link is no candidate any more (a person's `off`, a closed task,
     the workgroup's switch), a person's setting restarted it, or the hub's fresh facts of the link are other ones than
     those the attempt was ordered on (an approval dismissed, a named check red, the quiet time not over). The outcome
     `outdated` when the request ended now; None while the executor still has to let it go."""
-    moved = facts is not None and facts.facts_key != state.facts_key
-    if merging_policy.hands_over() and link.candidate and not state.restarted and not moved:
+    if not gone:
         return None
     values = {"wg": link.wg_id, "key": _key_of(cast(UUID, state.attempt)), "now": now}
     ended = connection.execute(_STOP_QUEUED, values).fetchone()
@@ -1176,11 +1224,11 @@ def decide(
     if link.handed and before is not None and before.attempt is not None:
         # an attempt the hub's executor carries out: its outcome is the executor's, never a device's; it is stopped
         # when its ground went (`_stopped`)
-        reported = _executed(connection, link, before)
+        found = hubfacts.kept(connection, key, now) if prefetched is None else prefetched.kept.get(key)
+        gone = _gone(link, before, None if found is None else hubfacts.facts_of(found, link.conditions))
+        reported = _executed(connection, link, before, gone=gone)
         if reported is None:
-            found = hubfacts.kept(connection, key, now) if prefetched is None else prefetched.kept.get(key)
-            fresh_facts = None if found is None else hubfacts.facts_of(found, link.conditions)
-            reported = _stopped(connection, link, before, fresh_facts, now)
+            reported = _stopped(connection, link, before, gone, now)
     known = reported is not None and reported.outcome == MERGED and ordered_here(before, reported.id)
     ended = reported is not None and _outcome(decision, reported, ordered=known)
     # the head of a reported outcome, by its key and in the clear
@@ -1201,7 +1249,9 @@ def decide(
                 unread = reads.why(connection, key) if read is None else reads.reason_of(read)
             _facts(decision, link, facts, now, unread)
             if decision.ordered is not None and found is not None and merging_policy.hands_over():
-                _hand_over(connection, link, decision, found, now)
+                _hand_over(
+                    connection, link, decision, found, now, waited=None if prefetched is None else prefetched.waited
+                )
             link = replace(link, state=decision.state)
     if decision.state is not None and decision.state.reason not in READ_REASONS and decision.state.detail is not None:
         # a detail goes only with a reason without facts (module docstring, "Without facts")

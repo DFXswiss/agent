@@ -1,8 +1,9 @@
 """U-HUB-automerge (ADR-1660 section 3, ADR-695 section 10): while the hub's merge executor runs with its merge App
 (`merging.policy.hands_over`), an attempt auto-merge orders for a pull request of the executor's mandate goes into the
 executor's queue instead of to the device: the answer and the assignment name no attempt, and the executor's outcome
-settles the link at its next report. A refusal of the hub's own queue counts against the head and is never handed to
-the device; a repository outside the mandate keeps the device's way."""
+settles the link at its next report. A freeze, another side's live request and a busy pull request order nothing that
+round; another refusal of the hub's own queue is counted as unclear; nothing is ever handed to the device, and a
+repository outside the mandate keeps the device's way."""
 
 from __future__ import annotations
 
@@ -11,7 +12,10 @@ from typing import Any
 
 import pytest
 
+from agent_hub.automerge import store as automerge_store
+from agent_hub.errors import HubError
 from agent_hub.merging import policy
+from agent_hub.merging import requests as merge_requests
 from tests.platform.hub.automerge.support import NUMBER
 from tests.platform.hub.automerge.test_decision import (
     OTHER_FACTS,
@@ -106,7 +110,7 @@ def test_the_executors_other_ends_settle_the_attempt(
     assert (found["state"], found["reason"], found["attempt"]) == (state, shown_reason, None)
 
 
-def test_a_refusal_of_the_hubs_queue_counts_against_the_head_and_never_reaches_the_device(
+def test_a_freeze_orders_nothing_and_never_reaches_the_device(
     checkpoints: Checkpoints,
 ) -> None:
     ready(checkpoints)
@@ -121,6 +125,10 @@ def test_a_refusal_of_the_hubs_queue_counts_against_the_head_and_never_reaches_t
     assert decided(checkpoints, merge_item(facts())) == [{"state": "waiting", "reason": "outdated", "attempt": None}]
     assert desk.rows("SELECT 1 FROM hub.merge_request") == []
     assert [name for name, _reason, _code in events(checkpoints)] == ["waiting"]
+    # every further report while the freeze lasts writes nothing: the link's row stays as it is
+    before = desk.rows("SELECT * FROM hub.auto_merge_state")
+    assert decided(checkpoints, merge_item(facts())) == [{"state": "waiting", "reason": "outdated", "attempt": None}]
+    assert desk.rows("SELECT * FROM hub.auto_merge_state") == before
     desk.execute("UPDATE hub.merge_freeze SET frozen = false")
     assert decided(checkpoints, merge_item(facts()))[0]["state"] == "merging"
     assert len(desk.rows("SELECT 1 FROM hub.merge_request")) == 1
@@ -196,3 +204,86 @@ def test_a_busy_pull_request_is_not_handed_over_this_round(checkpoints: Checkpoi
     assert [name for name, _reason, _code in events(checkpoints)] == ["waiting"]
     assert decided(checkpoints, merge_item(facts()))[0]["state"] == "merging"
     assert len(desk.rows("SELECT 1 FROM hub.merge_request")) == 1
+
+
+def test_a_live_request_of_another_side_orders_nothing_this_round(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A person's live request (or another workgroup's) on the pull request is `duplicate`: nothing is ordered or
+    counted, so the link never stops for a request that is not its own."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+
+    def duplicate(*_args: Any, **_kwargs: Any) -> None:
+        raise HubError("conflict", detail={"reason": "duplicate"})
+
+    with monkeypatch.context() as patched:
+        patched.setattr(merge_requests, "enqueue_automatic", duplicate)
+        for _ in range(4):
+            assert decided(checkpoints, merge_item(facts())) == [
+                {"state": "waiting", "reason": "outdated", "attempt": None}
+            ]
+    assert [name for name, _reason, _code in events(checkpoints)] == ["waiting"]
+    assert decided(checkpoints, merge_item(facts()))[0]["state"] == "merging"
+
+
+def test_a_stop_of_the_hub_honoured_by_the_executor_is_no_refusal(checkpoints: Checkpoints) -> None:
+    """The facts moved while the request ran: the executor ends the marked request `cancelled`, and the link takes it
+    as the hub's own stop (`outdated`), never as a person's cancel that counts against the head."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    decided(checkpoints, merge_item(facts()))
+    ident = request_of(checkpoints)[0]
+    desk = checkpoints.outbox.desk
+    desk.execute(
+        "UPDATE hub.merge_request SET state = 'running', lease_until = now() + interval '1 minute', claim_id = %s"
+        " WHERE id = %s",
+        ident,
+        ident,
+    )
+    decided(checkpoints, merge_item(facts(facts_key=OTHER_FACTS)))
+    desk.execute(
+        "UPDATE hub.merge_request SET state = 'cancelled', reason = 'cancelled', ended_at = now(), claim_id = NULL,"
+        " lease_until = NULL"
+    )
+    [found] = decided(checkpoints, merge_item(facts(facts_key=OTHER_FACTS)))
+    assert found["reason"] != "refused"
+    assert "refused" not in [name for name, _reason, _code in events(checkpoints)]
+
+
+def test_a_queued_request_after_an_unclear_write_is_only_marked(checkpoints: Checkpoints) -> None:
+    """A queued request with an attempt may have merged already: the stop only marks it, so the executor reads
+    whether GitHub merged it before it lets it go (`executor._retried`)."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    decided(checkpoints, merge_item(facts()))
+    ident = request_of(checkpoints)[0]
+    desk = checkpoints.outbox.desk
+    desk.execute("UPDATE hub.merge_request SET attempts = 1, reason = 'unclear' WHERE id = %s", ident)
+    [found] = decided(checkpoints, merge_item(facts(facts_key=OTHER_FACTS)))
+    assert (found["state"], found["attempt"]) == ("merging", None)
+    [(state, marked)] = desk.rows("SELECT state, cancel_requested FROM hub.merge_request WHERE id = %s", ident)
+    assert (state, marked) == ("queued", True)
+
+
+def test_a_report_that_waited_once_hands_nothing_else_over(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A report waits for a busy pull request at most once (`Prefetched.waited`): its later hand-overs order nothing
+    and are decided again at the next report, so the report route keeps ADR-1191's bound."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    prefetch = automerge_store.prefetch
+
+    def waited_once(*args: Any, **kwargs: Any) -> automerge_store.Prefetched:
+        found = prefetch(*args, **kwargs)
+        found.waited.append(True)
+        return found
+
+    with monkeypatch.context() as patched:
+        patched.setattr(automerge_store, "prefetch", waited_once)
+        assert decided(checkpoints, merge_item(facts())) == [
+            {"state": "waiting", "reason": "outdated", "attempt": None}
+        ]
+    assert checkpoints.outbox.desk.rows("SELECT 1 FROM hub.merge_request") == []
+    assert decided(checkpoints, merge_item(facts()))[0]["state"] == "merging"

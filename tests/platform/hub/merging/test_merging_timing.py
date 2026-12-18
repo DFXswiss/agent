@@ -285,6 +285,7 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
     now = hub.clock()
     recheck = now - timedelta(seconds=executor.RECHECK_SECONDS)
     org = UUID(str(scene_.org))
+    stop = {"wg": scene_.wg, "key": "auto-" + str(uuid7()), "now": now}
     statements: dict[str, tuple[str, Any]] = {
         "executor._EXPIRED": (executor._EXPIRED, {"now": now}),
         "executor._BASES": (executor._BASES, {"limit": executor.BASES_PER_PASS, "recheck": recheck}),
@@ -301,6 +302,13 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
         # attempt by its key, and the repository and base of the link's pull request
         "automerge.store._EXECUTED": (automerge_store._EXECUTED, (scene_.wg, "auto-" + str(uuid7()))),
         "automerge.store._PULL_OF": (automerge_store._PULL_OF, (500, agent_repo(owner, org))),
+        # the report's stops of a handed attempt (`_stopped`) and the hand-over's lock timeout (`_hand_over`)
+        "automerge.store._STOP_QUEUED": (automerge_store._STOP_QUEUED, stop),
+        "automerge.store._STOP_LIVE": (automerge_store._STOP_LIVE, stop),
+        "automerge.store._hand_over (lock_timeout)": (
+            "SELECT set_config('lock_timeout', %s, true)",
+            (automerge_store.HAND_OVER_LOCK_TIMEOUT,),
+        ),
     }
     measured: dict[str, list[float]] = {}
     with hub.pool.connection() as connection:
