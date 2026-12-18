@@ -24,8 +24,8 @@ async function call(method: string, path: string, body?: unknown): Promise<unkno
  *  memory - because the hub places no session on a device without a fresh load score (ADR-819). Every device of the
  *  double runs a current runner: it reports the hub's minimum runner version (`MINIMUM` of
  *  src/agent_hub/device/runner_version.py), because the hub gives no work to a device below it or with none (KONZEPT
- *  E-89); `runnerVersion` makes an outdated device instead (null: a runner that names no version). It also has the
- *  device class sold (`SOLD` of src/agent_hub/vm_size.py): a device without a class takes no work (ADR-1085 D15). */
+ *  E-89). It also has the device class sold (`SOLD` of src/agent_hub/vm_size.py): a device without a class takes no
+ *  work (ADR-1085 D15). */
 export async function newDevice(
   options: {
     online?: boolean;
@@ -35,7 +35,6 @@ export async function newDevice(
     cores?: boolean;
     queued?: number;
     promisedFull?: boolean;
-    runnerVersion?: number | null;
   } = {},
 ): Promise<string> {
   const answer = (await call('POST', '/devices', {
@@ -46,7 +45,6 @@ export async function newDevice(
     ...(options.cores !== undefined && { cores: options.cores }),
     ...(options.queued !== undefined && { queued: options.queued }),
     ...(options.promisedFull !== undefined && { promised_full: options.promisedFull }),
-    ...(options.runnerVersion !== undefined && { runner_version: options.runnerVersion }),
   })) as { device_id: string };
   return answer.device_id;
 }

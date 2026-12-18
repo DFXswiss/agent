@@ -19,13 +19,14 @@ test hub (`scripts/hub_test_server.py` starts it on `--port` with the hub's writ
   of the double runs a current runner (KONZEPT E-89, ADR-1299: the hub gives no work to a device whose runner is below
   the minimum version or unknown): it reports the hub's own `agent_hub.device.runner_version.MINIMUM`, stored through
   the hub's `runner_version.record` as the live channel stores the header `Agent-Runner-Version` (when the device is
-  created and on every connection); `"runner_version": int | null` makes an outdated device instead (null: a runner
-  that names no version). It also gets the device class sold (`agent_hub.vm_size.SOLD`) once, while it has none
-  (ADR-1085 D15: a device without a class takes no work; a real runner's class comes from its first hardware name).
+  created and on every connection). It also gets the device class sold (`agent_hub.vm_size.SOLD`) once, while it has
+  none (ADR-1085 D15: a device without a class takes no work; a real runner's class comes from its first hardware
+  name). The double has no outdated device: its presence rows keep `runner_reported` false, so the hub's sweep of
+  outdated devices (`agent_hub.failover.outdated`) never looks at them.
 - `POST /devices/<id>/online {"online": bool}`: presence on or off; on is a connection - the device reports its
-  runner version again and gets its class if it has none (`MINIMUM` and `SOLD` for a device `create_device` did not
-  make, such as one the suite enrolled through the web) - and also re-runs the scheduler for waiting sessions (what
-  the hub does when a device connects).
+  runner version again and gets its class if it has none (also a device `create_device` did not make, such as one
+  the suite enrolled through the web) - and also re-runs the scheduler for waiting sessions (what the hub does when a
+  device connects).
 - `GET /health`: `{"ok": true}` once the server listens.
 - `GET /tasks/<task id>/session`: the task's main session `{session_id, device_id, state}`.
 - `POST /sessions/<id>/transitions {"states": [...], "reason": str | null, "interval_ms": int}`: the transitions as
@@ -253,8 +254,6 @@ class Director:
         self.certified: dict[str, int] = {}
         self.loads: dict[str, tuple[int, int]] = {}
         """Device ID -> the load measurement it reports with every heartbeat: CPU use and RAM use in percent."""
-        self.versions: dict[str, int | None] = {}
-        """Device ID -> the runner version it reports on every connection (`report_runner`; None: names none)."""
         self.http = httpx.Client(timeout=30)
         self.context = SimpleNamespace(
             pool=pool, clock=now, config=SimpleNamespace(device_online_seconds=ONLINE_SECONDS)
@@ -346,10 +345,8 @@ class Director:
         cores: bool = True,
         queued: int = 0,
         promised_full: bool = False,
-        version: int | None = runner_version.MINIMUM,
     ) -> str:
-        """A certified platform device; `exclusive` (the default) makes it the first candidate (module docstring);
-        `version` is the runner version it reports (the hub's minimum unless a spec asks for an outdated device)."""
+        """A certified platform device; `exclusive` (the default) makes it the first candidate (module docstring)."""
         identity = Identity.generate()
         device_id = str(uuid7())
         found = invite_format.invite_secrets(invite_format.generate_code())
@@ -382,7 +379,6 @@ class Director:
             self.certified[device_id] = seq
             # the load measurement the device reports with every heartbeat while it is online (`heartbeat`)
             self.loads[device_id] = (CPU_USE_PCT if cpu_use_pct is None else cpu_use_pct, memory_use_pct(free))
-            self.versions[device_id] = version
         for other in earlier:
             self.set_online(other, False)
             self.set_capacity(other, self.capacity(0, 0))
@@ -399,18 +395,17 @@ class Director:
         return device_id
 
     def report_runner(self, device_id: str) -> None:
-        """What the hub stores of the device's runner on a connection (`agent_hub.stream.presence.connect`):
+        """The device's runner as a current runner reports it on a connection, for what decides placement:
 
-        - the runner version it names, through the hub's `runner_version.record`: the version `create_device` was
-          given, else the hub's `MINIMUM` (a current runner, e.g. a device the suite enrolled through the web);
+        - its version, the hub's `MINIMUM`, stored through the hub's `runner_version.record` as
+          `agent_hub.stream.presence.connect` stores the header `Agent-Runner-Version` (KONZEPT E-89: an unknown
+          version is below the minimum); the presence row's `runner_reported` stays false (module docstring);
         - its device class once, while it has none (ADR-1085 D15: a device without a class takes no work): the class
           sold (`agent_hub.vm_size.SOLD`), which a real runner gets from the chip of the first hardware name it reports
           (`agent_hub.device.name_hint.record_name`). The double reports no hardware name, so the web keeps showing its
           devices without a proposed name."""
-        with self.lock:
-            version = self.versions.setdefault(device_id, runner_version.MINIMUM)
         with self.pool.connection() as connection, connection.transaction():
-            runner_version.record(connection, UUID(device_id), runner_version.Reported(version))
+            runner_version.record(connection, UUID(device_id), runner_version.Reported(runner_version.MINIMUM))
             connection.execute(
                 "UPDATE hub.device SET vm_class = %s WHERE id = %s AND vm_class IS NULL", (vm_size.SOLD, device_id)
             )
@@ -708,7 +703,6 @@ def handler(director: Director) -> type[BaseHTTPRequestHandler]:
                 body = self._body()
                 if self.path == "/devices":
                     load = body.get("cpu_use_pct")
-                    version = body.get("runner_version", runner_version.MINIMUM)
                     device = director.create_device(
                         bool(body.get("online", True)),
                         int(body.get("pool_ready", 0)),
@@ -717,7 +711,6 @@ def handler(director: Director) -> type[BaseHTTPRequestHandler]:
                         cores=bool(body.get("cores", True)),
                         queued=int(body.get("queued", 0)),
                         promised_full=bool(body.get("promised_full", False)),
-                        version=None if version is None else int(version),
                     )
                     return self._send(200, {"device_id": device})
                 if (match := ONLINE_RE.match(self.path)) is not None:
