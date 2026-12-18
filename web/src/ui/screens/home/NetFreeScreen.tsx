@@ -4,7 +4,8 @@
 // im Verlauf als diagramm ebenfalls. das was heute auf der startseite ist kann weg") and the overview of the tasks
 // without a single task (owner, 2026-12-15, ADR-1189 sections 9 and 10):
 //
-// - the heading "Home" for screen readers only (`sr-only`): the page shows no heading of its own;
+// - the design's head "Home" and the organization card with the five task states as its tiles (`OrgCard.tsx`, the
+//   prototype's Home);
 // - one compact row (`home.netfree.chart.head`, wrapping where the width ends): the figure "Net free (DFX Workspace)",
 //   the hub's headline in the percentage of the locale (`useFreeFigure`), beside the range and the preview;
 // - below it "Net free over time", the course with the preview's sentences and the legend (`NetFreeChart` in its
@@ -37,7 +38,7 @@ import { Disclosure } from '../../calm/Disclosure';
 import { Overview } from '../../calm/Overview';
 import { useChartCode } from '../../charts/Chart';
 import { newTaskTarget } from '../../../core/tasks/send';
-import { useOrgView } from '../tasks/hooks';
+import { useDirectory, useOrgView } from '../tasks/hooks';
 import { SubscriptionsLoadState } from '../../subscriptions/LoadState';
 import { NetFreeChart, useFreeFigure, useSubscriptionsRead } from '../../subscriptions/NetFree';
 import { useTexts } from '../../subscriptions/texts';
@@ -45,7 +46,8 @@ import { useStore } from '../../hooks/useStore';
 import { useAppEnv } from '../../shell/context';
 import { StartDeviceCapacity } from '../monitoring/StartDeviceCapacity';
 import { NetFreeTasks } from './NetFreeTasks';
-import { PAGE } from '../../calm/Page';
+import { PAGE, PageHead } from '../../calm/Page';
+import { OrgCard } from './OrgCard';
 
 export function HomeNetFreeScreen() {
   const { org } = useParams() as { readonly org: string };
@@ -62,6 +64,7 @@ export function HomeNetFreeScreen() {
   const free = useFreeFigure();
   // the organization and the user, for the workgroup of "New task" (`?new=1`)
   const view = useOrgView(org);
+  const directory = useDirectory(org, view.state !== null);
   // the chart's code is read beside its data, not after it (06-web.md section 12.2a), as on "My subscriptions"
   useChartCode();
   // an address of the situation view of before (a bookmark, a link) leads to the list it named: a situation to its
@@ -83,8 +86,11 @@ export function HomeNetFreeScreen() {
     counts === null ? null : <Overview inline figures={[free(counts.workspace)]} testId="home.netfree.overview" />;
   return (
     <main className={PAGE} data-testid="home.netfree">
-      {/* the page's name for screen readers (one heading of level 1 per page); seen, the page needs none */}
-      <h1 className="sr-only">{t('home.nav')}</h1>
+      {/* the design's head (the prototype's Home): the page's name, then the organization with its task states */}
+      <PageHead title={t('home.nav')} testId="home.head" />
+      {view.state !== null && view.userId !== null && (
+        <OrgCard org={org} state={view.state} userId={view.userId} directory={directory} />
+      )}
       {devices && (page === null || page.entries.size === 0) && (
         <h2 className="text-lg font-semibold" data-testid="home.netfree.heading">
           {t('subscriptions.start.heading')}

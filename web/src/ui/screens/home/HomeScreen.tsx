@@ -63,7 +63,8 @@ import { ElsewhereList, type GroupBy, Overview, TileHint, tileHint, tileScope, u
 import { PeopleView } from './people/PeopleView';
 import { SubscriptionRequests } from '../../subscriptions/SubscriptionRequests';
 import { useSubscriptions, useSummary } from '../../subscriptions/useSubscriptions';
-import { PAGE } from '../../calm/Page';
+import { PAGE, PageHead } from '../../calm/Page';
+import { OrgCard } from './OrgCard';
 
 /** The most subscriptions that need their owner the landing page shows above the tasks of "Needs a decision". */
 export const REQUESTS_LIMIT = 3;
@@ -216,6 +217,17 @@ export function HomeScreen() {
   );
   return (
     <main className={PAGE} data-testid="home.screen">
+      {/* the design's head: "Home" (06-web.md section 12.3a) */}
+      <PageHead title={t('home.nav')} testId="home.head" />
+      {/* "New task" right below the head, reachable without scrolling (ADR-796 C2: the composer with its model,
+          device and attachment controls is a third of a screen): one control that opens it; it stands open while the
+          organization has no task yet, and stays open for a person who used the composer meanwhile (`used`) until they
+          close it; `?new=1` names it in the address */}
+      <Disclosure summary={t('attention.new')} defaultOpen={empty || used} urlKey="new" testId="home.new">
+        {compose}
+      </Disclosure>
+      {/* the organization with the five task states as its tiles (the prototype's Home) */}
+      <OrgCard org={org} state={state} userId={userId} directory={directory} />
       <Overview
         org={org}
         show={show}
@@ -225,7 +237,7 @@ export function HomeScreen() {
         requests={requests}
         links={
           <Link
-            className="flex min-h-11 items-center text-sm text-blue-800 underline"
+            className="flex min-h-11 items-center text-sm text-blue-800 hover:underline"
             to="/subscriptions"
             data-testid="home.subscriptions"
           >
@@ -233,13 +245,6 @@ export function HomeScreen() {
           </Link>
         }
       />
-      {/* "New task" right below the summary, reachable without scrolling (ADR-796 C2: the composer with its model,
-          device and attachment controls is a third of a screen): one control that opens it; it stands open while the
-          organization has no task yet, and stays open for a person who used the composer meanwhile (`used`) until they
-          close it; `?new=1` names it in the address */}
-      <Disclosure summary={t('attention.new')} defaultOpen={empty || used} urlKey="new" testId="home.new">
-        {compose}
-      </Disclosure>
       {by === 'person' ? (
         // the first ten people; all of them on their sub-page (C3, C4)
         <PeopleView

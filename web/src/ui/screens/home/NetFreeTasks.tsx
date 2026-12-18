@@ -15,12 +15,11 @@
 // Every number is the hub's, from the route the page of before read for its tiles (`GET /v1/me/attention/summary`,
 // `useAcross`, kept current as there), shown by `tileCount` as there: "Needs a decision" with the hub's number of the
 // user's subscriptions that need their owner (`subscription_requests`); nothing is counted in the browser.
-import { useId } from 'react';
 import { Link } from 'react-router-dom';
 import { type Tile, tileCount } from '../../../core/attention/tiles';
 import { formatNumber } from '../../../core/i18n';
 import { Disclosure } from '../../calm/Disclosure';
-import { Overview as CalmOverview, OVERVIEW_FIGURES } from '../../calm/Overview';
+import { OVERVIEW_FIGURES } from '../../calm/Overview';
 import { useI18n } from '../../i18n';
 import { MORE_TILES, MoreTiles, SUMMARY_TILES, useAcross } from './Overview';
 
@@ -49,38 +48,32 @@ function TileLink({ org, name, count }: { readonly org: string; readonly name: T
   );
 }
 
+/**
+ * The situations below the organization card of the start page of net free (the card shows the five task states,
+ * `OrgCard.tsx`, owner 2026-12-18): every situation with the hub's number behind the one quiet control "More
+ * situations", each number the link to its sub-page - none is left out.
+ */
 export function NetFreeTasks({ org }: { readonly org: string }) {
   const { t, locale } = useI18n();
-  const titleId = useId();
   const across = useAcross();
   const counts = across?.total ?? null;
   const requests = across?.subscription_requests ?? 0;
   const link = (name: Tile) => <TileLink org={org} name={name} count={tileCount(name, counts, requests)} />;
   return (
-    <section className="flex min-w-0 flex-col gap-2" aria-labelledby={titleId} data-testid="home.netfree.tasks">
-      <div className="flex min-w-0 flex-wrap items-baseline gap-x-4">
-        <h2 id={titleId} className="text-lg font-semibold">
-          {t('attention.overview.label')}
-        </h2>
-        <p
-          className="text-sm text-gray-700"
-          data-testid="home.netfree.tasks.total"
-          data-count={counts?.open_total ?? ''}
-        >
-          {counts === null
-            ? t('attention.overview.scope')
-            : t('attention.overview.total', { count: formatNumber(counts.open_total, locale) })}
-        </p>
-      </div>
-      <CalmOverview
-        testId="home.netfree.tasks.overview"
-        figures={START_TILES.map((name) => ({ id: name, label: t(`attention.overview.${name}`), value: link(name) }))}
-      />
-      <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
-        <Disclosure inline summary={t('attention.overview.more')} testId="home.netfree.tasks.more">
-          <MoreTiles tiles={START_MORE} value={link} />
-        </Disclosure>
-      </div>
+    <section
+      className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1"
+      aria-label={t('attention.overview.label')}
+      data-testid="home.netfree.tasks"
+    >
+      <Disclosure inline summary={t('attention.overview.more')} testId="home.netfree.tasks.more">
+        <MoreTiles tiles={[...START_TILES, ...START_MORE]} value={link} />
+      </Disclosure>
+      {/* the hub's number of every open task over every organization of the user (HOME-TOTALS) */}
+      <p className="text-sm text-gray-600" data-testid="home.netfree.tasks.total" data-count={counts?.open_total ?? ''}>
+        {counts === null
+          ? t('attention.overview.scope')
+          : t('attention.overview.total', { count: formatNumber(counts.open_total, locale) })}
+      </p>
     </section>
   );
 }

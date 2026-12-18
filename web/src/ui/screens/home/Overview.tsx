@@ -18,7 +18,7 @@
 import { type ReactNode, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { refreshAcross } from '../../../core/attention/load';
-import { TILE_FIELD, TILES, type Tile, tileCount, tileSplit } from '../../../core/attention/tiles';
+import { FIRST_TILE, TILE_FIELD, TILES, type Tile, tileCount, tileSplit } from '../../../core/attention/tiles';
 import { formatNumber, type I18n } from '../../../core/i18n';
 import type { AttentionAcross, AttentionSummary } from '../../../core/store/slices/attention';
 import { orgEntry } from '../../../core/store/slices/orgs';
@@ -27,7 +27,6 @@ import { workManagementOn } from '../../../core/work/features';
 import { useLiveReload } from '../../hooks/useLiveReload';
 import { useStore } from '../../hooks/useStore';
 import { Disclosure } from '../../calm/Disclosure';
-import { Overview as CalmOverview } from '../../calm/Overview';
 import { useI18n } from '../../i18n';
 import { ToggleGroup } from '../../responsive/ToggleGroup';
 import { useAppEnv } from '../../shell/context';
@@ -68,6 +67,8 @@ function GroupSwitch({ by, onChange }: { readonly by: GroupBy; readonly onChange
 export const SUMMARY_TILES: readonly Tile[] = ['answer', 'person', 'merge', 'decision', 'stuck', 'result'];
 /** The other situations and "Finished today": behind the quiet control "More situations", none is removed. */
 export const MORE_TILES: readonly Tile[] = TILES.filter((name) => !SUMMARY_TILES.includes(name));
+/** Every situation and "Finished today" behind "More situations" of Home, the ones that need a person first. */
+const ALL_TILES: readonly Tile[] = [...SUMMARY_TILES, ...MORE_TILES];
 
 interface TileProps {
   readonly name: Tile;
@@ -246,6 +247,13 @@ export function ElsewhereList({
   );
 }
 
+/**
+ * The situations of the start page below its organization card (the DFX Work design shows the five task states as the
+ * card's tiles, `OrgCard.tsx`; owner 2026-12-18): one quiet line with the switch "By situation | By person", every
+ * situation with the hub's number behind "Situations" (each number the switch of the list below, open while one is
+ * shown), the link to the open tasks by responsible person while the hub has work management on and the page's
+ * further links. Nothing of the summary of before is removed: its six figures stand behind the same control.
+ */
 export function Overview({ org, show, onShow, by, onBy, requests = 0, links }: OverviewProps) {
   const { app } = useAppEnv();
   const { t, locale } = useI18n();
@@ -255,66 +263,46 @@ export function Overview({ org, show, onShow, by, onBy, requests = 0, links }: O
   const pressed = (name: Tile) => by === 'situation' && show === name;
   const countOf = (name: Tile): number | null => tileCount(name, counts, requests);
   const tile = (name: Tile): TileProps => ({ name, count: countOf(name), pressed: pressed(name), onShow });
+  // "More situations" stands open while a situation other than the first one is shown
+  const opened = by === 'situation' && show !== FIRST_TILE;
   return (
-    <section className="flex flex-col gap-4" aria-labelledby="home-overview-title" data-testid="overview">
-      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-        <div className="flex flex-col">
-          <h1 id="home-overview-title" className="text-[26px] leading-8 font-bold tracking-tight">
-            {t('attention.overview.label')}
-          </h1>
-          <p className="text-sm text-gray-700" data-testid="overview.total" data-count={counts?.open_total ?? ''}>
-            {counts === null
-              ? t('attention.overview.scope')
-              : t('attention.overview.total', { count: formatNumber(counts.open_total, locale) })}
-          </p>
-        </div>
-        <div className="flex min-w-0 flex-wrap items-start gap-x-4">
-          {/* the task dashboard with every task of every organization, one click away (ADR-108) */}
-          <Link
-            className="flex min-h-11 items-center text-sm text-blue-800 underline"
-            to={`/o/${encodeURIComponent(org)}/tasks`}
-            data-testid="home.dashboard"
-          >
-            {t('home.dashboard')}
-          </Link>
-          {/* the same dashboard grouped by responsible person with only the open tasks (06-web.md section 5.1a) */}
-          {people && (
-            <Link
-              className="flex min-h-11 items-center text-sm text-blue-800 underline"
-              to={`/o/${encodeURIComponent(org)}/tasks/all?group=${PERSON}`}
-              data-testid="home.dashboard.people"
-            >
-              {t('home.dashboard.people')}
-            </Link>
-          )}
-          {links}
-        </div>
-      </div>
-      {/* the summary (ADR-796 C14): the six situations that need a person, each number the switch of its list; the
-          other situations and "Finished today" behind one quiet control, open while one of them is shown */}
-      <div data-testid="overview.counts">
-        <CalmOverview
-          testId="overview.open"
-          figures={SUMMARY_TILES.map((name) => ({
-            id: name,
-            label: t(`attention.overview.${name}`),
-            // what the situation means stands below the heading of its list once it is chosen (`HomeScreen`), not
-            // six times in the summary
-            value: <TileCount {...tile(name)} />,
-          }))}
-        />
-      </div>
-      <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
+    <section className="flex min-w-0 flex-col gap-2" aria-label={t('attention.overview.label')} data-testid="overview">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1" data-testid="overview.counts">
         <GroupSwitch by={by} onChange={onBy} />
         <Disclosure
-          key={String(MORE_TILES.some(pressed))}
+          key={String(opened)}
           inline
           summary={t('attention.overview.more')}
-          defaultOpen={MORE_TILES.some(pressed)}
+          defaultOpen={opened}
           testId="overview.more"
         >
-          <MoreTiles value={(name) => <TileCount {...tile(name)} />} />
+          <MoreTiles tiles={ALL_TILES} value={(name) => <TileCount {...tile(name)} />} />
         </Disclosure>
+        {/* the hub's number of every open task over every organization of the user (HOME-TOTALS) */}
+        <p className="text-sm text-gray-600" data-testid="overview.total" data-count={counts?.open_total ?? ''}>
+          {counts === null
+            ? t('attention.overview.scope')
+            : t('attention.overview.total', { count: formatNumber(counts.open_total, locale) })}
+        </p>
+        {/* the task dashboard with every task of every organization, one click away (ADR-108) */}
+        <Link
+          className="flex min-h-11 items-center text-sm text-blue-800 hover:underline"
+          to={`/o/${encodeURIComponent(org)}/tasks`}
+          data-testid="home.dashboard"
+        >
+          {t('home.all-tasks')}
+        </Link>
+        {/* the same dashboard grouped by responsible person with only the open tasks (06-web.md section 5.1a) */}
+        {people && (
+          <Link
+            className="flex min-h-11 items-center text-sm text-blue-800 hover:underline"
+            to={`/o/${encodeURIComponent(org)}/tasks/all?group=${PERSON}`}
+            data-testid="home.dashboard.people"
+          >
+            {t('home.dashboard.people')}
+          </Link>
+        )}
+        {links}
       </div>
       {/* the other organizations whose tasks the numbers count: a detail of the summary (C6); by person (the list shows
           the people of this org) named for the open tasks */}

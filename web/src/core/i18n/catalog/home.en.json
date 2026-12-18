@@ -24,5 +24,11 @@
   "prompt.placeholder": "Describe the task or ask a question – every request becomes a task.",
   "send": "Send",
   "offline": "Offline",
-  "send.shortcut": "Ctrl/⌘ + Enter"
+  "send.shortcut": "Ctrl/⌘ + Enter",
+  "org.card": "Organization {name}",
+  "org.open": "{count} open",
+  "org.members": "Members",
+  "org.tiles": "Show the tasks of one state",
+  "org.clear": "Clear",
+  "org.empty": "No task in this state."
 }

@@ -358,22 +358,29 @@ describe('the start page of net free', () => {
     expect(screen.queryByTestId('subscriptions.rows')).toBeNull();
     for (const gone of ['overview', 'home.new', 'attention.compose', 'agents.switch', 'home.subscriptions'])
       expect(screen.queryByTestId(gone)).toBeNull();
-    // the links of the page: the numbers of the five situations of the summary, each to its sub-page, and nothing else
-    const links = [...page.querySelectorAll('a')];
-    expect(links.map((link) => link.getAttribute('href'))).toEqual(
-      SUMMARY_TILES.slice(0, 5).map((tile) => `/o/${t.org}/situation?show=${tile}`),
-    );
+    // the links of the page: the members of the organization card, and the numbers of the situations behind "More
+    // situations", each to its sub-page - nothing else
+    const links = () => [...page.querySelectorAll('a')].map((link) => link.getAttribute('href'));
+    expect(links()).toEqual([`/o/${t.org}/members`]);
+    fireEvent.click(screen.getByTestId('home.netfree.tasks.more.toggle'));
+    expect(links()).toEqual([
+      `/o/${t.org}/members`,
+      ...[...SUMMARY_TILES.slice(0, 5), ...START_MORE].map((tile) => `/o/${t.org}/situation?show=${tile}`),
+    ]);
     // "My subscriptions" shows the same text of the same answer
     const shown = free.textContent;
     await act(() => router.navigate('/subscriptions'));
     // the same characters, the narrow space of the locale included
     expect((await screen.findByTestId('subscriptions.overview.figure.free')).textContent).toBe(shown);
-    // the reads: those of "My subscriptions" and the counters of the situation view of before, no other route
+    // the reads: those of "My subscriptions", the counters of the situation view of before and the counters of the
+    // organization card (the five task states), no other route
     const reads = t.client.calls.map((call) => call.target.split('?')[0]!);
+    const counts = `/v1/orgs/${t.org}/tasks/counts`;
     expect(reads.filter((read) => read.startsWith('/v1/orgs/') || read.includes('/attention'))).toEqual(
-      reads.filter((read) => read === ACROSS_PATH),
+      reads.filter((read) => read === ACROSS_PATH || read === counts),
     );
     expect(reads).toContain(ACROSS_PATH);
+    expect(reads).toContain(counts);
   });
 
   it('gives the chart its range, its preview, its data table and keyboard as on "My subscriptions"', async () => {
@@ -527,43 +534,36 @@ describe('the start page of net free as the owner tidied it up (2026-12-15)', ()
     const t = await world();
     start(t);
     const tasks = await screen.findByTestId('home.netfree.tasks');
-    expect(within(tasks).getByRole('heading', { level: 2 })).toHaveTextContent(/^All tasks$/);
     expect(tasks).toHaveAccessibleName('All tasks');
+    // the organization card of the DFX Work design stands above the situations: its tiles are the five task states
+    expect(screen.getByTestId('home.org-card')).toBeInTheDocument();
     await waitFor(() =>
       expect(screen.getByTestId('home.netfree.tasks.total')).toHaveTextContent(
         /^45 open – across all your organizations and workgroups$/,
       ),
     );
-    // the first five situations that need a person, in the order of the page of before, each the hub's number of its
-    // situation: with the figure of net free the page opens with six figures (C14), "Result ready" is none of them
-    const figures = screen.getByTestId('home.netfree.tasks.overview.figures');
-    expect([...figures.children].map((found) => found.getAttribute('data-testid'))).toEqual(
-      ['answer', 'person', 'merge', 'decision', 'stuck'].map((name) => `home.netfree.tasks.overview.figure.${name}`),
-    );
+    // the one figure of the page is net free; the situations stand behind one closed control, the ones that need a
+    // person first, each the hub's number of its situation as the link to its sub-page: none is left out
     const shownFigures = screen.getByTestId('home.netfree').querySelectorAll('dl > [data-testid*=".figure."]');
     expect([...shownFigures].map((found) => found.getAttribute('data-testid'))).toEqual([
       'home.netfree.overview.figure.free',
-      ...START_TILES.map((name) => `home.netfree.tasks.overview.figure.${name}`),
     ]);
-    expect(screen.queryByTestId('home.netfree.tasks.overview.figure.result')).toBeNull();
-    expect(screen.getByTestId('home.netfree').querySelector('[data-tile="result"]')).toBeNull();
-    for (const name of START_TILES) {
-      const link = within(screen.getByTestId(`home.netfree.tasks.overview.figure.${name}`)).getByRole('link');
-      expect(link).toHaveTextContent(new RegExp(`^${SHOWN[name]}$`));
-      expect(link).toHaveAttribute('href', `/o/${t.org}/situation?show=${name}`);
-    }
-    // "Needs a decision" counts the hub's subscriptions that need their owner, as the tile of before did; a screen
-    // reader hears the situation with its number
-    expect(screen.getByRole('link', { name: 'Needs a decision: 6' })).toBeInTheDocument();
-    // "Result ready" first, then the other situations and "Finished today" behind one closed control, as there
     expect(screen.getByTestId('home.netfree.tasks.more')).toHaveAttribute('data-open', 'false');
     fireEvent.click(screen.getByTestId('home.netfree.tasks.more.toggle'));
     const more = within(screen.getByTestId('home.netfree.tasks.more.panel')).getAllByTestId('home.netfree.tasks.link');
     expect(more.map((link) => [link.dataset.tile, link.textContent])).toEqual(
-      ['result', ...MORE_TILES].map((name) => [name, SHOWN[name]]),
+      [...START_TILES, 'result', ...MORE_TILES].map((name) => [name, SHOWN[name]]),
     );
+    for (const name of START_TILES)
+      expect(more.find((link) => link.dataset.tile === name)).toHaveAttribute(
+        'href',
+        `/o/${t.org}/situation?show=${name}`,
+      );
+    // "Needs a decision" counts the hub's subscriptions that need their owner, as the tile of before did; a screen
+    // reader hears the situation with its number
+    expect(screen.getByRole('link', { name: 'Needs a decision: 6' })).toBeInTheDocument();
     expect(START_MORE).toEqual(['result', ...MORE_TILES]);
-    expect(within(screen.getByTestId('home.netfree.tasks.more.panel')).getAllByRole('listitem')[0]).toHaveTextContent(
+    expect(within(screen.getByTestId('home.netfree.tasks.more.panel')).getAllByRole('listitem')[5]).toHaveTextContent(
       /^7Result ready/,
     );
     expect(screen.getByRole('link', { name: 'Result ready: 7' })).toHaveAttribute(
@@ -591,6 +591,7 @@ describe('the start page of net free as the owner tidied it up (2026-12-15)', ()
       /^Across all your organizations and workgroups$/,
     );
     expect(screen.getByTestId('home.netfree.tasks.total')).toHaveAttribute('data-count', '');
+    fireEvent.click(screen.getByTestId('home.netfree.tasks.more.toggle'));
     for (const link of screen.getAllByTestId('home.netfree.tasks.link')) {
       expect(link).toHaveTextContent(/^–$/);
       expect(link).toHaveAttribute('data-count', '');
@@ -614,13 +615,14 @@ describe('the start page of net free as the owner tidied it up (2026-12-15)', ()
     );
   });
 
-  it('names the page for screen readers only and has no link to "My subscriptions"', async () => {
+  it('names the page in the head of the design and has no link to "My subscriptions"', async () => {
     const t = await world();
     start(t, 'de');
     await screen.findByTestId('home.netfree.overview.figure.free');
     const heading = screen.getByRole('heading', { level: 1 });
     expect(heading).toHaveTextContent(/^Start$/);
-    expect(heading).toHaveClass('sr-only');
+    expect(heading).not.toHaveClass('sr-only');
+    expect(heading).toBe(screen.getByTestId('home.head.title'));
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
     expect(screen.queryByTestId('home.netfree.subscriptions')).toBeNull();
     expect(screen.queryByText('Zu deinen KI-Abos')).toBeNull();
@@ -761,13 +763,13 @@ describe('the switch of the start page', () => {
     // the page of before as it was: its overview with the tiles as switches, its heading in sight, its link to "My
     // subscriptions", and none of the start page of net free
     expect(await screen.findByTestId('overview')).toBeInTheDocument();
+    // the organization card of the design, then the situations as switches behind "More situations", "Result ready"
+    // among them
+    expect(screen.getByTestId('home.org-card')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('overview.more.toggle'));
     expect(screen.getByTestId('overview.count.answer').tagName).toBe('BUTTON');
-    // its six tiles, "Result ready" among them
-    expect(
-      [...screen.getByTestId('overview.open.figures').children].map((found) => found.getAttribute('data-testid')),
-    ).toEqual(SUMMARY_TILES.map((name) => `overview.open.figure.${name}`));
     expect(screen.getByTestId('overview.count.result').tagName).toBe('BUTTON');
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^All tasks$/);
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Home$/);
     expect(screen.getByRole('heading', { level: 1 })).not.toHaveClass('sr-only');
     expect(screen.getByTestId('home.subscriptions')).toHaveAttribute('href', '/subscriptions');
     expect(screen.queryByTestId('home.netfree.tasks')).toBeNull();

@@ -686,7 +686,8 @@ describe('task list and home', () => {
     expect(screen.getAllByTestId('tasks.row')[0]!.querySelector('a button')).toBeNull();
     // the landing page shows the first rows only, without paging and without filters: those are the sub-page's
     expect(within(screen.getByTestId('tasks.list')).getAllByTestId('tasks.row')).toHaveLength(2);
-    expect(screen.getByTestId('tasks.list')).toHaveAttribute('data-calm-list');
+    // the first rows are the design's card table: its body is the bounded list of the landing page
+    expect(screen.getByTestId('tasks.list').querySelector('tbody')).toHaveAttribute('data-calm-list');
     expect(screen.queryByTestId('tasks.more')).toBeNull();
     expect(screen.queryByTestId('calm.filter')).toBeNull();
     await act(() => router.navigate(`${base_}/all`));
@@ -697,9 +698,9 @@ describe('task list and home', () => {
     fireEvent.click(screen.getByTestId('tasks.more'));
     await waitFor(() => expect(screen.getAllByTestId('tasks.row')).toHaveLength(3));
     const last = screen.getAllByTestId('tasks.row')[2]!;
-    // a row without the hub's attention record shows loading: the client never guesses a state
-    expect(last.querySelector('[data-testid="tasks.row.state"]')).toHaveTextContent('Loading…');
-    expect(last.querySelector('[data-testid="tasks.row.state"]')).toHaveAttribute('data-situation', '');
+    // a row without the hub's task state shows none: the client never guesses a state
+    expect(last.querySelector('[data-testid="tasks.row.state"]')).toHaveTextContent(/^$/);
+    expect(last.querySelector('[data-testid="tasks.row.state"]')).toHaveAttribute('data-work-state', '');
     expect(last.querySelector('[data-testid="tasks.row.owner"]')).toHaveTextContent('Member');
     expect(screen.queryByTestId('tasks.more')).toBeNull();
     act(() =>

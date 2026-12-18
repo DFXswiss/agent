@@ -167,6 +167,7 @@ const ROWS: Readonly<Record<string, string>> = {
 const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; readonly reason: string }>> = {
   TaskTable: {
     modules: [
+      'src/ui/screens/home/OrgCard.tsx',
       'src/ui/screens/tasks/OverviewScreen.tsx',
       'src/ui/screens/tasks/TaskListScreen.tsx',
       'src/ui/screens/tasks/TasksLandingScreen.tsx',
@@ -174,7 +175,8 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
     reason:
       'the page "All tasks" and its scope of one workgroup – one navigation entry (`tasks`, `also`); each as a ' +
       'landing page with the first ten rows and the sub-page of the full list (ADR-796: the overview is the ' +
-      'beginning of the list, not a second form of it)',
+      'beginning of the list, not a second form of it); on Home the tasks of the task state whose tile is pressed ' +
+      '(the organization card of the DFX Work design: the same list under the hub filter `work_state`)',
   },
   AttentionGroup: {
     modules: [
@@ -255,6 +257,14 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'the course of net free over time on "My subscriptions" and, by the owner\'s order of 2026-12-14, on the start ' +
       'page while the hub has `start_net_free` on (ADR-1189): one component with the same reads and figures, the ' +
       'start page shows nothing else of the subscriptions (in the compact form, without the milestones)',
+  },
+  // the organization card of Home in the DFX Work design (`screens/home/OrgCard.tsx`)
+  OrgCard: {
+    modules: ['src/ui/screens/home/HomeScreen.tsx', 'src/ui/screens/home/NetFreeScreen.tsx'],
+    reason:
+      'the organization with the five task states as its tiles (the prototype of DFX Work): on the start page of ' +
+      'either form the hub switch chooses (`start_net_free`, ADR-1189) - one component with the same counters, never ' +
+      'both at once',
   },
   ElsewhereList: {
     modules: [
@@ -559,6 +569,7 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   // without a main session (TASK-GLANCE)
   '?tab=details': [
     'src/ui/screens/tasks/TableView.tsx',
+    'src/ui/screens/tasks/TaskCardTable.tsx',
     'src/ui/screens/tasks/TaskItem.tsx',
     'src/ui/screens/task/glance/TaskGlance.tsx',
   ],

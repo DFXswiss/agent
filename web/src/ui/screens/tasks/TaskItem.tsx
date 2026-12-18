@@ -47,7 +47,7 @@ import { MonitorChip } from '../../monitors/parts';
 import { knownPersonName } from '../../names/names';
 import { sameTitle, useOwner, useTitle } from './hooks';
 import { StatusBadge, UrgencyBadge } from './tickets';
-import { StatusMark } from './StatusMark';
+import { WorkStateWord } from './WorkStateLabel';
 import { useWorkOn } from '../../work/hooks';
 import { TaskKey, useTaskLabel } from '../../work/TaskName';
 import { TicketParts } from '../../work/TicketParts';
@@ -92,7 +92,16 @@ const OVERVIEW_CELL =
  * sessions ("not measured" for a CPU or memory never measured, never 0); nothing for a row without them. It stands
  * below the row's link: a control never stands inside a link.
  */
-function RowFigures({ row, order }: { readonly row: TaskRow; readonly order: Figure }) {
+function RowFigures({
+  row,
+  order,
+  inset = true,
+}: {
+  readonly row: TaskRow;
+  readonly order: Figure;
+  /** Below a row (the default) the line has the row's inset; in a cell (`RowFacts`) the cell's. */
+  readonly inset?: boolean;
+}) {
   const { t, locale } = useI18n();
   const figures = rowFigures(row.consumption);
   if (figures === null) return null;
@@ -109,7 +118,7 @@ function RowFigures({ row, order }: { readonly row: TaskRow; readonly order: Fig
   };
   return (
     <div
-      className="flex min-w-0 flex-wrap items-center gap-x-4 px-4 text-xs text-gray-700"
+      className={`flex min-w-0 flex-wrap items-center gap-x-4 text-xs text-gray-700${inset ? ' px-4' : ''}`}
       data-testid="tasks.row.consumption"
       data-order={order}
     >
@@ -130,7 +139,7 @@ function RowFigures({ row, order }: { readonly row: TaskRow; readonly order: Fig
 
 /** The sealed title states shared by list rows and board cards; while work management is on the task's key (or handle)
  *  stands before it (`TaskKey`, ADR-906 section 2; WM-06). */
-function TaskTitle({
+export function TaskTitle({
   title,
   overview,
   row,
@@ -208,7 +217,34 @@ export const ROW_AGENT: AgentNameIds = {
   handle: 'tasks.row.agent.handle',
 };
 
-const NO_PR = 'rounded bg-red-100 px-2 text-xs text-red-900';
+/** "No PR" in words (the DFX Work design shows no pills, 06-web.md section 12.3a). */
+const NO_PR = 'text-xs font-medium text-gray-900';
+
+/**
+ * The state of a row's task in the five words of the DFX Work design with its ring (`WorkStateWord`): the hub's
+ * `work_state` of the task's attention record, which the list selected once for the row (`item.attention`, the record
+ * `selectWorkState` reads); empty while the hub names none - the client derives no state. `label` names the cell on a
+ * phone card of the overview.
+ */
+export function RowState({ item, label }: { readonly item: TaskItemData; readonly label?: string }) {
+  const state = item.attention?.work_state ?? null;
+  return (
+    <span
+      className={
+        label === undefined
+          ? 'inline-flex min-h-8 items-center'
+          : 'flex min-h-11 min-w-0 items-center before:mr-auto before:shrink-0 before:text-xs before:font-normal before:text-gray-600 before:content-[attr(data-label)] md:inline-flex md:min-h-0 md:before:content-none'
+      }
+      data-testid="tasks.row.state"
+      data-state={item.row.state}
+      data-work-state={state ?? ''}
+      data-agent={item.attention?.agent_state ?? ''}
+      data-label={label}
+    >
+      {state !== null && <WorkStateWord state={state} />}
+    </span>
+  );
+}
 
 /** What "No PR" means for the row and since when, once the row's clock reached the hub's time; null before that and
  *  for a row the hub names no time for. */
@@ -255,6 +291,76 @@ function Activity({ item }: { readonly item: TaskItemData }) {
 }
 
 /**
+ * One wrapping line of what the task is besides its title: the agent's handle (its name only when a person gave it
+ * one), the working modes, the ticket fields in words and the badges; "No PR" as plain text where the line stands
+ * outside a link (`link` false), else below the row's link (`NoPr`). A card of the start page (`card`) leaves out the
+ * ticket status.
+ */
+function FactsLine({
+  item,
+  agentIds = ROW_AGENT,
+  card = false,
+  link = false,
+}: {
+  readonly item: TaskItemData;
+  readonly agentIds?: AgentNameIds;
+  readonly card?: boolean;
+  readonly link?: boolean;
+}) {
+  const { t } = useI18n();
+  const { row, assignee = null, topic = null } = item;
+  const noPr = useNoPr(item);
+  // work management on: the key or handle of the task (null while off; `TaskKey` shows it before the title)
+  const label = useTaskLabel(row);
+  const topicChip = topic !== null && (
+    <span className="text-xs text-gray-700" data-testid="tasks.row.topic" data-topic={row.topic_id}>
+      {t('tickets.row.topic', { name: topic })}
+    </span>
+  );
+  return (
+    <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+      <AgentName
+        row={row}
+        ids={agentIds}
+        className="text-sm text-gray-700"
+        titled
+        handle={label === null || label.kind !== 'handle'}
+      />
+      <ModeChips row={row} testId="tasks.row.modes" />
+      <MonitorChip row={row} testId="tasks.row.monitor" />
+      {label !== null ? (
+        // work management (ADR-906 section 10; WM-06): the ticket parts beside the agent's status mark
+        <TicketParts row={row} person={assignee} status={!card} testId="tasks.row.ticket">
+          {topicChip}
+        </TicketParts>
+      ) : (
+        <span className="contents" data-testid="tasks.row.ticket">
+          {!card && <StatusBadge row={row} testId="tasks.row.status" />}
+          <UrgencyBadge row={row} testId="tasks.row.urgency" />
+          {assignee !== null && (
+            <span className="text-xs text-gray-700" data-testid="tasks.row.person" data-person={row.assignee_id}>
+              {t('tickets.row.person', { name: assignee })}
+            </span>
+          )}
+          {topicChip}
+        </span>
+      )}
+      <AnalysisBadge row={row} testId="tasks.row.analysis" />
+      {!link && noPr !== null && (
+        <>
+          <span className={`self-start ${NO_PR}`} data-testid="tasks.row.no_pr">
+            {t('tasks.no-pr')}
+          </span>
+          <span className="text-xs text-gray-700" data-testid="tasks.row.no_pr.text">
+            {noPr}
+          </span>
+        </>
+      )}
+    </span>
+  );
+}
+
+/**
  * The columns of a row (`agentIds`: the test IDs of the agent label). A card of the start page (`card`) leaves out the
  * ticket status and the status mark: it shows its one state itself (`AgentStateLine`, 06-web.md section 4.0).
  */
@@ -275,63 +381,11 @@ function Columns({
   readonly untitled?: boolean;
 }) {
   const { t } = useI18n();
-  const { row, title, owner, workgroup, assignee = null, topic = null } = item;
-  const noPr = useNoPr(item);
-  // work management on: the key or handle of the task (null while off; `TaskKey` shows it before the title)
-  const label = useTaskLabel(row);
-  const topicChip = topic !== null && (
-    <span className="text-xs text-gray-700" data-testid="tasks.row.topic" data-topic={row.topic_id}>
-      {t('tickets.row.topic', { name: topic })}
-    </span>
-  );
-  // The hub situation and its status mark from the task's attention record; loading while the hub has no record.
-  const attention = item.attention;
+  const { row, title, owner, workgroup } = item;
   const titleFacts = (
     <span className="flex min-w-0 flex-col gap-1">
       {!untitled && <TaskTitle title={title} overview={item.overview === true} row={row} />}
-      {/* one wrapping line of what the task is besides its title: the agent's handle (its name only when a person
-          gave it one), the working modes, the ticket fields and the badges */}
-      <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-        <AgentName
-          row={row}
-          ids={agentIds}
-          className="text-sm text-gray-700"
-          titled
-          handle={label === null || label.kind !== 'handle'}
-        />
-        <ModeChips row={row} testId="tasks.row.modes" />
-        <MonitorChip row={row} testId="tasks.row.monitor" />
-        {label !== null ? (
-          // work management (ADR-906 section 10; WM-06): the ticket parts beside the agent's status mark
-          <TicketParts row={row} person={assignee} status={!card} testId="tasks.row.ticket">
-            {topicChip}
-          </TicketParts>
-        ) : (
-          <span className="contents" data-testid="tasks.row.ticket">
-            {!card && <StatusBadge row={row} testId="tasks.row.status" />}
-            <UrgencyBadge row={row} testId="tasks.row.urgency" />
-            {assignee !== null && (
-              <span className="text-xs text-gray-700" data-testid="tasks.row.person" data-person={row.assignee_id}>
-                {t('tickets.row.person', { name: assignee })}
-              </span>
-            )}
-            {topicChip}
-          </span>
-        )}
-        <AnalysisBadge row={row} testId="tasks.row.analysis" />
-        {/* outside a link (the detail of a situation entry) the mark and what it means are plain text; a row that
-            is one link shows them below the link (`NoPr`) */}
-        {!link && noPr !== null && (
-          <>
-            <span className={`self-start ${NO_PR}`} data-testid="tasks.row.no_pr">
-              {t('tasks.no-pr')}
-            </span>
-            <span className="text-xs text-gray-700" data-testid="tasks.row.no_pr.text">
-              {noPr}
-            </span>
-          </>
-        )}
-      </span>
+      <FactsLine item={item} agentIds={agentIds} card={card} link={link} />
     </span>
   );
   const activityCell = link ? null : <Activity item={item} />;
@@ -350,7 +404,7 @@ function Columns({
         >
           {workgroup}
         </span>
-        <StatusMark row={row} attention={attention} testId="tasks.row.state" label={t('tasks.column.status')} />
+        <RowState item={item} label={t('tasks.column.status')} />
         <span
           className={`${OVERVIEW_CELL} text-sm text-gray-700 [overflow-wrap:anywhere]`}
           data-label={ownerLabel}
@@ -377,7 +431,7 @@ function Columns({
             {workgroup}
           </span>
         )}
-        {!card && <StatusMark row={row} attention={attention} testId="tasks.row.state" />}
+        {!card && <RowState item={item} />}
         <span className="min-w-0 text-sm text-gray-700 [overflow-wrap:anywhere]" data-testid="tasks.row.owner">
           {owner ?? t('tasks.owner.unknown')}
         </span>
@@ -434,6 +488,29 @@ export function TaskItem({ item }: RowProps<TaskItemData>) {
   );
 }
 
+/**
+ * What a row of the card table (`TaskCardTable`) says below its title, in quiet words (the DFX Work design: no chips,
+ * no pills): the facts of every task row (`FactsLine`), "No PR" with what it means on a press (C7), and in a list
+ * ordered by a consumption figure that figure (`RowFigures`). The line stands above the row's link (`relative z-[1]`),
+ * so its controls stay reachable.
+ */
+export function RowFacts({ item }: { readonly item: TaskItemData }) {
+  const { t } = useI18n();
+  const noPr = useNoPr(item);
+  const figures = item.figures ?? null;
+  return (
+    <span className="relative z-[1] flex min-w-0 flex-col gap-1 font-normal" data-testid="tasks.row.facts">
+      <FactsLine item={item} link />
+      {noPr !== null && (
+        <Disclosure inline summary={<span className={NO_PR}>{t('tasks.no-pr')}</span>} testId="tasks.row.no_pr">
+          {noPr}
+        </Disclosure>
+      )}
+      {figures !== null && <RowFigures row={item.row} order={figures} inset={false} />}
+    </span>
+  );
+}
+
 /** The ticket parts of a board card while work management is on (ADR-906 section 10; WM-06); nothing while off. */
 function CardTicket({ item }: { readonly item: TaskItemData }) {
   const on = useWorkOn();
@@ -473,7 +550,7 @@ function BoardCard({ item, position, setsize }: BoardCardProps) {
       >
         <TaskTitle title={item.title} overview row={item.row} />
         <span className="min-w-0 text-xs text-gray-600 [overflow-wrap:anywhere]">{item.workgroup}</span>
-        <StatusMark row={item.row} attention={item.attention} />
+        <RowState item={item} />
         <CardTicket item={item} />
         <span className="min-w-0 text-xs text-gray-600 [overflow-wrap:anywhere]">
           {item.owner ?? t('tasks.owner.unknown')}

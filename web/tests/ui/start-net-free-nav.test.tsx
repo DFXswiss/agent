@@ -21,6 +21,7 @@ import { I18nProvider } from '../../src/ui/i18n';
 import { BottomNav } from '../../src/ui/responsive/BottomNav';
 import { HomeSituationScreen } from '../../src/ui/screens/home/HomeScreen';
 import { nav as homeNav } from '../../src/ui/screens/home/nav';
+import { START_TILES } from '../../src/ui/screens/home/NetFreeTasks';
 import { MORE_TILES } from '../../src/ui/screens/home/Overview';
 import { HomePeopleScreen } from '../../src/ui/screens/home/people/PeopleScreen';
 import { StartScreen } from '../../src/ui/screens/home/routes';
@@ -245,6 +246,8 @@ describe('the numbers and the other organizations of the start page', () => {
       return served(body, target);
     });
     const { tasks } = await start(t, 'de');
+    // every situation stands behind "More situations" (the organization card shows the five task states)
+    fireEvent.click(screen.getByTestId('home.netfree.tasks.more.toggle'));
     // unknown counters: the scope, no number
     expect(within(tasks).getByTestId('home.netfree.tasks.total')).toHaveTextContent(
       /^Über alle deine Organizations und Workgroups$/,
@@ -263,7 +266,7 @@ describe('the numbers and the other organizations of the start page', () => {
     // behind "More situations": every other situation, "Finished today" over every organization of the user
     expect(tileLink('done')).toHaveAttribute('data-count', '7');
     expect(tileLink('working')).toHaveAttribute('data-count', '0');
-    // every situation once: the five figures, then "Result ready" and the others behind "More situations"
+    // every situation once: the five that need a person, then "Result ready" and the others
     const order = screen.getAllByTestId('home.netfree.tasks.link').map((node) => node.dataset.tile);
     expect(order).toEqual(['answer', 'person', 'merge', 'decision', 'stuck', 'result', ...MORE_TILES]);
     expect([...order].sort()).toEqual([...TILES].sort());
@@ -303,18 +306,16 @@ describe('what each situation means', () => {
     fireEvent.click(screen.getByTestId('home.netfree.tasks.more.toggle'));
     const items = within(screen.getByTestId('home.netfree.tasks.more.panel')).getAllByRole('listitem');
     // one per situation, the text of the tiles of before (`attention.overview.hint.<tile>`), beside its number
-    const behind = ['result', ...MORE_TILES];
+    // every situation stands behind it (the organization card shows the five task states), those that need a person
+    // first
+    const behind = [...START_TILES, 'result', ...MORE_TILES];
     const en = createI18n('en').t;
     expect(items.map((item) => item.lastElementChild!.textContent)).toEqual(
       behind.map((tile) => en(`attention.overview.hint.${tile}`)),
     );
     const link = tileLink('result');
-    expect(items[0]).toContainElement(link);
+    expect(items[START_TILES.length]).toContainElement(link);
     expect(link).not.toHaveTextContent(en('attention.overview.hint.result'));
-    // the five figures name no hint: what a situation means stands on its sub-page (`home.situation.hint`)
-    expect(screen.getByTestId('home.netfree.tasks.overview.figures')).not.toHaveTextContent(
-      en('attention.overview.hint.decision'),
-    );
     cleanup();
     await start(t, 'de');
     fireEvent.click(screen.getByTestId('home.netfree.tasks.more.toggle'));

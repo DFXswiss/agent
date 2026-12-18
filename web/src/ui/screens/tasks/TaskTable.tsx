@@ -13,6 +13,7 @@ import { formatNumber } from '../../../core/i18n';
 import type { ListId } from '../../../core/lists/ids';
 import type { AttentionRow } from '../../../core/store/slices/attention';
 import { TASK_STATES } from '../../../core/tasks/countdown';
+import { WORK_STATES, type WorkState } from '../../../core/tasks/workStates';
 import { selectCountsSignature } from '../../../core/tasks/counts';
 import { FIGURE_ORDERS, hubDecides, parseFilter } from '../../../core/tasks/filters';
 import { PAGE_SIZE } from '../../../core/tasks/list';
@@ -27,8 +28,8 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useWide } from '../../charts/useWide';
 import type { Figure } from '../../../core/consumption/figures';
-import { OverviewList } from '../../calm/Overview';
-import { type RowAttributes, WindowedList } from '../../lists/WindowedList';
+import { WindowedList } from '../../lists/WindowedList';
+import { TaskCardTable } from './TaskCardTable';
 import { knownPersonName, personName } from '../../names/names';
 import { ToggleGroup } from '../../responsive/ToggleGroup';
 import { topicLabel, useTopicsOf } from './tickets';
@@ -112,6 +113,9 @@ export interface TaskTableProps {
   /** A landing page (ADR-796 C3): only the first `limit` rows, in the overview list of the calm building blocks, with
    *  no window, no "Load more" and no search status; the full list is the sub-page's. */
   readonly limit?: number;
+  /** The card's frame around the table of the layout `list` (default); without it the table stands in a card of the
+   *  caller (the tiles of Home). */
+  readonly card?: boolean;
 }
 
 /**
@@ -382,6 +386,7 @@ export function TaskTable({
   empty,
   layout = 'compact',
   limit,
+  card = true,
 }: TaskTableProps) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
@@ -531,15 +536,7 @@ export function TaskTable({
       {limit !== undefined ? (
         // the first rows of the list on a landing page (ADR-796 C3): no window and no paging, the rest is the sub-page's
         items.length > 0 && (
-          <OverviewList
-            items={items}
-            getKey={taskKey}
-            Row={TaskItem}
-            label={t('tasks.list.label')}
-            limit={limit}
-            rowAttributes={overviewRowAttributes}
-            testId="tasks.list"
-          />
+          <TaskCardTable items={items.slice(0, limit)} showWorkgroup={showWorkgroup} testId="tasks.list" />
         )
       ) : layout === 'board' ? (
         <WindowedList
@@ -578,59 +575,56 @@ export function TaskTable({
             )
           }
         />
-      ) : (
-        <div
-          className={
-            layout === 'list' ? 'md:overflow-hidden md:rounded-lg md:border md:border-gray-200 md:bg-white' : ''
-          }
-        >
-          {layout === 'list' && (
-            <div className="hidden grid-cols-[minmax(0,3fr)_minmax(7rem,1fr)_minmax(10rem,1.35fr)_minmax(7rem,1fr)_minmax(10rem,1.2fr)] gap-4 border-b border-gray-200 bg-gray-50 px-4 py-4 text-xs font-semibold uppercase tracking-wide text-gray-600 md:grid">
-              <span>{t('tasks.column.title')}</span>
-              <span>{t('tasks.column.workgroup')}</span>
-              <span>{t('tasks.column.status')}</span>
-              <span>{t('tasks.column.owner')}</span>
-              <span>{t('tasks.column.activity')}</span>
-            </div>
+      ) : layout === 'list' ? (
+        // the card table of the DFX Work design over the rows of the shared window (`TaskCardTable`)
+        <WindowedList
+          listId={listId}
+          items={items}
+          getKey={taskKey}
+          Row={TaskItem}
+          same={sameTaskItem}
+          newest="start"
+          page={PAGE_SIZE}
+          maxRows={LIST_MAX_ROWS}
+          testId="tasks.list"
+          testIds={{ loadMore: 'tasks.more' }}
+          hasMore={paging && view.binding !== null}
+          loading={view.busy}
+          onLoadMore={() => void loadOverviewMore(app.tasks, query)}
+          renderWindow={(shown) => (
+            <TaskCardTable items={shown} showWorkgroup={showWorkgroup} card={card} testId="tasks.card-table" />
           )}
-          <WindowedList
-            listId={listId}
-            items={items}
-            getKey={taskKey}
-            Row={TaskItem}
-            same={sameTaskItem}
-            newest="start"
-            page={PAGE_SIZE}
-            maxRows={LIST_MAX_ROWS}
-            testId="tasks.list"
-            {...(layout === 'list'
-              ? {
-                  className: 'flex flex-col gap-2 md:block',
-                  rowHeight: 'task' as const,
-                }
-              : {})}
-            testIds={{ loadMore: 'tasks.more' }}
-            rowAttributes={taskRowAttributes}
-            hasMore={paging && view.binding !== null}
-            loading={view.busy}
-            onLoadMore={() => void loadOverviewMore(app.tasks, query)}
-          />
-        </div>
+        />
+      ) : (
+        <WindowedList
+          listId={listId}
+          items={items}
+          getKey={taskKey}
+          Row={TaskItem}
+          same={sameTaskItem}
+          newest="start"
+          page={PAGE_SIZE}
+          maxRows={LIST_MAX_ROWS}
+          testId="tasks.list"
+          testIds={{ loadMore: 'tasks.more' }}
+          rowAttributes={taskRowAttributes}
+          hasMore={paging && view.binding !== null}
+          loading={view.busy}
+          onLoadMore={() => void loadOverviewMore(app.tasks, query)}
+        />
       )}
       {limit === undefined && filtering && view.status === 'ready' && view.code === null && <ScanStatus scan={scan} />}
     </div>
   );
 }
 
-/** The attributes of a row of the first rows on a landing page (the list building block draws the separators). */
-const overviewRowAttributes = (item: TaskItemData): RowAttributes => ({
-  'data-testid': 'tasks.row',
-  'data-task': item.row.task_id,
-});
+/**
+ * The columns of the board: the five task states of the DFX Work design in their order (the prototype's board), each
+ * the hub's `work_state` of a row's attention record; a row the hub names no state for stands in none.
+ */
+const BOARD_COLUMNS: readonly WorkState[] = WORK_STATES;
 
-const BOARD_COLUMNS: readonly BoardColumn[] = ['waiting', 'working', 'no_agent', 'closed'];
-
-/** Four presentation columns over the rows in the current shared list window. */
+/** Five presentation columns over the rows in the current shared list window. */
 export function TaskBoard({
   items,
   from,
@@ -642,16 +636,16 @@ export function TaskBoard({
 }) {
   const { t } = useI18n();
   const wide = useWide();
-  const [chosen, setChosen] = useState<BoardColumn | null>(null);
+  const [chosen, setChosen] = useState<WorkState | null>(null);
   const columns = useMemo(() => {
-    const result = new Map<BoardColumn, TaskItemData[]>(BOARD_COLUMNS.map((column) => [column, []]));
+    const result = new Map<WorkState, TaskItemData[]>(BOARD_COLUMNS.map((column) => [column, []]));
     for (const item of items) {
-      const column = boardColumn(item.attention);
+      const column = item.attention?.work_state ?? null;
       if (column !== null) result.get(column)!.push(item);
     }
     return result;
   }, [items]);
-  const selected = chosen ?? BOARD_COLUMNS.find((column) => columns.get(column)!.length > 0) ?? 'waiting';
+  const selected = chosen ?? BOARD_COLUMNS.find((column) => columns.get(column)!.length > 0) ?? BOARD_COLUMNS[0]!;
   const positions = useMemo(
     () => new Map(items.map((item, index) => [item.row.task_id, from + index + 1])),
     [from, items],
@@ -664,23 +658,28 @@ export function TaskBoard({
           value={selected}
           values={BOARD_COLUMNS}
           label={t('tasks.board.columns.label')}
-          text={(column) => `${t(`tasks.board.short.${column}`)} (${columns.get(column)!.length})`}
+          text={(column) => t(`task.work-state.${column}`)}
           onChange={setChosen}
           testId="tasks.board.columns"
           fill
         />
       </div>
-      <div className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-4">
+      <div className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-[repeat(auto-fit,minmax(180px,1fr))]">
         {shown.map((column) => (
           <section
             key={column}
-            className="min-w-0 rounded-lg border border-gray-200 bg-gray-50 p-4"
+            className="flex min-w-0 flex-col gap-2"
+            aria-labelledby={`tasks-board-${column}`}
             data-testid={`tasks.board.column.${column}`}
           >
-            <h2 className="mb-4 flex items-center justify-between gap-2 font-semibold">
-              <span>{t(`tasks.board.${column}`)}</span>
-              <span className="rounded bg-gray-200 px-2 py-1 text-xs">{columns.get(column)!.length}</span>
-            </h2>
+            <header className="flex min-h-8 items-center gap-2">
+              <h2 id={`tasks-board-${column}`} className="text-sm font-semibold">
+                {t(`task.work-state.${column}`)}
+              </h2>
+              <span className="font-mono text-xs text-gray-500" data-testid={`tasks.board.count.${column}`}>
+                {columns.get(column)!.length}
+              </span>
+            </header>
             <div className="flex flex-col gap-2">
               {columns.get(column)!.length === 0 ? (
                 <p className="text-sm text-gray-600" data-testid={`tasks.board.empty.${column}`}>

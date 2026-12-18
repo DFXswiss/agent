@@ -107,7 +107,7 @@ describe('task list window', () => {
     t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({
       tasks: rowsOf(t, 0, LIST_MAX_ROWS + 25).map((row) => ({
         ...row,
-        attention: attention(row.task_id, { overview: 'working', situation: 'working' }),
+        attention: attention(row.task_id, { overview: 'working', situation: 'working', work_state: 'working' }),
       })),
       next_before: null,
     }));

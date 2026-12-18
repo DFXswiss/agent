@@ -24,5 +24,11 @@
   "prompt.placeholder": "Beschreibe die Aufgabe oder stelle eine Frage – jede Anfrage wird eine Aufgabe.",
   "send": "Senden",
   "offline": "Offline",
-  "send.shortcut": "Strg/⌘ + Enter"
+  "send.shortcut": "Strg/⌘ + Enter",
+  "org.card": "Organisation {name}",
+  "org.open": "{count} offen",
+  "org.members": "Mitglieder",
+  "org.tiles": "Aufgaben eines Zustands zeigen",
+  "org.clear": "Ausblenden",
+  "org.empty": "Keine Aufgabe in diesem Zustand."
 }

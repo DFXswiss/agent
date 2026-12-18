@@ -1,14 +1,15 @@
 // The status ring of the DFX Work design (06-web.md section 12.3a, "Status"): the 16 px mark in front of a state's word
-// in `StateLabel`, in place of a dot. Seven kinds: idle (dashed), waiting (half arc and a centre), working (a quarter
+// in `StateLabel`, in place of a dot. Eight kinds: idle (dashed), waiting (half arc and a centre), working (a quarter
 // arc), passed (a thin ring with a check), done (a disc with a check), failed (a disc with a cross), cancelled (a ring
-// with a stroke). A tone of calm pages has its ring (`TONE_RING`); a caller with more than the five tones names the kind.
+// with a stroke) and merge (a thin ring with the merge mark, the task state "Waiting for merge"). A tone of calm pages has its ring (`TONE_RING`); a caller with more than the five tones names the kind.
 // The ring's track, the disc of "done" and its check are tokens of the theme (`theme/tokens.ts`); the status colours are
 // the same in both themes, written into the SVG like the status marks of the task list.
 import type { ReactNode } from 'react';
 import type { Tone } from './tone';
 
-/** The kinds of ring. */
-export type RingKind = 'idle' | 'wait' | 'work' | 'ok' | 'done' | 'bad' | 'cancel';
+/** The kinds of ring; `merge` is the task state "Waiting for merge" (a thin blue ring with the merge mark), in the
+ *  primary blue in both themes. */
+export type RingKind = 'idle' | 'wait' | 'work' | 'ok' | 'done' | 'bad' | 'cancel' | 'merge';
 
 /** The ring of each tone of calm pages. */
 export const TONE_RING: Readonly<Record<Tone, RingKind>> = {
@@ -70,6 +71,22 @@ export function RingMark({ kind }: { readonly kind: RingKind }) {
             strokeWidth="1.5"
             strokeLinecap="round"
             strokeLinejoin="round"
+          />
+        </Svg>
+      );
+    case 'merge':
+      return (
+        <Svg kind={kind}>
+          <circle cx="8" cy="8" r="6.5" fill="none" stroke={BLUE} strokeWidth="1.5" />
+          <circle cx="6" cy="5.3" r="1.1" fill={BLUE} />
+          <circle cx="6" cy="10.7" r="1.1" fill={BLUE} />
+          <circle cx="10.4" cy="8" r="1.1" fill={BLUE} />
+          <path
+            d="M6 6.4v3.2M6.2 6.3c.4 1.3 1.6 1.7 3.1 1.7"
+            fill="none"
+            stroke={BLUE}
+            strokeWidth="1.1"
+            strokeLinecap="round"
           />
         </Svg>
       );

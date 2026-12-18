@@ -1,24 +1,27 @@
-// U-WEB-task-board (06-web.md section 5.1a): hub-owned attention values select the board column and every hub
-// situation has its fixed, accessible status mark. Missing attention is loading, never a client-derived state.
+// U-WEB-task-board (06-web.md section 5.1a): the hub's task state (`work_state`, the five states of the DFX Work
+// design) selects the board column, and every hub situation has its fixed, accessible status mark. Missing attention
+// is loading, never a client-derived state.
 import { fireEvent, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const cardRenders = vi.hoisted(() => [] as string[]);
-vi.mock('../../src/ui/screens/tasks/StatusMark', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../src/ui/screens/tasks/StatusMark')>();
-  const ActualStatusMark = actual.StatusMark;
+// a board card renders its title with the task's key: counting those renders counts the cards drawn again
+vi.mock('../../src/ui/work/TaskName', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/ui/work/TaskName')>();
+  const ActualKey = actual.TaskKey;
   return {
     ...actual,
-    StatusMark: (props: Parameters<typeof actual.StatusMark>[0]) => {
+    TaskKey: (props: Parameters<typeof actual.TaskKey>[0]) => {
       const taskId = (props.row as { readonly task_id?: string }).task_id;
       if (taskId !== undefined) cardRenders.push(taskId);
-      return <ActualStatusMark {...props} />;
+      return <ActualKey {...props} />;
     },
   };
 });
 import { createI18n } from '../../src/core/i18n';
+import type { WorkState } from '../../src/core/tasks/workStates';
 import type { TaskRow } from '../../src/core/store/slices/tasks';
 import { I18nProvider } from '../../src/ui/i18n';
 import { StatusMark } from '../../src/ui/screens/tasks/StatusMark';
@@ -28,14 +31,14 @@ import { record } from '../core/attention/rows';
 
 const row = { state: 'working' } as TaskRow;
 const wrap = (node: ReactNode) => <I18nProvider value={createI18n('en')}>{node}</I18nProvider>;
-const item = (id: string, overview: 'waiting' | 'working' | 'no_agent' | null): TaskItemData => ({
+const item = (id: string, state: WorkState | null): TaskItemData => ({
   org: 'o',
   row: { task_id: id, last_activity_at: '2026-11-21T12:00:00.000Z', state: 'working' } as TaskRow,
   title: { status: 'verified', text: id },
   owner: 'Ada',
   workgroup: 'Default',
   now: Date.parse('2026-11-21T12:00:00.000Z'),
-  attention: record(id, { overview, situation: overview === 'working' ? 'working' : 'todo' }),
+  attention: record(id, { work_state: state, situation: state === 'working' ? 'working' : 'todo' }),
 });
 
 afterEach(() => {
@@ -65,7 +68,8 @@ describe('task board presentation', () => {
         </MemoryRouter>,
       ),
     );
-    expect(screen.getByTestId('tasks.board.column.waiting')).toBeInTheDocument();
+    // without a row the first of the five states
+    expect(screen.getByTestId('tasks.board.column.merge')).toBeInTheDocument();
     view.rerender(
       wrap(
         <MemoryRouter>
@@ -74,9 +78,10 @@ describe('task board presentation', () => {
       ),
     );
     expect(screen.getByTestId('tasks.board.column.working')).toBeInTheDocument();
-    expect(screen.queryByTestId('tasks.board.column.waiting')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'No agent (0)' }));
-    expect(screen.getByTestId('tasks.board.column.no_agent')).toBeInTheDocument();
+    expect(screen.queryByTestId('tasks.board.column.merge')).toBeNull();
+    expect(screen.getByTestId('tasks.board.count.working')).toHaveTextContent('1');
+    fireEvent.click(screen.getByRole('button', { name: 'No agent' }));
+    expect(screen.getByTestId('tasks.board.column.noagent')).toBeInTheDocument();
     view.rerender(
       wrap(
         <MemoryRouter>
@@ -84,8 +89,17 @@ describe('task board presentation', () => {
         </MemoryRouter>,
       ),
     );
-    expect(screen.getByTestId('tasks.board.column.no_agent')).toBeInTheDocument();
+    expect(screen.getByTestId('tasks.board.column.noagent')).toBeInTheDocument();
     expect(screen.queryByTestId('tasks.board.column.waiting')).toBeNull();
+    // a row the hub names no state for stands in no column
+    view.rerender(
+      wrap(
+        <MemoryRouter>
+          <TaskBoard items={[item('unknown', null)]} from={0} setsize={1} />
+        </MemoryRouter>,
+      ),
+    );
+    expect(screen.queryByTestId('tasks.board.card')).toBeNull();
   });
 
   it("gives the board card's window focus target a visible focus outline", () => {
@@ -125,7 +139,7 @@ describe('task board presentation', () => {
       <I18nProvider value={i18n}>
         <MemoryRouter>
           <TaskBoard
-            items={[{ ...a }, { ...b, attention: record('b', { overview: 'working', situation: 'stuck' }) }]}
+            items={[{ ...a }, { ...b, attention: record('b', { work_state: 'working', situation: 'stuck' }) }]}
             from={0}
             setsize={2}
           />

@@ -324,14 +324,17 @@ describe('situation view', () => {
     expect(within(entry('w2')).getByTestId('attention.item.state')).toHaveTextContent(/^Agent is working$/);
     expect(within(entry('w2')).queryByTestId('attention.item.reason')).toBeNull();
     expect(within(entry('w2')).queryByTestId('attention.item.subagents')).toBeNull();
-    // the composer stands behind the one control "New task" right below the summary, closed once the organization
-    // has tasks; the address names it while it is open
+    // the composer stands behind the one control "New task" right below the page's head (above the organization
+    // card), closed once the organization has tasks; the address names it while it is open
     const fresh = screen.getByTestId('home.new');
     expect(fresh).toHaveAttribute('data-open', 'false');
     expect(within(fresh).getByTestId('home.new.toggle')).toHaveTextContent(/^New task$/);
     expect(screen.queryByTestId('attention.compose')).toBeNull();
     expect(
-      screen.getByTestId('overview').compareDocumentPosition(fresh) & Node.DOCUMENT_POSITION_FOLLOWING,
+      screen.getByTestId('home.head').compareDocumentPosition(fresh) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      fresh.compareDocumentPosition(screen.getByTestId('home.org-card')) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(
       fresh.compareDocumentPosition(screen.getByTestId('attention.group.situation:working')) &
@@ -1333,8 +1336,6 @@ describe('window', () => {
 });
 
 describe('the one overview of all tasks', () => {
-  /** The figure of a situation of the summary: its name, its number and its hint. */
-  const figure = (name: string) => screen.getByTestId(`overview.open.figure.${name}`);
   /** The line of a situation behind "More situations": its number, its name and its hint. */
   const line = (name: string) => count(name).closest('li')!;
 
@@ -1358,13 +1359,15 @@ describe('the one overview of all tasks', () => {
     }));
     const router = mount(t);
     await waitFor(() => expect(count('stuck')).toHaveAttribute('data-count', '3'));
-    // the very first thing of the page, and the only set of counters on it
-    expect(screen.getByTestId('home.screen').firstElementChild).toBe(screen.getByTestId('overview'));
+    // the page opens with its head and the organization card of the DFX Work design (its tiles are the five task
+    // states); the situations follow in one quiet line, the only set of their counters on the page
+    expect(screen.getByTestId('home.screen').firstElementChild).toBe(screen.getByTestId('home.head'));
+    expect(screen.getByTestId('home.org-card')).toBeInTheDocument();
     expect(screen.queryByTestId('attention.counters')).toBeNull();
-    // one tile per situation instead of the collective "No agent" (HOT-53), then "Finished today": the six situations
-    // that need a person are the figures of the summary (ADR-796 C14) …
+    // one tile per situation instead of the collective "No agent" (HOT-53), then "Finished today", all of them behind
+    // "More situations", the six that need a person first: none is removed
     const tiles = () =>
-      screen.getAllByTestId(/^overview\.count\.(?!value$)[a-z_]+$/).map((node) => node.dataset.testid);
+      screen.queryAllByTestId(/^overview\.count\.(?!value$)[a-z_]+$/).map((node) => node.dataset.testid);
     const summary = [
       'overview.count.answer',
       'overview.count.person',
@@ -1373,23 +1376,9 @@ describe('the one overview of all tasks', () => {
       'overview.count.stuck',
       'overview.count.result',
     ];
-    expect(tiles()).toEqual(summary);
-    expect(
-      within(screen.getByTestId('overview.open.figures'))
-        .getAllByTestId(/^overview\.open\.figure\./)
-        .map((node) => node.dataset.testid),
-    ).toEqual(
-      ['answer', 'person', 'merge', 'decision', 'stuck', 'result'].map((name) => `overview.open.figure.${name}`),
-    );
-    for (const node of screen.getAllByTestId(/^overview\.open\.figure\./))
-      expect(within(node).getAllByTestId(/^overview\.count\.(?!value$)/)).toHaveLength(1);
-    // … and the other ones stand behind "More situations" with their number, closed while none of them is shown:
-    // none is removed
     const more = screen.getByTestId('overview.more');
-    expect(more).toHaveAttribute('data-open', 'false');
     expect(within(more).getByTestId('overview.more.toggle')).toHaveTextContent(/^More situations$/);
-    expect(within(more).getByTestId('overview.more.toggle')).toHaveAttribute('aria-expanded', 'false');
-    fireEvent.click(within(more).getByTestId('overview.more.toggle'));
+    // `count` opened it
     expect(screen.getByTestId('overview.more')).toHaveAttribute('data-open', 'true');
     expect(tiles()).toEqual([
       ...summary,
@@ -1398,18 +1387,12 @@ describe('the one overview of all tasks', () => {
       'overview.count.working',
       'overview.count.done',
     ]);
-    expect(
-      within(screen.getByTestId('overview.more.panel'))
-        .getAllByTestId(/^overview\.count\.(?!value$)/)
-        .map((node) => node.dataset.testid),
-    ).toEqual(['paused', 'todo', 'working', 'done'].map((name) => `overview.count.${name}`));
     expect(screen.queryByTestId('overview.count.no_agent')).toBeNull();
-    // a figure is the situation's name and its number; what the situation means stands once, below the heading of
-    // its list while it is shown, not six times in the summary
-    expect(figure('answer')).toHaveTextContent(/^Waiting for an answer1$/);
-    expect(figure('merge')).toHaveTextContent(/^Waiting for the merge1$/);
-    expect(figure('stuck')).toHaveTextContent(/^Stuck3$/);
-    expect(figure('result')).toHaveTextContent(/^Result ready2$/);
+    // a line is the situation's number, its name and what it means
+    expect(line('answer')).toHaveTextContent(/^1Waiting for an answer/);
+    expect(line('merge')).toHaveTextContent(/^1Waiting for the merge/);
+    expect(line('stuck')).toHaveTextContent(/^3Stuck/);
+    expect(line('result')).toHaveTextContent(/^2Result ready/);
     expect(screen.getByTestId('attention.group.scope')).toHaveTextContent(/^A question or an approval of the agent$/);
     expect(line('working')).toHaveTextContent(/^1RunningAn agent is starting or working$/);
     expect(line('done')).toHaveTextContent(/^2Finished todaySince midnight – not among the open ones$/);
@@ -1419,7 +1402,7 @@ describe('the one overview of all tasks', () => {
     expect(count('working')).toHaveAccessibleName('Running: 1');
     fireEvent.click(screen.getByTestId('overview.more.toggle'));
     expect(screen.getByTestId('overview.more')).toHaveAttribute('data-open', 'false');
-    expect(tiles()).toEqual(summary);
+    expect(tiles()).toEqual([]);
     // the sum of the open tiles is every open task; "Finished today" is not part of it
     expect(screen.getByTestId('overview.total')).toHaveAttribute('data-count', '8');
     expect(screen.getByTestId('overview.total')).toHaveTextContent(
@@ -1476,7 +1459,7 @@ describe('the one overview of all tasks', () => {
     // a second click keeps the tile; "Running" shows the running task
     fireEvent.click(count('result'));
     expect(router.state.location.search).toBe('?show=result');
-    expect(screen.getByTestId('overview.more')).toHaveAttribute('data-open', 'false');
+    expect(screen.getByTestId('overview.more')).toHaveAttribute('data-open', 'true');
     fireEvent.click(count('working'));
     await waitFor(() =>
       expect(screen.getAllByTestId('attention.item').map((node) => node.dataset.task)).toEqual(['w']),

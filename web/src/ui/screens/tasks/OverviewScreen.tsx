@@ -38,6 +38,7 @@ import { useParams } from 'react-router-dom';
 import { SEARCH_KEY, SORT_KEY } from '../../../core/calm/query';
 import { isSituation, SITUATIONS, situationList } from '../../../core/attention/situation';
 import { countsScope } from '../../../core/tasks/counts';
+import { isWorkState, WORK_STATES, withWorkState } from '../../../core/tasks/workStates';
 import { stripped } from '../../../core/tasks/fields';
 import { NONE, ORDERS, type Order, withOpen } from '../../../core/tasks/filters';
 import { groupingFor, toggleCollapsed } from '../../../core/tasks/grouping';
@@ -158,7 +159,9 @@ const VIEW_KEYS = [
   SORT_KEY,
   SEARCH_KEY,
 ] as const;
-const KEYS: readonly string[] = [...VIEW_KEYS, SITUATION, OPEN, CAPTURE, VIEW, GROUP, KEPT];
+/** The task state (`?work_state=`, one of the five states of the DFX Work design, `core/tasks/workStates.ts`). */
+const WORK_STATE = 'work_state';
+const KEYS: readonly string[] = [...VIEW_KEYS, SITUATION, OPEN, CAPTURE, VIEW, GROUP, KEPT, WORK_STATE];
 /** The board suspends the situation of the open tasks (its columns show it): no chip names it there. */
 const BOARD_SKIP: ReadonlySet<string> = new Set(['overview']);
 
@@ -347,7 +350,10 @@ export function OverviewScreen() {
   // The board columns use each row's overview: suspend the stored situation filter so every column shows its tasks.
   const activeTickets = mode === 'board' ? { ...tickets, overview: '' } : tickets;
   const openOnly = open && personOn;
-  const key = withOpen(hubKey(filter, activeTickets, listOrder, mine), openOnly);
+  // the task state of the filter bar (`?work_state=`): the hub's filter of the list key, so the list and the counters
+  // hold exactly the tasks of that state (`withWorkState`)
+  const workState = isWorkState(address[WORK_STATE]) ? address[WORK_STATE] : null;
+  const key = withWorkState(withOpen(hubKey(filter, activeTickets, listOrder, mine), openOnly), workState);
   // the list applies every browser filter as well – the labels and every filter of the table (custom fields, the
   // ranges of number, creation and last activity), as a view keeps them (ADR-455 section 6); the filter bar
   // shows each as a chip that clears it
@@ -446,21 +452,33 @@ export function OverviewScreen() {
   }
   // the ticket filters that are set, as chips (the board suspends the situation of the open tasks: no chip for it)
   const ticketChips = useTicketChips(org, tickets, setTickets, mode === 'board' ? BOARD_SKIP : undefined, listOrgs);
-  const filterDefs = useMemo(
-    (): FilterDef[] => [
-      {
-        key: SITUATION,
-        label: t('tasks.filter.situation'),
-        options: SITUATIONS.map((name) => ({ value: name, label: t(`attention.counter.${name}`) })),
-      },
-      // "My tasks" (the tasks the reader created or is assigned to, the hub's filter `mine=1`): a filter of the bar,
-      // the first one behind "More filters", visible beside the situation while the table's title column is the search
-      { key: MINE, label: t('tasks.whose.label'), options: [{ value: YES, label: t('tasks.whose.mine') }] },
-    ],
+  const situationDef = useMemo(
+    (): FilterDef => ({
+      key: SITUATION,
+      label: t('tasks.filter.situation'),
+      options: SITUATIONS.map((name) => ({ value: name, label: t(`attention.counter.${name}`) })),
+    }),
     [t],
   );
+  const filterDefs = useMemo(
+    (): FilterDef[] => [
+      situationDef,
+      // the state of the task in the five words of the DFX Work design (the prototype's "Status"): the first filter
+      // behind "More filters", visible beside the situation while the table's title column is the search; the hub's
+      // filter `work_state` of the list key
+      {
+        key: WORK_STATE,
+        label: t('tasks.column.status'),
+        options: WORK_STATES.map((name) => ({ value: name, label: t(`task.work-state.${name}`) })),
+      },
+      // "My tasks" (the tasks the reader created or is assigned to, the hub's filter `mine=1`): a filter of the bar,
+      // behind "More filters"
+      { key: MINE, label: t('tasks.whose.label'), options: [{ value: YES, label: t('tasks.whose.mine') }] },
+    ],
+    [t, situationDef],
+  );
   // the other filters give way to a situation: the bar then holds the title search of its list and the situation
-  const situationDefs = useMemo(() => filterDefs.slice(0, 1), [filterDefs]);
+  const situationDefs = useMemo(() => [situationDef], [situationDef]);
   // the orders of the list (C4, `?sort=`; the first one, the latest activity, is the default)
   const sorts = useMemo(() => ORDERS.map((id) => ({ id, label: t(`tasks.order.${id}`) })), [t]);
   const loading = (
@@ -492,7 +510,7 @@ export function OverviewScreen() {
     table.filters.length > 0 ||
     table.notUnique ||
     ticketFiltered(activeTickets);
-  const filtered = others || mine || search.trim() !== '';
+  const filtered = others || mine || workState !== null || search.trim() !== '';
   // "Reset" of the shell's filter bar clears every filter: the search, the situation and "My tasks" are the shell's;
   // these are the other ones of the address, written in the same change, and the ones of the page's state
   const resetChanges = {

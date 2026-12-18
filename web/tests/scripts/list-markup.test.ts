@@ -492,6 +492,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'native <option>s of the writable workgroups',
   },
+  'src/ui/screens/home/OrgCard.tsx': {
+    count: 1,
+    reason: 'the five task states of the DFX Work design as the tiles of the organization card (closed list)',
+  },
   'src/ui/screens/home/people/PeopleView.tsx': {
     count: 1,
     reason:

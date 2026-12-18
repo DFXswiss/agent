@@ -114,7 +114,7 @@ async function world() {
 }
 
 /** A select of the calm filter bar: the situation or "My tasks". */
-const barSelect = (key: 'situation' | 'mine') =>
+const barSelect = (key: 'situation' | 'mine' | 'work_state') =>
   document.querySelector<HTMLSelectElement>(`[data-testid="calm.filter.select"][data-key="${key}"]`);
 
 const titles = () => screen.queryAllByTestId('tasks.row.title').map((node) => node.textContent);
@@ -125,13 +125,19 @@ afterEach(() => vi.unstubAllGlobals());
 async function boardWorld() {
   const t = await taskWorld();
   const cases = [
-    ['wait', 'Waiting task', attention('wait', { overview: 'waiting', situation: 'answer' })],
-    ['work', 'Working task', attention('work', { overview: 'working', situation: 'working' })],
-    ['idle', 'No agent task', attention('idle', { overview: 'no_agent', situation: 'todo' })],
+    ['wait', 'Waiting task', attention('wait', { overview: 'waiting', situation: 'answer', work_state: 'waiting' })],
+    ['work', 'Working task', attention('work', { overview: 'working', situation: 'working', work_state: 'working' })],
+    ['idle', 'No agent task', attention('idle', { overview: 'no_agent', situation: 'todo', work_state: 'noagent' })],
     [
       'closed',
       'Closed task',
-      attention('closed', { category: 'done', reason: 'closed', overview: null, situation: null }),
+      attention('closed', {
+        category: 'done',
+        reason: 'closed',
+        overview: null,
+        situation: null,
+        work_state: 'done',
+      }),
     ],
   ] as const;
   putEvents(
@@ -200,7 +206,7 @@ describe('task overview', () => {
     expect(screen.getAllByTestId('tasks.board.card')[0]!.getAttribute('href')).toContain('?tab=details');
     fireEvent.focus(screen.getAllByTestId('tasks.board.card')[0]!);
     fireEvent.focus(screen.getByRole('group', { name: 'Board column' }).getElementsByTagName('button')[0]!);
-    for (const column of ['waiting', 'working', 'no_agent', 'closed']) {
+    for (const column of ['waiting', 'working', 'noagent', 'done']) {
       expect(
         within(screen.getByTestId(`tasks.board.column.${column}`)).getAllByTestId('tasks.board.card'),
       ).toHaveLength(1);
@@ -214,11 +220,15 @@ describe('task overview', () => {
     expect(screen.getByTestId('tasks.list')).toBeInTheDocument();
     expect(screen.getAllByTestId('tasks.row')).toHaveLength(5);
     const first = screen.getAllByTestId('tasks.row')[0]!;
-    expect(within(first).getByLabelText(/^Workgroup:/)).toBeInTheDocument();
-    expect(within(first).getByLabelText(/^Status:/)).toBeInTheDocument();
-    expect(within(first).getByLabelText(/^Owner:/)).toBeInTheDocument();
+    // each cell carries the name of its column (the card table's head)
+    for (const [column, label] of [
+      ['workgroup', 'Workgroup'],
+      ['status', 'Status'],
+      ['owner', 'Owner'],
+    ])
+      expect(first.querySelector(`[data-column="${column}"]`)).toHaveAttribute('data-label', label);
     // the last activity is a control of its own: its cell carries the label of its column, its button the time
-    expect(within(first).getByTestId('tasks.row.activity').parentElement).toHaveAttribute(
+    expect(within(first).getByTestId('tasks.row.activity').closest('td')).toHaveAttribute(
       'data-label',
       'Last activity',
     );
@@ -293,13 +303,14 @@ describe('task overview', () => {
     await screen.findByTestId('tasks.board.column.waiting');
     expect(screen.getByRole('group', { name: 'Board column' })).toHaveClass('auto-cols-fr', 'grid-flow-col');
     expect(screen.queryByTestId('tasks.board.column.working')).toBeNull();
-    const noAgent = screen.getByRole('button', { name: 'No agent (1)' });
+    const noAgent = screen.getByRole('button', { name: 'No agent' });
     expect(noAgent).toHaveAttribute('aria-pressed', 'false');
     expect(noAgent).toHaveClass('bg-white', 'px-1', 'text-xs');
     fireEvent.click(noAgent);
     expect(noAgent).toHaveAttribute('aria-pressed', 'true');
     expect(noAgent).toHaveClass('bg-blue-700');
-    expect(screen.getByTestId('tasks.board.column.no_agent')).toBeInTheDocument();
+    expect(screen.getByTestId('tasks.board.column.noagent')).toBeInTheDocument();
+    expect(screen.getByTestId('tasks.board.count.noagent')).toHaveTextContent('1');
     expect(screen.queryByTestId('tasks.board.column.waiting')).toBeNull();
   });
 
@@ -311,7 +322,7 @@ describe('task overview', () => {
             tasks: [
               {
                 ...taskRow(t, { task_id: 'work', last_activity_at: at(8) }),
-                attention: attention('work', { overview: 'working', situation: 'working' }),
+                attention: attention('work', { overview: 'working', situation: 'working', work_state: 'working' }),
               },
             ],
             next_before: null,
@@ -320,7 +331,7 @@ describe('task overview', () => {
             tasks: [
               {
                 ...taskRow(t, { task_id: 'wait', last_activity_at: at(9) }),
-                attention: attention('wait', { overview: 'waiting', situation: 'answer' }),
+                attention: attention('wait', { overview: 'waiting', situation: 'answer', work_state: 'waiting' }),
               },
             ],
             next_before: 'older',
@@ -340,15 +351,39 @@ describe('task overview', () => {
     const t = await boardWorld();
     mount(t);
     const rows = await screen.findAllByTestId('tasks.row');
-    expect(rows[0]!.getElementsByTagName('*').length).toBeLessThanOrEqual(24);
+    // the card table's row: five cells, the title's link and facts, the ring of the state, the time's control
+    expect(rows[0]!.getElementsByTagName('*').length).toBeLessThanOrEqual(32);
   });
 
-  it('estimates an overview phone card at its rendered height while keeping the desktop row estimate', async () => {
+  it('shows the list as the card table: sortable heads, two lines on a phone, the state as ring and word', async () => {
     const t = await boardWorld();
     mount(t);
     const rows = await screen.findAllByTestId('tasks.row');
-    expect(rows[0]!.className).toContain('[contain-intrinsic-size:auto_21rem]');
-    expect(rows[0]!.className).toContain('md:[contain-intrinsic-size:auto_4rem]');
+    expect(screen.getByTestId('tasks.card-table')).toHaveAttribute('data-layout', 'card');
+    // every head orders the shown rows: a click by the column, a second one the other way round
+    const titleSort = screen
+      .getAllByTestId('tasks.card-table.sort')
+      .find((button) => button.dataset.column === 'title')!;
+    fireEvent.click(titleSort);
+    expect(titleSort.closest('th')).toHaveAttribute('aria-sort', 'ascending');
+    const sorted = () => screen.getAllByTestId('tasks.row.title').map((node) => node.textContent);
+    expect(sorted().slice(0, 3)).toEqual(['Closed task', 'Missing record', 'Waiting task']);
+    fireEvent.click(titleSort);
+    expect(titleSort.closest('th')).toHaveAttribute('aria-sort', 'descending');
+    expect(sorted()[0]).toBe('Working task');
+    // the state in the five words of the design with its ring: the hub's, nothing where the hub names none
+    const state = (task: string) =>
+      screen
+        .getAllByTestId('tasks.row')
+        .find((row) => row.dataset.task === task)!
+        .querySelector('[data-testid="tasks.row.state"]')!;
+    expect(state('wait')).toHaveTextContent(/^Waiting$/);
+    expect(state('wait').querySelector('svg')).toHaveAttribute('data-ring', 'wait');
+    expect(state('closed')).toHaveTextContent(/^Finished$/);
+    expect(state('missing')).toHaveTextContent(/^$/);
+    // on a phone the workgroup and the owner are left out, never the state or the time
+    expect(rows[0]!.querySelector('[data-column="workgroup"]')).toHaveClass('hidden', 'md:table-cell');
+    expect(rows[0]!.querySelector('[data-column="status"]')).not.toHaveClass('hidden');
   });
 
   it('toggles capture in the page head and keeps every filter in one collapsible place', async () => {
@@ -397,9 +432,9 @@ describe('task overview', () => {
     const sheet = screen.getByRole('dialog', { name: 'More filters' });
     expect(sheet).toBe(screen.getByTestId('calm.filter.sheet'));
     expect(router.state.location.search).toBe('?filters=1');
-    expect(within(sheet).getAllByTestId('calm.filter.select')).toEqual([barSelect('mine')]);
+    expect(within(sheet).getAllByTestId('calm.filter.select')).toEqual([barSelect('work_state'), barSelect('mine')]);
     expect(within(sheet).getByTestId('calm.filter.custom')).toContainElement(screen.getByTestId('tasks.filter.wg'));
-    expect(screen.getAllByTestId('calm.filter.select')).toHaveLength(2);
+    expect(screen.getAllByTestId('calm.filter.select')).toHaveLength(3);
     for (const id of [
       'calm.filter.search',
       'tasks.filter.wg',
@@ -434,32 +469,23 @@ describe('task overview', () => {
       'Default',
     ]);
     expect(screen.getAllByTestId('tasks.row.owner').map((node) => node.textContent)).toEqual(['Bob', 'Ada', 'Ada']);
-    const listFrame = screen.getByTestId('tasks.table').firstElementChild!;
-    expect(listFrame).toHaveClass(
-      'md:overflow-hidden',
-      'md:rounded-lg',
-      'md:border',
-      'md:border-gray-200',
-      'md:bg-white',
-    );
-    expect(listFrame).not.toHaveClass('overflow-hidden', 'rounded-lg', 'border', 'border-gray-200', 'bg-white');
-    expect(screen.getByTestId('tasks.list')).toHaveClass('flex', 'flex-col', 'gap-2', 'md:block');
-    const firstRow = screen.getAllByTestId('tasks.row')[0]!;
-    expect(firstRow).toHaveClass('md:border-b', 'md:border-gray-100');
-    expect(firstRow).not.toHaveClass('border-b', 'border-gray-100');
-    // the card of a phone and the columns of the table from `md` are the row's; its link spans every cell but the
-    // last activity, which is a control of its own beside it
-    const rowLink = within(firstRow).getByRole('link');
-    expect(rowLink.parentElement).toHaveClass(
+    // the list is the design's card table: one card (radius 12, a 1 px line, the surface) at every width
+    expect(screen.getByTestId('tasks.card-table.card')).toHaveClass(
       'rounded-lg',
       'border',
       'border-gray-200',
       'bg-white',
-      'md:rounded-none',
-      'md:border-0',
     );
-    expect(rowLink).toHaveClass('md:col-span-4');
+    expect(screen.getByTestId('tasks.card-table')).toHaveAttribute('data-layout', 'card');
+    const firstRow = screen.getAllByTestId('tasks.row')[0]!;
+    // a phone shows the row in two lines (the title, then the state and the time), from `md` a table row; the title's
+    // link covers the whole row (`ROW_HIT`), and the last activity is a control of its own above it
+    expect(firstRow).toHaveClass('flex', 'flex-wrap', 'md:table-row');
+    const rowLink = within(firstRow).getByTestId('tasks.row.open');
+    expect(rowLink).toHaveClass('after:absolute', 'after:inset-0');
+    expect(rowLink.getAttribute('href')).toContain('?tab=details');
     expect(within(firstRow).getByTestId('tasks.row.activity').closest('a')).toBeNull();
+    expect(within(firstRow).getByTestId('tasks.row.activity').parentElement).toHaveClass('relative', 'z-[1]');
     expect(within(firstRow).getByTestId('tasks.row.activity.toggle').tagName).toBe('BUTTON');
     const requested = listed(t);
     for (const wg of [t.wg, research, old]) expect(requested).toContain(`/v1/workgroups/${wg}/tasks`);
@@ -872,7 +898,9 @@ describe('"My tasks" of the task overview', () => {
     await waitFor(() => expect(titles()).toHaveLength(3));
     const sheet = screen.getByTestId('calm.filter.sheet');
     const mine = barSelect('mine')!;
-    expect(within(sheet).getAllByTestId('calm.filter.select')[0]).toBe(mine);
+    // behind "More filters" the task state first (the five words of the design), then "My tasks"
+    expect(within(sheet).getAllByTestId('calm.filter.select')[0]).toBe(barSelect('work_state'));
+    expect(within(sheet).getAllByTestId('calm.filter.select')[1]).toBe(mine);
     expect(screen.getByLabelText('Whose tasks')).toBe(mine);
     expect([...mine.options].map((option) => option.textContent)).toEqual(['All', 'My tasks']);
     expect(mine).toHaveValue('');
@@ -955,8 +983,10 @@ describe('"My tasks" of the task overview', () => {
       expect(barSelect('mine')).toHaveValue('1');
       expect(chipKeys()).toContain('mine');
       expect(screen.getAllByTestId('dashboard.counts.status')).toHaveLength(1);
-      // while the table's title column is the search, the filter stands beside the situation instead of in the sheet
-      expect(screen.getByTestId('calm.filter.sheet').contains(barSelect('mine'))).toBe(mode !== 'table');
+      // while the table's title column is the search, the task state stands beside the situation instead of in the
+      // sheet; "My tasks" stays in the sheet
+      expect(screen.getByTestId('calm.filter.sheet').contains(barSelect('work_state'))).toBe(mode !== 'table');
+      expect(screen.getByTestId('calm.filter.sheet').contains(barSelect('mine'))).toBe(true);
       // every list the mode loads is the hub's "My tasks"
       await waitFor(() => expect(lists(t, t.wg).at(-1)).toContain('mine=1'));
     }
