@@ -17,7 +17,8 @@ import { StateLabel } from '../../calm/StateLabel';
 import { useQueryParam } from '../../calm/useQuery';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
-import { costsPath, PersonLink, TaskName, useMoney, usePersonName } from './parts';
+import { RowMenu } from '../../calm/RowMenu';
+import { costsPath, PersonLink, TaskName, useCopyAction, useMoney, usePersonName } from './parts';
 // the task states in the task list's words (`tasks.state.*`)
 import '../../../core/i18n/lazy/tasks';
 
@@ -26,11 +27,44 @@ import '../../../core/i18n/lazy/tasks';
  *  below `md` a row is two lines, the title above its figures, the column of the share left out. */
 const ROW = 'flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 md:grid md:items-center md:gap-4';
 const TITLE = 'min-w-0 basis-full [overflow-wrap:anywhere] font-semibold md:basis-auto';
-const NUM = 'font-mono text-xs text-gray-500 md:text-right';
+/** The title of a row with a menu: on a phone the first line beside the menu (`MENU`), which stays at its top right. */
+const TITLE_BESIDE_MENU =
+  'order-1 min-w-0 basis-[calc(100%-3.5rem)] [overflow-wrap:anywhere] font-semibold md:order-none md:basis-auto';
+const NUM = 'order-3 font-mono text-xs text-gray-500 md:order-none md:text-right';
 const EXTRA = 'hidden md:block';
-const PERSON_GRID = 'md:grid-cols-[minmax(0,1fr)_7rem_9rem_10rem_9rem]';
-const TASK_GRID = 'md:grid-cols-[minmax(0,1fr)_minmax(0,12rem)_9rem_10rem]';
+const PERSON_GRID = 'md:grid-cols-[minmax(0,1fr)_7rem_9rem_10rem_9rem_2rem]';
+const TASK_GRID = 'md:grid-cols-[minmax(0,1fr)_minmax(0,12rem)_9rem_10rem_2rem]';
 const MODEL_GRID = 'md:grid-cols-[minmax(0,1fr)_10rem_9rem_8rem_9rem]';
+/** The row's menu in a full list: at the top right of the row's first line on a phone, the last column from `md`. */
+const MENU = 'order-2 ml-auto shrink-0 self-start md:order-none md:ml-0 md:self-center';
+
+/** An amount of a row: the figure alone where its column names it (the head of the card table from `md`), with the
+ *  column's word in front on a phone, whose rows have no head (a number in a reflowed row carries a word). */
+function Amount({ word, amount, testId }: { readonly word: string; readonly amount: string; readonly testId: string }) {
+  return (
+    <span data-testid={testId}>
+      <span className="md:hidden">{`${word} `}</span>
+      {amount}
+    </span>
+  );
+}
+
+/** The row menu of a person: "Copy ID". */
+function PersonMenu({ item }: { readonly item: PersonItem }) {
+  const copy = useCopyAction();
+  return (
+    <RowMenu name={item.name} items={[copy(item.person.userId, 'costs.person.copy-id')]} testId="costs.person.menu" />
+  );
+}
+
+/** The row menu of a task: "Copy ID" of the task and, on the lists of every task, of its responsible person. */
+function TaskMenu({ item }: { readonly item: TaskItem }) {
+  const { t } = useI18n();
+  const copy = useCopyAction();
+  const items = [copy(item.task.taskId, 'costs.task.copy-id')];
+  if (item.responsible !== null) items.push(copy(item.responsible.id, 'costs.person.copy-id', item.responsible.name));
+  return <RowMenu name={t('costs.task.number', { number: item.task.number })} items={items} testId="costs.task.menu" />;
+}
 
 /** The head of a full list as the card table's: the column names on the card's surface with a line below, from `md`
  *  (the rows name their figures in words on a phone). The column names are `Col`s. */
@@ -108,11 +142,11 @@ export function ModelLine({ item }: RowProps<ModelRow>) {
       <span className={TITLE} data-testid="costs.model.name">
         {name}
       </span>
-      <span className={NUM} data-testid="costs.row.computed">
-        {t('costs.row.computed', { amount: money(item.computedMicroUsd) })}
+      <span className={NUM}>
+        <Amount word={t('costs.col.computed')} amount={money(item.computedMicroUsd)} testId="costs.row.computed" />
       </span>
-      <span className={NUM} data-testid="costs.row.real">
-        {t('costs.row.real', { amount: money(item.realMicroUsd) })}
+      <span className={NUM}>
+        <Amount word={t('costs.col.real')} amount={money(item.realMicroUsd)} testId="costs.row.real" />
       </span>
       <span className={NUM} data-testid="costs.model.tokens">
         {t('costs.quantities', { tokens: formatCompact(item.tokens, locale) })}
@@ -222,7 +256,7 @@ export function PersonRow({ item }: RowProps<PersonItem>) {
   const money = useMoney();
   return (
     <div className={`${ROW} ${PERSON_GRID}`} data-testid="costs.person.row">
-      <span className={TITLE}>
+      <span className={TITLE_BESIDE_MENU}>
         <PersonLink name={item.name} id={item.person.userId} to={item.to} />
       </span>
       <span className={NUM} data-testid="costs.person.tasks">
@@ -230,11 +264,15 @@ export function PersonRow({ item }: RowProps<PersonItem>) {
           ? t('costs.tasks.one')
           : t('costs.tasks.many', { count: formatNumber(item.person.tasks, locale) })}
       </span>
-      <span className={NUM} data-testid="costs.row.real">
-        {t('costs.row.real', { amount: money(item.person.realMicroUsd) })}
+      <span className={NUM}>
+        <Amount word={t('costs.col.real')} amount={money(item.person.realMicroUsd)} testId="costs.row.real" />
       </span>
-      <span className={NUM} data-testid="costs.row.computed">
-        {t('costs.row.computed', { amount: money(item.person.computedMicroUsd) })}
+      <span className={NUM}>
+        <Amount
+          word={t('costs.col.computed')}
+          amount={money(item.person.computedMicroUsd)}
+          testId="costs.row.computed"
+        />
       </span>
       <span className={EXTRA}>
         <Meter
@@ -243,6 +281,9 @@ export function PersonRow({ item }: RowProps<PersonItem>) {
           label={t('costs.share.person', { name: item.name, kind: t('costs.kind.computed') })}
           testId="costs.person.computed-share"
         />
+      </span>
+      <span className={MENU}>
+        <PersonMenu item={item} />
       </span>
     </div>
   );
@@ -258,6 +299,7 @@ export function PersonHead() {
       <Col name={t('costs.col.real')} num sort="real" />
       <Col name={t('costs.col.computed')} num sort="computed" />
       <Col name={t('costs.col.share')} />
+      <span className="sr-only">{t('costs.col.actions')}</span>
     </TableHead>
   );
 }
@@ -299,7 +341,7 @@ export function usePersonColumns(): Column<PersonItem>[] {
         kind: 'num',
         sortable: true,
         cell: (item) => (
-          <span data-testid="costs.row.real">{t('costs.row.real', { amount: money(item.person.realMicroUsd) })}</span>
+          <Amount word={t('costs.col.real')} amount={money(item.person.realMicroUsd)} testId="costs.row.real" />
         ),
         sortValue: (item) => item.person.realMicroUsd,
       },
@@ -309,9 +351,11 @@ export function usePersonColumns(): Column<PersonItem>[] {
         kind: 'num',
         sortable: true,
         cell: (item) => (
-          <span data-testid="costs.row.computed">
-            {t('costs.row.computed', { amount: money(item.person.computedMicroUsd) })}
-          </span>
+          <Amount
+            word={t('costs.col.computed')}
+            amount={money(item.person.computedMicroUsd)}
+            testId="costs.row.computed"
+          />
         ),
         sortValue: (item) => item.person.computedMicroUsd,
       },
@@ -331,6 +375,7 @@ export function usePersonColumns(): Column<PersonItem>[] {
         ),
         sortValue: (item) => item.person.computedShare,
       },
+      { id: 'menu', header: t('costs.col.actions'), kind: 'menu', cell: (item) => <PersonMenu item={item} /> },
     ],
     [t, locale, money],
   );
@@ -368,7 +413,7 @@ export function useTaskColumns(): Column<TaskItem>[] {
         kind: 'num',
         sortable: true,
         cell: (item) => (
-          <span data-testid="costs.row.real">{t('costs.row.real', { amount: money(item.task.realMicroUsd) })}</span>
+          <Amount word={t('costs.col.real')} amount={money(item.task.realMicroUsd)} testId="costs.row.real" />
         ),
         sortValue: (item) => item.task.realMicroUsd,
       },
@@ -378,12 +423,15 @@ export function useTaskColumns(): Column<TaskItem>[] {
         kind: 'num',
         sortable: true,
         cell: (item) => (
-          <span data-testid="costs.row.computed">
-            {t('costs.row.computed', { amount: money(item.task.computedMicroUsd) })}
-          </span>
+          <Amount
+            word={t('costs.col.computed')}
+            amount={money(item.task.computedMicroUsd)}
+            testId="costs.row.computed"
+          />
         ),
         sortValue: (item) => item.task.computedMicroUsd,
       },
+      { id: 'menu', header: t('costs.col.actions'), kind: 'menu', cell: (item) => <TaskMenu item={item} /> },
     ],
     [t, money],
   );
@@ -403,21 +451,24 @@ export function TaskRow({ item }: RowProps<TaskItem>) {
   const money = useMoney();
   return (
     <div className={`${ROW} ${TASK_GRID}`} data-testid="costs.task.row">
-      <span className={TITLE}>
+      <span className={TITLE_BESIDE_MENU}>
         <TaskName task={task} org={item.org} />
       </span>
       {/* the task's state on a person's page, its responsible person on the lists of every task */}
-      <span className="min-w-0 text-sm">
+      <span className="order-3 min-w-0 text-sm md:order-none">
         {state !== null && <StateLabel label={t(`tasks.state.${state}`)} code={state} testId="costs.task.state" />}
         {item.responsible !== null && (
           <PersonLink name={item.responsible.name} id={item.responsible.id} to={item.responsible.to} />
         )}
       </span>
-      <span className={NUM} data-testid="costs.row.real">
-        {t('costs.row.real', { amount: money(task.realMicroUsd) })}
+      <span className={NUM}>
+        <Amount word={t('costs.col.real')} amount={money(task.realMicroUsd)} testId="costs.row.real" />
       </span>
-      <span className={NUM} data-testid="costs.row.computed">
-        {t('costs.row.computed', { amount: money(task.computedMicroUsd) })}
+      <span className={NUM}>
+        <Amount word={t('costs.col.computed')} amount={money(task.computedMicroUsd)} testId="costs.row.computed" />
+      </span>
+      <span className={MENU}>
+        <TaskMenu item={item} />
       </span>
     </div>
   );
@@ -433,6 +484,7 @@ export function TaskHead({ state = false }: { readonly state?: boolean }) {
       <Col name={t(state ? 'costs.col.state' : 'costs.col.person')} />
       <Col name={t('costs.col.real')} num sort="real" />
       <Col name={t('costs.col.computed')} num sort="computed" />
+      <span className="sr-only">{t('costs.col.actions')}</span>
     </TableHead>
   );
 }

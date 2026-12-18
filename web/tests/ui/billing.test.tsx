@@ -18,6 +18,13 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+/** The page reads the balance and the prices again when it becomes visible again (the prototype's page has no
+ *  "Reload": `useFreshReload`). */
+const rereadBilling = () =>
+  act(() => {
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+
 describe('registration', () => {
   it('registers the section, the header item and the task tab', () => {
     expect(section).toMatchObject({ id: 'billing', order: 66, titleKey: 'billing.title' });
@@ -38,6 +45,11 @@ describe('credit and usage', () => {
     expect(t.client.of(`GET /v1/orgs/${t.org}/billing`)).toHaveLength(0);
     act(() => setActiveOrg(t.store, t.org));
     expect(await screen.findByTestId('billing.balance')).toHaveTextContent(/^\$4\.55$/);
+    // with an active org the header's switch chooses it (the prototype's page has no select and no "Reload")
+    expect(screen.queryByTestId('billing.org')).toBeNull();
+    expect(screen.queryByTestId('billing.reload')).toBeNull();
+    // the credit history's times are relative, the exact time on request (`TimeLabel`)
+    expect(screen.getAllByTestId('billing.credits.when')[0]).toHaveAttribute('data-variant', 'relative');
     // the card "This month": the credit left and the payment method (account credit DFX adds)
     expect(screen.getByTestId('billing.month')).toHaveTextContent('This month');
     expect(screen.getByTestId('billing.summary')).toHaveTextContent('Credit left');
@@ -68,7 +80,7 @@ describe('credit and usage', () => {
     expect(screen.queryByTestId('billing.exhausted')).toBeNull();
     expect(screen.queryByTestId('billing.credits.truncated')).toBeNull();
     answer = () => ({ ...BILLING, credits_truncated: true });
-    fireEvent.click(screen.getByTestId('billing.reload'));
+    rereadBilling();
     expect(await screen.findByTestId('billing.credits.truncated')).toHaveTextContent('newest 100 credit entries');
     answer = () => ({
       ...BILLING,
@@ -79,7 +91,7 @@ describe('credit and usage', () => {
       days: [],
       workgroups: [],
     });
-    fireEvent.click(screen.getByTestId('billing.reload'));
+    rereadBilling();
     expect(await screen.findByTestId('billing.exhausted')).toHaveTextContent('paused until DFX adds credit');
     expect(screen.getByTestId('billing.inactive')).toBeVisible();
     expect(screen.getByTestId('billing.credits.empty')).toBeVisible();
@@ -88,7 +100,7 @@ describe('credit and usage', () => {
     answer = () => {
       throw new HubError('not_found', 404);
     };
-    fireEvent.click(screen.getByTestId('billing.reload'));
+    rereadBilling();
     expect(await screen.findByTestId('billing.load-failed')).toHaveAttribute('data-code', 'not_found');
   });
 
@@ -163,7 +175,7 @@ describe('the figures of the shared fixture', () => {
       ...SHOWN,
       days: [{ ...SHOWN.days[0], total_micro_usd: 9_000_000 }],
     }));
-    fireEvent.click(screen.getByTestId('billing.reload'));
+    rereadBilling();
     await waitFor(() => expect(screen.getAllByTestId('billing.days.row')[0]).toHaveTextContent(/\$9\.00$/));
   });
 });
@@ -265,14 +277,14 @@ describe('the market prices of the USD equivalent (ADR-477 section 7)', () => {
     expect(await screen.findByTestId('billing.market.load-failed')).toHaveAttribute('data-code', 'unavailable');
     // the failure passed and a price was added: "Reload" shows it
     answer = () => ({ currency: 'USD', prices: [entry], in_force: inForce });
-    fireEvent.click(screen.getByTestId('billing.reload'));
+    rereadBilling();
     expect(await screen.findByTestId('billing.market.prices')).toHaveTextContent('Processing power$0.02290217');
     expect(screen.queryByTestId('billing.market.load-failed')).toBeNull();
     // a re-read that fails says so: the earlier list is no longer what the database holds (owner rule 2026-12-10)
     answer = () => {
       throw new HubError('unavailable', 503);
     };
-    fireEvent.click(screen.getByTestId('billing.reload'));
+    rereadBilling();
     await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/market-prices`)).toHaveLength(3));
     expect(await screen.findByTestId('billing.market.load-failed')).toHaveAttribute('data-code', 'unavailable');
     expect(screen.queryByTestId('billing.market.prices')).toBeNull();

@@ -16,6 +16,12 @@ import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/wo
 import { MAIN, mount, TASK, verified } from './chat-world';
 import { closeSessionSheet, sessionSheet } from './session-sheet';
 
+/** The billing section reads again when the page becomes visible again (it has no "Reload" of its own). */
+const rereadBilling = () =>
+  act(() => {
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+
 /** The chat reads newest first (the DFX Work design's conversation card): its rows in the order they happened. */
 const oldestFirst = <T,>(nodes: readonly T[]): T[] => [...nodes].reverse();
 
@@ -316,10 +322,10 @@ describe('consumption per person', () => {
     expect(items[1]).toHaveTextContent(/^Bob\$0\.45\$0\.00\$0\.45$/);
     expect(items[2]).toHaveTextContent(/^Not attributed\$0\.00\$0\.0030\$0\.0030$/);
     answer = { ...BILLING, people: [] };
-    fireEvent.click(screen.getByTestId('billing.reload'));
+    rereadBilling();
     expect(await screen.findByTestId('billing.people.empty')).toHaveTextContent('No usage yet.');
     answer = BILLING;
-    fireEvent.click(screen.getByTestId('billing.reload'));
+    rereadBilling();
     // an older hub sends no people: the choice is gone and the card falls back to the days
     await waitFor(() => expect(screen.queryByTestId('billing.people.empty')).toBeNull());
     expect(screen.queryByTestId('billing.people')).toBeNull();

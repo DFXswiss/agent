@@ -137,5 +137,6 @@
   "devices.capacity": "Memory budget of {name} in use",
   "devices.cpu": "CPU of {name} busy",
   "devices.gib": "{value} GiB",
+  "devices.gib.unit": "GiB",
   "reload": "Read again"
 }

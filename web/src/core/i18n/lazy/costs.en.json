@@ -83,6 +83,7 @@
   "col.tokens": "Tokens",
   "col.computed": "Computed",
   "col.real": "Real",
+  "col.actions": "Actions",
   "col.person": "Person",
   "col.tasks": "Tasks",
   "col.task": "Task",

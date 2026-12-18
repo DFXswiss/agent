@@ -35,9 +35,9 @@ describe('the period switch', () => {
     await waitFor(() => expect(targets()).toHaveLength(1));
     const group = screen.getByRole('radiogroup', { name: 'Period' });
     const buttons = within(group).getAllByRole('radio');
-    // the prototype's Day, Week and Month (today, 7 and 30 days); a chosen span only for an address that names one
-    expect(buttons.map((button) => button.textContent)).toEqual(['Day', 'Week', 'Month']);
-    expect(buttons.map((button) => button.tabIndex)).toEqual([0, -1, -1]);
+    // the prototype's Day, Week and Month (today, 7 and 30 days), and "Custom" (a chosen span) as the last option
+    expect(buttons.map((button) => button.textContent)).toEqual(['Day', 'Week', 'Month', 'Custom']);
+    expect(buttons.map((button) => button.tabIndex)).toEqual([0, -1, -1, -1]);
     fireEvent.keyDown(buttons[0]!, { key: 'ArrowRight' });
     await waitFor(() => expect(address()).toBe(`${COSTS}?period=7d`));
     expect(screen.getByTestId('costs.period.7d')).toHaveFocus();
@@ -45,23 +45,30 @@ describe('the period switch', () => {
     fireEvent.keyDown(screen.getByTestId('costs.period.7d'), { key: 'ArrowLeft' });
     await waitFor(() => expect(address()).toBe(COSTS));
     fireEvent.keyDown(screen.getByTestId('costs.period.today'), { key: 'ArrowUp' });
-    await waitFor(() => expect(address()).toBe(`${COSTS}?period=30d`));
+    await waitFor(() => expect(address()).toMatch(new RegExp(`^${COSTS}\\?period=range&from=`)));
+    // the chosen span brings its two fields
+    expect(screen.getByTestId('costs.from')).toBeVisible();
+    expect(screen.getByTestId('costs.to')).toBeVisible();
     // another key does nothing
-    fireEvent.keyDown(screen.getByTestId('costs.period.30d'), { key: 'Enter' });
-    expect(address()).toBe(`${COSTS}?period=30d`);
+    fireEvent.keyDown(screen.getByTestId('costs.period.range'), { key: 'Enter' });
+    expect(address()).toMatch(/period=range/);
   });
 
-  it('shows the bucket only for an address that names one, as a group of its own', async () => {
-    const { address } = open(`${COSTS}?bucket=hour`, () => new Promise(() => undefined));
-    const group = await screen.findByRole('radiogroup', { name: 'Per' });
+  it('offers Hour or Day quietly in the tools of the course card, not only for an address that names one', async () => {
+    const { address } = open(COSTS, () => overview());
+    const card = await screen.findByTestId('costs.course-card');
+    const group = within(within(card).getByTestId('costs.course-card.head')).getByRole('radiogroup', { name: 'Per' });
     const buttons = within(group).getAllByRole('radio');
-    expect(buttons.map((button) => button.getAttribute('aria-checked'))).toEqual(['true', 'false']);
-    fireEvent.keyDown(buttons[0]!, { key: 'ArrowDown' });
-    await waitFor(() => expect(address()).toBe(`${COSTS}?bucket=day`));
+    // the hub's bucket of the answer is checked while the address names none
+    expect(buttons.map((button) => button.getAttribute('aria-checked'))).toEqual(['false', 'true']);
+    fireEvent.click(buttons[0]!);
+    await waitFor(() => expect(address()).toBe(`${COSTS}?bucket=hour`));
+    // the period bar holds the period alone
+    expect(within(screen.getByTestId('costs.period')).queryByRole('radiogroup', { name: 'Per' })).toBeNull();
     cleanup();
-    // without one the prototype's control stands alone
-    open(COSTS, () => new Promise(() => undefined));
-    await screen.findByRole('radiogroup', { name: 'Period' });
+    // Month has no hours: no choice
+    open(`${COSTS}?period=30d`, () => overview());
+    await screen.findByTestId('costs.course-card');
     expect(screen.queryByRole('radiogroup', { name: 'Per' })).toBeNull();
   });
 });

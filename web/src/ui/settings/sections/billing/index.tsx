@@ -24,7 +24,9 @@ import {
 } from '../../../../core/billing/billing';
 import { loadMarketPrices, type MarketPrice, type MarketPrices } from '../../../../core/consumption/prices';
 import { parseTime } from '../../../../core/encoding/time';
-import { formatEventTime, localTimeZone } from '../../../../core/i18n';
+import { exactTime } from '../../../../core/calm/time';
+import { localTimeZone } from '../../../../core/i18n';
+import { TimeLabel } from '../../../calm/TimeLabel';
 import { useNow } from '../../../countdown/useNow';
 import { requestErrorCode } from '../../../../core/requests/client';
 import type { SettingsSection } from '../../../registries/settings-sections';
@@ -49,7 +51,6 @@ import { Card } from '../../../calm/Card';
 import { ShortId } from '../../../calm/ShortId';
 import { selectDirectory } from '../../../../core/tasks/directory';
 import type { RowAttributes } from '../../../lists/WindowedList';
-import { BUTTON } from '../../../screens/task/look';
 
 /** A line of the card's own text (a note, a failure), with the card's inset. */
 const PAD = 'px-4 pb-4 text-sm text-gray-600';
@@ -365,10 +366,11 @@ function Prices({ billing }: { readonly billing: OrgBilling }) {
 
 function Credits({ billing }: { readonly billing: OrgBilling }) {
   const { t, locale } = useI18n();
+  // one clock for every row's relative time (`TimeLabel`, the exact time on hover and on request)
   const now = useNow(false);
   const when = useCallback(
-    (time: string) => formatEventTime(parseTime(time), { locale, timeZone: localTimeZone(), now }),
-    [locale, now],
+    (time: string) => <TimeLabel at={parseTime(time)} now={now} testId="billing.credits.when" />,
+    [now],
   );
   const columns = useMemo<Column<CreditEntry>[]>(
     () => [
@@ -391,7 +393,7 @@ function Credits({ billing }: { readonly billing: OrgBilling }) {
         header: t('billing.credits.when'),
         kind: 'time',
         sortable: true,
-        cell: (row) => <time dateTime={row.at}>{when(row.at)}</time>,
+        cell: (row) => when(row.at),
         sortValue: (row) => row.at,
       },
       {
@@ -491,10 +493,10 @@ function Summary({ billing }: { readonly billing: OrgBilling }) {
 function BillingMarket({ prices, inForce }: MarketPrices) {
   const { t, locale } = useI18n();
   const now = useNow(false);
-  // a time as the rest of the client shows one (the day only when it is not today)
+  // the exact local time of a source's name, the relative time (`TimeLabel`) in the column
   const since = useCallback(
-    (time: string) => formatEventTime(parseTime(time), { locale, timeZone: localTimeZone(), now }),
-    [locale, now],
+    (time: string) => exactTime(parseTime(time), { locale, timeZone: localTimeZone() }),
+    [locale],
   );
   const resource = useCallback((price: MarketPrice) => t(`billing.market.resource.${price.resource}`), [t]);
   // the name of the row: a price not in force names itself as the previous rate (the prototype's words)
@@ -559,11 +561,11 @@ function BillingMarket({ prices, inForce }: MarketPrices) {
         header: t('billing.market.from'),
         kind: 'time',
         sortable: true,
-        cell: (price) => <time dateTime={price.validFrom}>{since(price.validFrom)}</time>,
+        cell: (price) => <TimeLabel at={parseTime(price.validFrom)} now={now} testId="billing.market.from" />,
         sortValue: (price) => price.validFrom,
       },
     ],
-    [t, inForce, resource, named, since],
+    [t, inForce, resource, named, since, now],
   );
   const sorted = useTableSort(columns, prices, { locale });
   return (
@@ -680,21 +682,15 @@ export function BillingSection() {
     load();
     setRound((n) => n + 1);
   };
-  const reload = () => {
-    setLoadError(null);
-    refresh();
-  };
   // the balance changes with every booking (`billing.settle`): read again while the page is open, as often as the
-  // credit badge reads it (owner rule 2026-12-10, `useFreshReload`), never only on mount and "Reload"
+  // credit badge reads it (owner rule 2026-12-10, `useFreshReload`), when the page is visible again and after a
+  // reconnect - the prototype's page has no "Reload" of its own
   useFreshReload(app.store, refresh, CREDIT_REFRESH_MS);
   return (
     <div className="flex min-w-0 flex-col gap-4 md:gap-6" data-testid="billing.section">
-      <div className="flex min-w-0 flex-wrap items-center justify-between gap-4">
-        <ActiveOrg testId="billing.org" />
-        <button type="button" className={BUTTON} onClick={reload} data-testid="billing.reload">
-          {t('billing.reload')}
-        </button>
-      </div>
+      {/* the organization is the header's switch (the prototype's page names none); only without an active one is it
+          chosen in place, which the header cannot do */}
+      {org === null && <ActiveOrg testId="billing.org" />}
       {loadError !== null && (
         <p role="alert" className="text-sm text-red-800" data-testid="billing.load-failed" data-code={loadError}>
           {t('billing.load-failed', { reason: reason(loadError) })}

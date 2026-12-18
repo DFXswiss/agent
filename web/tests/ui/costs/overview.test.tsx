@@ -66,8 +66,9 @@ describe('the overview of the costs', () => {
     expect(paramsOf(targets()[0]!)).toEqual({ period: 'today', tz: localTimeZone() });
     expect(targets()[0]!.startsWith(`/v1/orgs/${ORG}/costs?`)).toBe(true);
     expect(screen.getByTestId('costs.period.today')).toHaveAttribute('aria-checked', 'true');
-    // the prototype's control: no bucket to choose while the address names none (the hub chooses it)
-    expect(screen.queryByTestId('costs.bucket')).toBeNull();
+    // the prototype's control holds the period alone; Hour or Day stands quietly in the course card's tools
+    expect(within(screen.getByTestId('costs.period')).queryByTestId('costs.bucket')).toBeNull();
+    expect(within(screen.getByTestId('costs.course-card.head')).getByTestId('costs.bucket')).toBeVisible();
     // the prototype's tabs of the same pages
     expect(screen.getByTestId('costs.tab.overview')).toHaveAttribute('aria-current', 'page');
     expect(screen.getByTestId('costs.tab.models')).toHaveAttribute('href', `${COSTS}/models`);
@@ -160,7 +161,9 @@ describe('the overview of the costs', () => {
     expect(screen.getByTestId('costs.types-detail.toggle')).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryByTestId('costs.types')).toBeNull();
     expect(screen.getByTestId('costs.course')).toBeVisible();
-    expect(screen.getAllByTestId('monitoring.chart')).toHaveLength(2);
+    // one line chart in the design's line style, no stacked bars
+    expect(screen.getAllByTestId('costs.course.chart')).toHaveLength(1);
+    expect(screen.queryByTestId('monitoring.chart')).toBeNull();
     expect(screen.getByTestId('costs.models.table')).toBeVisible();
     expect(screen.getByTestId('costs.people.list')).toBeVisible();
     expect(screen.getByTestId('costs.tasks.list')).toBeVisible();
@@ -261,32 +264,45 @@ describe('the overview of the costs', () => {
   it('draws the course of the computed and the real costs per bucket', async () => {
     open(OPEN, () => overview());
     await waitFor(() => expect(screen.getByTestId('costs.course')).toBeInTheDocument());
-    expect(screen.getByTestId('costs.course')).toHaveAttribute('data-bucket', 'day');
-    const charts = within(screen.getByTestId('costs.course')).getAllByTestId('monitoring.chart');
-    expect(charts.map((chart) => chart.dataset.chart)).toEqual(['costs-computed', 'costs-real']);
-    expect(within(charts[0]!).getByRole('heading')).toHaveTextContent('Computed costs per day');
-    // one series per type in the order of the page, the value axis in short dollars
-    expect(await within(charts[0]!).findByTestId('uplot')).toHaveTextContent(
-      'Computed costs per day: Tokens, Processing power, Memory, Disk, Dedicated Mac, Outgoing network traffic; axis 1.2',
-    );
-    expect(await within(charts[1]!).findByTestId('uplot')).toHaveTextContent('Real costs per day: Tokens, Runtime');
-    // a stacked chart tells every type apart: a token of its own per series
-    const tokens = within(charts[0]!).getByTestId('uplot').dataset.palette!.split(' ');
-    expect(tokens).toHaveLength(6);
-    expect(new Set(tokens).size).toBe(6);
-    expect(within(charts[1]!).getByTestId('uplot').dataset.palette).toBe('chart-series-1 chart-series-2');
-    fireEvent.click(within(charts[0]!).getByTestId('monitoring.chart.table-toggle'));
-    const table = within(charts[0]!).getByRole('table');
+    const course = screen.getByTestId('costs.course');
+    expect(course).toHaveAttribute('data-bucket', 'day');
+    expect(course).toHaveAttribute('data-kind', 'computed');
+    const card = screen.getByTestId('costs.course-card');
+    expect(within(card).getByRole('heading', { level: 2 })).toHaveTextContent('Computed costs per day');
+    // one line chart of the hub's series per type in the order of the page, named at their ends; the value axis in
+    // short dollars (the largest value, 20 USD)
+    const chart = within(card).getByTestId('costs.course.chart');
+    expect(within(chart).getByRole('img')).toHaveAccessibleName('Computed costs per day');
+    expect(
+      within(chart)
+        .getAllByTestId('calm.chart.end')
+        .map((end) => end.textContent),
+    ).toEqual(['Tokens', 'Processing power', 'Memory', 'Disk', 'Dedicated Mac', 'Outgoing network traffic']);
+    expect(within(chart).getByTestId('costs.course.chart.y')).toHaveTextContent(/^20 USD0$/);
+    const line = (at: number) => chart.querySelector(`polyline[data-series="${at}"]`)!;
+    expect(line(0).getAttribute('class')).toContain('stroke-theme-accent-border-strong');
+    expect(line(1).getAttribute('class')).toContain('stroke-theme-text-subtle');
+    expect(line(5).getAttribute('class')).toContain('stroke-theme-border-control');
+    // the exact values of every bucket on request, the hub's figures as they are
+    fireEvent.click(within(card).getByTestId('costs.course.table.toggle'));
+    const table = within(card).getByRole('table');
     expect(table).toHaveTextContent('Tokens');
     expect(table).toHaveTextContent('Outgoing network traffic');
     expect(table).toHaveTextContent('$20.00');
-    fireEvent.click(within(charts[1]!).getByTestId('costs.course.real.info'));
+    fireEvent.click(within(card).getByTestId('costs.course.computed.info'));
+    expect(screen.getByTestId('costs.course.computed.info.text')).toHaveTextContent('market prices');
+    fireEvent.click(screen.getByTestId('costs.course.computed.info.close'));
+    // the real costs in the same card: a type with only zeros in the span draws no line
+    fireEvent.click(within(card).getByTestId('costs.course.kind.real'));
+    expect(course).toHaveAttribute('data-kind', 'real');
+    expect(within(card).getByRole('heading', { level: 2 })).toHaveTextContent('Real costs per day');
+    // one line left: the card's title names it, no end label
+    expect(within(within(card).getByTestId('costs.course.chart')).queryAllByTestId('calm.chart.end')).toEqual([]);
+    expect(within(card).getByTestId('costs.course.chart').querySelectorAll('polyline')).toHaveLength(1);
+    fireEvent.click(within(card).getByTestId('costs.course.real.info'));
     expect(screen.getByTestId('costs.course.real.info.text')).toHaveTextContent(
       "The money booked to the organization's credit.",
     );
-    fireEvent.click(screen.getByTestId('costs.course.real.info.close'));
-    fireEvent.click(within(charts[0]!).getByTestId('costs.course.computed.info'));
-    expect(screen.getByTestId('costs.course.computed.info.text')).toHaveTextContent('market prices');
   });
 
   it("writes every time in the answer's time zone, not in UTC", async () => {
@@ -310,9 +326,9 @@ describe('the overview of the costs', () => {
     );
     fireEvent.click(screen.getByTestId('costs.computed.info.close'));
     // the course's time labels: the buckets of the hub in the answer's zone (midnight and 05:30 of 10 December)
-    const chart = within(screen.getByTestId('costs.course')).getAllByTestId('monitoring.chart')[0]!;
-    fireEvent.click(within(chart).getByTestId('monitoring.chart.table-toggle'));
-    const times = within(chart)
+    const card = screen.getByTestId('costs.course-card');
+    fireEvent.click(within(card).getByTestId('costs.course.table.toggle'));
+    const times = within(card)
       .getAllByTestId('monitoring.chart.table.row')
       .map((row) => normal(row.querySelector('th')!.textContent))
       .sort();
@@ -322,10 +338,11 @@ describe('the overview of the costs', () => {
   it('draws hours when the hub sums hours, and names no rate the span has none of', async () => {
     open(OPEN, () => ({ ...overview(), bucket: 'hour', rates: { market_prices: [] }, egress_through: null }));
     await waitFor(() => expect(screen.getByTestId('costs.course')).toHaveAttribute('data-bucket', 'hour'));
-    const charts = within(screen.getByTestId('costs.course')).getAllByTestId('monitoring.chart');
-    expect(within(charts[1]!).getByRole('heading')).toHaveTextContent('Real costs per hour');
-    fireEvent.click(within(charts[0]!).getByTestId('monitoring.chart.table-toggle'));
-    expect(within(charts[0]!).getByRole('table')).toHaveTextContent('Dec 10, 2026, 12:00 AM');
+    const card = screen.getByTestId('costs.course-card');
+    fireEvent.click(within(card).getByTestId('costs.course.kind.real'));
+    expect(within(card).getByRole('heading', { level: 2 })).toHaveTextContent('Real costs per hour');
+    fireEvent.click(within(card).getByTestId('costs.course.table.toggle'));
+    expect(within(card).getByRole('table')).toHaveTextContent('Dec 10, 2026, 12:00 AM');
     fireEvent.click(screen.getByTestId('costs.computed.info'));
     const computed = screen.getByTestId('costs.computed.info.text');
     expect(within(computed).queryByTestId('costs.rates.bases')).toBeNull();
@@ -346,6 +363,12 @@ describe('the overview of the costs', () => {
     ]);
     expect(within(rows[0]!).getByTestId('costs.row.real')).toHaveTextContent('Real $9.00');
     expect(within(rows[0]!).getByTestId('costs.row.computed')).toHaveTextContent('Computed $40.00');
+    // the columns name Real and Computed: the word in a cell only on a phone, whose rows have no head
+    expect(within(within(rows[0]!).getByTestId('costs.row.real')).getByText('Real')).toHaveClass('md:hidden');
+    // the person as plain text with the link on the name; the ID is copied in the row's menu, never beside the name
+    expect(within(rows[0]!).queryByTestId('calm.copy-id')).toBeNull();
+    fireEvent.click(within(rows[0]!).getByTestId('costs.person.menu.more'));
+    expect(within(rows[0]!).getByTestId('costs.person.copy-id')).toHaveTextContent('Copy ID');
     expect(within(rows[0]!).getByTestId('costs.person.tasks')).toHaveTextContent('3 tasks');
     expect(within(rows[1]!).getByTestId('costs.person.tasks')).toHaveTextContent('1 task');
     expect(within(rows[0]!).getByTestId('costs.person.computed-share')).toHaveAccessibleName(/: 50 %$/);

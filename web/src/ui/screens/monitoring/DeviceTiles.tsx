@@ -12,13 +12,14 @@ import '../../../core/i18n/lazy/devices';
 import '../../../core/i18n/lazy/calm';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { formatEventTime, formatNumber, localTimeZone } from '../../../core/i18n';
+import { formatNumber } from '../../../core/i18n';
 import type { MonitoredDevice, Overview } from '../../../core/monitoring/overview';
 import { Card } from '../../calm/Card';
 import { Meter } from '../../calm/Meter';
 import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
 import { RingMark, TONE_RING } from '../../calm/ring';
 import { StateLabel } from '../../calm/StateLabel';
+import { TimeLabel } from '../../calm/TimeLabel';
 import type { Tone } from '../../calm/tone';
 import { useTableSort } from '../../calm/useTableSort';
 import { useNow } from '../../countdown/useNow';
@@ -109,10 +110,13 @@ function useColumns(): Column<DeviceItem>[] {
         kind: 'num',
         numeric: true,
         sortable: true,
+        // the hub's memory in use of the VM budget as "used / total" in GiB (the prototype's "18 / 64"); the order is
+        // the hub's share
         cell: (item) => (
           <Meter
-            value={Math.round(item.device.memory_use.share * 100)}
-            max={100}
+            value={gib(item.device.memory_use.used_mib)}
+            max={gib(item.device.memory_use.budget_mib)}
+            unit={t('monitoring.devices.gib.unit')}
             label={t('monitoring.devices.capacity', { name: item.name })}
             testId="monitoring.devices.capacity"
           />
@@ -182,9 +186,7 @@ function useColumns(): Column<DeviceItem>[] {
         sortable: true,
         cell: (item) =>
           item.device.latest === null ? null : (
-            <time dateTime={item.device.latest.ts}>
-              {formatEventTime(Date.parse(item.device.latest.ts), { locale, timeZone: localTimeZone(), now })}
-            </time>
+            <TimeLabel at={Date.parse(item.device.latest.ts)} now={now} testId="monitoring.devices.seen" />
           ),
         sortValue: (item) => (item.device.latest === null ? null : Date.parse(item.device.latest.ts)),
       },
@@ -192,6 +194,9 @@ function useColumns(): Column<DeviceItem>[] {
     [t, locale, now],
   );
 }
+
+/** MiB of the hub in GiB with one decimal (a unit, no sum). */
+const gib = (mib: number): number => Math.round((mib / 1024) * 10) / 10;
 
 export function DeviceTiles({ org, overview }: { readonly org: string; readonly overview: Overview }) {
   const { t, locale } = useI18n();

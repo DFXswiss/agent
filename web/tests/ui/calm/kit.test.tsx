@@ -426,7 +426,7 @@ describe('LineChart', () => {
     ]);
   });
 
-  it('names two lines at their ends, the second in the tertiary colour, at a height of its own', () => {
+  it('names its lines at their ends, the second in the tertiary colour, a third muted, at a height of its own', () => {
     mount(
       <LineChart
         title="Tokens"
@@ -442,11 +442,17 @@ describe('LineChart', () => {
     );
     const chart = screen.getByRole('img', { name: 'Tokens' });
     expect(chart).toHaveStyle({ height: '160px' });
-    const lines = screen.getByTestId('calm.chart.plot').querySelectorAll('polyline');
-    expect(lines).toHaveLength(2);
-    expect(lines[1]!.getAttribute('class')).toContain('stroke-theme-text-subtle');
+    const plot = screen.getByTestId('calm.chart.plot');
+    expect(plot.querySelectorAll('polyline')).toHaveLength(3);
+    const line = (at: number) => plot.querySelector(`polyline[data-series="${at}"]`)!;
+    expect(line(0).getAttribute('class')).toContain('stroke-theme-accent-border-strong');
+    expect(line(1).getAttribute('class')).toContain('stroke-theme-text-subtle');
+    // a further line in the muted tone, thinner, drawn below the two lines of the design's colours
+    expect(line(2).getAttribute('class')).toContain('stroke-theme-border-control');
+    expect(line(2)).toHaveAttribute('stroke-width', '1.5');
+    expect(plot.querySelector('polyline')).toBe(line(2));
     const ends = screen.getAllByTestId('calm.chart.end');
-    expect(ends.map((end) => end.textContent)).toEqual(['Large', 'Fast']);
+    expect(ends.map((end) => end.textContent)).toEqual(['Large', 'Fast', 'Third']);
     // the last points lie in the right half: the labels stand to their left
     expect(ends[0]!.className).toContain('-translate-x-full');
     // the first line ends at the top: its label below the point, out of the edge

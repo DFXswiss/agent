@@ -5,7 +5,8 @@
 // side by side and never added; the people with the highest costs and the most expensive tasks as card tables with
 // sortable heads, the first `OVERVIEW_ROWS` of the hub's lists each, with "Show all {n}" to their full lists; then,
 // closed until asked for (C6), "By cost type" with the hub's shares as meters, by model (the first five, the rest on
-// `/o/:org/costs/models`) and the quantities, and the course per bucket stacked by type. Every figure is the hub's
+// `/o/:org/costs/models`) and the quantities; the course per bucket is one line chart per type (`CourseCard`, Hour or
+// Day in its tools, the period's "Custom" the last option of the bar). Every figure is the hub's
 // answer for the period of the address (`useCosts.ts`); a head orders only the rows the page holds.
 import '../../../core/i18n/lazy/costs';
 import '../../../core/i18n/lazy/calm';
@@ -30,7 +31,7 @@ import {
   usePersonColumns,
   useTaskColumns,
 } from './lists';
-import { ByType, CostBar, costsPath, Course, Headline, MAIN, ModelsCard, ReadState } from './parts';
+import { ByType, CostBar, costsPath, CourseCard, Headline, MAIN, ModelsCard, ReadState } from './parts';
 import { useCostOverview, useCostPeriod } from './useCosts';
 
 /** The rows of each list on the overview (at most 10, ADR-796; five keep the page within its height, C2). */
@@ -143,14 +144,8 @@ export function CostsScreen() {
             </p>
           )}
           <Headline view={answer} />
-          {/* the course per bucket in a card of its own, open as the prototype's chart */}
-          <section className="min-w-0" data-testid="costs.course-card">
-            <Card title={t('costs.course.title')}>
-              <div className="px-4 pb-4">
-                <Course view={answer} />
-              </div>
-            </Card>
-          </section>
+          {/* the course per bucket in a card of its own, open as the prototype's chart, Hour or Day in its tools */}
+          <CourseCard view={answer} state={state} />
           <ModelsCard view={answer} allTo={`${base}/models${state.search}`} />
           <div className="flex min-w-0 flex-col gap-4 md:gap-6">
             <CostList

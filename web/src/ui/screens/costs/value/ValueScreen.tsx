@@ -65,7 +65,8 @@ export function ValueScreen() {
           </h1>
           <NotCharged />
         </header>
-        <PeriodBar state={period} bucket={answer?.bucket ?? null} refused={read.refused} />
+        {/* the course of this page is closed until asked for: Hour or Day stands beside the period */}
+        <PeriodBar state={period} bucket={answer?.bucket ?? null} refused={read.refused} withBucket />
       </div>
       <ViewSwitch view={view} setView={setView} />
       <ReadState read={read} asked={period.query !== null} area="value" />

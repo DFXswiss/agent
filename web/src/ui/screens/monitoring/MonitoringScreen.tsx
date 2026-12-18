@@ -29,11 +29,12 @@ import { OverviewError, useOverview } from './view';
 import { PAGE, PageHead } from '../../calm/Page';
 import { StateLabel } from '../../calm/StateLabel';
 
-/** A quiet way on in the head of the page. */
+/** A quiet tool in the head of the page (the prototype's ghost button): no frame, the secondary text colour, a
+ *  surface on hover; "Read again" and the two ways on look alike. */
 const READ_AGAIN =
-  'inline-flex min-h-11 items-center rounded-lg border border-gray-300 bg-white px-4 text-sm font-medium text-gray-900 ' +
-  'hover:bg-gray-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 md:min-h-10';
-const HEAD_LINK = 'inline-flex min-h-11 items-center text-sm font-medium text-blue-800 hover:underline';
+  'inline-flex min-h-11 items-center rounded-lg px-4 text-sm font-medium text-gray-700 hover:bg-gray-100 ' +
+  'hover:text-gray-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 md:min-h-10';
+const HEAD_LINK = READ_AGAIN;
 
 export function MonitoringScreen() {
   const { t } = useI18n();

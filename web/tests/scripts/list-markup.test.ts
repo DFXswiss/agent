@@ -709,6 +709,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'native <option>s of the orders of one sub-page (a closed list of its caller); the rows are a WindowedList',
   },
+  'src/ui/calm/LineChart.tsx': {
+    count: 2,
+    reason:
+      'the lines of one chart and the dot and end label of each (the closed list of series of its caller: the cost ' +
+      "types of the hub's course, at most six), no list of records",
+  },
   'src/ui/composer/AgentChoice.tsx': {
     count: 2,
     reason:

@@ -2,11 +2,11 @@
 // `ui/calm/` and the charts of the monitoring screens: the period switch, the state of a read, the two headline
 // figures – real and computed costs, side by side and never added together, each with an (i) that names its formula
 // and the hub's rates –, the split by cost type with the share of each type as a bar and the split by model, the
-// course per bucket stacked by type, and the names of people and tasks. Every figure, share, count and order is the
-// hub's answer as it is; money is shown in US dollars from the hub's micro-dollars.
+// course per bucket as one line chart of the hub's series per type, and the names of people and tasks. Every figure,
+// share, count and order is the hub's answer as it is; money is shown in US dollars from the hub's micro-dollars.
 import '../../../core/i18n/lazy/costs';
 import '../../../core/i18n/lazy/calm';
-import { type ReactNode, useCallback, useId } from 'react';
+import { type ReactNode, useCallback, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { formatUsd } from '../../../core/billing/billing';
 import { exactTime } from '../../../core/calm/time';
@@ -24,13 +24,14 @@ import { formatCompact, formatNumber } from '../../../core/i18n';
 import type { ChartData, Range } from '../../../core/monitoring/series';
 import { personName } from '../../names/names';
 import { Disclosure } from '../../calm/Disclosure';
-import { NameWithId } from '../../calm/NameWithId';
+import type { RowMenuItem } from '../../calm/RowMenu';
 import { ReadState as SharedReadState, StaleFailure as SharedStaleFailure } from '../../calm/ReadState';
 import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
 import { Card } from '../../calm/Card';
+import { LineChart } from '../../calm/LineChart';
 import { Meter } from '../../calm/Meter';
 import { useTableSort } from '../../calm/useTableSort';
-import { Chart } from '../../charts/Chart';
+import { DataTable } from '../../charts/DataTable';
 import { RangeSwitch } from '../../charts/RangeSwitch';
 import { useI18n } from '../../i18n';
 import { useTaskTitle } from '../../pulls/hooks';
@@ -39,7 +40,6 @@ import { Explain } from '../../responsive/Explain';
 import { MARKET_ANCHOR, pagePath } from '../../settings/pages';
 import { useUnits } from '../monitoring/units';
 import { useDirectory, useOrgView } from '../tasks/hooks';
-import { COMPUTED_PALETTE, REAL_PALETTE } from './palette';
 import type { CostPeriodState, CostRead } from './useCosts';
 // the bases of the token values in the words of the task's tab "Consumption" (`consumption.basis.*`)
 import '../../../core/i18n/lazy/consumption';
@@ -76,9 +76,8 @@ export function usePersonName(org: string): (id: string) => string {
   return useCallback((id: string) => personName(t, directory, id), [t, directory]);
 }
 
-/** The periods of the design's control (the prototype's Day, Week and Month: today, 7 days, 30 days); a chosen span
- *  stands among them only while the address names one (a link of an earlier page), as its bucket does. */
-const DESIGN_PERIODS: readonly Range[] = PERIODS.filter((id) => id !== 'range').map((id) => ({ id }));
+/** The periods of the design's control (the prototype's Day, Week and Month: today, 7 days, 30 days) and, as its last
+ *  option, "Custom", a chosen span with its two date-time fields. */
 const PERIOD_RANGES: readonly Range[] = PERIODS.map((id) => ({ id }));
 const BUCKET_RANGES: readonly Range[] = BUCKETS.map((id) => ({ id }));
 
@@ -192,50 +191,67 @@ function SpanField(props: {
   );
 }
 
-/** The period switch (`RangeSwitch`: a radio group, arrow keys, one tab stop): Today, 7 days, 30 days, a chosen span
- *  with its two date-time fields, and Hour or Day for every period but 30 days (the hub refuses Hour for a chosen span
- *  longer than 7 days, said at the group). `bucket`: the bucket of the hub's
- *  answer, checked while the address names none; `refused`: the field the hub's pointer names in its refusal of the
- *  period (`400 request_invalid`), said at that field. */
+/** Hour or Day, the bucket of the course (`RangeSwitch`), for every period but 30 days (the hub refuses Hour for a
+ *  chosen span longer than 7 days, said at the period). `bucket`: the bucket of the hub's answer, checked while the
+ *  address names none. A page with a course puts it quietly into the tools of the course's card; a page without one
+ *  needs none. */
+export function BucketSwitch({
+  state,
+  bucket,
+}: {
+  readonly state: CostPeriodState;
+  readonly bucket: 'hour' | 'day' | null;
+}) {
+  const { t } = useI18n();
+  if (state.period === '30d') return null;
+  const shown = state.bucket ?? bucket;
+  return (
+    <span className="flex flex-wrap items-center gap-1" data-testid="costs.bucket">
+      <span className={QUIET} aria-hidden="true">
+        {t('costs.bucket.label')}
+      </span>
+      <RangeSwitch
+        ranges={BUCKET_RANGES}
+        value={shown === null ? null : { id: shown }}
+        onChange={(id) => state.setBucket(id as CostBucket)}
+        testId="costs.bucket"
+        label={t('costs.bucket.label')}
+        text={(id) => t(`costs.bucket.${id}`)}
+      />
+    </span>
+  );
+}
+
+/** The period switch (`RangeSwitch`: a radio group, arrow keys, one tab stop): Day, Week, Month and, last, "Custom", a
+ *  chosen span with its two date-time fields. `withBucket`: Hour or Day stands beside it (`BucketSwitch`; a page whose
+ *  course has a card of its own puts it there instead). `bucket`: the bucket of the hub's answer; `refused`: the field
+ *  the hub's pointer names in its refusal of the period (`400 request_invalid`), said at that field. */
 export function PeriodBar({
   state,
   bucket,
   refused = null,
+  withBucket = false,
 }: {
   readonly state: CostPeriodState;
   readonly bucket: 'hour' | 'day' | null;
   readonly refused?: PeriodField | null;
+  readonly withBucket?: boolean;
 }) {
   const { t } = useI18n();
-  const shown = state.bucket ?? bucket;
   const bucketId = useId();
   const periodId = useId();
   return (
     <div className="flex min-w-0 flex-col gap-2" data-testid="costs.period" data-period={state.period}>
       <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
         <RangeSwitch
-          ranges={state.period === 'range' ? PERIOD_RANGES : DESIGN_PERIODS}
+          ranges={PERIOD_RANGES}
           value={{ id: state.period }}
           onChange={(id) => state.setPeriod(id as CostPeriod)}
           testId="costs.period"
           label={t('costs.period.label')}
           text={(id) => t(`costs.period.${id}`)}
         />
-        {state.period !== '30d' && state.bucket !== null && (
-          <span className="flex flex-wrap items-center gap-1" data-testid="costs.bucket">
-            <span className={QUIET} aria-hidden="true">
-              {t('costs.bucket.label')}
-            </span>
-            <RangeSwitch
-              ranges={BUCKET_RANGES}
-              value={shown === null ? null : { id: shown }}
-              onChange={(id) => state.setBucket(id as CostBucket)}
-              testId="costs.bucket"
-              label={t('costs.bucket.label')}
-              text={(id) => t(`costs.bucket.${id}`)}
-            />
-          </span>
-        )}
+        {withBucket && <BucketSwitch state={state} bucket={bucket} />}
       </div>
       {refused === 'period' && <Refusal field="period" id={periodId} />}
       {refused === 'bucket' && <Refusal field="bucket" id={bucketId} />}
@@ -723,81 +739,126 @@ export function ByType({
   );
 }
 
-/** The course: one stacked bar chart of the computed costs per bucket and one of the real costs, in the type
- *  colours, the hub's buckets as the time axis. */
-export function Course({ view }: { readonly view: CostView }) {
+/** The two kinds of the course: the computed costs (the default, as the page's first figure) and the real ones. */
+const COURSE_KINDS: readonly Range[] = [{ id: 'computed' }, { id: 'real' }];
+
+/** The course as the prototype's chart card: one line chart (`calm/LineChart`) of the hub's series per type of the
+ *  chosen kind over the hub's buckets – the first type in the primary colour, the second in the tertiary, every further
+ *  one in a muted tone, each named at its end; a type the hub has only zeros for in the span draws no line. The card's
+ *  tools: the (i) of the kind's formula, the kind (computed or real costs) and, quietly, Hour or Day
+ *  (`BucketSwitch`). Below the chart the exact values of every bucket on request (the accessible data table). The
+ *  client draws the hub's figures and adds none up (E-58). */
+export function CourseCard({ view, state }: { readonly view: CostView; readonly state: CostPeriodState }) {
   const { t, locale } = useI18n();
   const units = useUnits();
   const money = useMoney();
+  const [kind, setKind] = useState<'computed' | 'real'>('computed');
+  const types: readonly string[] = kind === 'computed' ? COMPUTED_TYPES : REAL_TYPES;
+  const values = (type: string): readonly number[] =>
+    kind === 'computed'
+      ? view.series.computed[type as (typeof COMPUTED_TYPES)[number]]
+      : view.series.real[type as (typeof REAL_TYPES)[number]];
+  const drawn = types.filter((type) => values(type).some((value) => value > 0));
   const x = view.series.buckets.map((at) => at / 1000);
-  const computed: ChartData = {
-    x,
-    series: COMPUTED_TYPES.map((type) => ({ metric: type, values: view.series.computed[type] })),
-  };
-  const real: ChartData = { x, series: REAL_TYPES.map((type) => ({ metric: type, values: view.series.real[type] })) };
+  const data: ChartData = { x, series: types.map((type) => ({ metric: type, values: values(type) })) };
   const time = new Intl.DateTimeFormat(locale, {
     dateStyle: 'medium',
     ...(view.bucket === 'hour' && { timeStyle: 'short' }),
     timeZone: view.timeZone,
   });
-  const seconds = view.bucket === 'hour' ? 3600 : 86_400;
+  const tick = new Intl.DateTimeFormat(locale, {
+    ...(view.bucket === 'hour' ? { hour: '2-digit', minute: '2-digit' } : { day: 'numeric', month: 'short' }),
+    timeZone: view.timeZone,
+  });
   const per = t(`costs.bucket.per.${view.bucket}`);
-  const shared = {
-    format: money,
-    formatTime: (value: number) => time.format(value * 1000),
-    formatTick: units.tick,
-    bars: seconds,
-    // the value axis in short dollars ("1.2K")
-    formatAxis: (value: number) => formatCompact(value / 1_000_000, locale),
-  };
-  const computedTitle = t('costs.course.computed', { per });
-  const realTitle = t('costs.course.real', { per });
+  const title = t(`costs.course.${kind}`, { per });
   return (
-    // each chart names itself: the section needs no heading of its own (the page stays within its height)
-    <section
-      className="flex min-w-0 flex-col gap-4"
-      aria-label={t('costs.course.title')}
-      data-testid="costs.course"
-      data-bucket={view.bucket}
+    <Card
+      title={title}
+      testId="costs.course-card"
+      tools={
+        <>
+          <CostInfo title={title} testId={`costs.course.${kind}.info`}>
+            {kind === 'computed' ? <ComputedFormula view={view} /> : <RealFormula view={view} />}
+          </CostInfo>
+          <RangeSwitch
+            ranges={COURSE_KINDS}
+            value={{ id: kind }}
+            onChange={(id) => setKind(id as 'computed' | 'real')}
+            testId="costs.course.kind"
+            label={t('costs.course.title')}
+            text={(id) => t(`costs.col.${id}`)}
+          />
+          <BucketSwitch state={state} bucket={view.bucket} />
+        </>
+      }
     >
-      <Chart
-        id="costs-computed"
-        title={computedTitle}
-        info={
-          <CostInfo title={computedTitle} testId="costs.course.computed.info">
-            <ComputedFormula view={view} />
-          </CostInfo>
-        }
-        data={computed}
-        labels={COMPUTED_TYPES.map((type) => typeName(t, type))}
-        palette={COMPUTED_PALETTE}
-        {...shared}
-      />
-      <Chart
-        id="costs-real"
-        title={realTitle}
-        info={
-          <CostInfo title={realTitle} testId="costs.course.real.info">
-            <RealFormula view={view} />
-          </CostInfo>
-        }
-        data={real}
-        labels={REAL_TYPES.map((type) => typeName(t, type))}
-        palette={REAL_PALETTE}
-        {...shared}
-      />
-    </section>
+      <section
+        className="flex min-w-0 flex-col gap-2 pb-4"
+        aria-label={title}
+        data-testid="costs.course"
+        data-bucket={view.bucket}
+        data-kind={kind}
+      >
+        {drawn.length === 0 ? (
+          <p className={`${QUIET} px-4`} data-testid="costs.course.empty">
+            {t('monitoring.chart.empty')}
+          </p>
+        ) : (
+          <LineChart
+            title={title}
+            series={drawn.map((type) => ({ label: typeName(t, type), values: values(type) }))}
+            xLabels={view.series.buckets.map((at) => tick.format(at))}
+            yUnit="USD"
+            // the value axis in short dollars ("1.2K")
+            format={(value) => formatCompact(value / 1_000_000, locale)}
+            testId="costs.course.chart"
+          />
+        )}
+        <div className="px-4">
+          <Disclosure summary={t('monitoring.chart.table')} urlKey="course-table" testId="costs.course.table">
+            <DataTable
+              title={title}
+              data={data}
+              labels={types.map((type) => typeName(t, type))}
+              format={money}
+              formatTime={(value) => time.format(value * 1000)}
+              formatTick={units.tick}
+              timeLabel={t('monitoring.chart.time')}
+            />
+          </Disclosure>
+        </div>
+      </section>
+    </Card>
   );
 }
 
-/** A person's name that leads to the person's page, with the ID on request. */
+/** A person's name as plain text whose name is the link to the person's page; the ID is copied in the row's menu
+ *  (`copyAction`), never beside the name. */
 export function PersonLink({ name, id, to }: { readonly name: string; readonly id: string; readonly to: string }) {
   return (
-    <NameWithId name={name} id={id} testId="costs.person.name">
-      <Link className={LINK} to={to} data-testid="costs.person.link">
-        {name}
-      </Link>
-    </NameWithId>
+    <Link className={CELL_LINK} to={to} data-testid="costs.person.link" data-user={id}>
+      {name}
+    </Link>
+  );
+}
+
+/** A link in a table cell (the design's: the text colour, underlined on hover). */
+export const CELL_LINK =
+  'inline-flex min-h-11 min-w-0 items-center [overflow-wrap:anywhere] hover:underline md:min-h-0';
+
+/** The row menu's action that copies an ID to the clipboard ("Copy ID", or "Copy the ID of {name}" for a second thing
+ *  of the row). */
+export function useCopyAction(): (id: string, testId: string, name?: string) => RowMenuItem {
+  const { t } = useI18n();
+  return useCallback(
+    (id: string, testId: string, name?: string) => ({
+      id: testId,
+      label: name === undefined ? t('calm.copy-id') : t('calm.copy-id.named', { name }),
+      onSelect: () => void navigator.clipboard.writeText(id).catch(() => undefined),
+      testId,
+    }),
+    [t],
   );
 }
 
@@ -827,7 +888,7 @@ export function TaskName({ task, org }: { readonly task: NamedTask; readonly org
       </span>
     );
   return (
-    <Link className={LINK} to={consumptionPath(org, task.taskId)} data-testid="costs.task.link">
+    <Link className={CELL_LINK} to={consumptionPath(org, task.taskId)} data-testid="costs.task.link">
       <ReadableTitle task={task} />
     </Link>
   );

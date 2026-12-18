@@ -218,10 +218,25 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
     modules: ['src/ui/composer/Composer.tsx', 'src/ui/task-tabs/chat/ChatComposer.tsx'],
     reason: 'the files a composer is about to send – a part of each composer',
   },
+  // the line chart of the DFX Work design: the days of the billing page and the course of the cost monitoring
+  LineChart: {
+    modules: ['src/ui/settings/sections/billing/index.tsx', 'src/ui/screens/costs/parts.tsx'],
+    reason: 'the line chart building block of the design (it shows the series it is given)',
+  },
+  // the accessible table of a chart's exact values: of every uPlot chart and of the course of the cost monitoring
+  DataTable: {
+    modules: ['src/ui/charts/Chart.tsx', 'src/ui/screens/costs/parts.tsx'],
+    reason: 'the exact values of the buckets of the chart it stands below (it shows the series it is given)',
+  },
+  // the course of the cost monitoring (ADR-1010) in its card, open on the overview and on a person's page
+  CourseCard: {
+    modules: ['src/ui/screens/costs/CostsScreen.tsx', 'src/ui/screens/costs/CostsPersonScreen.tsx'],
+    reason:
+      "the course of the overview's figures and the course of one person's figures (the hub's answer of each page), " +
+      'one component; never both on one page',
+  },
   Chart: {
     modules: [
-      // the course of the cost monitoring (ADR-1010)
-      'src/ui/screens/costs/parts.tsx',
       // the course of the AI value overview (ADR-1164)
       'src/ui/screens/costs/value/parts.tsx',
       // the free device capacity over time of the monitoring page (08-monitoring.md section 6.3)

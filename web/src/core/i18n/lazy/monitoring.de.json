@@ -137,5 +137,6 @@
   "devices.capacity": "Belegtes Speicherbudget von {name}",
   "devices.cpu": "Ausgelastete CPU von {name}",
   "devices.gib": "{value} GiB",
+  "devices.gib.unit": "GiB",
   "reload": "Neu lesen"
 }
