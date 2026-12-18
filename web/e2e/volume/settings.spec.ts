@@ -58,7 +58,14 @@ const PAGES: readonly {
     route: '/settings/connections',
     path: () => '/settings/connections',
     primary: (page) => page.getByTestId('github.state'),
-    sections: ['github', 'mailboxes', 'telegram', 'vault'],
+    sections: ['github', 'mailboxes', 'telegram'],
+  },
+  {
+    // the vault's page (the tab "Vault"); the full list of a collection shares the route (`vault.spec.ts`)
+    route: '/settings/connections/vault',
+    path: () => '/settings/connections/vault',
+    primary: (page) => page.getByTestId('vault.overview.show-all'),
+    sections: ['vault'],
   },
   {
     route: '/subscriptions/manage',

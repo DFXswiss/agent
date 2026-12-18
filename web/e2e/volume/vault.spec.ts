@@ -9,7 +9,8 @@ export const COVERS = ['route:/settings/connections/vault', 'list:settings.vault
 test('route:/settings/connections/vault', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'route:/settings/connections/vault',
-    path: '/settings/connections/vault',
+    // the full list of the own collection (`?all`); without it the address is the vault's page
+    path: '/settings/connections/vault?all',
     ready: (page) => page.locator('[data-testid="vault.all.rows"] [data-testid^="vault.item."]').first(),
     primary: (page) => page.getByTestId('calm.filter.search'),
     also: ['list:settings.vault'],

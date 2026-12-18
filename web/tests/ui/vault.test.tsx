@@ -103,8 +103,8 @@ function clipboard(): string[] {
 }
 
 describe('VaultSection', () => {
-  it('is the settings section "Agent vault" on the page "Connections", loaded on demand', async () => {
-    expect(section).toMatchObject({ id: 'vault', page: 'connections', order: 68, titleKey: 'vault.title' });
+  it('is the settings section "Agent vault" on its own page "Vault", loaded on demand', async () => {
+    expect(section).toMatchObject({ id: 'vault', page: 'vault', order: 68, titleKey: 'vault.title' });
     const { t } = await vaultWorld();
     mount(t, [{ path: '/s', element: <LazyVaultSection /> }], '/s');
     expect(await screen.findByTestId('vault.section')).toBeVisible();
@@ -665,8 +665,10 @@ describe('VaultSection', () => {
     await waitFor(() => expect(screen.getByTestId('vault.all.rows').children).toHaveLength(1));
     expect(screen.getByTestId(`vault.item.${TWELVE[7]}`)).toBeVisible();
     noSecret();
+    // the way back leads to the vault's page, the tab "Vault" (the same address without a collection)
     fireEvent.click(screen.getByTestId('vault.all.back'));
-    expect(router.state.location.pathname).toBe('/settings/connections');
+    expect(router.state.location.pathname).toBe('/settings/connections/vault');
+    expect(router.state.location.search).toBe('');
   });
 
   it("shows the hub's figures of the collection, not a count of the items the browser read", async () => {
@@ -686,7 +688,7 @@ describe('VaultSection', () => {
     const { t, hub } = await vaultWorld();
     await hub.add(ITEM);
     await hub.add(ITEM2);
-    mount(t, ROUTES, '/settings/connections/vault');
+    mount(t, ROUTES, '/settings/connections/vault?all');
     await screen.findByTestId(`vault.item.${ITEM2}`);
     // the next read of the list waits until the test lets it go
     let release = () => {};
@@ -718,7 +720,7 @@ describe('VaultSection', () => {
     const { t, hub } = await vaultWorld();
     await hub.add(ITEM);
     await hub.add(ITEM2);
-    mount(t, ROUTES, '/settings/connections/vault');
+    mount(t, ROUTES, '/settings/connections/vault?all');
     await screen.findByTestId(`vault.item.${ITEM2}`);
     // the next read of the list waits until the test lets it go; later reads answer at once
     let release = () => {};
@@ -758,7 +760,7 @@ describe('VaultSection', () => {
     const { t, hub } = await vaultWorld();
     await hub.add(ITEM);
     await hub.add(ITEM2);
-    mount(t, ROUTES, '/settings/connections/vault');
+    mount(t, ROUTES, '/settings/connections/vault?all');
     await screen.findByTestId(`vault.item.${ITEM2}`);
     // the first re-read takes the list at once and then waits until the test lets it go; later reads answer at once
     let releaseRead = () => {};
@@ -854,7 +856,7 @@ describe('VaultSection', () => {
 
   it('asks to sign in on the full list without a user', async () => {
     const { t } = await vaultWorld();
-    mount({ ...t, store: createStore() } as never, ROUTES, '/settings/connections/vault');
+    mount({ ...t, store: createStore() } as never, ROUTES, '/settings/connections/vault?all');
     expect(screen.getByTestId('vault.signed-out')).toBeVisible();
   });
 

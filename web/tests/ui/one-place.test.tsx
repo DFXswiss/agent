@@ -528,8 +528,6 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   '/settings/connections': [
     'src/ui/screens/home/Actions.tsx',
     'src/ui/settings/sections/credentials/CredentialList.tsx',
-    // the way back of the full list of the agent vault (ADR-904 S1e)
-    'src/ui/settings/sections/vault/VaultView.tsx',
   ],
   // the hosted orchestrator's page: the bottom bar, and the link of the section "Telegram" when linking needs it
   '/orchestrator': ['src/ui/responsive/BottomNav.tsx', 'src/ui/settings/sections/telegram/TelegramLink.tsx'],
@@ -665,6 +663,8 @@ const SUB_PAGES: Readonly<
     landing: '/subscriptions/manage',
     module: 'src/ui/subscriptions/SubscriptionManager.tsx',
   },
+  // the full list of a collection of the agent vault (`?collection=`), below the address of the category's pages; it
+  // shares its address with the vault's page, the tab "Vault"
   '/settings/connections/vault': {
     landing: '/settings/connections',
     module: 'src/ui/settings/sections/vault/VaultView.tsx',

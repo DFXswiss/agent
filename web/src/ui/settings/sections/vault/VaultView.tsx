@@ -283,7 +283,7 @@ export function VaultAllPage() {
   return (
     <FullListPage<Row>
       title={t('vault-view.all.title')}
-      back={{ to: '/settings/connections', label: t('vault-view.all.back') }}
+      back={{ to: ALL_PATH, label: t('vault-view.all.back') }}
       intro={
         <p className="text-sm text-gray-700" data-testid="vault.all.collection">
           {t('vault-view.all.collection')} <CollectionName collection={current} />

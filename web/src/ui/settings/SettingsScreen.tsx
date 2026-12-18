@@ -156,6 +156,8 @@ export const AccountPage = () => <SettingsScreen page="account" />;
 export const PreferencesPage = () => <SettingsScreen page="preferences" />;
 /** The page "Connections" (`/settings/connections`). */
 export const ConnectionsPage = () => <SettingsScreen page="connections" />;
+/** The page "Vault" (`/settings/vault`): the agent vault, a tab of its own as the DFX Work design has it. */
+export const VaultPage = () => <SettingsScreen page="vault" />;
 /** The page "Manage subscriptions" of the category "AI subscriptions" (`/subscriptions/manage`). */
 export const ManagePage = () => <SettingsScreen page="manage" />;
 /** The page "Model access" of the category "AI subscriptions" (`/subscriptions/access`). */

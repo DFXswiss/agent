@@ -49,6 +49,8 @@ describe('settings', () => {
       '/settings',
       '/settings/preferences',
       '/settings/connections',
+      // the agent vault, a tab of its own (the DFX Work design)
+      '/settings/connections/vault',
     ]);
     expect(screen.getByTestId('shell.subnav.settings')).toHaveAttribute('aria-current', 'page');
     fireEvent.click(screen.getByTestId('shell.subnav.settings-connections'));
