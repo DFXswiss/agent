@@ -155,8 +155,11 @@ test('the dashboard lists, counts, filters and sorts the tasks of every organiza
   await rows.filter({ hasText: 'Weekly report' }).getByRole('link').first().click();
   // the task's fields are in the header of every tab but "Claude Code", the first one (KONZEPT E-43)
   await page.getByTestId('task.tabs.chat').click();
-  await page.getByTestId('task.fields.status').selectOption('inProgress');
-  await expect(page.getByTestId('task.fields.status')).toHaveValue('inProgress');
+  // with work management on (the suite's hub has every feature on) the status is the status button with the hub's
+  // moves, not a select (06-web.md section 5.2e, WM-08): "Begun" is the default status of the category inProgress
+  await page.getByTestId('task.status.button').click();
+  await page.getByRole('menuitem', { name: 'Begun' }).click();
+  await expect(page.getByTestId('task.status.lozenge')).toHaveText('Begun');
   // the landing page's summary counts the same (the hub's figures over both organizations); a figure leads to the
   // full list with its filter set
   const bottom = page.getByTestId('shell.bottom.tasks');

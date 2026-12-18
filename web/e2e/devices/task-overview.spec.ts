@@ -277,6 +277,9 @@ test('a member sees the tasks of the workgroups they can read, never those of an
   await expect(page).not.toHaveURL(/[?&]wg=|#q=/);
   await page.getByTestId('tickets.capture.open').click();
   await page.getByTestId('tickets.capture.title').fill(longTitle);
+  // a task without an agent (the board's column "No agent"): the form preselects the organization's handling once
+  // read, by default "One session", which starts one (ADR-1012 section 4); a to-do is the person's choice
+  await page.getByTestId('tickets.capture.handling.todo').check();
   await page.getByTestId('tickets.capture.submit').click();
   await expect(page.getByTestId('tickets.capture.done')).toBeVisible();
   await expect(rows).toHaveCount(4);

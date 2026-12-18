@@ -48,6 +48,9 @@ async function capture(page: Page, ticket: Ticket): Promise<string> {
   await page.getByTestId('tickets.capture.open').click();
   const form = page.getByTestId('tickets.capture');
   await form.getByTestId('tickets.capture.title').fill(ticket.title);
+  // without an agent (its agent starts later, by "Start agent"): the form preselects the organization's handling once
+  // read, by default "One session", which starts one (ADR-1012 section 4); a to-do is the person's choice
+  await form.getByTestId('tickets.capture.handling.todo').check();
   if (ticket.description !== undefined) await form.getByTestId('tickets.capture.description').fill(ticket.description);
   if (ticket.person !== undefined)
     await form.getByTestId('tickets.capture.person').selectOption({ label: ticket.person });
