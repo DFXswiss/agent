@@ -1667,7 +1667,6 @@ row only when one of them changed; empty: every column), 5 the digested columns,
 `20261212095639_row_history_bumps`) the bump columns: a time the writer sets anew with every write - an update whose
 changed kept columns are all bump columns writes no row, any other change keeps the bump columns' old values with the
 rest.
-The triggers of `task` and `work_start` fire only on `UPDATE`, as the hub deletes neither a task nor a work VM start.
 Only `dfx_issuer` (`announced_at`) and `personal_rules_use` (`set_at`) pass it.
 `vm.state_at` is no bump column
 (its version keeps the time a VM entered its state), and neither is `set_at` of `subscription_use` and `mailbox_use`
@@ -1683,6 +1682,7 @@ without `ct`) and `device` (`device_history`; `device_history_platform` for a pl
 whose `kem_pub`, `sig_pub`, `state` and `certified_seq` are not watched because the platform log keeps them).
 `session` has two triggers as well: `session_history` on `UPDATE` and `session_history_delete` on `DELETE`.
 `task` has one trigger per group of watched columns: `task_history`, `task_history_workflow`, `task_history_tree`, `task_history_rank`, `task_history_time`, `task_history_sprint` and `task_history_dates`.
+The triggers of `task` and `work_start` fire only on `UPDATE`, as the hub deletes neither a task nor a work VM start.
 `scope_epoch` is kept for `scope = 'cred'` only.
 
 The tables of `HISTORY`, with excluded (–), watched (w) and digested (#) columns where there are any: `quota_snapshot`
