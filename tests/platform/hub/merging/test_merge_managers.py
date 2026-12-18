@@ -262,6 +262,11 @@ def test_the_target_filter_reads_a_bounded_window_and_pages_on(
     assert pages(action="workgroup") == [[revoke], [made], []]  # a group reads the target's window, then filters
     assert pages(action=made) == [[made], []]  # a leaf action takes only its own rows into the window
     assert pages(wg=new_id()) == [[], [], []]  # nothing matches, and the list still ends
+    # a full window that matches more rows than `limit`: the cursor is the page's last row, not the window's oldest one,
+    # so the second page reads the rest of the window, which no longer fills, and ends the list
+    monkeypatch.setattr(query, "TARGET_SCAN", 2)
+    assert pages(limit="1") == [[revoke], [made]]
+    assert pages(action="workgroup", limit="1") == [[revoke], [made]]  # the same for a page a group filters
     monkeypatch.setattr(query, "TARGET_SCAN", 2000)
     assert pages() == [[revoke, made]]
     assert pages(action=made, wg=str(scene_.wg)) == [[made]]
