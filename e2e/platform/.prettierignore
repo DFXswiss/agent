@@ -3,3 +3,4 @@ artifacts/
 artifacts-scratch/
 test-results/
 traceability.json
+.mypy_cache/
