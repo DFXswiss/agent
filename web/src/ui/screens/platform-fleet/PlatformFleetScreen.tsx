@@ -25,6 +25,9 @@
 // drill-down), never on the landing page or the full list, never as a value of the device. The page of one device
 // names each host value as measured on the host, the macOS memory pressure and the host's swap as not measured (no
 // runner reports them), and the room for VMs apart from what the hub promised and queued for them (`hostValues`).
+// The central work starts that wait for a device are scheduling, not device monitoring: the landing page and the page
+// of one device show them in a section of their own after the host values (`WorkStarts.tsx`, 08-monitoring.md
+// section 4.3), never in a row, notice, figure, order or filter of the devices.
 //
 // Platform admins – the verified platform log grants them the role `operator` or `inviter` – see every device of the
 // platform (platform and org devices of every org). Anyone else gets the neutral "not available" page (06-web.md
@@ -120,6 +123,7 @@ import { useSecond } from '../monitoring/clock';
 import { Age, Metric, orNone } from '../monitoring/parts';
 import { type Units, useUnits } from '../monitoring/units';
 import { usePlatformAdmin, usePlatformOperator } from './usePlatformAdmin';
+import { DeviceWorkStarts, WorkStartsSection } from './WorkStarts';
 
 /** The overview is read again this often while the page is visible (the runners sample every 15 s). */
 export const POLL_MS = 15_000;
@@ -780,6 +784,10 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
   const units = useUnits();
   const items = useDeviceItems(fleet, names);
   const footer = useHardwareFooter(fleet.hardware_total);
+  const namedDevices = useMemo(
+    () => items.map((item) => ({ device: item.device, name: item.name, path: devicePath(item.device) })),
+    [items],
+  );
   // the hub's order until a column is chosen; a second click on the column turns it round
   const [sort, setSort] = useState<TableSort | null>(null);
   const rows = useMemo(() => {
@@ -962,6 +970,8 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
               testId="platform-fleet.devices"
             />
           </Disclosure>
+          {/* scheduling, apart from the devices' host values (08-monitoring.md sections 1.2 and 4.3) */}
+          <WorkStartsSection devices={namedDevices} />
         </Overview>
       )}
     </>
@@ -1730,6 +1740,9 @@ function DeviceDetail({
           <VmRoom device={device} />
         </Disclosure>
       </section>
+      {/* scheduling, apart from the host values above (08-monitoring.md sections 1.2 and 4.3) */}
+      <DeviceWorkStarts device={device} />
+
       <h2 className="font-semibold">{t('platform-fleet.vms')}</h2>
       <FilterBar
         search={{ label: t('platform-fleet.vms.search') }}
