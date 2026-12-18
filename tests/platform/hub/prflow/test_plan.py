@@ -210,6 +210,23 @@ def test_an_explanation_that_returns_is_written_again() -> None:
     assert plan(view(), assessment(review1="missing"), FULL, unchanged, now=NOW, budget=10).intents == ()
 
 
+def test_hold_clear_hold_on_one_head() -> None:
+    """Ready, held back to draft, released, held again: every transition is a new intent of the same head."""
+    keys: set[str] = set()
+    steps = [
+        (view(), assessment(), 0, "ready"),
+        (view(draft=False), assessment(holds=("hard_fail",)), 1, "draft_hold"),
+        (view(), assessment(), 2, "ready"),
+        (view(draft=False), assessment(holds=("hard_fail",)), 3, "draft_hold"),
+    ]
+    for current, verdict, transitions, kind in steps:
+        result = plan(current, verdict, FULL, Done(keys=frozenset(keys), transitions=transitions), now=NOW, budget=10)
+        assert kind in [intent.kind for intent in result.intents]
+        keys |= {intent.key for intent in result.intents}
+    again = plan(view(), assessment(), FULL, Done(keys=frozenset(keys), transitions=2), now=NOW, budget=10)
+    assert "ready" not in [intent.kind for intent in again.intents]
+
+
 def test_keys_name_pull_request_head_kind_and_attempt() -> None:
     keys = {
         intent_key(REPO, 7, HEAD, "status", "a"),

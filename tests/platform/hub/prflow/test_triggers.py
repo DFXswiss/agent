@@ -15,9 +15,10 @@ ROOT = Path(__file__).resolve().parents[4]
 WORKFLOWS = ROOT / ".github" / "workflows"
 AUTHORITY_EVENTS = re.compile(
     r"^\s*-?\s*(issue_comment|pull_request_review|pull_request_review_comment|pull_request_target|repository_dispatch"
-    r"|workflow_run)\s*:?\s*$",
+    r"|workflow_run|workflow_dispatch)\s*:?\s*$",
     re.MULTILINE,
 )
+LABEL_TYPES = re.compile(r"^\s*types\s*:.*\b(?:un)?labeled\b", re.MULTILINE)
 MARKER = re.compile(r"<!--\s*((?:A38|DFX|PR-GUARD)[A-Z0-9:-]*:v[0-9]+)")
 
 
@@ -40,14 +41,26 @@ def test_names_are_unique_and_kinds_match() -> None:
 
 
 def test_every_workflow_with_an_authority_trigger_is_inventoried() -> None:
-    """A workflow that a comment, a review, a dispatch from outside or another run starts is named by a trigger."""
+    """A workflow that a comment, a review, a label, a dispatch or another run starts is named by a trigger."""
     named = {place for trigger in triggers.TRIGGERS for place in trigger.where}
+    label_named = set(triggers.BY_NAME["label:ci"].where)
     missing = []
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
         text = path.read_text(encoding="utf-8")
-        if AUTHORITY_EVENTS.search(text) and f".github/workflows/{path.name}" not in named:
+        place = f".github/workflows/{path.name}"
+        if AUTHORITY_EVENTS.search(text) and place not in named:
             missing.append(path.name)
+        if LABEL_TYPES.search(text) and place not in label_named:
+            missing.append(f"{path.name} (label)")
     assert missing == []
+
+
+def test_the_scan_finds_what_it_looks_for() -> None:
+    """The patterns of the scan match the forms GitHub reads, so an empty result is no vacuous pass."""
+    assert AUTHORITY_EVENTS.search("on:\n  workflow_dispatch:\n")
+    assert AUTHORITY_EVENTS.search("on:\n  - issue_comment\n")
+    assert LABEL_TYPES.search("  pull_request:\n    types: [opened, labeled]\n")
+    assert not LABEL_TYPES.search("# there is no `labeled` trigger\n")
 
 
 def test_every_marker_a_workflow_reads_is_inventoried() -> None:

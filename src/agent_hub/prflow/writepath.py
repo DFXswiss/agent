@@ -31,6 +31,15 @@ installation writes only the one ref this check allowed, as a fast-forward to ex
 
 An allowed request names the ref, the expected and the new head, and whether the pull request opens as draft (always,
 for `create_draft`).
+
+**Which facts come from where.** The employee's request names only what the employee wants: the repository, the
+action, the branch, the base, the head they saw (`expected_sha`) and the commit the branch should point to
+(`new_sha`). A Triage employee cannot push, so the employee's Agent session creates that commit as objects in the
+repository through the installation with GitHub's Git data API, which moves no ref; the commit is signed with the
+employee's own key, so GitHub shows it verified. Every fact the safety checks rest on the hub reads itself from GitHub
+right before the check: the branch's head and whether `new_sha` contains it (`Branch`), and the repository that holds
+`new_sha`, the commits with their verification and the changed paths (`Compare`). Nothing of these is taken from the
+request, so a request cannot claim a path, a signature or a source it does not have.
 """
 
 from __future__ import annotations
@@ -96,23 +105,31 @@ class WriteRequest:
     new_sha: str
     expected_sha: str | None
     """The branch's head the employee saw; None for a new branch."""
-    head_repo: str
-    """The repository the commits were pushed from."""
-    commits: tuple[Commit, ...]
-    paths: tuple[str, ...]
-    """The paths the new commits change, as names only; a rename names both its old and its new path."""
     issued_at: datetime
 
 
 @dataclass(frozen=True)
 class Branch:
-    """What the hub reads of the target branch right before the check."""
+    """What the hub reads of the target branch from GitHub right before the check."""
 
     head_sha: str | None
     """None: the branch does not exist."""
     fast_forward: bool
     """The new head contains the current one (GitHub's compare `ahead` or `identical`); for a new branch, the head of
     the base it starts from."""
+
+
+@dataclass(frozen=True)
+class Compare:
+    """What the hub reads from GitHub of the change itself, never from the employee's request: GitHub's compare of the
+    branch's current head (for a draft: the base's head) to the request's `new_sha`."""
+
+    head_repo: str
+    """The repository that holds the commit `new_sha`."""
+    commits: tuple[Commit, ...]
+    """The commits of the compare, oldest first, each with GitHub's verification."""
+    paths: tuple[str, ...]
+    """The paths the compare changes, as names only; a rename names both its old and its new path."""
 
 
 @dataclass(frozen=True)
@@ -166,10 +183,12 @@ def check(
     chain: Chain,
     protected: Sequence[str],
     branch: Branch,
+    compare: Compare,
     used: Container[str],
     now: datetime,
 ) -> Decision:
-    """Allow or refuse one write (module docstring); `used` holds the request IDs seen before."""
+    """Allow or refuse one write (module docstring); `used` holds the request IDs seen before, `branch` and `compare`
+    the facts the hub read from GitHub."""
     before: tuple[tuple[str, Callable[[], bool]], ...] = (
         ("replay", lambda: request.request_id in used),
         ("stale_request", lambda: not now - MAX_AGE <= request.issued_at <= now + MAX_SKEW),
@@ -189,13 +208,13 @@ def check(
         ("ref_invalid", lambda: not ref_valid(request.branch)),
         ("protected_ref", lambda: protected_ref(request.branch, chain, protected)),
         ("prefix_not_granted", lambda: not request.branch.startswith(tuple(grant.branch_prefixes))),
-        ("fork_head", lambda: request.head_repo.lower() != request.repo.lower()),
+        ("fork_head", lambda: compare.head_repo.lower() != request.repo.lower()),
         ("base_invalid", lambda: creating and request.base != chain.integration),
         ("stale_head", lambda: _stale(request, branch, creating=creating)),
         ("not_fast_forward", lambda: not branch.fast_forward),
-        ("unsigned_commit", lambda: not request.commits or not all(commit.verified for commit in request.commits)),
-        ("stale_head", lambda: request.commits[-1].sha != request.new_sha),
-        ("protected_path", lambda: any(protected_path(path) for path in request.paths)),
+        ("unsigned_commit", lambda: not compare.commits or not all(commit.verified for commit in compare.commits)),
+        ("stale_head", lambda: compare.commits[-1].sha != request.new_sha),
+        ("protected_path", lambda: any(protected_path(path) for path in compare.paths)),
     )
     for code, refused in rules:
         if refused():

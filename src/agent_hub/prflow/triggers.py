@@ -14,7 +14,9 @@ acts on it (`where`) and its role once the hub alone coordinates the repository 
 
 The rule behind the split: in a migrated repository a GitHub input may restrict, never grant
 (`authority`). `tests/platform/hub/prflow/test_triggers.py` scans the workflows of this repository and fails on a
-comment, label, review or dispatch trigger or an evidence marker that `TRIGGERS` does not name.
+workflow started by a comment, a review, a label, `pull_request_target`, `repository_dispatch`, `workflow_run` or
+`workflow_dispatch` that `TRIGGERS` does not name, and on an evidence marker a workflow reads that it does not name.
+The repositories that install the guard are covered by the same entries; their workflow files are not scanned here.
 
 `classify_comment` and `classify_label` map one input to its trigger; they read a bounded prefix only and refuse
 nothing: an unknown slash command is a command (`command:unknown`), so it is ignored like every other one.
@@ -154,8 +156,25 @@ TRIGGERS: tuple[Trigger, ...] = (
     Trigger(
         "event:workflow_dispatch",
         "event",
-        (".github/workflows/platform-release-gate.yml", ".github/workflows/platform-release-suites.yml"),
-        "a person or the gate starts a workflow by hand",
+        tuple(
+            f".github/workflows/{name}"
+            for name in (
+                "agent-core-dev.yaml",
+                "agent-core-prd.yaml",
+                "auto-release-pr.yaml",
+                "ci-after-review-1.yml",
+                "platform-guest-linux.yml",
+                "platform-pr-check.yml",
+                "platform-release-gate.yml",
+                "platform-release-suites.yml",
+                "platform-runner.yml",
+                "platform-static.yml",
+                "platform-web-e2e.yml",
+                "platform-web.yml",
+                "test.yml",
+            )
+        ),
+        "a person, the CI gate, the release gate or the CI controller starts a workflow by hand (ADR-902, ADR-1145)",
         "hub",
     ),
     Trigger(

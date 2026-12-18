@@ -13,6 +13,14 @@ an event alone: `fold` takes one event into a `View` and says what it did, and `
   belonged to a head the pull request left.
 - **head_moved**: a newer pull request event with another head; the view keeps the head it left (`previous_head`),
   so the planner cancels that head's runs.
+- **tied**: a pull request event with exactly the view's time and another head changes nothing. GitHub's `updated_at`
+  counts whole seconds, so the order of the two is unknown; the next reconciliation decides, and the view never goes
+  back to an older head on a guess.
+
+A pull request event carries the whole state (`parse` requires every field of it), so the final view of the same
+deliveries in any order is the same in every field but `seen`, `version`, `touched` and `previous_head`.
+`previous_head` names the head the view left last in arrival order: which intermediate head gets a `ci_cancel` may
+differ, never the head the view ends on, and GitHub's canceller ends the runs of an older head on every push anyway.
 - **recovered**: a snapshot newer than the view that differs from it - events were lost, and the snapshot repairs the
   view. A snapshot older than the view is `ahead` (the event was newer than the last read) and changes nothing.
 
@@ -44,7 +52,11 @@ SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 DELIVERY_RE = re.compile(r"[A-Za-z0-9:._-]{1,80}")
 REF_RE = re.compile(r"[A-Za-z0-9._/-]{1,255}")
 
-Outcome = Literal["applied", "duplicate", "stale", "old_head", "head_moved", "foreign", "recovered", "ahead", "in_sync"]
+Outcome = Literal[
+    "applied", "duplicate", "stale", "tied", "old_head", "head_moved", "foreign", "recovered", "ahead", "in_sync"
+]
+PULL_FIELDS = ("state", "draft", "base", "head_ref", "fork", "labels")
+"""The fields every pull request event must carry: GitHub sends the whole pull request with each of them."""
 
 
 class OutOfForm(ValueError):
@@ -141,7 +153,7 @@ def parse(fields: Mapping[str, Any], *, now: datetime) -> Event:
         labels = tuple(labels)
     assert delivery is not None  # required above
     assert repo is not None
-    return Event(
+    event = Event(
         delivery=delivery,
         kind=str(kind),
         repo=repo,
@@ -155,10 +167,23 @@ def parse(fields: Mapping[str, Any], *, now: datetime) -> Event:
         fork=fork,
         labels=labels,
     )
+    if kind == "pull_request":
+        for name in PULL_FIELDS:
+            if getattr(event, name) is None:
+                raise OutOfForm(name)
+    return event
 
 
 def _seen(view: View, delivery: str) -> tuple[str, ...]:
     return (*view.seen, delivery)[-SEEN_LIMIT:]
+
+
+def _touch(view: View, event: Event, seen: tuple[str, ...]) -> Folded:
+    """A check, status, run or comment: it touches the view of its own head and changes nothing of another one."""
+    if event.head_sha is not None and event.head_sha != view.head_sha:
+        return Folded(replace(view, seen=seen), "old_head")
+    touched = event.at if view.touched is None else max(view.touched, event.at)
+    return Folded(replace(view, seen=seen, touched=touched), "applied")
 
 
 def fold(view: View, event: Event) -> Folded:
@@ -169,14 +194,11 @@ def fold(view: View, event: Event) -> Folded:
         return Folded(view, "duplicate")
     seen = _seen(view, event.delivery)
     if event.kind != "pull_request":
-        if event.head_sha is not None and event.head_sha != view.head_sha:
-            return Folded(replace(view, seen=seen), "old_head")
-        touched = event.at if view.touched is None else max(view.touched, event.at)
-        return Folded(replace(view, seen=seen, touched=touched), "applied")
-    if event.at < view.at:
-        return Folded(replace(view, seen=seen), "stale")
+        return _touch(view, event, seen)
     assert event.head_sha is not None  # `parse` requires it of a pull request event
     moved = event.head_sha != view.head_sha
+    if event.at < view.at or (moved and event.at == view.at):
+        return Folded(replace(view, seen=seen), "stale" if event.at < view.at else "tied")
     updated = replace(
         view,
         head_sha=event.head_sha,

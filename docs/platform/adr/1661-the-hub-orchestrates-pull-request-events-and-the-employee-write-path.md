@@ -17,9 +17,9 @@ Nor of [ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md) and [AD
 
 ## Context
 
-The owner's mandate of 2026-12-18 for the hub-only merge, quoted from the task's order:
+The owner's mandate of 2026-12-18 for the hub-only merge, quoted from the task's order; the list of repositories is replaced by the reference to the core repositories of `src/agent_hub/pulls/core_repos.json`, which names two of them by alias only:
 
-> DFX Hub alone coordinates and executes all normal PR merges, including releases, across DFXswiss/{agent,app,backend,front-api,wallet-api,packages,docs,intern}.
+> DFX Hub alone coordinates and executes all normal PR merges, including releases, across [the core repositories].
 > Employees use Agent with scoped internal authority, or explicit policy permits unattended merge.
 > GitHub humans Triage only except narrowly designated outage administrators.
 > No GitHub commands, direct employee writes, session merges or independent automation.
@@ -52,7 +52,7 @@ What exists already and stays the base of this part:
 
 ### 2. The GitHub triggers and their authority
 
-`agent_hub.prflow.triggers.TRIGGERS` lists every GitHub input that starts, permits or holds something today.
+`agent_hub.prflow.triggers.TRIGGERS` lists every kind of GitHub input that starts, permits or holds something today, each with the places that act on it and whether it acts today (`acts_today`).
 
 - Comment commands: `/agent-ci run <head> [<check> ...]` of the CI controller, and every other slash command.
 - Labels: `ci` (the CI gate of ADR-902 and ADR-1145) and `waits-for:<login>` (ADR-1517).
@@ -71,7 +71,8 @@ In a migrated repository the rule is: a GitHub input may restrict, never grant (
 - A comment longer than GitHub's limit is read from its first part only and never acts.
 
 Until a repository is migrated, nothing changes: the switch of the migration is part 5's, and part 6 retires the guard.
-`tests/platform/hub/prflow/test_triggers.py` fails on a workflow of this repository that a comment, a review, a dispatch from outside or another run starts and that the inventory does not name, and on an evidence marker a workflow reads that it does not name.
+`tests/platform/hub/prflow/test_triggers.py` fails on a workflow of this repository that a comment, a review, a label, `pull_request_target`, `repository_dispatch`, `workflow_run` or `workflow_dispatch` starts and that the inventory does not name, and on an evidence marker a workflow reads that it does not name.
+The workflow files of the other core repositories are not scanned here; part 5 checks them per repository before the migration.
 
 ### 3. Events: duplicate, out of order, lost and hostile
 
@@ -82,7 +83,9 @@ Until a repository is migrated, nothing changes: the switch of the migration is 
 - A newer head keeps the head it left, so its runs are cancelled.
 - A newer snapshot that differs from the view repairs it (`recovered`): lost events never leave a wrong state longer than one reconciliation period.
 - `events.parse` checks every field before it enters a view; one field out of form refuses the whole event.
-- The planner is a function of the view and the assessment only, so any order of the same events yields the same intents.
+- A pull request event of the same second as the view with another head changes nothing; GitHub's time counts whole seconds, so the reconciliation decides.
+- A pull request event carries the whole state, so any order of the same events ends in the same view, apart from which intermediate head gets a cancel.
+- The planner is a function of the view and the assessment only, so the same final view yields the same intents.
 
 ### 4. Release routing from the listed branches
 
@@ -130,6 +133,8 @@ The job of step 2 runs outside every request, each pull request in a statement o
 - A draft opens only into the chain's integration branch and only on a new branch.
 - An update names the head the employee saw and is a fast-forward to exactly the checked commit; a moved branch is refused (`stale_head`).
 - Every commit must be verified by GitHub.
+- The employee's Agent session creates the commit as objects through the installation with GitHub's Git data API, which moves no ref, signed with the employee's own key.
+- The request names only the wanted change; the branch's head, the fast-forward, the source repository, the commits with their verification and the changed paths the hub reads itself from GitHub right before the check, never from the request.
 - A change of `.github/`, a workflow, an action, the owners file or the trusted pipeline files is refused: it needs a person's reviewed path.
 - A fork's head is never pushed into a branch of the repository, where its workflow files would run with the repository's secrets; the planner gives a fork's head no CI either.
 - A path that is no plain repository path (absolute, with a `.` or `..` segment, a backslash or a control character) fails closed like a protected one.

@@ -44,8 +44,20 @@ def event(kind: str = "pull_request", *, at: datetime = NOW, **changes: Any) -> 
     fields: dict[str, Any] = {"delivery": f"d-{next(_ids)}", "kind": kind, "repo": REPO, "number": 7, "at": at}
     fields.update(changes)
     if kind == "pull_request":
-        fields.setdefault("head_sha", HEAD)
+        for key, value in PULL.items():
+            fields.setdefault(key, value)
     return parse(fields, now=NOW)
+
+
+PULL: dict[str, Any] = {
+    "head_sha": HEAD,
+    "state": "open",
+    "draft": True,
+    "base": "develop",
+    "head_ref": "feature",
+    "fork": False,
+    "labels": [],
+}
 
 
 def test_a_duplicate_delivery_changes_nothing() -> None:
@@ -99,23 +111,46 @@ def test_seen_is_bounded() -> None:
 
 
 def test_order_does_not_change_the_final_view() -> None:
-    """Any order of the same deliveries, with duplicates, ends in the newest state."""
+    """Any order of the same deliveries, with duplicates, ends in the newest state in every field but `seen`,
+    `version`, `touched` and `previous_head` (the module docstring names why those depend on arrival order)."""
     deliveries = [
         event(at=NOW + timedelta(seconds=1), head_sha=NEXT),
         event(at=NOW + timedelta(seconds=2), head_sha=NEXT, draft=False),
-        event(at=NOW + timedelta(seconds=3), head_sha=THIRD, labels=["ci"]),
+        event(at=NOW + timedelta(seconds=3), head_sha=THIRD, draft=False, labels=["ci"], base="main"),
         event("check_run", head_sha=THIRD, at=NOW + timedelta(seconds=4)),
     ]
     rng = random.Random(1661)
     finals = set()
-    for _ in range(30):
+    for _ in range(50):
         order = deliveries + rng.sample(deliveries, 2)
         rng.shuffle(order)
         current = view()
         for item in order:
             current = fold(current, item).view
-        finals.add((current.head_sha, current.labels, current.at))
-    assert finals == {(THIRD, ("ci",), NOW + timedelta(seconds=3))}
+        finals.add(replace(current, seen=(), version=0, touched=None, previous_head=None))
+    expected = view(head_sha=THIRD, draft=False, labels=("ci",), base="main", at=NOW + timedelta(seconds=3))
+    assert finals == {expected}
+
+
+def test_a_tie_of_two_heads_keeps_the_view_until_the_reconciliation() -> None:
+    """GitHub's `updated_at` counts whole seconds: an event of the same second with another head is no proof."""
+    newer = fold(view(), event(at=NOW + timedelta(seconds=1), head_sha=NEXT)).view
+    tied = fold(newer, event(at=NOW + timedelta(seconds=1), head_sha=HEAD))
+    assert tied.outcome == "tied"
+    assert (tied.view.head_sha, tied.view.previous_head) == (NEXT, HEAD)
+    same_head = fold(newer, event(at=NOW + timedelta(seconds=1), head_sha=NEXT, labels=["ci"]))
+    assert same_head.outcome == "applied"
+    snapshot = reconcile(tied.view, replace(newer, head_sha=THIRD, at=NOW + timedelta(seconds=2)))
+    assert (snapshot.outcome, snapshot.view.head_sha) == ("recovered", THIRD)
+
+
+@pytest.mark.parametrize("missing", ["state", "draft", "base", "head_ref", "fork", "labels"])
+def test_a_pull_request_event_carries_its_whole_state(missing: str) -> None:
+    fields = {"delivery": "p", "kind": "pull_request", "repo": REPO, "number": 7, "at": NOW, **PULL}
+    del fields[missing]
+    with pytest.raises(OutOfForm) as refused:
+        parse(fields, now=NOW)
+    assert refused.value.field == missing
 
 
 def test_a_newer_snapshot_recovers_lost_events() -> None:
@@ -154,7 +189,7 @@ GOOD: dict[str, Any] = {
     "repo": REPO,
     "number": 7,
     "at": NOW,
-    "head_sha": HEAD,
+    **PULL,
 }
 
 

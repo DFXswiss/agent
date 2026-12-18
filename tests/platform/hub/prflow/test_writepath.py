@@ -3,7 +3,7 @@ default, no ref bypass (ADR-1661 section 7; `agent_hub.prflow.writepath`), witho
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import fields, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -11,7 +11,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.prflow.routes import Chain
-from agent_hub.prflow.writepath import Branch, Commit, Grant, WriteRequest, check, ref_valid
+from agent_hub.prflow.writepath import Branch, Commit, Compare, Decision, Grant, WriteRequest, check, ref_valid
 
 NOW = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
 ACTOR = UUID(int=1)
@@ -48,11 +48,13 @@ def request(**changes: Any) -> WriteRequest:
         base="develop",
         new_sha=NEW,
         expected_sha=CURRENT,
-        head_repo=REPO,
-        commits=(Commit(NEW, verified=True),),
-        paths=("src/module.py",),
         issued_at=NOW,
     )
+    return replace(base, **changes)
+
+
+def compare(**changes: Any) -> Compare:
+    base = Compare(head_repo=REPO, commits=(Commit(NEW, verified=True),), paths=("src/module.py",))
     return replace(base, **changes)
 
 
@@ -60,33 +62,53 @@ EXISTING = Branch(head_sha=CURRENT, fast_forward=True)
 ABSENT = Branch(head_sha=None, fast_forward=True)
 
 
+def run(
+    write: WriteRequest,
+    scoped: Grant | None,
+    branch: Branch = EXISTING,
+    read: Compare | None = None,
+    *,
+    used: frozenset[str] = frozenset(),
+    protected: tuple[str, ...] = (),
+) -> Decision:
+    return check(
+        write,
+        scoped,
+        chain=CHAIN,
+        protected=protected,
+        branch=branch,
+        compare=compare() if read is None else read,
+        used=used,
+        now=NOW,
+    )
+
+
 def decide(
     write: WriteRequest,
     scoped: Grant | None = None,
     branch: Branch = EXISTING,
+    read: Compare | None = None,
     *,
     used: frozenset[str] = frozenset(),
     protected: tuple[str, ...] = (),
 ) -> str:
-    return check(
-        write,
-        grant() if scoped is None else scoped,
-        chain=CHAIN,
-        protected=protected,
-        branch=branch,
-        used=used,
-        now=NOW,
-    ).code
+    return run(write, grant() if scoped is None else scoped, branch, read, used=used, protected=protected).code
 
 
 def test_an_update_of_a_feature_branch_is_allowed() -> None:
-    decision = check(request(), grant(), chain=CHAIN, protected=(), branch=EXISTING, used=frozenset(), now=NOW)
+    decision = run(request(), grant())
     assert (decision.allowed, decision.ref, decision.draft) == (True, "refs/heads/feature/x", False)
+
+
+def test_the_request_cannot_carry_the_facts_the_checks_rest_on() -> None:
+    """Commits, their verification, the paths and the source repository come only from the hub's read of GitHub."""
+    names = {field.name for field in fields(WriteRequest)}
+    assert names.isdisjoint({"commits", "paths", "head_repo", "fast_forward", "verified"})
 
 
 def test_a_draft_is_allowed_into_the_integration_branch_only() -> None:
     draft = request(action="create_draft", expected_sha=None)
-    decision = check(draft, grant(), chain=CHAIN, protected=(), branch=ABSENT, used=frozenset(), now=NOW)
+    decision = run(draft, grant(), ABSENT)
     assert (decision.allowed, decision.draft) == (True, True)
     assert decide(replace(draft, base="staging"), branch=ABSENT) == "base_invalid"
     assert decide(replace(draft, base="main"), branch=ABSENT) == "base_invalid"
@@ -104,7 +126,7 @@ def test_replay_and_stale_requests() -> None:
 
 
 def test_grants_are_revalidated() -> None:
-    assert check(request(), None, chain=CHAIN, protected=(), branch=EXISTING, used=(), now=NOW).code == "no_grant"
+    assert run(request(), None).code == "no_grant"
     assert decide(request(), grant(revoked=True)) == "grant_revoked"
     assert decide(request(), grant(expires_at=NOW)) == "grant_expired"
     assert decide(request(), grant(repos=frozenset({"invented-org/other"}))) == "repo_not_granted"
@@ -159,7 +181,7 @@ def test_invalid_ref_names(branch: str) -> None:
 
 
 def test_a_fork_head_is_never_pushed_into_the_repository() -> None:
-    assert decide(request(head_repo="someone/invented-core")) == "fork_head"
+    assert decide(request(), read=compare(head_repo="someone/invented-core")) == "fork_head"
 
 
 def test_a_moved_branch_refuses_the_update() -> None:
@@ -169,9 +191,10 @@ def test_a_moved_branch_refuses_the_update() -> None:
 
 
 def test_every_commit_must_be_verified_and_end_at_the_new_head() -> None:
-    assert decide(request(commits=(Commit("c" * 40, verified=False), Commit(NEW, verified=True)))) == "unsigned_commit"
-    assert decide(request(commits=())) == "unsigned_commit"
-    assert decide(request(commits=(Commit("c" * 40, verified=True),))) == "stale_head"
+    unsigned = compare(commits=(Commit("c" * 40, verified=False), Commit(NEW, verified=True)))
+    assert decide(request(), read=unsigned) == "unsigned_commit"
+    assert decide(request(), read=compare(commits=())) == "unsigned_commit"
+    assert decide(request(), read=compare(commits=(Commit("c" * 40, verified=True),))) == "stale_head"
 
 
 @pytest.mark.parametrize(
@@ -185,7 +208,7 @@ def test_every_commit_must_be_verified_and_end_at_the_new_head() -> None:
     ],
 )
 def test_workflows_and_trusted_configuration_need_a_person(path: str) -> None:
-    assert decide(request(paths=("src/ok.py", path))) == "protected_path"
+    assert decide(request(), read=compare(paths=("src/ok.py", path))) == "protected_path"
 
 
 @pytest.mark.parametrize(
@@ -193,8 +216,8 @@ def test_workflows_and_trusted_configuration_need_a_person(path: str) -> None:
     ["", "/etc/passwd", "src/../.github/workflows/x.yml", "./.github/x.yml", "a//b", "a\\b", "a\nb", "src/./x.py"],
 )
 def test_a_path_that_is_no_plain_repository_path_fails_closed(path: str) -> None:
-    assert decide(request(paths=(path,))) == "protected_path"
+    assert decide(request(), read=compare(paths=(path,))) == "protected_path"
 
 
 def test_a_path_that_only_looks_alike_is_allowed() -> None:
-    assert decide(request(paths=("docs/github/notes.md", "src/.github_helper.py"))) == "allowed"
+    assert decide(request(), read=compare(paths=("docs/github/notes.md", "src/.github_helper.py"))) == "allowed"
