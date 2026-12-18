@@ -1,37 +1,49 @@
 """U-HUB-merging (timing, ADR-1660 owner decision of 2026-12-18, ADR-1191): the routes of the merge managers and the
 audit list's `target` filter answer each call within 100 ms in the hub's process, on a real PostgreSQL, and so does the
-target filter's single statement (`agent_hub.audit.query._target_window`) for every combination with the other filters.
+target filter's one statement (`agent_hub.audit.query.target_window_statement`) for every combination with the other
+filters, on its first executions on a fresh connection (custom plans) and warm (prepared, generic plans allowed).
 
-Volume: 20,000 rows of `hub.merge_manager` of other organizations, and in the measured organization 97 live managers
-(the admin and the timed person bring it to 99, one below `managers.MAX_LIVE`) and 1,000 ended ones; `AUDIT_ROWS`
-audit rows of the measured organization:
-- every second one names the organization itself as its target, as every read of an org route does
-  (`agent_hub.http.readlog`): `ORG_ROWS` rows of one target, of them one in every `FREEZE_EVERY` `org.merge_freeze`
-  and the rest `read.org.audit`, none of a workgroup (Review 2 of #1687 measured 197-206 ms for such a target combined
-  with an action before the window);
-- `TARGET_ROWS` rows of a merge request's target (every other one `pr.merge_request` of the scene's workgroup);
-- the rest spread over 50,000 other targets.
-The list with `target` reads at most `query.TARGET_SCAN` rows of the target (`audit_org_target`), a leaf action only
-its own rows (`audit_org_target_action`; the plans are asserted), so its time does not grow with the target's rows or
-the organization's audit (production held about 11.8 million rows in all on 2026-12-14, ADR-1191).
+Volume (`audit_rows`): `CI_AUDIT_ROWS` by default, `PRODUCTION_AUDIT_ROWS` (production's `hub.audit` held about 11.8
+million rows on 2026-12-14, ADR-1191) with `AGENT_HUB_AUDIT_TIMING_VOLUME=production`. Of the audit rows, oldest first:
+- the newest `NEWEST_SHARE` belong to another organization (its own reads), so a plan that walks `audit_pkey`
+  backwards for the measured organization passes all of them first (Review 2 of #1709: 97 to 257 ms);
+- of the rest, one in four belongs to a third organization;
+- the measured organization's rows: its own target on every odd one, as every read of an org route writes
+  (`agent_hub.http.readlog`) - the dense target, one in every `FREEZE_EVERY` of them `org.merge_freeze` -, a merge
+  request's target scattered over the whole range (`TARGET_ROWS`, every other one `pr.merge_request` of the scene's
+  workgroup), the rest over 50,000 other targets.
+Beside it 20,000 rows of `hub.merge_manager` of other organizations, and in the measured organization 97 live managers
+(the admin and the timed person bring it to 99, one below `managers.MAX_LIVE`) and 1,000 ended ones.
+
+Plans: for every combination the test asserts `EXPLAIN` of the real statement with its real parameters, as a forced
+custom and as a forced generic plan: the window reads `audit_org_target_newest` (or `audit_org_target_action_newest`
+for a leaf action) and never `audit_pkey`. With `AGENT_HUB_AUDIT_TIMING_BASE=1` the test first measures the base's
+statement of the same lists (before Review 2 of #1687: `target` as a plain filter, ordered by `seq DESC`, over
+`audit_org_target`, which it builds for that and drops again), printed only, for the report "before" (hub-call
+inventory M52).
 
 Each call is measured as ADR-1191 section 2 says, by the auto-fix timing test's timer around the hub app's whole ASGI
-stack (`Timer`, `Bench`), every one of `CALLS` calls of each route below 100 ms (section 1); the statement of the window
-is timed on its own, its slowest of `STATEMENT_TRIES` per combination below 100 ms. The 99th percentile and the median
-are printed only as an aid for reports. The writes are measured on a fresh state each call, prepared through the
-owner's connection outside the timer: a new manager (the timed person's live row ended before), the same live manager
-again, and the end of a fresh live manager."""
+stack (`Timer`, `Bench`), every one of `CALLS` calls of each route below 100 ms (section 1); each statement is timed on
+a new connection, its `FIRST` first executions (custom plans) and `WARM` more (psycopg prepares it, PostgreSQL may
+choose a generic plan), every one below 100 ms. The 99th percentile and the median are printed only as an aid for
+reports. The writes are measured on a fresh state each call, prepared through the owner's connection outside the timer:
+a new manager (the timed person's live row ended before), the same live manager again, and the end of a fresh live
+manager."""
 
 from __future__ import annotations
 
 import itertools
+import os
+import re
 import time
 from collections.abc import Callable
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
 import psycopg
 import pytest
+from psycopg import sql
 
 from agent_hub.audit import query
 from agent_hub.crypto.ids import uuid7
@@ -42,17 +54,20 @@ from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.pulls.routes.test_pulls_read_timing import V7
 from tests.platform.hub.quiet import quiet
 
-AUDIT_ROWS = 2_000_000
-"""Audit rows of the measured organization written by SQL with stand-in hashes (module docstring)."""
-ORG_ROWS = AUDIT_ROWS // 2
-"""Of them, the rows whose target is the organization itself (every odd one)."""
+CI_AUDIT_ROWS = 2_000_000
+"""The audit rows of the default run (module docstring)."""
+PRODUCTION_AUDIT_ROWS = 11_800_000
+"""The audit rows of the run at production's volume (`AGENT_HUB_AUDIT_TIMING_VOLUME=production`), the run hub-call
+inventory M52 records."""
+NEWEST_SHARE = 10
+"""The newest one in this many audit rows belongs to another organization (1,180,000 at production's volume)."""
 FREEZE_EVERY = 20_000
 """One in every this many of the rows is `org.merge_freeze`, always one of the organization's own rows."""
 TARGET_ROWS = 400
-"""Of them, the rows of the measured target, one in every `AUDIT_ROWS // TARGET_ROWS`."""
+"""The rows of the merge request's target, one in every `audit_rows() // TARGET_ROWS`."""
 TARGET = "0193002d-0000-7000-8000-0000000000aa"
-STATEMENT_TRIES = 20
-"""Timed runs of the window's statement per combination, the slowest counted (ADR-1191: every single one)."""
+FIRST, WARM = 5, 15
+"""Executions of each statement on a new connection: the first ones (custom plans) and the warm ones after them."""
 VOLUME = f"""
 INSERT INTO hub.merge_manager (id, org_id, person_id, set_by, set_at)
 SELECT {V7}, {V7}, {V7}, {V7}, %(now)s FROM generate_series(1, 20000) n;
@@ -66,10 +81,12 @@ _AUDIT = """
 INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, wg_id, target_kind, target_id, detail, prev_hash,
   hash)
 SELECT %(head)s + i, %(at)s + i * interval '1 millisecond', 'hub',
-  CASE WHEN i %% (2 * %(every)s) = 0 THEN 'pr.merge_request' WHEN i %% %(freeze)s = 1 THEN 'org.merge_freeze'
-    ELSE 'read.org.audit' END, 'ok',
-  %(org)s::uuid, CASE WHEN i %% (2 * %(every)s) = 0 THEN %(wg)s::uuid END, 'merge_request',
-  CASE WHEN i %% %(every)s = 0 THEN %(target)s WHEN i %% 2 = 1 THEN %(org)s::text ELSE 'other-' || (i %% 50000) END,
+  CASE WHEN i > %(mine)s OR i %% 4 = 3 THEN 'read.org.audit' WHEN i %% (2 * %(every)s) = 0 THEN 'pr.merge_request'
+    WHEN i %% %(freeze)s = 1 THEN 'org.merge_freeze' ELSE 'read.org.audit' END, 'ok',
+  CASE WHEN i > %(mine)s THEN %(newest)s::uuid WHEN i %% 4 = 3 THEN %(third)s::uuid ELSE %(org)s::uuid END,
+  CASE WHEN i <= %(mine)s AND i %% 4 <> 3 AND i %% (2 * %(every)s) = 0 THEN %(wg)s::uuid END, 'merge_request',
+  CASE WHEN i > %(mine)s THEN %(newest)s::text WHEN i %% 4 = 3 THEN %(third)s::text WHEN i %% %(every)s = 0
+    THEN %(target)s WHEN i %% 2 = 1 THEN %(org)s::text ELSE 'other-' || (i %% 50000) END,
   '{}'::jsonb,
   CASE WHEN i = 1 THEN %(hash)s ELSE encode(sha256(convert_to((%(head)s + i - 1)::text, 'UTF8')), 'hex') END,
   encode(sha256(convert_to((%(head)s + i)::text, 'UTF8')), 'hex')
@@ -77,31 +94,46 @@ FROM generate_series(1, %(count)s) i
 """
 SEEDED = ("hub.merge_manager", "hub.audit")
 """The tables `prepare` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
+BASE_INDEX = (
+    "CREATE INDEX audit_org_target ON hub.audit (org_id, target_id, seq DESC)"
+    " WHERE org_id IS NOT NULL AND target_id IS NOT NULL"
+)
+"""The index of the base (migration `20261218190123_audit_target`), which `20261218203702_audit_target_action` drops."""
+
+
+def audit_rows() -> int:
+    """The audit rows of this run (module docstring)."""
+    production = os.environ.get("AGENT_HUB_AUDIT_TIMING_VOLUME") == "production"
+    return PRODUCTION_AUDIT_ROWS if production else CI_AUDIT_ROWS
 
 
 def _audit(owner: psycopg.Connection[Any], org: str, wg: str) -> None:
-    """`AUDIT_ROWS` stand-in rows after the head (module docstring)."""
+    """`audit_rows()` stand-in rows after the head (module docstring)."""
     found = owner.execute("SELECT seq, hash, at FROM hub.audit ORDER BY seq DESC LIMIT 1").fetchone()
     assert found is not None
+    count = audit_rows()
     values = {
         "head": int(found[0]),
         "hash": str(found[1]),
         "at": found[2],
         "org": org,
         "wg": wg,
+        "newest": str(uuid7()),
+        "third": str(uuid7()),
+        "mine": count - count // NEWEST_SHARE,
         "target": TARGET,
-        "every": AUDIT_ROWS // TARGET_ROWS,
+        "every": count // TARGET_ROWS,
         "freeze": FREEZE_EVERY,
-        "count": AUDIT_ROWS,
+        "count": count,
     }
     owner.execute(_AUDIT, values)
     owner.execute("ANALYZE hub.audit")
 
 
 def combinations(org: str, wg: str, admin: str) -> dict[str, dict[str, str]]:
-    """The filters the measured lists combine with `target`: the merge request's target and the organization's own
-    target, alone and with each other filter of the list (the organization's: no row passes most of them, the worst
-    case of a window that finds nothing)."""
+    """The filters the measured lists combine with `target`: the scattered merge request's target and the
+    organization's own dense target, alone and with each other filter of the list (the organization's: no row passes
+    most of them, the worst case of a window that finds nothing)."""
     early = {"from": "2000-01-01T00:00:00.000Z", "to": "2000-01-02T00:00:00.000Z"}
     return {
         "target": {"target": TARGET},
@@ -202,41 +234,103 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
     return bench
 
 
-def _plan(owner: psycopg.Connection[Any], org: str, action: str | None) -> str:
-    leaf = "" if action is None else " AND action = %s"
-    rows = owner.execute(
-        f"EXPLAIN SELECT seq FROM hub.audit WHERE org_id = %s AND target_id = %s{leaf} ORDER BY seq DESC LIMIT %s",
-        (org, org, *([] if action is None else [action]), query.TARGET_SCAN),
-    ).fetchall()
-    return "\n".join(str(row[0]) for row in rows)
+def _clauses(org: str, raw: dict[str, str]) -> tuple[dict[str, Any], list[str], list[Any]]:
+    """The filters, the clauses and the parameters `list_audit` builds for an admin's first page of `raw`."""
+    filters = query.parse_filters(raw)
+    window = query.parse_window(raw.get("from"), raw.get("to"))
+    clauses, params = ["org_id = %s", query.HIDDEN], list[Any]([UUID(org)])
+    for key, value in filters.items():
+        if key == "action":
+            clauses.append("(action = %s OR left(action, %s) = %s)")
+            params.extend([value, len(value) + 1, value + "."])
+        else:
+            clauses.append(f"{query._FILTER_COLUMNS[key]} = %s")
+            params.append(value)
+    window.apply(clauses, params)
+    return filters, clauses, params
 
 
-def _statements(checkpoints: Checkpoints, org: str, wg: str, admin: str) -> dict[str, float]:
-    """The slowest of `STATEMENT_TRIES` runs of the window's one statement per combination, in seconds (ADR-1191)."""
-    figures_: dict[str, float] = {}
-    with checkpoints.outbox.hub.pool.connection() as connection:
-        connection.autocommit = True
-        for name, raw in combinations(org, wg, admin).items():
-            filters = query.parse_filters(raw)
-            window = query.parse_window(raw.get("from"), raw.get("to"))
-            clauses, params = ["org_id = %s", query.HIDDEN], list[Any]([UUID(org)])
-            for key, value in filters.items():
-                if key == "action":
-                    clauses.append("(action = %s OR left(action, %s) = %s)")
-                    params.extend([value, len(value) + 1, value + "."])
-                else:
-                    clauses.append(f"{query._FILTER_COLUMNS[key]} = %s")
-                    params.append(value)
-            window.apply(clauses, params)
-            slowest = 0.0
-            for _ in range(STATEMENT_TRIES):
+def statements(org: str, wg: str, admin: str, *, base: bool = False) -> dict[str, tuple[str, list[Any]]]:
+    """The statement and parameters per combination: the window of `target_window_statement`, or with `base` the
+    base's plain statement (`target` as a filter, ordered by `seq DESC`, limit 201)."""
+    found: dict[str, tuple[str, list[Any]]] = {}
+    for name, raw in combinations(org, wg, admin).items():
+        filters, clauses, params = _clauses(org, raw)
+        if base:
+            found[name] = (
+                f"SELECT {query.COLUMNS} FROM hub.audit WHERE {' AND '.join(clauses)} ORDER BY seq DESC LIMIT %s",
+                [*params, 201],
+            )
+        else:
+            found[name] = query.target_window_statement(
+                UUID(org), filters=filters, cursor=None, clauses=clauses, params=params, limit=200
+            )
+    return found
+
+
+def _numbered(statement: str) -> str:
+    """`statement` with its placeholders as `$1`, `$2`, ... for `PREPARE`."""
+    counter = itertools.count(1)
+    return re.sub(r"%s", lambda _match: f"${next(counter)}", statement)
+
+
+def _type(value: Any) -> str:
+    """The SQL type `PREPARE` gives a parameter of the statement, as psycopg sends it."""
+    if isinstance(value, UUID):
+        return "uuid"
+    if isinstance(value, datetime):
+        return "timestamptz"
+    if isinstance(value, int):
+        return "integer" if -(2**31) <= value < 2**31 else "bigint"
+    return "text"
+
+
+Connect = Callable[[], "psycopg.Connection[Any]"]
+"""A new connection of the hub's role and database, in autocommit."""
+
+
+def plans(connect: Connect, prepared: dict[str, tuple[str, list[Any]]]) -> dict[str, dict[str, str]]:
+    """`EXPLAIN EXECUTE` of each prepared statement with its real parameters, as a forced custom and a forced generic
+    plan."""
+    found: dict[str, dict[str, str]] = {}
+    with connect() as connection:
+        connection.prepare_threshold = None  # only the statement prepared here, none of psycopg's own
+        for name, (statement, values) in prepared.items():
+            types = ", ".join(_type(value) for value in values)
+            connection.execute(f"PREPARE window_stmt ({types}) AS {_numbered(statement)}")
+            # EXECUTE takes no bound parameters inside EXPLAIN: the real values as quoted literals of their types
+            arguments = sql.SQL(", ").join(
+                sql.SQL("{}::{}").format(sql.Literal(value), sql.SQL(_type(value))) for value in values
+            )
+            explain = sql.SQL("EXPLAIN EXECUTE window_stmt({})").format(arguments)
+            found[name] = {}
+            for mode in ("force_custom_plan", "force_generic_plan"):
+                connection.execute(f"SET plan_cache_mode = {mode}")
+                rows = connection.execute(explain).fetchall()
+                found[name][mode] = "\n".join(str(row[0]) for row in rows)
+            connection.execute("RESET plan_cache_mode")
+            connection.execute("DEALLOCATE window_stmt")
+    return found
+
+
+def executions(connect: Connect, prepared: dict[str, tuple[str, list[Any]]]) -> dict[str, tuple[float, float]]:
+    """Per statement, on a new connection: the slowest of its `FIRST` first executions and of the `WARM` ones after
+    them, in seconds (ADR-1191: every single one)."""
+    found: dict[str, tuple[float, float]] = {}
+    for name, (statement, values) in prepared.items():
+        with connect() as connection:
+            durations = []
+            for _ in range(FIRST + WARM):
                 started = time.perf_counter()
-                query._target_window(
-                    connection, UUID(org), filters=filters, cursor=None, clauses=clauses, params=params, limit=200
-                )
-                slowest = max(slowest, time.perf_counter() - started)
-            figures_[name] = slowest
-    return figures_
+                connection.execute(statement, values).fetchall()
+                durations.append(time.perf_counter() - started)
+        found[name] = (max(durations[:FIRST]), max(durations[FIRST:]))
+    return found
+
+
+def _report(kind: str, measured: dict[str, tuple[float, float]]) -> None:
+    for name, (first, warm) in measured.items():
+        print(f"ms statement {kind} {name} first {first * 1000:.1f} warm {warm * 1000:.1f}")
 
 
 @pytest.mark.timing
@@ -245,12 +339,29 @@ def test_every_route_of_merge_managers_and_the_audit_target_filter_stay_below_10
 ) -> None:
     bench = prepare(checkpoints, owner, monkeypatch)
     quiet(migrated_db, *SEEDED)
-    org, wg = str(checkpoints.scene.org), str(checkpoints.scene.wg)
-    assert "using audit_org_target on" in _plan(owner, org, None), _plan(owner, org, None)
-    assert "audit_org_target_action" in _plan(owner, org, "org.merge_freeze"), _plan(owner, org, "org.merge_freeze")
-    statements = _statements(checkpoints, org, wg, checkpoints.scene.admin.id)
-    for name, seconds in statements.items():
-        print("ms statement", name, round(seconds * 1000, 1))
+    org, wg, admin = str(checkpoints.scene.org), str(checkpoints.scene.wg), checkpoints.scene.admin.id
+    pool = checkpoints.outbox.hub.pool
+
+    def connect() -> psycopg.Connection[Any]:
+        """A new connection of the hub's own role and database (the pool's settings), outside the pool."""
+        return psycopg.connect(pool.conninfo, **{**(pool.kwargs or {}), "autocommit": True})
+
+    print("audit rows", audit_rows())
+    if os.environ.get("AGENT_HUB_AUDIT_TIMING_BASE") == "1":
+        owner.execute(BASE_INDEX)
+        owner.execute("ANALYZE hub.audit")
+        _report("base", executions(connect, statements(org, wg, admin, base=True)))
+        owner.execute("DROP INDEX hub.audit_org_target")
+    windows = statements(org, wg, admin)
+    raw = combinations(org, wg, admin)
+    for name, modes in plans(connect, windows).items():
+        leaf = "action" in raw[name] and query._leaf(raw[name]["action"])
+        index = "audit_org_target_action_newest" if leaf else "audit_org_target_newest"
+        for mode, plan in modes.items():
+            assert f"using {index} on audit" in plan, (name, mode, plan)
+            assert "audit_pkey" not in plan, (name, mode, plan)
+    measured_statements = executions(connect, windows)
+    _report("window", measured_statements)
     measured = {name: bench.measure(name) for name in bench.routes}
     for name, durations in measured.items():
         print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
@@ -259,4 +370,5 @@ def test_every_route_of_merge_managers_and_the_audit_target_filter_stay_below_10
         for name, durations in measured.items()
     }
     assert not any(over.values()), {name: found for name, found in over.items() if found}
-    assert all(seconds < BOUND_SECONDS for seconds in statements.values()), statements
+    slow = {name: pair for name, pair in measured_statements.items() if max(pair) >= BOUND_SECONDS}
+    assert not slow, slow

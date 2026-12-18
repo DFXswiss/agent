@@ -8,7 +8,7 @@ of the hub-internal rank (`HIDDEN`). Filters (all optional, combined with AND):
 `action` (the action itself or a dotted group, e.g. `operation` matches `operation.accepted`), `actor` (a principal
 or the session of a main agent or subagent), `task`, `session`, `wg`, `on_behalf_of` (the person an agent acted for,
 ADR-095 section 4), `target` (the row's `target_id`, printable ASCII up to 128 characters; ADR-1660, owner decision of
-2026-12-18, behind the switch `merge_requests`; served by the index `audit_org_target`), and the time window
+2026-12-18, behind the switch `merge_requests`; served by the index `audit_org_target_newest`), and the time window
 `from`/`to` (header times, 03-api.md section 1; each optional, both bounds inclusive to the millisecond the row's
 `at` is shown with: the half-open period `from <= at < to + 1 ms` of `agent_hub.audit.period`, the rule of the
 process analysis' audit reads, served by the indexes on `at`; `from` after `to` is an empty page answered without a
@@ -23,7 +23,9 @@ applies every other filter to that window only (`_target_window`, ADR-1191; Revi
 full and the page is not, `next_before` names the oldest row of the window, so the next page goes on where this one
 stopped: a page may then hold fewer rows than `limit`, even none, and `next_before` null still means the end. An
 `action` filter that names one action with no dotted children (`_leaf`) narrows the window itself through the index
-`audit_org_target_action`, so such a page is full when the target has enough rows of that action.
+`audit_org_target_action_newest`, so such a page is full when the target has enough rows of that action. The window's
+order `(- seq)` is one only these two indexes return, so no plan reads another index instead
+(`target_window_statement`, Review 2 of #1709).
 
 **Account.** `GET /v1/me/audit` (KOR-24) returns the caller's account audit in the same form and paging: the rows the
 user wrote outside any org (`actor_id` = the user and no `org_id`: sign-in, passkeys, recovery, agents) and every row
@@ -259,6 +261,42 @@ def _leaf(action: str) -> bool:
     return action in AUDIT_ACTIONS and not any(known.startswith(action + ".") for known in AUDIT_ACTIONS)
 
 
+def target_window_statement(
+    org: UUID,
+    *,
+    filters: Mapping[str, Any],
+    cursor: int | None,
+    clauses: list[str],
+    params: list[Any],
+    limit: int,
+) -> tuple[str, list[Any]]:
+    """The one statement of a list with `target` and its parameters (`_target_window`).
+
+    The window orders by `(- seq)`, which only the expression indexes `audit_org_target_newest` (`org_id`, `target_id`,
+    `(- seq)`) and, for a leaf action, `audit_org_target_action_newest` (`org_id`, `target_id`, `action`, `(- seq)`)
+    return in order, with the cursor as `(- seq) > -cursor`, a bound of the same index: no other index of `hub.audit`
+    yields that order, so neither statistics nor a custom or generic plan can choose to walk `audit_pkey` backwards over
+    other organizations' rows (Review 2 of #1709) - a plan without the index would have to sort every row of the target,
+    which costs more than any index scan of `TARGET_SCAN` rows."""
+    scan, scan_params = ["org_id = %s", "target_id = %s"], list[Any]([org, filters["target"]])
+    action = filters.get("action")
+    if action is not None and _leaf(action):
+        scan.append("action = %s")
+        scan_params.append(action)
+    if cursor is not None:
+        scan.append("(- seq) > %s")
+        scan_params.append(-cursor)
+    # the window is materialized with its rows, and the page reads only the window: no plan walks past it
+    statement = (
+        f"WITH scanned AS MATERIALIZED (SELECT {COLUMNS} FROM hub.audit WHERE {' AND '.join(scan)}"
+        " ORDER BY (- seq) LIMIT %s),"
+        " stats AS (SELECT count(*) AS n, min(seq) AS low FROM scanned),"
+        f" page AS (SELECT {COLUMNS} FROM scanned WHERE {' AND '.join(clauses)} ORDER BY seq DESC LIMIT %s)"
+        " SELECT stats.n, stats.low, page.* FROM stats LEFT JOIN page ON true ORDER BY page.seq DESC"
+    )
+    return statement, [*scan_params, TARGET_SCAN, *params, limit + 1]
+
+
 def _target_window(
     connection: Connection,
     org: UUID,
@@ -271,26 +309,11 @@ def _target_window(
 ) -> tuple[list[tuple[Any, ...]], int | None]:
     """The page of a list with `target` (module docstring, "Target window"): the rows of the newest `TARGET_SCAN` rows
     of the target below the cursor that pass every clause, and the `seq` of the window's oldest row when the window was
-    full (the next page's cursor when the page is not full), else None. One statement: the window's rows through
-    `audit_org_target` (or `audit_org_target_action` for a leaf action), materialized, and the page filtered from
-    them."""
-    scan, scan_params = ["org_id = %s", "target_id = %s"], list[Any]([org, filters["target"]])
-    action = filters.get("action")
-    if action is not None and _leaf(action):
-        scan.append("action = %s")
-        scan_params.append(action)
-    if cursor is not None:
-        scan.append("seq < %s")
-        scan_params.append(cursor)
-    # the window is materialized with its rows, and the page reads only the window: no plan walks past it
-    records = connection.execute(
-        f"WITH scanned AS MATERIALIZED (SELECT {COLUMNS} FROM hub.audit WHERE {' AND '.join(scan)}"
-        " ORDER BY seq DESC LIMIT %s),"
-        " stats AS (SELECT count(*) AS n, min(seq) AS low FROM scanned),"
-        f" page AS (SELECT {COLUMNS} FROM scanned WHERE {' AND '.join(clauses)} ORDER BY seq DESC LIMIT %s)"
-        " SELECT stats.n, stats.low, page.* FROM stats LEFT JOIN page ON true ORDER BY page.seq DESC",
-        (*scan_params, TARGET_SCAN, *params, limit + 1),
-    ).fetchall()
+    full (the next page's cursor when the page is not full), else None (`target_window_statement`)."""
+    statement, values = target_window_statement(
+        org, filters=filters, cursor=cursor, clauses=clauses, params=params, limit=limit
+    )
+    records = connection.execute(statement, values).fetchall()
     scanned, low = int(records[0][0]), records[0][1]
     found = [tuple(record[2:]) for record in records if record[2] is not None]
     return found, int(low) if scanned >= TARGET_SCAN else None
