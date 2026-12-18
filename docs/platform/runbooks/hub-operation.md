@@ -302,7 +302,7 @@ None of them holds a request's content, a path ID, a token, a client address or 
 - `hub.stall` and `hub.stall_end`: the event loop did not answer for longer than the same bound; `stack` names the code the loop's thread was in.
   While the loop is blocked no request ends, so no `hub.request` or `hub.slow` line is written in that time: `hub.stall` is then the only trace.
 - `hub.load`: every 10 s while a borrower waits for the pool, work waits for a worker thread, a request has waited longer than the bound or the loop is late, with the counts of the pool, the threads and the database's sessions (`db_lock_waits` for lock waits).
-  Example: `hub.load reason=pool_waiting,threads_queued in_flight=41 oldest_ms=2900.0 oldest="POST /v1/device/outbox" threads_busy=8 threads_queued=23 threads=8 pool_size=10 pool_available=0 pool_waiting=7 pool_max=10 http_connections=63 loop_lag_ms=3.1 db_active=10 db_idle_in_transaction=0 db_lock_waits=6 db_oldest_transaction_ms=2810.2`.
+  Example: `hub.load reason=pool_waiting,threads_queued in_flight=41 oldest_ms=2900.0 oldest="POST /v1/device/outbox" threads_busy=8 threads_queued=23 threads=16 device_threads_busy=8 device_threads_queued=23 pool_size=10 pool_available=0 pool_waiting=7 pool_max=10 http_connections=63 loop_lag_ms=3.1 db_active=10 db_idle_in_transaction=0 db_lock_waits=6 db_oldest_transaction_ms=2810.2`.
 - `hub.load reason=heartbeat`: at the start and every 5 minutes otherwise.
   A window without even this line means the process wrote nothing at all; requests that clients gave up on in that window never reached the application.
 

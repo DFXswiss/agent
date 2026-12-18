@@ -64,7 +64,8 @@ class HubServer(uvicorn.Server):
 
     async def serve(self, sockets: list[socket.socket] | None = None) -> None:
         """Serve with the hub's default executor (`agent_hub.http.timing.TimedExecutor`, Python's number of worker
-        threads) and the watch of the load (`agent_hub.http.loadwatch`) from before the start to after the stop."""
+        threads for the general lane and as many for the device lane) and the watch of the load
+        (`agent_hub.http.loadwatch`) from before the start to after the stop."""
         loop = asyncio.get_running_loop()
         executor = timing.TimedExecutor(timing.default_workers())
         loop.set_default_executor(executor)

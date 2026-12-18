@@ -217,6 +217,7 @@ def test_a_high_load_names_the_pool_the_threads_and_the_databases_activity(
     loop, clock = Loop(), Clock()
     executor = timing.TimedExecutor(4)
     executor.busy, executor.queued = 4, 9
+    executor.device_busy, executor.device_queued = 3, 7
     pool = FakePool({"pool_size": 10, "pool_available": 0, "requests_waiting": 7, "pool_max": 10}, row=(10, 1, 6, 2.81))
     watched = watch(loop, clock, executor=executor, pool=lambda: pool, connections=lambda: 63)
     watched.tick()
@@ -225,7 +226,8 @@ def test_a_high_load_names_the_pool_the_threads_and_the_databases_activity(
     assert level == logging.WARNING
     assert line == (
         'hub.load reason=pool_waiting,threads_queued in_flight=0 oldest_ms=0.0 oldest="" threads_busy=4'
-        " threads_queued=9 threads=4 pool_size=10 pool_available=0 pool_waiting=7 pool_max=10 http_connections=63"
+        " threads_queued=9 threads=8 device_threads_busy=3 device_threads_queued=7"
+        " pool_size=10 pool_available=0 pool_waiting=7 pool_max=10 http_connections=63"
         " loop_lag_ms=0.0 db_active=10 db_idle_in_transaction=1 db_lock_waits=6 db_oldest_transaction_ms=2810.0"
     )
 

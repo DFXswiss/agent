@@ -575,56 +575,98 @@ def outbound_call() -> Iterator[None]:
             waited(owner, "outbound", time.perf_counter() - begun)
 
 
+DEVICE_ROUTES = "/v1/device/"
+"""The route prefix of the device calls (outbox push, pull, GitHub events, work starts, ...): their work runs on the
+device lane of `TimedExecutor`."""
+
+
+def device_work(owner: Owner | None) -> bool:
+    """Whether work handed over in the context of `owner` belongs to the device lane: a request (not yet answered or
+    still open) of a route under `DEVICE_ROUTES`. Jobs, threads and tasks of the process and every other request run on
+    the general lane."""
+    return owner is not None and bool(owner.method) and owner.route.startswith(DEVICE_ROUTES)
+
+
 class TimedExecutor(ThreadPoolExecutor):
     """The default executor of the served hub's event loop (`asyncio.to_thread` and every `run_in_executor` without
     one): Python's own pool of worker threads, which also counts how long each piece of work waited for a thread
     (under the owner of the context that handed it over: a request's `thread_wait_ms`), how many wait now (`queued`)
-    and how many threads work now (`busy`)."""
+    and how many threads work now (`busy`).
 
-    def __init__(self, max_workers: int) -> None:
+    Two lanes (ADR-1191 section 3: a call never waits for work that is not its own): the work of the device calls
+    (`device_work`) runs on a lane of `device_workers` threads of its own (`agent-hub-device`), everything else on the
+    `max_workers` threads of this executor (`agent-hub-worker`). In production on 2026-12-18 the polls and pushes of
+    the devices (`/v1/device/outbox`, `/v1/device/pull`, `/v1/device/github-events`) held every worker thread, and a
+    browser read whose own statements took 34 ms waited 500 ms for threads; with the lanes it waits only for the work
+    of its own lane. The device lane has as many threads as the one lane had before (`device_workers` defaults to
+    `max_workers`), so the device calls get no fewer threads than before. `queued` and `busy` count both lanes;
+    `device_queued` and `device_busy` the device lane alone; `threads` is the threads of both."""
+
+    def __init__(self, max_workers: int, device_workers: int | None = None) -> None:
         super().__init__(max_workers=max_workers, thread_name_prefix="agent-hub-worker")
         self.max_workers = max_workers
+        self.device_workers = max_workers if device_workers is None else device_workers
+        self._device = ThreadPoolExecutor(max_workers=self.device_workers, thread_name_prefix="agent-hub-device")
         self._counts = threading.Lock()
         self.queued = 0
         self.busy = 0
+        self.device_queued = 0
+        self.device_busy = 0
+
+    @property
+    def threads(self) -> int:
+        """The worker threads of both lanes."""
+        return self.max_workers + self.device_workers
 
     def submit[**P, R](self, fn: Callable[P, R], /, *args: P.args, **kwargs: P.kwargs) -> Future[R]:
         try:
             owner = CURRENT.get()
+            device = device_work(owner)
         except Exception:
             TIMINGS.failed()
-            owner = None
+            owner, device = None, False
         handed = time.perf_counter()
         with self._counts:
             self.queued += 1
+            self.device_queued += device
 
         def run() -> R:
             with self._counts:
                 self.queued -= 1
                 self.busy += 1
+                self.device_queued -= device
+                self.device_busy += device
             waited(owner, "thread", time.perf_counter() - handed)
             try:
                 return fn(*args, **kwargs)
             finally:
                 with self._counts:
                     self.busy -= 1
+                    self.device_busy -= device
 
         try:
-            future = super().submit(run)
+            future = self._device.submit(run) if device else super().submit(run)
         except BaseException:
             with self._counts:
                 self.queued -= 1
+                self.device_queued -= device
             raise
         # a piece cancelled while it waits (its awaiting task cancelled, `shutdown(cancel_futures=True)`) never runs
-        future.add_done_callback(self._unqueue_cancelled)
+        future.add_done_callback(lambda done: self._unqueue_cancelled(done, device=device))
         return future
 
-    def _unqueue_cancelled(self, future: Future[Any]) -> None:
+    def _unqueue_cancelled(self, future: Future[Any], *, device: bool = False) -> None:
         """A future is cancelled only before its work starts (`Future.set_running_or_notify_cancel`): it waits no
         more."""
         if future.cancelled():
             with self._counts:
                 self.queued -= 1
+                self.device_queued -= device
+
+    def shutdown(self, wait: bool = True, *, cancel_futures: bool = False) -> None:
+        """Shut both lanes down."""
+        self._device.shutdown(wait=wait, cancel_futures=cancel_futures)
+        super().shutdown(wait=wait, cancel_futures=cancel_futures)
 
 
 def default_workers() -> int:

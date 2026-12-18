@@ -10,7 +10,8 @@ its own wait. So the watch, from its own thread, every `TICK_SECONDS`:
   a value), again every `SNAPSHOT_SECONDS` while the stall lasts; the answer after a stall writes `hub.stall_end`
   (WARNING) with the whole wait.
 - **takes a snapshot of the load** every `SNAPSHOT_SECONDS`: the requests in flight and the one that waits longest for
-  its answer (no long poll), the worker threads of the loop's default executor (busy, queued, their number), the pool
+  its answer (no long poll), the worker threads of the loop's default executor (busy, queued, their number, both lanes;
+  of them the device lane's busy and queued, `agent_hub.http.timing.TimedExecutor`), the pool
   (connections open, available, borrowers waiting, its maximum), the open HTTP connections and the loop's lag. The
   load is high (`reasons`) when a borrower waits for the pool, work waits for a worker thread, a request has waited
   longer than the slow bound, or the loop's lag is over the owner's bound of 100 ms. A high load writes `hub.load`
@@ -81,6 +82,10 @@ class Load:
     pool: dict[str, int] | None
     connections: int | None
     lag_seconds: float
+    device_busy: int = 0
+    """Of `threads_busy`, the threads of the device lane (`agent_hub.http.timing.TimedExecutor`)."""
+    device_queued: int = 0
+    """Of `threads_queued`, the work that waits for the device lane."""
 
 
 def reasons(load: Load, slow_seconds: float) -> list[str]:
@@ -106,6 +111,8 @@ def line(load: Load) -> str:
         f"threads_busy={load.threads_busy}",
         f"threads_queued={load.threads_queued}",
         f"threads={load.threads}",
+        f"device_threads_busy={load.device_busy}",
+        f"device_threads_queued={load.device_queued}",
     ]
     if load.pool is None:
         parts.append("pool=none")
@@ -267,8 +274,10 @@ class LoadWatch:
             in_flight=timing.in_flight(now),
             threads_busy=executor.busy if executor is not None else 0,
             threads_queued=executor.queued if executor is not None else 0,
-            threads=executor.max_workers if executor is not None else 0,
+            threads=executor.threads if executor is not None else 0,
             pool=None if pool is None else dict(pool.get_stats()),
+            device_busy=executor.device_busy if executor is not None else 0,
+            device_queued=executor.device_queued if executor is not None else 0,
             connections=self._connections(),
             lag_seconds=lag,
         )

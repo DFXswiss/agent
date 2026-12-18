@@ -689,6 +689,77 @@ def test_the_executor_counts_the_wait_for_a_thread(figures: timing.Timings) -> N
     assert executor.queued == 0
 
 
+def test_device_calls_cannot_take_the_threads_of_other_work(figures: timing.Timings) -> None:
+    """ADR-1191 section 3: the work of the device calls runs on a lane of its own. While it holds every device thread
+    and more device work waits, the work of a browser read and of a job starts at once on the general lane; the device
+    lane keeps as many threads as the one lane had."""
+    executor = timing.TimedExecutor(1)
+    assert (executor.max_workers, executor.device_workers, executor.threads) == (1, 1, 2)
+    release = threading.Event()
+    device = timing.Owner("POST", "/v1/device/outbox")
+    browser = timing.Owner("GET", "/v1/orgs/{org}/pulls/open-counts")
+    names: list[str] = []
+    token = timing.CURRENT.set(device)
+    try:
+        holding = executor.submit(release.wait, 10)
+        waiting = executor.submit(lambda: threading.current_thread().name)
+    finally:
+        timing.CURRENT.reset(token)
+    deadline = time.monotonic() + 5
+    while executor.device_busy != 1 and time.monotonic() < deadline:
+        time.sleep(0.001)
+    assert (executor.busy, executor.queued, executor.device_busy, executor.device_queued) == (1, 1, 1, 1)
+    token = timing.CURRENT.set(browser)
+    try:
+        read = executor.submit(lambda: names.append(threading.current_thread().name) or 1)
+    finally:
+        timing.CURRENT.reset(token)
+    assert read.result(5) == 1  # not behind the device work: the device lane is still full
+    with timing.attributed("test.job"):
+        assert executor.submit(lambda: threading.current_thread().name).result(5).startswith("agent-hub-worker")
+    assert names[0].startswith("agent-hub-worker")
+    assert browser.thread_wait_seconds < 1
+    release.set()
+    assert holding.result(5) is True
+    assert waiting.result(5).startswith("agent-hub-device")
+    executor.shutdown(wait=True)
+    assert (executor.busy, executor.queued, executor.device_busy, executor.device_queued) == (0, 0, 0, 0)
+    assert device.thread_wait_seconds > 0
+    with pytest.raises(RuntimeError):  # both lanes are shut down
+        executor.submit(int)
+    token = timing.CURRENT.set(device)
+    try:
+        with pytest.raises(RuntimeError):
+            executor.submit(int)
+    finally:
+        timing.CURRENT.reset(token)
+    assert (executor.queued, executor.device_queued) == (0, 0)
+
+
+def test_which_work_is_device_work() -> None:
+    assert timing.device_work(timing.Owner("GET", "/v1/device/pull"))
+    assert timing.device_work(timing.Owner("POST", "/v1/device/outbox", answered=True))
+    assert not timing.device_work(timing.Owner("GET", "/v1/orgs/{org}/pulls/open-counts"))
+    assert not timing.device_work(timing.Owner("", "/v1/device/pull", "job"))  # never a job of that name
+    assert not timing.device_work(None)
+
+
+def test_device_work_cancelled_while_it_waits_waits_no_more(figures: timing.Timings) -> None:
+    executor = timing.TimedExecutor(1, device_workers=1)
+    release = threading.Event()
+    ran: list[bool] = []
+    token = timing.CURRENT.set(timing.Owner("GET", "/v1/device/github-events"))
+    try:
+        executor.submit(release.wait, 10)
+        executor.submit(ran.append, True)
+    finally:
+        timing.CURRENT.reset(token)
+    executor.shutdown(wait=False, cancel_futures=True)
+    release.set()
+    executor.shutdown(wait=True)
+    assert (executor.queued, executor.device_queued, executor.device_busy, ran) == (0, 0, 0, [])
+
+
 def test_work_cancelled_while_it_waits_for_a_thread_waits_no_more(figures: timing.Timings) -> None:
     """A request's work cancelled in the queue (its task cancelled, a client gone) never runs: it leaves the count of
     the waiting work at once, so the watch reports no queue that is not there."""
