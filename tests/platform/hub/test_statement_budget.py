@@ -104,6 +104,7 @@ def test_a_removed_collector_fails_the_test() -> None:
     collector = statement_budget.attach()
     timing.LOG.removeFilter(collector)  # what a test that reset the logger's filters would do
     assert statement_budget.detach(collector) is False
+    assert statement_budget.detach(collector) is False  # detached already: nothing left to remove
     with pytest.raises(pytest.fail.Exception, match=r"was removed from agent_hub\.timing"):
         statement_budget.fail_on(collector, attached=False)
     attached = statement_budget.attach()

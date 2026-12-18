@@ -361,9 +361,11 @@ def report(messages: Iterable[str]) -> str:
 
 def over_budget() -> tuple[timing.Timings, int]:
     """The hub's figures of this process and its count of statements over the budget so far (module docstring, "A
-    second channel")."""
+    second channel"). Summed under the figures' own lock without the sorted copy of `Timings.snapshot`, which costs
+    tens of milliseconds per call once a worker kept thousands of statement shapes."""
     figures = timing.TIMINGS
-    return figures, sum(found.over for found in figures.snapshot().statements)
+    with figures._lock:
+        return figures, sum(found.over for found in figures._statements.values())
 
 
 def unseen(collector: SlowStatements) -> int:
