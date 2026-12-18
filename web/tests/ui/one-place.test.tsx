@@ -195,10 +195,6 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
     modules: ['src/ui/screens/whiteboard/WhiteboardScreen.tsx', 'src/ui/task-tabs/whiteboard/WhiteboardTab.tsx'],
     reason: 'the boards of the organization and its workgroups, and the board of a task – different boards',
   },
-  PeopleUsage: {
-    modules: ['src/ui/settings/sections/billing/index.tsx', 'src/ui/task-tabs/charges/ChargesTab.tsx'],
-    reason: 'the consumption per person of the organization and of one task – different data',
-  },
   Timeline: {
     modules: [
       'src/ui/screens/session/SessionScreen.tsx',

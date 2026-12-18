@@ -35,10 +35,13 @@ export function RangeSwitch(props: {
     buttons[index]!.focus();
   };
   return (
+    // one segmented control of the DFX Work design (`calm/Segmented`, 06-web.md section 12.3a): the ranges on one
+    // sunken track as wide as their labels, the chosen one raised on the surface; it wraps only where the row is too
+    // narrow for it, never stretched
     <div
       role="radiogroup"
       aria-label={props.label ?? t('monitoring.range.label')}
-      className="flex flex-wrap gap-1"
+      className="inline-flex w-max max-w-full shrink-0 grow-0 flex-wrap self-start rounded bg-gray-100 p-0.5"
       onKeyDown={keys}
     >
       {ranges.map((item, index) => (
@@ -48,7 +51,9 @@ export function RangeSwitch(props: {
           role="radio"
           aria-checked={index === chosen}
           tabIndex={index === stop ? 0 : -1}
-          className={`min-h-11 min-w-11 rounded border px-2 text-sm ${index === chosen ? 'border-blue-700 bg-blue-700 text-white' : 'border-gray-300'}`}
+          className={`inline-flex min-h-10 min-w-11 items-center justify-center whitespace-nowrap rounded-[6px] px-3 text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 md:min-h-9 ${
+            index === chosen ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600 hover:text-gray-900'
+          }`}
           onClick={() => onChange(item.id)}
           data-testid={`${props.testId}.${item.id}`}
         >

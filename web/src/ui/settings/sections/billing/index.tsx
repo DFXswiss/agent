@@ -5,15 +5,24 @@
 // force, the newest 100 credit entries (a note says when older ones exist), 30 days, one row per workgroup of the
 // organization and one per person. An admin also sees the market price list of the USD equivalent with the source of
 // every price (ADR-477 section 7, `GET /v1/orgs/{org}/market-prices`; the operator's list, small by construction).
-import { useCallback, useEffect, useState } from 'react';
+//
+// The look is the prototype's page "Billing" of the DFX Work design (06-web.md section 12.3a): summary first - the
+// balance as a figure, the notice of a used-up credit as a ring with its word -, then the card "Usage by" with one
+// segmented control (day, workgroup, person; `?by=`): the days as the design's line chart of the two costs with their
+// exact figures behind a closed line, the workgroups and the people as card tables; then the cards of the credit
+// history, the prices and the market prices, each a card table with sortable heads. Every figure is the hub's, shown
+// as it is (rule E-58): the rows are ordered, never summed.
+import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import {
   formatRuntime,
   formatUsd,
   loadOrgBilling,
   type Consumption,
+  type CreditEntry,
   type OrgBilling,
+  type PersonConsumption,
 } from '../../../../core/billing/billing';
-import { loadMarketPrices, type MarketPrices } from '../../../../core/consumption/prices';
+import { loadMarketPrices, type MarketPrice, type MarketPrices } from '../../../../core/consumption/prices';
 import { parseTime } from '../../../../core/encoding/time';
 import { formatEventTime, localTimeZone } from '../../../../core/i18n';
 import { useNow } from '../../../countdown/useNow';
@@ -26,128 +35,551 @@ import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
 import { ActiveOrg } from '../../ActiveOrg';
 import { MARKET_ANCHOR } from '../../pages';
-import { PeopleUsage } from '../../../task-tabs/people';
+import { usePeople } from '../../../task-tabs/people';
 import { useReason } from '../github/reason';
+import { Disclosure } from '../../../calm/Disclosure';
+import { LineChart } from '../../../calm/LineChart';
+import { Overview } from '../../../calm/Overview';
+import { type Column, ResponsiveTable } from '../../../calm/ResponsiveTable';
+import { Segmented } from '../../../calm/Segmented';
+import { StateLabel } from '../../../calm/StateLabel';
+import { useQueryParam } from '../../../calm/useQuery';
+import { useTableSort } from '../../../calm/useTableSort';
+import { BUTTON, CARD, CARD_HEAD, CARD_TITLE, COUNT, TOOLS } from '../../../screens/task/look';
 
-function UsageRows({
-  rows,
-  testid,
-}: {
-  readonly rows: readonly (Consumption & { readonly label: string })[];
-  readonly testid: string;
+/** A card of the page: its head (title, a quiet count, tools on the right), then its body. */
+function Card(props: {
+  readonly title: string;
+  readonly count?: string | undefined;
+  readonly tools?: ReactNode;
+  readonly children: ReactNode;
+  readonly id?: string | undefined;
+  readonly testId: string;
 }) {
-  const { t, locale } = useI18n();
-  if (rows.length === 0) return <p data-testid={`${testid}.empty`}>{t('billing.usage.empty')}</p>;
+  const heading = useId();
   return (
-    <ul data-testid={testid}>
-      {rows.map((row) => (
-        <li key={row.label}>
-          {t('billing.usage.row', {
-            label: row.label,
-            total: formatUsd(row.totalMicroUsd, locale),
-            tokens: formatUsd(row.tokensMicroUsd, locale),
-            runtime: formatUsd(row.runtimeMicroUsd, locale),
-          })}
-        </li>
-      ))}
-    </ul>
+    <section className={CARD} id={props.id} aria-labelledby={heading} data-testid={props.testId}>
+      <div className={CARD_HEAD}>
+        <h2 id={heading} className={CARD_TITLE}>
+          {props.title}
+        </h2>
+        {props.count !== undefined && <span className={COUNT}>{props.count}</span>}
+        {props.tools !== undefined && <div className={TOOLS}>{props.tools}</div>}
+      </div>
+      {props.children}
+    </section>
   );
 }
 
-function Details({ billing, org }: { readonly billing: OrgBilling; readonly org: string }) {
+/** A line of the card's own text (a note, a failure), with the card's inset. */
+const PAD = 'px-4 pb-4 text-sm text-gray-600';
+
+/** The cost columns every usage table shares: the model, the runtime and the hub's total of the row. */
+function useCostColumns<T extends Consumption>(): Column<T>[] {
+  const { t, locale } = useI18n();
+  return useMemo(
+    () => [
+      {
+        id: 'tokens',
+        header: t('billing.usage.tokens'),
+        kind: 'num',
+        sortable: true,
+        cell: (row: T) => formatUsd(row.tokensMicroUsd, locale),
+        sortValue: (row: T) => row.tokensMicroUsd,
+      },
+      {
+        id: 'runtime',
+        header: t('billing.usage.runtime'),
+        kind: 'num',
+        sortable: true,
+        cell: (row: T) => formatUsd(row.runtimeMicroUsd, locale),
+        sortValue: (row: T) => row.runtimeMicroUsd,
+      },
+      {
+        id: 'total',
+        header: t('billing.usage.total'),
+        kind: 'num',
+        sortable: true,
+        cell: (row: T) => formatUsd(row.totalMicroUsd, locale),
+        sortValue: (row: T) => row.totalMicroUsd,
+      },
+    ],
+    [t, locale],
+  );
+}
+
+type Day = OrgBilling['days'][number];
+type Group = OrgBilling['workgroups'][number];
+
+/** A sortable card table of usage rows, all of them (the hub's lists are small by construction, ADR-086). */
+function BillingTable<T extends Consumption>(props: {
+  readonly label: string;
+  readonly first: Column<T>;
+  readonly extra?: Column<T>;
+  readonly rows: readonly T[];
+  readonly getKey: (row: T) => string;
+  readonly testId: string;
+}) {
+  const { t, locale } = useI18n();
+  const costs = useCostColumns<T>();
+  const { first, extra } = props;
+  const columns = useMemo(
+    () => [first, ...costs.slice(0, 2), ...(extra === undefined ? [] : [extra]), costs[2]!],
+    [first, extra, costs],
+  );
+  const sorted = useTableSort(columns, props.rows, { locale });
+  if (props.rows.length === 0)
+    return (
+      <p className={PAD} data-testid={`${props.testId}.empty`}>
+        {t('billing.usage.empty')}
+      </p>
+    );
+  return (
+    <ResponsiveTable
+      label={props.label}
+      columns={columns}
+      rows={sorted.rows}
+      getKey={props.getKey}
+      limit={props.rows.length}
+      sort={sorted.sort}
+      onSort={sorted.onSort}
+      testId={props.testId}
+    />
+  );
+}
+
+function BillingDays({ days }: { readonly days: readonly Day[] }) {
+  const { t, locale } = useI18n();
+  // the chart runs from the oldest day to the newest; the hub's figures as they are
+  const course = useMemo(() => [...days].sort((a, b) => a.day.localeCompare(b.day)), [days]);
+  const first = useMemo<Column<Day>>(
+    () => ({
+      id: 'day',
+      header: t('billing.usage.day'),
+      kind: 'title',
+      sortable: true,
+      cell: (row) => <span className="font-mono text-xs font-normal">{row.day}</span>,
+      sortValue: (row) => row.day,
+    }),
+    [t],
+  );
+  if (days.length === 0)
+    return (
+      <p className={PAD} data-testid="billing.days.empty">
+        {t('billing.usage.empty')}
+      </p>
+    );
+  return (
+    <div className="flex min-w-0 flex-col gap-4 pb-4" data-testid="billing.usage.days">
+      <LineChart
+        title={t('billing.days')}
+        series={[
+          { label: t('billing.usage.tokens'), values: course.map((row) => row.tokensMicroUsd / 1_000_000) },
+          { label: t('billing.usage.runtime'), values: course.map((row) => row.runtimeMicroUsd / 1_000_000) },
+        ]}
+        xLabels={course.map((row) => row.day)}
+        format={(value) => formatUsd(value * 1_000_000, locale)}
+        testId="billing.days.chart"
+      />
+      <div className="px-4">
+        <Disclosure summary={t('billing.usage.figures')} testId="billing.days.figures">
+          <BillingTable
+            label={t('billing.days')}
+            first={first}
+            rows={days}
+            getKey={(row) => row.day}
+            testId="billing.days"
+          />
+        </Disclosure>
+      </div>
+    </div>
+  );
+}
+
+function BillingWorkgroups({ rows }: { readonly rows: readonly Group[] }) {
+  const { t } = useI18n();
+  const first = useMemo<Column<Group>>(
+    () => ({
+      id: 'workgroup',
+      header: t('billing.usage.workgroup'),
+      kind: 'title',
+      sortable: true,
+      cell: (row) => row.wgId,
+      sortValue: (row) => row.wgId,
+    }),
+    [t],
+  );
+  const extra = useMemo<Column<Group>>(
+    () => ({
+      id: 'time',
+      header: t('billing.usage.time'),
+      kind: 'extra',
+      sortable: true,
+      cell: (row) => <span className="font-mono text-xs text-gray-500">{formatRuntime(row.runtimeMs)}</span>,
+      sortValue: (row) => row.runtimeMs,
+    }),
+    [t],
+  );
+  return (
+    <BillingTable
+      label={t('billing.workgroups')}
+      first={first}
+      extra={extra}
+      rows={rows}
+      getKey={(row) => row.wgId}
+      testId="billing.workgroups"
+    />
+  );
+}
+
+function BillingPeople({ org, rows }: { readonly org: string; readonly rows: readonly PersonConsumption[] }) {
+  const { t } = useI18n();
+  const { me, name } = usePeople(org);
+  const label = useCallback(
+    (user: string | null) => {
+      if (user === null) return t('billing.people.none');
+      return user === me ? t('task.chat.author.you') : name(user);
+    },
+    [t, me, name],
+  );
+  const first = useMemo<Column<PersonConsumption>>(
+    () => ({
+      id: 'person',
+      header: t('billing.usage.person'),
+      kind: 'title',
+      sortable: true,
+      cell: (row) => label(row.userId),
+      sortValue: (row) => label(row.userId),
+    }),
+    [t, label],
+  );
+  return (
+    <BillingTable
+      label={t('billing.people')}
+      first={first}
+      rows={rows}
+      getKey={(row) => row.userId ?? ''}
+      testId="billing.people"
+    />
+  );
+}
+
+/** The ways the usage is grouped (`?by=`): by day (the default), by workgroup and, from a hub that sends it, by person. */
+const BY = ['day', 'workgroup', 'person'] as const;
+type By = (typeof BY)[number];
+
+function Usage({ billing, org }: { readonly billing: OrgBilling; readonly org: string }) {
+  const { t } = useI18n();
+  const [value, setValue] = useQueryParam('by');
+  const ways = billing.people === null ? BY.filter((way) => way !== 'person') : BY;
+  const by: By = ways.find((way) => way === value) ?? 'day';
+  return (
+    <Card
+      title={t(`billing.usage.by.${by}`)}
+      count={by === 'person' ? undefined : t('billing.usage.period')}
+      tools={
+        <Segmented
+          value={by}
+          values={ways}
+          label={t('billing.usage.by')}
+          text={(way) => t(`billing.usage.way.${way}`)}
+          onChange={(way) => setValue(way === 'day' ? null : way)}
+          testId="billing.usage.by"
+        />
+      }
+      testId="billing.usage"
+    >
+      {by === 'day' && <BillingDays days={billing.days} />}
+      {by === 'workgroup' && <BillingWorkgroups rows={billing.workgroups} />}
+      {by === 'person' && billing.people !== null && <BillingPeople org={org} rows={billing.people} />}
+    </Card>
+  );
+}
+
+interface PriceLine {
+  readonly id: string;
+  readonly item: string;
+  readonly price: string;
+}
+
+function Prices({ billing }: { readonly billing: OrgBilling }) {
+  const { t, locale } = useI18n();
+  const usd = (value: number) => formatUsd(value * 1_000_000, locale);
+  const lines: PriceLine[] = [
+    ...billing.tokenPrices.map((price) => ({
+      id: `tokens-${price.label}`,
+      item: price.label,
+      price: t('billing.prices.tokens.price', { input: usd(price.input), output: usd(price.output) }),
+    })),
+    ...(billing.packageUsdPerHour === null
+      ? []
+      : [
+          {
+            id: 'package',
+            item: t('billing.prices.package.item'),
+            price: t('billing.prices.package.price', { amount: usd(billing.packageUsdPerHour) }),
+          },
+        ]),
+    ...(billing.macUsdPerHour === null
+      ? []
+      : [
+          {
+            id: 'mac',
+            item: t('billing.prices.mac.item'),
+            price:
+              billing.macPackages === null
+                ? t('billing.prices.hour.price', { amount: usd(billing.macUsdPerHour) })
+                : t('billing.prices.mac.packages.price', {
+                    amount: usd(billing.macUsdPerHour),
+                    packages: billing.macPackages,
+                  }),
+          },
+        ]),
+    ...billing.hourly.map((price) => ({
+      id: `hour-${price.size}`,
+      item: t('billing.prices.hour.item', { size: price.size }),
+      price: t('billing.prices.hour.price', { amount: usd(price.usd) }),
+    })),
+  ];
+  const columns = useMemo<Column<PriceLine>[]>(
+    () => [
+      {
+        id: 'item',
+        header: t('billing.prices.item'),
+        kind: 'title',
+        sortable: true,
+        cell: (row) => row.item,
+        sortValue: (row) => row.item,
+      },
+      { id: 'price', header: t('billing.prices.price'), kind: 'num', cell: (row) => row.price },
+    ],
+    [t],
+  );
+  const sorted = useTableSort(columns, lines, { locale });
+  return (
+    <Card
+      title={t('billing.prices')}
+      count={t('billing.prices.version', { version: billing.version ?? '' })}
+      testId="billing.prices"
+    >
+      <ResponsiveTable
+        label={t('billing.prices')}
+        columns={columns}
+        rows={sorted.rows}
+        getKey={(row) => row.id}
+        limit={lines.length}
+        sort={sorted.sort}
+        onSort={sorted.onSort}
+        rowAttributes={(row) => ({ 'data-price': row.id })}
+        testId="billing.prices.table"
+      />
+    </Card>
+  );
+}
+
+function Credits({ billing }: { readonly billing: OrgBilling }) {
+  const { t, locale } = useI18n();
+  const now = useNow(false);
+  const when = useCallback(
+    (time: string) => formatEventTime(parseTime(time), { locale, timeZone: localTimeZone(), now }),
+    [locale, now],
+  );
+  const columns = useMemo<Column<CreditEntry>[]>(
+    () => [
+      {
+        id: 'kind',
+        header: t('billing.credits.entry'),
+        kind: 'title',
+        sortable: true,
+        cell: (row) => t(`billing.credit.kind.${row.kind}`),
+        sortValue: (row) => t(`billing.credit.kind.${row.kind}`),
+      },
+      {
+        id: 'reason',
+        header: t('billing.credits.reason'),
+        kind: 'extra',
+        cell: (row) => row.reason ?? '',
+      },
+      {
+        id: 'when',
+        header: t('billing.credits.when'),
+        kind: 'time',
+        sortable: true,
+        cell: (row) => <time dateTime={row.at}>{when(row.at)}</time>,
+        sortValue: (row) => row.at,
+      },
+      {
+        id: 'amount',
+        header: t('billing.credits.amount'),
+        kind: 'num',
+        sortable: true,
+        cell: (row) => formatUsd(row.amountMicroUsd, locale),
+        sortValue: (row) => row.amountMicroUsd,
+      },
+      {
+        id: 'balance',
+        header: t('billing.balance'),
+        kind: 'num',
+        sortable: true,
+        cell: (row) => formatUsd(row.balanceMicroUsd, locale),
+        sortValue: (row) => row.balanceMicroUsd,
+      },
+    ],
+    [t, locale, when],
+  );
+  const sorted = useTableSort(columns, billing.credits, { locale });
+  return (
+    <Card title={t('billing.credits')} count={String(billing.credits.length)} testId="billing.history">
+      {billing.credits.length === 0 ? (
+        <p className={PAD} data-testid="billing.credits.empty">
+          {t('billing.credits.empty')}
+        </p>
+      ) : (
+        <ResponsiveTable
+          label={t('billing.credits')}
+          columns={columns}
+          rows={sorted.rows}
+          getKey={(row) => `${row.at}-${row.kind}-${row.balanceMicroUsd}`}
+          limit={billing.credits.length}
+          sort={sorted.sort}
+          onSort={sorted.onSort}
+          testId="billing.credits"
+        />
+      )}
+      {billing.creditsTruncated && (
+        <p className={`${PAD} pt-4`} role="note" data-testid="billing.credits.truncated">
+          {t('billing.credits.truncated')}
+        </p>
+      )}
+    </Card>
+  );
+}
+
+/** The summary the page opens with: the balance, the used-up credit as a ring with its word, an inactive billing. */
+function Summary({ billing }: { readonly billing: OrgBilling }) {
   const { t, locale } = useI18n();
   return (
     <>
-      <p className="text-xl" data-testid="billing.balance" data-exhausted={billing.exhausted ? 'yes' : 'no'}>
-        {t('billing.balance')}: {formatUsd(billing.balanceMicroUsd, locale)}
-      </p>
+      <Overview
+        figures={[
+          {
+            id: 'balance',
+            label: t('billing.balance'),
+            value: (
+              <span data-testid="billing.balance" data-exhausted={billing.exhausted ? 'yes' : 'no'}>
+                {formatUsd(billing.balanceMicroUsd, locale)}
+              </span>
+            ),
+            hint: t('billing.no-topup'),
+            ...(billing.exhausted && { tone: 'bad' as const }),
+          },
+        ]}
+        testId="billing.summary"
+      />
       {billing.exhausted && (
-        <p role="alert" className="text-red-700" data-testid="billing.exhausted">
-          {t('billing.exhausted')}
+        <div className="flex min-w-0 flex-col gap-2" role="alert" data-testid="billing.exhausted">
+          <StateLabel label={t('billing.exhausted.header')} tone="bad" testId="billing.exhausted.state" />
+          <p className="text-sm text-gray-700">{t('billing.exhausted')}</p>
+        </div>
+      )}
+      {!billing.active && (
+        <p className="text-sm text-gray-700" data-testid="billing.inactive">
+          {t('billing.inactive')}
         </p>
       )}
-      {!billing.active && <p data-testid="billing.inactive">{t('billing.inactive')}</p>}
-      <p className="text-sm text-gray-600">{t('billing.no-topup')}</p>
-      {billing.version !== null && (
-        <section data-testid="billing.prices">
-          <h3 className="font-semibold">{t('billing.prices')}</h3>
-          <p className="text-sm">{t('billing.prices.version', { version: billing.version })}</p>
-          <ul>
-            {billing.tokenPrices.map((price) => (
-              <li key={price.label}>
-                {t('billing.prices.tokens', {
-                  model: price.label,
-                  input: formatUsd(price.input * 1_000_000, locale),
-                  output: formatUsd(price.output * 1_000_000, locale),
-                })}
-              </li>
-            ))}
-            {billing.packageUsdPerHour !== null && (
-              <li data-testid="billing.prices.package">
-                {t('billing.prices.package', { amount: formatUsd(billing.packageUsdPerHour * 1_000_000, locale) })}
-              </li>
-            )}
-            {billing.macUsdPerHour !== null && (
-              <li data-testid="billing.prices.mac">
-                {billing.macPackages === null
-                  ? t('billing.prices.mac', { amount: formatUsd(billing.macUsdPerHour * 1_000_000, locale) })
-                  : t('billing.prices.mac.packages', {
-                      amount: formatUsd(billing.macUsdPerHour * 1_000_000, locale),
-                      packages: billing.macPackages,
-                    })}
-              </li>
-            )}
-            {billing.hourly.map((price) => (
-              <li key={price.size}>
-                {t('billing.prices.hour', { size: price.size, amount: formatUsd(price.usd * 1_000_000, locale) })}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-      <section>
-        <h3 className="font-semibold">{t('billing.credits')}</h3>
-        {billing.credits.length === 0 ? (
-          <p data-testid="billing.credits.empty">{t('billing.credits.empty')}</p>
-        ) : (
-          <ul data-testid="billing.credits">
-            {billing.credits.map((entry) => (
-              <li key={`${entry.at}-${entry.kind}-${entry.balanceMicroUsd}`}>
-                {new Date(entry.at).toLocaleString(locale)}{' '}
-                {t('billing.credit.row', {
-                  kind: t(`billing.credit.kind.${entry.kind}`),
-                  amount: formatUsd(entry.amountMicroUsd, locale),
-                  balance: formatUsd(entry.balanceMicroUsd, locale),
-                })}
-                {entry.reason !== null && ` – ${entry.reason}`}
-              </li>
-            ))}
-          </ul>
-        )}
-        {billing.creditsTruncated && (
-          <p className="text-sm text-gray-600" role="note" data-testid="billing.credits.truncated">
-            {t('billing.credits.truncated')}
-          </p>
-        )}
-      </section>
-      <section>
-        <h3 className="font-semibold">{t('billing.days')}</h3>
-        <UsageRows rows={billing.days.map((row) => ({ ...row, label: row.day }))} testid="billing.days" />
-      </section>
-      <section>
-        <h3 className="font-semibold">{t('billing.workgroups')}</h3>
-        <UsageRows
-          rows={billing.workgroups.map((row) => ({ ...row, label: `${row.wgId} (${formatRuntime(row.runtimeMs)})` }))}
-          testid="billing.workgroups"
-        />
-      </section>
-      {billing.people !== null && (
-        <section>
-          <h3 className="font-semibold">{t('billing.people')}</h3>
-          <PeopleUsage org={org} rows={billing.people} testId="billing.people" />
-        </section>
-      )}
     </>
+  );
+}
+
+function BillingMarket({ prices, inForce }: MarketPrices) {
+  const { t, locale } = useI18n();
+  const now = useNow(false);
+  // a time as the rest of the client shows one (the day only when it is not today)
+  const since = useCallback(
+    (time: string) => formatEventTime(parseTime(time), { locale, timeZone: localTimeZone(), now }),
+    [locale, now],
+  );
+  const resource = useCallback((price: MarketPrice) => t(`billing.market.resource.${price.resource}`), [t]);
+  const columns = useMemo<Column<MarketPrice>[]>(
+    () => [
+      {
+        id: 'resource',
+        header: t('billing.market.resource'),
+        kind: 'title',
+        sortable: true,
+        cell: resource,
+        sortValue: resource,
+      },
+      {
+        id: 'state',
+        header: t('billing.market.state'),
+        kind: 'status',
+        cell: (price) =>
+          inForce[price.resource] === price.priceId ? (
+            <StateLabel label={t('billing.market.in-force')} tone="good" testId="billing.market.in-force" />
+          ) : null,
+      },
+      {
+        id: 'price',
+        header: t('billing.market.price'),
+        kind: 'num',
+        sortable: true,
+        cell: (price) =>
+          t('billing.market.price.value', { price: price.priceUsd, unit: t(`billing.market.unit.${price.unit}`) }),
+        sortValue: (price) => Number(price.priceUsd),
+      },
+      {
+        id: 'source',
+        header: t('billing.market.source.title'),
+        kind: 'extra',
+        cell: (price) => (
+          <span className="text-sm">
+            {t('billing.market.source.value', {
+              provider: price.provider,
+              product: price.product,
+              region: price.region,
+              readOn: price.readOn,
+            })}{' '}
+            <a
+              className="text-blue-800 hover:underline"
+              href={price.url}
+              target="_blank"
+              rel="noreferrer noopener"
+              aria-label={t('billing.market.source.label', {
+                resource: resource(price),
+                provider: price.provider,
+                validFrom: since(price.validFrom),
+              })}
+            >
+              {t('billing.market.source')}
+            </a>
+          </span>
+        ),
+      },
+      {
+        id: 'from',
+        header: t('billing.market.from'),
+        kind: 'time',
+        sortable: true,
+        cell: (price) => <time dateTime={price.validFrom}>{since(price.validFrom)}</time>,
+        sortValue: (price) => price.validFrom,
+      },
+    ],
+    [t, inForce, resource, since],
+  );
+  const sorted = useTableSort(columns, prices, { locale });
+  return (
+    <ResponsiveTable
+      label={t('billing.market.title')}
+      columns={columns}
+      rows={sorted.rows}
+      getKey={(price) => String(price.priceId)}
+      limit={prices.length}
+      sort={sorted.sort}
+      onSort={sorted.onSort}
+      rowAttributes={(price) => ({ 'data-price': String(price.priceId) })}
+      testId="billing.market.prices"
+    />
   );
 }
 
@@ -158,9 +590,8 @@ function Details({ billing, org }: { readonly billing: OrgBilling; readonly org:
  */
 function MarketPriceList({ org, round }: { readonly org: string; readonly round: number }) {
   const { app } = useAppEnv();
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const reason = useReason();
-  const now = useNow(false);
   const [read, setRead] = useState<{
     readonly org: string;
     readonly value: MarketPrices | null;
@@ -180,61 +611,42 @@ function MarketPriceList({ org, round }: { readonly org: string; readonly round:
   if (read === null || read.org !== org || read.error === 'not_found') return null;
   if (read.value === null)
     return (
-      <p role="alert" data-testid="billing.market.load-failed" data-code={read.error}>
+      <p role="alert" className="text-sm text-red-800" data-testid="billing.market.load-failed" data-code={read.error}>
         {t('billing.market.load-failed', { reason: reason(read.error!) })}
       </p>
     );
   const { prices, inForce } = read.value;
-  // a time as the rest of the client shows one (the day only when it is not today)
-  const since = (time: string) => formatEventTime(parseTime(time), { locale, timeZone: localTimeZone(), now });
   const missing = Object.entries(inForce)
     .filter(([, id]) => id === null)
     .map(([resource]) => t(`billing.market.resource.${resource}`));
   return (
     // the anchor the info sheets of the cost monitoring link to: the one place of the market price list
-    <section id={MARKET_ANCHOR} data-testid="billing.market">
-      <h3 className="font-semibold">{t('billing.market.title')}</h3>
-      <p className="text-sm text-gray-600">{t('billing.market.intro')}</p>
+    <Card title={t('billing.market.title')} count={String(prices.length)} id={MARKET_ANCHOR} testId="billing.market">
+      <p className={PAD}>{t('billing.market.intro')}</p>
       {prices.length === 0 ? (
-        <p data-testid="billing.market.empty">{t('billing.market.empty')}</p>
+        <p className={PAD} data-testid="billing.market.empty">
+          {t('billing.market.empty')}
+        </p>
       ) : (
-        <ul data-testid="billing.market.prices" className="flex flex-col gap-1 text-sm">
-          {prices.map((price) => (
-            <li key={price.priceId} data-price={price.priceId}>
-              {t('billing.market.row', {
-                resource: t(`billing.market.resource.${price.resource}`),
-                price: price.priceUsd,
-                unit: t(`billing.market.unit.${price.unit}`),
-                provider: price.provider,
-                product: price.product,
-                region: price.region,
-                readOn: price.readOn,
-                validFrom: since(price.validFrom),
-                current: inForce[price.resource] === price.priceId ? t('billing.market.current') : '',
-              })}{' '}
-              <a
-                className="text-blue-800 underline"
-                href={price.url}
-                target="_blank"
-                rel="noreferrer noopener"
-                aria-label={t('billing.market.source.label', {
-                  resource: t(`billing.market.resource.${price.resource}`),
-                  provider: price.provider,
-                  validFrom: since(price.validFrom),
-                })}
-              >
-                {t('billing.market.source')}
-              </a>
-            </li>
-          ))}
-        </ul>
+        <BillingMarket prices={prices} inForce={inForce} />
       )}
       {missing.length > 0 && (
-        <p className="text-sm" data-testid="billing.market.missing">
+        <p className={`${PAD} pt-4`} data-testid="billing.market.missing">
           {t('billing.market.missing', { resources: missing.join(', ') })}
         </p>
       )}
-    </section>
+    </Card>
+  );
+}
+
+function Details({ billing, org }: { readonly billing: OrgBilling; readonly org: string }) {
+  return (
+    <>
+      <Summary billing={billing} />
+      <Usage billing={billing} org={org} />
+      <Credits billing={billing} />
+      {billing.version !== null && <Prices billing={billing} />}
+    </>
   );
 }
 
@@ -276,26 +688,25 @@ export function BillingSection() {
   // credit badge reads it (owner rule 2026-12-10, `useFreshReload`), never only on mount and "Reload"
   useFreshReload(app.store, refresh, CREDIT_REFRESH_MS);
   return (
-    <div className="flex flex-col gap-4" data-testid="billing.section">
-      <ActiveOrg testId="billing.org" />
+    <div className="flex min-w-0 flex-col gap-4 md:gap-6" data-testid="billing.section">
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-4">
+        <ActiveOrg testId="billing.org" />
+        <button type="button" className={BUTTON} onClick={reload} data-testid="billing.reload">
+          {t('billing.reload')}
+        </button>
+      </div>
       {loadError !== null && (
-        <p role="alert" data-testid="billing.load-failed" data-code={loadError}>
+        <p role="alert" className="text-sm text-red-800" data-testid="billing.load-failed" data-code={loadError}>
           {t('billing.load-failed', { reason: reason(loadError) })}
         </p>
       )}
       {org !== null && loadError === null && billing === null && (
-        <p data-testid="billing.loading">{t('billing.loading')}</p>
+        <p className="text-sm text-gray-600" data-testid="billing.loading">
+          {t('billing.loading')}
+        </p>
       )}
       {billing !== null && <Details billing={billing} org={org!} />}
       {org !== null && <MarketPriceList org={org} round={round} />}
-      <button
-        type="button"
-        className="min-h-11 self-start rounded border border-gray-400 px-4"
-        onClick={reload}
-        data-testid="billing.reload"
-      >
-        {t('billing.reload')}
-      </button>
     </div>
   );
 }
