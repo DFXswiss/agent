@@ -484,6 +484,18 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Repair: none yet (a pull request of its own, ADR-1191 section 6).
 - Measured: 2026-12-17 by #1393, with the method of [M27](#m27).
 
+### V22
+
+- Call: `GET /v1/orgs/{org}/pulls/open-counts` while device calls hold the hub's worker threads and connections; alone it holds ([M41](#m41)).
+- Production, 2026-12-18 (`hub.request` and `hub.slow` lines): 533.2 ms with 33.9 ms of statements, `thread_wait_ms` 176.6 to 199.3 ms in earlier lines, 1481.6 ms with 418.7 ms of statements.
+- In the same minutes `hub.load` showed `threads_busy=8 threads_queued=23 pool_available=0 pool_waiting=7`, and three minutes had 475 slow `POST /v1/device/outbox`, 223 `GET /v1/device/pull` and 220 `GET /v1/device/github-events`.
+- The cause: every database step of a request runs on the loop's one set of worker threads and borrows from the one pool of 10 connections; the device calls held both, so a browser read queued behind device work at each step.
+- Measured with `tests/platform/hub/pulls/routes/test_open_counts_device_load_timing.py`: the served executor of a 4-core host (8 threads) and the served pool, device work that holds a connection for 0.5 s with every device thread busy and as much again waiting, 100 reads of a member at the volume of M41.
+- Before, develop 5775d4e3: median 4539.7 ms, p95 5067.3 ms, slowest 5553.1 ms, 100 of 100 over 100 ms.
+- After, #1697 (device calls on their own threads and their own 10 connections, every other borrower on its own threads and a general pool of at most 10 connections): median 4.1 ms, p95 4.7 ms, slowest 11.1 ms, 0 of 100 over 100 ms, the device threads full during 100 of 100 reads.
+- Repair: #1697; the audit-lock wait of the same call's read log is repaired by #1653.
+- Measured: 2026-12-18 by #1697 in a work VM with 4 cores and PostgreSQL 16.
+
 ## Held
 
 A call held is a call measured per request whose current code had no request over 100 ms in any cell of the measurements its entry rests on.
@@ -1580,7 +1592,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/orgs/{org}/pulls/ignores` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/pulls/ignores` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/pulls/ignores/{id}/remove` | browser | plain | not measured |
-| GET | `/v1/orgs/{org}/pulls/open-counts` | browser | plain | holds [M41](#m41) |
+| GET | `/v1/orgs/{org}/pulls/open-counts` | browser | plain | violation [V22](#v22) |
 | GET | `/v1/orgs/{org}/pulls/summary` | browser | plain | partly measured [P2](#p2) |
 | GET | `/v1/orgs/{org}/pulls/{owner}/{name}/{number}` | browser | plain | not measured |
 | PUT | `/v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix` | browser | plain | violation [V17](#v17) |
