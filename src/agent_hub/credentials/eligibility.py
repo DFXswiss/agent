@@ -29,6 +29,7 @@ The same set serves
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -41,8 +42,8 @@ from agent_hub.wraps.rules import org_cred_readers
 
 Connection = psycopg.Connection[Any]
 
-_ELIGIBLE = (
-    "SELECT dv.id, dv.kind, w.org_id, d.wg_id, dv.enrolled_at FROM hub.wg_device d"
+_RULE = (
+    " FROM hub.wg_device d"
     " JOIN hub.wg w ON w.id = d.wg_id"
     " JOIN hub.org_member md ON md.org_id = w.org_id AND md.principal_id = d.device_id AND md.removed_seq IS NULL"
     " JOIN hub.wg_access a ON a.wg_id = d.wg_id AND a.revoked_seq IS NULL AND NOT a.inherited"
@@ -50,8 +51,14 @@ _ELIGIBLE = (
     " AND mu.consented"
     " JOIN hub.device dv ON dv.id = d.device_id AND dv.state = 'active'"
     " JOIN hub.principal p ON p.id = dv.id AND p.disabled_at IS NULL"
-    " WHERE d.unassigned_seq IS NULL AND a.user_id = %(user)s"
+    " WHERE d.unassigned_seq IS NULL"
 )
+"""The rule of the module docstring over a device assignment `d` and a user's workgroup access `a`."""
+_ELIGIBLE = "SELECT dv.id, dv.kind, w.org_id, d.wg_id, dv.enrolled_at" + _RULE + " AND a.user_id = %(user)s"
+_ELIGIBLE_OWNERS = (
+    "SELECT DISTINCT a.user_id" + _RULE + " AND a.user_id = ANY(%(users)s::uuid[]) AND d.device_id = %(device)s"
+)
+"""The users among some for whom one device is eligible (`eligible_owners`)."""
 
 
 @dataclass(frozen=True)
@@ -88,6 +95,16 @@ def is_eligible(connection: Connection, device_id: UUID | str, user_id: UUID | s
     """The device is eligible for the user's `CK`."""
     query = _ELIGIBLE + " AND d.device_id = %(device)s LIMIT 1"
     return connection.execute(query, {"user": user_id, "device": device_id}).fetchone() is not None
+
+
+def eligible_owners(connection: Connection, device_id: UUID | str, users: Iterable[UUID | str]) -> set[UUID]:
+    """The users among `users` for whom the device is eligible: `is_eligible` of each, in one statement (a decision
+    over many further subscriptions asks it for each of their owners, `agent_hub.models.access`)."""
+    wanted = sorted({str(user) for user in users})
+    if not wanted:
+        return set()
+    found = connection.execute(_ELIGIBLE_OWNERS, {"users": wanted, "device": device_id}).fetchall()
+    return {UUID(str(row[0])) for row in found}
 
 
 def is_org(connection: Connection, owner_id: UUID | str) -> bool:
