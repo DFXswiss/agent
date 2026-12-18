@@ -167,6 +167,9 @@ async function boardWorld() {
     by_status: { todo: 3, inProgress: 1, completed: 1 },
     by_urgency: { low: 0, normal: 5, high: 0, urgent: 0 },
     by_situation: { answer: 1, person: 0, merge: 0, decision: 0, stuck: 0, paused: 0, result: 0, todo: 1, working: 1 },
+    // the hub's tasks per task state of the whole list, more than the rows the board loads (DFX-WORK-STATES)
+    by_work_state: { merge: 0, waiting: 4, working: 6, noagent: 12, done: 9 },
+    done_today: 2,
     total: 5,
   }));
   for (const scope of [t.org, t.wg]) {
@@ -316,7 +319,7 @@ describe('task overview', () => {
     expect(screen.getByTestId('dashboard.count.overview.answer')).toHaveAttribute('aria-pressed', 'true');
   });
 
-  it('shows one chosen board column below md and keeps all four column counts in the chooser', async () => {
+  it("shows one chosen board column below md, each column with the hub's count of its state", async () => {
     vi.stubGlobal(
       'matchMedia',
       vi.fn(() => ({
@@ -338,8 +341,13 @@ describe('task overview', () => {
     expect(noAgent).toHaveAttribute('aria-pressed', 'true');
     expect(noAgent).toHaveClass('bg-blue-700');
     expect(screen.getByTestId('tasks.board.column.noagent')).toBeInTheDocument();
-    expect(screen.getByTestId('tasks.board.count.noagent')).toHaveTextContent('1');
+    // the hub's `by_work_state` of the same list key, not the one loaded row of the column (rule E-58)
+    await waitFor(() => expect(screen.getByTestId('tasks.board.count.noagent')).toHaveTextContent(/^12$/));
+    expect(screen.getAllByTestId('tasks.board.card')).toHaveLength(1);
     expect(screen.queryByTestId('tasks.board.column.waiting')).toBeNull();
+    // a filter of the browser narrows the rows but not the hub's figure: the columns then name no number
+    fireEvent.change(screen.getByTestId('tasks.filter.search'), { target: { value: 'No agent' } });
+    await waitFor(() => expect(screen.queryByTestId('tasks.board.count.noagent')).toBeNull());
   });
 
   it('keeps list paging below the board', async () => {

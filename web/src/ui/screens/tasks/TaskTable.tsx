@@ -113,6 +113,10 @@ export interface TaskTableProps {
   readonly empty: ReactNode;
   /** Compact workgroup list, organization list, or organization board. */
   readonly layout?: TaskLayout;
+  /** The board's number per column: the hub's `by_work_state` of the counters the page read for exactly the list's
+   *  key and scope (`OverviewScreen`); absent where no hub figure counts exactly the board's rows - then the columns
+   *  name no number (rule E-58: never the length of the loaded window). */
+  readonly boardCounts?: Readonly<Record<WorkState, number>>;
   /** A landing page (ADR-796 C3): only the first `limit` rows, in the overview list of the calm building blocks, with
    *  no window, no "Load more" and no search status; the full list is the sub-page's. */
   readonly limit?: number;
@@ -418,6 +422,7 @@ export function TaskTable({
   group = null,
   empty,
   layout = 'compact',
+  boardCounts,
   limit,
   card = true,
   owner = false,
@@ -639,7 +644,12 @@ export function TaskTable({
           loading={view.busy}
           onLoadMore={() => void loadOverviewMore(app.tasks, query)}
           renderWindow={(shown, context) => (
-            <TaskBoard items={shown} {...context} {...(inDialog && { onSelect: setDialogTask })} />
+            <TaskBoard
+              items={shown}
+              {...context}
+              {...(boardCounts !== undefined && { counts: boardCounts })}
+              {...(inDialog && { onSelect: setDialogTask })}
+            />
           )}
         />
       ) : group !== null ? (
@@ -736,20 +746,24 @@ const overviewRowAttributes = (item: TaskItemData): RowAttributes => ({
  */
 const BOARD_COLUMNS: readonly WorkState[] = WORK_STATES;
 
-/** Five presentation columns over the rows in the current shared list window. */
+/** Five presentation columns over the rows in the current shared list window; a column's number is the hub's count
+ *  (`counts`) or none - never the rows of the window, which are only part of the list (rule E-58). */
 export function TaskBoard({
   items,
   from,
   setsize,
+  counts,
   onSelect,
 }: {
   readonly items: readonly TaskItemData[];
   readonly from: number;
   readonly setsize: number;
+  /** The hub's tasks per state for exactly the board's list (`by_work_state`); absent: no number per column. */
+  readonly counts?: Readonly<Record<WorkState, number>>;
   /** Choosing a card opens its task in the preview dialog (the Tasks page); absent: each card links to its task. */
   readonly onSelect?: (task: string) => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const wide = useWide();
   const [chosen, setChosen] = useState<WorkState | null>(null);
   const columns = useMemo(() => {
@@ -791,9 +805,11 @@ export function TaskBoard({
               <h2 id={`tasks-board-${column}`} className="text-sm font-semibold">
                 {t(`task.work-state.${column}`)}
               </h2>
-              <span className="font-mono text-xs text-gray-500" data-testid={`tasks.board.count.${column}`}>
-                {columns.get(column)!.length}
-              </span>
+              {counts !== undefined && (
+                <span className="font-mono text-xs text-gray-500" data-testid={`tasks.board.count.${column}`}>
+                  {formatNumber(counts[column], locale)}
+                </span>
+              )}
             </header>
             <div className="flex flex-col gap-2">
               {columns.get(column)!.length === 0 ? (

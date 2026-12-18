@@ -41,7 +41,7 @@ import { SEARCH_KEY, SORT_KEY } from '../../../core/calm/query';
 import { isSituation, SITUATIONS, situationList } from '../../../core/attention/situation';
 import { countsScope } from '../../../core/tasks/counts';
 import { isWorkState, withWorkState } from '../../../core/tasks/workStates';
-import { NONE, ORDERS, type Order, withOpen } from '../../../core/tasks/filters';
+import { NONE, ORDERS, type Order, parseFilter, withOpen } from '../../../core/tasks/filters';
 import { groupingFor, toggleCollapsed } from '../../../core/tasks/grouping';
 import { HANDLING_COLUMN, taskHandlingOn, viewColumns } from '../../../core/tasks/handling';
 import { clientFiltered, readableWorkgroups } from '../../../core/tasks/overview';
@@ -417,6 +417,15 @@ export function OverviewScreen() {
       githubRepo: tickets.githubRepo,
       columns: listFilters,
     }) || table.notUnique;
+  // the board's number per column is the hub's `by_work_state` of the counters above, only where they count exactly
+  // the board's list: the same organizations, no filter of the browser, and none the counters leave out (the situation,
+  // "Finished today"); else the columns name no number - never the length of the loaded window (rule E-58)
+  const keyFilter = parseFilter(key);
+  const sameOrgs = countOrgs.length === listOrgs.length && countOrgs.every((id) => listOrgs.includes(id));
+  const boardCounts =
+    mode === 'board' && sameOrgs && !narrowed && !keyFilter.overview && !keyFilter.done_today
+      ? loaded.counts?.workStates?.byWorkState
+      : undefined;
   const group: GroupProps | null =
     groupBy === null
       ? null
@@ -909,6 +918,7 @@ export function OverviewScreen() {
               showWorkgroup
               group={mode === 'board' ? null : group}
               layout={mode === 'board' ? 'board' : 'list'}
+              {...(boardCounts !== undefined && { boardCounts })}
               preview
               empty={empty}
             />

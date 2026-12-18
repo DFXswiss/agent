@@ -70,7 +70,8 @@ describe('task board presentation', () => {
     );
     expect(screen.getByTestId('tasks.board.column.working')).toBeInTheDocument();
     expect(screen.queryByTestId('tasks.board.column.merge')).toBeNull();
-    expect(screen.getByTestId('tasks.board.count.working')).toHaveTextContent('1');
+    // no number of the loaded window per column: without the hub's figure the column names none (rule E-58)
+    expect(screen.queryByTestId('tasks.board.count.working')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'No agent' }));
     expect(screen.getByTestId('tasks.board.column.noagent')).toBeInTheDocument();
     view.rerender(
@@ -91,6 +92,26 @@ describe('task board presentation', () => {
       ),
     );
     expect(screen.queryByTestId('tasks.board.card')).toBeNull();
+  });
+
+  it("names the hub's tasks per state in each column, not the rows of the loaded window", () => {
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })),
+    );
+    // one loaded row of "Running", but the hub counts 1 234 running tasks and 7 waiting ones for the list
+    const counts = { merge: 0, waiting: 7, working: 1234, noagent: 2, done: 40 } as const;
+    render(
+      wrap(
+        <MemoryRouter>
+          <TaskBoard items={[item('working-task', 'working')]} from={0} setsize={1} counts={counts} />
+        </MemoryRouter>,
+      ),
+    );
+    expect(screen.getByTestId('tasks.board.count.working')).toHaveTextContent(/^1,234$/);
+    expect(screen.getByTestId('tasks.board.count.waiting')).toHaveTextContent(/^7$/);
+    expect(screen.getByTestId('tasks.board.count.merge')).toHaveTextContent(/^0$/);
+    expect(screen.getByTestId('tasks.board.count.done')).toHaveTextContent(/^40$/);
   });
 
   it("gives the board card's window focus target a visible focus outline", () => {
