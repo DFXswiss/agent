@@ -335,6 +335,10 @@ class State:
     notices name it, so the device checks the head and writes it without a key of its own."""
     class_reason: str | None = None
     """Why the head is in no class (`conditions.CLASS_REASONS`), only while the row waits `not_eligible` (ADR-1276)."""
+    handed: UUID | None = None
+    """The attempt the hub handed to its merge executor (`_hand_over`, module docstring "Executed by the hub"): the
+    link is handed while it equals the open `attempt` (`Link.handed`), read with the state and no statement of its
+    own."""
 
     def values(self) -> tuple[Any, ...]:
         return (
@@ -354,6 +358,7 @@ class State:
             self.head_sha,
             self.detail,
             self.class_reason,
+            self.handed,
         )
 
 
@@ -440,7 +445,7 @@ _LINKS = (
     " EXISTS (SELECT 1 FROM hub.credential c JOIN hub.github_enablement e ON e.identity_id = c.id AND e.wg_id = l.wg_id"
     " WHERE c.id = r.identity_id AND c.kind = 'github' AND c.owner_kind = 'org' AND c.owner_id = t.org_id),"
     " a.state, a.reason, a.head_key, a.facts_key, a.attempt, a.refusals, a.updated_at, a.restarted, a.classed,"
-    " a.dispatched, a.method, a.readied, a.told_key, a.ordered, a.head_sha, a.reason_detail, a.class_reason, "
+    " a.dispatched, a.method, a.readied, a.told_key, a.ordered, a.head_sha, a.reason_detail, a.class_reason, a.handed, "
     + orders.COVERING.format(link="l", task="t")
     + " FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id"
     " LEFT JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
@@ -478,7 +483,7 @@ def conditions_json(conditions: Conditions) -> dict[str, Any]:
 def _link(row: tuple[Any, ...]) -> Link:
     (wg_id, epoch, tag, task_id, org_id, task_open, ended, setting, stored, mode_on, enabled, identity_id, account,
      state, reason, head_key, facts_key, attempt, refusals, updated_at, restarted, classed, dispatched,
-     method, readied, told_key, ordered, head_sha, detail, why, merge_order) = row  # fmt: skip
+     method, readied, told_key, ordered, head_sha, detail, why, handed, merge_order) = row  # fmt: skip
     return Link(
         merge_order=cast(UUID | None, merge_order),
         wg_id=cast(UUID, wg_id),
@@ -514,7 +519,9 @@ def _link(row: tuple[Any, ...]) -> Link:
             detail,
             head_sha,
             why,
+            handed,
         ),
+        handed=attempt is not None and handed == attempt,
     )
 
 
@@ -533,34 +540,7 @@ def links(connection: Connection, keys: Iterable[Key]) -> dict[Key, Link]:
         },
     ).fetchall()
     found = {(str(row[0]), int(row[1]), str(row[2])): _link(row) for row in rows}
-    # `Link.handed`: one read, and only for links whose outcome is pending (`merging` with an attempt) - a report of
-    # links without one reads exactly what it read before the hand-over (ADR-1191, the report route)
-    pending = {
-        key: _key_of(link.state.attempt)
-        for key, link in found.items()
-        if link.state is not None and link.state.state == MERGING and link.state.attempt is not None
-    }
-    if pending:
-        handed = {
-            (str(row[0]), str(row[1]))
-            for row in connection.execute(
-                _HANDED,
-                ([found[key].wg_id for key in pending], list(pending.values())),
-            ).fetchall()
-        }
-        for key, request_key in pending.items():
-            if (str(found[key].wg_id), request_key) in handed:
-                found[key] = replace(found[key], handed=True)
     return found
-
-
-_HANDED = (
-    "SELECT wg_id, idempotency_key FROM hub.merge_request WHERE actor_kind = 'hub'"
-    " AND origin IN ('auto_merge', 'merge_order')"
-    " AND (wg_id, idempotency_key) IN (SELECT * FROM unnest(%s::uuid[], %s::text[]))"
-)
-"""The hub's requests of the pending attempts of a report's links (`links`, `Link.handed`), by the unique key of the
-hub's requests (`merge_request_key_hub`)."""
 
 
 def _order(state: State) -> dict[str, Any]:
@@ -754,7 +734,7 @@ class Decision:
 def _locked(connection: Connection, key: Key) -> State | None:
     row = connection.execute(
         "SELECT state, reason, head_key, facts_key, attempt, refusals, updated_at, restarted, classed, dispatched,"
-        " method, readied, told_key, ordered, reason_detail, head_sha, class_reason FROM hub.auto_merge_state"
+        " method, readied, told_key, ordered, reason_detail, head_sha, class_reason, handed FROM hub.auto_merge_state"
         " WHERE wg_id = %s AND epoch = %s AND tag = %s FOR UPDATE",
         key,
     ).fetchone()
@@ -958,19 +938,20 @@ def _write(connection: Connection, key: Key, before: State | None, after: State 
         after = replace(after, class_reason=None)
     if after is None or (before is not None and before.values() == after.values()):
         return
-    *values, detail, why = after.values()
+    *values, detail, why, handed = after.values()
     connection.execute(
         "INSERT INTO hub.auto_merge_state (wg_id, epoch, tag, state, reason, head_key, facts_key, attempt, refusals,"
         " restarted, classed, dispatched, method, readied, told_key, ordered, head_sha, reason_detail, class_reason,"
-        " updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+        " handed, updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
+        " %s)"
         " ON CONFLICT (wg_id, epoch, tag) DO UPDATE SET state = EXCLUDED.state, reason = EXCLUDED.reason,"
         " head_key = EXCLUDED.head_key, facts_key = EXCLUDED.facts_key, attempt = EXCLUDED.attempt,"
         " refusals = EXCLUDED.refusals, restarted = EXCLUDED.restarted, classed = EXCLUDED.classed,"
         " dispatched = EXCLUDED.dispatched, method = EXCLUDED.method, readied = EXCLUDED.readied,"
         " told_key = EXCLUDED.told_key, ordered = EXCLUDED.ordered, head_sha = EXCLUDED.head_sha,"
         " reason_detail = EXCLUDED.reason_detail, class_reason = EXCLUDED.class_reason,"
-        " updated_at = EXCLUDED.updated_at",
-        (*key, *values, None if detail is None else Jsonb(detail), why, now),
+        " handed = EXCLUDED.handed, updated_at = EXCLUDED.updated_at",
+        (*key, *values, None if detail is None else Jsonb(detail), why, handed, now),
     )
 
 
@@ -1183,6 +1164,7 @@ def _hand_over(
         _against_head(decision, ordered, Outcome(attempt, "outdated", UNCLEAR))
         return
     decision.ordered = None  # the device carries nothing out: the answer names no attempt
+    decision.state = replace(ordered, handed=attempt)  # kept with the state: `Link.handed` at every later report
 
 
 _STOP_QUEUED = (
@@ -1280,7 +1262,12 @@ def decide(
             _facts(decision, link, facts, now, unread)
             if decision.ordered is not None and found is not None and merging_policy.hands_over():
                 _hand_over(
-                    connection, link, decision, found, now, waited=[] if prefetched is None else prefetched.waited
+                    connection,
+                    link,
+                    decision,
+                    found,
+                    now,
+                    waited=[] if prefetched is None else prefetched.waited,
                 )
             link = replace(link, state=decision.state)
     if decision.state is not None and decision.state.reason not in READ_REASONS and decision.state.detail is not None:

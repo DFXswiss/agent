@@ -275,8 +275,8 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
     """ADR-1191 section 6 for the job `merging.execute` (outside every request, held to the same bound): the expired
     leases, the bases of a pass, the next request of a base under its lock and the assessor's read (ADR-1688); and the
     statements auto-merge's hand-over adds to the device report `POST /v1/device/pr-watch` (ADR-1660 section 3): the
-    read of `Link.handed` for the pending links (`_HANDED`), the executor's request of an attempt, the link's pull
-    request, the two stops and the lock timeout's two statements,
+    executor's request of an attempt, the link's pull request, the two stops and the lock timeout's two statements
+    (`Link.handed` is read with the link's state, no statement of its own),
     each of `JOB_CALLS` calls below 100 ms on the volume of `VOLUME` and `JOB_VOLUME`."""
     prepare(checkpoints, owner, monkeypatch)
     hub, scene_ = checkpoints.outbox.hub, checkpoints.scene
@@ -305,8 +305,6 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
         # attempt by its key, and the repository and base of the link's pull request
         "automerge.store._EXECUTED": (automerge_store._EXECUTED, (scene_.wg, "auto-" + str(uuid7()))),
         "automerge.store._PULL_OF": (automerge_store._PULL_OF, (500, agent_repo(owner, org))),
-        # the report's read of `Link.handed` for the links whose outcome is pending (`links`)
-        "automerge.store._HANDED": (automerge_store._HANDED, ([scene_.wg], ["auto-" + str(uuid7())])),
         # the report's stops of a handed attempt (`_stopped`) and the hand-over's lock timeout (`_hand_over`)
         "automerge.store._STOP_QUEUED": (automerge_store._STOP_QUEUED, stop),
         "automerge.store._STOP_LIVE": (automerge_store._STOP_LIVE, stop),

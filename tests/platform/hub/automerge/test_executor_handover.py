@@ -330,3 +330,13 @@ def test_a_marked_request_is_marked_once(checkpoints: Checkpoints) -> None:
     [found] = decided(checkpoints, merge_item(facts(facts_key=OTHER_FACTS)))
     assert (found["state"], found["attempt"]) == ("merging", None)
     assert desk.rows("SELECT updated_at, cancel_requested FROM hub.merge_request WHERE id = %s", ident) == before
+
+
+def test_a_report_naming_a_handed_link_twice_gives_the_device_no_attempt(checkpoints: Checkpoints) -> None:
+    """A report reads `Link.handed` once for all its links (`Prefetched.handed`); a hand-over in the same report is
+    seen by a later item of the same link, so the device never gets the handed attempt."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    found = decided(checkpoints, merge_item(facts()), merge_item(facts()), merge_item(facts()))
+    assert [(entry["state"], entry["attempt"]) for entry in found] == [("merging", None)] * 3
+    assert len(checkpoints.outbox.desk.rows("SELECT 1 FROM hub.merge_request")) == 1
