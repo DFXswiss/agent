@@ -412,6 +412,17 @@ def test_a_120_gib_run_takes_the_disk_of_the_unused_agent_pool(scene: Moves) -> 
     assert client.post(PATH, json=sized(session, 1, 8)).json() == {"state": "grant_yield"}
     assert ticket(scene, session) == [(UUID(scene.short.id), None, 120 * GIB, False)]
     assert scene.mark(session).requested_at is None
+    # Review 1 of 9a22120: the renewal of the grant (the first answer lost, a long check) repeats the order
+    scene.desk.hub.clock.advance(10)
+    assert client.post(PATH, json=sized(session, 1, 8)).json() == {"state": "grant_yield"}
+    assert scene.desk.rows("SELECT yield_pool FROM hub.work_start WHERE session_id=%s", session) == [(True,)]
+    # a plain grant of the next ticket carries no order
+    assert client.post(PATH, json=sized(session, 1, 8, action="close")).json() == {"state": "closed"}
+    scene.desk.hub.clock.advance(4)
+    scene.desk.online(scene.short, {**M6_WITH_POOL, disk.ROOM: 150 * GIB}, load=(5, 10))
+    scene.desk.online(scene.room, MINI_FULL, load=(5, 10))
+    assert client.post(PATH, json=sized(session, 2, 8)).json() == {"state": "grant"}
+    assert client.post(PATH, json=sized(session, 2, 8)).json() == {"state": "grant"}
 
 
 def test_headroom_elsewhere_comes_before_the_warm_reserve(scene: Moves) -> None:

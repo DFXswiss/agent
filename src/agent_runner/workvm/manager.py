@@ -1656,27 +1656,28 @@ class WorkVms:
                 if pooled is not None:
                     return pooled
                 yielded: list[Callable[[], Awaitable[None]]] = []
-                async with self.slot_lock:
-                    slot = await self._free_slot()
-                    fits, free = await self._fits(memory_mib, waiter.admit, kind=kind)
-                    disk = await self._disk_fits(disk_gib, cpus, pool_gib=pool_gib)
-                    if waiter.yield_pool and slot is not None and fits and not disk:
-                        disk = await self._yield_agent_pool(yielded, disk_gib, cpus, pool_gib)
-                    if fits and not disk and waiter.admit is not None:
-                        waiter.admit.reason = DISK  # the admission let it through; the device's disk holds it back
-                    inserted = None
-                    if slot is not None and fits and disk:
-                        row = build(slot)
-                        waiter.workvm_id = row.id
-                        inserted = await self._insert(row)
-                        # it boots: the next one sees its cores taken and its memory settling
-                        await self.deps.admission.started(
-                            kind, memory_mib=vm_footprint_mib(memory_mib), key=inserted.id
-                        )
-                        # only a VM whose row exists; an implicit start names the earlier time of its call
-                        self.requested.setdefault(inserted.id, requested)
-                for finish in yielded:  # the claimed pool VMs go now, outside the hold (their disk is booked here)
-                    await finish()
+                inserted = None
+                try:
+                    async with self.slot_lock:
+                        slot = await self._free_slot()
+                        fits, free = await self._fits(memory_mib, waiter.admit, kind=kind)
+                        disk = await self._disk_fits(disk_gib, cpus, pool_gib=pool_gib)
+                        if waiter.yield_pool and slot is not None and fits and not disk:
+                            disk = await self._yield_agent_pool(yielded, disk_gib, cpus, pool_gib)
+                        if fits and not disk and waiter.admit is not None:
+                            waiter.admit.reason = DISK  # the admission let it through; the device's disk holds it back
+                        if slot is not None and fits and disk:
+                            row = build(slot)
+                            waiter.workvm_id = row.id
+                            inserted = await self._insert(row)
+                            # it boots: the next one sees its cores taken and its memory settling
+                            await self.deps.admission.started(
+                                kind, memory_mib=vm_footprint_mib(memory_mib), key=inserted.id
+                            )
+                            # only a VM whose row exists; an implicit start names the earlier time of its call
+                            self.requested.setdefault(inserted.id, requested)
+                finally:  # the claimed pool VMs go now, outside the hold, also when the hold failed (rows deleted)
+                    await self._finish_yielded(yielded)
                 if inserted is not None:
                     return inserted
                 # while the volume is away no pool entry and no stopped VM goes: its deletion would count as done
@@ -1793,7 +1794,9 @@ class WorkVms:
                         message="The central VM request ended.",
                     )
                 action = "poll"
-                waiter.yield_pool = state == GRANT_YIELD
+                # the order holds for the ticket's grant until the runner gives it back: a renewal of the same grant
+                # answers `grant` (an answer lost, a held waiter), a refusal or a wait ends it
+                waiter.yield_pool = state == GRANT_YIELD or (state == "grant" and waiter.yield_pool)
                 if state in ("grant", GRANT_YIELD) and not self._held(waiter):
                     waiter.admit = self.deps.admission.ticket(
                         waiter.kind, memory_mib, task_id=waiter.task_id, cpus=waiter.cpus
@@ -1805,6 +1808,7 @@ class WorkVms:
                         self.queue.append(waiter)  # only booting, removed by _leave after boot
                         return found
                     action = "refuse"
+                    waiter.yield_pool = False  # the grant goes back: a new grant brings its own order
                     continue
                 await self.deps.sleep(QUEUE_POLL)
             raise OperationFailed(
@@ -2556,12 +2560,29 @@ class WorkVms:
         """Carry out the hub's order of a `GRANT_YIELD` (WORK-DISK.md): claim ready agent pool VMs one by one
         (`Deps.claim_agent_pool`, only unassigned ones) until the start's disk fits or none is left; the caller holds
         `slot_lock` and books its row in the same hold, so no refill takes the disk meanwhile, and runs the deletions
-        collected in `yielded` after it left the lock. Whether the disk fits now."""
+        collected in `yielded` after it left the lock. Whether the disk fits now. While the start's own reclaimable disk
+        is there - a ready work VM pool entry or a stopped work VM, which `attempt` drops next - no agent pool VM goes:
+        the reserve yields only when it alone blocks the start."""
+        if not await self.volume_away() and (
+            any(entry.state == "ready" for entry in await records.pool(self.deps.db))
+            or await records.live(self.deps.db, "stopped")
+        ):
+            return False
         while (finish := await self.deps.claim_agent_pool()) is not None:
             yielded.append(finish)
             if await self._disk_fits(disk_gib, cpus, pool_gib=pool_gib):
                 return True
         return False
+
+    async def _finish_yielded(self, yielded: list[Callable[[], Awaitable[None]]]) -> None:
+        """Delete the agent pool VMs claimed for a start (`_yield_agent_pool`), each on its own: their rows are deleted
+        already, so a failure is logged (the VM area's reconciliation removes an instance without a row) and never stops
+        the next one or the start."""
+        for finish in yielded:
+            try:
+                await finish()
+            except Exception as error:  # the instance outlives its row: the VM area's reconciliation deletes it
+                self.deps.log(f"runner.workvm pool_yield_delete_failed {self._unexpected(error)}")
 
     async def disk_figures(self) -> dict[str, int]:
         """The disk figures of the heartbeat's capacity (contracts/changes/WORK-DISK.md, `VmManager.report`),

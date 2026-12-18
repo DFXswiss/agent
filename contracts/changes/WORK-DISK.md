@@ -19,7 +19,7 @@ Spec: `docs/platform/spec/03-api.md` section 6.1, `docs/platform/spec/13-work-vm
   - The ticket is closed with that answer; a further poll answers `closed`.
     The runner ends the start with `workvm_unavailable`: not retryable for `disk`, retryable after 61 s for `wait`.
   - After a device answered a release of the session `busy`, the start asks no new release for 60 s (`BUSY_HOLD`).
-- `hub.work_start` gains `disk_mib` and `reason` (migration `20261218034512_work_start_reason`).
+- `hub.work_start` gains `disk_mib`, `reason` and `yield_pool` (a renewal of a `grant_yield` answers `grant_yield` again) (migration `20261218034512_work_start_reason`).
 - A device whose disk holds not even the smallest work VM now (or a clone of the base), counting what a start drops but not the warm agent pool, is strained for a new session (`STRAIN_DISK`, ADR-910): while another device is not strained, a new session goes there.
 - `GET /v1/platform/fleet` gives every device `work_starts`: the live waiting tickets the device asked for, the age of the oldest and the count per reason; null when none waits.
   They are never part of `capacity.vms_queued`, which counts only the device's own queue.

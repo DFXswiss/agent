@@ -2028,6 +2028,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         # the disk of the size and why the ticket has no grant (WORK-DISK, migration 20261218034512_work_start_reason)
         ("disk_mib", INT),
         ("reason", T),
+        ("yield_pool", BOOL),
     ],
     # the averaged CPU and memory of a device per step of the capacity chart (20261214230136_device_capacity_step)
     "device_capacity_step": [

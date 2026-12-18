@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -132,43 +132,135 @@ def test_a_device_not_held_to_the_sum_reports_nothing(world: World) -> None:
     assert figures(world, 68, 188, vm_class=vm_size.M5) == {}
 
 
-def yield_world(world: World, answers: list[str]) -> tuple[list[str], list[str], Callable[[], Any], list[str]]:
-    """A work start against a hub that answers `answers` in turn (then `closed`), on a device whose disk fits only once
-    the ready agent pool VM is claimed."""
+def yield_world(
+    world: World,
+    answers: list[str | Callable[[], str]],
+    *,
+    freed: int = 200,
+    pool_vms: int = 1,
+    prepare: Callable[[WorkVms], Awaitable[None]] | None = None,
+    failing_finish: bool = False,
+) -> tuple[list[str], list[str], Callable[[], Any], list[str]]:
+    """A work start against a hub that answers `answers` in turn (then `closed`), on a device whose disk room is 0 and
+    becomes `freed` GiB once `pool_vms` ready agent pool VMs are all claimed; `prepare` runs first in the work VMs."""
     world.settings = manager_module.Settings(**{**world.settings.__dict__, "vm_class": vm_size.M6})
     claimed: list[str] = []
     finished: list[str] = []
     sent: list[str] = []
 
     async def disk_room(_pool_gib: int) -> int | None:
-        return 200 if claimed else 0
+        return freed if len(claimed) == pool_vms else 0
 
     async def claim() -> Any:
-        if claimed:
+        if len(claimed) == pool_vms:
             return None
-        claimed.append("vm-pool")
+        name = f"vm-pool-{len(claimed)}"
+        claimed.append(name)
 
         async def finish() -> None:
-            finished.append("vm-pool")
+            if failing_finish:
+                raise RuntimeError("limactl delete failed")
+            finished.append(name)
 
         return finish
 
     async def start(body: Mapping[str, Any]) -> str:
         sent.append(str(body["action"]))
-        return answers.pop(0) if answers else "closed"
+        answer = answers.pop(0) if answers else "closed"
+        return answer() if callable(answer) else answer
 
     async def body(vms: WorkVms) -> Any:
         vms.deps = dataclasses.replace(vms.deps, start_request=start, disk_room_gib=disk_room, claim_agent_pool=claim)
+        if prepare is not None:
+            await prepare(vms)
         return await vms.request(session(), {"cpus": 1})
 
     return claimed, finished, lambda: world.run(body), sent
+
+
+def test_a_claim_is_deleted_also_when_the_hold_fails(world: World) -> None:
+    """Review 1 of 9a22120: the claimed pool VM's row is deleted at the claim; when the work VM's insert fails in the
+    hold, the instance still goes (no running VM without a row)."""
+
+    async def failing_insert(vms: WorkVms) -> None:
+        async def insert(_row: Any) -> Any:
+            raise OperationFailed("timeout", retryable=True, message="The work VM slot was taken; try again.")
+
+        setattr(vms, "_insert", insert)  # noqa: B010 - the instance's own method, replaced for this scene
+
+    claimed, finished, run, _sent = yield_world(world, [manager_module.GRANT_YIELD], prepare=failing_insert)
+    with pytest.raises(OperationFailed):
+        run()
+    assert claimed == finished == ["vm-pool-0"]
+
+
+def test_a_failed_deletion_is_logged_and_the_start_goes_on(world: World) -> None:
+    claimed, finished, run, _sent = yield_world(world, [manager_module.GRANT_YIELD], failing_finish=True)
+    assert run()["created"] is True
+    assert (claimed, finished) == (["vm-pool-0"], [])
+    assert any("pool_yield_delete_failed" in line for line in world.logs)
+
+
+def test_every_pool_vm_claimed_and_still_short_gives_the_grant_back(world: World) -> None:
+    """The order claims until the disk fits or no pool VM is left; still short, the start refuses its grant."""
+    claimed, finished, run, sent = yield_world(world, [manager_module.GRANT_YIELD], freed=0, pool_vms=2)
+    with pytest.raises(OperationFailed):
+        run()
+    assert claimed == finished == ["vm-pool-0", "vm-pool-1"]
+    assert sent[:2] == ["poll", "refuse"]
+
+
+def test_the_starts_own_reclaimable_disk_goes_before_the_agent_pool(world: World) -> None:
+    """Review 1 of 9a22120: a ready work VM pool entry (or a stopped work VM) is the start's own disk to drop first; no
+    agent pool VM goes while one is there."""
+
+    async def own_pool(vms: WorkVms) -> None:
+        await records.pool_add(vms.deps.db, Pooled("wp-t-own", 0, "img", 8192, "ready", START))
+
+    seen: list[list[str]] = []
+
+    async def drop_first(vms: WorkVms) -> None:
+        await own_pool(vms)
+        claim = vms.deps.claim_agent_pool
+
+        async def counted() -> Any:
+            # the work VM pool entry is gone before the first agent pool VM is claimed
+            seen.append([entry.lima_name for entry in await records.pool(vms.deps.db)])
+            return await claim()
+
+        vms.deps = dataclasses.replace(vms.deps, claim_agent_pool=counted)
+
+    claimed, _finished, run, _sent = yield_world(world, [manager_module.GRANT_YIELD], prepare=drop_first)
+    assert run()["created"] is True
+    assert claimed == ["vm-pool-0"]
+    assert seen[0] == []
+
+
+def test_a_renewed_grant_keeps_the_order_of_its_ticket(world: World) -> None:
+    """Review 1 of 9a22120: a `grant_yield` the runner could not act on (the task's gate was closed for a cut
+    decision) comes back as a plain `grant` from an older hub's renewal; the order still holds for that grant."""
+    gated: list[set[str]] = []
+
+    async def gate(vms: WorkVms) -> None:
+        found = vms.deps.moves.gated
+        found.add(str(session().task_id))
+        gated.append(found)
+
+    def opened() -> str:
+        gated[0].clear()  # the cut decision ended: the gate is open again
+        return "grant"
+
+    claimed, finished, run, sent = yield_world(world, [manager_module.GRANT_YIELD, opened], prepare=gate)
+    assert run()["created"] is True
+    assert claimed == finished == ["vm-pool-0"]
+    assert sent[:2] == ["poll", "poll"]
 
 
 def test_a_yield_grant_claims_the_agent_pool_in_the_hold_and_starts(world: World) -> None:
     claimed, finished, run, _sent = yield_world(world, [manager_module.GRANT_YIELD])
     result = run()
     assert result["created"] is True
-    assert (claimed, finished) == (["vm-pool"], ["vm-pool"])  # the pool VM goes after the work VM's row booked it
+    assert claimed == finished == ["vm-pool-0"]  # the pool VM goes after the work VM's row booked it
 
 
 def test_a_plain_grant_never_touches_the_agent_pool(world: World) -> None:
@@ -179,6 +271,33 @@ def test_a_plain_grant_never_touches_the_agent_pool(world: World) -> None:
         run()
     assert (claimed, finished) == ([], [])
     assert sent[:2] == ["poll", "refuse"]
+
+
+def test_the_agent_pool_hooks_reach_the_vm_areas_pool(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`Deps.agent_pool_gib` and `Deps.claim_agent_pool` of the daemon ask the VM area's pool; the defaults of a
+    process without one report nothing and claim nothing."""
+    from agent_runner.vm import tasks as vm_tasks  # noqa: PLC0415 - the module the hooks import at their call
+
+    async def finish() -> None:
+        return None
+
+    class Pool:
+        async def ready_disk_gib(self) -> int:
+            return 60
+
+        async def claim_ready(self) -> Any:
+            return finish
+
+    context = SimpleNamespace()
+    manager = SimpleNamespace(pool=Pool())
+    monkeypatch.setattr(vm_tasks, "manager_for", lambda found: manager if found is context else None)
+    assert asyncio.run(service.agent_pool_gib(context)) == 60
+    assert asyncio.run(service.claim_agent_pool(context)) is finish
+
+    async def defaults() -> tuple[int, Any]:
+        return await manager_module._no_agent_pool_gib(), await manager_module._no_agent_pool_claim()
+
+    assert asyncio.run(defaults()) == (0, None)
 
 
 def test_the_most_one_vm_gets(monkeypatch: pytest.MonkeyPatch) -> None:

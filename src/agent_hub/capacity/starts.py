@@ -317,7 +317,7 @@ def dispatch(  # noqa: PLR0911, PLR0912 - terminal, leased, waiting and ended ti
     need = memory_mib(req.cpus, vm_class)
     disk_need = disk.need_mib(req.cpus, vm_class)
     row = db.execute(
-        "SELECT seq,cpus,memory_mib,kind,target,closed_at,expires_at,retry_at,created_at FROM hub.work_start"
+        "SELECT seq,cpus,memory_mib,kind,target,closed_at,expires_at,retry_at,created_at,yield_pool FROM hub.work_start"
         " WHERE session_id=%s AND ticket=%s AND caller=%s AND kind=%s FOR UPDATE",
         key,
     ).fetchone()
@@ -330,17 +330,18 @@ def dispatch(  # noqa: PLR0911, PLR0912 - terminal, leased, waiting and ended ti
             (*key, req.cpus, need, disk_need, now, now + LEASE, now),
         ).fetchone()
         assert inserted is not None
-        seq, retry, created = inserted[0], now, now
+        seq, retry, created = inserted[0], now, now  # a new ticket has no grant, so no order to renew
     else:
-        seq, cpus, memory, kind, target, closed, expires, retry, created = row
+        seq, cpus, memory, kind, target, closed, expires, retry, created, yielding = row
         if (cpus, memory, kind) != (req.cpus, need, req.kind):
             raise HubError("request_invalid")
         if closed is not None:
             return {"state": "closed"}
         if target is not None and req.action == "poll" and not held and expires > now:
-            # a live grant: the poll renews its lease, so a long physical check does not lose it
+            # a live grant: the poll renews its lease, so a long physical check does not lose it; it answers the
+            # grant's own kind, so a lost `grant_yield` is not repeated as a grant without the order
             db.execute("UPDATE hub.work_start SET expires_at=%s WHERE seq=%s", (now + LEASE, seq))
-            return {"state": "grant"}
+            return {"state": GRANT_YIELD if yielding else "grant"}
         # A lapsed lease that nobody closed (a slow check, a hub that did not answer) is taken up again: its grant is
         # void (another start may hold the device now), and the ticket keeps its place in the order.
     # a ticket of before migration 20261218034512_work_start_reason learns its disk at its next poll
@@ -387,8 +388,8 @@ def dispatch(  # noqa: PLR0911, PLR0912 - terminal, leased, waiting and ended ti
     if not granted and reason in BOUNDED and now - created >= BACKSTOP:
         return _end(db, seq, reason, waited(source_max(db, device), disk_need, req.cpus, now - created, reason), now)
     db.execute(
-        "UPDATE hub.work_start SET target=%s,retry_at=%s,reason=%s WHERE seq=%s",
-        (device if granted else None, now + RETRY, reason, seq),
+        "UPDATE hub.work_start SET target=%s,retry_at=%s,reason=%s,yield_pool=%s WHERE seq=%s",
+        (device if granted else None, now + RETRY, reason, result == GRANT_YIELD, seq),
     )
     return {"state": result}
 
