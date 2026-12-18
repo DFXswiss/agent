@@ -33,6 +33,8 @@
   "filter.wg": "Workgroup",
   "filter.sort": "Sort",
   "filter.card": "Filter milestones",
+  "tiles.label": "Show the milestones of a state",
+  "tiles.clear": "Clear",
   "wg.unnamed": "Workgroup",
   "sort.target": "By target",
   "sort.title": "By title",

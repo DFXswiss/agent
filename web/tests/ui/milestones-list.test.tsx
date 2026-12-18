@@ -61,6 +61,23 @@ describe('the overview', () => {
     await waitFor(() => expect(screen.getAllByTestId('milestones.row')).toHaveLength(2));
     // the workgroup is the hub's filter
     expect(screen.getByTestId('milestones.filter.wg')).toHaveValue('');
+    // a tile shows only the milestones of its state, as the filter card's state; a second click or "Clear" shows all
+    const atRisk = screen.getByTestId('milestones.overview.figure.at_risk');
+    expect(atRisk).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(atRisk);
+    expect(atRisk).toHaveAttribute('aria-pressed', 'true');
+    await waitFor(() =>
+      expect(screen.getAllByTestId('milestones.row').map((node) => node.dataset.milestone)).toEqual([M2]),
+    );
+    expect(screen.getByTestId('milestones.filter.reset')).toBeVisible();
+    fireEvent.click(atRisk);
+    await waitFor(() => expect(screen.getAllByTestId('milestones.row')).toHaveLength(2));
+    fireEvent.click(screen.getByTestId('milestones.overview.figure.overdue'));
+    // none of the rows held is overdue: the sentence of a filtered list
+    expect(await screen.findByTestId('milestones.empty')).toHaveTextContent('No entry matches this selection.');
+    fireEvent.click(screen.getByTestId('milestones.tiles.clear'));
+    await waitFor(() => expect(screen.getAllByTestId('milestones.row')).toHaveLength(2));
+    expect(screen.queryByTestId('milestones.tiles.clear')).toBeNull();
   });
 
   it('names the hub\'s number of the open list in "Show all {n}" and of the ended ones on their line', async () => {

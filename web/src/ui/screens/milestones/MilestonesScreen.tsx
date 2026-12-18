@@ -2,8 +2,8 @@
 //
 // - `/o/:org/milestones` (`MilestonesScreen`), the one place of the milestone list, as the prototype's page: the head
 //   with "Create" and "Every milestone", the filter card (search over the titles shown, the hub's workgroup, the order
-//   by target or by title), the hub's counts of the open milestones (open, at risk, overdue) as ring tiles in one card,
-//   then the card of the open milestones by target as the hub orders them, at most ten (one
+//   by target or by title), the hub's counts of the open milestones (open, at risk, overdue) as ring tiles in one card -
+//   a tile shows only the milestones of its state (`?state=`, cleared with the filter card's "Reset") -, then the card of the open milestones by target as the hub orders them, at most ten (one
 //   read of ten), each with its title, its state in words, its target (relative, the exact time on request), the hub's
 //   figures as a sentence and the responsible person; "Show all {n}" with the hub's `counts.live` (C3), the reached and
 //   cancelled ones as a line of their own with the hub's `counts.ended`, and "Create" for whoever may create one
@@ -24,7 +24,9 @@ import type { Directory } from '../../../core/tasks/directory';
 import type { FilterDef } from '../../calm/FilterBar';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { Card } from '../../calm/Card';
-import { type Figure, Overview, OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
+import { OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
+import { RingMark, TONE_RING } from '../../calm/ring';
+import { type Tone, TONE_TEXT } from '../../calm/tone';
 import { FIELD_CONTROL, FIELD_LABEL, SELECT_FIELD } from '../tasks/TasksFilterCard';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { type UrlFilters, useQueryParam, useUrlFilters } from '../../calm/useQuery';
@@ -108,7 +110,88 @@ function useOrgPage(org: string) {
 }
 
 /** The keys of the landing page's filters in the address. */
-const LANDING_FILTERS: readonly string[] = ['q', 'wg', 'sort'];
+const LANDING_FILTERS: readonly string[] = ['q', 'wg', 'sort', 'state'];
+
+/** The states of the tiles (the prototype's `milestoneTiles`) and the ring of each word. */
+const TILE_STATES = ['open', 'at_risk', 'overdue'] as const;
+type TileState = (typeof TILE_STATES)[number];
+const TILE_RING: Readonly<Record<TileState, Tone>> = { open: 'neutral', at_risk: 'warn', overdue: 'bad' };
+
+const TILE =
+  'grid min-h-11 min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-lg border border-gray-200 ' +
+  'bg-white px-4 py-2 text-left hover:border-gray-400 focus-visible:outline focus-visible:outline-2 ' +
+  'focus-visible:outline-blue-700 aria-pressed:border-blue-700 aria-pressed:bg-blue-50 md:min-h-24 md:grid-cols-1 ' +
+  'md:grid-rows-[auto_1fr] md:items-stretch md:p-4';
+
+/** The hub's counts of the open milestones as the design's tiles in one card, each with the ring of its word; a tile
+ *  shows only the milestones of its state in the list below (a second click or "Clear" shows all again), as the
+ *  filter card's state in the address (`?state=`). */
+function MilestoneTiles({
+  counts,
+  selected,
+  onSelect,
+}: {
+  readonly counts: Counts;
+  readonly selected: TileState | null;
+  readonly onSelect: (state: TileState | null) => void;
+}) {
+  const { t, locale } = useI18n();
+  const value: Readonly<Record<TileState, number>> = {
+    open: counts.open,
+    at_risk: counts.at_risk,
+    overdue: counts.overdue,
+  };
+  return (
+    <Card
+      title={t('milestone.title')}
+      tools={
+        selected === null ? undefined : (
+          <button
+            type="button"
+            className="inline-flex min-h-11 items-center rounded px-2 text-sm font-medium text-gray-700 hover:bg-gray-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 md:min-h-8"
+            onClick={() => onSelect(null)}
+            data-testid="milestones.tiles.clear"
+          >
+            {t('milestone.tiles.clear')}
+          </button>
+        )
+      }
+      testId="milestones.tiles"
+    >
+      <div
+        role="group"
+        aria-label={t('milestone.tiles.label')}
+        className="grid min-w-0 auto-rows-fr grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-2 px-4 pb-4 md:grid-cols-[repeat(auto-fit,minmax(180px,1fr))] md:gap-4"
+        data-testid="milestones.overview.figures"
+      >
+        {TILE_STATES.map((state) => {
+          const tone: Tone = state !== 'open' && value[state] > 0 ? TILE_RING[state] : 'neutral';
+          return (
+            <button
+              key={state}
+              type="button"
+              className={TILE}
+              aria-pressed={selected === state}
+              onClick={() => onSelect(selected === state ? null : state)}
+              data-testid={`milestones.overview.figure.${state}`}
+            >
+              <span className="flex min-w-0 items-start gap-2 text-xs leading-4 text-gray-600 md:min-h-8">
+                <RingMark kind={TONE_RING[TILE_RING[state]]} />
+                <span className="min-w-0">{t(`milestone.state.${state}`)}</span>
+              </span>
+              <span
+                className={`text-xl font-bold tabular-nums tracking-tight md:self-end md:text-[32px] md:leading-none ${TONE_TEXT[tone]}`}
+                data-tone={tone}
+              >
+                {formatNumber(value[state], locale)}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </Card>
+  );
+}
 
 /** The workgroups of the org the user reads (the choices of the filter "Workgroup"). */
 function useReadableWorkgroups(page: ReturnType<typeof useOrgPage>): readonly string[] {
@@ -214,40 +297,23 @@ export function MilestonesScreen() {
   const page = useOrgPage(org);
   const name = useMilestoneName();
   const filters = useUrlFilters(LANDING_FILTERS);
-  const { q: query = '', wg = '', sort = '' } = filters.values;
+  const { q: query = '', wg = '', sort = '', state: stateValue = '' } = filters.values;
+  // the state a tile chose (`?state=`): open shows every open milestone, at risk and overdue only theirs
+  const tile: TileState | null = (TILE_STATES as readonly string[]).includes(stateValue)
+    ? (stateValue as TileState)
+    : null;
   const read = useMilestoneList(org, { state: 'open', limit: OVERVIEW_READ, ...(wg !== '' && { wg }) });
   const rows = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase(locale);
     const found = (read.value?.items ?? [])
       .map((listed): Row => ({ org, listed, directory: page.directory }))
-      // the search narrows the rows the page holds; the order by target is the hub's
+      // the tile and the search narrow the rows the page holds; the order by target is the hub's
+      .filter((row) => tile === null || tile === 'open' || row.listed.milestone.state === tile)
       .filter((row) => needle === '' || name(row.listed.profile).toLocaleLowerCase(locale).includes(needle));
     return sort === 'title'
       ? [...found].sort((a, b) => name(a.listed.profile).localeCompare(name(b.listed.profile), locale))
       : found;
-  }, [read.value, org, page.directory, query, sort, name, locale]);
-  const counts = read.value?.counts;
-  // the hub's counts as the design's tiles in one card, each with the ring of its word
-  const figures: Figure[] =
-    counts === undefined
-      ? []
-      : [
-          { id: 'open', label: t('milestone.state.open'), value: formatNumber(counts.open, locale), ring: 'neutral' },
-          {
-            id: 'at_risk',
-            label: t('milestone.state.at_risk'),
-            value: formatNumber(counts.at_risk, locale),
-            ring: 'warn',
-            ...(counts.at_risk > 0 && { tone: 'warn' as const }),
-          },
-          {
-            id: 'overdue',
-            label: t('milestone.state.overdue'),
-            value: formatNumber(counts.overdue, locale),
-            ring: 'bad',
-            ...(counts.overdue > 0 && { tone: 'bad' as const }),
-          },
-        ];
+  }, [read.value, org, page.directory, query, sort, tile, name, locale]);
   // a failed read is the shared error page (06-web.md section 12.6): not found and forbidden alike "not available"
   if (read.code !== null) return <LoadError code={read.code} testId="milestones.error" retry={read.reload} />;
   return (
@@ -273,15 +339,15 @@ export function MilestonesScreen() {
       {read.value === null && <Loading testId="milestones.loading" />}
       {read.value !== null && (
         <>
-          <Card title={t('milestone.title')} testId="milestones.tiles">
-            <div className="px-4 pb-4">
-              <Overview figures={figures} testId="milestones.overview" />
-            </div>
-          </Card>
+          <MilestoneTiles
+            counts={read.value.counts}
+            selected={tile}
+            onSelect={(state) => filters.write({ state })}
+          />
           <Card title={t('milestone.overview.list')} count={rows.length} testId="milestones.open">
             {rows.length === 0 ? (
               <p className="px-4 pb-4 text-gray-600" data-testid="milestones.empty">
-                {t('milestone.overview.empty')}
+                {t(filters.active.length > 0 ? 'calm.list.none' : 'milestone.overview.empty')}
               </p>
             ) : (
               <OverviewList

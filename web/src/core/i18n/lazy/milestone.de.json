@@ -33,6 +33,8 @@
   "filter.wg": "Arbeitsgruppe",
   "filter.sort": "Sortierung",
   "filter.card": "Meilensteine filtern",
+  "tiles.label": "Die Meilensteine eines Zustands zeigen",
+  "tiles.clear": "Alle zeigen",
   "wg.unnamed": "Arbeitsgruppe",
   "sort.target": "Nach Ziel",
   "sort.title": "Nach Titel",

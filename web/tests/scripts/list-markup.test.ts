@@ -521,8 +521,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'and the filters of columns the list does not show, each named in words with what clears it (a handful)',
   },
   'src/ui/screens/milestones/MilestonesScreen.tsx': {
-    count: 1,
-    reason: 'native <option>s of the filter card of the milestones: the readable workgroups of the organization',
+    count: 2,
+    reason:
+      'native <option>s of the filter card of the milestones (the readable workgroups of the organization) and the ' +
+      'three tiles of the open states (a closed list)',
   },
   'src/ui/screens/tasks/TasksFilterCard.tsx': {
     count: 2,
