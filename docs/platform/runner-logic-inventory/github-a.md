@@ -80,8 +80,8 @@
 - risk: low
 
 ### GA-04  Permissions an App token is minted with, per operation type
-- where: `src/agent_runner/github/app.py` `WANTED` (119), `wanted` (210), `narrowed` (224), `reads_of` (259), `scope_of` (278), `widened` (303), `reading` (294)
-- names: `agent_runner.github.app:WANTED`, `agent_runner.github.app:wanted`, `agent_runner.github.app:narrowed`, `agent_runner.github.app:reads_of`, `agent_runner.github.app:scope_of`, `agent_runner.github.app:widened`, `agent_runner.github.app:reading`, `agent_runner.github.app:EITHER`, `agent_runner.github.app:ON_PULL`, `agent_runner.github.app:ACTIONS_HEAD`
+- where: `src/agent_runner/github/app.py` `WANTED` (119), `wanted` (210), `narrowed` (224), `reads_of` (259), `brief_read` (added by PR 1681, after this revision), `scope_of` (278), `widened` (303), `reading` (294)
+- names: `agent_runner.github.app:WANTED`, `agent_runner.github.app:wanted`, `agent_runner.github.app:narrowed`, `agent_runner.github.app:reads_of`, `agent_runner.github.app:brief_read`, `agent_runner.github.app:scope_of`, `agent_runner.github.app:widened`, `agent_runner.github.app:reading`, `agent_runner.github.app:EITHER`, `agent_runner.github.app:ON_PULL`, `agent_runner.github.app:ACTIONS_HEAD`
 - kind: choose, policy-check
 - decides: which repository and which permission set an installation token of a company App gets for an operation, and when it is widened by `workflows: write`.
 - inputs: operation type and parameters, the comment kind (`text_rules.kind`), the workgroup's merge settings (`merge.gate_reads`), the installation's granted permissions, the commits between two refs.

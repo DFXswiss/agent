@@ -235,8 +235,8 @@ ACTIONS_HEAD = {"number": frozenset({"pull_requests"}), "ref": frozenset({"conte
 """What `github.get_job_logs` also reads for the commit whose runs it lists (`scope_of`): the head of pull request
 `number` (`GET /pulls/{n}`) or the commit `ref` names (`GET /commits/{ref}`); a `run_id` adds nothing."""
 BRIEF = frozenset({"checks", "statuses"})
-"""What a brief `github.get_pull_request` (`brief` true or absent) also reads (the head's check runs and status,
-`scope_of`)."""
+"""What a brief `github.get_pull_request` (`brief` true, or absent without `body_offset`: `brief_read`) also reads
+(the head's check runs and status, `scope_of`)."""
 TEXT = frozenset({"contents"})
 """What a pull request's body also reads: the base's `CONTRIBUTING.md` of the comment gate (`scope_of`)."""
 REVIEW = frozenset({"contents", "pull_requests"})

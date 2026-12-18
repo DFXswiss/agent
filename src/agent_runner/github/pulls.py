@@ -459,12 +459,12 @@ async def create_pull_request(ctx: OperationContext, client: GitHubClient) -> di
 async def _brief(
     client: GitHubClient, repo: str, result: dict[str, Any], cut_title: bool, state: str | None = None
 ) -> dict[str, Any]:
-    """`brief` true or absent (HOT-52; the default since 2026-12-09): the header without body, files and comments,
-    and the state of the head's checks - `state` when the query of `pullquery.brief` named it, else read with REST (a
-    request per hundred check runs and one for the statuses, as `github.get_checks`) - small enough to read for any
-    pull request. `truncated` names only a cut title (there is no body). When GitHub refuses the reads of the checks
-    for good (no access to checks, an answer that
-    cannot be read) the answer goes without `checks` - their state is unknown - instead of losing the head and
+    """`brief` true, or absent without `body_offset` (`app.brief_read`; HOT-52, the default since 2026-12-09): the
+    header without body, files and comments, and the state of the head's checks - `state` when the query of
+    `pullquery.brief` named it, else read with REST (a request per hundred check runs and one for the statuses, as
+    `github.get_checks`) - small enough to read for any pull request. `truncated` names only a cut title (there is no
+    body). When GitHub refuses the reads of the checks for good (no access to checks, an answer that cannot be read)
+    the answer goes without `checks` - their state is unknown - instead of losing the head and
     `mergeable` the agent asked for; a rate limit or a failure a retry may mend fails the read as any other, so the
     operation waits for GitHub, and so does a refused token or an SSO requirement, whose answer names the person's
     next step."""

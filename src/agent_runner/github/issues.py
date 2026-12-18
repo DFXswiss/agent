@@ -17,15 +17,15 @@
   first; default 100 per page); `pull_request` tells that the number is a pull request, `comments_total` is GitHub's
   comment count. The result stays within what a session reads in one answer (`pulls.RESULT_BUDGET`, 48 KiB of body
   JSON): the body is cut first, to a part of at least one character that `body_next_offset` continues (not
-  `truncated`), then the newest comments of the page are left out (`truncated` and `COMMENTS_NOTE`, ask with a smaller
-  `comments_per_page`) - the last one is cut instead, so a page of one comment always shows it, and on a page of
-  several its cut sets `COMMENTS_NOTE` as well -, then the title
-  (`pulls.fit`). A page of one comment (`comments_per_page` 1) answers `comment_offset` and `comment_next_offset`: its
-  text starts at `comment_offset` and a cut one goes on there (not `truncated`), so a comment longer than an answer is
-  read whole. A guest without `guest_features.READABLE` gets the former order (comments before the body, the body cut
-  with `truncated`) and no `comment_offset` (`pulls.readable`). `body_offset` starts the body at that character; above 0
-  the answer continues the body only and reads no comments (one GitHub request, `comments` empty, `comments_next_page`
-  null).
+  `truncated`), then the newest comments of the page are left out (`truncated`) - the last one is cut instead, so a
+  page of one comment always shows it -, then the title (`pulls.fit`). On a page of several whose comments were left
+  out or cut the `note` (`comment_note`) names the first such comment and the page's last one by their number in the
+  issue, which is the `comments_page` of a page of one. A page of one comment (`comments_per_page` 1) answers
+  `comment_offset` and `comment_next_offset`: its text starts at `comment_offset` and a cut one goes on there (not
+  `truncated`), so a comment longer than an answer is read whole. A guest without `guest_features.READABLE` gets the
+  former order (comments before the body, the body cut with `truncated`) and no `comment_offset` (`pulls.readable`).
+  `body_offset` starts the body at that character; above 0 the answer continues the body only and reads no comments
+  (one GitHub request, `comments` empty, `comments_next_page` null).
 - `github.create_issue`: `POST /repos/{r}/issues {title, body?, labels?}` -> `{number, url, id}` (duplicates are held
   off by the dedupe tag of the registration: repo, sha256 of title and body).
 - `github.update_issue`: `GET /repos/{r}/issues/{n}` first - a number that belongs to a pull request takes `state`
@@ -67,10 +67,15 @@ FIT_NOTE = (
     "smaller per_page to see them."
 )
 COMMENTS_NOTE = (
-    "The comments of this page were too large for one answer and its last comments were left out; ask for this page "
-    "again with a smaller comments_per_page to see them; with comments_per_page 1 a long comment goes on with "
-    "comment_offset."
+    "The comments of this page were too large for one answer: from its comment {first} of the issue on they were cut "
+    "or left out. Read comments {first} to {last} one by one with comments_per_page 1 and comments_page {first} to "
+    "{last}; a long comment goes on with comment_offset."
 )
+"""The `note` of a page of `github.get_issue` whose comments were left out or cut (`comment_note`): GitHub numbers the
+pages by `comments_per_page`, so with a page of one the page number is the comment's number in the issue."""
+WIDEST_PAGE = 100000
+"""The highest comment number a page can name (`comments_page` 1000 times `comments_per_page` 100): `get_issue` fits
+the answer with the note at its widest before it names the real numbers, so the real note always fits."""
 SCAN_NOTE = (
     "Only the first {rows} entries of the list (issues and pull requests together) were read. To reach issues "
     "beyond them, filter by labels or state, or turn the order around with direction."
@@ -271,15 +276,27 @@ async def get_issue(ctx: OperationContext, client: GitHubClient) -> dict[str, An
     continued = "body" if current else None
     listed = [comment["body"] for comment in comments]
     fit(result, keys, continued, single)
-    # a left-out comment, or the kept last one cut on a page of several: a page of one reads it (`comment_offset`)
-    shortened = per_page != 1 and len(comments) == 1 and comments[0]["body"] != listed[0]
-    if len(comments) < len(listed) or shortened:
-        result["note"] = COMMENTS_NOTE
-        fit(result, keys, continued, single)  # room for the note as well
+    # a left-out comment, or the kept last one cut on a page of several: pages of one read them (`comment_offset`)
+    if per_page != 1 and comment_note(comments, listed, 1, per_page) is not None:
+        result["note"] = COMMENTS_NOTE.format(first=WIDEST_PAGE, last=WIDEST_PAGE)
+        fit(result, keys, continued, single)  # room for the note at its widest
+        result["note"] = comment_note(comments, listed, int(params.get("comments_page", 1)), per_page)
     if single:
         end = result["comment_offset"] + (len(comments[0]["body"]) if comments else 0)
         result["comment_next_offset"] = end if whole is not None and end < len(whole) else None
     return follow(result, body)
+
+
+def comment_note(kept: list[dict[str, Any]], listed: list[str], page: int, per_page: int) -> str | None:
+    """`COMMENTS_NOTE` with the numbers of the first comment of page `page` that was cut or left out and of the
+    page's last comment, or None when the page is whole (`kept` the comments the answer holds, `listed` the texts the
+    page had)."""
+    cut_last = bool(kept) and kept[-1]["body"] != listed[len(kept) - 1]
+    if len(kept) == len(listed) and not cut_last:
+        return None
+    first_index = len(kept) - 1 if cut_last else len(kept)
+    before = (page - 1) * per_page
+    return COMMENTS_NOTE.format(first=before + first_index + 1, last=before + len(listed))
 
 
 async def create_issue(ctx: OperationContext, client: GitHubClient) -> dict[str, Any]:

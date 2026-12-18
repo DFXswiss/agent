@@ -542,7 +542,7 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: choose, policy-check
-  - Where: `src/agent_runner/github/app.py` `WANTED` (119), `wanted` (210), `narrowed` (224), `reads_of` (259), `scope_of` (278), `widened` (303), `reading` (294)
+  - Where: `src/agent_runner/github/app.py` `WANTED` (119), `wanted` (210), `narrowed` (224), `reads_of` (259), `brief_read` (added by PR 1681, after this revision), `scope_of` (278), `widened` (303), `reading` (294)
   - Decides: which repository and which permission set an installation token of a company App gets for an operation, and when it is widened by `workflows: write`.
   - Package: WP-26
 - ID: GA-10

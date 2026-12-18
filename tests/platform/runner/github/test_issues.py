@@ -729,7 +729,7 @@ def test_get_issue_fits_a_large_issue_into_one_event(store_dsn: str) -> None:
             kept = [c["id"] for c in result["comments"]]
             assert 0 < len(kept) < 100
             assert kept == list(range(1, len(kept) + 1))
-            assert result["note"] == issues.COMMENTS_NOTE
+            assert result["note"] == issues.COMMENTS_NOTE.format(first=len(kept) + 1, last=100)
             assert len(result["title"]) == 1024
             assert result["comments_total"] == 150
             issue.update(body="short", title="Short")
@@ -740,7 +740,7 @@ def test_get_issue_fits_a_large_issue_into_one_event(store_dsn: str) -> None:
             assert [c["id"] for c in cut["comments"]] == [1]
             assert 0 < len(cut["comments"][0]["body"]) < 262144
             assert cut["comments"][0]["body"] == "c" * len(cut["comments"][0]["body"])
-            assert cut["note"] == issues.COMMENTS_NOTE
+            assert cut["note"] == issues.COMMENTS_NOTE.format(first=1, last=2)
             assert len(body_json(cut)) <= pulls.RESULT_BUDGET
             comments[:] = [comment_item(1, 10), {"id": 2, "user": None}, comment_item(3, 10), "x"]
             left_out = await execute(env, "github.get_issue", {"repo": "o/r", "number": 9})

@@ -368,12 +368,43 @@ def test_a_cut_last_comment_of_a_page_of_several_says_how_to_read_it(store_dsn: 
             assert len(body_json(page)) <= pulls.RESULT_BUDGET
             assert [c["id"] for c in page["comments"]] == [1]
             assert 1 < len(page["comments"][0]["body"]) < len(comment)
-            assert (page["truncated"], page.get("note")) == (True, issues.COMMENTS_NOTE)
+            assert (page["truncated"], page.get("note")) == (True, issues.COMMENTS_NOTE.format(first=1, last=1))
             text, answers = await read_comment(env, 1)
             assert text == comment
             assert len(answers) > 1
 
     asyncio.run(main())
+
+
+def test_the_note_of_a_later_page_names_the_comments_by_their_number(store_dsn: str) -> None:
+    """GitHub numbers pages by `comments_per_page`: the note of page 2 of 100 names comment 101, and page 101 of one
+    reads exactly that comment whole - not comment 2."""
+    long_comment = "Review 101: " + "r" * 99_988
+    comments = review_comments(100, 10)
+    comments.append(
+        {"id": 101, "user": {"login": "reviewer"}, "body": long_comment, "created_at": "2026-12-18T18:00:00Z"}
+    )
+
+    async def main() -> None:
+        async with mocked(store_dsn, github_double(Budget(), "Short text.", comments)) as env:
+            second = await execute(env, "github.get_issue", {**ISSUE, "comments_page": 2})
+            assert len(body_json(second)) <= pulls.RESULT_BUDGET
+            assert [c["id"] for c in second["comments"]] == [101]
+            assert second["note"] == issues.COMMENTS_NOTE.format(first=101, last=101)
+            text, _answers = await read_comment(env, 101)
+            assert text == long_comment
+            whole = await execute(env, "github.get_issue", ISSUE)
+            assert "note" not in whole  # page 1: a hundred short comments fit whole
+
+    asyncio.run(main())
+
+
+def test_the_note_names_the_first_comment_cut_or_left_out() -> None:
+    kept = [{"body": "a"}, {"body": "b"}]
+    assert issues.comment_note(kept, ["a", "b"], 3, 2) is None
+    assert issues.comment_note(kept, ["a", "b", "c"], 3, 3) == issues.COMMENTS_NOTE.format(first=9, last=9)
+    assert issues.comment_note(kept, ["a", "bb", "c"], 2, 3) == issues.COMMENTS_NOTE.format(first=5, last=6)
+    assert issues.comment_note([], ["a"], 1, 5) == issues.COMMENTS_NOTE.format(first=1, last=1)
 
 
 @pytest.mark.parametrize("keys", [pulls.PULL_KEYS, pulls.OLDER_PULL_KEYS])
