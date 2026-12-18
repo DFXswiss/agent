@@ -26,7 +26,7 @@ export interface StateLabelProps {
   readonly fill?: Fill;
   /** Words read before the label by a screen reader only (a lozenge: "Status:"), where the place does not say it. */
   readonly spoken?: string;
-  /** A label that is a sentence (a state with its reason): it wraps within its line instead of staying on one line,
+  /** A label that may be wider than its place (a sentence, a state in a narrow row): it wraps within its line instead,
    *  so it never makes a phone's page scroll sideways (06-web.md section 12.3c, C12). */
   readonly wrap?: boolean;
 }
