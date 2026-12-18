@@ -24,7 +24,6 @@ from psycopg_pool import ConnectionPool
 
 from agent_hub.audit import readwait
 from agent_hub.audit.chain import AUDIT_LOCK, held, hold, read_audit, try_append_audits, verify_chain
-from agent_hub.http import readlog
 from agent_hub.http.readlog import ReadLog
 from tests.platform.hub.conftest import FIXED_NOW
 from tests.platform.hub.core.test_read_log import make_row, stored
@@ -250,7 +249,7 @@ def test_a_failed_chain_pass_keeps_the_windows(
     def broken(*_args: Any, **_kwargs: Any) -> dict[int, int]:
         raise RuntimeError("database gone")
 
-    monkeypatch.setattr(readlog.readwait, "chain", broken)
+    monkeypatch.setattr(readwait, "chain", broken)
     with caplog.at_level(logging.ERROR, logger="agent_hub.readlog"):
         assert log.flush() == 0
     assert "appending the waiting first rows failed; 1 windows wait for the next sweep" in caplog.text
