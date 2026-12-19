@@ -55,7 +55,8 @@ So no permission is added for the hub's merges or for the pull request writes of
 Least privilege stays per operation, not per App.
 Today `agent_runner.github.app.WANTED` narrows the token of each operation type of the platform to the permissions of its endpoints ([ADR-681](../adr/681-github-app-company-identity.md) section 2); the CI controller's token is the exception ADR-871 section 1 names, not narrowed.
 There a merge asks for Contents write and Pull requests read (`github.merge`), a re-run or a dispatch for Actions write, and a read for read permissions only.
-The hub's writers narrow nothing yet; they get their sets with #1682 and the shared credential provider: Contents write and Pull requests read for a merge, Commit statuses write for the status `agent/hub`, Pull requests and Contents write for Ready and the draft hold, and Actions write for a cancel, a re-run or a dispatch.
+The hub's merge writer of #1682 asks the shared credential provider for a token of exactly one repository and one set per call: Contents and Pull requests write with Metadata read for a merge and the merge queue's enqueue and dequeue, Metadata and Pull requests read for its reads, never an installation-wide token.
+The other writers get their sets with the shared credential provider: Commit statuses write for the status `agent/hub`, Pull requests and Contents write for Ready and the draft hold, and Actions write for a cancel, a re-run or a dispatch.
 
 ### One key per host
 
@@ -77,7 +78,7 @@ Preconditions, checked before step 1: the shared credential provider of the sing
 3. No ruleset, role, installation, permission or setting changes (section above), and no second App or installation exists.
 4. A reviewed one-line change for `prd` switches `merge_requests` and `merge_executor` on in `src/agent_hub/features.json`, then a release and a restart; the credential provider is to log the App ID 6080269 and the key's fingerprint at the start, never the key, and the operator compares the fingerprint with the one recorded in step 1.
 5. An admin of the organization appoints at least one merge manager (`POST /v1/orgs/{org}/merge-managers`), who sets the merge grants, the release grants included, and sets none for the internal repository.
-   The executor refuses every request with `merge_criteria` until the owner decides ADR-1316 D-7 for the hub's merges and, where the hub's own conditions are to stand for them, the switch `merge_criteria_hub` is on for `prd` in the same way.
+   The executor refuses every request with `merge_criteria` until the hub keeps every workgroup's own merge criteria, separate duties and protected branches (ADR-1316 D-7, #1751) and the switch `merge_criteria_hub` is on for `prd` in the same way; the hub's own conditions never stand for them.
 6. Rollback: the merge freeze of ADR-1660 stops every merge at once, the switch `merge_executor` off stops the executor with the next release, and revoking only the hub's key on the App's page stops the hub's writes within the hour the last token it minted lives, without touching the other hosts' keys or the installation.
 
 Until the preconditions hold, the merge executor's writer stays fail-closed and the hub merges nothing.

@@ -264,6 +264,14 @@
         "prd": false,
         "local": false
       }
+    },
+    "merge_criteria_hub": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
     }
   }
 }
