@@ -5,6 +5,7 @@ This module re-exports the same names so existing hub imports continue to work.
 """
 
 from agent_platform.e93_guard import (  # noqa: F401
+    _ALLOWED_CALLERS,
     E93Violation,
     activate_guard,
     check_caller,

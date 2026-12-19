@@ -104,6 +104,9 @@ _ALLOWED_HUB_CALLERS = frozenset({
 
 _guard_active: bool = False
 
+# Re-export for clause-by-clause tests
+_ALLOWED_CALLERS = _ALLOWED_HUB_CALLERS
+
 
 class E93Violation(Exception):
     """Raised when a non-sync code path attempts to access GitHub directly."""

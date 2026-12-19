@@ -14,14 +14,18 @@ import pytest
 
 
 def _source_path(module_dotted: str) -> str:
-    """Convert a dotted module name to a source file path under src/."""
+    """Convert a dotted module name to a source file path under src/.
+    For packages (directories), resolves to __init__.py."""
     parts = module_dotted.split(".")
-    parts[-1] += ".py"
-    return os.path.normpath(
+    base_path = os.path.normpath(
         os.path.join(
             os.path.dirname(__file__), "..", "..", "..", "src", *parts
         )
     )
+    # If it's a directory (package), use __init__.py
+    if os.path.isdir(base_path):
+        return os.path.join(base_path, "__init__.py")
+    return base_path + ".py"
 
 
 def _forbidden_imports(source: str) -> list[str]:

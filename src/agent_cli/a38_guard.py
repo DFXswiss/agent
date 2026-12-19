@@ -1095,7 +1095,18 @@ def default_request(
     body: bytes | None = None,
     timeout: float = HTTP_TIMEOUT_S,
 ) -> tuple[int, Any, dict[str, str]]:
-    """HTTPS request to api.github.com. Does not follow redirects."""
+    """HTTPS request to api.github.com. Does not follow redirects.
+
+    E-93: When the Agent API client is available, route GitHub reads through it.
+    The Agent API serves data from the Agent DB, populated by the central synchronizer.
+    No fallback to direct GitHub access — missing Agent API data blocks (E-93 point 4).
+    """
+    # E-93: route through Agent API when available
+    try:
+        from agent_cli.e93_agent_api import e93_default_request
+        return e93_default_request(method, url, token=token, body=body, timeout=timeout)
+    except ImportError:
+        pass
     safe = _ensure_api_url(url)
     headers = {
         "Accept": "application/vnd.github+json",
