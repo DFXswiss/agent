@@ -91,7 +91,9 @@ def busy(scene: Moves, device: Actor, count: int = 2, *, others: tuple[Actor, ..
         scene.desk.online(other, ROOMY)
 
 
-def run(session: str, op: str, ticket: int = 1, *, cpus: int = 1, action: str = "poll") -> dict[str, Any]:
+def run(
+    session: str, op: str, ticket: int = 1, *, cpus: int = 1, action: str = "poll", declared: Any = None
+) -> dict[str, Any]:
     return {
         "session_id": session,
         "ticket": f"{ticket:016x}",
@@ -99,6 +101,7 @@ def run(session: str, op: str, ticket: int = 1, *, cpus: int = 1, action: str = 
         "kind": "run",
         "action": action,
         "operation_id": op,
+        "declared": declared,
     }
 
 
@@ -438,3 +441,118 @@ def test_the_stores_own_checks_refuse_what_no_route_sends(scene: Moves) -> None:
     assert scene.desk.rows(
         "SELECT closed_at IS NOT NULL, target FROM hub.work_start WHERE seq = %s", attempt.work_start
     ) == [(True, None)]
+
+
+def test_the_declaration_decides_the_class_a_run_may_go_to(scene: Moves) -> None:
+    """The run's resource declaration goes to the hub (logic-a D4), and only a device whose class's table holds it may
+    take the run: a 1-core run that declares 15 GiB of disk fits the M6 table and is placed on the M6 device; one that
+    declares 25 GiB fits only the M5 table - no device of that class is a candidate here, so it waits `ineligible`
+    instead of running on a device whose VM would not match; a declaration no table holds is refused."""
+    placed(scene, scene.room, vm_class="M5")
+    placed(scene, scene.short, vm_class="M6")
+    _, session = scene.task(state="working")
+    client = scene.fleet.client(scene.short)
+    m6 = client.post(PATH, json=run(session, operation(scene, session), declared=_disk(15))).json()
+    assert (m6["state"], m6["device_id"]) == ("placed", scene.short.id)
+    m5 = client.post(PATH, json=run(session, operation(scene, session), 2, declared=_disk(25))).json()
+    assert m5 == {"state": "unplaced", "reason": starts.INELIGIBLE}
+    assert client.post(PATH, json=run(session, operation(scene, session), 3, declared=_disk(99))).status_code == 400
+
+
+def _disk(gib: int) -> dict[str, Any]:
+    return {"cpus": 1, "memory_mib": None, "disk_gib": gib}
+
+
+def test_after_its_attempts_the_hub_tries_a_run_no_more(scene: Moves, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The hub, not a device, decides how often a run is tried (rule E-76): after `RUN_ATTEMPTS` attempts that ended
+    before their start the ticket ends `impossible` (`wait`) with a message that says so."""
+    monkeypatch.setattr(store, "RUN_ATTEMPTS", 2)
+    _, session = scene.task(state="working")
+    op = operation(scene, session)
+    for _ in range(2):
+        answer = poll(scene, session, op).json()
+        target = scene.fleet.client(scene.short if answer["device_id"] == scene.short.id else scene.room)
+        target.post(REPORT, json={"placement_id": answer["placement_id"], "event": "refused", "reason": "full"})
+        scene.desk.hub.clock.advance(int(store.REFUSAL_HOLD.total_seconds()) + int(starts.RETRY.total_seconds()) + 2)
+        for device in (scene.short, scene.room):
+            scene.desk.online(device, ROOMY)
+    ended = poll(scene, session, op).json()
+    assert (ended["state"], ended["reason"]) == ("impossible", "wait")
+    assert "could not be started on 2 devices" in ended["message"]
+    assert [row[1] for row in attempts(scene, session)] == ["refused", "refused"]
+
+
+def test_an_attempt_whose_workspace_does_not_arrive_in_its_window_is_placed_again(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The target accepted and renews its lease, but the workspace never arrives: after `TRANSFER_WINDOW` the hub ends
+    the attempt `lost` (`transfer_timeout`) and places the run again - the device decides no such wait itself."""
+    monkeypatch.setattr(store, "TRANSFER_WINDOW", timedelta(seconds=30))
+    _, session = scene.task(state="working")
+    op = operation(scene, session)
+    first = poll(scene, session, op).json()
+    target = scene.fleet.client(scene.short if first["device_id"] == scene.short.id else scene.room)
+    target.post(REPORT, json={"placement_id": first["placement_id"], "event": "accepted"})
+    scene.desk.hub.clock.advance(31)
+    target.post(REPORT, json={"placement_id": first["placement_id"], "event": "alive"})
+    scene.desk.hub.clock.advance(int(starts.RETRY.total_seconds()) + 1)
+    for device in (scene.short, scene.room):
+        scene.desk.online(device, ROOMY)
+    again = poll(scene, session, op).json()
+    assert again["state"] == "placed"
+    assert again["placement_id"] != first["placement_id"]
+    assert attempts(scene, session)[0][1:] == ("lost", store.REASON_TRANSFER)
+
+
+def test_an_accepted_of_a_running_attempt_never_renews_its_lease(scene: Moves) -> None:
+    """A target that restarted may report `accepted` for an attempt that runs (logic-a D1): the hub answers `running`
+    without renewing the lease, so the lease ends the attempt `lost` and the run never starts twice."""
+    _, session = scene.task(state="working")
+    op = operation(scene, session)
+    answer = poll(scene, session, op).json()
+    target = scene.fleet.client(scene.short if answer["device_id"] == scene.short.id else scene.room)
+    pid = answer["placement_id"]
+    target.post(REPORT, json={"placement_id": pid, "event": "accepted"})
+    target.post(REPORT, json={"placement_id": pid, "event": "started", "token": "b" * 32})
+    (before,) = scene.desk.rows("SELECT expires_at FROM hub.run_placement WHERE id = %s", pid)
+    scene.desk.hub.clock.advance(30)
+    assert target.post(REPORT, json={"placement_id": pid, "event": "accepted"}).json() == {
+        "state": "running",
+        "go": False,
+    }
+    assert scene.desk.rows("SELECT expires_at FROM hub.run_placement WHERE id = %s", pid) == [before]
+    scene.desk.hub.clock.advance(int(store.ATTEMPT_LEASE.total_seconds()))
+    lost = poll(scene, session, op).json()
+    assert (lost["placement_state"], lost["reason"]) == ("lost", store.REASON_LOST)
+
+
+def test_a_result_older_than_the_hub_keeps_it_is_answered_expired(scene: Moves) -> None:
+    """The hub decides when a result is lost (rule E-76): an ended attempt's poll names `result_expired` once its end
+    lies `RESULT_KEEP` back, and the source ends the run `result_lost`."""
+    _, session = scene.task(state="working")
+    op = operation(scene, session)
+    answer = poll(scene, session, op).json()
+    target = scene.fleet.client(scene.short if answer["device_id"] == scene.short.id else scene.room)
+    pid = answer["placement_id"]
+    target.post(REPORT, json={"placement_id": pid, "event": "accepted"})
+    target.post(REPORT, json={"placement_id": pid, "event": "started", "token": "c" * 32})
+    target.post(REPORT, json={"placement_id": pid, "event": "ended", "outcome": "passed"})
+    fresh = poll(scene, session, op).json()
+    assert (fresh["placement_state"], fresh["reason"]) == ("ended", None)
+    scene.desk.hub.clock.advance(int(store.RESULT_KEEP.total_seconds()) + 1)
+    old = poll(scene, session, op).json()
+    assert (old["placement_state"], old["reason"]) == ("ended", store.REASON_EXPIRED)
+
+
+@pytest.mark.parametrize("own_org", [True, False])
+def test_an_own_device_of_the_tasks_organization_takes_part_like_a_platform_device(scene: Moves, own_org: bool) -> None:
+    """An own device of the task's organization takes placed runs by the same path (its keys are in the organization's
+    verified log, logic-a D2): the run goes to it when it is the least loaded; an own device of another organization
+    never takes one."""
+    task, session = scene.task(state="working")
+    ((org,),) = scene.desk.rows("SELECT org_id::text FROM hub.task WHERE id = %s", task)
+    owner = org if own_org else new_id()
+    scene.desk.execute("UPDATE hub.device SET kind = 'org', owner_org = %s WHERE id = %s", owner, scene.room.id)
+    busy(scene, scene.short, 3)
+    answer = poll(scene, session, operation(scene, session)).json()
+    assert answer["device_id"] == (scene.room.id if own_org else scene.short.id)

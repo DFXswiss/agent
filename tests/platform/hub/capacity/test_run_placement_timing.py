@@ -144,6 +144,7 @@ def test_the_calls_of_placed_runs_answer_within_100_ms_at_production_volume(
                 "kind": "run",
                 "action": "poll",
                 "operation_id": operations[session],
+                "declared": None,
             },
         )
         assert response.status_code == 200, response.text
