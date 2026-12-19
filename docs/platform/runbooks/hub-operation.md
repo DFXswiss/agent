@@ -131,6 +131,10 @@ With them the job `pulls.read` reconciles every listed repository every 60 secon
    - `AGENT_HUB_CORE_REPO_ALIASES`: the names of the core repositories `docs/a38.md` does not name, as `api=DFXswiss/<name>,internal=DFXswiss/<name>`.
 5. Restart the hub; the summary route `GET /v1/orgs/{org}/pulls/summary` names every core repository with its `read_at`, and an error per repository (`not_installed`, `forbidden`, `alias_unmapped`) says what is missing.
 
+These settings are only for a hub without the one App of DFX Agent (ADR-1759): where `AGENT_HUB_DFX_APP_KEY_SOCKET` is set, the core pull reader, the glance and the central builds read through that App.
+The hub then refuses to start while any of `AGENT_HUB_GITHUB_APP_ID`, `AGENT_HUB_GITHUB_APP_INSTALLATION_ID` and `AGENT_HUB_GITHUB_APP_KEY` is set next to it (no parallel credentials).
+Remove the three when the hub switches to the one App.
+
 Rotating the key: generate a new private key on the App's page, replace `AGENT_HUB_GITHUB_APP_KEY`, restart, then delete the old key at GitHub.
 A lost key is revoked by deleting it on the App's page; the App can only read, never write.
 
