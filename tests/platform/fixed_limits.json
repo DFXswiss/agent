@@ -2394,6 +2394,7 @@
   "src/agent_hub/prflow/events.py": {
    "MAX_LABELS": "external",
    "MAX_LABEL_CHARS": "external",
+   "LEFT_LIMIT": "answer",
    "MAX_SKEW": "time",
    "SEEN_LIMIT": "answer"
   },
