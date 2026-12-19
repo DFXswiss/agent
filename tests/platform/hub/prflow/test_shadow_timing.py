@@ -46,8 +46,9 @@ ORG = UUID("01930000-0000-7000-8000-000000000002")
 SEEDED = ("hub.core_repo", "hub.core_pull", "hub.core_pull_facts", "hub.core_pull_intent", "hub.core_pull_change")
 CHANGES = 100
 """The changes of each open pull request in the reader's feed (`hub.core_pull_change`), every 20th a reopen."""
-HEAD_CHANGES = 30
-"""The head changes of each open pull request besides them, the heads it left (`View.left`)."""
+HEAD_CHANGES = 300
+"""The head changes of each open pull request besides them, the heads it left (`View.left`): more than the
+`LEFT_LIMIT` the read may take, so the bound of the statement is measured."""
 
 
 def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
@@ -149,7 +150,7 @@ def test_every_statement_of_the_shadow_job_stays_within_100_ms(
     assert pull is not None
     assert pull.view.previous_head is not None
     assert pull.view.cycle == CHANGES // 20
-    assert len(pull.view.left) == HEAD_CHANGES
+    assert len(pull.view.left) == events.LEFT_LIMIT
     assert pull.view.previous_head == pull.view.left[-1] == f"{middle * 1000 + 1:040x}"
     explain = writer.execute("EXPLAIN " + store._PULL, (events.LEFT_LIMIT, repo, middle)).fetchall()
     pull_plan = " ".join(str(row[0]) for row in explain)

@@ -276,7 +276,49 @@ def test_the_view_keeps_the_newest_left_heads(owner: psycopg.Connection[Any], mo
     monkeypatch.setattr(store, "LEFT_LIMIT", 3)
     pull = store.read_pull(owner, repo, 7)
     assert pull is not None
-    assert (pull.view.left, pull.view.previous_head) == (tuple(heads[1:4]), heads[3])
+    # the job never recorded anything of the pull request, so none of these departures is one it may cancel
+    assert (pull.view.left, pull.view.previous_head) == (tuple(heads[1:4]), None)
+
+
+def test_a_head_left_before_the_job_saw_the_pull_request_is_not_cancelled(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """The first pass of a pull request whose last move is days old cancels nothing, nor does any later pass; a move
+    after the job's first record is cancelled once."""
+    repo = _repo(owner)
+    _pull(owner, repo, 7)
+    _head_change(owner, repo, NEXT, HEAD, FIXED - timedelta(days=3))
+    jobs.sweep(_context(hub_pool, clock))
+    clock.advance(60)
+    jobs.sweep(_context(hub_pool, clock))
+    assert _cancels(owner) == []
+    _head_change(owner, repo, HEAD, "c" * 40, FIXED + timedelta(minutes=2))
+    clock.advance(60)
+    jobs.sweep(_context(hub_pool, clock))
+    jobs.sweep(_context(hub_pool, clock))
+    assert _cancels(owner) == [(HEAD, "head_moved")]
+
+
+def test_a_reopen_cancels_no_departure_twice(hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock) -> None:
+    """A to B (A cancelled), closed at B (B cancelled) and reopened at B: the departure from A is not cancelled again
+    in the new open cycle."""
+    repo = _repo(owner)
+    _pull(owner, repo, 7)
+    jobs.sweep(_context(hub_pool, clock))
+    _head_change(owner, repo, HEAD, NEXT, FIXED + timedelta(minutes=1))
+    clock.advance(60)
+    jobs.sweep(_context(hub_pool, clock))
+    closed = FIXED + timedelta(minutes=2)
+    owner.execute("UPDATE hub.core_pull SET state = 'closed', closed_at = %s WHERE repo_id = %s", (closed, repo))
+    _change(owner, repo, "closed", "closed", closed)
+    clock.advance(60)
+    jobs.sweep(_context(hub_pool, clock))
+    owner.execute("UPDATE hub.core_pull SET state = 'open', closed_at = NULL WHERE repo_id = %s", (repo,))
+    _change(owner, repo, "reopened", "open", closed + timedelta(minutes=1))
+    clock.advance(60)
+    jobs.sweep(_context(hub_pool, clock))
+    jobs.sweep(_context(hub_pool, clock))
+    assert _cancels(owner) == [(HEAD, "head_moved"), (NEXT, "pull_closed")]
 
 
 def test_an_unknown_fork_state_cancels_nothing(

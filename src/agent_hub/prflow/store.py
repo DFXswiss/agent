@@ -10,10 +10,12 @@
   it is unknown and counts as a fork, so nothing is dispatched or cancelled on a guess. `left` (ADR-1661 section 8)
   is the heads the pull request left in the order the reader recorded them - the old values of its `head` rows of
   `hub.core_pull_change`, the newest `events.LEFT_LIMIT` - so the planner gives a head the branch returns to and
-  leaves again, or closes on, a new cancel; `previous_head` is the last of them, the head the pull request left last.
-  Only a pull request whose head changes the reader never recorded takes `previous_head` from the newest intent
-  recorded for another head while it was current - every intent but a `ci_cancel`, which a pass records for the head
-  it left at the same instant as the new head's intents, so their order would be a guess.
+  leaves again, or closes on, a new cancel; `previous_head` is the last of them, the head the pull request left last,
+  but only when that move came after the job's first record of the pull request: a head it left before the job saw it
+  gets no cancel, as `events.reconcile` starts a new view without one. Only a pull request whose head changes the
+  reader never recorded takes `previous_head` from the newest intent recorded for another head while it was current -
+  every intent but a `ci_cancel`, which a pass records for the head it left at the same instant as the new head's
+  intents, so their order would be a guess.
   `cycle` (ADR-1661 section 8) is the number of times the reader saw the pull request reopened (its `reopened` rows
   of `hub.core_pull_change`), so a pull request closed and reopened on the same head is a new open cycle.
 - `read_done`: what the hub recorded for the view's head (`plan.Done`). An intent of the mode `shadow` counts as
@@ -96,7 +98,10 @@ _PULL = (
     "   AND c.kind = 'reopened'),"
     " (SELECT array_agg(h.from_value ORDER BY h.at, h.id) FROM (SELECT c.from_value, c.at, c.id"
     "   FROM hub.core_pull_change c WHERE c.repo_id = p.repo_id AND c.number = p.number AND c.kind = 'head'"
-    "   AND c.from_value IS NOT NULL ORDER BY c.at DESC, c.id DESC LIMIT %s) h)"
+    "   AND c.from_value IS NOT NULL ORDER BY c.at DESC, c.id DESC LIMIT %s) h),"
+    " (SELECT c.at FROM hub.core_pull_change c WHERE c.repo_id = p.repo_id AND c.number = p.number"
+    "   AND c.kind = 'head' AND c.from_value IS NOT NULL ORDER BY c.at DESC, c.id DESC LIMIT 1),"
+    " (SELECT min(i.recorded_at) FROM hub.core_pull_intent i WHERE i.repo_id = p.repo_id AND i.number = p.number)"
     " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
     " WHERE p.repo_id = %s AND p.number = %s AND r.unlisted_at IS NULL AND r.coordinated AND r.full_name IS NOT NULL"
 )
@@ -154,6 +159,20 @@ def candidates(
     return found, ended
 
 
+def _previous(
+    left: tuple[str, ...], moved_at: datetime | None, first_seen: datetime | None, intended: Any
+) -> str | None:
+    """The head the view left last (module docstring): the reader's newest head change, but only one after the job's
+    first record of the pull request - a head left before the job saw it gets no cancel, as `events.reconcile` starts a
+    new view without one; the newest intent of another head only for a pull request whose head changes the reader
+    never recorded."""
+    if not left:
+        return None if intended is None else str(intended)
+    if moved_at is None or first_seen is None or moved_at <= first_seen:
+        return None
+    return left[-1]
+
+
 def read_pull(connection: Connection[Any], repo_id: UUID, number: int) -> Pull | None:
     """The pull request (module docstring), None when its repository is no longer listed or coordinated."""
     row = connection.execute(_PULL, (LEFT_LIMIT, repo_id, number)).fetchone()
@@ -161,9 +180,7 @@ def read_pull(connection: Connection[Any], repo_id: UUID, number: int) -> Pull |
         return None
     fork = True if row[12] is None else bool(row[12])
     left = tuple(str(head) for head in row[15] or ())
-    # the head the view left last: the reader's newest head change; the newest intent of another head only for a pull
-    # request whose head changes the reader never recorded
-    previous = left[-1] if left else None if row[13] is None else str(row[13])
+    previous = _previous(left, row[16], row[17], row[13])
     view = View(
         repo=str(row[1]),
         number=number,
