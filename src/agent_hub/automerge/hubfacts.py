@@ -24,9 +24,9 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
 - **Fork approval** (ADR-1661 step 5): the build of a fork's head adds the fact `fork_approval` (`FORK_APPROVAL`,
   `fork_approval`): whether the trusted `.github/pr-guard.json` enables `workflow_approval`, whether the opener is
   listed in its `one_review_authors`, whether the guard's report waiver of a public repository holds
-  (`public_ci_on_github`), whether the head changes no workflow or action and whether the guard enforces A38 on the
-  base (`evaluate_a38_scope`). The pull request orchestration approves
-  the held runs of the head on it (`agent_hub.prflow.facts`); auto-merge's decision does not read it.
+  (`public_ci_on_github`), whether the head changes no workflow, action or `.github/pr-guard.json` and whether the
+  guard enforces A38 on the base (`evaluate_a38_scope`). The pull request orchestration approves the held runs of the
+  head on it (`agent_hub.prflow.facts`); auto-merge's decision does not read it.
 - **Kept** (`hub.core_pull_facts`, one row per pull request, `keep`): the head, the base, the facts, whether the
   check runs and statuses of the head and of GitHub's merge commit read (`checks_read`), the merge commit's SHA, the
   time of the build and the reader's newest time of the pull request it was built after (`source_read_at`), or the
@@ -563,6 +563,13 @@ FORK_APPROVAL = "fork_approval"
 """The fact a fork's head gets (module docstring, "Fork approval"); a head of the repository itself has none."""
 CI_PREFIXES = (".github/workflows/", ".github/actions/")
 """The paths whose change runs other code in the repository's CI: a fork's head that changes one is never approved."""
+CI_FILES = frozenset({guard_config.CONFIG_PATH})
+"""The exact paths a fork's head may not change either: the guard's `.github/pr-guard.json`, whose change the guard
+refuses without a maintainer's approval (`check_pr_guard_config_migration`), so it approves no run of such a head."""
+
+
+def _ci_changed(path: str) -> bool:
+    return path.startswith(CI_PREFIXES) or path in CI_FILES
 
 
 def _enforced(config: Mapping[str, Any], base_ref: str, default: str) -> bool:
@@ -580,8 +587,9 @@ def fork_approval(
     """The fact `FORK_APPROVAL` of a fork's head (module docstring, "Fork approval"), every flag fail closed: the
     trusted configuration enables `workflow_approval`; the opener is listed in its `one_review_authors`; the guard's
     report waiver of a public repository holds (`public_ci_on_github` with an enabled lifecycle that requires workflows,
-    and the repository is public); the head changes no workflow or action (`CI_PREFIXES`, false when the file list may
-    be cut or does not read); the guard enforces A38 on the base (`_enforced`)."""
+    and the repository is public); the head changes no workflow or action and not the guard's configuration
+    (`CI_PREFIXES`, `CI_FILES`, the old path of a rename included; false when the file list may be cut or does not
+    read); the guard enforces A38 on the base (`_enforced`)."""
     approval = config.get("workflow_approval")
     login = _obj(pull.get("user")).get("login")
     private = _obj(_obj(pull.get("base")).get("repo")).get("private")
@@ -589,7 +597,7 @@ def fork_approval(
         "workflow_approval": isinstance(approval, dict) and approval.get("enabled") is True,
         "one_review_author": isinstance(login, str) and guard_config.one_review_for(config, login),
         "public_ci": private is False and guard_config.public_ci_on_github(config),
-        "ci_unchanged": changed is not None and not any(path.startswith(CI_PREFIXES) for path in changed),
+        "ci_unchanged": changed is not None and not any(_ci_changed(path) for path in changed),
         "enforced": _enforced(config, base_ref, default),
     }
 

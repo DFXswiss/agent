@@ -26,8 +26,8 @@ The mapping:
   it (`enforced` exactly true: `a38.enforce`, `a38.exclude` and `a38.default`, enforce without the file), and that the
   trusted guard configuration enables `workflow_approval`; the local report gate holds as the guard decides it for a
   public repository whose trusted file sets `public_ci_on_github` (its `PUBLIC_WAIVER`, `public_ci` exactly true)
-  and the head changes no workflow or action, whose change the guard refuses as a policy migration (`ci_unchanged`
-  exactly true); and the
+  and the head changes no workflow, action or `.github/pr-guard.json`, whose change the guard refuses as a policy
+  migration (`ci_unchanged` exactly true); and the
   review rule of Ready holds: Review 1 `clean` and Review 2 `clean`, or Review 1 `clean` for an opener listed in
   `one_review_authors` (`one_review_author` exactly true). Everything else - an accepted local report of a private
   repository, the author's write access, the owner's Review 2 waiver, facts without `fork_approval` - is not decided

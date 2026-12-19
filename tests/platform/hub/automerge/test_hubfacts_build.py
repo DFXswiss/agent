@@ -410,6 +410,11 @@ def test_a_fork_s_head_gets_the_facts_of_the_approval_of_its_held_runs(rules: Ru
         ({}, {}, [{"filename": "src/a.py"}, {"filename": ".github/workflows/check.yml"}], {"ci_unchanged": False}),
         ({}, {}, [{"filename": ".github/actions/x/action.yml", "previous_filename": "src/x"}], {"ci_unchanged": False}),
         ({}, {}, [{"filename": "src/b.py", "previous_filename": ".github/workflows/old.yml"}], {"ci_unchanged": False}),
+        # the guard's own configuration: changed, renamed to it or renamed from it (Review 2)
+        ({}, {}, [{"filename": ".github/pr-guard.json"}], {"ci_unchanged": False}),
+        ({}, {}, [{"filename": ".github/pr-guard.json", "previous_filename": "x.json"}], {"ci_unchanged": False}),
+        ({}, {}, [{"filename": "x.json", "previous_filename": ".github/pr-guard.json"}], {"ci_unchanged": False}),
+        ({}, {}, [{"filename": ".github/auto-merge.json"}, {"filename": "docs/.github/pr-guard.json"}], {}),
         ({}, {}, GitHubAppError("unavailable", 502), {"ci_unchanged": False}),
     ],
 )  # fmt: skip

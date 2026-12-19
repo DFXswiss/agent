@@ -356,7 +356,8 @@ class GitHubWriter:
 
     def _changed_at(self, write: Write) -> list[datetime] | None:
         """When this pull request was reopened or its base changed (`_LIFECYCLE` events of its issue, pages of 100, at
-        most `RUN_PAGES`); None when an event is out of form, so no run without a link is approved."""
+        most `RUN_PAGES`); None when an event is out of form or the last page read is still full (the list may go on
+        beyond the bound), so no run without a link is approved."""
         found: list[datetime] = []
         for page in range(1, RUN_PAGES + 1):
             path = f"/repos/{write.repo}/issues/{write.number}/events?per_page={_PER_PAGE}&page={page}"
@@ -371,8 +372,8 @@ class GitHubWriter:
                         return None
                     found.append(at)
             if len(listed) < _PER_PAGE:
-                break
-        return found
+                return found
+        return None  # every page full: a reopen or base change may lie beyond the bound, so nothing counts
 
     def _of_this_pull(self, write: Write, pull: Mapping[str, Any], runs: list[Mapping[str, Any]]) -> list[Any]:
         """The runs that belong to this pull request, its base and its open cycle (the guard's

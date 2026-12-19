@@ -361,11 +361,23 @@ def test_the_events_of_a_pull_request_are_read_page_by_page_and_a_refused_read_r
     fake.answers[("GET", page.format(2))] = (200, later)
     GitHubWriter(fake, {}).write(_write("ci_approve"))
     assert _posts(fake) == []  # the reopen on the second page counts
+    # Review 2: every page within the bound full of other events, a reopen beyond it - the list may go on, so the run
+    # without links is never approved (fail closed), and nothing past the bound is read
+    renamed = [{"event": "renamed", "created_at": "2026-12-19T09:00:00Z"}] * 100
     endless = _approving({"workflow_runs": [_held_run(1, pull_requests=[])]})
-    for number in range(1, live.RUN_PAGES + 2):
-        endless.answers[("GET", page.format(number))] = (200, full)
+    for number in range(1, live.RUN_PAGES + 1):
+        endless.answers[("GET", page.format(number))] = (200, renamed)
+    endless.answers[("GET", page.format(live.RUN_PAGES + 1))] = (200, later)
     GitHubWriter(endless, {}).write(_write("ci_approve"))
+    assert _posts(endless) == []
     assert sum(1 for _, path, _ in endless.calls if "/events" in path) == live.RUN_PAGES
+    # a last page within the bound that is not full ends the list: the run counts
+    bounded = _approving({"workflow_runs": [_held_run(1, pull_requests=[])]})
+    for number in range(1, live.RUN_PAGES):
+        bounded.answers[("GET", page.format(number))] = (200, renamed)
+    bounded.answers[("GET", page.format(live.RUN_PAGES))] = (200, renamed[:99])
+    GitHubWriter(bounded, {}).write(_write("ci_approve"))
+    assert _posts(bounded) == [f"/repos/{REPO}/actions/runs/1/approve"]
     refused = _approving({"workflow_runs": [_held_run(1, pull_requests=[])]})
     refused.answers[("GET", EVENTS)] = (502, {})
     with pytest.raises(WriteRefused, match="github_502"):
