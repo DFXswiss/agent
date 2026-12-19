@@ -99,20 +99,21 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
   wait for nothing), as does every ordered link beyond the report's first `HAND_OVERS_PER_REPORT` hand-overs, order
   nothing that round and count nothing: the link is decided again at its next report. Any
   other refusal of the hub's own queue (facts that moved) is counted as unclear; nothing is ever handed to the device
-  instead, and a repository outside the organization's authorized scope keeps the device's way. So does a link whose workgroup's own merge
-  constraints the executor cannot pass (ADR-1316 D-7, `mergepolicy.constraints.judged`: none kept for the newest
-  settings event, disputed ones, passed verdicts or separate duties asked for), decided per link and read once per
-  report for every workgroup of its links (`_judged`, `Prefetched.judged`): the executor would refuse every request of
-  it, so such a link is never handed over and the device carries it out. A link handed over before its workgroup
-  stopped being judged (a new settings event not yet published, a dispute, passed verdicts or separate duties) is
-  stopped like one whose hand-over ended (`_stopped`): `outdated`, nothing counted against the head, and the device
-  gets the order again. The same holds for a link whose organization the hub's merge writer cannot write for now
-  (`_writable`, `merging.policy.hand_over_orgs`: the shared provider's organization while it is ready, read from
-  memory once per report): the executor would never claim its request, so it is not handed over, and a handed one is
-  stopped. Such a stop gives the device the order at once only for a request never written (`_STOP_QUEUED`: `queued`,
-  not in a merge queue, no attempt); a written one is only marked (`_STOP_LIVE`), and its link stays `merging` until
-  the executor lets it go or GitHub reports the merge from its queue - for an organization the writer cannot write
-  for, only once the provider is ready for it again, since the executor claims nothing of it meanwhile.
+  instead, and a repository outside the organization's authorized scope keeps the device's way. So does a link whose
+  workgroup's own merge constraints the executor cannot pass (ADR-1316 D-7, `mergepolicy.constraints.judged`: none
+  kept for the newest settings event, disputed ones, passed verdicts or separate duties asked for), decided per link
+  and read once per report for every workgroup of its links (`_judged`, `Prefetched.judged`): the executor would
+  refuse every request of it, so such a link is never handed over and the device carries it out. A link handed over
+  before its workgroup stopped being judged (a new settings event not yet published, a dispute, passed verdicts or
+  separate duties) is stopped like one whose hand-over ended (`_stopped`): `outdated`, nothing counted against the
+  head, and the device gets the order again. The same holds for a link whose organization the hub's merge writer
+  cannot write for now (`_writable`, `merging.policy.hand_over_orgs`: the shared provider's organization while it is
+  ready, read from memory once per report): the executor would never claim its request, so it is not handed over,
+  and a handed one is stopped. Such a stop gives the device the order at once only for a request never written
+  (`_STOP_QUEUED`: `queued`, not in a merge queue, no attempt); a written one is only marked (`_STOP_LIVE`), and its
+  link stays `merging` until the executor lets it go or GitHub reports the merge from its queue - for an organization
+  the writer cannot write for, only once the provider is ready for it again, since the executor claims nothing of it
+  meanwhile.
 - **Settled** (`settled`, `POST /v1/device/auto-merge-attempts`): the device keeps a task's attempt rows until the hub
   no longer awaits them (the wipe's gate `auto_merge`, `agent_runner.taskwipe.wipe`). A row is marked reported when the
   answer of the report that carried its outcome took it, or when the hub answers that no link is `merging` with its

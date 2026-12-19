@@ -224,6 +224,7 @@ def test_an_organizations_own_repository_goes_through_the_executor_to_the_writer
     engine, writer = Engine(), Writer()
     merging_policy_configure(engine)
     ready(checkpoints)
+    kept(checkpoints)  # the workgroup's defaults are kept, so the executor can judge its constraints
     policy.set_hand_over(True)
     assert decided(checkpoints, merge_item(facts())) == [{"state": "merging", "reason": None, "attempt": None}]
     [(repo, state)] = checkpoints.outbox.desk.rows("SELECT repo, state FROM hub.merge_request")
@@ -241,8 +242,9 @@ def test_a_repository_that_left_the_organizations_scope_is_never_written(checkpo
     engine, writer = Engine(), Writer()
     merging_policy_configure(engine)
     ready(checkpoints)
+    kept(checkpoints)
     policy.set_hand_over(True)
-    decided(checkpoints, merge_item(facts()))
+    assert decided(checkpoints, merge_item(facts()))[0]["state"] == "merging"  # handed to the executor
     checkpoints.outbox.desk.execute(
         "UPDATE hub.core_repo SET unlisted_at = now() WHERE full_name = 'invented-org/invented-core'"
     )
