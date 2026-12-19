@@ -14,8 +14,8 @@ checks everything before it builds and after the build, and every check fails cl
   line, `#` and `//` directives, a JSON object's `syntax`) - names its image by digest (`@sha256:<64 hex>`, no
   variable) or an earlier stage (`from_unpinned`); a mount spec is read as BuildKit's CSV (`mount_fields`, its keys in
   any case), and one BuildKit could not read is refused; a JSON object or a Dockerfile without `FROM` is refused
-  (`build_conf_invalid`); every `cargo build` or `cargo install`, in a `RUN` of the shell or the exec form, passes
-  `--locked` or `--frozen` (`cargo_unlocked`).
+  (`build_conf_invalid`); every `cargo build` or `cargo install`, in a `RUN` of the shell or the exec form, proves
+  `--locked` or `--frozen` by a plain literal command (`locked_literally`; `cargo_unlocked` otherwise).
 - **The source** (`Git`): the tag `TAG` on the source remote resolves - peeled, as `git ls-remote` names an annotated
   tag's commit - to exactly `COMMIT` (`source_tag_moved`; a tag that does not exist is `source_tag_missing`); the source
   is fetched at `COMMIT` and its checked-out head must be `COMMIT` (`source_commit_mismatch`). The fetch is anonymous
@@ -105,21 +105,13 @@ CARGO_BUILD_RE = re.compile(r"(?<![\w-])(?:build|install|b)(?![\w-])")
 build`, `cargo +nightly b`) count as well (Review 1 of #1771); such a command needs `--locked` or `--frozen` as a word
 of its own (`LOCKED_WORDS`)."""
 LOCKED_WORDS = frozenset({"--locked", "--frozen"})
-UNSAFE_MARKS = ("<", ">", "`", "$(", "${")
-"""A word holding one of these is a redirection or an expansion: `locked` counts no `--locked` after it."""
-COMMAND_RE = re.compile(
-    r"""(?:[^;&|\n'"\\# \t\r\f\v]|[ \t\r\f\v]|\\[\s\S]|'[^']*'|"(?:[^"\\]|\\[\s\S])*"|(?<=[^ \t\r\f\v\n;&|])#)*"""
-)
-"""One command of a shell text (`shell_commands`): everything up to a `;`, `&`, `|` or newline outside quotes or a `#`
-that starts a word there (a comment); its alternatives start with different characters, so it never backtracks."""
-SHELLS = frozenset({"sh", "bash", "ash", "dash", "zsh", "ksh", "mksh"})
-"""The shells whose `-c` makes `shell_parts` check every later word."""
-SHELL_SPACE_RE = re.compile(r"[ \t\r\n]*")
-SHELL_WORD_RE = re.compile(r"""(?:[^ \t\r\n'"\\]|\\[\s\S]|'[^']*'|"(?:[^"\\]|\\[\s\S])*")+""")
-SHELL_PART_RE = re.compile(r"""\\([\s\S])|'([^']*)'|"((?:[^"\\]|\\[\s\S])*)\"""")
-SHELL_DOUBLE_ESCAPE_RE = re.compile(r"""\\(["\\])""")
-"""`shell_words`: the space between words, one word (its alternatives start with different characters, so the regular
-expression never backtracks), its quoted parts and escapes, and the escapes inside `"..."`."""
+CARGO_SUBCOMMANDS = frozenset({"build", "install", "b"})
+COMMAND_SPLIT_RE = re.compile(r"&&|\|\||[;|&\n]")
+"""Where a shell text ends one command (`_check_cargo`): `&&`, `||`, `;`, a pipe, `&` and a newline."""
+LITERAL_RE = re.compile(r"[A-Za-z0-9_./=:,+@%^~ \t-]*")
+"""A literal command or word (`_check_cargo`): no quote, backslash, `$`, redirection, backtick, glob, bracket, brace or
+comment - nothing the shell would read other than as plain words split at blanks."""
+ASSIGNMENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 USER_RE = re.compile(r"([0-9]{1,10})(?::([0-9]{1,10}))?")
 """The only `User` an image may run as: a numeric uid, optionally `:` and a numeric gid, digits only. A name is never
 taken - its uid is whatever the image's own `/etc/passwd` says, so `toor` may be uid 0 - nor a sign or a space."""
@@ -476,134 +468,28 @@ def _check_instruction(word: str, rest: str, stages: set[str]) -> None:
     if word != "RUN":
         return
     words = exec_words(remaining)
-    if words is None:
-        _check_cargo([rest])
-        return
-    parts = shell_parts(words)  # the exec form runs no shell of its own: its words go to the program as they are
-    if parts is not None:
-        _check_cargo(parts)
-    elif cargo_build(" ".join(words)) and not LOCKED_WORDS.intersection(words):
+    if words is None:  # the shell form: the text BuildKit hands to the shell, after the instruction's flags
+        for command in COMMAND_SPLIT_RE.split(remaining):
+            if cargo_build(command) and not (LITERAL_RE.fullmatch(command) and locked_literally(command.split())):
+                raise Refused(CARGO_UNLOCKED)
+    elif cargo_build(" ".join(words)) and not locked_literally(words):  # the exec form: no shell reads the words
         raise Refused(CARGO_UNLOCKED)
 
 
-def _check_cargo(texts: list[str]) -> None:
-    """Every cargo build (`cargo_build`) of the shell texts passes `--locked` or `--frozen` as a word of its own command
-    (`cargo_unlocked`), fail closed (Reviews 1 of #1771 at 9d5963cf and 838ba3ea): a text is split into commands
-    outside quotes, a comment dropped (`shell_commands`); a command's words are read as the shell reads them
-    (`shell_words`), and of a command that runs a shell with a `c` option every later word is checked as a text of its
-    own (`shell_parts`), so a `--locked` after a script counts for nothing. A cargo build whose words cannot be read -
-    quotes that do not close for POSIX, or bash's `$'...'`, where `\\'` is a quote - is refused (Review 1 at 69a90092:
-    another shell may read its quotes otherwise, so its `--locked` is no proof)."""
-    pending = list(texts)
-    while pending:
-        for command in shell_commands(pending.pop()):
-            if not cargo_build(command):
-                continue
-            if "$'" in command:  # bash's `$'...'` reads `\'` as a quote: its words cannot be read as POSIX reads them
-                raise Refused(CARGO_UNLOCKED)
-            try:
-                words = shell_words(command)
-            except ValueError:  # words that cannot be read: their `--locked` cannot be trusted either
-                raise Refused(CARGO_UNLOCKED) from None
-            parts = shell_parts(words)
-            if parts is not None:
-                pending.extend(parts)
-            elif not locked(words):
-                raise Refused(CARGO_UNLOCKED)
-
-
-def locked(words: list[str]) -> bool:
-    """A word of `LOCKED_WORDS` stands before the first word that holds a redirection or an expansion (`<`, `>`, a
-    backtick, `$(` or `${`): after one, the shell may take `--locked` as a file name or expand it away (Review 1 of
-    #1771 at f6e61b63), so it counts for nothing there (fail closed)."""
-    for word in words:
-        if any(mark in word for mark in UNSAFE_MARKS):
-            return False
-        if word in LOCKED_WORDS:
-            return True
-    return False
-
-
-def shell_commands(text: str) -> list[str]:
-    """The commands of a shell text in linear time (`COMMAND_RE`): split at `&&`, `||`, `;`, `|`, `&` and a newline
-    outside quotes, a comment (a word starting with `#` outside quotes) dropped to the end of its line. From a quote
-    that does not close or a final `\\`, the rest is one command."""
-    commands: list[str] = []
-    pos, end = 0, len(text)
-    while True:
-        found = COMMAND_RE.match(text, pos)  # `*`: it always matches
-        stop = found.end() if found is not None else pos
-        if stop == end:
-            commands.append(text[pos:])
-            return commands
-        char = text[stop]
-        if char == "#":
-            commands.append(text[pos:stop])
-            newline = text.find("\n", stop)
-            if newline < 0:
-                return commands
-            pos = newline + 1
-        elif char in ";&|\n":
-            commands.append(text[pos:stop])
-            pos = stop + (2 if text.startswith(("&&", "||"), stop) else 1)
-        else:  # a quote that does not close or a final backslash
-            commands.append(text[pos:])
-            return commands
-
-
-def shell_words(text: str) -> list[str]:
-    """The words of a shell text as `shlex.split` (POSIX) reads them, in linear time (`shlex` reads character by
-    character in Python, 0.75 s for one `sh -c` script at `DOCKERFILE_BYTES`): split at ` `, tab, `\\r` and `\\n`;
-    outside quotes `\\` takes the next character, `'...'` is taken as it is, inside `"..."` only `\\"` and `\\\\` are
-    escapes. A quote that does not close or a final `\\` is `ValueError`, as for `shlex`."""
-    words: list[str] = []
-    pos, end = 0, len(text)
-    while True:
-        space = SHELL_SPACE_RE.match(text, pos)  # `*`: it always matches
-        pos = space.end() if space is not None else pos
-        if pos == end:
-            return words
-        found = SHELL_WORD_RE.match(text, pos)
-        if found is None or (found.end() < end and text[found.end()] not in " \t\r\n"):
-            raise ValueError("a quote that does not close or a final backslash")
-        words.append(SHELL_PART_RE.sub(_unquoted, found.group()))
-        pos = found.end()
-
-
-def _unquoted(part: re.Match[str]) -> str:
-    escaped, single, double = part.groups()
-    if escaped is not None:
-        return escaped
-    if single is not None:
-        return single
-    return SHELL_DOUBLE_ESCAPE_RE.sub(r"\1", double)
-
-
-def shell_parts(words: list[str]) -> list[str] | None:
-    """The texts to check of a command that runs a shell of `SHELLS` with a `c` option (`-c`, `-ec`, ...): every word
-    before that option word as one text, and every word after it, each as a text of its own - whichever of them the
-    shell runs as its script, its cargo builds must be locked within it (fail closed: `-c` takes no argument, so `--`,
-    `-e` or `-o pipefail` may come before the script). The shell is the first word naming one (by any path, after `env`,
-    `exec`, `nohup`, `busybox` or any other word), never an assignment (a word with `=`); the option is the first word
-    after it that starts with one `-` and holds a `c`. Since everything before the option is checked as well, a word
-    taken for a shell or an option that is none (`--manifest-path /x/sh`, `-pcore`) hides nothing (Review 1 at
-    69a90092). None for any other command."""
-    shell = next(
-        (index for index, word in enumerate(words) if "=" not in word and word.rsplit("/", 1)[-1] in SHELLS), None
-    )
-    if shell is None:
-        return None
-    option = next(
-        (
-            index
-            for index in range(shell + 1, len(words))
-            if words[index].startswith("-") and not words[index].startswith("--") and "c" in words[index][1:]
-        ),
-        None,
-    )
-    if option is None:
-        return None
-    return [" ".join(words[:option]), *words[option + 1 :]]
+def locked_literally(words: list[str]) -> bool:
+    """The literal command contract of a cargo build (`cargo_unlocked` otherwise, fail closed; owner's direction after
+    the reviews of #1771): its words - in the shell form of a command whose text is literal (`LITERAL_RE`), split at
+    blanks; in the exec form the JSON array's strings as they are - are `NAME=value` assignments, then `cargo` (by any
+    path), then up to the first `build`, `install` or `b` its global options, and after that subcommand `--locked` or
+    `--frozen` as a word of its own. Anything else - a quote, an expansion, a redirection, a comment, a shell or other
+    program running cargo - cannot prove the lock and is refused."""
+    index = 0
+    while index < len(words) and ASSIGNMENT_RE.match(words[index]):
+        index += 1
+    if index == len(words) or words[index].rsplit("/", 1)[-1] != "cargo":
+        return False
+    subcommand = next((at for at in range(index + 1, len(words)) if words[at] in CARGO_SUBCOMMANDS), None)
+    return subcommand is not None and not LOCKED_WORDS.isdisjoint(words[subcommand + 1 :])
 
 
 def cargo_build(command: str) -> bool:

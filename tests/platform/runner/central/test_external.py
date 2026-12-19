@@ -783,6 +783,9 @@ def test_the_fields_of_a_mount_spec() -> None:
         f"FROM rust{PIN}\nRUN cargo build $(true --locked )\n",
         f"FROM rust{PIN}\nRUN cargo build `true --locked `\n",
         f"FROM rust{PIN}\nRUN sh -c 'cargo build > --locked'\n",
+        # the literal contract: an expansion in a cargo build's command cannot prove the lock, wherever it stands
+        f"FROM rust{PIN}\nRUN cargo build --locked --release -j $(nproc)\n",
+        f"FROM rust{PIN}\nRUN cargo build --locked -j $JOBS\n",
     ],
 )
 def test_an_unlocked_cargo_build_of_the_exec_form_is_refused(text: str) -> None:
@@ -792,27 +795,12 @@ def test_an_unlocked_cargo_build_of_the_exec_form_is_refused(text: str) -> None:
 
 def test_a_locked_cargo_build_of_the_exec_form_passes() -> None:
     external.check_dockerfile(f'FROM rust{PIN}\nRUN ["cargo", "build", "--locked", "--release"]\n'.encode())
-    external.check_dockerfile(f'FROM rust{PIN}\nRUN ["sh","-c","cargo build --locked && echo ok"]\n'.encode())
-    external.check_dockerfile(f'FROM rust{PIN}\nRUN ["/bin/bash","-ec","cargo build --frozen","x"]\n'.encode())
-    for command in (
-        "sh -c -- 'cargo build --locked'",
-        "sh -ec 'cargo build --locked'",
-        "env CARGO_HOME=/c /bin/sh -c 'cargo build --locked; echo ok' x",
-        "sh -c 'cargo build --locked # a comment; with a separator'",
-    ):
-        external.check_dockerfile(f"FROM rust{PIN}\nRUN {command}\n".encode())
-    assert external.shell_parts(["/usr/bin/dash", "-x", "-c", "s", "a"]) == ["/usr/bin/dash -x", "s", "a"]
-    assert external.shell_parts(["env", "A=1", "sh", "-ec", "--", "s"]) == ["env A=1 sh", "--", "s"]
-    assert external.shell_parts(["sh", "-c"]) == ["sh"]
-    assert external.shell_parts(["X=/a/sh", "cargo", "build", "-pcore"]) is None  # an assignment names no shell
-    assert external.shell_parts(["sh", "--login", "s"]) is None
-    assert external.shell_parts(["cargo", "-c", "s"]) is None
-    assert external.shell_commands("a 'b;c' && d|e;f&g\nh # i; j\nk") == ["a 'b;c' ", " d", "e", "f", "g", "h ", "k"]
-    assert external.shell_commands("a#b 'c") == ["a#b 'c"]
-    assert external.shell_words('sh -c "a \\"b\\" \\x" \'c d\'e\\ f ""') == ["sh", "-c", 'a "b" \\x', "c de f", ""]
-    for broken in ('a "b', "a 'b", "a\\"):
-        with pytest.raises(ValueError, match="does not close"):
-            external.shell_words(broken)
+    assert external.locked_literally(["CARGO_HOME=/c", "/usr/local/cargo/bin/cargo", "-q", "build", "--locked"])
+    assert external.locked_literally(["cargo", "+nightly", "install", "--frozen", "x"])
+    assert not external.locked_literally(["cargo", "--locked", "build"])  # before the subcommand
+    assert not external.locked_literally(["env", "cargo", "build", "--locked"])  # another program runs cargo
+    assert not external.locked_literally(["X=/a/sh", "cargo", "fetch", "--locked"])  # no build
+    assert not external.locked_literally([])
     external.check_dockerfile(f'FROM rust{PIN}\nRUN \u3000["cargo","build","--locked"]\n'.encode())
     external.check_dockerfile(f'FROM rust{PIN}\nRUN \xa0["cargo","-q","build","--frozen"]\n'.encode())
     assert external.exec_words(' ["a", "b"]') == ["a", "b"]
@@ -831,8 +819,8 @@ def test_a_locked_cargo_build_of_the_exec_form_passes() -> None:
         ("cargo +nightly -q install x", None),
         ("/usr/local/cargo/bin/cargo --config net.retry=2 build", None),
         # Review 1 of #1771 at 9d5963cf: a `--locked` of another command, of the shell or in a comment
-        ('sh -c "cargo build" --locked', 'sh -c "cargo build --locked"'),
-        ("cargo build # --locked", "cargo build --locked # a comment"),
+        ('sh -c "cargo build" --locked', "cargo build --locked"),
+        ("cargo build # --locked", "cargo build --locked"),
         ("cargo build | tee --locked", "cargo build --locked | tee log"),
         ("cargo -q b & wait --locked", "cargo -q b --locked & wait"),
     ],
@@ -843,13 +831,12 @@ def test_a_cargo_build_after_global_options_needs_locked(command: str, locked: s
     external.check_dockerfile(f"FROM rust{PIN}\nRUN {locked or command + ' --locked'}\n".encode())
 
 
-@pytest.mark.parametrize("form", ["shell", "exec", "sh -c"])
+@pytest.mark.parametrize("form", ["shell", "exec", "locked"])
 def test_a_dockerfile_of_cargo_words_at_its_bound_is_checked_in_linear_time(form: str) -> None:
     """Review 2 of #1771: the check runs in the executor's event loop, so a Dockerfile of `cargo ` words at the full
     `DOCKERFILE_BYTES` must not take quadratic time (on 4 cores the lazy `cargo.*?build` of 1d9930ea took
     76.4 s on the shell form and 43.4 s on the exec form, `cargo_build` 0.011 and 0.008 s: the bound leaves a margin of
-    about 90 times). The script of one `sh -c` of locked builds (Review 1 at 9d5963cf) is read by `shell_words` in
-    0.05 s, `shlex` took 0.75 s: that form is bounded at 0.4 s (a margin of 8 times)."""
+    about 90 times). One literal command of locked builds at the same size is read in linear time as well."""
     head = f"FROM rust{PIN}\nRUN "
     room = external.DOCKERFILE_BYTES - len(head) - 1
     if form == "shell":
@@ -857,12 +844,12 @@ def test_a_dockerfile_of_cargo_words_at_its_bound_is_checked_in_linear_time(form
     elif form == "exec":
         text = head + "[" + ",".join(['"cargo"'] * ((room - 2) // 8)) + "]\n"
     else:
-        text = head + 'sh -c "' + "cargo build --locked " * ((room - 8) // 21) + '"\n'
+        text = head + "cargo build --locked " * (room // 21) + "\n"
     raw = text.encode()
     assert external.DOCKERFILE_BYTES - 32 <= len(raw) <= external.DOCKERFILE_BYTES
     start = time.perf_counter()
-    external.check_dockerfile(raw)  # no build after any `cargo`, or every build locked
-    assert time.perf_counter() - start < (0.4 if form == "sh -c" else 1.0)
+    external.check_dockerfile(raw)  # no build after any `cargo`, or a locked one
+    assert time.perf_counter() - start < 1.0
 
 
 @pytest.mark.parametrize("space", [" ", "\t"])
@@ -911,13 +898,13 @@ def test_json_nested_too_deep_is_refused_or_passes_but_never_raises(form: str, d
         "cargo build --locked --release && strip target/release/server",
         "--mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/src/target \\\n"
         "    cargo build --locked --release -p server && cp target/release/server /out/",
-        "set -eux; \\\n    apt-get update; \\\n    cargo build --locked --release",
-        "bash -o pipefail -c 'cargo build --locked 2>&1 | tee build.log'",
+        "set -eux; \\\n    apt-get update; \\\n    cargo build --locked --release; \\\n"
+        "    cp target/release/server /out/",
         "cargo install --locked --root /usr/local server",
+        "CARGO_HOME=/c cargo build --locked",
         '["cargo", "build", "--locked", "--release"]',
-        "sh -ec 'cargo fetch --locked; cargo build --frozen --release'",
-        "cargo build --locked --release -j $(nproc)",
-        "cargo build --locked -j ${JOBS} > /tmp/log 2>&1",
+        "cargo build --locked --release | tee build.log",
+        "echo \"$HOME\" > /tmp/x && cargo build --frozen --release",  # quotes and expansions elsewhere are no matter
     ],
 )
 def test_honest_recipes_pass(run: str) -> None:
