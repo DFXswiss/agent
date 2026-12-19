@@ -29,7 +29,8 @@ The data set is built the way the clients build it - nothing bypasses the encryp
   open invitations and the platform invitations stay open (at the list caps);
 - every event (`task.meta`, `prompt`, whiteboard, the session kinds, operation parameters and results) is
   sealed with the scope key and signed by its author and stored through `append_events` with every hub check, in
-  big transactions; rows without content (tasks, sessions, operations, notifications) are inserted directly, like
+  big transactions (while the seed runs, against the verified log its own last `append_batch` returned, given as
+  `logs` as the orgs area gives it, so no transaction loads the org row and its log again); rows without content (tasks, sessions, operations, notifications) are inserted directly, like
   `scripts/hub_test_events.py` does for subagent sessions;
 - the pull-request links are made by the founder through the hub's `link_by_user` (the route's store step) with the
   body sealed under the workgroup key and the tag of 04-crypto.md section 4.11a, like a browser links an address;
@@ -85,6 +86,7 @@ from agent_hub.errors import HubError
 from agent_hub.events.notify import announce
 from agent_hub.events.store import StoredEvent, append_events
 from agent_hub.log.entries import entry_hash, sign_log_entry
+from agent_hub.log.verify import VerifiedLog
 from agent_hub.orgs.append import Appender, AppendResult, append_batch
 from agent_hub.orgs.genesis import create_org
 from agent_hub.pulls import overview
@@ -426,6 +428,14 @@ class Seeder:
         self.fleet_seeded = False
         self.fleet_samples: list[Sample] = []
         """The device and VM samples of the online fleet devices, written again every `FLEET_SAMPLE_SECONDS`."""
+        self.seeding = False
+        """True while `seed` runs: only then does the seed alone append to the volume org's log."""
+        self.known_log: VerifiedLog | None = None
+        """The verified log of the volume org after the seed's own last committed `batch` (`AppendResult.log`), kept
+        only while `seeding`. `store` gives it to `append_events` as `logs` - as the orgs area gives the log after its
+        batch - so a transaction neither loads the org row nor looks the log up again; every check of an event still
+        runs against it, and an event of another org is refused (`header_invalid`). None outside the seed: after it, a
+        joined browser user appends its own `accept`, which this process does not see."""
 
     # --- routes ---
 
@@ -474,11 +484,14 @@ class Seeder:
     # --- helpers ---
 
     def store(self, author: Actor, events: Sequence[Json], *, live: bool = False) -> list[StoredEvent]:
-        """`append_events` in transactions of `BATCH` events (announced only for live load)."""
+        """`append_events` in transactions of `BATCH` events (announced only for live load); while the seed runs, against
+        the log it knows (`known_log`)."""
         stored: list[StoredEvent] = []
+        known = self.known_log if self.seeding and not live else None
+        given = None if known is None else {known.state.org: known}
         for part in chunks(events):
             with self.pool.connection() as connection, connection.transaction():
-                stored.extend(append_events(connection, part, author.id, now=now(), root_key=self.root_key))
+                stored.extend(append_events(connection, part, author.id, now=now(), root_key=self.root_key, logs=given))
         if live:
             announce(stored)
         return stored
@@ -494,7 +507,7 @@ class Seeder:
     ) -> None:
         assert self.org is not None
         with self.pool.connection() as connection, connection.transaction():
-            append_batch(
+            result = append_batch(
                 connection,
                 org_id=UUID(self.org.id),
                 appender=by.appender,
@@ -506,6 +519,8 @@ class Seeder:
                 root_key=self.root_key,
                 extra=extra,
             )
+        if self.seeding:  # committed: the org's log is now this one (`known_log`)
+            self.known_log = result.log
 
     def invite_rows(self, invites: Sequence[tuple[str, str, int, bytes | None]], founder: Actor) -> Callable[..., None]:
         """The `extra` step that stores invitation rows `(invite_id, kind, seq, package)` with their entries."""
@@ -526,6 +541,13 @@ class Seeder:
     # --- the data set ---
 
     def seed(self, counts: dict[str, int]) -> Json:
+        self.seeding = True
+        try:
+            return self._seed(counts)
+        finally:
+            self.seeding, self.known_log = False, None
+
+    def _seed(self, counts: dict[str, int]) -> Json:
         founder = Actor(str(uuid7()), "user", Identity.generate())
         org = Org(str(uuid7()), str(uuid7()), founder)
         self.org = org
