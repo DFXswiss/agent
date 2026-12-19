@@ -132,7 +132,7 @@ The job of step 2 runs outside every request, each pull request in a statement o
 
 `writepath.check` decides one write of an employee, deny by default.
 
-- The employee holds Triage on GitHub and no write token; the Agent checks the request and hands an allowed one to the executor's isolated installation, the only holder of the write credential.
+- The employee holds Triage on GitHub and no write token; the Agent checks the request and hands an allowed one to the hub, which writes it with its own operation scope of the agent's one existing GitHub App installation (`dfx-agent`, the owner's decision of 2026-12-19); no person, device or session holds the credential.
 - The grant is part 2's record and is revalidated at every request: missing, revoked or ended grants, another actor, organization or workgroup, another repository or action are refused.
 - A request ID is used once, and a request older than five minutes is refused.
 - Only a plain feature branch is written: a branch of the chain or a case variant of one, a branch the repository protects, a merge queue branch and a release branch are refused, and no grant lifts that.
@@ -248,7 +248,7 @@ The second review of this ADR's first pull request found seven defects, and the 
 
 - No GitHub command, label or bot comment starts or permits anything in a migrated repository; the hub alone decides from validated facts.
 - Duplicate, out-of-order and lost events change the timing at most, never the outcome.
-- The employee write path adds no token and no bypass: the one credential stays with the executor's installation.
+- The employee write path adds no token and no bypass: the one credential, of the agent's one existing GitHub App `dfx-agent`, stays with the hub, and each of its writes has its own operation scope.
 - Until step 4 nothing changes for any repository, person or session.
 
 ## Open points and handoffs
