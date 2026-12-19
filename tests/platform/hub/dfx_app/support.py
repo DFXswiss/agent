@@ -130,6 +130,15 @@ class GitHub:
             "repositories": [{"full_name": f"{login}/{name}"} for name in names],
         }
 
+    def _default(self, method: str, path: str) -> tuple[int, Any, dict[str, str]]:
+        """The answer of a request `answers` does not name: what the installation reaches, as GitHub reports it (the
+        organization's selection on its account), for `GET /installation/repositories`, else `200 {}`."""
+        if (method, path) != ("GET", "/installation/repositories"):
+            return 200, {}, {}
+        login = self.installation["account"]["login"]
+        listed = [{"full_name": f"{login}/{name}"} for name in sorted(self.selected)]
+        return 200, {"total_count": len(listed), "repositories": listed}, {}
+
     def handler(self, request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content) if request.content else None
         path = request.url.path
@@ -152,17 +161,7 @@ class GitHub:
         if request.method == "POST" and path == f"/app/installations/{installation_id}/access_tokens":
             status, answer = self._token(body or {})
             return httpx.Response(status, json=answer)
-        if (
-            request.method == "GET"
-            and path == "/installation/repositories"
-            and (request.method, path) not in self.answers
-        ):
-            # what the installation reaches, as GitHub reports it: the organization's selection on its account
-            login = self.installation["account"]["login"]
-            names = sorted(self.selected)
-            listed = [{"full_name": f"{login}/{name}"} for name in names]
-            return httpx.Response(200, json={"total_count": len(listed), "repositories": listed})
-        status, answer, headers = self.answers.get((request.method, path), (200, {}, {}))
+        status, answer, headers = self.answers.get((request.method, path), self._default(request.method, path))
         if isinstance(answer, bytes):
             return httpx.Response(status, content=answer, headers=headers)
         return httpx.Response(status, json=answer, headers=headers)
