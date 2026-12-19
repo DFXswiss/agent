@@ -62,6 +62,8 @@ AUTHORIZED = (
 pass."""
 INSTALLED_SECONDS = 300.0
 """How long the repositories GitHub reports for the installation are kept before they are read again."""
+INSTALLED_RETRY_SECONDS = 30.0
+"""How soon a failed read of the installation's repositories is tried again."""
 MAX_INSTALLED = 1000
 """The most repositories read of an installation (10 pages of 100); any beyond are in no scope (fail closed)."""
 
@@ -223,6 +225,9 @@ class Scope:
         self._listed: frozenset[str] = frozenset()
         self._installed: frozenset[str] = frozenset()
         self._installed_at: float | None = None
+        """When GitHub last answered which repositories the installation reaches (None: never)."""
+        self._failed_at: float | None = None
+        """When the last read failed (None: the last read answered); the next is due after `INSTALLED_RETRY_SECONDS`."""
 
     def refresh(self, connection: Any) -> frozenset[str]:
         """Read what the organization lists (`AUTHORIZED`, one keyed statement); the scope after it."""
@@ -230,21 +235,35 @@ class Scope:
         self._listed = frozenset(str(row[0]) for row in rows)
         return self.repos
 
+    def _due(self, now: float) -> bool:
+        if self._failed_at is not None:
+            return now - self._failed_at >= INSTALLED_RETRY_SECONDS
+        return self._installed_at is None or now - self._installed_at >= INSTALLED_SECONDS
+
     def refresh_installed(self) -> frozenset[str]:
-        """Ask GitHub again which repositories the installation reaches, at most every `INSTALLED_SECONDS` (never
-        inside a request or a transaction); a failed read keeps the last answer. The scope after it."""
+        """Ask GitHub again which repositories the installation reaches when due (never inside a request or a
+        transaction): `INSTALLED_SECONDS` after its last answer, `INSTALLED_RETRY_SECONDS` after a failed read, which
+        keeps the last answer and is no answer (`known` stays as it was). The scope after it."""
         now = self._clock()
-        if self._source is not None and (self._installed_at is None or now - self._installed_at >= INSTALLED_SECONDS):
-            self._installed_at = now
+        if self._source is not None and self._due(now):
             found = self._source()
-            if found is not None:
-                self._installed = found
+            if found is None:
+                self._failed_at = now
+            else:
+                self._installed, self._installed_at, self._failed_at = found, now, None
         return self.repos
 
     def set_installed(self, repos: frozenset[str]) -> None:
         """Take the installation's repositories as read elsewhere (a caller that read them itself, and tests)."""
         self._installed = frozenset(repo.lower() for repo in repos)
-        self._installed_at = self._clock()
+        self._installed_at, self._failed_at = self._clock(), None
+
+    @property
+    def known(self) -> bool:
+        """Whether GitHub has answered at least once which repositories the installation reaches: before that a
+        repository outside the scope is unknown, not refused (the merge writer then waits instead of ending a
+        request, ADR-1778)."""
+        return self._installed_at is not None
 
     @property
     def repos(self) -> frozenset[str]:

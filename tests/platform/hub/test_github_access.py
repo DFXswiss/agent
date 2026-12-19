@@ -328,8 +328,10 @@ def test_the_merge_writer_acts_only_for_the_organization_and_its_scope(
         with pytest.raises(WriterError) as read:
             merger.merged_at(_pinned(org, repo))
         refusals.add(("read", read.value.code))
-        assert merger.dequeue(_pinned(org, repo)) is False
-    assert refusals == {("refused", "not_found"), ("read", "not_found")}
+        with pytest.raises(WriterError) as out:  # outside a known scope: the executor settles it (ADR-1778)
+            merger.dequeue(_pinned(org, repo))
+        refusals.add(("dequeue", out.value.code))
+    assert refusals == {("refused", "not_found"), ("read", "not_found"), ("dequeue", "not_found")}
     assert len(tokens.asked) == asked  # no token was asked for a refused request
     assert len(seen) == 1
 

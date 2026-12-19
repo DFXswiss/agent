@@ -61,7 +61,9 @@ This replaces the first version of this ADR in the same pull request, which keye
 - The reader reads only the listed rows of the installation's organization that its scope covers; every other row, of the same or another organization, shows `not_configured`.
 - The coordinator's `TASK_PULL` joins a task only to the core pull requests of a repository its own organization lists (`r.org_id = t.org_id`), and `judge_due` reads only for a task whose organization's installation covers the repository.
 - The central builds read a rule's head only when the organization of the rule's task (`TASK_ORGS`, one statement keyed by the task's primary key per pass) holds the installation and its scope covers the repository; any other rule reads exactly what a repository outside the scope reads.
-- The merge writer refuses a request of another organization or outside the scope before any token is asked: the merge `refused` with `not_found`, a read `WriterError` `not_found`, a dequeue unknown (`False`).
+- The merge writer refuses a request of another organization or outside the known scope before any token is asked: the merge `refused` with `not_found`, a read and a dequeue `WriterError` `not_found`; the executor then ends the request `refused` (`not_found`), also one waiting in the merge queue, so it never again takes a place of a pass.
+- Before GitHub has answered once which repositories the installation reaches (`Scope.known`), nothing is refused: the writer raises `scope_unknown`, and the executor puts the request back without an attempt (`writer_unavailable`) or, for one in the merge queue, leaves it waiting behind the others.
+  A failed read of the installation is no answer and is tried again after 30 seconds.
 - The person's merge grant in the request's workgroup ([ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 1) still applies on top: a grant of one workgroup covers no request of another, a person without a grant none.
 
 ### 3. Credentials bound to their hub (`AGENT_HUB_GITHUB_APP_PROVISIONED`)

@@ -70,7 +70,10 @@ _ENQUEUE = (
 )
 _DEQUEUE = "mutation($id: ID!) { dequeuePullRequest(input: {id: $id}) { mergeQueueEntry { id } } }"
 SCOPE_REFUSED = "not_found"
-"""The code of a request outside the organization's scope (`AppWriter.access`, ADR-1778)."""
+"""The code of a request outside the organization's known scope (`AppWriter.access`, ADR-1778): ended for good."""
+SCOPE_UNKNOWN = "scope_unknown"
+"""The code of a request outside the scope while the scope is not known yet (`AppWriter.known`): put back, never
+ended."""
 
 assert TIMEOUT_SECONDS < ANSWER_SECONDS
 
@@ -92,6 +95,7 @@ class AppWriter:
         tokens: TokenSource,
         *,
         access: Callable[[str, str], bool],
+        known: Callable[[], bool] = lambda: True,
         transport: httpx.BaseTransport | None = None,
         api_url: str = API_URL,
     ) -> None:
@@ -101,6 +105,10 @@ class AppWriter:
         (`agent_hub.github_access.Scope.permits`, ADR-1778): a request outside it is refused `not_found` before a
         token is asked - its merge `refused`, its reads `WriterError` - so another organization's repository and one
         outside the scope look alike."""
+        self._known = known
+        """Whether the scope is known (`Scope.known`): GitHub has answered which repositories the installation reaches.
+        Before that a request outside `access` is no refusal: its merge and its reads raise `WriterError`
+        `scope_unknown`, so the executor puts it back and asks again, and ends nothing for good."""
         self._client = httpx.Client(
             base_url=api_url,
             timeout=TIMEOUT_SECONDS,
@@ -163,9 +171,10 @@ class AppWriter:
         return self._access(request.org, request.repo)
 
     def _scoped(self, request: Pinned) -> None:
-        """`WriterError` `not_found` for a request outside the organization's scope (`access`)."""
+        """`WriterError` for a request outside the organization's scope (`access`): `not_found` once the scope is
+        known, `scope_unknown` before (`known`)."""
         if not self._permitted(request):
-            raise WriterError(SCOPE_REFUSED)
+            raise WriterError(SCOPE_REFUSED if self._known() else SCOPE_UNKNOWN)
 
     def merged_at(self, request: Pinned) -> str | None:
         self._scoped(request)
@@ -231,7 +240,11 @@ class AppWriter:
 
     def dequeue(self, request: Pinned) -> bool:
         """Take the pull request out of its base's merge queue; True when it no longer waits there (also when it never
-        did), False when that is not known (the executor then keeps the request alive) - also outside the scope."""
+        did), False when that is not known (the executor then keeps the request alive) - also while the scope is not
+        known. A request outside a known scope raises `WriterError` `not_found`: the hub cannot take it out, and the
+        executor settles it (`executor._out_of_queue`)."""
+        if not self._permitted(request) and self._known():
+            raise WriterError(SCOPE_REFUSED)
         try:
             self._scoped(request)
             pull = self._pull(request)
@@ -248,7 +261,9 @@ class AppWriter:
     # --- the write -------------------------------------------------------------------------------------------------
 
     def merge(self, request: Pinned, method: str) -> Written:
-        if not self._permitted(request):  # outside the organization's scope: refused, nothing asked (ADR-1778)
+        if not self._permitted(request):  # outside the organization's scope: nothing asked (ADR-1778)
+            if not self._known():  # not known yet: no refusal, the executor puts it back unwritten
+                raise WriterError(SCOPE_UNKNOWN)
             return Written("refused", code=SCOPE_REFUSED)
         return self._merge(request, method)
 

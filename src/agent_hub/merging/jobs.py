@@ -68,7 +68,7 @@ def wire(context: Any) -> bool:
         if not installation.writer:  # the record does not make this installation the executor's token source
             return False
         tokens, source = github_access.InstallationTokens(installation, scope), "the organization's installation"
-    writer = AppWriter(tokens, access=scope.permits, api_url=installation.api_url)
+    writer = AppWriter(tokens, access=scope.permits, known=lambda: scope.known, api_url=installation.api_url)
     policy.configure(assessor=policy.current(), writer_=writer)
     _Wired.scope = scope
     LOG.info("merging.execute wired %s", source)
