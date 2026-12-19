@@ -1,7 +1,8 @@
 """The hand-off of a verified webhook delivery to the pull reader (ADR-1137 section 3, "Webhooks").
 
-`post_delivery` (`agent_hub.webhooks.routes`) calls `hand_off_safely` in the transaction that stores the delivery,
-after every check and only for a delivery it stored (never a replay), with the payload it parsed. The payload lives in
+`post_delivery` (`agent_hub.webhooks.routes`) calls `hand_off_safely` in the transaction after the one that stored the
+delivery (that one holds the delivery lock, ADR-1191), after every check and only for a delivery it stored (never a
+replay), with the payload it parsed. The payload lives in
 memory for this call only: the stored delivery keeps its routed fields sealed as ADR-798 A1.3a says, and what the hub
 keeps in the clear lies only in the tables of ADR-1137 section 4. A delivery of a repository that is no listed core
 repository (`hub.core_repo` with `unlisted_at` NULL, matched by its `full_name`) changes nothing.

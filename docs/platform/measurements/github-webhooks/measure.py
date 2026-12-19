@@ -278,9 +278,29 @@ recompute every one of them; in production a head belongs to one pull request. E
 own, and the seeded checks belong to the head of pull request 500, which the measured deliveries name."""
 
 
-def _heads(owner: Any) -> None:
-    for statement in HEADS.split(";"):
+SHARED_HEADS = (
+    "UPDATE hub.core_pull SET head_sha = repeat('b', 40), mergeable_head_sha = repeat('b', 40);"
+    " UPDATE hub.core_check SET head_sha = repeat('b', 40);"
+    " ANALYZE hub.core_pull, hub.core_check"
+)
+"""The read timing seed's heads again (all pull requests of a repository on one head): the harsher case of V50, where
+one check computes the CI of 1,000 pull requests."""
+
+
+def _heads(owner: Any, statements: str = HEADS) -> None:
+    for statement in statements.split(";"):
         owner.execute(statement)
+
+
+def switch_heads(admin_url: str, state: Path, shared: bool) -> None:
+    """Give the prepared database the shared heads of the read timing seed or a head per pull request."""
+    from psycopg.conninfo import conninfo_to_dict
+
+    env = json.loads((state / "env.json").read_text(encoding="utf-8"))
+    name = env["AGENT_HUB_DATABASE"].split("/")[-1].split("?")[0]
+    with psycopg.connect(**{**conninfo_to_dict(admin_url), "dbname": name}, autocommit=True) as admin:
+        _heads(admin, SHARED_HEADS if shared else HEADS)
+    print(f"heads {'shared' if shared else 'own'}: pull request 500 on {head_of(env)}", flush=True)
 
 
 def head_of(env: dict[str, str]) -> str:
@@ -543,6 +563,10 @@ def main() -> None:
     r.add_argument("--state", type=Path, required=True)
     r.add_argument("--out", type=Path, required=True)
     r.add_argument("--runs", type=int, default=RUNS)
+    h = sub.add_parser("heads")
+    h.add_argument("--admin", required=True)
+    h.add_argument("--state", type=Path, required=True)
+    h.add_argument("--shared", action="store_true")
     o = sub.add_parser("report")
     o.add_argument("path", type=Path)
     args = parser.parse_args()
@@ -552,6 +576,8 @@ def main() -> None:
         serve(args.state, args.out)
     elif args.command == "run":
         run(args.state, args.out, args.runs)
+    elif args.command == "heads":
+        switch_heads(args.admin, args.state, args.shared)
     else:
         report(args.path)
 
