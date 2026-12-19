@@ -801,8 +801,10 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Cells over 100 ms: warm, on GitHub's runners in platform-runner run 50408601991 (develop 82805c81, job 155529333199, 2026-12-18): the coordinator's repeated `delivered` 1 of 200 requests, 114.0 ms, its `COMMIT` 105.2 ms in the service's log.
 - On GitHub's runners in release suites run 50334678209 (staging, job timing 3/19, 2026-12-18): the supervision `delivered` 268.1, 365.0 and 200.4 ms, its repetition 278.4, 142.2 and 100.8 ms; on staging run 50105205581 the monitor kind's `delivered` 139.4 and 236.8 ms (below).
 - On a shared 4-core work VM (#1417, below): one `GET /v1/device/notices` of the coordinator's kind 105.8 ms and one request of 2,000 at 100.9 ms.
+- On GitHub's runners in CI run 50440398002 (job 155635530774, head 5da633d of #1633): the kind `pull`'s `held` 155.8 ms and `delivered` 327.5 ms in single requests (below).
 - Until #1734 both routes were partly measured as P4 only, although those requests were over the bound.
 - The supervision and monitor cells are not repaired: no pull request names their cause yet.
+- Repair of the kind `pull`'s `held`, `refused` and repeated `delivered`: #1739 reads the order without the row lock, so they wait for no flush of the write-ahead log (figures below); not measured on CI yet, so the call stays a violation.
 - Cause: the repetition locked the mode's row `FOR UPDATE` before it found the job delivered, so a report that changes nothing wrote a row lock and waited for the flush of a commit of its own.
 - Repair: of the coordinator's repetition only, #1724 (merged 2026-12-19) answers it from the route's read without the lock; on one 4-core work VM durable commits 1 → 0, WAL median 520 → 0 B, statements 13 to 14 → 11 to 12, slowest 27.5 → 5.7 ms (figures below).
 - The repair is not measured on CI yet: the call stays a violation until the job `timing` of `platform-runner` measures it within the bound.
@@ -824,6 +826,10 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Delivered: 4.1, 5.9, 6.4; 4.3, 5.7, 6.6; 4.7, 7.0, 7.6.
 - Delivered again: 3.0, 4.2, 4.4; 3.4, 4.9, 5.0; 3.1, 4.8, 5.0.
 - The monitor notices' timing test on the same VM, base develop 65dd025 and head 78eb7d5, median, p99 and slowest in ms: GET base 3.1, 4.0, 4.1, head 3.2, 3.7, 3.9; delivered base 12.7, 23.0, 23.1, head 17.8, 22.5, 24.5; the head is not slower than the base within the noise of the shared VM.
+- On CI run 50440398002 (job 155635530774, head 5da633d of #1633, which changes none of these routes) the kind `pull` measured held 155.8 ms and delivered 327.5 ms in single requests; the same job's `quiet` took 0.6 s for its `CHECKPOINT`, against 0.1 s on develop run 50440132617 for the same seed.
+- The cause in the code: every outcome of the kind `pull` read its order with the row lock (`FOR UPDATE OF o`), so `held`, `refused` and a repeated `delivered`, which store nothing, got a transaction ID and their commit waited for a flush of the write-ahead log.
+- #1739 reads the order without the lock and takes the row only for the first `delivered`, which reads it again locked before it writes; the answers and the stored rows stay the same.
+- Before and after #1739 (base 23f7b0c), `tests/platform/hub/openpulls/test_openpulls_timing.py` on one 4-core work VM with PostgreSQL 16 on a disk that delays each write by 5 ms, median, p99 and slowest in ms: held 12.4, 21.9, 22.3 → 2.4, 2.7, 3.8; delivered again 12.4, 21.4, 21.4 → 2.4, 2.8, 4.6; delivered 13.2, 22.1, 22.3 → 13.3, 22.4, 23.2 (its one flush stays, it stores the delivery).
 - The head is not slower than the base: its p50 and p95 are equal or lower on every route, its p99 within 1.5 ms; one request of 2,000 at the head (100.9 ms) and one of the coordinator's 1,600 (105.8 ms) went over 100 ms, single requests the base shows just below it (98.4 ms).
 - By the decision of 2026-12-16 in task 01a27f02 ("If the head is not slower than the base within noise, the outliers are the VM"), these single requests are the contention of the shared work VM and no violation.
 - Until #1734 partly measured with the reason that a request over 100 ms was seen on a shared VM; since #1734 such a request makes the call a violation until CI measures it within the bound.
