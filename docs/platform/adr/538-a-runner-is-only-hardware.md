@@ -862,7 +862,7 @@ The formats are 04-crypto.md §4.15f and §4.15g, the endpoints 03-api.md §4.16
 - A record in its own store (`runner.central_ended`) makes that end exactly once across a restart; the end, the result event and the transition are one transaction.
 - Built in `agent_runner.central.execution`; the reconcile step `central_operations` runs it after the protocol's round, only while a valid central certificate names the installation, and by the hold of section 7 step 5 no executor is certified in production.
 - No type is executed yet, and this part names why.
-  The execution of a type through the session device's own executors (reused, never copied, E-67) needs the task owner, whose records alone an operation may open (KONZEPT E-72, ADR-636), from a source the executor trusts; no field of the hub's lists names the owner today.
+  The execution of a type through the session device's own executors (reused, never copied, [E-67](../KONZEPT.md#e-67)) needs the task owner, whose records alone an operation may open ([E-72](../KONZEPT.md#e-72), ADR-636), from a source the executor trusts; no field of the hub's lists names the owner today.
   It also needs the `operation.params` event, whose stored form the kept parameters must equal (04-crypto.md §4.15g), and which binds the workgroup, task and session to the registering device's signature.
   The workspace types further need the archive channel of sessions in both directions (point 3).
   Until those parts follow, the workgroup, task and session of the result event are those of the hub's entry (a hub that names another workgroup gets only a content-free failure written there, which it could record as the operation's end anyway), and a result event names no `connection_of` and no `dedupe_tag`.

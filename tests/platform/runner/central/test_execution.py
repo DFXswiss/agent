@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 import io
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -24,6 +24,7 @@ from agent_runner.central.reconcile import STEPS
 from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.operations.failures import OPERATION_ERROR_CODES
 from agent_runner.orgs.db import session
+from agent_runner.reconcile import wire
 from agent_runner.sync import outbox
 from tests.platform.contracts.harness import Contracts
 from tests.platform.runner.central.test_operations import (
@@ -141,9 +142,10 @@ def test_only_well_formed_entries_with_a_hand_over_are_taken() -> None:
     assert execution.assigned(entry(rig, handover=False, boot_key=None, boot_sig=None)) is None
     assert execution.assigned(entry(rig, state="executing")) is not None
     for broken in ({"state": "succeeded"}, {"state": None}, {"wg_id": "x"}, {"org_id": None}, {"task_id": 7}):
-        with pytest.raises(execution.wire.ResponseInvalid):
+        with pytest.raises(wire.ResponseInvalid):
             execution.assigned(entry(rig, **broken))
-    listed = desired(good, entry(rig, state="failed"), entry(rig, handover=False), "not an object")
+    entries: list[object] = [good, entry(rig, state="failed"), entry(rig, handover=False), "not an object"]
+    listed = {"central": {"api": 3, "operations": entries}}
     assert execution.listed(listed) == [found]
     assert execution.listed({"central": {"api": 3, "operations": "x"}}) == []
     assert execution.listed(None) == []
@@ -234,9 +236,16 @@ def test_a_boot_key_whose_signature_fails_ends_params_invalid(store_dsn: str) ->
 def test_an_upward_transfer_ends_until_the_archive_channel_exists(store_dsn: str) -> None:
     async def body(rig: Rig) -> None:
         snapshot = b"tar of the snapshot"
-        common = {"operation_id": OPERATION, "session_id": SESSION, "size": len(snapshot), "parts": 1}
         for kind, item_kind in (("commit_snapshot", "params"), ("gitstate", "gitstate")):
-            header = handover.transfer_header(direction="up", kind=kind, sha256=handover.digest(snapshot), **common)
+            header = handover.transfer_header(
+                direction="up",
+                kind=kind,
+                operation_id=OPERATION,
+                session_id=SESSION,
+                size=len(snapshot),
+                parts=1,
+                sha256=handover.digest(snapshot),
+            )
             key = handover.seal_key(rig.executor_keys.kem_public(), header, EXECUTOR, handover.new_key())
             transfer = {"transfer": handover.envelope(header, key)}
             if item_kind == "gitstate":
@@ -361,11 +370,15 @@ def test_the_reconcile_step_does_nothing_without_a_certificate(monkeypatch: pyte
     rig = Rig(None)  # nothing reaches the store
     *_, step = STEPS
     assert (step.order, step.name) == (76, "central_operations")
+
+    async def once(context: object, found: Json | None) -> None:
+        await step.run(cast(Any, SimpleNamespace(context=context, desired=found)))
+
     for case in ({"acting": False}, {"sync": False}, {"own": False}):
         context = installed(monkeypatch, rig, **case)
-        asyncio.run(step.run(SimpleNamespace(context=context, desired=desired(entry(rig)))))
-    asyncio.run(step.run(SimpleNamespace(context=object(), desired=None)))
-    asyncio.run(step.run(SimpleNamespace(context=object(), desired=desired(entry(rig), api=2))))
+        asyncio.run(once(context, desired(entry(rig))))
+    asyncio.run(once(object(), None))
+    asyncio.run(once(object(), desired(entry(rig), api=2)))
     assert (rig.hub.calls, rig.items) == ([], [])
 
 
@@ -376,7 +389,7 @@ def test_the_reconcile_step_ends_a_routed_operation_with_the_installations_outbo
         context = installed(monkeypatch, rig)
         assert isinstance(context.log, io.StringIO)
         *_, step = STEPS
-        await step.run(SimpleNamespace(context=context, desired=desired(entry(rig))))
+        await step.run(cast(Any, SimpleNamespace(context=context, desired=desired(entry(rig)))))
         assert ended_with(rig) == ("params_lost", True, execution.PARAMS_LOST)
         assert rig.lines == ["pushed"]  # the pusher of the installation was told
         assert context.log.getvalue() == (

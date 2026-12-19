@@ -202,7 +202,7 @@ class Ended:
 
     async def prune(self, listed: frozenset[str] | None, now: float) -> int:
         """Drop the rows written `KEEP_S` ago or earlier whose operation a whole list no longer names; nothing without
-        a whole list (`operations._operation_ids`)."""
+        a whole list (`operations.operation_ids`)."""
         if listed is None:
             return 0
         async with session(self.pool) as conn:
