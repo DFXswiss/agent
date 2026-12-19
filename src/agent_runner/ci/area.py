@@ -519,6 +519,8 @@ class Area:
     spool: Path | None = None
     """The controller's spool of head archives (`area.json`); None: no checks on this device."""
     clock: Callable[[], float] = time.monotonic
+    tick: Callable[[float], Awaitable[None]] = asyncio.sleep
+    """How the lifetime's bound waits between two looks at `clock` (`lifetime.bounded`, ADR-1849)."""
     poll_s: float = POLL_S
     lost_s: float = LOST_S
     keep_s: float = KEEP_S
@@ -889,7 +891,7 @@ class Area:
             if life is None:
                 await work()
             else:  # the host ends unpacking, job and image copy by `work_until`, whatever the guest does (ADR-1849)
-                done, _ = await lifetime.bounded(work(), life.work_until, self.clock, self.workvms.deps.sleep)
+                done, _ = await lifetime.bounded(work(), life.work_until, self.clock, self.tick)
                 if not done:
                     self.log(f"runner.ci lifetime_reached check_id={found.check_id} workvm_id={vm.id}")
                     if found.state not in FINAL or (found.image_max is not None and found.image is None):
@@ -1111,14 +1113,15 @@ class Area:
             elif found.job_id is not None and life is not None:
                 until = life.finalize_until(self.clock())
                 done, _ = await lifetime.bounded(
-                    self._collect(vm, found, found.job_id, ended), until, self.clock, self.workvms.deps.sleep
+                    self._collect(vm, found, found.job_id, ended), until, self.clock, self.tick
                 )
                 if not done:
                     self.log(f"runner.ci finalize_cut check_id={found.check_id}")
                     found.log = log_reference(found.output_bytes, NOWHERE)
         finally:
             deleted = await self.workvms.delete(vm, reason="ci_ended")
-            if not (deleted or await self.workvms.gone(vm.id)):  # the sweep repeats it (ADR-1849)
+            # with a lifetime only (ADR-1849): the deletion confirmed from the VM's row; the sweep repeats it
+            if life is not None and not (deleted or await self.workvms.gone(vm.id)):
                 self.log(f"runner.alert run_vm_cleanup_pending check_id={found.check_id} workvm_id={vm.id}")
             self._closed(found)
             self.log(

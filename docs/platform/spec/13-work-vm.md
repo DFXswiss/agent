@@ -1381,6 +1381,18 @@ never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
 - Log line `runner.testrun ready run_id= ready_ms= workvm_id=` (the start time of a run VM, A9) and `runner.testrun
   ended run_id= state= exit_code= output_bytes=`.
 
+### 12.2a A run stays on the device of its session (ADR-631, addendum of 2026-12-12)
+A run executes on the device of its session, where its workspace is, and obtains its grant from the central queue (§2).
+It is never handed to another device:
+the hub stores no copy of a workspace, also not encrypted (owner decision of 2026-12-12; ADR-631 section 8 is
+withdrawn).
+The registration names no `workspace_copy` and the hub answers no `handed_to`.
+A `test.run` an older runner of the device marked handed to another device (`handed_to`) or taken from one
+(`handed_in`) ends `failed` (`upstream_error`, retryable) with the reason that the handover was withdrawn - it is never
+run and never waited for.
+The same holds for a CI check (16-ci-runners.md §18.1 step 5):
+it runs on the device whose controller holds its head archive.
+
 ### 12.2b Hard lifetime of a test or CI VM (ADR-1849)
 - The hub names the bound in the device state (`run_vm_lifetime_seconds`, `agent_hub.sessions.run_lifetime`): 5400
   while the switch `run_vm_lifetime` is on, else null; absent (an older hub) or null: nothing of this section applies.
@@ -1407,18 +1419,6 @@ never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   applies; the operation's answer is the only way a session reads it (no route of its own).
 - After a restart the runs still `running` end `error` (`restart`) and their VMs go as before (§12.2); while the
   volume of the slot homes is away that reconciliation is held (HOT-25) and the VM stays until it is back.
-
-### 12.2a A run stays on the device of its session (ADR-631, addendum of 2026-12-12)
-A run executes on the device of its session, where its workspace is, and obtains its grant from the central queue (§2).
-It is never handed to another device:
-the hub stores no copy of a workspace, also not encrypted (owner decision of 2026-12-12; ADR-631 section 8 is
-withdrawn).
-The registration names no `workspace_copy` and the hub answers no `handed_to`.
-A `test.run` an older runner of the device marked handed to another device (`handed_to`) or taken from one
-(`handed_in`) ends `failed` (`upstream_error`, retryable) with the reason that the handover was withdrawn - it is never
-run and never waited for.
-The same holds for a CI check (16-ci-runners.md §18.1 step 5):
-it runs on the device whose controller holds its head archive.
 
 ### 12.3 Logs
 - The hub stores no full log (ADR-080, addendum of 2026-12-12): the complete output of a run, a work VM job, a job on a Mac or a CI check often holds file contents, a copy of code in the sense of the owner's decision.

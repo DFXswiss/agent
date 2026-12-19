@@ -1,4 +1,4 @@
-"""The hard lifetime of a disposable test or CI VM (ADR-1849; 13-work-vm.md section 12.0b).
+"""The hard lifetime of a disposable test or CI VM (ADR-1849; 13-work-vm.md section 12.2b).
 
 The owner fixed one upper bound for the VM of one `test.run` (scope `run`) and the VM of one CI check or central build
 (scope `ci`): 90 minutes, `HARD_CAP_SECONDS`. The hub names it in the device state (`run_vm_lifetime_seconds`,

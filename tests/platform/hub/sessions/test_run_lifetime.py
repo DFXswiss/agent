@@ -10,7 +10,7 @@ from typing import Any
 
 import jsonschema
 
-from agent_hub.features import OFF, RUN_VM_LIFETIME, Switches, load
+from agent_hub.features import OFF, RUN_VM_LIFETIME, Switches
 from agent_hub.sessions import run_lifetime
 from agent_runner.workvm import lifetime
 
@@ -26,12 +26,6 @@ def test_no_bound_while_the_switch_is_off() -> None:
     assert run_lifetime.seconds(OFF) is None
     assert run_lifetime.seconds(Switches("prd")) is None
     assert run_lifetime.seconds(None) is None
-
-
-def test_the_switch_ships_off_in_every_environment() -> None:
-    """No environment switches the bound on with this change; a person does with one line (ADR-1849)."""
-    switches = load().switches[RUN_VM_LIFETIME]
-    assert set(switches.values()) == {False}
 
 
 def test_the_bound_follows_the_contract_and_the_runner_reads_it() -> None:

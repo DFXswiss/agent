@@ -219,6 +219,12 @@ def ctx(params: dict[str, Any]) -> OperationContext:
     return OperationContext(context=None, operation=op, session=session(), params=params, data={}, attempt=1, env="env")
 
 
+async def quick(_seconds: float) -> None:
+    """The bound's wait between two looks at the host clock: a moment of real time that moves no fake time, so only
+    the work (its polls, a stuck step) moves the clock."""
+    await asyncio.sleep(0.001)
+
+
 def bound(vms: WorkVms, host: Host, limit: int | None) -> Runs:
     """The runs of `vms` on the host clock `host`, with the bound `limit` the hub names."""
     vms.deps.monotonic = host
@@ -229,6 +235,7 @@ def bound(vms: WorkVms, host: Host, limit: int | None) -> Runs:
         store=Store(db=vms.deps.db, emit=vms.deps.emit, now=vms.deps.now, log=vms.deps.log),
         poll_seconds=5.0,
         clock=host,
+        tick=quick,
     )
 
 
@@ -336,7 +343,8 @@ def test_the_life_starts_after_the_queue_and_a_later_switch_never_moves_it(world
 
         async def stuck(*_args: Any, **_kwargs: Any) -> None:
             hung.set()
-            await asyncio.Event().wait()  # the transfer never ends
+            while True:  # the transfer never ends while the host's time goes on
+                await host.sleep(5)
 
         vms.check_new = queued  # type: ignore[method-assign]
         vms.push_export = stuck  # type: ignore[method-assign,assignment]
@@ -405,7 +413,8 @@ def test_a_log_that_cannot_be_delivered_never_holds_the_vm(world: World) -> None
         runs = bound(vms, host, HARD_CAP_SECONDS)
 
         async def hanging(_item: dict[str, Any]) -> None:
-            await asyncio.Event().wait()
+            while True:  # the report never ends while the host's time goes on
+                await host.sleep(5)
 
         vms.deps.report_memory = hanging
         return await runs.execute(ctx({"kind": "unit", "command": "pytest -q"}))
@@ -517,10 +526,16 @@ def test_a_ci_check_ends_with_its_vm_s_life(world: World, tmp_path: Path) -> Non
         vms.deps.sleep = host.sleep
         vms.deps.run_lifetime = lambda: MIN_SECONDS
 
+        def waited(found: World) -> None:  # every poll of the job takes one second of the host's time
+            if found.shell_calls and found.shell_calls[-1][1] == "wait":
+                host.now += 1
+
+        world.on_shell = waited
+
         async def enqueue(_item: Any) -> None:
             return None
 
-        area = Area(vms, enqueue, world.logs.append, spool=spool, clock=host, poll_s=0.0)
+        area = Area(vms, enqueue, world.logs.append, spool=spool, clock=host, tick=quick, poll_s=0.0)
         try:
             check_id = (await area.handle("check", request()))["check_id"]
             found = area.checks[check_id]

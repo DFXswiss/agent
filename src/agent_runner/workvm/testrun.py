@@ -326,6 +326,8 @@ class TestRuns:
     spool_keep: int = SPOOL_KEEP
     poll_seconds: float = POLL_SECONDS
     clock: Callable[[], float] = time.monotonic
+    tick: Callable[[float], Awaitable[None]] = asyncio.sleep
+    """How the lifetime's bound waits between two looks at `clock` (`lifetime.bounded`, ADR-1849)."""
     active: dict[str, Active] = field(default_factory=dict)
     locks: dict[str, asyncio.Lock] = field(default_factory=dict)
     reconcile_held: bool = False
@@ -470,7 +472,7 @@ class TestRuns:
             if life is None:
                 await work()
             else:  # the host ends setup and job by `work_until`, whatever the guest does (ADR-1849)
-                done, _ = await lifetime.bounded(work(), life.work_until, self.clock, self.workvms.deps.sleep)
+                done, _ = await lifetime.bounded(work(), life.work_until, self.clock, self.tick)
                 if not done:
                     self.store.log(f"runner.testrun lifetime_reached run_id={run.run_id} workvm_id={vm.id}")
                     if outcome.state is None:
@@ -753,15 +755,16 @@ class TestRuns:
             elif outcome.job_id is not None and life is not None:
                 until = life.finalize_until(self.clock())
                 done, kept = await lifetime.bounded(
-                    self._collect(vm, run, outcome, ended), until, self.clock, self.workvms.deps.sleep
+                    self._collect(vm, run, outcome, ended), until, self.clock, self.tick
                 )
                 if kept is None:
                     self.store.log(f"runner.testrun finalize_cut run_id={run.run_id} done={int(done)}")
                 tail, log = kept if kept is not None else self._mirrored(outcome)
         finally:
             deleted = await self.workvms.delete(vm, reason=reason or "run_ended")
-        confirmed = deleted or await self.workvms.gone(vm.id)
-        if not confirmed:  # the sweep repeats it; never reported as done before it is (ADR-1849)
+        # with a lifetime only (ADR-1849): the deletion confirmed from the VM's row, never reported as done before it is
+        confirmed = life is None or deleted or await self.workvms.gone(vm.id)
+        if not confirmed:  # the sweep repeats it
             self.store.log(f"runner.alert run_vm_cleanup_pending run_id={run.run_id} workvm_id={vm.id}")
         state = str(outcome.state)
         run.result = {
