@@ -532,7 +532,7 @@
 - where: `src/agent_guest/orchestrator.py` `Orchestrator.keys` (366), `ended` (489), `check` (506), `_reload_when_idle` (427), `relay` (457)
 - names: `agent_guest.orchestrator:Orchestrator.keys`, `agent_guest.orchestrator:Orchestrator._reload_when_idle`, `agent_guest.orchestrator:RELOAD_MAX_SECONDS`, `agent_guest.orchestrator:RELAY_WAIT_SECONDS`, `agent_guest.orchestrator:RUNNING_STATES`, `agent_guest.orchestrator:PAUSED_STATES`, `agent_guest.orchestrator:STATE_MAX_BYTES`
 - kind: admit, local-state, schedule
-- decides: one orchestrator per VM, only for a running main session; that a stale record of another session is ended on the spot; when the agent is reloaded with the second tool server (once idle, for at most 24 h).
+- decides: one orchestrator per VM, only for a running main session (also one resumed and waiting in its terminal after a wake without input); that a stale record of another session is ended on the spot; when the agent is reloaded with the second tool server (once between turns, for at most 24 h).
 - inputs: the guest's session states, the record in `guest_meta`.
 - hub knows today: the pairing (the hub keeps the hosted orchestrator of a suspended session, per the docstring); not the guest's decision to delete the key.
 - two devices differ: the guest deletes the key although the hub still counts the pairing as live (or the reverse); the person must pair again.

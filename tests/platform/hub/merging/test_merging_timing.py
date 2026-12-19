@@ -2,7 +2,8 @@
 each call within 100 ms in the hub's process, on a real PostgreSQL, over the core pull requests' own timing volume
 (`tests/platform/hub/pulls/routes/test_pulls_read_timing.py`: 50 repositories with 1,000 pull requests each, about
 303,000 task links) plus 1,000 pull requests of `dfxswiss/agent` linked to the measured task, 100,401 rows of
-`hub.merge_request` (98,000 ended ones of other workgroups, 1,901 ended and 500 live ones of the measured workgroup) and
+`hub.merge_request` (98,000 ended ones of other workgroups, 1,901 ended ones - refused, each with the 20 blockers a
+request keeps at most, ADR-1822 - and 500 live ones of the measured workgroup) and
 10,298 rows of `hub.merge_grant` (10,000 of other workgroups, 100 revoked and 198 open ones of the measured workgroup,
 two below `grants.MAX_OPEN` with the measured person's own grant); 500 live requests are the list's cap.
 
@@ -64,9 +65,13 @@ INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, 
 SELECT {V7}, {V7}, {V7}, 'dfxswiss/app', n, 'develop', repeat('a', 40), 'user', {V7}, 'api', {V7}, 'v1',
   'other-key-' || n, 'merged', repeat('c', 40), %(now)s, %(now)s, %(now)s FROM generate_series(1, 98000) n;
 INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, origin, grant_id,
-  policy_version, idempotency_key, state, reason, created_at, updated_at, ended_at)
+  policy_version, idempotency_key, state, reason, blockers, created_at, updated_at, ended_at)
 SELECT {V7}, %(org)s, %(wg)s, 'dfxswiss/backend', n, 'develop', repeat('a', 40), 'user', %(admin)s, 'api', {V7}, 'v1',
-  'ended-key-' || n, 'refused', 'stale_head', %(now)s, %(now)s, %(now)s FROM generate_series(1, 1901) n;
+  'ended-key-' || n, 'refused', 'assessment_failed',
+  ARRAY['draft', 'review1', 'review2', 'checks', 'not_mergeable', 'changes_requested', 'pr_text', 'merge_criteria',
+  'protected_path', 'merge_method', 'approvals', 'named_checks', 'quiet_time', 'guard', 'migrations', 'fork',
+  'draft_hold', 'base_not_allowed', 'release_base', 'closed'],
+  %(now)s, %(now)s, %(now)s FROM generate_series(1, 1901) n;
 INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, origin, grant_id,
   policy_version, idempotency_key, state, created_at, updated_at)
 SELECT {V7}, %(org)s, %(wg)s, 'dfxswiss/front-api', n, 'develop', repeat('a', 40), 'user', %(admin)s, 'api', {V7},
@@ -271,6 +276,10 @@ INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, 
   policy_version, idempotency_key, state, created_at, updated_at)
 VALUES (%(measured)s, %(org)s, %(wg)s, 'dfxswiss/agent', 500, 'develop', repeat('b', 40), 'user', %(admin)s, 'api',
   %(measured)s, 'v1', 'measured-key', 'queued', %(now)s, %(now)s);
+INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, origin, grant_id,
+  policy_version, idempotency_key, state, lease_until, claim_id, created_at, updated_at)
+VALUES (%(running)s, %(org)s, %(wg)s, 'dfxswiss/agent', 501, 'b-running', repeat('b', 40), 'user', %(admin)s, 'api',
+  %(running)s, 'v1', 'running-key', 'running', %(now)s, %(running)s, %(now)s, %(now)s);
 INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,
   source_read_at, merge_sha)
 SELECT p.repo_id, p.number, p.org_id, p.head_sha, p.base, '{{"open": true}}'::jsonb, true, %(now)s, %(now)s,
@@ -289,6 +298,13 @@ ANALYZE hub.core_check
 request the assessor's read is measured on, the hub's facts of the 1,000 pull requests of `dfxswiss/agent` and 20,000
 check runs (60 of the measured head)."""
 MEASURED_REQUEST = "01a28a0c-0000-7000-8000-0000000005aa"
+RUNNING_REQUEST = "01a28f29-0000-7000-8000-0000000005ab"
+"""A running request (its claim ID is its own ID): the executor's refusal with every blocker is measured on it
+(ADR-1822)."""
+BLOCKERS = ["draft", "review1", "review2", "checks", "not_mergeable", "changes_requested", "pr_text", "merge_criteria",
+            "protected_path", "merge_method", "approvals", "named_checks", "quiet_time", "guard", "migrations", "fork",
+            "draft_hold", "base_not_allowed", "release_base", "closed"]  # fmt: skip
+"""The most blockers a request keeps (`requests.BLOCKERS_MAX`)."""
 JOB_CALLS = 50
 
 
@@ -308,6 +324,7 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
     hub, scene_ = checkpoints.outbox.hub, checkpoints.scene
     values = {"org": str(scene_.org), "wg": str(scene_.wg), "admin": scene_.admin.id, "now": hub.clock()}
     values["measured"] = MEASURED_REQUEST
+    values["running"] = RUNNING_REQUEST
     for statement in JOB_VOLUME.split(";"):
         owner.execute(statement, values if "%(" in statement else None)
     quiet(migrated_db, *SEEDED, "hub.core_pull_facts", "hub.core_check")
@@ -332,6 +349,11 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
             {"org": org, "repo": "dfxswiss/wallet-api", "base": "b-7", "recheck": now},
         ),
         "mergepolicy.engine._ROW": (merge_engine._ROW, (MEASURED_REQUEST,)),
+        # the refusal of a running request with every blocker it may keep (ADR-1822), rolled back after each call
+        "executor._end (refused, 20 blockers)": (
+            executor._UPDATE.format(sets=executor.END_SETS),
+            ("refused", "assessment_failed", BLOCKERS, now, now, RUNNING_REQUEST, RUNNING_REQUEST),
+        ),
         # the device report's read of auto-merge's hand-over (ADR-1660 section 3): the executor's request of an
         # attempt by its key
         "automerge.store._EXECUTED": (automerge_store._EXECUTED, (scene_.wg, "auto-" + str(uuid7()))),

@@ -1235,10 +1235,17 @@ The tools of the MCP server
    members, devices, whiteboards, billing and every other command of the guide; the hub checks your user's rights as
    for your user's own agent and audits each request as made by your agent.
    Do it yourself instead of telling your user to click.
+   On your user's order to merge you tell the hub to merge (ADR-1822): `pr merge <owner>/<name>#<n>` for one pull
+   request, `pr merge --all --repo <owner>/<name>` for every ready one of a repository; the hub checks every condition
+   at the current head and merges, never into `staging` or `main`, and you pass on its answer - the merge commit,
+   one line per blocker, `pending`, `unclear` (a request may exist: check `merge list`), or `cancelled` or `failed`
+   with the hub's reason; a refusal for lack of
+   rights (`no_grant`) is for your user's merge manager to settle.
    Only the steps that stay with the person are refused (`not_in_session`): the passkey, the account's security, the
    person's approvals and the laptop bridge; tell your user which step is theirs.
    Everything else is forbidden to you and refused by the platform: every other operation (GitHub writes, comments,
-   merges, review verdicts, work VMs, test runs, scans, mail, `dfx.debug`, `loki.query`, `web.request`, `host.exec`,
+   merges of your own (`github.merge`), review verdicts, work VMs, test runs, scans, mail, `dfx.debug`, `loki.query`,
+   `web.request`, `host.exec`,
    `host.file`, `host.applescript`, `host.browser.*`, subagents, questions as
    operations), writing files, typing, clicking, downloading or uploading in the browser.
 5. A new directive of the user becomes a task at once: you capture it on agent.dfx.swiss and instruct it with the

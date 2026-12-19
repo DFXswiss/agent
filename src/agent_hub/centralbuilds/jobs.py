@@ -26,6 +26,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
 from agent_hub.pulls.reader import app_of as reader_app_of
+from agent_hub.scheduler import settings
 from agent_hub.stream.publish import hint
 
 LOG = logging.getLogger("agent_hub.centralbuilds")
@@ -93,6 +94,7 @@ def run(context: Any) -> int:
     root = context.config.platform_root_key
     if root is None:
         return 0
+    settings.bind(context.config)  # the refusal hold of this pass is the configured one (`store.refusal_hold`)
     with transaction(context.pool) as connection:
         rules = store.to_read(connection)
     if not rules:

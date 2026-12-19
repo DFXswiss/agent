@@ -83,7 +83,9 @@ Nor of [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) and
 - The rights of a workgroup and of a person - who may order a merge (ADR-1433), which task acts on which pull request (ADR-1661) - are checked in the hub by the calling component before it asks; the provider is the last gate, for the organization, the installation, the repository and the operation.
 - A permission the installation does not grant at the operation's level is refused (`permission_missing`), never silently narrowed.
 - The ten operations are:
-  - `pulls.read` (reader): metadata, contents, pull requests, checks, statuses and actions at read, GraphQL queries without mutations.
+  - `pulls.read` (reader): metadata, contents, pull requests, checks, statuses, actions and issues at read, GraphQL queries without mutations.
+    Issues at read serves the reconciliation's count of open issues (ADR-1137 section 3); GitHub refuses that count of a private repository without it, and the refusal nulls the whole repository of the answer.
+    The reader App of ADR-1137 held it; the first catalogue of this operation left it out, so every private core repository read `forbidden` until #1820 restored it.
   - `merge.read` (writer, protected): metadata and pull requests at read, the merge writer's reads of a pull request and of the merge queue.
   - `merge` and `merge.workflows` (writer, protected): contents and pull requests at write, and workflows at write only for a merge that changes `.github/workflows/`.
   - `status.hub`, `actions.dispatch`, `actions.runs`, `pull.comment` and `pull.lifecycle` (coordinator): exactly the writes of ADR-1661 - the status `agent/hub`, the dispatch of light workflows, cancel and re-run, a comment, and ready or draft.
@@ -110,7 +112,7 @@ Nor of [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) and
 - The production hub signs with a private key generated for that hub alone on the App's settings page; GitHub keeps several active keys per App, each revocable on its own.
 - No existing key is copied, exported or repurposed: not the company record's key (ADR-871 section 1, sealed to its devices), not the copy of the CI controller on its pool devices, not the reader App's key and not a device's key.
 - The key reaches the hub only from the per-device secrets socket (`AGENT_HUB_DFX_APP_KEY_SOCKET`, `agent_hub.dfx_app.socket_key`), into process memory only; the start refuses `AGENT_HUB_DFX_APP_KEY` in the environment, so no plaintext copy and no fallback exist.
-- A key equal to the reader's key (`AGENT_HUB_GITHUB_APP_KEY`) is refused when the job builds the provider (`key_reused`); the hub starts all the same and stays fail-closed.
+- The hub refuses to start with the reader App's settings (`AGENT_HUB_GITHUB_APP_*`) next to `AGENT_HUB_DFX_APP_KEY_SOCKET` (no parallel credentials, `agent_hub.dfx_app.credentials`), so the reader's key is never configured beside the socket; the job's build still refuses a key equal to the reader's key (`key_reused`) as a second guard, which a started hub never reaches.
 - A key reaches the production hub only through the existing attested per-device age and YubiKey process, sealed to that host; it never enters a repository, a log, a prompt, a chat, a patch or a deployment example.
 - The hub's log names a key only by its fingerprint (`SHA256:...`, as the App's page shows it), recorded with the host it was made for.
 - No raw token reaches a client of the provider (a `ScopedClient` has no attribute, repr or error with a token); the merge executor's writer alone takes a token of its scope (section 4), and no token reaches a device, a session, a work VM or the Agent API.

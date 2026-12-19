@@ -209,12 +209,15 @@ describe('device list', () => {
     });
     mount(w, at, `/o/${w.org}/devices`);
     await waitFor(() => expect(within(item(w.others.dev1.id)).getByTestId('devices.item.runner-below')).toBeVisible());
+    // the one badge of the device lists and the platform overview (`RunnerBelow.tsx`)
     const known = within(item(w.others.dev1.id)).getByTestId('devices.item.runner-below');
-    expect(known).toHaveTextContent('Runner below the minimum version (runs 1, needs 2)');
+    expect(known).toHaveTextContent(/^OutdatedRunner 1, minimum version 2 – gets no new work$/);
     expect(known.dataset.running).toBe('1');
     expect(known.dataset.expected).toBe('2');
+    expect(within(known).getByTestId('devices.item.runner-below.state')).toHaveAttribute('data-tone', 'bad');
+    // no valid version reported (none, or one out of form): unknown, never "an older runner"
     expect(within(item(w.others.dev2.id)).getByTestId('devices.item.runner-below')).toHaveTextContent(
-      'runs an older runner, needs 2',
+      /^OutdatedRunner version unknown, minimum version 2 – gets no new work$/,
     );
   });
 
@@ -229,8 +232,12 @@ describe('device list', () => {
 
   it('names the minimum runner version in German', () => {
     const i18n = createI18n('de');
-    expect(i18n.t('device-card.runner-below', { running: '1', expected: '2' })).toBe(
-      'Runner unter der Mindestversion (läuft 1, braucht 2) – bekommt keine neuen Aufträge',
+    expect(i18n.t('device-card.runner-below')).toBe('Veraltet');
+    expect(i18n.t('device-card.runner-below.detail', { running: '1', expected: '2' })).toBe(
+      'Runner 1, Mindestversion 2 – bekommt keine neuen Aufträge',
+    );
+    expect(i18n.t('device-card.runner-below.unknown', { expected: '2' })).toBe(
+      'Runner-Version unbekannt, Mindestversion 2 – bekommt keine neuen Aufträge',
     );
   });
 

@@ -60,6 +60,9 @@ class Assessment:
     policy_version: str | None
     method: str | None = None
     reasons: tuple[str, ...] = ()
+    blockers: tuple[str, ...] = ()
+    """Every condition that blocks the head, in the order of the assessment (ADR-1822): the request keeps them when it
+    is refused, so a person sees each one; empty for an assessor that names only `reasons`."""
 
 
 @dataclass(frozen=True)
@@ -101,8 +104,9 @@ def writable_orgs(writer: Writer) -> frozenset[str] | None:
 
 
 class TokenUnavailable(Exception):
-    """The shared credential provider gave no token for the asked scope: its `code` (for example `unconfigured`,
-    `identity_mismatch`, `scope_refused`, `repository_refused`, `throttled`, `unreachable`), never a token or a key."""
+    """The shared credential provider gave no token for the asked scope: its `code` (for example `not_configured`,
+    `identity_mismatch`, `scope_refused`, `repo_outside_account`, `repo_outside_scope`, `throttled`, `unreachable`),
+    never a token or a key."""
 
     def __init__(self, code: str) -> None:
         super().__init__(code)
