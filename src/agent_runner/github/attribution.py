@@ -13,9 +13,10 @@ The guard compares an address with an entry as a whole (`fullmatch`), so an entr
 alone. Stricter than needed is safe here: an extra match only flags attribution of AI.
 
 **Merged** (`merged`): a variable the gate can read is added to the trusted lists, key by key, without duplicates (an
-entry is a duplicate only where a kept entry matches it as a whole as the guard's `re` does, ignoring case). A variable that is not valid for the guard, or a union that
-exceeds the guard's limits, is handed to the guard as it is, which then refuses every assessment with its own reason:
-nothing of a readable variable is dropped silently, and nothing passes on a pattern source the guard refuses.
+entry is a duplicate only where a kept entry matches it as a whole as the guard's `re` does, ignoring case). A
+variable that is not valid for the guard, or a union that exceeds the guard's limits, is handed to the guard as it
+is, which then refuses every assessment with its own reason: nothing of a readable variable is dropped silently, and
+nothing passes on a pattern source the guard refuses.
 
 **Unverifiable** (`unverified`, `acknowledged`): a variable that may exist but cannot be read (403, 401) is no absent
 variable. The gate then fails closed with the reason `Patterns.unverifiable`, unless the approval policy records that

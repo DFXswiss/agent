@@ -90,9 +90,12 @@ def test_an_entry_the_guard_matches_otherwise_than_casefold_is_never_dropped() -
     assert data["noreply_emails"][-1] == f"noreply@{ligature}.ai"
     alone = a38_guard.parse_attribution_patterns(variable)
     merged = a38_guard.parse_attribution_patterns(attribution.merged(variable).value)
-    text = f"by {ligature} here"
-    assert a38_guard.find_tool_attribution(text, source="body", patterns=alone)
-    assert a38_guard.find_tool_attribution(text, source="body", patterns=merged)
+    trusted = a38_guard.parse_attribution_patterns(attribution.TRUSTED_PATTERNS.value)
+    text = f"Co-Authored-By: {ligature} <bot@example.com>"
+    assert not a38_guard.find_tool_attribution(text, source="PR body", patterns=trusted)  # only the variable's rule
+    assert a38_guard.find_tool_attribution(text, source="PR body", patterns=alone)
+    assert a38_guard.find_tool_attribution(text, source="PR body", patterns=merged)
+    assert a38_guard.find_tool_attribution(ligature, source="commit author", patterns=merged)
 
 
 @pytest.mark.parametrize(
