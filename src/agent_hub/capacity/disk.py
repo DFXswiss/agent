@@ -26,6 +26,7 @@ the device can give one VM: no wait helps). Nothing here reads the database.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Literal
 
 from agent_hub.scheduler.core import Capacity
@@ -47,18 +48,78 @@ LATER: Fit = "later"
 NEVER: Fit = "never"
 
 
+CONTAINER_FREE = "disk_container_free_mib"
+CONTAINER_GROWTH = "disk_container_growth_mib"
+WORK_FREE = "disk_work_free_mib"
+WORK_GROWTH = "disk_work_growth_mib"
+MEASURED = (CONTAINER_FREE, CONTAINER_GROWTH, WORK_FREE, WORK_GROWTH)
+"""The measured disk figures of a heartbeat (contracts/changes/DISK-MEASURED.md, `agent_runner.vm.diskfit`): free space
+and the growth the disks may still take, per volume; the hub alone computes a room from them (`binding_room_mib`)."""
+HEADROOM_MIB = 0
+"""Safety headroom the hub keeps on top of what is measured (owner review of 2026-12-19 on #1855): none. The measured
+free space already excludes everything the host holds - macOS, images, stores and the written blocks of every VM - so
+the former `HOST_DISK_RESERVE_GIB` of 40 GiB, which stood for exactly those, is not subtracted again; a genuinely
+additional headroom is a policy of the hub and is set here, never on a device."""
+
+
+def binding_room_mib(
+    figures: Mapping[str, int], *, work: bool, reserved_container_mib: int = 0, reserved_work_mib: int = 0
+) -> int | None:
+    """The disk a new VM may still be promised on the device, from its measured figures, the hub's own reservations
+    not yet in them and `HEADROOM_MIB`; None for a device that reports none of them (a runner before
+    DISK-MEASURED.md).
+
+    Per volume: the container's free space less the growth of every disk and every reservation; for a VM on the work
+    volume (`work`) while that volume has a limit of its own, also the work volume's free space less only the growth
+    and the reservations that land on it - a session disk outside the work volume is charged to the container alone,
+    and no volume is credited with what another one would give back. The smaller of them binds."""
+    if CONTAINER_FREE not in figures:
+        return None
+    rooms = [figures[CONTAINER_FREE] - figures.get(CONTAINER_GROWTH, 0) - reserved_container_mib]
+    if work and WORK_FREE in figures:
+        rooms.append(figures[WORK_FREE] - figures.get(WORK_GROWTH, 0) - reserved_work_mib)
+    return min(rooms) - HEADROOM_MIB
+
+
+def judge_measured(
+    figures: Mapping[str, int],
+    need: int,
+    *,
+    work: bool,
+    reserved_container_mib: int = 0,
+    reserved_work_mib: int = 0,
+) -> Fit | None:
+    """`FITS` when the need (MiB, at least the clone base) fits the binding room now, else `LATER`; None for a device
+    without measured figures (`judge` then decides as before). Never `NEVER` from these figures alone: what ends on a
+    device frees its disk, so only `MAX` can say that a size never fits."""
+    room = binding_room_mib(
+        figures, work=work, reserved_container_mib=reserved_container_mib, reserved_work_mib=reserved_work_mib
+    )
+    if room is None:
+        return None
+    need = max(need, figures.get(BASE, 0))
+    return FITS if need <= room else LATER
+
+
 def need_mib(cpus: int, vm_class: str) -> int:
     """The disk of a work VM of `cpus` cores of the class in MiB."""
     return disk_gib(cpus, vm_class) * 1024
 
 
-def judge(capacity: Capacity, need: int) -> Fit:
-    """Whether a device with `capacity` holds the disk `need` (MiB) of one work VM (module docstring)."""
+def judge(capacity: Capacity, need: int, *, reserved_mib: int = 0) -> Fit:
+    """Whether a device with `capacity` holds the disk `need` (MiB) of one work VM (module docstring); a device that
+    reports the measured figures is judged by them (`judge_measured`, DISK-MEASURED.md), with `reserved_mib` the
+    disk the hub granted on it since they were measured."""
     figures = capacity.optional
     # a clone never has less disk than its base (Lima does not shrink a disk): the runner reserves the larger
     need = max(need, figures.get(BASE, 0))
     if MAX in figures and need > figures[MAX]:
         return NEVER
+    measured = judge_measured(
+        figures, need, work=True, reserved_container_mib=reserved_mib, reserved_work_mib=reserved_mib
+    )
+    if measured is not None:
+        return measured
     if ROOM not in figures:
         return FITS
     room = figures[ROOM] + figures.get(RECLAIM, 0)

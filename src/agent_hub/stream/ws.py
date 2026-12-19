@@ -77,6 +77,10 @@ OPTIONAL_CAPACITY_KEYS = frozenset(
         "workvm_disk_pool_mib",
         "workvm_disk_max_mib",
         "workvm_disk_base_mib",
+        "disk_container_free_mib",
+        "disk_container_growth_mib",
+        "disk_work_free_mib",
+        "disk_work_growth_mib",
         *LOAD_KEYS,
     }
 )

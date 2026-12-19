@@ -1,25 +1,27 @@
-"""The disk figures of a device as measured, for the hub to judge every VM start by (owner order of 2026-12-19, #1855;
-rule E-76: the device measures and reports, the hub alone decides).
+"""The disk of a device as measured, for the hub to judge every VM start by (owner order of 2026-12-19, #1855; rule
+E-76: the device measures and reports, the hub alone decides).
 
-Production 2026-12-19: the six M6 devices (APFS container 228.225 GiB) had only 110.2 to 133.4 GiB really free, and even
-that plus all the disk of their VMs was 165.8 to 174.8 GiB - while the former model (volume less 40 GiB less the nominal
-disks) promised 188 GiB, and some of them already held 180 GiB of sparse disks. A promise must come from what is there.
+Production 2026-12-19: the six M6 devices (APFS container 228.225 GiB) had only 110.2 to 133.4 GiB really free, while
+the former model (volume size less 40 GiB less the nominal disks) promised 188 GiB. A promise must come from what is
+there.
 
-The figures, for every class of device, from three measurements:
+The device reports measurements only, per volume, never a room or a reserve of its own:
 
-- `free_gib`: the free space of the VM storage now (the smaller of the container of the agent account's Lima home and
-  of the work volume, which also shows a quota of that volume as its real limit until the volume is migrated);
-- every disk of every VM that is not deleted (`Disk`): its nominal size (what it may grow to), what it holds on the
-  volume now (`allocated_gib`) and the part of that shared with its clone base (`shared_gib`: an APFS clone shares the
-  blocks of its base until it writes them, so those blocks are counted once, with the base);
-- the host reserve (`reserve_gib`, the physical safety of the host: macOS, its updates, the runner's own files).
+- the free bytes of the APFS container of the VM storage (`container_free`): measured free space, so everything the host
+  already holds - macOS, images, the runner's store, every VM's written blocks - is already out of it; nothing of that
+  is subtracted again;
+- the free bytes of the work volume (`work_free`) while it is a volume of its own with a limit of its own (a legacy
+  APFS quota until the volume is migrated): None once the work VMs' disks lie on the container without a limit;
+- of every VM disk that is not deleted, what it may still take (`Disk.growth`), summed per volume: once for the
+  container (every disk lies in it) and once more for the work volume (the disks that lie on it). A disk takes at most
+  its nominal size; what it already wrote is out of the free space, but only blocks it holds on its own. APFS shares the
+  blocks of a clone with its base until the clone writes them, and the allocated blocks of a file do not tell which of
+  them are its own - so while that is not known (`private_known` false) the whole nominal size counts as growth: never
+  a promise of blocks a disk may still claim.
 
-`growth_gib` is what the disks may still take: each disk's nominal size less what it holds privately, counted exactly
-once per disk; a disk that was not measured counts with its whole nominal size, so nothing is promised that a disk may
-still take. `room_gib` is what a new VM may still be promised now: the free space less the reserve, less that growth,
-less the disk of the starts in flight that no row shows yet. `most_gib` is the most one VM could ever get here: the free
-space and the private disk of every VM, less the reserve. Nothing here decides: the hub compares a start's disk (15 GiB
-per core, or the larger clone base it is cloned from) with these figures.
+Bytes are exact; the reported MiB round free space down and growth up, so no rounding promises a byte that is not
+there. The hub computes the binding room per volume from these figures and its own reservations and headroom
+(`agent_hub.capacity.disk`).
 """
 
 from __future__ import annotations
@@ -27,46 +29,69 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 
+MIB = 1024 * 1024
+
 
 @dataclass(frozen=True)
 class Disk:
     """One VM disk that is not deleted (module docstring)."""
 
-    nominal_gib: int
+    nominal_bytes: int
     """The size it may grow to (its virtual size)."""
-    allocated_gib: int | None
-    """What it holds on the volume now; None: not measured."""
-    shared_gib: int = 0
-    """Of `allocated_gib`, the blocks it still shares with its clone base (counted with the base)."""
+    allocated_bytes: int | None
+    """The blocks allocated to it now; None: not measured."""
+    work_volume: bool
+    """It lies on the work volume (a work, test, CI or browser VM or a pool entry of the work VMs); false: in the
+    container outside it (a session VM)."""
+    private_known: bool = False
+    """`allocated_bytes` are blocks of this disk alone (no shared clone blocks): only then are they deducted."""
 
     @property
-    def private_gib(self) -> int:
-        """What it holds on its own (0 when not measured)."""
-        if self.allocated_gib is None:
-            return 0
-        return max(self.allocated_gib - self.shared_gib, 0)
-
-    @property
-    def growth_gib(self) -> int:
-        """What it may still take: its nominal size less what it holds on its own."""
-        return max(self.nominal_gib - self.private_gib, 0)
+    def growth_bytes(self) -> int:
+        """What it may still take on its volume (module docstring)."""
+        own = self.allocated_bytes if self.private_known and self.allocated_bytes is not None else 0
+        return max(self.nominal_bytes - own, 0)
 
 
-def growth_gib(disks: Iterable[Disk]) -> int:
-    """What the disks may still take, each counted once (module docstring)."""
-    return sum(disk.growth_gib for disk in disks)
+@dataclass(frozen=True)
+class Figures:
+    """The disk figures of one heartbeat (MiB; free rounded down, growth rounded up)."""
+
+    container_free_mib: int
+    container_growth_mib: int
+    work_free_mib: int | None
+    work_growth_mib: int
+
+    def heartbeat(self) -> dict[str, int]:
+        """The heartbeat's capacity keys (contracts/changes/DISK-MEASURED.md); the work volume's only while it has
+        a limit of its own."""
+        found = {
+            "disk_container_free_mib": self.container_free_mib,
+            "disk_container_growth_mib": self.container_growth_mib,
+        }
+        if self.work_free_mib is not None:
+            found |= {"disk_work_free_mib": self.work_free_mib, "disk_work_growth_mib": self.work_growth_mib}
+        return found
 
 
-def room_gib(free_gib: int | None, reserve_gib: int, disks: Iterable[Disk], in_flight_gib: int = 0) -> int | None:
-    """What a new VM may still be promised now (module docstring); negative when more is promised than there is; None
-    when the free space is not known."""
-    if free_gib is None:
+def _down(value: int) -> int:
+    return max(value, 0) // MIB
+
+
+def _up(value: int) -> int:
+    return -(-max(value, 0) // MIB)
+
+
+def figures(container_free: int | None, work_free: int | None, disks: Iterable[Disk]) -> Figures | None:
+    """The figures of the module docstring from measured bytes; None when the container's free space is not known (the
+    device then reports none of these figures, like a runner before them)."""
+    if container_free is None:
         return None
-    return free_gib - reserve_gib - growth_gib(disks) - in_flight_gib
-
-
-def most_gib(free_gib: int | None, reserve_gib: int, disks: Iterable[Disk]) -> int | None:
-    """The most disk one VM could ever get on the device (module docstring); None when the free space is not known."""
-    if free_gib is None:
-        return None
-    return free_gib + sum(disk.private_gib for disk in disks) - reserve_gib
+    every = list(disks)
+    on_work = [disk for disk in every if disk.work_volume]
+    return Figures(
+        container_free_mib=_down(container_free),
+        container_growth_mib=_up(sum(disk.growth_bytes for disk in every)),
+        work_free_mib=None if work_free is None else _down(work_free),
+        work_growth_mib=_up(sum(disk.growth_bytes for disk in on_work)),
+    )

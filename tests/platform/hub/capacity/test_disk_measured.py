@@ -1,0 +1,83 @@
+"""The hub's room from a device's measured disk figures (`agent_hub.capacity.disk.binding_room_mib`, `judge_measured`;
+contracts/changes/DISK-MEASURED.md, #1855), with the figures of the platform's runners of 2026-12-19 and the review of
+#1855: what the host holds is already out of the measured free space and is never subtracted again, a legacy capped
+work volume binds only by what lands on it, and the last 15 GiB of a device are usable."""
+
+from __future__ import annotations
+
+import pytest
+
+from agent_hub.capacity import disk
+
+GIB = 1024
+
+
+def measured(container: int, growth: int, work: tuple[int, int] | None = None, base: int = 0) -> dict[str, int]:
+    found = {disk.CONTAINER_FREE: container * GIB, disk.CONTAINER_GROWTH: growth * GIB}
+    if work is not None:
+        found |= {disk.WORK_FREE: work[0] * GIB, disk.WORK_GROWTH: work[1] * GIB}
+    if base:
+        found[disk.BASE] = base * GIB
+    return found
+
+
+def test_occupied_host_bytes_are_not_subtracted_again() -> None:
+    """An M6 of 2026-12-19: 110 GiB really free after macOS, images, stores and the VMs' written blocks. The room is
+    those 110 GiB less what the disks may still take - not 228 GiB less 40 GiB less the nominal disks (the former
+    188 GiB), and no 40 GiB on top of the measurement."""
+    assert disk.binding_room_mib(measured(110, 0), work=True) == 110 * GIB
+    assert disk.binding_room_mib(measured(110, 60), work=True) == 50 * GIB
+    assert disk.HEADROOM_MIB == 0
+
+
+def test_the_last_15_gib_are_usable() -> None:
+    figures = measured(15, 0)
+    assert disk.judge_measured(figures, 15 * GIB, work=True) == disk.FITS
+    assert disk.judge_measured(figures, 15 * GIB + 1, work=True) == disk.LATER
+
+
+def test_a_session_disk_outside_the_legacy_work_volume_is_charged_to_the_container_alone() -> None:
+    """dfx02 before its migration: the container has 357 GiB free, a session VM outside the work volume may still
+    take 40 GiB, the two work VMs (50 GiB nominal each) may take 100 GiB on the work volume, whose quota leaves 85 GiB.
+    The work volume binds a work VM by its own figures (85 - 100 < 0); a session VM, which lands in the container, is
+    bound by the container alone (357 - 140)."""
+    figures = measured(357, 40 + 100, work=(85, 100))
+    assert disk.binding_room_mib(figures, work=True) == -15 * GIB
+    assert disk.binding_room_mib(figures, work=False) == 217 * GIB
+    assert disk.judge_measured(figures, 60 * GIB, work=True) == disk.LATER
+
+
+def test_the_2_x_50_gib_case_admits_a_third_start_once_the_volume_is_migrated() -> None:
+    """After the migration the work VMs' disks lie in the container without a limit of their own: the third start of 4
+    cores (60 GiB) fits by the container's figures (357 - 140 = 217 GiB)."""
+    figures = measured(357, 140)
+    assert disk.judge_measured(figures, 60 * GIB, work=True) == disk.FITS
+
+
+def test_reservations_of_grants_not_yet_measured_count_once_per_volume() -> None:
+    """Two concurrent grants of 60 GiB on a device with 100 GiB of room: the first is reserved before the second is
+    judged, so the second waits - no double spend; a reservation outside the work volume does not bind it."""
+    figures = measured(140, 40, work=(140, 40))
+    assert disk.judge_measured(figures, 60 * GIB, work=True) == disk.FITS
+    after_first = {"reserved_container_mib": 60 * GIB, "reserved_work_mib": 60 * GIB}
+    assert disk.judge_measured(figures, 60 * GIB, work=True, **after_first) == disk.LATER
+    assert disk.binding_room_mib(figures, work=True, reserved_container_mib=60 * GIB) == 40 * GIB
+
+
+def test_a_clone_needs_at_least_its_base_and_a_device_without_figures_is_judged_as_before() -> None:
+    """A clone of a legacy 50 GiB base needs 50 GiB even for 1 core (charged with its real size); a runner before
+    DISK-MEASURED.md reports none of the figures."""
+    figures = measured(40, 0, base=50)
+    assert disk.judge_measured(figures, 15 * GIB, work=True) == disk.LATER
+    assert disk.judge_measured(measured(60, 0, base=50), 15 * GIB, work=True) == disk.FITS
+    assert disk.binding_room_mib({}, work=True) is None
+    assert disk.judge_measured({}, 15 * GIB, work=True) is None
+
+
+@pytest.mark.parametrize(("free", "fits"), [(133, 1), (110, 1), (79, 0)])
+def test_a_12_core_vm_never_lands_blindly_on_a_measured_m6(free: int, fits: int) -> None:
+    """The M6 devices of 2026-12-19 had 110.2 to 133.4 GiB free: a 12-core VM (180 GiB) waits there with the reason
+    disk; a 4-core VM (60 GiB) fits where 60 GiB are left after the growth (here 20 GiB of growth)."""
+    figures = measured(free, 20)
+    assert disk.judge_measured(figures, 180 * GIB, work=True) == disk.LATER
+    assert (disk.judge_measured(figures, 60 * GIB, work=True) == disk.FITS) is bool(fits)

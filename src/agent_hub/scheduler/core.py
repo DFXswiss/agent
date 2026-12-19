@@ -186,6 +186,10 @@ OPTIONAL_KEYS = (
     "workvm_disk_pool_mib",
     "workvm_disk_max_mib",
     "workvm_disk_base_mib",
+    "disk_container_free_mib",
+    "disk_container_growth_mib",
+    "disk_work_free_mib",
+    "disk_work_growth_mib",
 )
 """The optional counters the hub reads from a stored capacity (the five disk figures of a work start:
 `agent_hub.capacity.disk`). The load measurement of a heartbeat (`LOAD_KEYS`) is
