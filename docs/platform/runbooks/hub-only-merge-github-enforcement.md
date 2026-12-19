@@ -1,118 +1,95 @@
-# Hub-only merges: GitHub enforcement and the Triage migration
+# Hub-only merges: what GitHub keeps and which App the hub uses
 
-Status: dry run only.
-Nothing in this runbook has been executed on GitHub.
-Every live step needs the owner's explicit yes for that step and that repository, and the gates named below.
+Status: the owner decided on 2026-12-18 that no GitHub role, ACL, ruleset or setting changes for hub-only merges.
+GitHub stays as it is, and hub-only merging depends on nothing that would change it.
+The Triage migration, the update-only rulesets, the bypass clean-up and the outage team of the earlier draft of this runbook are not carried out and are no precondition of the hub's merges.
 
-The owner's mandate: the hub alone coordinates and carries out every normal merge, releases included, in eight repositories: `agent`, `app`, `front-api`, `wallet-api`, `packages`, `docs` and two private ones, the API repository and the internal repository.
-People hold Triage on GitHub, except a few named outage administrators.
-This public text names the private repositories only by their role; the tool takes their names with `--repo` on the command line.
-This runbook is the procedure of the GitHub side of that mandate; the inventory's results and the decisions they need belong in the internal repository, not here.
-It builds on [ADR-871](../adr/871-agent-dfx-swiss-the-only-approval-authority.md) (the required check `agent/approval`), [ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) (P6 and the open decision D-1), [ADR-1433](../adr/1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) (merging is the hub's work) and [ADR-1471](../adr/1471-a-merge-queue-on-develop.md) (the queue of `develop`).
-It changes none of them.
+The owner's mandate: the hub alone coordinates and carries out every normal merge, releases included, in `agent`, `app`, `front-api`, `wallet-api`, `packages`, `docs` and the private API repository.
+The internal repository stays outside hub-only merges: it works with direct pushes to `main` and has no CI (the orchestrator's decision of 2026-12-18 within the owner's order of that day, recorded here).
+`agent_hub.merging.MERGE_REPOS` and the tables of ADR-1660 still accept that repository until a code change of the merge executor removes it; until then no merge manager sets a grant for it and no merge order names it, so the hub merges nothing there.
+This public text names the private repositories only by their role.
+It builds on [ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) (D-1, the hub's write credential) and [ADR-1433](../adr/1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) (merging is the hub's work).
+It also builds on [ADR-1660](../adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) (the merge executor) and [ADR-1688](../adr/1688-the-merge-executor-decides-with-the-merge-assessment.md) (the release gate as a fact of the hub).
+It changes none of their decisions, except where the owner's decision of 2026-12-19 settles ADR-1316 D-1 and drops the separate merge App of ADR-1660 section 7; those ADRs carry a dated note of it (section "Coordination").
+ADR-1658 and ADR-1661 also carry a dated note that people keep their GitHub roles.
 
-## The tool
+## The read-only inventory
 
 `scripts/github_enforcement_inventory.py` reads and never writes: its client has one method, `get`, and sends `GET` only.
+It stays a tool to see GitHub's state, never a gate of the hub's merges.
 
 - `inventory --out <file>` reads the organization and the public repositories into one JSON snapshot, anonymously or with `GITHUB_TOKEN`; each `--repo` adds a repository, `--no-staging` and `--main-only` name its branches.
-- `inventory --outage-team <slug>` also reads the outage team's ID and members from GitHub; the tool never takes them from a typed list.
-- `findings <file> [--ruleset-export <dir>] [--hub-app-id N]` lists every gap to the target below, one line per gap with the least action that clears it, and exits 1 while any gap is left.
-- The findings report an outage team that is missing, unreadable or larger than two members, leave the team and the members the inventory read out of the Triage move, judge organization owners once (only outage administrators may stay owners, since an owner's role on a repository cannot be lowered), and check per protected branch that the active update ruleset covers it.
-- `plan --hub-app-id N --outage-team-id N` prints the update ruleset of every repository as `gh api` commands marked as a dry run; without both IDs it prints `BLOCKED`.
-- `scan <dir>` is a heuristic over the workflow files of local clones: it names workflows that look like they push a ref, merge, approve or run on `pull_request_target`, and a person still reads every workflow.
+- `findings <file> [--ruleset-export <dir>] [--hub-app-id 6080269]` lists every gap to the earlier target, one line per gap; since nothing on GitHub changes, its findings are information, not work.
+- `scan <dir>` is a heuristic over the workflow files of local clones: it names workflows that look like they push a ref, merge, approve or run on `pull_request_target`.
 
-A read GitHub refuses (401, 403 or 404) is recorded as `unreadable`, never as "none".
-An anonymous read of a private repository, an admin-only read and the anonymous rate limit all look like a missing object, so the findings name them as gaps.
-A list longer than ten pages is unreadable as well, never a partial list.
-Classic branch protection counts as absent only on GitHub's own answer `Branch not protected`.
+A read GitHub refuses (401, 403 or 404) is recorded as `unreadable`, never as "none", and a list longer than ten pages is unreadable as well.
 
-## Reading what needs an owner
+## Why the hub merges without a change on GitHub
 
-The inventory reads everything else with a read-only token: a fine-grained token of an organization owner, limited to the eight repositories, with Administration, Members, Custom repository roles and Metadata read, and nothing else.
-The owner creates it, stores it as an item of the agent vault released to one task, and revokes it after the run.
-It never goes into a file, a repository or a chat.
+- A merge is one call of the Agent's GitHub App (`PUT /repos/{repo}/pulls/{number}/merge` with the pinned head as the expected head SHA); GitHub applies every ruleset of the base to it as it does to a person's merge.
+- Where the rulesets of a base require a pull request and no approval (`develop` of most repositories), an App with Contents and Pull requests write merges there without any bypass.
+- `packages` has no active ruleset and no branch protection on `develop` and `main` today, so GitHub holds nothing there; a release into its `main` is held only by the person's release grant and the hub's assessment.
+- Where the rulesets require an approving review (`develop` of `front-api`, and `staging` and `main` of every other repository that has them), GitHub counts it only from an account with write access, so the hub's merge waits for that person's approval, exactly as a person's merge does today.
+- `main` stays a person's merge (`merge: human` in `src/agent_runner/github/approval-policy.json`), and the hub merges into `staging` or `main` only on a person's request under a release grant (ADR-1660), never on its own paths.
+- No ruleset of `develop` requires a merge queue today; should the queue of ADR-1471 be switched on, GitHub refuses the direct call and the pull request waits with the reason `merge_method` for a person's "Merge when ready" until the hub's own enqueue of ADR-1471 exists.
+- No ruleset gets a bypass actor: the App needs none, and adding one would weaken the base.
 
-GitHub shows a ruleset's bypass actors only to a caller who may write rulesets, so that token never reads them, and an empty or missing list proves nothing.
-The owner therefore exports every ruleset on GitHub (Settings -> Rules -> Rulesets -> the ruleset -> Export ruleset) into `<dir>/<repository>/<name>.json` and passes the directory with `--ruleset-export`.
-No write-capable token is used for the inventory.
+## Release requirements that stay
 
-Gate of stage 1: `findings` shows no line whose code ends in `_unreadable`.
+- A release pull request is opened by the release automation and merged with a merge commit: `develop` -> `staging` and `staging` -> `main` where a repository has `staging`, `develop` -> `main` in `packages` and `docs`.
+- The release gate of [ADR-1065](../adr/1065-a38-test-and-review-protocol.md) (every heavy suite on the newest `staging` head, the release review and the Cloudflare security review) exists for `main` of `agent`, `app` and `wallet-api`; `packages` and `docs` have none (ADR-1065 section 4).
+- The hub declares that gate for `main` of these three repositories and its merge executor waits for it ([ADR-1688](../adr/1688-the-merge-executor-decides-with-the-merge-assessment.md)); GitHub's `main` rulesets do not require the status `release gate` today, which ADR-1688 leaves to an admin and which this runbook does not change.
+- In `front-api` and the private API repository the items of ADR-1065 section 4 hold before the `staging` -> `main` merge as well; with no gate there, the person who asks the hub for that merge under a release grant checks them on the head, as ADR-1065 section 4 says.
+- agent.dfx.swiss production is released only after exactly two valid approvals of the release commit from whitelisted keys ([ADR-758 correction](../adr/758-three-environments-each-follows-its-branch.md#correction-2026-12-14-two-valid-approvals-from-whitelisted-keys)); a merge into `main` is not the release.
+- No tool for these two approvals exists yet ([platform-release.md](platform-release.md)); an operator runs the release steps by hand once the two approvals of that commit exist.
+- The other repositories of the mandate have no such key gate.
+- No further approval, key gate or check is added by hub-only merging.
 
-## The target
+## One GitHub App for every Agent function (D-1)
 
-1. A separate ruleset `hub-only ref updates` per repository, on its protected branches, whose only rule is `update` (Restrict updates, `update_allows_fetch_and_merge` false).
-2. Its bypass actors are exactly the isolated hub App and the outage administrators' team, both in the mode `pull_request`, so neither pushes directly.
-3. The existing rulesets keep every rule they have (pull request, approvals, required checks, no deletion, no force push, the merge queue) and end with no bypass actor at all.
-4. A bypass is granted per ruleset, so the hub App bypasses only the update restriction: it still needs the pull request, the approvals, `agent/approval` from App 6080269 and every required check of the other rulesets.
-5. The organization's base role is read, people hold Triage on the eight repositories, and Actions may neither approve pull requests nor write by default.
-6. Native auto-merge is off where the hub merges: the hub merges itself, and a person with Triage could not enable it anyway.
-7. The outage administrators are a named team of at most two people, with a recovery path that is audited on GitHub (the bypass) and on the platform (a task per use).
+The owner decided on 2026-12-19 that every GitHub function of the Agent runs under one existing GitHub App: no new App, no new installation, no copy of a key, and no change of an installation or a permission.
+That App is "DFX Agent", ID 6080269, slug `dfx-agent`, owned by the organization DFXswiss ([ADR-871](../adr/871-agent-dfx-swiss-the-only-approval-authority.md) section 1).
+Its public App record (`GET /apps/dfx-agent`) already grants the repository permissions every write of hub-only merging needs: Contents, Pull requests, Actions, Commit statuses, Checks, Workflows and Issues "Read and write", Metadata "Read-only".
+So no permission is added for the hub's merges or for the pull request writes of [ADR-1661](../adr/1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md) (cancelling, re-running and dispatching runs, Ready and the draft hold, the status `agent/hub`).
 
-The update ruleset counts only while it is active and holds the rule `update` alone; a bypass actor in any other ruleset is a finding.
+Least privilege stays per operation, not per App.
+Today `agent_runner.github.app.WANTED` narrows the token of each operation type of the platform to the permissions of its endpoints ([ADR-681](../adr/681-github-app-company-identity.md) section 2); the CI controller's token is the exception ADR-871 section 1 names, not narrowed.
+There a merge asks for Contents write and Pull requests read (`github.merge`), a re-run or a dispatch for Actions write, and a read for read permissions only.
+The hub's writers narrow nothing yet; they get their sets with #1682 and the shared credential provider: Contents write and Pull requests read for a merge, Commit statuses write for the status `agent/hub`, Pull requests and Contents write for Ready and the draft hold, and Actions write for a cancel, a re-run or a dispatch.
 
-The isolated hub App is a new App, separate from "DFX Agent" (6080269), which opens and reviews pull requests.
-It holds Contents write and Pull requests write on the eight repositories only, has no user authorization (no device flow, no user-to-server tokens), no webhook, and its key lives only on the hub.
-Creating it is the open decision D-1 of ADR-1316; nothing of this runbook goes live before it.
+### One key per host
 
-## Preconditions per repository
+From the hub on, every new key of the App is made for one host: only the hub holds and uses its key for the hub's path.
+The key of the company record and the CI controller's copy on its pool devices stay shared as ADR-871 section 1 describes until their own follow-up rotates the key and moves the copy.
+A GitHub App can hold several active private keys, each generated on the App's settings page and revoked there on its own, so a host gets a new key instead of a copy of another host's key.
 
-Each must hold before stage 4 on that repository; the findings and the scan show which do not.
+- No existing key is copied, exported or repurposed: neither the key of the organization's company record (ADR-871 section 1), nor the copy the CI controller keeps on its pool devices, nor the key of the hub's read-only reader App of [ADR-1137](../adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md), nor any other key bound to a device.
+- A new key reaches its host only through the existing attested per-device age/YubiKey process, sealed to that host alone; it is never written to a repository, a log, a prompt, a chat, a patch or a deployment example, and the downloaded file is deleted after sealing.
+- Each key's fingerprint, shown on the App's settings page, is recorded with the host it was made for, so a key is revoked on its own when its host is retired or suspected, without stopping the other hosts.
+- The names of the hub's configuration for this key and the provider that reads it belong to the shared credential provider of the single-App work, a task of agent.dfx.swiss on the hub's one GitHub App; this runbook names none of its own.
 
-- Every protected branch has an active ruleset with the pull request rule; a repository whose rulesets are disabled gets them back first.
-- No workflow pushes a protected branch with the workflow token (`scan` names candidates); such a flow moves to a pull request the hub merges, or to tags.
-- Where a ruleset asks for an approval, someone with write access can still give it after stage 6: approvals count only from write access, so the owner decides between named release approvers and a hub gate that replaces the GitHub approval (ADR-758).
-- A repository without `staging` gets the update ruleset on `develop` and `main`, a repository with `main` alone on `main`, and the hub's merge rule asks only for checks the repository has.
-- `agent` `develop` gets either the merge queue of ADR-1471 or the update ruleset until the queue probe below passed, not both.
+### Steps, in this order
 
-## Stages
+Preconditions, checked before step 1: the shared credential provider of the single-App work has reached the release, the hub's merge writer of #1682 uses it instead of a separate merge App, and the enrollment and delivery metadata of the production hub for the per-device process is verified.
 
-Each stage has a gate, a canary order and a rollback.
-The canary order is `docs`, `packages`, `wallet-api`, `front-api`, `app`, `agent`, then the API repository and the internal repository.
+1. An owner of the organization generates one new private key of App 6080269 on the App's settings page, for the production hub only, and records its fingerprint with that host.
+2. The owner delivers it to the production hub through the attested per-device age/YubiKey process, sealed to that host, and deletes the downloaded file; no other host receives it.
+3. No ruleset, role, installation, permission or setting changes (section above), and no second App or installation exists.
+4. A reviewed one-line change for `prd` switches `merge_requests` and `merge_executor` on in `src/agent_hub/features.json`, then a release and a restart; the credential provider is to log the App ID 6080269 and the key's fingerprint at the start, never the key, and the operator compares the fingerprint with the one recorded in step 1.
+5. An admin of the organization appoints at least one merge manager (`POST /v1/orgs/{org}/merge-managers`), who sets the merge grants, the release grants included, and sets none for the internal repository.
+   The executor refuses every request with `merge_criteria` until the owner decides ADR-1316 D-7 for the hub's merges and, where the hub's own conditions are to stand for them, the switch `merge_criteria_hub` is on for `prd` in the same way.
+6. Rollback: the merge freeze of ADR-1660 stops every merge at once, the switch `merge_executor` off stops the executor with the next release, and revoking only the hub's key on the App's page stops the hub's writes within the hour the last token it minted lives, without touching the other hosts' keys or the installation.
 
-1. Inventory: the owner runs `inventory` with the read-only token and exports the rulesets; gate: no `*_unreadable`.
-2. Decisions: the owner decides D-1 (the hub App), names the outage team, and decides the release approvals.
-3. Settings: native auto-merge off, Actions approval off, default token read; rollback: the old values from the snapshot.
-4. Update rulesets: `plan` output created with enforcement `disabled`, then enabled per repository in canary order after the probes of that repository passed; rollback: `enforcement=disabled`, which keeps the ruleset and its history.
-5. Bypass clean-up: every bypass actor the findings name is removed, only after stage 4 works on that repository.
-6. Triage: write, maintain and admin of people move to Triage per repository, team by team; the outage team and its members keep their role, and the organization owners are reduced to them; rollback: the roles from the snapshot.
-
-No stage removes a protection before its replacement is active and proven on that repository.
-
-## Probes
-
-The probes run on a sandbox repository of the organization first, with copies of the rulesets, and then on each repository in canary order.
-Each probe records the actor, the call, GitHub's answer and the audit log entry.
-
-Negative probes, each must be refused:
-
-- a Triage person pushes a branch, merges a pull request, enables auto-merge, dispatches a workflow, or approves in a way that counts;
-- the hub App pushes directly to a protected branch (its bypass is `pull_request` only);
-- a workflow's `GITHUB_TOKEN` pushes or merges into a protected branch;
-- a pull request from a fork, or with the label `ci` set by a Triage person, starts anything the gate does not allow;
-- a token of "DFX Agent" (6080269) merges: it is no bypass actor of the update ruleset;
-- a commit whose author or committer names the hub App, pushed by anyone else, moves a protected branch;
-- a user-to-server token through any App merges: the hub App has no user authorization, and the probe proves it.
-
-Positive probes, each must succeed:
-
-- the hub App merges a finished pull request with every required check green;
-- the hub App's merge is refused while a required check or `agent/approval` is missing (the other rulesets still apply);
-- an outage administrator merges a pull request through the bypass, and GitHub records it.
-
-Open probe: whether GitHub's merge queue merges into a branch whose update ruleset names only the hub App.
-
-Recovery drill: with the hub App's installation suspended, an outage administrator merges a prepared pull request through the bypass, and then disables the update ruleset of one repository and enables it again.
-
-## The least admin actions
-
-1. Create the read-only token, release it to one task for the inventory, and export the rulesets.
-2. Decide D-1 and create the isolated hub App as described above.
-3. Name the outage team and its at most two members.
-4. Decide the release approvals.
-5. Then, per repository and after its preconditions and probes: stages 3 to 6.
+Until the preconditions hold, the merge executor's writer stays fail-closed and the hub merges nothing.
 
 ## Coordination
 
-The hub's own merge (P6), its enqueue and the release flow belong to the other parts of the hub-only merge work; this runbook only names what GitHub must allow them.
-The retirement of the guard workflows is a separate part and must not start before stage 4 holds on a repository.
+The shared credential provider, the token scoping, the migration contract and the retirement of separate App requirements belong to the single-App work; the hub's merge writer belongs to #1682; this runbook owns only what GitHub keeps and the operator steps above.
+Statements that still assume a separate merge App or a separate reader App are superseded by the decision of 2026-12-19 and change in the pull requests of their own parts:
+
+- ADR-1660 section 7, the merge App writer and `hub-operation.md` section 2.2 of #1682;
+- ADR-1661 section on the write credential (the merge App of #1682 as the hub's one write credential) and the module docstring of `agent_hub.prflow.live`;
+- the recommendation of ADR-1316 D-1 (a second App only the hub holds, its key in the hub's environment);
+- the hub's read-only reader App of ADR-1137.
+
+ADR-1316, ADR-871, ADR-1137, ADR-1660, ADR-1661 and `hub-operation.md` section 2.1 carry a dated note of the decision meanwhile.
