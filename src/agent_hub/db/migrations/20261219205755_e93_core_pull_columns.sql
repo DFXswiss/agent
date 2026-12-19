@@ -1,5 +1,5 @@
 -- 20261219200001_e93_core_pull_columns: columns for E-93 merge confirmation and file caching
--- requires: 20261219200000_e93_agent_db_authority
+-- requires: 20261219205754_e93_agent_db_authority
 --
 -- 1. `hub.core_pull.merge_commit_sha`: the merge commit SHA when the PR is merged.
 --    The central sync reads this from GitHub and stores it; the merge executor reads it

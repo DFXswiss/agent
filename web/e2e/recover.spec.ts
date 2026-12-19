@@ -6,7 +6,7 @@
 import { parseRecoveryCode, recoveryId } from '../src/core/crypto/recovery';
 import { expect, test } from './fixtures/test.ts';
 import { addAuthenticator, type VirtualAuthenticator } from './helpers/authenticator.ts';
-import { cancelNext } from './helpers/cancel.ts';
+import { cancelNext, recoverAfterFailedSignIn } from './helpers/cancel.ts';
 import { ORG_PATH, onboard } from './helpers/onboard.ts';
 
 async function lose(authenticator: VirtualAuthenticator): Promise<void> {
@@ -21,7 +21,8 @@ test('recovery after losing every passkey replaces the passkey and the recovery 
   await page.getByTestId('settings.sign-out').click();
   await lose(lost);
   const replacement = await addAuthenticator(page);
-  await page.getByTestId('login.recover').click();
+  // recovery is offered once the sign-in with the lost passkeys has failed
+  await recoverAfterFailedSignIn(page);
   await expect(page).toHaveURL(/\/recover$/);
   // text that is no code at all, then a wrong code (one message for every unknown code)
   await page.getByTestId('recover.code').fill('AAAAA');

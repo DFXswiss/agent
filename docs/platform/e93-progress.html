@@ -105,9 +105,9 @@ th { background: #f5f5f5; }
 <tr><td><code>src/agent_hub/evaluation/__init__.py</code></td><td>Periodic full evaluation + event-driven single evaluation</td></tr>
 <tr><td><code>src/agent_hub/evaluation/jobs.py</code></td><td>Evaluation job registration</td></tr>
 <tr><td><code>src/agent_hub/evaluation/routes.py</code></td><td>Agent API routes: get_decision, get_repo_evaluation, list_blocked_pulls</td></tr>
-<tr><td><code>src/agent_hub/db/migrations/20261219200000_e93_agent_db_authority.sql</code></td><td>Tables: core_pull_decision, core_repo_evaluation, core_pull_starvation, core_pull_evaluation</td></tr>
-<tr><td><code>src/agent_hub/db/migrations/20261219200001_e93_core_pull_columns.sql</code></td><td>Columns: merge_commit_sha, merge_queue_entry; table: core_repo_file_cache</td></tr>
-<tr><td><code>src/agent_hub/db/migrations/20261219200002_e93_evaluation_triggers.sql</code></td><td>DB trigger: mark PR for re-evaluation on change</td></tr>
+<tr><td><code>src/agent_hub/db/migrations/20261219205754_e93_agent_db_authority.sql</code></td><td>Tables: core_pull_decision, core_repo_evaluation, core_pull_starvation, core_pull_evaluation</td></tr>
+<tr><td><code>src/agent_hub/db/migrations/20261219205755_e93_core_pull_columns.sql</code></td><td>Columns: merge_commit_sha, merge_queue_entry; table: core_repo_file_cache</td></tr>
+<tr><td><code>src/agent_hub/db/migrations/20261219205756_e93_evaluation_triggers.sql</code></td><td>DB trigger: mark PR for re-evaluation on change</td></tr>
 <tr><td><code>tests/platform/hub/test_evaluation.py</code></td><td>Unit tests: decision status, blocker model, starvation constants</td></tr>
 <tr><td><code>tests/platform/hub/test_e93_guard.py</code></td><td>Guard unit tests: activation, caller checking, wrapping</td></tr>
 <tr><td><code>tests/platform/hub/test_e93_no_github_imports.py</code></td><td>AST-based test: consumer modules never import GitHub clients</td></tr>

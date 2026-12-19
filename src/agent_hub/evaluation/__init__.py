@@ -4,7 +4,7 @@ Reads real DB evidence from hub.core_pull, hub.core_review, hub.core_check, hub.
 and hub.core_pull_facts — all populated by the central synchronizer. Never calls GitHub.
 
 The evaluation job runs one pass per EVALUATION_INTERVAL_SECONDS (60 s), plus immediate
-evaluation when the event trigger (20261219200002_e93_evaluation_triggers) marks a PR changed.
+evaluation when the event trigger (20261219205756_e93_evaluation_triggers) marks a PR changed.
 """
 
 from __future__ import annotations
@@ -287,7 +287,7 @@ async def evaluation_pass() -> int:
         return 0
 
     now = datetime.now(tz=UTC)
-    rule_version = "20261219200000_e93_agent_db_authority"
+    rule_version = "20261219205754_e93_agent_db_authority"
     total_assessed = 0
 
     async with transaction() as cur:
@@ -346,7 +346,7 @@ async def evaluate_single(repo_id: UUID, number: int) -> str:
     Returns the new decision status.
     """
     now = datetime.now(tz=UTC)
-    rule_version = "20261219200000_e93_agent_db_authority"
+    rule_version = "20261219205754_e93_agent_db_authority"
 
     async with transaction() as cur:
         await cur.execute(

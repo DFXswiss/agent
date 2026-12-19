@@ -373,7 +373,7 @@ class TestE93ClauseByClause:
         migration_path = os.path.join(
             os.path.dirname(__file__), "..", "..", "..", "..",
             "src", "agent_hub", "db", "migrations",
-            "20261219200000_e93_agent_db_authority.sql",
+            "20261219205754_e93_agent_db_authority.sql",
         )
         migration_path = os.path.normpath(migration_path)
         with open(migration_path) as f:
