@@ -746,10 +746,21 @@ class Pool:
         # check awaits the store, so without it two claimants could both take the last free slot. It is the device's
         # one transaction (`Admission.lock`), so the work VMs never claim the same RAM meanwhile.
         self.slot_lock = env.admission.lock
+        self._pool_disks: dict[str, int] = {}
+        """`pool_disk_gib` per golden version."""
         self.disk_reserved = 0
         """GiB checked under `slot_lock` that the store's rows do not show yet (`VmManager._slot`): the disk of a clone
         until its row holds it, the growth of a restart until it ends. Counted in `disk_room_gib` and, through
         `Admission.pending_disk`, in the work VMs' disk room (`disk_in_flight`)."""
+
+    async def pool_disk_gib(self, golden: GoldenRef) -> int:
+        """The disk a pool VM cloned from `golden` gets (`clone_disk_gib` at the pool's cores), read from Lima once per
+        golden version and kept: the hand-out (`take`) makes no Lima call on the hot path."""
+        found = self._pool_disks.get(golden.version)
+        if found is None:
+            found = await clone_disk_gib(self.env, golden, self.env.settings.cpus)
+            self._pool_disks = {golden.version: found}  # one golden at a time: an older version's figure goes
+        return found
 
     def disk_in_flight(self) -> int:
         """GiB of workgroup VMs in flight that no row shows yet (`disk_reserved` and the pool VMs being filled): the
@@ -803,8 +814,10 @@ class Pool:
             return finish
         return None
 
-    async def missing(self, golden: GoldenRef | None) -> int:
-        """Clones to start now: up to POOL_SIZE, at most 2 in flight, only into free slots."""
+    async def missing(self, golden: GoldenRef | None, disk_gib: int | None = None) -> int:
+        """Clones to start now: up to POOL_SIZE, at most 2 in flight, only into free slots, and only as many as the
+        measured disk room holds with the disk each clone really gets (`disk_gib`, `clone_disk_gib`: a larger golden's
+        own disk; None: the cores' disk)."""
         if golden is None or self.env.stopping():
             return 0
         ready = len(await records.live(self.env.db, "pool"))
@@ -821,7 +834,7 @@ class Pool:
         found = max(min(wanted, MAX_PARALLEL_FILLS - self.filling, room), 0)
         disk = await self.disk_room_gib() if found else None
         if disk is not None:  # a warm VM's disk is promised like any other (ADR-1085 D3): no clone the disk cannot hold
-            found = min(found, max(disk, 0) // self.env.settings.disk_gib)
+            found = min(found, max(disk, 0) // (disk_gib or self.env.settings.disk_gib))
         return found
 
     async def purge(self, golden: GoldenRef | None) -> int:
@@ -832,9 +845,14 @@ class Pool:
         removed = 0
         settings = self.env.settings
         disabled = self.env.pool_size() == 0
+        wanted = None if golden is None or disabled else await self.pool_disk_gib(golden)
         for row in await records.live(self.env.db, "pool"):
             outdated = golden is None or row.golden_version != golden.version or disabled
-            resized = not settings.current_size(row)
+            # of another disk than a clone of the golden gets now (#1858): a pool VM from before the 15 GiB per core,
+            # or one whose row recorded the cores' disk while its golden was larger, also with the same golden
+            resized = not settings.current_size(row) or (
+                wanted is not None and await records.disk_of(self.env.db, row.id) != wanted
+            )
             switched = not (outdated or resized) and await self.env.operator_root_stale(row.lima_name)
             if (outdated or resized or switched) and await self.env.delete(row, expect=("pool",)) is not None:
                 if resized:
@@ -848,8 +866,10 @@ class Pool:
         """Fill the pool; returns the number of VMs added. A round with a failure ends the refill (retried later)."""
         added = 0
         while True:
+            # the disk a clone of the golden gets, read from Lima before the slot lock (no Lima call under it)
+            disk_gib = None if golden is None else await self.pool_disk_gib(golden)
             async with self.slot_lock:
-                count = await self.missing(golden)
+                count = await self.missing(golden, disk_gib)
                 if count == 0 or golden is None:
                     return added
                 # Each clone boots with `START_CORES` (admission, Release 44): a second one only when the CPU still
@@ -929,7 +949,11 @@ class Pool:
             return None
         while True:
             size = (env.settings.cpus, env.settings.memory_mib)
-            row = await records.take_pool(env.db, golden.version, org_id, wg_id, env.now(), size=size)
+            try:
+                disk = await self.pool_disk_gib(golden)
+            except LimaError:  # the golden's disk is unknown: no pool VM is handed out, the start clones
+                return None
+            row = await records.take_pool(env.db, golden.version, org_id, wg_id, env.now(), size=size, disk_gib=disk)
             if row is None:
                 return None
             try:

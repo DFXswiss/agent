@@ -12,6 +12,7 @@
 # never touches another Lima home, a runner's slot or a device's VMs. Not as root (Lima refuses).
 #
 #   images/workvm/disk-check.sh [CORES ...]     # default 1 2 4; VMTYPE=vz on macOS (default there), qemu elsewhere
+#   MEMORY_GIB=2 images/workvm/disk-check.sh 8  # each clone with 2 GiB of RAM (default: 2 GiB per core)
 #
 # Exit 0 when every clone's boot disk is exactly 15 GiB times its vCPUs, its root grew to the disk and a file was
 # written; one JSON line per clone on stdout.
@@ -38,14 +39,15 @@ trap cleanup EXIT
 limactl create --tty=false --name="$base" \
   --set ".vmType = \"$VMTYPE\" | .provision = [] | .probes = [] | .mounts = [] | .cpus = 1 | .memory = \"2GiB\"" \
   "$template" >&2
-base_disk=$(limactl list --json "$base" | sed -n 's/.*"disk": *\([0-9]*\).*/\1/p')
+base_disk=$(limactl list --json "$base" | python3 -c 'import json, sys; print(json.loads(sys.stdin.readline())["disk"])')
 [ "$base_disk" = $((gib_per_core * 1024 * 1024 * 1024)) ] || { echo "base disk $base_disk" >&2; exit 1; }
 
 failed=0
 for n in "${cores[@]}"; do
   name="dc-$n"
   want=$((n * gib_per_core * 1024 * 1024 * 1024))
-  limactl clone --tty=false --set ".cpus = $n" --set ".memory = \"$((2 * n))GiB\"" \
+  # the disk does not depend on the RAM: MEMORY_GIB keeps a large size bootable on a small test host
+  limactl clone --tty=false --set ".cpus = $n" --set ".memory = \"${MEMORY_GIB:-$((2 * n))}GiB\"" \
     --set ".disk = \"$((n * gib_per_core))GiB\"" "$base" "$name" >&2
   limactl start --tty=false --timeout=60m "$name" >&2
   out=$(limactl shell "$name" -- sh -c '
@@ -57,7 +59,9 @@ for n in "${cores[@]}"; do
   root=$((blocks * size))
   ok=true
   [ "$boot" = "$want" ] || ok=false
-  [ $((root * 100)) -ge $((want * 90)) ] || ok=false # the root grew to the disk (less the boot partitions, ext4)
+  # the root grew to the disk: the disk less the boot partitions (about 1.07 GB, `/boot` and `/boot/efi`), of which
+  # ext4 keeps a few per cent for its own metadata
+  [ $((root * 100)) -ge $(((want - 1181116006) * 94)) ] || ok=false
   [ "$written" = written ] || ok=false
   [ "$avail" -gt 0 ] || ok=false
   printf '{"cores":%d,"wanted_bytes":%d,"boot_disk_bytes":%s,"root_bytes":%d,"root_writable_bytes":%d,"written":%s,"ok":%s}\n' \

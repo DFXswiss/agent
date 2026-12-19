@@ -670,7 +670,9 @@ def test_the_pool_fills_only_what_the_disk_holds(harness: Harness) -> None:
     harness.settings = settings(pool_size=2)
 
     async def body(manager: VmManager) -> tuple[int, int]:
-        manager.env.disk_total_gib = lambda: capacity.HOST_DISK_RESERVE_GIB + manager.env.settings.disk_gib
+        # room for exactly one clone of the pool's cores (#1858: the disk the clone really gets, not the setting)
+        clone = manager.env.settings.disk_of(manager.env.settings.cpus)
+        manager.env.disk_total_gib = lambda: capacity.HOST_DISK_RESERVE_GIB + clone
         added = await manager.refill()
         return added, len(await records.live(manager.env.db, "pool"))
 
