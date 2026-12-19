@@ -11,15 +11,19 @@ from __future__ import annotations
 
 import hashlib
 import secrets
+import uuid
 from typing import Any
 
+import psycopg
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
 
 from agent_core.passkey.webauthn import verify_registration
 from agent_core.signing import b64url_decode, b64url_encode
-from agent_hub.auth import approval_passkeys, jobs
+from agent_hub.auth import approval_passkeys, ceremonies, jobs
 from agent_hub.auth.ceremonies import lock_credential_id
+from agent_hub.db.pool import transaction
+from agent_hub.me import recovery_code
 from tests.platform.hub.auth.authenticator import (
     FLAG_AT,
     FLAG_ED,
@@ -142,21 +146,110 @@ def test_begin_needs_a_fresh_assertion_of_a_sign_in_passkey(
     assert (refused.status_code, refused.json()["error"]) == (400, "credential_invalid")
 
 
-def test_the_ceremony_is_stored_in_the_commit_of_the_proof(
-    browser: FakeBrowser, account: Account, client: SignedClient
+def count_transactions(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Every transaction the approval passkeys open from now on (`agent_hub.db.pool.transaction` as the modules of
+    their begin and finish name it), by module."""
+    opened: list[str] = []
+    for module in (approval_passkeys, ceremonies, recovery_code):
+
+        def counted(pool: Any, name: str = module.__name__) -> Any:
+            opened.append(name)
+            return transaction(pool)
+
+        monkeypatch.setattr(module, "transaction", counted)
+    return opened
+
+
+def test_a_begin_and_a_finish_commit_once(
+    browser: FakeBrowser, account: Account, client: SignedClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """ADR-1191 section 4: the sign-in passkey's counter, the audit row of the proof and the new ceremony are one
-    transaction, so the begin waits for two flushes of the write-ahead log, not three; the consumed proof ceremony
-    stays a commit of its own before it (one attempt per challenge, also when the assertion fails)."""
+    """ADR-1191 section 4 (V38 of docs/platform/hub-call-inventory.md): the consumed proof ceremony, the sign-in
+    passkey's counter, the audit row of the proof and the new ceremony are one transaction, so the begin waits for one
+    flush of the write-ahead log; the finish likewise for the consumed ceremony, the stored passkey and its audit row.
+    The work runs in a savepoint of that transaction (`ceremonies.consumed`), so its rows share one subtransaction."""
     started = proof_begin(client)
     signed = assertion(browser, account.credential_id, started)
+    opened = count_transactions(monkeypatch)
     begun = client.post(f"{BASE}/register/begin", json={"assertion": signed})
     assert begun.status_code == 200, begun.text
+    assert opened == ["agent_hub.auth.ceremonies"]
     found = transactions(browser.hub, started["ceremony_id"], begun.json()["ceremony_id"], account.credential_id)
     assert found["counter"] == found["audit"] == found["ceremony"], found
-    assert found["proof"] != found["ceremony"], found
     again = client.post(f"{BASE}/register/begin", json={"assertion": signed})  # the consumed proof
     assert (again.status_code, again.json()["error"]) == (400, "ceremony_invalid")
+    credential = browser.authenticator.create(begun.json()["options"])
+    opened.clear()
+    finished = finish(client, begun.json(), credential)
+    assert finished.status_code == 200, finished.text
+    assert opened == ["agent_hub.auth.ceremonies"]
+
+
+def test_a_failed_assertion_consumes_the_proof_and_leaves_nothing_else(
+    browser: FakeBrowser, account: Account, client: SignedClient
+) -> None:
+    """One attempt per challenge: the savepoint of the work is rolled back, the consumption alone is committed."""
+    hub = browser.hub
+    started = proof_begin(client)
+    signed = assertion(browser, account.credential_id, started)
+    counter = rows(hub, "SELECT sign_count FROM hub.passkey WHERE credential_id = %s", account.credential_id)
+    forged = {**signed, "signature": b64url_encode(bytes(64))}
+    refused = client.post(f"{BASE}/register/begin", json={"assertion": forged})
+    assert (refused.status_code, refused.json()["error"]) == (401, "signature_invalid")
+    proof = uuid.UUID(started["ceremony_id"])
+    assert rows(hub, "SELECT used_at IS NOT NULL FROM hub.ceremony WHERE id = %s", proof) == [(True,)]
+    assert rows(hub, "SELECT sign_count FROM hub.passkey WHERE credential_id = %s", account.credential_id) == counter
+    assert rows(hub, "SELECT count(*) FROM hub.ceremony WHERE kind = %s", approval_passkeys.KIND) == [(0,)]
+    steps = "SELECT count(*) FROM hub.audit WHERE action = 'auth.recovery' AND detail->>'step' = 'passkey_add'"
+    assert rows(hub, steps) == [(0,)]
+    # the valid assertion over the consumed challenge is refused as well
+    again = client.post(f"{BASE}/register/begin", json={"assertion": signed})
+    assert (again.status_code, again.json()["error"]) == (400, "ceremony_invalid")
+
+
+def test_a_ceremony_another_request_holds_is_refused_without_waiting(
+    browser: FakeBrowser, account: Account, client: SignedClient
+) -> None:
+    """ADR-1191 section 7: `SKIP LOCKED`, never a wait for another request's consumption of the same ceremony."""
+    started = begin(browser, client, account).json()
+    credential = browser.authenticator.create(started["options"])
+    proof = assertion(browser, account.credential_id, proof_begin(client))
+    held = "SELECT 1 FROM hub.ceremony WHERE id = %s FOR UPDATE"
+    with browser.hub.pool.connection() as other, other.transaction():
+        other.execute(held, (uuid.UUID(started["ceremony_id"]),))
+        other.execute(held, (uuid.UUID(proof["ceremony_id"]),))
+        refused = finish(client, started, credential)
+        proof_refused = client.post(f"{BASE}/register/begin", json={"assertion": proof})
+    assert (refused.status_code, refused.json()["error"]) == (400, "ceremony_invalid")
+    assert (proof_refused.status_code, proof_refused.json()["error"]) == (400, "ceremony_invalid")
+    # nothing was consumed: both still succeed once the other transaction ended
+    assert finish(client, started, credential).status_code == 200
+    assert client.post(f"{BASE}/register/begin", json={"assertion": proof}).status_code == 200
+
+
+def test_a_finish_of_a_user_disabled_meanwhile_consumes_and_stores_nothing(
+    browser: FakeBrowser,
+    account: Account,
+    client: SignedClient,
+    owner: psycopg.Connection[Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    hub = browser.hub
+    started = begin(browser, client, account).json()
+    credential = browser.authenticator.create(started["options"])
+    found = approval_passkeys._user
+
+    def disabled_meanwhile(principal: Any) -> Any:
+        # after the request was authenticated, before its transaction
+        owner.execute("UPDATE hub.principal SET disabled_at = %s WHERE id = %s", (hub.clock(), account.user_id))
+        return found(principal)
+
+    monkeypatch.setattr(approval_passkeys, "_user", disabled_meanwhile)
+    refused = finish(client, started, credential)
+    assert (refused.status_code, refused.json()["error"]) == (400, "ceremony_invalid")
+    ceremony = uuid.UUID(started["ceremony_id"])
+    assert rows(hub, "SELECT used_at IS NOT NULL FROM hub.ceremony WHERE id = %s", ceremony) == [(True,)]
+    assert rows(hub, "SELECT count(*) FROM hub.approval_passkey") == [(0,)]
+    assert rows(hub, "SELECT count(*) FROM hub.audit WHERE action = 'auth.passkey_add'") == [(0,)]
 
 
 def test_sign_in_passkeys_are_never_excluded(browser: FakeBrowser, account: Account, client: SignedClient) -> None:
@@ -196,18 +289,43 @@ def test_a_finish_after_the_release_of_its_registration_stores_nothing(
     hub = browser.hub
     started = begin(browser, client, account).json()
     credential = browser.authenticator.create(started["options"])
+    found = approval_passkeys._user
 
-    def release_meanwhile(**arguments: Any) -> Any:
-        # the release runs after the request was authenticated and its ceremony taken, before anything is stored
+    def release_meanwhile(principal: Any) -> Any:
+        # the release runs after the request was authenticated, before its transaction
         hub.clock.advance(24 * 3600)
         assert jobs.release_orphan_registrations(hub.app.state.hub) == 1
-        return verify_registration(**arguments)
+        return found(principal)
 
-    monkeypatch.setattr(approval_passkeys, "verify_registration", release_meanwhile)
+    monkeypatch.setattr(approval_passkeys, "_user", release_meanwhile)
     refused = finish(client, started, credential)
     assert (refused.status_code, refused.json()["error"]) == (400, "ceremony_invalid")
     assert rows(hub, "SELECT count(*) FROM hub.approval_passkey") == [(0,)]
     assert rows(hub, "SELECT count(*) FROM hub.audit WHERE action = 'auth.passkey_add'") == [(0,)]
+
+
+def test_a_release_during_a_finish_waits_for_nothing_in_a_circle(
+    browser: FakeBrowser, account: Account, client: SignedClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The finish locks the user's principal row before the ceremony (`ceremonies.consumed`), the order of
+    `jobs._release`: a release that runs while the finish holds it skips the user (`SKIP LOCKED`) and releases the
+    registration, with the new approval passkey, on its next run."""
+    hub = browser.hub
+    started = begin(browser, client, account).json()
+    credential = browser.authenticator.create(started["options"])
+    skipped: list[int] = []
+
+    def release_meanwhile(**arguments: Any) -> Any:
+        hub.clock.advance(24 * 3600)
+        skipped.append(jobs.release_orphan_registrations(hub.app.state.hub))
+        return verify_registration(**arguments)
+
+    monkeypatch.setattr(approval_passkeys, "verify_registration", release_meanwhile)
+    stored = finish(client, started, credential)
+    assert stored.status_code == 200, stored.text
+    assert skipped == [0]
+    assert jobs.release_orphan_registrations(hub.app.state.hub) == 1
+    assert rows(hub, "SELECT count(*) FROM hub.approval_passkey") == [(0,)]
 
 
 def _with_extensions(browser: FakeBrowser, options: dict[str, Any]) -> dict[str, Any]:
@@ -251,6 +369,9 @@ def test_without_user_verification_nothing_is_stored(
     refused = finish(client, started, credential)
     assert (refused.status_code, refused.json()["error"]) == (400, "user_verification_missing")
     assert rows(browser.hub, "SELECT count(*) FROM hub.approval_passkey") == [(0,)]
+    # the refusal consumed the ceremony (one attempt per challenge): a valid credential over it is refused too
+    again = finish(client, started, browser.authenticator.create(started["options"]))
+    assert (again.status_code, again.json()["error"]) == (400, "ceremony_invalid")
 
 
 def test_another_users_ceremony_is_forbidden(browser: FakeBrowser, account: Account, client: SignedClient) -> None:

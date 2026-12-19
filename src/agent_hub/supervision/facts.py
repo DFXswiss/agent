@@ -32,7 +32,7 @@
   so an unchanged row keeps its older `read_at` and still counts as read. A reader that is not configured, failed or
   has not completed a reconciliation since the turn end leaves it unread (`Facts.unread`).
 - While the switch `open_pull_guard` is on, a pull request is `guarded` when the guard of ADR-1517 ordered a notice or
-  a start for any task at exactly its current head (`hub.core_pull_order`, the index `core_pull_order_once`): that
+  a start for any task at exactly its current head (`hub.core_pull_order`, the index `core_pull_order_head`): that
   head is the guard's, and the supervision does not wake a session for it again (`rules.case`, the owner's decision
   of 2026-12-17, option A). The guard orders for the pull request's responsible task, which need not be the task the
   supervision decides (a task that pushed to, rebased or resolved the conflicts of another task's pull request), so

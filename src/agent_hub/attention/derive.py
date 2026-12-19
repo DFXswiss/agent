@@ -16,14 +16,19 @@ that an open question (rule 3a) comes before the record of every other rule but 
       hold (cause `quota_wait`), so a quota wait that is shown is never the hold's. An open question (rule 3a) comes
       before `blocked/urgency_hold` as before a quota wait, while `credit_empty` of a held session stays before it;
    b. otherwise it waits for model quota - a wait time set (a `suspended` transition with `model_quota_exhausted` or
-      the item `session_wait`, any live state including the start chain) or `suspended` with that reason →
-      `needs_decision/quota_choice` (ref: the session) when DFX access would be available (`dfx_choice`), the task has
-      no consent yet and the org's credit is not exhausted, else `blocked/quota_wait` (ref: the session; before
-      2026-12-01 `working/quota_wait`, so a task waiting two hours for quota counted as "In progress"); both carry the
-      session's `wait_until`. A cleared wait gives the other rules back. The runner waits while no access the session
-      may use is usable (`agent_runner.model.operator`) or while the hub orders a wait although one is (the urgency
-      rule of a, ADR-1148 section 4); a quota wait keeps its record also while the credit is used up (ADR-1148
-      section 10 point 1);
+      the item `session_wait`, any live state including the start chain; the hub's order writes and clears it,
+      `agent_hub.models.moves.wait`), or `suspended` with that reason while its current access order still waits (an
+      order without an access, whose wait the hub keeps in no `wait_until`) → `needs_decision/quota_choice` (ref: the
+      session) when DFX access would be available (`dfx_choice`), the task has no consent yet and the org's credit is
+      not exhausted, else `blocked/quota_wait` (ref: the session; before 2026-12-01 `working/quota_wait`, so a task
+      waiting two hours for quota counted as "In progress"); both carry the session's `wait_until`. A cleared wait
+      gives the other rules back. The runner waits while no access the session may use is usable
+      (`agent_runner.model.operator`) or while the hub orders a wait although one is (the urgency rule of a, ADR-1148
+      section 4); a quota wait keeps its record also while the credit is used up (ADR-1148 section 10 point 1);
+   c. a session still `suspended` with that reason after its wait was lifted waits for nothing (its next prompt
+      resumes it; 2026-12-19: such tasks showed "Paused" while their prompts waited), unless the org's credit is used
+      up, which keeps it suspended on the device (credit first, ADR-081 section 4 point 6) →
+      `needs_decision/credit_empty` (ref: the session);
 3. a. the task has an open question (`Inputs.asked`, read by `store.read_inputs_all`): a `human.question` /
       `human.approval` of one of its main sessions that `succeeded` (`QUESTION_TYPES`) after the last input of a
       person and was not asked in the turn the main session works in now → `needs_decision/question` /
@@ -528,6 +533,10 @@ class Inputs:
     subagent_working: bool = False
     main_wait_until: datetime | None = None
     """The main session's wait (ADR-081 section 4)."""
+    main_order_waits: bool = False
+    """The main session's current access order waits (`hub.session_access.wait`), also an order without an access whose
+    wait the hub stores in no `wait_until` (`agent_hub.models.access._written`): the runner holds the session's
+    prompts (rule 2a b)."""
     main_dfx_choice: bool = False
     model_consent: bool = False
     """The task's consent to DFX model access (ADR-081 section 5)."""
@@ -617,11 +626,21 @@ def live(main_state: str | None) -> bool:
     return main_state is not None and main_state not in ENDED
 
 
-def waits(main_state: str | None, main_reason: str | None, wait_until: datetime | None) -> bool:
-    """Rule 2a b: the main session is live and waits for model quota (module docstring)."""
+def quota_paused(main_state: str | None, main_reason: str | None) -> bool:
+    """The main session is `suspended` with the reason `model_quota_exhausted` - a reason that outlives the wait the
+    hub lifted, so it alone says nothing about whether the session still waits (rule 2a b)."""
+    return main_state == SUSPENDED and main_reason == MODEL_QUOTA
+
+
+def waits(
+    main_state: str | None, main_reason: str | None, wait_until: datetime | None, order_waits: bool = False
+) -> bool:
+    """Rule 2a b: the main session is live and waits for model quota (module docstring): its wait time is set, or it
+    is suspended for model quota while its current access order still waits (`order_waits`, an order without an access
+    whose wait the hub keeps in no `wait_until`). The reason alone is no wait: it outlives the wait the hub lifted."""
     if not live(main_state):
         return False
-    return wait_until is not None or (main_state == SUSPENDED and main_reason == MODEL_QUOTA)
+    return wait_until is not None or (order_waits and quota_paused(main_state, main_reason))
 
 
 def _held(inputs: Inputs) -> Attention:
@@ -689,8 +708,12 @@ def _ended(inputs: Inputs) -> Attention | None:
         return _session(FAILED_REASONS.get(reason, FAILED_DEFAULT), inputs.main_id)
     if inputs.main_held and live(inputs.main_state):
         return _held(inputs)
-    if waits(inputs.main_state, inputs.main_reason, inputs.main_wait_until):
+    if waits(inputs.main_state, inputs.main_reason, inputs.main_wait_until, inputs.main_order_waits):
         return _quota(inputs)
+    if inputs.credit_exhausted and quota_paused(inputs.main_state, inputs.main_reason):
+        # credit first (ADR-081 section 4 point 6): the quota wait is lifted, but the runner keeps the session
+        # suspended while the organization's credit is used up
+        return _session(CREDIT_EMPTY, inputs.main_id)
     return None
 
 

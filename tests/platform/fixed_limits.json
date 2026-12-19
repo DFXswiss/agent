@@ -21,6 +21,9 @@
   "src/agent_hub/autofix/routes.py": {
    "PULLS_MAX": "answer"
   },
+  "src/agent_hub/merging/requests.py": {
+   "BLOCKERS_MAX": "answer"
+  },
   "src/agent_hub/coordinator/jobs.py": {
    "SWEEP_LIMIT": "page"
   },
@@ -1303,6 +1306,12 @@
   "src/agent_runner/login/capture.py": {
    "MAX_URL": "size"
   },
+  "src/agent_runner/login/container.py": {
+   "HEAD_LIMIT": "size",
+   "LIMITS": "resource",
+   "MAX_DIALED": "rate",
+   "MAX_TUNNELS": "rate"
+  },
   "src/agent_runner/login/full_login.py": {
    "MAX_EXPIRY_MS": "integer",
    "MAX_FILE": "size",
@@ -2334,6 +2343,9 @@
   "src/agent_hub/automerge/rules/guard_copy.py": {
    "MAX_FILES": "external"
   },
+  "src/agent_hub/automerge/rules/guard_reviews.py": {
+   "VERDICTS_MAX": "size"
+  },
   "src/agent_hub/automerge/rules/visual_copy.py": {
    "MAX_BASELINES": "answer",
    "MAX_BLOB_BYTES": "size",
@@ -3228,7 +3240,8 @@
    "/$defs/sprint_health/properties/tasks/properties/total/maximum": "integer",
    "/$defs/task_reader/properties/points_children/anyOf/0/maximum": "integer",
    "/$defs/task_reader/properties/points_total/anyOf/0/maximum": "integer",
-   "/$defs/merge_request/properties/attempts/maximum": "retry"
+   "/$defs/merge_request/properties/attempts/maximum": "retry",
+   "/$defs/merge_request/properties/blockers/anyOf/0/maxItems": "answer"
   },
   "contracts/api/operation-get.response.json": {
    "/properties/transitions/maxItems": "answer"
@@ -4503,6 +4516,7 @@
    "/properties/version/maximum": "integer"
   },
   "contracts/api/device-central-builds-reports-post.request.json": {
+   "/properties/placement/anyOf/0/maximum": "retry",
    "/properties/size/anyOf/0/maximum": "size"
   },
   "contracts/api/device-relay-grants-post.request.json": {
