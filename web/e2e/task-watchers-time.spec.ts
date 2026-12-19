@@ -63,11 +63,18 @@ test('watch and stop watching through the hub by keyboard, said every time', asy
   expect(await focused(page)).toBe('task.watchers.toggle');
   await page.unroute(`**/v1/tasks/${seed.bug}/watch`);
 
+  // the reader is read again (through the client's throttle): the button keeps its state, its place and the focus,
+  // marked pending, and takes no second change until the hub's reader is there
+  const settled = () => expect(page.getByTestId('task.watchers.pending')).toHaveCount(0, { timeout: 15_000 });
+  await settled();
+  expect(await focused(page)).toBe('task.watchers.toggle');
   // watch again, stop again: the same sentence is said again (a new round of the live region)
   await page.keyboard.press('Enter');
   await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await settled();
   await page.keyboard.press('Enter');
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await settled();
   await expect(page.getByTestId('task.watchers.live').locator('span')).toHaveText(
     'You no longer watch PAY-5 Login fails on Safari.',
   );
@@ -234,5 +241,9 @@ test('with the switch off the task page and the preferences show nothing of it a
   await navigateInApp(page, '/settings/preferences');
   await expect(page.getByTestId('settings.language.select')).toBeVisible();
   await expect(page.locator('[data-testid^="settings.work-notifications"]')).toHaveCount(0);
+  // the chat's prompt: no mention picker, and a written mention form is plain text that tells nobody
+  await navigateInApp(page, `/o/${seed.org}/t/${seed.bug}?tab=chat`);
+  await expect(page.getByTestId('chat.composer.prompt')).toBeVisible();
+  await expect(page.locator('[data-testid^="chat.mention"]')).toHaveCount(0);
   expect(reads).toEqual([]);
 });
