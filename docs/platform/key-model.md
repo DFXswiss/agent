@@ -1380,7 +1380,9 @@ bearing on keys).
   - Status: none
   - Section: –
 - Concept: [E-92](KONZEPT.md#e-92)
-  - Bearing on the key model: Every VM is self-contained and is placed independently of every other VM: it receives its inputs and credentials through device-independent interfaces under the existing rules, never through another VM on the same device.
+  - Bearing on the key model: Every VM is self-contained and the hub places each one independently of the others ([ADR-1774](adr/1774-every-vm-is-self-contained-and-placed-independently.md)): a rule on placement, not on keys.
+    No credential is copied to the hub, to another device or into a VM to make a placement possible; generic platform operations keep their per-task and per-job releases, and DFX's own credentials stay with DFX's per-device process (age files for the device's YubiKey behind its secrets socket).
+    The hub keeps no copy of code, also not encrypted ([E-67](KONZEPT.md#e-67)).
     No new key, no new key holder.
   - Status: none
   - Section: –
