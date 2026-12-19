@@ -58,12 +58,12 @@ def _context(pool: Pool, clock: FixedClock, switches: features.Switches = ON) ->
     return SimpleNamespace(pool=pool, clock=clock, config=SimpleNamespace(features=switches))
 
 
-def _repo(owner: psycopg.Connection[Any], name: str = REPO, *, listed: bool = True) -> UUID:
+def _repo(owner: psycopg.Connection[Any], name: str = REPO, *, listed: bool = True, org: UUID | None = None) -> UUID:
     repo = UUID(str(uuid7()))
     owner.execute(
         "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, unlisted_at, reader, reconcile_seconds, private)"
         " VALUES (%s, %s, %s, now(), %s, 'ok', 60, false)",
-        (repo, ORG, name, None if listed else datetime(2026, 11, 1, tzinfo=FIXED.tzinfo)),
+        (repo, org or ORG, name, None if listed else datetime(2026, 11, 1, tzinfo=FIXED.tzinfo)),
     )
     return repo
 
@@ -78,23 +78,28 @@ def _pull(
     closed_at: datetime | None = None,
     fork: bool | None = False,
 ) -> None:
+    # the pull request and its facts belong to the organization of their repository
+    found = owner.execute("SELECT org_id FROM hub.core_repo WHERE id = %s", (repo,)).fetchone()
+    org = ORG if found is None else found[0]
     owner.execute(
         "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
         " created_at, updated_at, closed_at, class, counted, merge_ready, release, read_at, written_by)"
         " VALUES (%s, %s, %s, %s, 'Invented change', 'dev-one', true, %s, 'develop', 'feature', %s, %s, %s, %s,"
         " 'draft', true, false, false, %s, 'reconcile')",
-        (uuid7(), ORG, repo, number, state, head, FIXED, FIXED, closed_at, FIXED),
+        (uuid7(), org, repo, number, state, head, FIXED, FIXED, closed_at, FIXED),
     )
     if fork is not None:
-        _facts(owner, repo, number, head, fork=fork)
+        _facts(owner, repo, number, head, fork=fork, org=org)
 
 
-def _facts(owner: psycopg.Connection[Any], repo: UUID, number: int, head: str, *, fork: bool) -> None:
+def _facts(
+    owner: psycopg.Connection[Any], repo: UUID, number: int, head: str, *, fork: bool, org: UUID | None = None
+) -> None:
     owner.execute(
         "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
         " source_read_at) VALUES (%s, %s, %s, %s, 'develop', %s, true, %s, %s)"
         " ON CONFLICT (repo_id, number) DO UPDATE SET head_sha = EXCLUDED.head_sha, facts = EXCLUDED.facts",
-        (repo, number, ORG, head, json.dumps({"fork": fork}), FIXED, FIXED),
+        (repo, number, org or ORG, head, json.dumps({"fork": fork}), FIXED, FIXED),
     )
 
 
@@ -116,6 +121,7 @@ def _intents(owner: psycopg.Connection[Any], number: int | None = None) -> list[
 
 FIXED = datetime.fromisoformat("2026-11-21T12:00:00.123+00:00")
 ORG = UUID("01930000-0000-7000-8000-000000000001")
+OTHER_ORG = UUID("01930000-0000-7000-8000-000000000002")
 
 
 class Fixed:
@@ -402,36 +408,36 @@ def test_intents_are_live_only_while_the_switch_is_on_and_the_writer_is_there(
     hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """ADR-1661 step 5: `prflow.live` carries out only `live` intents, so a pass records them only when it may."""
-    on = frozenset({features.HUB_PR_ORCHESTRATION, features.HUB_PR_LIVE})
-    live_on = features.Switches("prd", on)
-    core = _repo(owner)
-    _pull(owner, core, 7)
+    live_on = features.Switches("local", frozenset({features.HUB_PR_ORCHESTRATION, features.HUB_PR_LIVE}))
+    _pull(owner, _repo(owner), 7)
     jobs.ASSESSOR[0] = Fixed(review2="missing", light="missing")
     jobs.sweep(_context(hub_pool, clock, live_on))
     assert {mode for _, mode in _modes(owner)} == {"shadow"}
     monkeypatch.setattr(live, "WRITER", [Available()])
-    # a local hub (synthetic fixtures only) plans, but never records a live intent: no real write outside PRD
     _pull(owner, _repo(owner, OTHER), 8)
-    jobs.sweep(_context(hub_pool, clock, features.Switches("local", on)))
     jobs.sweep(_context(hub_pool, clock, live_on))
     rows = owner.execute("SELECT number, mode FROM hub.core_pull_intent").fetchall()
-    assert {(int(row[0]), str(row[1])) for row in rows} == {(7, "shadow"), (8, "shadow")}
-    _pull(owner, core, 9)
-    jobs.sweep(_context(hub_pool, clock, live_on))
-    rows = owner.execute("SELECT number, mode FROM hub.core_pull_intent WHERE number = 9").fetchall()
-    assert {str(row[1]) for row in rows} == {"live"}
+    assert {(int(row[0]), str(row[1])) for row in rows} == {(7, "shadow"), (8, "live")}
 
 
-@pytest.mark.parametrize("environment", ["dev", "stg"])
-def test_a_hub_of_dev_or_stg_plans_nothing_whatever_its_switches_say(
-    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, environment: str
+@pytest.mark.parametrize("environment", ["dev", "stg", "prd"])
+def test_a_pull_request_is_live_only_where_its_own_organization_has_a_writer(
+    hub_pool: Pool,
+    owner: psycopg.Connection[Any],
+    clock: FixedClock,
+    monkeypatch: pytest.MonkeyPatch,
+    environment: str,
 ) -> None:
-    """The owner's rule of 2026-12-19: DEV and STG have no real access to the DFX repositories, so the orchestration's
-    jobs read and record nothing there, also with every switch on."""
+    """The same code in every environment (the owner's clarification of 2026-12-19): the shadow plans every pull
+    request, and records `live` only those of an organization whose own writer the hub's start registered."""
+    on = frozenset({features.HUB_PR_ORCHESTRATION, features.HUB_PR_LIVE})
     _pull(owner, _repo(owner), 7)
-    on = frozenset({features.HUB_PR_ORCHESTRATION, features.HUB_PR_MERGE_HANDOFF, features.HUB_PR_LIVE})
-    assert jobs.sweep(_context(hub_pool, clock, features.Switches(environment, on))) == {}
-    assert _intents(owner) == []
+    _pull(owner, _repo(owner, OTHER, org=OTHER_ORG), 8)
+    jobs.ASSESSOR[0] = Fixed(review2="missing", light="missing")
+    monkeypatch.setattr(live, "WRITER", [live.OrgWriters({ORG: Available()})])
+    jobs.sweep(_context(hub_pool, clock, features.Switches(environment, on)))
+    rows = owner.execute("SELECT org_id, number, mode FROM hub.core_pull_intent").fetchall()
+    assert {(row[0], int(row[1]), str(row[2])) for row in rows} == {(ORG, 7, "live"), (OTHER_ORG, 8, "shadow")}
 
 
 def test_a_live_dispatch_counts_from_its_run_not_from_its_record(

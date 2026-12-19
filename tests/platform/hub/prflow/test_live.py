@@ -4,7 +4,8 @@ The writer over the hub's write installation (`GitHubWriter`) is tested against 
 the job's pass against a real PostgreSQL with a fake writer and a fake assessor: at most once per intent (claimed
 before the call, never again after a failure behind it), revalidated against the reader's newest row and the
 assessment of the head, refusals and errors recorded, nothing while the writer is unavailable or a switch is off, a
-key another process holds left alone."""
+key another process holds left alone; the same pass under different organization permissions (`OrgWriters`), with
+the cross-organization denials."""
 
 from __future__ import annotations
 
@@ -24,7 +25,7 @@ from psycopg_pool import ConnectionPool
 from agent_hub import features
 from agent_hub.crypto.ids import uuid7
 from agent_hub.prflow import jobs, live, store
-from agent_hub.prflow.live import GitHubWriter, Unconfigured, Write, WriteRefused, state_of
+from agent_hub.prflow.live import GitHubWriter, OrgWriters, Unconfigured, Write, WriteRefused, state_of
 from agent_hub.prflow.plan import Assessment
 from tests.platform.hub.conftest import FixedClock, HubDatabase
 
@@ -32,6 +33,9 @@ REPO = "invented-org/invented-core"
 HEAD = "a" * 40
 NEXT = "b" * 40
 ORG = UUID("01930000-0000-7000-8000-000000000004")
+OTHER_ORG = UUID("01930000-0000-7000-8000-000000000005")
+RESTING_ORG = UUID("01930000-0000-7000-8000-000000000006")
+"""Two more organizations: each organization's own writer decides where the hub writes for it."""
 Pool = ConnectionPool[psycopg.Connection[Any]]
 
 
@@ -208,12 +212,32 @@ def test_a_refusal_of_github_and_an_unknown_kind_are_refused() -> None:
     assert GitHubWriter(Fake(), {}).available()
 
 
-def test_the_shipped_writer_is_unconfigured() -> None:
+def test_the_shipped_writer_writes_for_no_organization() -> None:
+    """Access is each organization's decision: until the hub's start registers an organization's writer, the shipped
+    writer writes for none, in every environment."""
     writer = live.WRITER[0]
-    assert isinstance(writer, Unconfigured)
+    assert isinstance(writer, OrgWriters)
     assert not writer.available()
+    assert not live.writes_for(writer, ORG)
+    with pytest.raises(WriteRefused, match="org_not_authorized"):
+        writer.write(dataclasses.replace(_write("status"), org=ORG))
     with pytest.raises(WriteRefused, match="unconfigured"):
-        writer.write(_write("status"))
+        Unconfigured().write(_write("status"))
+    assert not Unconfigured().available()
+
+
+def test_a_write_goes_only_to_the_writer_of_its_own_organization() -> None:
+    ours, theirs, resting = Recording(), Recording(), Unconfigured()
+    writers = OrgWriters({ORG: ours, OTHER_ORG: theirs, RESTING_ORG: resting})
+    writers.write(dataclasses.replace(_write("status"), org=ORG))
+    assert (len(ours.writes), theirs.writes) == (1, [])
+    # no organization, an unknown one and one whose writer is not available are refused before any call
+    for org in (None, UUID(int=1), RESTING_ORG):
+        with pytest.raises(WriteRefused, match="org_not_authorized"):
+            writers.write(dataclasses.replace(_write("status"), org=org))
+    assert (len(ours.writes), theirs.writes) == (1, [])
+    assert [live.writes_for(writers, org) for org in (ORG, OTHER_ORG, RESTING_ORG)] == [True, True, False]
+    assert live.writes_for(Recording(), ORG)  # a writer handed in directly writes for every organization
 
 
 class Recording:
@@ -268,31 +292,40 @@ class Assessing:
         return dataclasses.replace(self.assessment, head_sha=pull.view.head_sha)
 
 
-def _seed(owner: psycopg.Connection[Any], *, state: str = "open", head: str = HEAD, name: str = REPO) -> UUID:
+def _seed(
+    owner: psycopg.Connection[Any], *, state: str = "open", head: str = HEAD, name: str = REPO, org: UUID = ORG
+) -> UUID:
     repo = UUID(str(uuid7()))
     owner.execute(
         "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, private)"
         " VALUES (%s, %s, %s, now(), 'ok', 60, false)",
-        (repo, ORG, name),
+        (repo, org, name),
     )
     owner.execute(
         "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
         " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s, 7,"
         " 'Invented change', 'dev-one', true, %s, 'develop', 'feature', %s, now(), now(), 'draft', true, false,"
         " false, now(), 'reconcile')",
-        (uuid7(), ORG, repo, state, head),
+        (uuid7(), org, repo, state, head),
     )
     return repo
 
 
 def _intent(
-    owner: psycopg.Connection[Any], repo: UUID, kind: str, at: datetime, *, head: str = HEAD, mode: str = "live"
+    owner: psycopg.Connection[Any],
+    repo: UUID,
+    kind: str,
+    at: datetime,
+    *,
+    head: str = HEAD,
+    mode: str = "live",
+    org: UUID = ORG,
 ) -> str:
     key = UUID(str(uuid7())).hex * 2
     owner.execute(
         "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail,"
         " recorded_at) VALUES (%s, %s, %s, 7, %s, %s, %s, %s, %s, %s)",
-        (uuid7(), ORG, repo, head, kind, key, mode, json.dumps({"description": "review1_missing"}), at),
+        (uuid7(), org, repo, head, kind, key, mode, json.dumps({"description": "review1_missing"}), at),
     )
     return key
 
@@ -595,22 +628,68 @@ def test_nothing_runs_without_a_writer_or_with_a_switch_off(
     monkeypatch.setattr(live, "WRITER", [writer])
     assessor = Assessing()
     monkeypatch.setattr(jobs, "ASSESSOR", [assessor])
-    on = frozenset({features.HUB_PR_ORCHESTRATION, features.HUB_PR_LIVE})
-    both = features.Switches("prd", on)
     for switches in (
-        features.Switches("prd", frozenset({features.HUB_PR_ORCHESTRATION})),
-        features.Switches("prd", frozenset({features.HUB_PR_LIVE})),
-        # the owner's rule of 2026-12-19: no real GitHub write outside PRD, whatever the switches say
-        features.Switches("dev", on),
-        features.Switches("stg", on),
-        features.Switches("local", on),
+        features.Switches("dev", frozenset({features.HUB_PR_ORCHESTRATION})),
+        features.Switches("dev", frozenset({features.HUB_PR_LIVE})),
     ):
         context = SimpleNamespace(pool=hub_pool, clock=clock, config=SimpleNamespace(features=switches))
         assert live.sweep(context) == {}
     assert writer.writes == []
+    # the environment decides nothing: the writer the hub's start registered does (the owner's clarification of
+    # 2026-12-19), so a hub of DEV with a writer of its own isolated organization works like any other
+    both = features.Switches("dev", frozenset({features.HUB_PR_ORCHESTRATION, features.HUB_PR_LIVE}))
     context = SimpleNamespace(pool=hub_pool, clock=clock, config=SimpleNamespace(features=both))
     assert live.sweep(context) == {"done": 2}  # the job asks the shadow job's assessor
     assert (assessor.asked, _runs(owner)[ready]) == (1, "done")
+
+
+@pytest.mark.parametrize(
+    ("authorized", "outcomes"),
+    [
+        (frozenset(), {}),
+        (frozenset({ORG}), {"done": 1, "refused:org_not_authorized": 1}),
+        (frozenset({OTHER_ORG}), {"done": 1, "refused:org_not_authorized": 1}),
+        (frozenset({ORG, OTHER_ORG}), {"done": 2}),
+    ],
+)
+def test_the_same_pass_writes_for_exactly_the_organizations_with_a_writer(
+    hub_pool: Pool,
+    owner: psycopg.Connection[Any],
+    clock: FixedClock,
+    authorized: frozenset[UUID],
+    outcomes: dict[str, int],
+) -> None:
+    """The same code under different organization permissions: each organization's intents are written only through
+    its own writer, and an organization without one is refused, never written through another organization's."""
+    ours = _seed(owner)
+    theirs = _seed(owner, name="invented-org/invented-other", org=OTHER_ORG)
+    keys = {
+        ORG: _intent(owner, ours, "status", clock()),
+        OTHER_ORG: _intent(owner, theirs, "status", clock(), org=OTHER_ORG),
+    }
+    recording = {org: Recording() for org in (ORG, OTHER_ORG)}
+    writers = OrgWriters({org: recording[org] for org in authorized})
+    assert live.run_pass(hub_pool, clock(), writers, Assessing()) == outcomes
+    for org, writer in recording.items():
+        assert [(write.org, write.repo) for write in writer.writes] == (
+            [(org, REPO if org == ORG else "invented-org/invented-other")] if org in authorized else []
+        )
+    expected = {keys[org]: "done" if org in authorized else "refused:org_not_authorized" for org in keys}
+    assert _runs(owner) == (expected if authorized else {})
+
+
+def test_an_intent_for_a_repository_of_another_organization_is_never_written(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """Cross-organization denial: an intent recorded for one organization whose repository belongs to another is
+    refused before any writer is asked, even when both organizations have a writer."""
+    theirs = _seed(owner, name="invented-org/invented-other", org=OTHER_ORG)
+    key = _intent(owner, theirs, "status", clock())  # recorded for ORG
+    ours, others = Recording(), Recording()
+    writers = OrgWriters({ORG: ours, OTHER_ORG: others})
+    assert live.run_pass(hub_pool, clock(), writers, Assessing()) == {live.FOREIGN: 1}
+    assert (ours.writes, others.writes, _runs(owner)) == ([], [], {key: live.FOREIGN})
+    assert _claims(owner) == set()
 
 
 def test_the_shipped_assessor_of_a_pass_is_the_hub_s_own_facts(
