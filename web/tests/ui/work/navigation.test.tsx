@@ -1,0 +1,354 @@
+// U-WEB-work-navigation (ADR-906 section 10; WM-18): the registry of a topic's views, the list of topics with its full
+// list, the shell of an open topic with its summary and page bar, and the topics in the sidebar - each with work
+// management on, and off (nothing renders, nothing is read).
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { createMemoryRouter, RouterProvider } from 'react-router-dom';
+import { afterEach, describe, expect, it } from 'vitest';
+import { createI18n, type Locale } from '../../../src/core/i18n';
+import { HubError } from '../../../src/core/net/signedFetch';
+import { setActiveOrg, setPhase } from '../../../src/core/store/slices/session';
+import { WORK_MANAGEMENT } from '../../../src/core/work/features';
+import { I18nProvider } from '../../../src/ui/i18n';
+import { preloadScreens } from '../../../src/ui/lazy/screen';
+import { routes } from '../../../src/ui/screens/topics/routes';
+import { Nav } from '../../../src/ui/shell/Nav';
+import { AppEnvProvider } from '../../../src/ui/shell/context';
+import {
+  currentView,
+  servedViews,
+  topicPath,
+  topicViewRoutes,
+  topicViews,
+  type TopicView,
+} from '../../../src/ui/work/topicViews';
+import { putSealed, sealed, TOPIC } from '../../core/work/fixtures';
+import { TopicViewsBar } from '../../../src/ui/screens/topics/TopicShell';
+import { named, withoutOrgKey } from '../task-page/kit';
+import { workWorld, type WorkWorld } from './world';
+
+afterEach(cleanup);
+
+const Screen = () => <p>view</p>;
+const view = (id: string, order: number, path: string, extra: Partial<TopicView> = {}): TopicView => ({
+  id,
+  order,
+  path,
+  labelKey: `worknav.view.${id}`,
+  Screen,
+  ...extra,
+});
+
+/** `count` topics `Topic 00` … of the organization; `TOPIC` (key prefix SEC) is `Topic 00`. */
+function topics(t: WorkWorld, count: number): string[] {
+  const ids = Array.from({ length: count }, (_, index) =>
+    index === 0 ? TOPIC : `0190f000-0000-7000-8000-0000000c${String(index).padStart(4, '0')}`,
+  );
+  putSealed(
+    t.store,
+    t.org,
+    ids.map((id, index) =>
+      sealed(t.org, 500 + index, 'topic.profile', id, { name: `Topic ${String(index).padStart(2, '0')}` }),
+    ),
+  );
+  return ids;
+}
+
+/** The pulls of the organization's topics (the reads of its other kinds are the base's and the names' of WM-06). */
+const topicPulls = (t: WorkWorld): number =>
+  t.client.of(`GET /v1/scopes/${t.org}/events`).filter((call) => call.target.includes('topic.profile')).length;
+
+async function world(on: boolean | null = true, count = 12) {
+  const t = await workWorld(on);
+  named(t);
+  const ids = topics(t, count);
+  t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
+  return { t, ids };
+}
+
+/** The routes of the topics in the app's environment at `path`, with a stand-in for every other page. */
+async function mount(t: WorkWorld, path: string, locale: Locale = 'en', extra: ReactNode = null) {
+  await preloadScreens();
+  const router = createMemoryRouter(
+    [
+      ...routes,
+      { path: '/o/:org/tasks', element: <p data-testid="tasks.page" /> },
+      { path: '*', element: <p data-testid="elsewhere" /> },
+    ],
+    { initialEntries: [path] },
+  );
+  render(
+    <I18nProvider value={createI18n(locale)}>
+      <AppEnvProvider value={{ app: t.app, credentials: {} as never, origin: 'https://agent.test' }}>
+        <RouterProvider router={router} />
+        {extra}
+      </AppEnvProvider>
+    </I18nProvider>,
+  );
+  return router;
+}
+
+describe('the views of a topic', () => {
+  it('registers the summary as the index and keeps the order, the paths and the features of the views', () => {
+    expect(topicViews().map((item) => [item.id, item.path, item.labelKey])).toEqual([
+      ['summary', '', 'worknav.view.summary'],
+    ]);
+    const views = topicViews({
+      'b.ts': { topicViews: [view('board', 20, 'board'), view('reports', 20, 'reports', { feature: 'other' })] },
+      'a.ts': { topicViews: [view('summary', 0, ''), view('backlog', 10, 'backlog')] },
+    });
+    expect(views.map((item) => item.id)).toEqual(['summary', 'backlog', 'board', 'reports']);
+    expect(servedViews(views, (feature) => feature === WORK_MANAGEMENT).map((item) => item.id)).toEqual([
+      'summary',
+      'backlog',
+      'board',
+    ]);
+    const children = topicViewRoutes(views);
+    expect(children[0]).toMatchObject({ index: true, handle: { feature: WORK_MANAGEMENT } });
+    expect(children[3]).toMatchObject({ path: 'reports', handle: { feature: 'other' } });
+    expect(topicPath('o 1', 't')).toBe('/o/o%201/topics/t');
+    expect(topicPath('o', 't', 'board')).toBe('/o/o/topics/t/board');
+    expect(currentView('/o/o/topics/t', views)?.id).toBe('summary');
+    expect(currentView('/o/o/topics/t/', views)?.id).toBe('summary');
+    expect(currentView('/o/o/topics/t/board', views)?.id).toBe('board');
+    expect(currentView('/o/o/topics/t/unknown', views)).toBeNull();
+    expect(currentView('/o/o/tasks', views)).toBeNull();
+  });
+
+  it('refuses a malformed registration: a path taken twice, out of form or reserved, a list out of shape', () => {
+    expect(() => topicViews({ 'a.ts': { topicViews: [view('a', 1, 'x'), view('b', 2, 'x')] } })).toThrow(
+      'topic view "b": the path "x" is taken',
+    );
+    expect(() => topicViews({ 'a.ts': { topicViews: [view('a', 1, 'Board')] } })).toThrow('no segment of a view');
+    expect(() => topicViews({ 'a.ts': { topicViews: [view('a', 1, 'all')] } })).toThrow('no segment of a view');
+    expect(() => topicViews({ 'a.ts': { topicViews: [view('a', 1, 'x', { feature: 3 as never })] } })).toThrow(
+      'missing or invalid export "topicViews"',
+    );
+    expect(() => topicViews({ 'a.ts': { topicViews: [{ id: 'a' }] } })).toThrow('missing or invalid export');
+  });
+});
+
+describe('the list of topics', () => {
+  it('shows the first ten topics by name with their key prefix and leads to the full list', async () => {
+    const { t, ids } = await world();
+    await mount(t, `/o/${t.org}/topics`);
+    const list = await screen.findByTestId('topics.list');
+    const links = within(list).getAllByTestId('topics.link');
+    expect(links).toHaveLength(10);
+    expect(links[0]).toHaveTextContent('Topic 00SEC');
+    expect(links[0]).toHaveAttribute('href', `/o/${t.org}/topics/${TOPIC}`);
+    expect(links[1]).toHaveTextContent('Topic 01');
+    expect(within(links[1]!).queryByTestId('topics.prefix')).toBeNull();
+    expect(list).toHaveAccessibleName('Topics');
+    // the landing page states no number of the client
+    expect(screen.getByTestId('topics.show-all')).toHaveTextContent('Show all topics');
+    fireEvent.click(screen.getByTestId('topics.show-all'));
+    const rows = await screen.findByTestId('topics.page.rows');
+    expect(within(rows).getAllByTestId('topics.item')).toHaveLength(ids.length);
+    expect(screen.getByTestId('topics.page.back')).toHaveAttribute('href', `/o/${t.org}/topics`);
+  });
+
+  it('searches the full list by key prefix and name', async () => {
+    const { t } = await world();
+    await mount(t, `/o/${t.org}/topics/all#q=sec`);
+    const rows = await screen.findByTestId('topics.page.rows');
+    await waitFor(() => expect(within(rows).getAllByTestId('topics.item')).toHaveLength(1));
+    expect(within(rows).getByTestId('topics.item')).toHaveAttribute('data-topic', TOPIC);
+  });
+
+  it('shows no link to the full list for ten topics or fewer, and an empty state without one, in German', async () => {
+    const few = await world(true, 3);
+    await mount(few.t, `/o/${few.t.org}/topics`);
+    expect(await screen.findAllByTestId('topics.link')).toHaveLength(3);
+    expect(screen.queryByTestId('topics.show-all')).toBeNull();
+    cleanup();
+    const none = await world(true, 0);
+    await mount(none.t, `/o/${none.t.org}/topics`, 'de');
+    expect(await screen.findByTestId('topics.empty')).toHaveTextContent('Es gibt noch kein Thema.');
+    expect(screen.getByTestId('topics.head.title')).toHaveTextContent('Themen');
+  });
+
+  it('says a failed pull with "Try again", which keeps its focus while the topics are pulled again', async () => {
+    const { t } = await world(true, 0);
+    let fail = true;
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return { events: [], next_before: null };
+    });
+    await mount(t, `/o/${t.org}/topics`);
+    expect(await screen.findByTestId('topics.failed')).toHaveTextContent('The topics could not be loaded');
+    const retry = screen.getByTestId('topics.retry');
+    retry.focus();
+    fail = false;
+    fireEvent.click(retry);
+    expect(screen.getByTestId('topics.retry')).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByTestId('topics.retry')).toHaveFocus();
+    fireEvent.click(screen.getByTestId('topics.retry'));
+    expect(await screen.findByTestId('topics.empty')).toBeInTheDocument();
+    expect(topicPulls(t)).toBe(2);
+  });
+
+  it('shows the loading state while the topics are pulled, then the list', async () => {
+    const { t } = await world(true, 0);
+    const waiting: (() => void)[] = [];
+    t.client.on(
+      `GET /v1/scopes/${t.org}/events`,
+      () => new Promise((resolve) => waiting.push(() => resolve({ events: [], next_before: null }))),
+    );
+    await mount(t, `/o/${t.org}/topics/all`);
+    expect(await screen.findByTestId('topics.loading')).toHaveTextContent('Loading the topics');
+    await act(async () => waiting.forEach((release) => release()));
+    expect(await screen.findByTestId('topics.empty')).toBeInTheDocument();
+  });
+});
+
+describe('the shell of a topic', () => {
+  it('opens the summary of the topic with its key prefix, its tasks and the page bar of its views', async () => {
+    const { t } = await world();
+    const router = await mount(t, `/o/${t.org}/topics/${TOPIC}`);
+    const shell = await screen.findByTestId('topic.shell');
+    expect(shell).toHaveAttribute('data-topic', TOPIC);
+    expect(screen.getByTestId('topic.summary.head.title')).toHaveTextContent('Topic 00');
+    expect(screen.getByTestId('topic.summary.prefix')).toHaveTextContent('SEC');
+    const bar = screen.getByTestId('topic.views');
+    expect(bar).toHaveAccessibleName('Views of the topic Topic 00');
+    expect(bar).toHaveClass('lg:hidden');
+    expect(screen.getByTestId('topic.views.summary')).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByTestId('topic.views.summary')).toHaveTextContent('Summary');
+    fireEvent.click(screen.getByTestId('topic.summary.tasks'));
+    await waitFor(() => expect(router.state.location.search).toBe(`?topic=${TOPIC}`));
+    expect(screen.getByTestId('tasks.page')).toBeInTheDocument();
+  });
+
+  it('says a topic without keys, and a topic the organization does not hold', async () => {
+    const { t, ids } = await world(true, 2);
+    await mount(t, `/o/${t.org}/topics/${ids[1]}`);
+    expect(await screen.findByTestId('topic.summary.prefix')).toHaveTextContent('No keys');
+    cleanup();
+    await mount(t, `/o/${t.org}/topics/0190f000-0000-7000-8000-00000000dead`);
+    expect(await screen.findByTestId('topic.shell.unknown')).toHaveTextContent('This organization has no such topic.');
+    expect(screen.getByTestId('topic.shell.back')).toHaveAttribute('href', `/o/${t.org}/topics`);
+  });
+
+  it('says a failed pull with "Try again", which keeps its focus, and opens the topic once it is read', async () => {
+    const t = await workWorld();
+    named(t);
+    let fail = true;
+    const waiting: (() => void)[] = [];
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return new Promise((resolve) => waiting.push(() => resolve({ events: [], next_before: null })));
+    });
+    await mount(t, `/o/${t.org}/topics/${TOPIC}`);
+    expect(await screen.findByTestId('topic.shell.failed')).toHaveAttribute('data-code', 'unavailable');
+    screen.getByTestId('topic.shell.retry').focus();
+    fail = false;
+    fireEvent.click(screen.getByTestId('topic.shell.retry'));
+    expect(screen.getByTestId('topic.shell.retry')).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByTestId('topic.shell.retry')).toHaveFocus();
+    // a press while the pull runs starts no second one
+    fireEvent.click(screen.getByTestId('topic.shell.retry'));
+    expect(topicPulls(t)).toBe(2);
+    await act(async () => {
+      topics(t, 1);
+      waiting.forEach((release) => release());
+    });
+    expect(await screen.findByTestId('topic.summary')).toBeInTheDocument();
+  });
+
+  it('names every view in the page bar and marks the one of the address', async () => {
+    const t = await workWorld();
+    const views = [view('summary', 0, ''), view('board', 10, 'board')];
+    const context = { org: t.org, topic: TOPIC, name: 'Payments', prefix: null };
+    const router = createMemoryRouter([{ path: '*', element: <TopicViewsBar context={context} views={views} /> }], {
+      initialEntries: [`/o/${t.org}/topics/${TOPIC}/board`],
+    });
+    render(
+      <I18nProvider value={createI18n('en')}>
+        <AppEnvProvider value={{ app: t.app, credentials: {} as never, origin: 'https://agent.test' }}>
+          <RouterProvider router={router} />
+        </AppEnvProvider>
+      </I18nProvider>,
+    );
+    expect(screen.getByTestId('topic.views.board')).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByTestId('topic.views.board')).toHaveAttribute('href', `/o/${t.org}/topics/${TOPIC}/board`);
+    expect(screen.getByTestId('topic.views.summary')).not.toHaveAttribute('aria-current');
+  });
+
+  it("pulls nothing for a reader who cannot open the organization's sealed events (invariant 16)", async () => {
+    const t = await workWorld();
+    withoutOrgKey(t);
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
+    await mount(t, `/o/${t.org}/topics/${TOPIC}`);
+    expect(await screen.findByTestId('screen.loading')).toBeInTheDocument();
+    expect(topicPulls(t)).toBe(0);
+  });
+
+  it('shows the frame while the topics are first pulled', async () => {
+    const t = await workWorld();
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => new Promise(() => undefined));
+    await mount(t, `/o/${t.org}/topics/${TOPIC}`);
+    expect(await screen.findByTestId('screen.loading')).toBeInTheDocument();
+  });
+});
+
+describe('the topics in the sidebar', () => {
+  async function sidebar(t: WorkWorld, path: string) {
+    setPhase(t.store, 'unlocked');
+    setActiveOrg(t.store, t.org);
+    const element = (
+      <Nav
+        entries={[{ id: 'tasks', order: 15, to: '/o/:org/tasks', labelKey: 'shell.page.tasks', category: 'work' }]}
+      />
+    );
+    const router = createMemoryRouter([{ path: '*', element }], { initialEntries: [path] });
+    render(
+      <I18nProvider value={createI18n('en')}>
+        <AppEnvProvider value={{ app: t.app, credentials: {} as never, origin: 'https://agent.test' }}>
+          <RouterProvider router={router} />
+        </AppEnvProvider>
+      </I18nProvider>,
+    );
+    return router;
+  }
+
+  it('lists the first eight topics and "All topics", and the open topic with its views', async () => {
+    const { t, ids } = await world();
+    await sidebar(t, `/o/${t.org}/tasks`);
+    const section = await screen.findByTestId('shell.sidebar.topics');
+    expect(section).toHaveAccessibleName('Topics');
+    expect(within(section).getAllByTestId('shell.sidebar.topic')).toHaveLength(8);
+    expect(within(section).getAllByTestId('shell.sidebar.topic')[0]).toHaveTextContent('Topic 00SEC');
+    expect(within(section).queryByTestId('shell.sidebar.views')).toBeNull();
+    expect(screen.getByTestId('shell.sidebar.topics.all')).toHaveAttribute('href', `/o/${t.org}/topics`);
+    expect(screen.getByTestId('shell.sidebar.topics.all')).not.toHaveAttribute('aria-current');
+    cleanup();
+    // the open topic is listed also beyond the first eight, with its views below it
+    await sidebar(t, `/o/${t.org}/topics/${ids[10]}`);
+    const open = await screen.findAllByTestId('shell.sidebar.topic');
+    expect(open).toHaveLength(9);
+    expect(open[8]).toHaveAttribute('aria-current', 'true');
+    expect(open[8]).toHaveTextContent('Topic 10');
+    const views = screen.getByTestId('shell.sidebar.views');
+    expect(views).toHaveAccessibleName('Views of the topic Topic 10');
+    expect(within(views).getByTestId('shell.sidebar.view.summary')).toHaveAttribute('aria-current', 'page');
+    cleanup();
+    await sidebar(t, `/o/${t.org}/topics`);
+    expect(await screen.findByTestId('shell.sidebar.topics.all')).toHaveAttribute('aria-current', 'page');
+    cleanup();
+    // an address below the topic that is no view of it marks no view
+    await sidebar(t, `/o/${t.org}/topics/${TOPIC}/unknown`);
+    expect(await screen.findByTestId('shell.sidebar.view.summary')).not.toHaveAttribute('aria-current');
+  });
+
+  it('shows no topic and reads nothing while work management is off or on a hub from before it', async () => {
+    for (const on of [false, null]) {
+      const { t } = await world(on);
+      await sidebar(t, `/o/${t.org}/tasks`);
+      expect(await screen.findByTestId('shell.sidebar.workgroups')).toBeInTheDocument();
+      expect(screen.queryByTestId('shell.sidebar.topics')).toBeNull();
+      expect(topicPulls(t)).toBe(0);
+      cleanup();
+    }
+  });
+});

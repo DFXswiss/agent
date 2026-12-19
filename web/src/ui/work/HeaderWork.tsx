@@ -11,9 +11,9 @@
 // is said by a polite live region once the typing rests. Below `sm` the header shows the search as an icon button that
 // opens the same field in the one dialog (`Sheet`).
 //
-// **"Create"** opens the one capture form in the dialog (`CreateDialog.tsx`, loaded on first use), preset from where the
+// **"Create"** opens the one capture form in the dialog (`CreateDialog.tsx`), preset from where the
 // person is (`core/work/capture.ts`).
-import { type KeyboardEvent, lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { TaskRow } from '../../core/store/slices/tasks';
 import { readableWorkgroups } from '../../core/tasks/overview';
@@ -22,7 +22,6 @@ import { classifySearch, findByNumber, heldByNumber, overviewSearchPath, SEARCH_
 import { LiveRegion } from '../a11y/LiveRegion';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
-import { ChunkBoundary } from '../lazy/ChunkBoundary';
 import { Sheet } from '../responsive/Sheet';
 import { useKeyLookup } from '../screens/task/work/useKeyLookup';
 import { useOrgView } from '../screens/tasks/hooks';
@@ -32,7 +31,7 @@ import { useWorkNames } from './hooks';
 import { taskWords } from '../../core/work/label';
 import '../../core/i18n/lazy/worknav';
 
-const CreateDialog = lazy(() => import('./CreateDialog'));
+import CreateDialog from './CreateDialog';
 
 /** How long the typing rests before a number is looked up and a search's state is said. */
 export const SEARCH_REST_MS = 250;
@@ -275,7 +274,7 @@ function SearchButton({ org }: { readonly org: string }) {
   );
 }
 
-/** "Create": the prominent button of the header; the dialog with the capture form loads when it opens. */
+/** "Create": the prominent button of the header, which opens the dialog with the capture form. */
 function CreateButton({ org }: { readonly org: string }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
@@ -292,32 +291,7 @@ function CreateButton({ org }: { readonly org: string }) {
         {/* the name of the button at every width; visible from `sm`, below it the icon alone */}
         <span className="max-sm:sr-only">{t('worknav.create')}</span>
       </button>
-      {open && (
-        <ChunkBoundary
-          fallback={
-            <Sheet
-              title={t('worknav.create.title')}
-              testId="work.create.dialog"
-              onClose={() => setOpen(false)}
-              dismiss={t('worknav.close')}
-            >
-              <p role="alert">{t('worknav.create.unavailable')}</p>
-            </Sheet>
-          }
-        >
-          <Suspense
-            fallback={
-              <Sheet title={t('worknav.create.title')} testId="work.create.dialog" onClose={() => setOpen(false)}>
-                <p role="status" data-testid="work.create.loading">
-                  {t('worknav.create.loading')}
-                </p>
-              </Sheet>
-            }
-          >
-            <CreateDialog org={org} onClose={() => setOpen(false)} />
-          </Suspense>
-        </ChunkBoundary>
-      )}
+      {open && <CreateDialog org={org} onClose={() => setOpen(false)} />}
     </>
   );
 }

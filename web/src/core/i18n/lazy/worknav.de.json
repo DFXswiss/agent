@@ -33,7 +33,6 @@
   "create": "Erstellen",
   "create.title": "Task erstellen",
   "create.loading": "Das Formular wird geladen …",
-  "create.unavailable": "Das Formular konnte nicht geladen werden. Lade die Seite neu.",
   "create.none": "Du darfst in keiner Workgroup dieser Organisation Tasks erfassen.",
   "create.done": "Der Task ist erfasst.",
   "create.show": "Task öffnen",

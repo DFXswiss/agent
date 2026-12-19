@@ -33,7 +33,6 @@
   "create": "Create",
   "create.title": "Create a task",
   "create.loading": "Loading the form …",
-  "create.unavailable": "The form could not be loaded. Reload the page.",
   "create.none": "You may not capture tasks in any workgroup of this organization.",
   "create.done": "The task is captured.",
   "create.show": "Open the task",
