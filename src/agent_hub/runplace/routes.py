@@ -145,6 +145,14 @@ def _admitted(connection: Any, device: UUID, placement: UUID, *, phase: str, rol
     return found
 
 
+_REASONS = {f"{relay.CLIENT}_left": "source_left", f"{relay.DEVICE}_left": "target_left"}
+"""The tunnel names its sides `client` and `device`; a placed run's audit names the roles."""
+
+
+def _role_reason(value: int | str) -> int | str:
+    return _REASONS.get(value, value) if isinstance(value, str) else value
+
+
 def _auditor(context: HubContext, device: UUID, placement: UUID, phase: str) -> relay.Audit:
     async def audit(action: str, detail: Mapping[str, int | str]) -> None:
         name = "run_stream." + action.split(".", 1)[1]
@@ -157,7 +165,7 @@ def _auditor(context: HubContext, device: UUID, placement: UUID, phase: str) -> 
             device_id=device,
             target_kind="run_placement",
             target_id=str(placement),
-            detail={"phase": phase, **detail},
+            detail={"phase": phase, **{key: _role_reason(value) for key, value in detail.items()}},
         )
 
         def write() -> None:
