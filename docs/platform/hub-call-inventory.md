@@ -817,7 +817,11 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - On a shared 4-core work VM (#1417, below): one `GET /v1/device/notices` of the coordinator's kind 105.8 ms and one request of 2,000 at 100.9 ms.
 - On GitHub's runners in CI run 50440398002 (job 155635530774, head 5da633d of #1633): the kind `pull`'s `held` 155.8 ms and `delivered` 327.5 ms in single requests (below).
 - Until #1734 both routes were partly measured as P4 only, although those requests were over the bound.
-- The supervision and monitor cells are not repaired: no pull request names their cause yet.
+- The monitor cells and the supervision's first `delivered` are not repaired: no pull request names their cause yet.
+- Cause of the supervision's repeated `delivered`: the outcome took the task's row `FOR NO KEY UPDATE` (`lock_task`) before `store.delivered` found the wake delivered, so a report that changes nothing got a transaction ID and its commit waited for a flush of the write-ahead log.
+- Repair of the supervision's repeated `delivered`: #1676 answers it from a read without the lock (`store.was_delivered`); only the first `delivered` takes the task's row and reads the delivery again under it.
+- On one 4-core work VM (develop d5b9c6c, `test_supervision_timing.py`, max, p99 and median in ms): the repetition 4.3, 4.3, 3.5 → 3.0, 3.0, 2.7, and its transaction gets no ID any more (`test_supervision.py`); not measured on CI yet, so the call stays a violation.
+- The supervision's first `delivered` still writes and waits for one flush, as it must to store the delivery: its CI cells (268.1, 365.0, 200.4 ms) are not repaired.
 - Repair of the kind `pull`'s `held`, `refused` and repeated `delivered`: #1739 reads the order without the row lock, so they wait for no flush of the write-ahead log (figures below); not measured on CI yet, so the call stays a violation.
 - Cause: the repetition locked the mode's row `FOR UPDATE` before it found the job delivered, so a report that changes nothing wrote a row lock and waited for the flush of a commit of its own.
 - Repair: of the coordinator's repetition only, #1724 (merged 2026-12-19) answers it from the route's read without the lock; on one 4-core work VM durable commits 1 → 0, WAL median 520 → 0 B, statements 13 to 14 → 11 to 12, slowest 27.5 → 5.7 ms (figures below).
