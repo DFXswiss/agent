@@ -24,6 +24,7 @@ import type { TasksContext } from '../../../core/tasks/pull';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { ReadState } from '../../calm/ReadState';
 import { TimeLabel } from '../../calm/TimeLabel';
+import { SORT_KEY } from '../../../core/calm/query';
 import { useQueryParam } from '../../calm/useQuery';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
@@ -123,7 +124,11 @@ export function RepoPullsScreen() {
   const repo = `${owner}/${name}`;
   const { choice, person } = usePersonChoice();
   const [pagesValue, setPages] = useQueryParam(PAGES_KEY);
-  const pages = pagesOf(pagesValue);
+  const [sortValue] = useQueryParam(SORT_KEY);
+  // an order other than the hub's (newest number first) sorts the whole list, never the newest loaded pages: it reads
+  // every page up to `MAX_PAGES`, as the workgroup's full list does for "Oldest first"
+  const whole = sortValue === 'oldest' || sortValue === 'updated';
+  const pages = whole ? MAX_PAGES : pagesOf(pagesValue);
   const load = useCallback(
     (tasks: TasksContext) => readPages(tasks, org, repo, pages, person),
     [org, repo, pages, person],
@@ -179,15 +184,21 @@ export function RepoPullsScreen() {
           </p>
         )
       }
-      ready={answer !== null}
+      // an order of the whole list waits for every page: never a sorted part that looks like the whole
+      ready={answer !== null && !(whole && loading)}
       hasMore={more}
       loading={loading}
       onLoadMore={() => {
         if (!loading) setPages(String(pages + 1));
       }}
       empty={
-        answer === null ? (
-          <ReadState read={read} failed="repos.open.failed" loading="repos.open.loading" testId="open-pulls.repo" />
+        answer === null || (whole && loading) ? (
+          <ReadState
+            read={answer === null ? read : { ...read, answer: null }}
+            failed="repos.open.failed"
+            loading="repos.open.loading"
+            testId="open-pulls.repo"
+          />
         ) : (
           <p className="text-sm text-gray-600" data-testid="open-pulls.repo.empty">
             {answer.open === null ? t('repos.open.repo.uncounted') : t('repos.open.repo.none')}

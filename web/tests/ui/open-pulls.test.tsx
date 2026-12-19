@@ -863,6 +863,18 @@ describe('one entry "Pull Requests"', () => {
     expect(document.activeElement).not.toBe(document.body);
   });
 
+  it('sorts the whole list for "Oldest number first", reading every page first', async () => {
+    const t = await taskWorld();
+    const list = serveList(t, 'Example-Org/App');
+    mount(t, PAGES, `/o/${t.org}/pulls/repos/Example-Org/App?sort=oldest`);
+    await waitFor(() => expect(screen.getByTestId('open-pulls.repo.rows')).toHaveAttribute('data-total', '55'));
+    // both pages read before any row is shown, and the oldest open pull request first - not the newest page reversed
+    expect(list.reads).toEqual(['repo=Example-Org%2FApp', 'repo=Example-Org%2FApp&after=6']);
+    expect(screen.getAllByTestId('open-pulls.repo.row')[0]).toHaveAttribute('data-number', '1');
+    // the whole list is loaded: no "Load more"
+    expect(screen.queryByTestId('open-pulls.repo.rows.load-more')).toBeNull();
+  });
+
   it('shows no row while the hub holds no current read, and the refusal of a repository outside the setting', async () => {
     const t = await taskWorld();
     serveList(t, 'example-org/never', null);
