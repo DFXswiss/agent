@@ -204,6 +204,8 @@ describe('parseFleet', () => {
       'below_minimum_version',
       { state: 'unknown', running: 4, expected: 5 },
       { state: 'ok', running: '5', expected: 5 },
+      // a runner that named no version is always below the minimum (ADR-1299 section 2): "ok" without one is malformed
+      { state: 'ok', running: null, expected: 5 },
       { state: 'ok', running: 0, expected: 5 },
       { state: 'ok', running: 4.5, expected: 5 },
       { state: 'ok', running: 2 ** 31, expected: 5 },

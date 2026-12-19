@@ -58,6 +58,7 @@ import { SEARCH_KEY, searchMatches } from '../../../core/calm/query';
 import { freshness, netRates } from '../../../core/monitoring/overview';
 import { actionErrorCode } from '../../../core/org/batch';
 import { DEVICE_PROFILE, memoryFigures } from '../../../core/org/devices';
+import type { MeetsMinimum } from '../../../core/org/runner-version';
 import {
   decertifyCommand,
   DEVICE_RETIREMENT,
@@ -404,19 +405,25 @@ function RunnerOutdated({ device }: { readonly device: FleetDevice }) {
 /** The runner version of a device that is not outdated, in words (the page of one device): the running and the minimum
  *  version of a device that meets the minimum, "not known" when the hub sent none. An outdated device shows both
  *  numbers once, in its badge (`RunnerOutdated`), so the page renders no value for it (06-web.md section 12.3b). */
-function RunnerVersion({ device }: { readonly device: FleetDevice }) {
+function RunnerVersion({ version }: { readonly version: MeetsMinimum | null }) {
   const { t } = useI18n();
-  const found = device.runner_version;
-  if (found === null) return <>{t('platform-fleet.runner.version.not-reported')}</>;
+  if (version === null) return <>{t('platform-fleet.runner.version.not-reported')}</>;
   return (
     <>
       {t('platform-fleet.runner.version.value', {
-        running: String(found.running ?? ''),
-        expected: String(found.expected),
+        running: String(version.running),
+        expected: String(version.expected),
       })}
     </>
   );
 }
+
+/** The runner version the value "Runner version" names: one that meets the minimum, null when the hub sent none;
+ *  undefined for an outdated device, whose badge names its versions (`RunnerVersion`). */
+const versionValue = (device: FleetDevice): MeetsMinimum | null | undefined => {
+  const found = device.runner_version;
+  return found === null || found.state === 'ok' ? found : undefined;
+};
 
 /** The state of a device in words: online or offline, paused for new sessions (beside its presence: a paused device
  *  still runs what it has), outdated (its runner is below the minimum runner version) and – unless it is active – its
@@ -1877,9 +1884,9 @@ function DeviceDetail({
             <Metric label={t('platform-fleet.version')} testId="platform-fleet.device.version">
               {device.agent_version}
             </Metric>
-            {runnerOutdated(device) === null && (
+            {versionValue(device) !== undefined && (
               <Metric label={t('platform-fleet.runner.version')} testId="platform-fleet.device.runner-version">
-                <RunnerVersion device={device} />
+                <RunnerVersion version={versionValue(device)!} />
               </Metric>
             )}
             <Metric label={t('monitoring.uptime')} testId="platform-fleet.device.uptime">
