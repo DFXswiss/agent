@@ -11,7 +11,10 @@ from __future__ import annotations
 
 import logging
 import os
+import socket
+import threading
 import time
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -174,6 +177,157 @@ def test_the_deadline_spans_the_connect_and_every_read_and_the_buffer_is_wiped(
     assert trickle.closed
     assert timeouts == pytest.approx([1.0, 1.0, 0.6, 0.2])
     assert wiped == [b"\x00\x00\x00"]
+
+
+@pytest.fixture(autouse=True)
+def resumed() -> Iterator[None]:
+    socket_key.resume()
+    yield
+    socket_key.resume()
+
+
+def test_the_hubs_stop_ends_a_pending_read_at_once_and_the_next_start_reads_again(
+    key: rsa.RSAPrivateKey, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A read waiting in `recv` in the job's worker thread cannot be cancelled by the job runner; the hub's stop shuts
+    its connection down, so it ends at once with `delivery_unavailable` and its buffer wiped, not at its deadline."""
+    wiped: list[bytes] = []
+    original = socket_key._wipe
+
+    def wipe(buffer: bytearray) -> None:
+        original(buffer)
+        wiped.append(bytes(buffer))
+
+    monkeypatch.setattr(socket_key, "_wipe", wipe)
+    outcome: list[str] = []
+
+    def read(path: Path) -> None:
+        try:
+            socket_key.fetch(path, timeout=30.0)
+        except DfxAppError as error:
+            outcome.append(error.code)
+
+    with serve(b"", hold=True) as path:
+        reader = threading.Thread(target=read, args=(path,))
+        started = time.monotonic()
+        reader.start()
+        deadline = time.monotonic() + 5.0
+        while not socket_key._OPEN and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert socket_key._OPEN  # the read waits in recv
+        socket_key.stop()
+        reader.join(timeout=5.0)
+        elapsed = time.monotonic() - started
+    assert not reader.is_alive()
+    assert outcome == ["delivery_unavailable"]
+    assert elapsed < 5.0  # far below the read's deadline of 30 s
+    assert wiped == [b""]
+    assert not socket_key._OPEN
+    socket_key.resume()
+    with serve(f"{NAME}={b64(key)}\n".encode()) as path:
+        found = socket_key.fetch(path, timeout=5.0)
+    assert found.public_key().public_numbers() == key.public_key().public_numbers()
+
+
+def test_a_stop_during_the_connect_is_never_missed(key: rsa.RSAPrivateKey) -> None:
+    """The hub's stop lands while the read is connecting, after its first look at the stop and before its connection
+    is listed: the read sees the stop when it lists the connection and ends at once, never at its deadline."""
+    real = socket_key._connected
+
+    def connect(path: str, seconds: float) -> socket.socket:
+        conn = real(path, seconds)
+        socket_key.stop()  # the stop finds no listed connection yet
+        return conn
+
+    with serve(b"", hold=True) as path:
+        started = time.monotonic()
+        with pytest.raises(DfxAppError) as raised:
+            socket_key.fetch(path, timeout=30.0, connect=connect)
+        elapsed = time.monotonic() - started
+    assert raised.value.code == "delivery_unavailable"
+    assert elapsed < 5.0
+    assert not socket_key._OPEN
+
+
+def test_after_the_hubs_stop_no_read_starts(key: rsa.RSAPrivateKey) -> None:
+    connects: list[str] = []
+
+    def connect(path: str, _seconds: float) -> socket.socket:
+        connects.append(path)
+        raise AssertionError("no connect after the stop")
+
+    socket_key.stop()
+    with serve(f"{NAME}={b64(key)}\n".encode()) as path, pytest.raises(DfxAppError) as raised:
+        socket_key.fetch(path, connect=connect)
+    assert raised.value.code == "delivery_unavailable"
+    assert connects == []
+
+
+def test_a_stop_between_two_reads_ends_the_read(key: rsa.RSAPrivateKey) -> None:
+    """The stop is checked before each read as well: a connection whose first chunk came is not read again."""
+
+    class Chunked:
+        def __init__(self) -> None:
+            self.reads = 0
+            self.closed = False
+
+        def settimeout(self, seconds: float) -> None:
+            pass
+
+        def recv(self, size: int) -> bytes:
+            self.reads += 1
+            socket_key._STOPPING.set()  # the hub stops while this chunk is read, before the next one
+            return b"A"
+
+        def shutdown(self, how: int) -> None:
+            pass
+
+        def close(self) -> None:
+            self.closed = True
+
+    chunked = Chunked()
+    with serve(b"") as path, pytest.raises(DfxAppError) as raised:
+        socket_key.fetch(path, connect=lambda _path, _timeout: chunked)  # type: ignore[arg-type,return-value]
+    assert raised.value.code == "delivery_unavailable"
+    assert chunked.reads == 1
+    assert chunked.closed
+
+
+def test_a_stop_while_the_connection_is_being_closed_is_harmless() -> None:
+    class Closed:
+        def shutdown(self, how: int) -> None:
+            raise OSError("not connected")
+
+    closed = Closed()
+    socket_key._OPEN.add(closed)  # type: ignore[arg-type]
+    try:
+        socket_key.stop()
+    finally:
+        socket_key._OPEN.discard(closed)
+    assert socket_key._STOPPING.is_set()
+
+
+def test_a_deadline_spent_before_the_connect_ends_without_a_connection() -> None:
+    """The deadline is taken before the first step: once it is spent before the connect, no connection is made and
+    the read ends with `delivery_timeout`, with a clock that has moved on and with no time at all."""
+    now = [0.0]
+    connects: list[str] = []
+
+    def clock() -> float:
+        now[0] += 1.0  # every look at the clock takes a second: the 0.5 s are spent before the connect
+        return now[0]
+
+    def connect(path: str, _seconds: float) -> socket.socket:
+        connects.append(path)
+        raise AssertionError("no connect after the deadline")
+
+    with serve(b"") as path, pytest.raises(DfxAppError) as raised:
+        socket_key.fetch(path, timeout=0.5, connect=connect, clock=clock)
+    assert raised.value.code == "delivery_timeout"
+    with serve(b"") as path, pytest.raises(DfxAppError) as raised:
+        socket_key.fetch(path, timeout=0.0, connect=connect)
+    assert raised.value.code == "delivery_timeout"
+    assert connects == []
 
 
 def test_a_normal_answer_and_a_retry_after_a_trickled_one_succeed(key: rsa.RSAPrivateKey) -> None:

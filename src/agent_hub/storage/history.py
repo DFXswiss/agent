@@ -733,6 +733,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "schema_version": ("3c", "written by `agent-hub migrate` only"),
         "dedupe_slot": ("3c", "the operation keeps dedupe_epoch and dedupe_tag, its course is in operation_transition"),
         "task_attention": ("3c", "derived from the task's events and operations (ADR-076, job attention.backfill)"),
+        "metric_latest": (
+            "3c",
+            "the key, device, session and state of the newest sample of each entity, replaced only by a newer sample;"
+            " every sample is in metric_sample and metric_sample_removed (outbox.handlers_metrics.LATEST)",
+        ),
         "metric_rollup_2h": (
             "3c",
             "the sums of the 5-minute rollups of a two-hour bucket, replaced only by their recomputation; the rollups"
@@ -783,6 +788,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "a work VM the runtime items named a CI VM, written once and never changed; the items are counted in"
             " reservation_counter (monitoring.rollup.CI_VMS_FILL)",
+        ),
+        "test_vm": (
+            "3c",
+            "a work VM whose samples named the purpose test_run or ci, written once and never changed"
+            " (outbox.handlers_metrics, ADR-1836)",
         ),
         "org": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
         "org_member": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),

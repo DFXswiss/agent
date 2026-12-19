@@ -217,7 +217,7 @@ from agent_hub.credentials.eligibility import eligible_owners, is_eligible
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device.features import MODEL_ACCESS_ORDER
-from agent_hub.features import OFF
+from agent_hub.features import OFF, OPEN_PULL_GUARD
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import dfx, limits, moves, quotas
 from agent_hub.models.families import FAMILIES
@@ -1950,6 +1950,17 @@ def _orchestrator(connection: Connection, facts: Facts) -> bool:
     return profile is not None and profile.name == ORCHESTRATOR
 
 
+def _open_pull(connection: Connection, subject: urgency.Subject) -> bool:
+    """The session's task works on an open pull request waiting for no person while the switch `open_pull_guard` is
+    on (ADR-1517, "Never paused"): the rule never holds it. Asked only for a session the rule would otherwise hold."""
+    from agent_hub.openpulls.store import works_on_open_pull  # noqa: PLC0415 - the guard imports the sessions area
+
+    known = bound.access()
+    if known is None or not known.features.enabled(OPEN_PULL_GUARD):
+        return False
+    return works_on_open_pull(connection, subject.task)
+
+
 def _subject(  # noqa: PLR0917 - the parts of the session the rule judges
     connection: Connection,
     facts: Facts,
@@ -2026,6 +2037,7 @@ def _over(
         figure=once.figures,
         held=once.holds,
         orchestrator=lambda: _orchestrator(connection, facts),
+        open_pull=lambda: _open_pull(connection, subject),
     )
     if not verdict.hold:
         return order, verdict

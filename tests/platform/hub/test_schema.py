@@ -1238,6 +1238,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("claim_id", U),
         ("enqueued_at", TS),
         ("looked_at", TS),
+        ("blockers", A),  # hub migration 20261219171500_merge_request_blockers (ADR-1822)
     ],
     "merge_freeze": [
         ("org_id", U),
@@ -2131,6 +2132,16 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     "ci_vm": [
         ("vm_id", T),
         ("session_id", U),
+        ("recorded_at", TS),
+    ],
+    # the test VMs by the purpose their runner names (ADR-1836, migration 20261219183000_test_vm)
+    "test_vm": [
+        ("vm_id", T),
+        ("session_id", U),
+        ("purpose", T),
+        ("device_id", U),
+        ("cpus", INT),
+        ("first_seen_at", TS),
         ("recorded_at", TS),
     ],
     # the central queue of pending work VM starts, unassigned until admission (WORK-START, migration
@@ -3201,6 +3212,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "runner_usage_hour_kind": ("wg_id", "ts", "kind"),  # migration 20261215132200_runner_usage_hour
     "runner_usage_person_day": ("wg_id", "day", "owner_id"),  # migration 20261215132200_runner_usage_hour
     "ci_vm": ("vm_id", "session_id"),  # migration 20261215132200_runner_usage_hour
+    "test_vm": ("vm_id", "session_id"),  # ADR-1836, migration 20261219183000_test_vm
     "job_memory": ("device_id", "job_id"),
     "metric_total": ("entity_kind", "entity_id"),  # ADR-477, migration 0070_task_consumption
     "usage_model_counter": ("session_id", "model_id"),  # ADR-477, migration 0070_task_consumption
@@ -3695,11 +3707,13 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
             " AND (settled_at IS NULL))",
         ),
         ("pr_fix", "(session_id) WHERE (state = ANY (ARRAY['ordered'::text, 'handed'::text]))"),
-        # ADR-1517, migration 20261217203000_core_pull_orders
+        # ADR-1517, migrations 20261217203000_core_pull_orders and 20261219185000_open_pull_counts
         (
             "core_pull_order",
-            "(repo_id, number, head_sha, kind, COALESCE(session_id, '00000000-0000-0000-0000-000000000000'::uuid))",
+            "(repo_id, number, head_sha, kind)"
+            " WHERE (kind = ANY (ARRAY['gave_up'::text, 'waits'::text, 'no_task'::text]))",
         ),
+        ("core_pull_order", "(repo_id, number, head_sha, kind, ordered_at DESC)"),
         ("core_pull_order", "(session_id, ordered_at) WHERE (delivered_at IS NULL)"),
         # ADR-1661, migrations 20261218175158_pr_flow_intent and 20261218175406_core_pull_ended
         ("core_pull_intent", "(org_id, key)"),
@@ -4190,6 +4204,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "runner_usage_hour_kind",  # derived, never deleted (E-66, migration 20261215132200_runner_usage_hour)
             "runner_usage_person_day",  # derived, never deleted (E-66, migration 20261215132200_runner_usage_hour)
             "ci_vm",  # derived, never deleted (E-66, migration 20261215132200_runner_usage_hour)
+            "test_vm",  # derived, never deleted (E-66, ADR-1836, migration 20261219183000_test_vm)
             "work_start",  # a closed or lapsed ticket stays (E-66, migration 20261217193407_work_start_queue)
             "task_combination",
             "wg_agent_default",

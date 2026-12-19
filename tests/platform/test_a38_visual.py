@@ -48,6 +48,15 @@ REVIEWED_AT, HEAD_AT, VISUAL_AT = "2026-12-15T08:00:00Z", "2026-12-15T10:00:00Z"
 MODULES = [visual, visual_copy]
 
 
+@pytest.fixture(autouse=True)
+def _no_kept_verdicts() -> Any:
+    """The fakes give one blob SHA different contents from test to test, which GitHub never does: every test starts
+    and ends with no kept verdict of the hub."""
+    hub.VERDICTS.clear()
+    yield
+    hub.VERDICTS.clear()
+
+
 def chunk(kind: bytes, data: bytes, crc: int | None = None) -> bytes:
     found = zlib.crc32(kind + data) if crc is None else crc
     return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", found)
@@ -1064,6 +1073,111 @@ def test_a_record_with_unhashable_values_is_no_review_and_raises_nothing() -> No
     comments.append(comment(5, _record(result=[]), "2026-12-15T12:00:00Z"))
     assert guard_cover(answers, comments) == (COVERED, {REVIEWED})
     assert hub_cover(answers, comments) == (COVERED, {REVIEWED})
+
+
+def test_a_visual_review_with_crlf_line_ends_counts() -> None:
+    """A comment posted through GitHub's web form is stored with CRLF; the record still counts (Review 2 of #1525)."""
+    answers, comments = scene()
+    comments[2] = comment(3, APPROVED.replace("\n", "\r\n"), VISUAL_AT)
+    assert guard_cover(answers, comments) == (COVERED, {REVIEWED})
+    assert hub_cover(answers, comments) == (COVERED, {REVIEWED})
+    for module in MODULES:
+        assert module.parse_record(APPROVED.replace("\n", "\r\n")) is not None
+
+
+def test_the_largest_blob_answer_fits_every_reader() -> None:
+    """A baseline of `MAX_BLOB_BYTES` reads in the hub too: GitHub's blob answer (base64 with a line break every 60
+    characters, in JSON) stays under the hub's answer cap, the smallest of the readers (Review 2 of #1525)."""
+    from agent_hub.pulls import github_app  # noqa: PLC0415
+
+    encoded = base64.b64encode(b"\x00" * visual.MAX_BLOB_BYTES).decode()
+    content = "".join(encoded[at : at + 60] + "\n" for at in range(0, len(encoded), 60))  # GitHub's lines
+    envelope = {"sha": SHA_A, "node_id": "x" * 64, "size": visual.MAX_BLOB_BYTES, "url": "u" * 200}
+    answer = json.dumps(envelope | {"encoding": "base64", "content": content}).encode()
+    assert len(answer) < github_app.MAX_BODY_BYTES
+    assert visual_copy.MAX_BLOB_BYTES == visual.MAX_BLOB_BYTES
+
+
+def test_the_hub_reads_a_blob_without_keeping_it() -> None:
+    """No file content stays in the reader's ETag cache (E-67, Review 2 of #1525); every other answer is kept."""
+    from agent_hub.automerge import hubfacts  # noqa: PLC0415
+
+    class App:
+        def __init__(self) -> None:
+            self.kept: list[tuple[str, bool]] = []
+
+        async def rest(self, path: str, params: Any = None, *, keep: bool = True) -> Any:
+            self.kept.append((path, keep))
+            return type("Answer", (), {"data": {"path": path}})()
+
+    app = App()
+    read = hubfacts.AppRead(app)  # type: ignore[arg-type]
+    assert asyncio.run(read.get(f"/repos/{REPO}/git/blobs/{SHA_A}")) == {"path": f"/repos/{REPO}/git/blobs/{SHA_A}"}
+    asyncio.run(read.get(f"/repos/{REPO}/git/trees/{HEAD}"))
+    assert app.kept == [(f"/repos/{REPO}/git/blobs/{SHA_A}", False), (f"/repos/{REPO}/git/trees/{HEAD}", True)]
+
+
+def test_a_later_build_of_the_hub_reads_no_blob_again() -> None:
+    """The hub reads blobs without their ETag, so it keeps the verdict per blob SHA and reads each once (Review 1 of
+    #1843); the guard, which keeps no verdict, reads them every time."""
+    answers, comments = scene()
+    blobs = [path for path in answers if "/git/blobs/" in path]
+    seen: list[str] = []
+    api = Api(answers)
+
+    async def counting(path: str) -> tuple[int, Any]:
+        seen.append(path)
+        return await api.aget(path)
+
+    for _ in range(2):
+        found = asyncio.run(
+            hub.covering_review_heads(
+                counting, REPO, HEAD, comments, base_sha=BASE, author_id=AUTHOR, guard_user_id=GUARD
+            )
+        )
+        assert found == COVERED
+    read = [path for path in seen if "/git/blobs/" in path]
+    assert sorted(read) == sorted(blobs)  # every blob once, over two builds
+    assert len(hub.VERDICTS) == len(blobs)
+    assert all(key.startswith("dfxswiss/app@") for key in hub.VERDICTS)
+
+
+def test_an_unreadable_blob_leaves_no_verdict() -> None:
+    answers, comments = scene()
+    UNREAD_CASES["a blob that does not read"](answers, comments)
+    assert hub_cover(answers, comments) == (UNREAD, set())
+    assert f"dfxswiss/app@{SHA_A}" not in hub.VERDICTS
+
+
+@pytest.mark.parametrize("module", MODULES)
+def test_both_copies_take_a_verdict_map(module: ModuleType) -> None:
+    """Each copy of `cover` stores a readable verdict, reads no blob for a known one, and stores none for a blob that
+    does not read."""
+    answers, comments = scene()
+    verdicts: dict[str, bool] = {}
+
+    def run(found: dict[str, Any]) -> str:
+        steps = module.cover(
+            REPO, REVIEWED, HEAD, compare_files(), comments, author_id=AUTHOR, guard_user_id=GUARD, verdicts=verdicts
+        )
+        return str(guard.drive_sync(Api(found), steps))
+
+    assert run(answers) == module.COVERED
+    assert verdicts == dict.fromkeys((f"dfxswiss/app@{sha}" for sha in (SHA_A, SHA_B, SHA_C, OLD_A)), True)
+    no_blobs = {path: answer for path, answer in answers.items() if "/git/blobs/" not in path}
+    assert run(no_blobs) == module.COVERED  # every verdict known: no blob read at all
+    verdicts.clear()
+    assert run(no_blobs) == module.UNAVAILABLE
+    assert verdicts == {}
+
+
+def test_the_verdicts_stay_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(hub, "VERDICTS_MAX", 2)
+    verdicts = hub.Verdicts()
+    for key in ("a", "b", "c"):
+        verdicts[key] = True
+    verdicts["b"] = False
+    assert list(verdicts.items()) == [("c", True), ("b", False)]
 
 
 def test_the_git_entries_of_copies_and_type_changes() -> None:

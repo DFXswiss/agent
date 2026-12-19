@@ -50,6 +50,7 @@ from agent_platform import (
     orgskills,
     ownmac,
     prassign,
+    prmerge,
     procprofile,
     profiles,
     prwho,
@@ -123,6 +124,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     pulls.register,
     automerge.register,
     mergerequests.register,
+    prmerge.register,  # after `pulls`: `pr merge` joins its group
     prassign.register,
     prwho.register,
     milestones.register,

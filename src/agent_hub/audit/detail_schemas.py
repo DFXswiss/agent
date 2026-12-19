@@ -2946,7 +2946,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
             ],
             "number": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
-            "step": [{"type": "string", "enum": ["notice", "start", "gave_up", "delivered"]}],
+            "step": [{"type": "string", "enum": ["notice", "start", "gave_up", "delivered", "waits", "no_task"]}],
         },
         "required": ["pull_id", "number", "step"],
     },
@@ -3912,7 +3912,16 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "cause": [
                 {
                     "type": "string",
-                    "enum": ["figure", "urgency", "no_figure", "switch_off", "access", "quota_wait", "ended"],
+                    "enum": [
+                        "figure",
+                        "urgency",
+                        "no_figure",
+                        "switch_off",
+                        "access",
+                        "quota_wait",
+                        "ended",
+                        "open_pull",
+                    ],
                 }
             ],
             "free_percent": [{"type": "string", "pattern": "^(100|[1-9]?[0-9])\\.[0-9]{2}$"}, {"type": "null"}],
