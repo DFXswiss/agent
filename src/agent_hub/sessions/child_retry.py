@@ -299,9 +299,7 @@ def waiting(connection: Connection, session_id: UUID | str) -> Waiting | None:
     return None if row is None else Waiting(str(row[0]), bool(row[1]), bool(row[2]), bool(row[3]))
 
 
-def candidates(
-    connection: Connection, child: Waiting, found: list[Candidate], now: datetime
-) -> list[Candidate]:
+def candidates(connection: Connection, child: Waiting, found: list[Candidate], now: datetime) -> list[Candidate]:
     """The candidates of a waiting child that is not orphaned (`agent_hub.scheduler.reschedule`) - an attempt after a
     refusal, or a first child that waits since its registration (`agent_hub.operations.placement.Waits`) - by the same
     filter as at its creation (`fitting`)."""

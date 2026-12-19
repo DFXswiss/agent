@@ -161,6 +161,7 @@ def _full_phase(
     now = hub.clock()
     with hub.pool.connection() as connection:
         found = load.candidates(connection, ops.desk.wg, now, online)
+
         def candidates() -> object:
             """The sweep's read and filter of one waiting child; on the base (no `waiting`) its former call."""
             if not hasattr(child_retry, "waiting"):
