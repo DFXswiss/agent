@@ -87,6 +87,7 @@
     "tests/platform/test_without_person.py",
     "tests/platform/test_e93_agent_db_authority.py",
     "tests/platform/test_e93_socket_denied.py",
+    "tests/platform/hub/test_e93_regression.py",
     "tests/platform/hub/test_evaluation.py",
     "tests/platform/hub/test_e93_guard.py",
     "tests/platform/hub/test_e93_no_github_imports.py",
