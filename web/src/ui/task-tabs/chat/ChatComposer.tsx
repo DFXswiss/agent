@@ -177,7 +177,9 @@ export function ChatComposer({ task, main }: { readonly task: TaskRow; readonly 
         <div className="flex flex-wrap items-center gap-2 border-t border-gray-200 px-4 py-2">
           <span className="hidden text-xs text-gray-500 md:inline">{t('task.chat.send.shortcut')}</span>
           <span className="flex-1" aria-hidden="true" />
-          {composer.work && <MentionPicker task={task} text={text} setText={setText} field={field} disabled={sending} />}
+          {composer.work && (
+            <MentionPicker task={task} text={text} setText={setText} field={field} disabled={sending} />
+          )}
           <AttachButton attachments={attachments} disabled={sending} testId="chat.composer.attach" />
           {alive && (
             <details className="relative" data-testid="chat.control.menu">

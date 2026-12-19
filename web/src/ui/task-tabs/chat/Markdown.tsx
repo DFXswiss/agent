@@ -74,7 +74,11 @@ function KeyedLink({
   // a mention `@[<name>](user:<id>)` (ADR-906 section 9; WM-17): the name, marked, never a link
   if (/^user:[0-9a-f-]{36}$/.test(String(href))) {
     return (
-      <span className="font-medium text-theme-accent-text" data-testid="markdown.mention" data-user={String(href).slice(5)}>
+      <span
+        className="font-medium text-theme-accent-text"
+        data-testid="markdown.mention"
+        data-user={String(href).slice(5)}
+      >
         {children}
       </span>
     );

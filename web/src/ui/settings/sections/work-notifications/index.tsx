@@ -23,7 +23,8 @@ function useSaid(): [{ readonly text: string; readonly round: number }, (text: s
   return [said, (text: string) => setSaid((was) => ({ text, round: was.round + 1 }))];
 }
 
-type Status = { readonly key: string; readonly state: 'saving' } | { readonly key: string; readonly code: string } | null;
+type Status =
+  { readonly key: string; readonly state: 'saving' } | { readonly key: string; readonly code: string } | null;
 
 export function WorkNotificationsSection() {
   const { app } = useAppEnv();
@@ -71,7 +72,11 @@ export function WorkNotificationsSection() {
           const saving = status !== null && status.key === key && 'state' in status;
           const failed = status !== null && status.key === key && 'code' in status ? status.code : null;
           return (
-            <li key={key} className="flex flex-wrap items-center gap-2" data-testid={`settings.work-notifications.${key}`}>
+            <li
+              key={key}
+              className="flex flex-wrap items-center gap-2"
+              data-testid={`settings.work-notifications.${key}`}
+            >
               <button
                 ref={(node) => {
                   if (node === null) buttons.current.delete(key);
@@ -92,12 +97,18 @@ export function WorkNotificationsSection() {
                 </span>
               </button>
               {saving && (
-                <span className="text-xs font-medium text-theme-accent-text" data-testid={`settings.work-notifications.${key}.pending`}>
+                <span
+                  className="text-xs font-medium text-theme-accent-text"
+                  data-testid={`settings.work-notifications.${key}.pending`}
+                >
                   {t('watching.preferences.pending')}
                 </span>
               )}
               {failed !== null && (
-                <p className="w-full text-sm text-theme-danger-text" data-testid={`settings.work-notifications.${key}.error`}>
+                <p
+                  className="w-full text-sm text-theme-danger-text"
+                  data-testid={`settings.work-notifications.${key}.error`}
+                >
                   {error(failed).title}
                 </p>
               )}

@@ -166,14 +166,21 @@ function WatcherSummary({
   }
   if ('status' in read) {
     return (
-      <span className="flex flex-wrap items-center gap-2 text-sm text-theme-danger-text" data-testid="task.watchers.failed" data-code={read.code}>
+      <span
+        className="flex flex-wrap items-center gap-2 text-sm text-theme-danger-text"
+        data-testid="task.watchers.failed"
+        data-code={read.code}
+      >
         {t('watching.failed', { reason: error(read.code).title })}
         <button
           type="button"
           className="min-h-11 rounded border border-theme-border px-2 text-theme-text md:min-h-8"
           onClick={(event) => {
             // the button goes while the list is read again: the focus stays in the section, never on the body
-            event.currentTarget.closest<HTMLElement>('[data-testid="task.watchers"]')?.querySelector<HTMLElement>('button')?.focus();
+            event.currentTarget
+              .closest<HTMLElement>('[data-testid="task.watchers"]')
+              ?.querySelector<HTMLElement>('button')
+              ?.focus();
             again();
           }}
           data-testid="task.watchers.retry"
@@ -193,7 +200,11 @@ function WatcherSummary({
           {read.watchers.map((watcher) => {
             const name = personName(t, directory, watcher.user_id);
             return (
-              <li key={watcher.user_id} className="inline-flex items-center gap-1 text-sm" data-testid="task.watchers.person">
+              <li
+                key={watcher.user_id}
+                className="inline-flex items-center gap-1 text-sm"
+                data-testid="task.watchers.person"
+              >
                 <Avatar userId={watcher.user_id} name={name} testId="task.watchers.avatar" />
                 <span className="[overflow-wrap:anywhere]">{name}</span>
               </li>

@@ -108,7 +108,11 @@ export const MENTION_RE = /@\[([^\]\n\r]{1,100})\]\(user:([0-9a-f-]{36})\)/g;
 
 /** The text of a mention of `user` named `name` (a `]` or a line break of the name is left out). */
 export function mentionText(name: string, user: string): string {
-  const clean = name.replace(/[\]\n\r]/g, '').trim().slice(0, 100) || '?';
+  const clean =
+    name
+      .replace(/[\]\n\r]/g, '')
+      .trim()
+      .slice(0, 100) || '?';
   return `@[${clean}](user:${user})`;
 }
 
@@ -120,7 +124,9 @@ export function mentionedIn(text: string): string[] {
 }
 
 /** A text in parts: plain text and mentions, for the reader's rendering. */
-export type TextPart = { readonly kind: 'text'; readonly text: string } | { readonly kind: 'mention'; readonly name: string; readonly user: string };
+export type TextPart =
+  | { readonly kind: 'text'; readonly text: string }
+  | { readonly kind: 'mention'; readonly name: string; readonly user: string };
 
 /** `text` split into plain parts and mentions (module comment). */
 export function mentionParts(text: string): TextPart[] {

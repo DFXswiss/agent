@@ -234,7 +234,9 @@ export async function voidWorkLog(
   const generation = context.store.generation;
   const path = `/v1/tasks/${encodeURIComponent(row.task_id)}/worklogs/${encodeURIComponent(worklogId)}/void`;
   const answer = answerOf(
-    await context.client.request('POST', path, { body: remaining === undefined ? {} : { remaining_seconds: remaining } }),
+    await context.client.request('POST', path, {
+      body: remaining === undefined ? {} : { remaining_seconds: remaining },
+    }),
   );
   putTime(context, row, answer.time, generation);
   return { ...answer, noted: true };
@@ -258,7 +260,10 @@ export function noteOf(scope: ScopeEvents | undefined, worklogId: string): strin
 }
 
 /** The notes of `ids` in the workgroup `wg` of the store (a stable selector per list for `useStore`). */
-export function notesOf(wg: string, ids: readonly string[]): (state: StoreState) => ReadonlyMap<string, string | null | 'locked'> {
+export function notesOf(
+  wg: string,
+  ids: readonly string[],
+): (state: StoreState) => ReadonlyMap<string, string | null | 'locked'> {
   let last: { scope: ScopeEvents | undefined; notes: ReadonlyMap<string, string | null | 'locked'> } | null = null;
   return (state) => {
     const scope = state.events[wg];
@@ -282,7 +287,8 @@ export async function loadNotes(
   refs: readonly string[] = [],
 ): Promise<void> {
   const generation = context.store.generation;
-  const queries = refs.length === 0 ? [{ kinds: [TASK_WORKLOG], task }] : refs.map((ref) => ({ kinds: [TASK_WORKLOG], task, ref }));
+  const queries =
+    refs.length === 0 ? [{ kinds: [TASK_WORKLOG], task }] : refs.map((ref) => ({ kinds: [TASK_WORKLOG], task, ref }));
   for (const query of queries) {
     const read = await readEvents(context, wg, query, NEWEST, PAGE_MAX);
     // an answer after a sign-out writes nothing into the next person's store

@@ -159,10 +159,12 @@ describe('the sealed note of a log', () => {
   it('is the newest verified event of the log, locked while that one is not opened', () => {
     expect(noteOf(undefined, ID)).toBeNull();
     expect(noteOf(scope([]), ID)).toBeNull();
-    expect(noteOf(scope([entry(1, 'verified', ID, { note: 'first' }), entry(2, 'verified', ID, { note: 'second' })]), ID)).toBe(
-      'second',
+    expect(
+      noteOf(scope([entry(1, 'verified', ID, { note: 'first' }), entry(2, 'verified', ID, { note: 'second' })]), ID),
+    ).toBe('second');
+    expect(noteOf(scope([entry(1, 'verified', ID, { note: 'first' }), entry(2, 'locked', ID, null)]), ID)).toBe(
+      'locked',
     );
-    expect(noteOf(scope([entry(1, 'verified', ID, { note: 'first' }), entry(2, 'locked', ID, null)]), ID)).toBe('locked');
     // a pending event decides nothing; another log's note is not this one's
     expect(noteOf(scope([entry(1, 'verified', ID, { note: 'kept' }), entry(2, 'pending', ID, null)]), ID)).toBe('kept');
     expect(noteOf(scope([entry(1, 'verified', OTHER, { note: 'other' })]), ID)).toBeNull();

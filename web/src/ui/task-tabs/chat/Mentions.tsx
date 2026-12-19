@@ -70,7 +70,6 @@ export function MentionPicker({
   useEffect(() => {
     if (open) input.current?.focus();
   }, [open]);
-  useEffect(() => setActive(0), [search]);
   const current = found[active];
 
   const close = (focus: 'opener' | 'field') => {
@@ -148,11 +147,18 @@ export function MentionPicker({
             className="min-h-11 rounded border border-theme-border bg-theme-surface px-2 text-sm text-theme-text md:min-h-8"
             placeholder={t('watching.mention.search')}
             value={search}
-            onChange={(event) => setSearch(event.target.value)}
+            onChange={(event) => {
+              setSearch(event.target.value);
+              setActive(0);
+            }}
             onKeyDown={onKeyDown}
             onBlur={(event) => {
               // a click into the list keeps it open; leaving the panel closes it without taking the focus away
-              if (!event.currentTarget.closest('[data-testid="chat.mention.panel"]')?.contains(event.relatedTarget as Node | null)) {
+              if (
+                !event.currentTarget
+                  .closest('[data-testid="chat.mention.panel"]')
+                  ?.contains(event.relatedTarget as Node | null)
+              ) {
                 setOpen(false);
                 setSearch('');
               }
@@ -231,10 +237,14 @@ export function MentionNotice({
   return (
     <p className="text-sm text-theme-text-muted" role="status" data-testid="chat.mention.told">
       {outcome.mentioned.length > 0 && (
-        <span data-testid="chat.mention.told.people">{t('watching.mention.told', { people: list(outcome.mentioned) })} </span>
+        <span data-testid="chat.mention.told.people">
+          {t('watching.mention.told', { people: list(outcome.mentioned) })}{' '}
+        </span>
       )}
       {outcome.skipped.length > 0 && (
-        <span data-testid="chat.mention.skipped">{t('watching.mention.skipped', { people: list(outcome.skipped) })}</span>
+        <span data-testid="chat.mention.skipped">
+          {t('watching.mention.skipped', { people: list(outcome.skipped) })}
+        </span>
       )}
     </p>
   );

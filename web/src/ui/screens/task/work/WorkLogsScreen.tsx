@@ -6,7 +6,13 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 import type { TaskRow } from '../../../../core/store/slices/tasks';
 import { sendErrorCode } from '../../../../core/tasks/send';
-import { formatDuration, loadWorkLogs, mayCorrect, type WorkLog, WORKLOGS_PAGE_MAX } from '../../../../core/work/worklogs';
+import {
+  formatDuration,
+  loadWorkLogs,
+  mayCorrect,
+  type WorkLog,
+  WORKLOGS_PAGE_MAX,
+} from '../../../../core/work/worklogs';
 import { FullListPage } from '../../../calm/FullListPage';
 import { useI18n } from '../../../i18n';
 import type { RowProps } from '../../../lists/WindowedList';
@@ -64,7 +70,11 @@ function WorkLogsPage({ row }: { readonly row: TaskRow }) {
   const { state, userId } = useOrgView(row.org_id);
   const directory = useDirectory(row.org_id, state !== null);
   const [read, setRead] = useState<Read>({ status: 'loading', items: [], next: null });
-  const [asked, setAsked] = useState<{ readonly cursor: string | null; readonly attempt: number; readonly fresh: boolean }>({
+  const [asked, setAsked] = useState<{
+    readonly cursor: string | null;
+    readonly attempt: number;
+    readonly fresh: boolean;
+  }>({
     cursor: null,
     attempt: 0,
     fresh: true,
@@ -148,7 +158,11 @@ function WorkLogsPage({ row }: { readonly row: TaskRow }) {
               </button>
             </p>
           ) : (
-            <p className="text-sm text-theme-text-muted" data-testid="task.worklogs.page.empty" data-state={read.status}>
+            <p
+              className="text-sm text-theme-text-muted"
+              data-testid="task.worklogs.page.empty"
+              data-state={read.status}
+            >
               {read.status === 'loading' ? t('watching.logs.loading') : t('watching.logs.page.empty')}
             </p>
           )

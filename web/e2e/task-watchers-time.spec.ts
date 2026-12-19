@@ -221,7 +221,8 @@ test('with the switch off the task page and the preferences show nothing of it a
   });
   const reads: string[] = [];
   page.on('request', (request) => {
-    if (/\/(watchers|worklogs|watch|mentions)(\?|$)/.test(new URL(request.url()).pathname + '?')) reads.push(request.url());
+    if (/\/(watchers|worklogs|watch|mentions)(\?|$)/.test(new URL(request.url()).pathname + '?'))
+      reads.push(request.url());
   });
   const { seed } = await setUp(page, baseURL!);
   await navigateInApp(page, `/o/${seed.org}/t/${seed.bug}?tab=details`);

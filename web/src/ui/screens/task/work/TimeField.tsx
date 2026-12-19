@@ -92,21 +92,21 @@ export function useWorkLogs(task: string, round: number, limit: number) {
 export function useNotes(row: DetailSectionProps['row'], logs: readonly WorkLog[]) {
   const { app } = useAppEnv();
   const ids = useMemo(() => logs.map((log) => log.worklog_id), [logs]);
-  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const key = ids.join(',');
-  // the list of IDs decides: a new log reads the notes again
+  // the answer of the read of one list of IDs: a new list reads the notes again and is loading until it answers
+  const [answered, setAnswered] = useState<{ readonly key: string; readonly status: 'ready' | 'error' } | null>(null);
   useEffect(() => {
     if (key === '') return;
     let live = true;
-    setStatus('loading');
     loadNotes(app.tasks, row.org_id, row.wg_id, row.task_id).then(
-      () => live && setStatus('ready'),
-      () => live && setStatus('error'),
+      () => live && setAnswered({ key, status: 'ready' }),
+      () => live && setAnswered({ key, status: 'error' }),
     );
     return () => {
       live = false;
     };
   }, [app, row.org_id, row.wg_id, row.task_id, key]);
+  const status: 'loading' | 'ready' | 'error' = answered !== null && answered.key === key ? answered.status : 'loading';
   const select = useMemo(() => notesOf(row.wg_id, ids), [row.wg_id, ids]);
   const notes = useStore(select, app.store);
   return { notes, status };
@@ -306,10 +306,21 @@ function EstimateEditor({ row, time }: { readonly row: DetailSectionProps['row']
             </p>
           )}
           <span className="flex flex-wrap items-center gap-2">
-            <button type="submit" className={BUTTON} aria-disabled={pending || undefined} data-testid="task.time.estimate.save">
+            <button
+              type="submit"
+              className={BUTTON}
+              aria-disabled={pending || undefined}
+              data-testid="task.time.estimate.save"
+            >
               {t('watching.estimate.save')}
             </button>
-            <button type="button" className={BUTTON} onClick={close} disabled={pending} data-testid="task.time.estimate.cancel">
+            <button
+              type="button"
+              className={BUTTON}
+              onClick={close}
+              disabled={pending}
+              data-testid="task.time.estimate.cancel"
+            >
               {t('watching.cancel')}
             </button>
             {pending && <PendingMark testId="task.time.estimate.pending" />}
@@ -599,13 +610,20 @@ function RecentLogs({
       );
     }
     return (
-      <p className="flex flex-wrap items-center gap-2 text-sm text-theme-danger-text" data-testid="task.time.logs.failed" data-code={read.code}>
+      <p
+        className="flex flex-wrap items-center gap-2 text-sm text-theme-danger-text"
+        data-testid="task.time.logs.failed"
+        data-code={read.code}
+      >
         {t('watching.logs.failed', { reason: error(read.code).title })}
         <button
           type="button"
           className={BUTTON}
           onClick={(event) => {
-            event.currentTarget.closest<HTMLElement>('[data-testid="task.time"]')?.querySelector<HTMLElement>('button')?.focus();
+            event.currentTarget
+              .closest<HTMLElement>('[data-testid="task.time"]')
+              ?.querySelector<HTMLElement>('button')
+              ?.focus();
             again();
           }}
           data-testid="task.time.logs.retry"
@@ -710,7 +728,15 @@ export function LogRow({
     }
   };
   const noteText =
-    note === 'locked' ? t('watching.note.locked') : note === null ? (notesStatus === 'loading' ? t('watching.note.loading') : notesStatus === 'error' ? t('watching.note.failed') : null) : note;
+    note === 'locked'
+      ? t('watching.note.locked')
+      : note === null
+        ? notesStatus === 'loading'
+          ? t('watching.note.loading')
+          : notesStatus === 'error'
+            ? t('watching.note.failed')
+            : null
+        : note;
   return (
     <li
       className="flex min-w-0 flex-col gap-1 rounded border border-theme-border px-2 py-1"
@@ -719,7 +745,9 @@ export function LogRow({
       data-worklog={log.worklog_id}
       data-state={state}
     >
-      <span className={`flex flex-wrap items-baseline gap-x-2 text-sm ${state === 'live' ? 'text-theme-text' : 'text-theme-text-muted line-through'}`}>
+      <span
+        className={`flex flex-wrap items-baseline gap-x-2 text-sm ${state === 'live' ? 'text-theme-text' : 'text-theme-text-muted line-through'}`}
+      >
         <span className="font-semibold tabular-nums" data-testid="task.time.log.duration">
           {duration}
         </span>
@@ -737,7 +765,10 @@ export function LogRow({
         </span>
       )}
       {noteText !== null && (
-        <span className="whitespace-pre-wrap text-sm text-theme-text [overflow-wrap:anywhere]" data-testid="task.time.log.note">
+        <span
+          className="whitespace-pre-wrap text-sm text-theme-text [overflow-wrap:anywhere]"
+          data-testid="task.time.log.note"
+        >
           {noteText}
         </span>
       )}

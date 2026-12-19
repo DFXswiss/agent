@@ -29,7 +29,10 @@ function hubKinds(): Map<string, string> {
       constants.set(name!, value!);
     }
     for (const [, names, values] of text.matchAll(/^([A-Z][A-Z0-9_, ]*) = \(([^)]*)\)/gm)) {
-      const left = names!.split(',').map((item) => item.trim()).filter(Boolean);
+      const left = names!
+        .split(',')
+        .map((item) => item.trim())
+        .filter(Boolean);
       const right = [...values!.matchAll(/"([a-z_]+\.[a-z_]+)"/g)].map((match) => match[1]!);
       if (left.length === right.length) left.forEach((name, index) => constants.set(name, right[index]!));
     }
@@ -180,7 +183,9 @@ describe('the notification kinds of the hub in the web client', () => {
       const notifications = catalog('catalog/notifications', language);
       const watching = catalog('lazy/watching', language);
       for (const item of PREFERENCES) expect(watching[`preference.${item.key}`], item.key).toBeTruthy();
-      for (const key of Object.keys(catalog('catalog/notifications', 'en')).filter((key) => key.startsWith('text.work.'))) {
+      for (const key of Object.keys(catalog('catalog/notifications', 'en')).filter((key) =>
+        key.startsWith('text.work.'),
+      )) {
         expect(notifications[key], `${language} ${key}`).toBeTruthy();
       }
       // German without the sharp s
