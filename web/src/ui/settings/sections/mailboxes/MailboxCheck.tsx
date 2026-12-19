@@ -58,7 +58,7 @@ export function MailboxCheck({ id, onClose }: { readonly id: string; readonly on
     }
   };
   return (
-    <section className="flex flex-col gap-3 rounded border border-gray-300 p-4" data-testid={ID}>
+    <section className="flex flex-col gap-4 rounded-lg border border-gray-300 p-4" data-testid={ID}>
       {phase.kind === 'pick' && (
         <DevicePicker testId={ID} startLabel={t('mailbox.check.start')} onPick={(device) => void start(device)} />
       )}

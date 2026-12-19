@@ -46,7 +46,11 @@ from agent_hub.attention.derive import (
     DONE,
     NEEDS_DECISION,
     OVERVIEW,
+    SITUATION_MERGE,
     SITUATIONS,
+    WORK_DONE,
+    WORK_MERGE,
+    WORK_OF_OVERVIEW,
     WORKING,
     overview_of,
     situation_of,
@@ -174,6 +178,24 @@ def situation_clause(situation: str, alias: str = "a") -> tuple[str, list[Any]]:
     category, reasons, negated = (DONE, [CLOSED], False) if situation == CLOSED_LIST else situation_reasons(situation)
     clause = f"{alias}.category = %s AND {'NOT ' if negated else ''}{alias}.reason = ANY(%s)"
     return f"({clause})", [category, reasons]
+
+
+def work_state_clause(state: str, alias: str = "a") -> tuple[str, list[Any]]:
+    """The SQL condition (with its parameters) of the records of one task state of the design DFX Work
+    (`agent_hub.attention.derive.work_state_of`): `done` the closed tasks, `merge` the situation `merge`, and
+    `waiting`, `working` and `noagent` the categories of their overview without `done/closed` and the situation
+    `merge` - the same records `work_state_of` gives that state (a test compares both for every reason)."""
+    if state == WORK_DONE:
+        return situation_clause(CLOSED_LIST, alias)
+    if state == WORK_MERGE:
+        return situation_clause(SITUATION_MERGE, alias)
+    overview = next(name for name, work in WORK_OF_OVERVIEW.items() if work == state)
+    merge_category, merge_reasons = SITUATIONS[SITUATION_MERGE]
+    clause = (
+        f"({alias}.category = ANY(%s) AND NOT ({alias}.category = %s AND {alias}.reason = %s)"
+        f" AND NOT ({alias}.category = %s AND {alias}.reason = ANY(%s)))"
+    )
+    return clause, [list(OVERVIEW[overview]), DONE, CLOSED, merge_category, list(merge_reasons or ())]
 
 
 def summary(connection: Connection, org: UUID, user: UUID, since: datetime | None, now: datetime) -> dict[str, int]:

@@ -232,10 +232,10 @@ describe('ResponsiveTable', () => {
     expect(buttons.map((button) => button.getAttribute('data-column'))).toEqual(['name', 'share']);
     expect(buttons[0]).toHaveAccessibleName('Nach Name sortieren');
     expect(buttons[0]).toHaveTextContent(/^Name$/);
-    const marks = (button: HTMLElement) =>
-      [...button.querySelectorAll('path')].map((path) => path.getAttribute('opacity'));
-    expect(marks(buttons[0]!)).toEqual(['1', '0.3']);
-    expect(marks(buttons[1]!)).toEqual(['0.3', '0.3']);
+    // the arrow: both chevrons on a column that does not order the rows, one in the direction of the order
+    const marks = (button: HTMLElement) => button.querySelector('svg')!.getAttribute('data-sorted');
+    expect(marks(buttons[0]!)).toBe('asc');
+    expect(marks(buttons[1]!)).toBe('none');
     fireEvent.click(buttons[1]!);
     expect(onSort).toHaveBeenCalledWith('share');
     view.update(
@@ -249,7 +249,7 @@ describe('ResponsiveTable', () => {
       />,
     );
     expect(screen.getAllByRole('columnheader')[1]).toHaveAttribute('aria-sort', 'descending');
-    expect(marks(screen.getAllByTestId('calm.table.sort')[1]!)).toEqual(['0.3', '1']);
+    expect(marks(screen.getAllByTestId('calm.table.sort')[1]!)).toBe('desc');
   });
 
   it('says "Sort by" in English and takes its own limit, row attributes and test id', () => {

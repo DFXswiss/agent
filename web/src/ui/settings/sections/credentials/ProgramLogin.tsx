@@ -44,7 +44,7 @@ function ProgramLoginRequest({
     if (done) onDone();
   }, [done, onDone]);
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-4">
       {progress.step === 'waiting' && (
         <p aria-live="polite" data-testid={`${TEST_ID}.waiting`}>
           {t('credentials.waiting')}
@@ -118,7 +118,7 @@ export function ProgramLogin({ stored, onDone }: { readonly stored: boolean; rea
       </button>
     );
   return (
-    <section className="flex flex-col gap-3 rounded border border-gray-300 p-4" data-testid={TEST_ID}>
+    <section className="flex flex-col gap-4 rounded-lg border border-gray-300 p-4" data-testid={TEST_ID}>
       <h4 className="font-semibold">{t('credentials.program-login.title')}</h4>
       {phase.kind === 'pick' && (
         <DevicePicker

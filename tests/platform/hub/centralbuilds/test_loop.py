@@ -149,3 +149,26 @@ def test_a_lost_executor_ends_every_running_build() -> None:
         assert (ended.state, ended.reason) == (loop.ERROR, loop.EXECUTOR_LOST)
     assert loop.on_executor_lost(build()) is None
     assert loop.on_executor_lost(build(loop.PUBLISHED)) is None
+
+
+def test_published_of_an_external_rule_keeps_its_digest_and_tag() -> None:
+    """ADR-538 section 4c, amendment of #1632: the digest and the revision tag come only with `published` of the step
+    `publish` of an external rule, both, and that `published` always names them; everything else fails closed."""
+    digest, tag = "sha256:" + "d" * 64, "0.28.3-a2732768-r1"
+    for state in (loop.UPLOAD, loop.PUBLISH):
+        build = loop.Build("b", "r", 1, "lnurl", "example-org/lnurl", "a" * 40, state, executor="e")
+        done = loop.on_step(build, "publish", "published", digest=digest, tag=tag, external=True)
+        assert done is not None
+        assert (done.state, done.digest, done.tag) == (loop.PUBLISHED, digest, tag)
+        assert loop.on_step(build, "publish", "published", digest=digest, external=True) is None  # no tag
+        assert loop.on_step(build, "publish", "published", external=True) is None  # an external image names its digest
+        assert loop.on_step(build, "publish", "failed", "x", digest=digest, tag=tag, external=True) is None
+        assert loop.on_step(build, "publish", "published", digest=digest, tag=tag) is None  # a branch rule's: none
+        plain = loop.on_step(build, "publish", "published")  # a branch rule's image
+        assert plain is not None
+        assert (plain.digest, plain.tag) == (None, None)
+    for state, step in ((loop.JUDGE, "judge"), (loop.FETCH, "fetch")):  # a step that built nothing
+        early = loop.Build("b", "r", 1, "lnurl", "example-org/lnurl", "a" * 40, state, executor="e")
+        for external in (True, False):
+            assert loop.on_step(early, step, "published", digest=digest, tag=tag, external=external) is None
+        assert loop.on_step(early, "publish", "published", digest=digest, tag=tag, external=True) is None

@@ -1,5 +1,5 @@
 // U-WEB-task-page-columns (ADR-906 section 10; WM-08): with work management on, the tab "Details" in two columns -
-// the content on the left, the status with the agent's state and the detail column on the right, the facts without
+// the content on the left, the detail column with the status as its first item on the right, the facts without
 // what the column says already - in the width of a wide screen; the fields panel above every other tab with the status
 // button; the link form that accepts a key; the full list of the children as a route of the feature.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -78,34 +78,47 @@ async function page(tab: string, fields: Record<string, unknown> = {}) {
 }
 
 describe('the tab Details in two columns', () => {
-  it('puts the content on the left and the status and details on the right, in the width of a wide screen', async () => {
+  it('puts the content on the left and the status and details on the right, from 1100 px of content', async () => {
     const { t } = await page('details');
     const details = screen.getByTestId('task.details');
     expect(details).toHaveAttribute('data-layout', 'columns');
     expect(details).toHaveAttribute('data-writer', 'true');
-    expect(screen.getByTestId('task.screen').className).toContain('max-w-6xl');
+    // the whole content column (no maximum width), and the page is the size container of the two columns
+    expect(screen.getByTestId('task.screen').className).not.toContain('max-w');
+    expect(screen.getByTestId('task.screen').className).toContain('[container-type:inline-size]');
+    expect(details.className).toContain('[@container_(min-width:1100px)]:grid-cols-[minmax(0,2fr)_minmax(280px,1fr)]');
+    // the fields are the facts grid of "About this task" (the prototype's, no card "Details" of their own): the key
+    // first, the workgroup after it, the ticket status (the status button) after the urgency
     const status = screen.getByTestId('task.details.status');
-    expect(status).toHaveAccessibleName('Status');
+    const terms = within(screen.getByTestId('task.detail'))
+      .getAllByRole('term')
+      .map((term) => term.textContent);
+    expect(terms.slice(0, 2)).toEqual(['Key', 'Workgroup']);
+    expect(terms.indexOf('Status')).toBe(terms.indexOf('Urgency') + 1);
     expect(within(status).getByTestId('task.status.button')).toHaveAccessibleName('Status: Begun – change');
-    // the agent's state beside the status, named for a screen reader
-    expect(within(status).getByText('Agent:')).toHaveClass('sr-only');
+    expect(within(screen.getByTestId('task.details.agent-card')).getByTestId('task.state')).toBeInTheDocument();
     const content = screen.getByTestId('task.details.content');
     expect(content).toHaveAccessibleName('The task');
-    // the fields panel as the content: the description, the children after it, the links - no status, no person
+    // the fields panel as the content: the description, the facts, the children after them, the links - the base
+    // facts' status select and person are the facts grid's own
     expect(within(content).getByTestId('task.fields.description')).toHaveTextContent('See SEC-7 first.');
+    expect(within(within(content).getByTestId('task.fields')).getByTestId('task.detail')).toBeInTheDocument();
     expect(within(content).getByTestId('task.children')).toBeInTheDocument();
     expect(within(content).getByTestId('task.links')).toBeInTheDocument();
     expect(within(content).queryByTestId('task.fields.status')).toBeNull();
     expect(within(content).queryByTestId('task.fields.person')).toBeNull();
-    expect(within(content).getByTestId('task.details.pulls')).toBeInTheDocument();
-    // the right column: the details, then the facts without the agent's state and the creator (said in the column)
+    // the right column: the cards "Agent" and "Labels" (the pull requests are the head's sub-line)
     const side = screen.getByTestId('task.details.side');
-    expect(within(side).getByTestId('task.detail')).toBeInTheDocument();
-    expect(within(side).getByTestId('task.key.value')).toHaveTextContent('SEC-7');
-    const summary = within(side).getByTestId('task.details.summary');
+    expect(within(side).queryByTestId('task.detail')).toBeNull();
+    expect(within(content).getByTestId('task.key.value')).toHaveTextContent('SEC-7');
+    expect(within(side).getByTestId('task.details.agent-card')).toBeInTheDocument();
+    expect(within(side).getByTestId('task.labels')).toBeInTheDocument();
+    expect(screen.queryByTestId('task.details.pulls')).toBeNull();
+    // the activity below the content, without the agent's state and the creator (said in the facts)
+    const summary = within(content).getByTestId('task.details.summary');
     expect(within(summary).queryByTestId('task.details.agent')).toBeNull();
     expect(within(summary).queryByTestId('task.details.created-by')).toBeNull();
-    expect(within(summary).getByTestId('task.details.number')).toHaveTextContent('#42');
+    expect(within(summary).queryByTestId('task.details.number')).toBeNull();
     // the heading names the task by its key
     expect(screen.getByTestId('task.title')).toHaveTextContent('SEC-7 Review the invoices');
     // the page reads its children at once; the moves only once the person reaches for the status button, so they never
@@ -116,30 +129,27 @@ describe('the tab Details in two columns', () => {
     await waitFor(() => expect(t.client.of(`GET /v1/tasks/${TASK}/transitions`)).toHaveLength(1));
   });
 
-  it('names the number of a task without a key once, in the detail column by its handle', async () => {
+  it('names the number of a task without a key once, in the facts by its handle', async () => {
     await page('details', { key: null });
-    const side = screen.getByTestId('task.details.side');
-    const value = within(side).getByTestId('task.key.value');
+    const value = within(screen.getByTestId('task.detail')).getByTestId('task.key.value');
     expect(value).toHaveTextContent('#42');
     expect(value).toHaveAttribute('data-kind', 'handle');
-    const summary = within(side).getByTestId('task.details.summary');
+    const summary = screen.getByTestId('task.details.summary');
     expect(within(summary).queryByTestId('task.details.number')).toBeNull();
     // the other facts of the summary stay
-    expect(within(summary).getByTestId('task.details.title')).toHaveTextContent('Review the invoices');
-    expect(within(side).getAllByText('#42')).toHaveLength(1);
+    expect(within(summary).getByTestId('task.details.created')).toBeInTheDocument();
+    expect(within(screen.getByTestId('task.details')).getAllByText('#42')).toHaveLength(1);
   });
 });
 
-describe('the fields panel above another tab', () => {
-  it('has the status button instead of the status choice, in the page width of before', async () => {
+describe('another tab', () => {
+  it('shows its own content only, in the width of the page: the fields are the tab Details', async () => {
     await page('sessions');
-    expect(screen.getByTestId('task.screen').className).toContain('max-w-3xl');
-    const fields = screen.getByTestId('task.fields');
-    expect(within(fields).queryByTestId('task.fields.status')).toBeNull();
-    expect(within(fields).getByTestId('task.status.button')).toBeInTheDocument();
-    expect(within(fields).getByTestId('task.fields.urgency')).toBeInTheDocument();
-    // the person, the topic and GitHub stay in the panel where no detail column stands
-    expect(within(fields).getByTestId('task.fields.person')).toBeInTheDocument();
+    // the design's page frame is the same on every tab: the whole content column (06-web.md section 12.3a)
+    expect(screen.getByTestId('task.screen').className).not.toContain('max-w');
+    expect(screen.queryByTestId('task.fields')).toBeNull();
+    expect(screen.queryByTestId('task.status.button')).toBeNull();
+    expect(screen.getByTestId('sessions')).toBeInTheDocument();
   });
 });
 

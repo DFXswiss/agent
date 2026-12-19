@@ -1,0 +1,26 @@
+{
+  "intents": [
+    {
+      "id": "0193002d-0000-7000-8000-000000000093",
+      "repo": "dfxswiss/agent",
+      "number": 1754,
+      "head_sha": "8b53196c5b7d36048e5029980b5cff2f52675d2b",
+      "kind": "status",
+      "mode": "shadow",
+      "detail": {
+        "description": "A title someone typed"
+      },
+      "recorded_at": "2026-12-19T08:00:00.000Z",
+      "outcome": null
+    }
+  ],
+  "summary": {
+    "kinds": {
+      "status": 1
+    },
+    "modes": {
+      "shadow": 1
+    }
+  },
+  "cut": false
+}

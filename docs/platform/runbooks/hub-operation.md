@@ -102,8 +102,9 @@ host of `PUBLIC_URL`).
 ### 2.1 The reader of the core repositories' pull requests (ADR-1137, rule E-83)
 
 The hub reads the pull requests of the core repositories of `docs/a38.md` itself with a read-only GitHub App of its own.
+Since the owner's decision of 2026-12-19 no new App is created for it: an operator sets up no further reader App, the existing reader runs as it is, and the single-App work replaces it by "DFX Agent" ([hub-only-merge-github-enforcement.md](hub-only-merge-github-enforcement.md)).
 Only production runs the reader: one App installation is one rate limit bucket.
-STG and DEV leave the variables unset, or get an App of their own.
+STG and DEV leave the variables unset; since 2026-12-19 they get no reader App of their own.
 The variables below exist from the release that carries the App client of ADR-1137 on; a hub before it refuses every unknown `AGENT_HUB_*` name, so set them only once the environment's branch contains that release.
 Without them the reader does not run and every answer of the pull request routes says `reader: "not_configured"`.
 A partial or malformed set of the three App variables refuses the hub's start; the message names the variable and never its value.
@@ -302,7 +303,11 @@ None of them holds a request's content, a path ID, a token, a client address or 
 - `hub.stall` and `hub.stall_end`: the event loop did not answer for longer than the same bound; `stack` names the code the loop's thread was in.
   While the loop is blocked no request ends, so no `hub.request` or `hub.slow` line is written in that time: `hub.stall` is then the only trace.
 - `hub.load`: every 10 s while a borrower waits for the pool, work waits for a worker thread, a request has waited longer than the bound or the loop is late, with the counts of the pool, the threads and the database's sessions (`db_lock_waits` for lock waits).
-  Example: `hub.load reason=pool_waiting,threads_queued in_flight=41 oldest_ms=2900.0 oldest="POST /v1/device/outbox" threads_busy=8 threads_queued=23 threads=8 pool_size=10 pool_available=0 pool_waiting=7 pool_max=10 http_connections=63 loop_lag_ms=3.1 db_active=10 db_idle_in_transaction=0 db_lock_waits=6 db_oldest_transaction_ms=2810.2`.
+  Example, in one line: `hub.load reason=pool_waiting,threads_queued in_flight=41 oldest_ms=2900.0 oldest="POST /v1/device/outbox" threads_busy=8 threads_queued=23 threads=16 device_threads_busy=8 device_threads_queued=23`
+  `pool_size=10 pool_available=0 pool_waiting=7 pool_max=10 general_pool_size=3 general_pool_available=2 general_pool_waiting=0 general_pool_max=10 http_connections=63`
+  `loop_lag_ms=3.1 db_active=10 db_idle_in_transaction=0 db_lock_waits=6 db_oldest_transaction_ms=2810.2`.
+  The worker threads and the connections have two lanes: the device calls (`/v1/device/...`) use `device_threads_*` and `pool_*` (10 connections), every other call and job the general threads and `general_pool_*` (at most 10 connections).
+  So a hub process opens at most 20 pooled connections plus the live bus's own; with the database's `max_connections` of 100 (3 reserved) that leaves room for the operator's tools.
 - `hub.load reason=heartbeat`: at the start and every 5 minutes otherwise.
   A window without even this line means the process wrote nothing at all; requests that clients gave up on in that window never reached the application.
 

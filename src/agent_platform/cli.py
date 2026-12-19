@@ -50,7 +50,6 @@ from agent_platform import (
     upkeep,
     vmsize,
     weblinks,
-    work,
 )
 from agent_platform.account import Account
 from agent_platform.commands import (
@@ -313,15 +312,14 @@ def cmd_setup_token(account: Account, args: argparse.Namespace, context: Context
 
 def cmd_settings_set(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
     """`settings set`: `PUT /v1/me/settings` with the given options over the stored settings. `--theme` is the
-    theme of the web client (ADR-906 section 10, work package WM-04): it belongs to work management, so the hub is
-    asked for the switch first and the command ends with `work_management_off` before it writes anything; without the
-    option the body names no theme and the hub keeps the stored one. `--subagent-model <model-id|default>` is the
+    theme of the web client (ADR-906 section 10, work package WM-04): the hub takes it whether its feature
+    `work_management` is on or off (owner decision of 2026-12-18), so the tool asks for no switch; a hub from before
+    that decision refuses it while the feature is off (the hub's `400 request_invalid` at `/theme`). Without
+    the option the body names no theme and the hub keeps the stored one. `--subagent-model <model-id|default>` is the
     model of the person's subagents (ADR-1032, `modelaccess.subagent_body`): `default` clears it (like the main
     agent), without the option the hub keeps the stored one; a model the hub does not offer for the access preference
     is `invalid_argument` `model_unknown`, whose next step names `agent-platform models`."""
     subagents = modelaccess.subagent_body(args.subagent_model)
-    if args.theme is not None:
-        work.require(account)
     current = account.me().get("settings")
     settings = dict(current) if isinstance(current, dict) else {}
     body: dict[str, Any] = {
@@ -814,7 +812,7 @@ def _account_commands(tree: Tree) -> None:
     sub.add_argument(
         "--theme",
         choices=["system", "light", "dark"],
-        help="the theme of the web client: light, dark, or system (follow the device; needs work management on)",
+        help="the theme of the web client: light, dark, or system (follow the device)",
     )
     sub.add_argument("--model-access", choices=["auto", "subscription", "api_key", "platform"])
     sub.add_argument("--model", help="model ID of the main agent ('' clears it)")

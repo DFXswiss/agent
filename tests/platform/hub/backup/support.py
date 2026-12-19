@@ -549,6 +549,12 @@ class Estate:
                 (new_id(), org, core_repo, "b" * 40, "e" * 64, now),
             ),
             (
+                # the run the live job of the orchestration recorded for that intent (ADR-1661 step 5)
+                "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at)"
+                " VALUES (%s, %s, %s, 'stale', %s)",
+                (new_id(), org, "e" * 64, now),
+            ),
+            (
                 # the stage the merged pull request reached and the pull request that reverted it (TASK-GLANCE)
                 "INSERT INTO hub.core_pull_stage (id, org_id, repo_id, number, branch, state, via, reached_at,"
                 " carrier_sha, checked_at) VALUES (%s, %s, %s, 7, 'staging', 'reached', 'ancestor', %s, %s, %s)",
@@ -999,6 +1005,13 @@ class Estate:
                 "INSERT INTO hub.device_capacity_step (device_id, step, ts, cpu_ratio, mem_used_bytes, mem_limit_bytes)"
                 " VALUES (%s, 1800, '2026-11-21T12:00:00Z', 0.25, NULL, 4096.5)",
                 (device.id,),
+            ),
+            # a read's first row that waited for its place in the audit chain (ADR-063 section 3 amendment of
+            # 2026-12-18): hub-wide; already chained, so no sweeper of the scene appends it while the suite reads
+            (
+                "INSERT INTO hub.audit_read_wait (at, actor_id, actor_kind, action, result, org_id, target_kind,"
+                " target_id, detail, chained_seq) VALUES (%s, %s, 'user', 'read.org', 'ok', %s, 'org', %s, %s, 1)",
+                (now, writer.id, org, str(org), Jsonb({})),
             ),
             # the community (ADR-069): hub-wide, one row in every table
             (

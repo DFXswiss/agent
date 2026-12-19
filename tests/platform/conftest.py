@@ -15,6 +15,7 @@ from coverage import Coverage
 
 from agent_hub import features
 from tests.platform import feature_switches, timing_guard
+from tests.platform.hub import statement_budget
 
 # A thread a test starts has ended with the test's teardown (HOT-15, E-19): the hooks of the class check.
 from tests.platform.threadcheck import pytest_fixture_setup, pytest_runtest_setup, pytest_runtest_teardown
@@ -47,6 +48,7 @@ def pytest_configure(config: pytest.Config) -> None:
         os.environ.pop(PORT_BASE, None)
     # a duplicate of the real stderr: during a test the capture plugin has redirected fd 2 to a temporary file
     config.stash[BACKSTOP_FD] = os.dup(sys.stderr.fileno())
+    budget_plugin(config)
 
 
 BACKSTOP_FD = pytest.StashKey[int]()
@@ -205,3 +207,18 @@ def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool 
     if config.inipath != PLATFORM_INI:
         return True
     return None
+
+
+def budget_plugin(config: pytest.Config) -> statement_budget.Plugin | None:
+    """Register the hooks of the statement budget for every test of the platform run (`-c tests/platform/pytest.ini`),
+    once: a hub statement over 100 ms in any platform test - also one that serves a hub in its process outside
+    `tests/platform/hub` - fails that test (`tests/platform/hub/statement_budget.py`); the router of the timing logger
+    is in place before any test file is collected. The legacy run gets none."""
+    if config.inipath != PLATFORM_INI:
+        return None
+    statement_budget.install()
+    found = config.pluginmanager.get_plugin(statement_budget.PLUGIN)
+    if found is None:
+        found = statement_budget.Plugin()
+        config.pluginmanager.register(found, statement_budget.PLUGIN)
+    return found

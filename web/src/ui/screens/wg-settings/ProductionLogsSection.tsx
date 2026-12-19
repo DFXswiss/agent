@@ -4,8 +4,7 @@
 // `WindowedList` (ADR-086 section 1) over the hub's list read page by page ("Load more", `usePagedList`); the release
 // comes with its newest page. The one place of this view; the audit view lists the same queries as `loki.read` rows by
 // their metadata.
-import { useCallback, useId, useState } from 'react';
-import { formatEventTime, localTimeZone } from '../../../core/i18n';
+import { type ReactNode, useCallback, useId, useState } from 'react';
 import type { ListPage } from '../../../core/org/pages';
 import { requestErrorCode } from '../../../core/requests/client';
 import { type LogQuery, type LogsRelease, loadLogs, setLogsRelease } from '../../../core/wg-settings/productionLogs';
@@ -15,18 +14,30 @@ import { useAppEnv } from '../../shell/context';
 import { MAX_ROWS, PAGE, sameValue } from '../members/lists';
 import { usePagedList } from '../members/usePagedList';
 import '../../../core/i18n/lazy/wg-settings';
+import { BUTTON as KIT_BUTTON } from '../members/ActionDialog';
+import { CARD_SECTION, CARD_TITLE } from '../../calm/Card';
+import { Info, InfoRow } from '../../calm/Info';
+import { TimeSentence } from '../../calm/TimeSentence';
 
-const BUTTON = 'min-h-11 self-start rounded border border-gray-400 px-4';
+const BUTTON = `${KIT_BUTTON} self-start`;
 const NO_ROWS: readonly LogQuery[] = [];
 
 const queryKey = (item: LogQuery) => `${item.operationId}/${item.attempt}`;
 const queryAttributes = () => ({ 'data-testid': 'wg-settings.logs.query' });
 
-function useWhen(): (time: string) => string {
+/** A sentence of the catalog with its time as the kit's time (relative, or `exact` for "since"), the exact one on
+ *  demand. */
+function useWhen(): (time: string, testId: string, text: (at: string) => string, exact?: boolean) => ReactNode {
   const { app } = useAppEnv();
-  const { locale } = useI18n();
-  return (time: string) =>
-    formatEventTime(Date.parse(time), { locale, timeZone: localTimeZone(), now: app.tasks.now() });
+  return (time, testId, text, exact = false) => (
+    <TimeSentence
+      text={text}
+      at={Date.parse(time)}
+      now={app.tasks.now()}
+      testId={testId}
+      {...(exact && { variant: 'exact' as const })}
+    />
+  );
 }
 
 function QueryRow({ item }: RowProps<LogQuery>) {
@@ -36,12 +47,14 @@ function QueryRow({ item }: RowProps<LogQuery>) {
     <div className="flex flex-col gap-1">
       <code className="break-all text-sm">{item.query}</code>
       <span className="text-xs text-gray-700">
-        {t('wg-settings.logs.row', {
-          started: when(item.startedAt),
-          outcome: item.outcome ?? t('wg-settings.logs.running'),
-          entries: item.entries ?? 0,
-          task: item.taskId,
-        })}
+        {when(item.startedAt, 'wg-settings.logs.query.started', (started) =>
+          t('wg-settings.logs.row', {
+            started,
+            outcome: item.outcome ?? t('wg-settings.logs.running'),
+            entries: item.entries ?? 0,
+            task: item.taskId,
+          }),
+        )}
       </span>
     </div>
   );
@@ -91,11 +104,18 @@ export function ProductionLogsSection({ wg, admin }: { readonly wg: string; read
 
   const code = failed ?? list.code;
   return (
-    <section className="flex flex-col gap-2" data-testid="wg-settings.logs" aria-labelledby={`${id}-title`}>
-      <h2 id={`${id}-title`} className="font-medium">
-        {t('wg-settings.logs.title')}
-      </h2>
-      <p className="text-sm text-gray-700">{t('wg-settings.logs.intro')}</p>
+    <section className={CARD_SECTION} data-testid="wg-settings.logs" aria-labelledby={`${id}-title`}>
+      <InfoRow
+        info={
+          <Info topic={t('wg-settings.logs.title')} testId="wg-settings.logs.info">
+            {t('wg-settings.logs.intro')}
+          </Info>
+        }
+      >
+        <h2 id={`${id}-title`} className={CARD_TITLE}>
+          {t('wg-settings.logs.title')}
+        </h2>
+      </InfoRow>
       {code !== null && (
         <p role="alert" className="text-sm text-red-800" data-testid="wg-settings.logs.failed">
           {error(code).title}
@@ -104,9 +124,16 @@ export function ProductionLogsSection({ wg, admin }: { readonly wg: string; read
       {release !== null && (
         <>
           <p data-testid="wg-settings.logs.state">
-            {release.released
-              ? t('wg-settings.logs.released', { since: release.setAt === null ? '' : when(release.setAt) })
-              : t('wg-settings.logs.not-released')}
+            {!release.released
+              ? t('wg-settings.logs.not-released')
+              : release.setAt === null
+                ? t('wg-settings.logs.released', { since: '' })
+                : when(
+                    release.setAt,
+                    'wg-settings.logs.since',
+                    (since) => t('wg-settings.logs.released', { since }),
+                    true,
+                  )}
           </p>
           {!release.configured && <p className="text-sm text-gray-700">{t('wg-settings.logs.unconfigured')}</p>}
           {admin && (

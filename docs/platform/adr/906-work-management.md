@@ -2361,6 +2361,12 @@ bounds, pages and their routes, commands and options, tests.
   `400 request_invalid` with the pointer `/theme`, no answer and no audit row carries it, the web client applies no
   theme and shows no section, and `settings set --theme` ends with `work_management_off` before it writes; the
   column, its check and a value stored earlier stay as they are.
+  *Addendum 2026-12-18 (owner decision):* the light and dark theme of the web client applies on every hub, whatever
+  `work_management` says.
+  The theme setting is read, stored and audited with the switch off as well: `GET /v1/me` answers it,
+  `PUT /v1/me/settings` takes it, the audit action `settings.put` records it, the web client shows the section
+  "Appearance", and `settings set --theme` of the agent tool writes it.
+  Every other field of work management stays behind the switch.
 - *The tokens.*
   `web/theme/tokens.ts` is the one list.
   The existing pages keep their classes: a token names the

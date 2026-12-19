@@ -35,6 +35,9 @@ _LIST = (
     f" UNION ALL (SELECT {_COLUMNS} FROM hub.merge_grant WHERE wg_id = %(wg)s AND revoked_at IS NOT NULL"
     " ORDER BY set_at DESC, id DESC LIMIT %(ended)s) ORDER BY set_at DESC, id DESC"
 )
+_ONE = f"SELECT {_COLUMNS} FROM hub.merge_grant WHERE id = %s AND wg_id = %s"
+"""One grant of a workgroup; `revoke` reads it, then locks it `FOR UPDATE` (a module constant, so the row-lock scan of
+`tests/platform/hub/contexts/test_row_locks.py` sees the table it locks)."""
 COVERING = (
     "SELECT id FROM hub.merge_grant WHERE wg_id = %(wg)s AND person_id = %(person)s AND repo = %(repo)s"
     " AND base = %(base)s AND revoked_at IS NULL AND (until IS NULL OR until > %(now)s) ORDER BY set_at, id LIMIT 1"
@@ -178,14 +181,13 @@ def revoke(
     transaction with a durable commit of its own that changed nothing (ADR-1191 section 4). Only a grant to revoke is
     locked and read again, so one revoked between the two reads stays as it is."""
     org = manager_of(connection, user, wg, session=session)
-    read = f"SELECT {_COLUMNS} FROM hub.merge_grant WHERE id = %s AND wg_id = %s"
-    row = connection.execute(read, (grant_id, wg)).fetchone()
+    row = connection.execute(_ONE, (grant_id, wg)).fetchone()
     if row is None:
         raise HubError("not_found")
     if row[-1] is not None:
         unchanged()
         return _view(row)
-    row = cast(tuple[Any, ...], connection.execute(f"{read} FOR UPDATE", (grant_id, wg)).fetchone())  # never deleted
+    row = cast(tuple[Any, ...], connection.execute(f"{_ONE} FOR UPDATE", (grant_id, wg)).fetchone())  # never deleted
     if row[-1] is not None:
         unchanged()  # revoked between the read and the lock
         return _view(row)

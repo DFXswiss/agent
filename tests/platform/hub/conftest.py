@@ -11,6 +11,7 @@ The app, key and client fixtures (HUB-02) follow the database fixtures.
 from __future__ import annotations
 
 import atexit
+import contextlib
 import dataclasses
 import json
 import os
@@ -64,7 +65,7 @@ from agent_hub.models import access
 from agent_hub.registry import KEY_RESOLVERS, merge_mappings
 from tests.platform.conftest import hard_limit
 from tests.platform.contracts.harness import CONTRACTS, Contracts
-from tests.platform.hub import io_figures
+from tests.platform.hub import io_figures, statement_budget
 from tests.platform.hub.contract_checks import held
 
 with warnings.catch_warnings():
@@ -237,6 +238,18 @@ def every_write_audited() -> Iterator[None]:
     added = unaudited_since(before)
     if added:
         pytest.fail(f"successful writes left no audit row of their own (ADR-063 section 1): {sorted(added)}")
+
+
+@pytest.fixture
+def slow_statements(request: pytest.FixtureRequest) -> statement_budget.SlowStatements:
+    """The collector of the running test (`statement_budget.Plugin`, registered by `tests/platform/conftest.py` for
+    every platform test: a hub statement over 100 ms in a test fails it), for a test of the timing machinery that
+    makes a statement slow on purpose and takes exactly that record (`SlowStatements.take`); refused in every other
+    test file (`statement_budget.TAKERS`)."""
+    item: pytest.Item = request.node
+    if not statement_budget.taker(item):
+        pytest.fail("slow_statements is only for the tests of the timing machinery (statement_budget.TAKERS)")
+    return item.stash[statement_budget.COLLECTOR]
 
 
 @pytest.fixture
@@ -925,9 +938,53 @@ def start_hub(
     options.setdefault("resolvers", keys.resolvers())
     options.setdefault("run_jobs", False)
     app = create_app(config, pool=pool, clock=clock, **options)
-    with TestClient(app, base_url=config.public.origin) as base:
+    with TestClient(app, base_url=config.public.origin) as base, inline_decisions(app.state.hub):
         base.event_hooks = {"request": [check_contract_request], "response": [check_contract_response]}
         yield HubHarness(app=app, config=config, clock=clock, keys=keys, pool=pool, base=base)
+
+
+class _Inline:
+    """The notification worker of `agent_hub.models.pending` in a test: a queued drain runs at once, on the thread
+    that sent the signal, with the test hub's context - after the commit of the call that left the open rows, as the
+    worker runs it, so the call's caller reads the decisions when the call returned."""
+
+    def __init__(self, context: Any) -> None:
+        self.context = context
+
+    def queue(self, work: Callable[[Any], None]) -> None:
+        work(self.context)
+
+
+@contextlib.contextmanager
+def inline_decisions(context: Any) -> Iterator[None]:
+    """Decide the open rows of `hub.access_pending` right after each call in the test's thread (`_Inline`), unless a
+    test binds the real notification worker (`real_decisions`, the timing tests: every statement of the worker is
+    measured there on its own thread)."""
+    from agent_hub.models import pending  # noqa: PLC0415 - imported with the app's areas
+
+    kept = getattr(pending, "worker")  # noqa: B009 - the module's worker, swapped for the test
+    setattr(pending, "worker", _Inline(context))  # noqa: B010
+    try:
+        yield
+    finally:
+        setattr(pending, "worker", kept)  # noqa: B010
+
+
+@contextlib.contextmanager
+def real_decisions(context: Any) -> Iterator[None]:
+    """The real notification worker for `access.pending`, bound to `context` and drained at the end (`signals.wait`)."""
+    from agent_hub.models import pending  # noqa: PLC0415 - imported with the app's areas
+    from agent_hub.notifications import signals as worker  # noqa: PLC0415 - imported with the app's areas
+
+    kept = getattr(pending, "worker")  # noqa: B009 - the inline worker of `inline_decisions`
+    setattr(pending, "worker", worker)  # noqa: B010
+    worker.bind(context)
+    try:
+        yield
+    finally:
+        worker.wait()
+        worker.bind(None)
+        setattr(pending, "worker", kept)  # noqa: B010
 
 
 @pytest.fixture

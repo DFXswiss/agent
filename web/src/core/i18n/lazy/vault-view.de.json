@@ -137,5 +137,11 @@
   "reveal.value": "Der Wert {field}",
   "reveal.show": "Anzeigen",
   "reveal.hide": "Verbergen",
-  "reveal.failed": "Der Wert konnte nicht angezeigt werden: {reason}"
+  "reveal.failed": "Der Wert konnte nicht angezeigt werden: {reason}",
+  "action.details": "Details",
+  "details.close": "Schließen",
+  "revoked-count": "{count} widerrufen",
+  "col.item": "Eintrag",
+  "col.kind": "Art",
+  "col.purpose": "Zweck"
 }

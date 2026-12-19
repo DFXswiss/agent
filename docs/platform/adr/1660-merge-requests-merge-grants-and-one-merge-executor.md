@@ -4,6 +4,7 @@ Status: Proposed (2026-12-18), on the owner's mandate "DFX Hub alone coordinates
 Extends [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) (merge orders, sessions never merge) and [ADR-695](695-auto-merge-per-task-and-pull-request.md) (auto-merge).
 It weakens no condition of [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md), [ADR-1276](1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md), [ADR-1298](1298-no-ready-before-review-1-and-review-2.md) or [ADR-1065](1065-a38-test-and-review-protocol.md).
 Follows [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (rule E-88: coordination runs on the hub only) and keeps its open decision D-1 open: this decision builds no GitHub write credential.
+Amended on 2026-12-19 by the owner's decision on D-1 ([hub-only-merge-github-enforcement.md](../runbooks/hub-only-merge-github-enforcement.md)): the executor writes with the one existing App "DFX Agent" (6080269), and the separate merge App of section 7 is not created.
 Every route answers within 100 ms at the hub ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)); the executor's external work runs outside every request.
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-88](../KONZEPT.md#e-88)
@@ -150,6 +151,9 @@ It amends sections 1 and 6; every other section stays as it is.
 - Ending a manager takes the right at once and ends no grant the manager set: the executor's checks of a queued request (section 4) do not change, so a grant stays valid when its setter stops being a manager.
 - `GET /v1/workgroups/{wg}/merge-grants` and `GET /v1/orgs/{org}/merge-freeze` gain `can_manage` (additive), so a client shows the controls exactly to whom the hub allows them.
 - `GET /v1/orgs/{org}/audit` gains the filter `target` (a `target_id`, printable ASCII up to 128 characters), combinable with every other filter, so the history of one merge request is read without paging through the workgroup's audit.
-  The index `audit_org_target` (`org_id`, `target_id`, `seq`; migration `20261218190123_audit_target`, built concurrently) serves it; combined with `action` the read walks only the target's own rows (the action filter's open point A8 of `docs/platform/hub-call-inventory.md` stays for a target with very many rows).
+  A target can hold millions of rows (every read of an org route names the org), so a list with `target` reads at most 2,000 of the target's newest rows per request and filters only them (Review 2 of #1687); a page the window does not fill names in `next_before` where the next one goes on, and `next_before` null is still the end.
+  The window orders by `(- seq)`, an order only the expression indexes `audit_org_target_newest` (`org_id`, `target_id`, `(- seq)`) and `audit_org_target_action_newest` (`org_id`, `target_id`, `action`, `(- seq)`) return (migration `20261218203702_audit_target_action`, built concurrently), so no custom or generic plan walks `audit_pkey` over other organizations' rows (Review 2 of #1709).
+  Each index holds a predicate only its own window proves (`seq > 0`, `action IS NOT NULL`), and a cursor above 2^53 - 1 is `400 request_invalid`, so every bound is a bigint of the index.
+  An `action` that names one action without dotted children narrows the window through the second index, so such a page fills; the index `audit_org_target` of migration `20261218190123_audit_target` serves no read any more and is dropped; every combination holds 100 ms per request and statement (hub-call inventory M52).
 - The new routes and the filter exist only while the switch `merge_requests` is on.
 - Measured in `tests/platform/hub/merging/test_merge_managers_timing.py` (ADR-1191).

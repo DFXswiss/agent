@@ -311,18 +311,18 @@ describe('community messages', () => {
       ],
     });
     mount(w);
-    const days = screen.getAllByTestId('community.day');
-    expect(days.map((day) => day.textContent)).toEqual([
-      new Intl.DateTimeFormat('en', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(
-        NOON.getTime() - 5 * DAY,
-      ),
-      'Yesterday',
-      'Today',
-      // the message without a time is a day of its own
-      expect.any(String),
-      'Today',
-    ]);
-    const items = screen.getAllByTestId('community.message');
+    // the rows in the order of the hub's sequence, oldest first, for the checks below
+    const items = screen.getAllByTestId('community.message').reverse();
+    expect(items.map((item) => Number(item.dataset.seq))).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    // no separator between days: each message names its day with its time (today the time alone)
+    expect(screen.queryByTestId('community.day')).toBeNull();
+    const timeOf = (item: HTMLElement) => within(item).queryByTestId('community.message.time')?.textContent ?? null;
+    expect(timeOf(items[0]!)).toBe(
+      `${new Intl.DateTimeFormat('en', { day: 'numeric', month: 'short' }).format(NOON.getTime() - 5 * DAY)} 12:00`,
+    );
+    expect(timeOf(items[1]!)).toBe('Yesterday 12:00');
+    expect(timeOf(items[5]!)).toBeNull();
+    expect(timeOf(items[7]!)).toMatch(/^\d\d:\d\d$/);
     expect(items.map((item) => item.dataset.status)).toEqual([
       'verified',
       'verified',
@@ -416,24 +416,24 @@ describe('community messages', () => {
     await waitFor(() => expect(w.spies.markRead).toHaveBeenCalledWith(5));
   });
 
-  it('follows new messages at the bottom of the page, and own ones always', () => {
+  it('keeps the reader where they are for new messages of others and shows the top after an own post', () => {
     const scroll = vi.fn();
     Element.prototype.scrollIntoView = scroll;
     try {
       const w = world();
       ready(w.store, { messages: [message(1)] });
       mount(w);
-      expect(scroll).toHaveBeenCalledTimes(1);
-      // scrolled up: a message of another user does not move the page, an own one does
-      vi.spyOn(document.documentElement, 'scrollHeight', 'get').mockReturnValue(5000);
-      act(() => window.dispatchEvent(new Event('scroll')));
+      // the newest message is at the top, where the list opens: nothing to scroll
+      expect(scroll).not.toHaveBeenCalled();
       act(() => patchCommunity(w.store, { messages: [message(1), message(2)] }));
-      expect(scroll).toHaveBeenCalledTimes(1);
+      expect(scroll).not.toHaveBeenCalled();
+      expect(screen.getAllByTestId('community.message').map((item) => Number(item.dataset.seq))).toEqual([2, 1]);
+      // an own post: the list shows its top, where the post is
       act(() => patchCommunity(w.store, { messages: [message(1), message(2), message(3, { author: ME })] }));
-      expect(scroll).toHaveBeenCalledTimes(2);
+      expect(scroll).toHaveBeenCalledTimes(1);
       // a re-render without a new message does not scroll
       act(() => patchCommunity(w.store, { lastRead: 3 }));
-      expect(scroll).toHaveBeenCalledTimes(2);
+      expect(scroll).toHaveBeenCalledTimes(1);
     } finally {
       delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
     }
@@ -571,7 +571,8 @@ describe('community message menu', () => {
     const w = world();
     ready(w.store, { messages: [message(1, { author: ME, name: 'Ada', actions: ['delete'] }), message(2)] });
     mount(w);
-    const [own, other] = screen.getAllByTestId('community.message');
+    // newest first: the rows reversed into the hub's order
+    const [own, other] = screen.getAllByTestId('community.message').reverse();
     expect(within(other!).queryByTestId('community.message.menu')).toBeNull();
     const menu = within(own!).getByTestId('community.message.menu');
     expect(menu).toHaveAttribute('aria-label', 'Actions for the message of Ada');
@@ -606,7 +607,7 @@ describe('community message menu', () => {
       ],
     });
     mount(w);
-    const [bob, mia, removed] = screen.getAllByTestId('community.message');
+    const [bob, mia, removed] = screen.getAllByTestId('community.message').reverse();
     expect(within(removed!).queryByTestId('community.message.menu')).toBeNull();
     fireEvent.click(within(mia!).getByTestId('community.message.menu'));
     expect(screen.queryByTestId('community.actions.mute')).toBeNull();
@@ -644,7 +645,7 @@ describe('community message menu', () => {
       messages: rows.map((row) => message(row.seq, { id: row.id, author: row.author, actions: row.actions })),
     });
     mount(w);
-    const items = screen.getAllByTestId('community.message');
+    const items = screen.getAllByTestId('community.message').reverse();
     const offered = items.map((item) => {
       const menu = within(item).queryByTestId('community.message.menu');
       if (menu === null) return [];
@@ -715,8 +716,10 @@ describe('muted users', () => {
 
 describe('community navigation', () => {
   function shell(w: World, entries: NavEntry[]) {
+    // the sidebar's profile row names the signed-in person: the stand-in carries the user ID
+    const app = appStandIn({ ...w.app, userId: ME });
     return render(
-      <AppEnvProvider value={{ app: appStandIn(w.app), credentials: {} as never, origin: 'https://hub.example' }}>
+      <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
         <I18nProvider value={createI18n('en')}>
           <MemoryRouter>
             <Nav entries={entries} />
@@ -727,19 +730,20 @@ describe('community navigation', () => {
     );
   }
 
-  it('shows the entry with the unread badge, on the phone in More and as a dot', () => {
+  it('shows the entry with the unread count, on the phone in More (More says so to a screen reader)', () => {
     const w = world();
     setActiveOrg(w.store, 'o1');
     const entries = [{ id: 'home', order: 10, to: '/o/:org', labelKey: 'home.nav' }, ...nav];
     shell(w, entries);
     expect(screen.getByTestId('shell.nav.community')).toHaveAttribute('href', '/community');
     expect(screen.queryByTestId('shell.nav.community.badge')).toBeNull();
-    expect(screen.queryByTestId('shell.bottom.more.dot')).toBeNull();
+    expect(screen.getByTestId('shell.bottom.more')).toHaveAttribute('data-unread', 'no');
     // the badge is the hub's count of the shared fixture as it is
     act(() => ready(w.store));
     act(() => applyFigures(w.store, { unread: READER.unread, head: READER.head_seq, lastRead: 1, posted: true }));
     expect(screen.getByTestId('shell.nav.community.badge')).toHaveTextContent(String(READER.unread));
-    expect(screen.getByTestId('shell.bottom.more.dot')).toBeInTheDocument();
+    expect(screen.getByTestId('shell.bottom.more')).toHaveAttribute('data-unread', 'yes');
+    expect(screen.getByTestId('shell.bottom.more')).toHaveAccessibleName(/New messages/);
     fireEvent.click(screen.getByTestId('shell.bottom.more'));
     expect(screen.getByTestId('shell.more.community.badge')).toHaveTextContent(String(READER.unread));
     expect(screen.queryByTestId('shell.more.security.badge')).toBeNull();
@@ -748,7 +752,7 @@ describe('community navigation', () => {
     act(() => patchCommunity(w.store, { phase: 'absent' }));
     expect(screen.queryByTestId('shell.nav.community')).toBeNull();
     expect(screen.queryByTestId('shell.more.community')).toBeNull();
-    expect(screen.queryByTestId('shell.bottom.more.dot')).toBeNull();
+    expect(screen.getByTestId('shell.bottom.more')).toHaveAttribute('data-unread', 'no');
   });
 
   it('hides the entry while signed out', () => {

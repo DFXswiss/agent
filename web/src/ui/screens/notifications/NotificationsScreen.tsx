@@ -7,7 +7,8 @@
 // selector of the list, never one per row.
 import { useEffect, useMemo, useState } from 'react';
 import { parseTime } from '../../../core/encoding/time';
-import { formatEventTime, localTimeZone } from '../../../core/i18n';
+import { exactTime, relativeTime } from '../../../core/calm/time';
+import { localTimeZone } from '../../../core/i18n';
 import { loadNotifications, readAll } from '../../../core/notifications/actions';
 import { type Names } from '../../../core/notifications/text';
 import { type NotificationRow, sortedRows } from '../../../core/store/slices/notifications';
@@ -20,6 +21,10 @@ import { useAppEnv } from '../../shell/context';
 import { shallowSame } from '../audit/select';
 import { NotificationMessage, namesSelector, useNames } from './text';
 import { useOpen } from './useOpen';
+import { PAGE as PAGE_FRAME, PageHead } from '../../calm/Page';
+import { BUTTON, CARD, CARD_HEAD, CARD_TITLE, COUNT, QUIET } from '../task/look';
+import { selectUnread } from '../../../core/store/slices/notifications';
+import { formatNumber } from '../../../core/i18n';
 
 /** Rows rendered at first, rows added by a move or a loaded page, the cap. */
 export const WINDOW = 100;
@@ -51,25 +56,28 @@ function Row({ item }: RowProps<Item>) {
   const unread = row.read_at === null;
   const at = timeOf(row);
   return (
+    // a row of the design's card table: the text (an unread one in bold, with the word for screen readers), the time
+    // in mono at the right; on a phone the time is the second line
     <button
       type="button"
-      className={`flex min-h-11 w-full flex-col items-start gap-1 px-2 py-2 text-left hover:bg-gray-50 ${unread ? 'font-medium' : 'text-gray-700'}`}
+      className={`flex min-h-11 w-full min-w-0 flex-col items-start gap-x-4 gap-y-1 px-4 py-3 text-left text-sm hover:bg-gray-50 md:flex-row md:items-center ${unread ? 'font-semibold text-gray-900' : 'text-gray-700'}`}
       onClick={() => void open(row)}
       data-testid="notifications.item"
       data-kind={row.kind}
       data-unread={unread}
     >
-      <span className="flex items-center gap-2">
-        {unread && <span className="h-2 w-2 rounded-full bg-blue-700" aria-label={t('notifications.unread')} />}
+      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+        {unread && <span className="sr-only">{`${t('notifications.unread')}: `}</span>}
         <NotificationMessage row={row} names={item.names} />
       </span>
       {at !== 0 && (
         <time
-          className="text-xs text-gray-500"
+          className="shrink-0 whitespace-nowrap font-mono text-xs font-normal text-gray-500 md:w-40 md:text-right"
           dateTime={new Date(at).toISOString()}
+          title={exactTime(at, { locale, timeZone: localTimeZone() })}
           data-testid="notifications.item.time"
         >
-          {formatEventTime(at, { locale, timeZone: localTimeZone(), now: app.tasks.now() })}
+          {relativeTime(at, { locale, timeZone: localTimeZone(), now: app.tasks.now() })}
         </time>
       )}
     </button>
@@ -78,7 +86,7 @@ function Row({ item }: RowProps<Item>) {
 
 export function NotificationsScreen() {
   const { app } = useAppEnv();
-  const { t, error } = useI18n();
+  const { t, error, locale } = useI18n();
   const all = useStore((state) => state.notifications.rows, app.store);
   const list = useStore((state) => state.notifications.list, app.store);
   const rows = useMemo(() => sortedRows(all), [all]);
@@ -105,30 +113,35 @@ export function NotificationsScreen() {
     }
   };
   const unread = rows.some((row) => row.read_at === null);
+  // the hub's unread count, as the bell shows it
+  const unreadCount = useStore(selectUnread, app.store);
   return (
-    <main className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4" data-testid="notifications.screen">
-      <header className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-xl font-semibold">{t('notifications.title')}</h1>
-        {unread && (
-          <button
-            type="button"
-            className="min-h-11 rounded border border-gray-300 px-3"
-            onClick={() => void markAll()}
-            data-testid="notifications.mark-all"
-          >
-            {t('notifications.mark-all')}
-          </button>
-        )}
-      </header>
+    <main className={PAGE_FRAME} data-testid="notifications.screen">
+      <PageHead
+        title={t('notifications.title')}
+        testId="notifications.head"
+        tools={
+          unread ? (
+            <button
+              type="button"
+              className={BUTTON}
+              onClick={() => void markAll()}
+              data-testid="notifications.mark-all"
+            >
+              {t('notifications.mark-all')}
+            </button>
+          ) : undefined
+        }
+      />
       {code !== null && (
         <p role="alert" className="text-sm text-red-800" data-testid="notifications.mark-all.error">
           {error(code).title}
         </p>
       )}
       {list.status === 'error' && (
-        <div role="alert" className="flex items-center gap-2 text-red-800" data-testid="notifications.error">
+        <div role="alert" className="flex items-center gap-2 text-sm text-red-800" data-testid="notifications.error">
           <span>{error(list.code!).title}</span>
-          <button type="button" className="min-h-11 underline" onClick={() => void loadNotifications(app.tasks)}>
+          <button type="button" className={QUIET} onClick={() => void loadNotifications(app.tasks)}>
             {t('notifications.reload')}
           </button>
         </div>
@@ -138,23 +151,46 @@ export function NotificationsScreen() {
           {t('notifications.empty')}
         </p>
       )}
-      <WindowedList
-        listId="notifications"
-        items={items}
-        getKey={keyOf}
-        Row={Row}
-        same={same}
-        newest="start"
-        size={WINDOW}
-        page={PAGE}
-        maxRows={MAX_ROWS}
-        className="flex flex-col divide-y divide-gray-200"
-        testId="notifications.list"
-        testIds={{ loadMore: 'notifications.more' }}
-        hasMore={list.nextBefore !== null}
-        loading={list.status === 'loading'}
-        onLoadMore={() => void loadNotifications(app.tasks, true)}
-      />
+      {/* the rows in one card, the design's card table "Notifications" with the hub's unread count in its head */}
+      <section
+        className={`${CARD} overflow-hidden ${rows.length === 0 && list.nextBefore === null ? 'hidden' : ''}`}
+        aria-labelledby="notifications-card-title"
+      >
+        <div className={CARD_HEAD}>
+          <h2 id="notifications-card-title" className={CARD_TITLE}>
+            {t('notifications.title')}
+          </h2>
+          <span className={COUNT} data-testid="notifications.count">
+            {formatNumber(unreadCount, locale)}
+          </span>
+        </div>
+        {/* the head of the card table: the columns Notification and When (from `md`; a phone shows two lines) */}
+        <div
+          className="hidden border-b border-gray-200 px-4 py-2 text-xs font-medium text-gray-600 md:flex md:gap-4"
+          aria-hidden="true"
+          data-testid="notifications.head.columns"
+        >
+          <span className="flex-1">{t('notifications.col.text')}</span>
+          <span className="w-40 text-right">{t('notifications.col.when')}</span>
+        </div>
+        <WindowedList
+          listId="notifications"
+          items={items}
+          getKey={keyOf}
+          Row={Row}
+          same={same}
+          newest="start"
+          size={WINDOW}
+          page={PAGE}
+          maxRows={MAX_ROWS}
+          className="flex flex-col divide-y divide-gray-200"
+          testId="notifications.list"
+          testIds={{ loadMore: 'notifications.more' }}
+          hasMore={list.nextBefore !== null}
+          loading={list.status === 'loading'}
+          onLoadMore={() => void loadNotifications(app.tasks, true)}
+        />
+      </section>
     </main>
   );
 }

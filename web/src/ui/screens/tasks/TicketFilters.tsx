@@ -127,6 +127,15 @@ export type HiddenFilter = 'status' | 'urgency' | 'assignee' | 'topic' | 'github
 
 const NOTHING_HIDDEN: ReadonlySet<HiddenFilter> = new Set();
 
+/** The chosen value as an option of its own while no known choice is it (`label`: its words as unknown); none else. */
+function unknown(
+  value: string,
+  known: readonly { readonly id: string }[],
+  label: string,
+): readonly { readonly value: string; readonly label: string }[] {
+  return value === '' || value === NONE || known.some((item) => item.id === value) ? [] : [{ value, label }];
+}
+
 export function TicketFilters({
   org,
   orgs,
@@ -222,10 +231,13 @@ export function TicketFilters({
       {select('assignee', t('tickets.field.person'), [
         { value: NONE, label: t('tickets.filter.none-person') },
         ...people.map((person) => ({ value: person.id, label: person.name })),
+        // a person the page cannot name (a saved view's): named as unknown in the select, never by its ID
+        ...unknown(values.assignee, people, t('tickets.filter.unknown-person')),
       ])}
       {select('topic', t('tickets.field.topic'), [
         { value: NONE, label: t('tickets.filter.none-topic') },
         ...topics.map((topic) => ({ value: topic.id, label: topic.name })),
+        ...unknown(values.topic, topics, t('tickets.filter.unknown-topic')),
       ])}
       {text(
         'githubOrg',

@@ -113,9 +113,9 @@ describe('the history tab', () => {
     ]);
     mount(t, <HistoryTab orgId={t.org} taskId={TASK} />);
     expect(screen.getByTestId('task.history.loading')).toBeInTheDocument();
-    expect(screen.getByTestId('task.history')).toHaveAttribute('aria-busy', 'true');
+    expect(screen.getByTestId('task.history.body')).toHaveAttribute('aria-busy', 'true');
     await waitFor(() => expect(screen.getByTestId('task.history.list')).toBeInTheDocument());
-    expect(screen.getByTestId('task.history')).toHaveAttribute('aria-busy', 'false');
+    expect(screen.getByTestId('task.history.body')).toHaveAttribute('aria-busy', 'false');
     // only the task's own audit actions are read
     expect(t.client.of(`GET /v1/orgs/${t.org}/audit`)[0]!.target).toContain('action=task');
     expect(screen.queryByTestId('task.history.partial')).toBeNull();
@@ -153,7 +153,12 @@ describe('the history tab', () => {
     expect(who()[13]).toBe('Name not known yet');
     expect(screen.getAllByTestId('task.history.by-agent')).toHaveLength(2);
     expect(screen.getAllByTestId('task.history.entry')[0]).toHaveAttribute('data-source', 'audit');
-    expect(screen.getAllByTestId('task.history.time')[0]).toHaveAttribute('dateTime', '2026-11-21T12:00:01.000Z');
+    // the kit's relative time, the exact time on demand; the change in bold as the design's title column
+    expect(screen.getAllByTestId('task.history.time')[0]!.querySelector('time')).toHaveAttribute(
+      'dateTime',
+      '2026-11-21T12:00:01.000Z',
+    );
+    expect(screen.getAllByTestId('task.history.what')[0]).toHaveClass('font-semibold');
     // an event of another task changes nothing shown: the same entries, rendered as they were
     const before = what();
     act(() => putEvents(t.store, t.wg, [entry(t, t.wg, 40, { kind: 'task.meta', task: OTHER }, { title: 'Other' })]));

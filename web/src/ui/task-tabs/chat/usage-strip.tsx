@@ -17,7 +17,8 @@ import '../../../core/i18n/lazy/model';
 
 function Note({ testId, children }: { readonly testId: string; readonly children: string }) {
   return (
-    <p className="px-4 py-1 text-sm text-gray-600" data-testid={testId}>
+    // a quiet line of the conversation (the prototype's `tp-quiet`), no box
+    <p className="pl-8 text-xs text-gray-500" data-testid={testId}>
       {children}
     </p>
   );
@@ -38,7 +39,7 @@ export function UsageStrip({ taskId }: UsageStripProps) {
   const number = (value: number) => formatNumber(value, locale);
   return (
     <dl
-      className="flex flex-wrap gap-x-4 gap-y-1 px-4 py-1 text-sm text-gray-700"
+      className="flex flex-wrap gap-x-4 gap-y-1 pl-8 text-xs text-gray-500"
       aria-label={t('model.usage.label')}
       data-testid="usage.strip"
     >

@@ -19,6 +19,8 @@ import type { SubscriptionRow } from '../../core/subscriptions/subscriptions';
 import { formatTokens } from '../../core/subscriptions/usage';
 import { usageCounts } from '../../core/subscriptions/usage-view';
 import { Disclosure } from '../calm/Disclosure';
+import { Info, InfoRow } from '../calm/Info';
+import { PAGE_TITLE } from '../calm/Page';
 import { type Figure, Overview, OverviewList } from '../calm/Overview';
 import { useStore } from '../hooks/useStore';
 import { useAppEnv } from '../shell/context';
@@ -64,11 +66,19 @@ export const USAGE_TITLE_ID = 'subusage-title';
 export function UsageHeader() {
   const { t } = useTexts();
   return (
-    <header className="flex flex-col gap-1">
-      <h1 id={USAGE_TITLE_ID} className="text-2xl font-semibold">
-        {t('subusage.title')}
-      </h1>
-      <p className="text-sm text-gray-700">{t('subusage.intro')}</p>
+    // the design's head: the heading alone, no sentence below it
+    <header className="flex min-w-0 flex-wrap items-center gap-4 md:-mb-2">
+      <InfoRow
+        info={
+          <Info topic={t('subusage.title')} testId="subusage.info">
+            {t('subusage.intro')}
+          </Info>
+        }
+      >
+        <h1 id={USAGE_TITLE_ID} className={PAGE_TITLE}>
+          {t('subusage.title')}
+        </h1>
+      </InfoRow>
     </header>
   );
 }
@@ -143,7 +153,7 @@ export function UsageOverview({ rows }: { readonly rows: readonly SubscriptionRo
             lockId="subscriptions.usage.people"
             testId="subusage.people"
           >
-            <div className="flex min-w-0 flex-col gap-3">
+            <div className="flex min-w-0 flex-col gap-4">
               <UnitNote range={range} />
               <OverviewList
                 items={items}

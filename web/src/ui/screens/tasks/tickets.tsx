@@ -176,41 +176,28 @@ export function useGithubSuggestions(org: string, wgs: readonly string[]): Githu
   }, [identities, repos]);
 }
 
-const STATUS_BADGE: Readonly<Record<string, string>> = {
-  todo: 'bg-gray-100 text-gray-900',
-  inProgress: 'bg-blue-100 text-blue-900',
-  completed: 'bg-green-100 text-green-900',
-};
+/** A ticket field in words, as the DFX Work design shows it (06-web.md section 12.3a: no chips, no pills): quiet
+ *  secondary text beside the other facts of a row. */
+const WORD = 'text-xs text-gray-600';
 
-const URGENCY_BADGE: Readonly<Record<string, string>> = {
-  low: 'bg-gray-100 text-gray-800',
-  normal: 'bg-gray-100 text-gray-800',
-  high: 'bg-amber-100 text-amber-900',
-  urgent: 'bg-red-100 text-red-900',
-};
-
-/** The status of a task as a badge. */
+/** The status of a task in words. */
 export function StatusBadge({ row, testId }: { readonly row: TaskRow; readonly testId: string }) {
   const { t } = useI18n();
   const status = taskStatus(row);
   return (
-    <span
-      className={`self-start rounded px-2 text-xs ${STATUS_BADGE[status]}`}
-      data-testid={testId}
-      data-status={status}
-    >
+    <span className={WORD} data-testid={testId} data-status={status}>
       {t('tickets.row.status', { status: t(`tickets.status.${status}`) })}
     </span>
   );
 }
 
-/** The urgency of a task as a badge. */
+/** The urgency of a task in words; an urgent task's word is the text colour, the others stay quiet. */
 export function UrgencyBadge({ row, testId }: { readonly row: TaskRow; readonly testId: string }) {
   const { t } = useI18n();
   const urgency = taskUrgency(row);
   return (
     <span
-      className={`self-start rounded px-2 text-xs ${URGENCY_BADGE[urgency]}`}
+      className={urgency === 'urgent' || urgency === 'high' ? 'text-xs font-medium text-gray-900' : WORD}
       data-testid={testId}
       data-urgency={urgency}
     >

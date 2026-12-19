@@ -585,6 +585,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the intents of the shadow of the hub's pull request orchestration (ADR-1661, 20261218175158_pr_flow_intent):
         # the writer only inserts; a change of the owner is kept
         "core_pull_intent": (Kept(ORG, ("id",)),),
+        # the runs of the recorded GitHub writes (ADR-1661 step 5, 20261218193540_core_pull_intent_run): inserted once
+        "core_pull_intent_run": (Kept(ORG, ("id",)),),
         "pr_involvement": (Kept(WG, ("id",)),),
         # the pull requests of the core repositories (ADR-1137 section 4, 20261214110324_core_pulls): the sync job and
         # the reader overwrite the current rows; a re-read that changes nothing but its time and source keeps nothing;
@@ -717,6 +719,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " 2026-12-14 (class event-contents-2026-12, owner's decision of 2026-12-15); only grows",
         ),
         "browser_watch": ("3c", "watch leases of 30 s; who watched is in the audit (read.stream.browser)"),
+        "access_pending": (
+            "3c",
+            "an open decision per occasion, subject and trigger, made open again by the next change and closed by its"
+            " decision; the decisions are in session_access and the audit chain (models.pending, migration"
+            " 20261218193348_access_pending)",
+        ),
         "pr_fix_state": ("cursor", "the newest version of a pull request auto-fix decided, its lock row (ADR-1088)"),
         "schema_version": ("3c", "written by `agent-hub migrate` only"),
         "dedupe_slot": ("3c", "the operation keeps dedupe_epoch and dedupe_tag, its course is in operation_transition"),
@@ -836,6 +844,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " (20261210111730_central_executor, operations/register.py)",
         ),
         "session_ping": ("kept", "never deleted; a delivered ping keeps delivered_at"),
+        "audit_read_wait": (
+            "kept",
+            "never deleted (no DELETE grant); chained_seq is set once when the read log's sweeper appends the row to"
+            " the audit chain (ADR-063 section 3 amendment of 2026-12-18, agent_hub.audit.readwait)",
+        ),
         "review_claim": (
             "kept",
             "never deleted; released_at is set once when its operation fails or expires (ADR-1145,"

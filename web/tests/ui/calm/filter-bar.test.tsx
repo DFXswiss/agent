@@ -166,9 +166,11 @@ describe('FilterBar', () => {
       expect(screen.queryByTestId('calm.filter.chips')).toBeNull();
       await user.click(more);
       const sheet = screen.getByRole('dialog', { name: 'More filters' });
-      // the bar's own hidden filter first, then the controls of the caller, then "Done"
-      expect([...sheet.children].map((child) => (child as HTMLElement).dataset.testid ?? child.tagName)).toEqual([
-        'H2',
+      // the dialog's head with its title (the design's one dialog pattern), then in its body the bar's own hidden filter
+      // first, then the controls of the caller, then "Done"
+      expect(sheet.children[0]).toHaveAttribute('data-testid', 'calm.filter.sheet.head');
+      const body = sheet.children[1]!;
+      expect([...body.children].map((child) => (child as HTMLElement).dataset.testid ?? child.tagName)).toEqual([
         'SPAN',
         'calm.filter.custom',
         'calm.filter.done',

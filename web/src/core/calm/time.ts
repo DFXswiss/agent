@@ -1,5 +1,5 @@
-// Times of calm pages (ADR-796, 06-web.md section 12.4): never milliseconds. A list shows a relative label ("5 min.
-// ago", "yesterday", by locale through `Intl.RelativeTimeFormat`) with the exact local date and time on demand, a log
+// Times of calm pages (ADR-796, 06-web.md section 12.4): never milliseconds. A list shows a relative label ("5 min
+// ago", "yesterday", by locale through `Intl.RelativeTimeFormat`, the English minutes and hours in the prototype's words) with the exact local date and time on demand, a log
 // the absolute `HH:MM:SS` (the date in front when it is not today), and a reset the time left ("2 hr 14 min"). Only
 // formatting: every time is Unix milliseconds, the zone and the clock come from the caller.
 import type { I18n } from '../i18n';
@@ -37,10 +37,21 @@ function dayNumber(epochMs: number, timeZone: string): number {
   return Date.UTC(part('year'), part('month') - 1, part('day')) / DAY;
 }
 
+/** The prototype's English words of the minutes and hours (its `PROTO.time`: "12 min ago", "1 h ago", "in 5 min"),
+ *  where `Intl.RelativeTimeFormat` writes "12 min. ago" and "1 hr. ago"; German keeps the locale's own short form
+ *  ("vor 12 Min.", "vor 1 Std."). */
+const NEAR_UNITS = { minute: 'min', hour: 'h' } as const;
+
+function near(locale: Locale, format: Intl.RelativeTimeFormat, amount: number, unit: 'minute' | 'hour'): string {
+  if (locale !== 'en') return format.format(amount, unit);
+  const words = `${Math.abs(amount)} ${NEAR_UNITS[unit]}`;
+  return amount < 0 ? `${words} ago` : `in ${words}`;
+}
+
 /**
  * The relative label of a time: "now" within a minute, then whole minutes and hours, from 24 hours on calendar days of
- * the zone ("yesterday", "3 days ago"), then weeks, months and years. A time ahead reads the same way ("in 5 min.",
- * "tomorrow").
+ * the zone ("yesterday", "3 days ago"), then weeks, months and years; in English the minutes and hours in the
+ * prototype's words ("12 min ago", "1 h ago", `near`). A time ahead reads the same way ("in 5 min", "tomorrow").
  */
 export function relativeTime(epochMs: number, { locale, timeZone, now }: TimeOptions): string {
   const format = cached(
@@ -52,8 +63,8 @@ export function relativeTime(epochMs: number, { locale, timeZone, now }: TimeOpt
   const size = Math.abs(delta);
   const sign = delta < 0 ? -1 : 1;
   if (size < MINUTE) return format.format(0, 'second');
-  if (size < HOUR) return format.format(sign * Math.floor(size / MINUTE), 'minute');
-  if (size < DAY) return format.format(sign * Math.floor(size / HOUR), 'hour');
+  if (size < HOUR) return near(locale, format, sign * Math.floor(size / MINUTE), 'minute');
+  if (size < DAY) return near(locale, format, sign * Math.floor(size / HOUR), 'hour');
   // 24 hours and more within one calendar day (the day a clock is set back) are still a day apart
   const days = dayNumber(epochMs, timeZone) - dayNumber(now, timeZone) || sign;
   const count = Math.abs(days);
@@ -61,6 +72,43 @@ export function relativeTime(epochMs: number, { locale, timeZone, now }: TimeOpt
   if (count < 30) return format.format(sign * Math.floor(count / 7), 'week');
   if (count < 365) return format.format(sign * Math.floor(count / 30), 'month');
   return format.format(sign * Math.floor(count / 365), 'year');
+}
+
+const clockFormats = new Map<string, Intl.DateTimeFormat>();
+const weekdayFormats = new Map<string, Intl.DateTimeFormat>();
+
+/**
+ * A time of day as the design's clock writes it (the prototype's `quotaClock`): `14:05` today, the next day's word in
+ * front tomorrow ("Tomorrow 14:05", "Morgen 14:05", by `Intl.RelativeTimeFormat`), the short weekday within the week
+ * around today ("Mon 14:05", "Mo. 14:05"), the date beyond it (`08.12.2026 14:05`); the zone and the clock from the
+ * caller.
+ */
+export function dayClock(epochMs: number, { locale, timeZone, now }: TimeOptions): string {
+  const key = `${locale} ${timeZone}`;
+  const time = cached(
+    clockFormats,
+    key,
+    () => new Intl.DateTimeFormat(locale, { timeZone, hourCycle: 'h23', hour: '2-digit', minute: '2-digit' }),
+  ).format(epochMs);
+  const days = dayNumber(epochMs, timeZone) - dayNumber(now, timeZone);
+  if (days === 0) return time;
+  if (days === 1) {
+    const word = cached(
+      relativeFormats,
+      locale,
+      () => new Intl.RelativeTimeFormat(locale, { numeric: 'auto', style: 'short' }),
+    ).format(1, 'day');
+    return `${word.charAt(0).toLocaleUpperCase(locale)}${word.slice(1)} ${time}`;
+  }
+  if (Math.abs(days) < 7) {
+    const weekday = cached(
+      weekdayFormats,
+      key,
+      () => new Intl.DateTimeFormat(locale, { timeZone, weekday: 'short' }),
+    ).format(epochMs);
+    return `${weekday} ${time}`;
+  }
+  return `${exactDate(epochMs, { locale, timeZone })} ${time}`;
 }
 
 /** The exact local date and time of a relative label, to the minute (`08.12.2026, 14:05`). */

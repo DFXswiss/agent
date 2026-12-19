@@ -881,6 +881,12 @@ describe('merge grants', () => {
     expect(body.until).toBe(new Date('2027-02-01T00:00').toISOString());
     // the end and the revocation are said in words
     expect(screen.getByTestId('merge.grants.until.line')).toHaveTextContent('until');
+    expect(screen.getAllByTestId('merge.grants.state')[1]).toHaveAttribute('data-state', 'release');
+    // Revoke is in the row's menu, named with the person, the repository and the base, and asks first
+    expect(screen.getAllByTestId('merge.grants.revoke.actions.more')[0]!).toHaveAccessibleName(
+      /dfxswiss\/agent, develop/,
+    );
+    expect(screen.getAllByTestId('merge.grants.revoke.actions.more')[0]!).toHaveAttribute('data-look', 'row');
     confirmDanger('merge.grants.revoke');
     await waitFor(() => expect(screen.getAllByTestId('merge.grants.row')[0]).toHaveAttribute('data-revoked', 'true'));
     expect(screen.getByTestId('merge.grants.revoked.line')).toHaveTextContent('Revoked');
@@ -1115,7 +1121,7 @@ describe('merge managers', () => {
     serveManagers(t, [manager(t)]);
     renderManagers(t, true, [OTHER]);
     expect(await screen.findByTestId('merge.managers.person.name')).toHaveTextContent('Olga');
-    expect(screen.getByTestId('merge.managers.end.actions.more')).toHaveAccessibleName('End: Olga');
+    expect(screen.getByTestId('merge.managers.end.actions.more')).toHaveAccessibleName('Actions for Olga');
     expect(screen.getByTestId('merge.managers.person.choice').closest('label')).toHaveTextContent('Bob');
   });
 
@@ -1143,9 +1149,10 @@ describe('merge managers', () => {
     fireEvent.click(screen.getByTestId('merge.managers.save'));
     await waitFor(() => expect(screen.getAllByTestId('merge.managers.row')).toHaveLength(2));
     expect(t.client.of(`POST /v1/orgs/${t.org}/merge-managers`)[0]!.body).toEqual({ person_id: OTHER });
-    // ending is a destructive action named with the person, confirmed in the shared dialog
+    // ending is a destructive action in the row's menu named with the person, confirmed in the shared dialog
     const menus = screen.getAllByTestId('merge.managers.end.actions.more');
-    expect(menus[0]).toHaveAccessibleName(/^End: /);
+    expect(menus[0]).toHaveAccessibleName(/^Actions for /);
+    expect(menus[0]).toHaveAttribute('data-look', 'row');
     fireEvent.click(menus[0]!);
     fireEvent.click(screen.getByTestId('merge.managers.end'));
     expect(screen.getByTestId('merge.managers.end.question')).toHaveTextContent('Grants already set stay.');
@@ -1179,6 +1186,47 @@ describe('merge managers', () => {
     up = false;
     renderManagers(t, true);
     expect(await screen.findByTestId('merge.managers.failed')).toHaveAttribute('role', 'alert');
+    // without the list, nobody is offered: a live manager could be among the members
+    expect(screen.queryByTestId('merge.managers.form')).toBeNull();
+  });
+
+  it('offers no person to appoint while the list of managers loads', async () => {
+    const t = await taskWorld();
+    let answer: (value: unknown) => void = () => undefined;
+    t.client.on(
+      `GET /v1/orgs/${t.org}/merge-managers`,
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    renderManagers(t, true);
+    await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/merge-managers`)).toHaveLength(1));
+    expect(screen.queryByTestId('merge.managers.form')).toBeNull();
+    // the live manager the list names is never offered once it is read
+    act(() => answer({ managers: [manager(t)], cut: false, can_manage: false }));
+    const choices = await screen.findAllByTestId('merge.managers.person.choice');
+    expect(choices).toHaveLength(1);
+    expect(choices[0]!.closest('label')).toHaveTextContent(OTHER);
+  });
+
+  it('names two managers without a known name apart when ending', async () => {
+    const t = await taskWorld();
+    const first = '0193002d-0000-7000-8000-0000000000d1';
+    const second = '0193002d-0000-7000-8000-0000000000d2';
+    serveManagers(t, [
+      manager(t, { id: '0193002d-0000-7000-8000-0000000000c1', person_id: first }),
+      manager(t, { id: '0193002d-0000-7000-8000-0000000000c2', person_id: second }),
+    ]);
+    renderManagers(t, true, []);
+    const menus = await screen.findAllByTestId('merge.managers.end.actions.more');
+    expect(menus).toHaveLength(2);
+    expect(menus[0]).toHaveAccessibleName(new RegExp(first));
+    expect(menus[1]).toHaveAccessibleName(new RegExp(second));
+    fireEvent.click(menus[1]!);
+    fireEvent.click(screen.getByTestId('merge.managers.end'));
+    expect(screen.getByTestId('merge.managers.end.question')).toHaveTextContent(second);
+    expect(screen.getByTestId('merge.managers.end.question')).not.toHaveTextContent(first);
   });
 
   it('shows the first ten managers and the rest on request, and refuses an answer out of form', async () => {

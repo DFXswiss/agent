@@ -90,7 +90,7 @@ function PullEntry({ org, link, writer }: { readonly org: string; readonly link:
   };
   return (
     <li
-      className="flex flex-col gap-1 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-3"
+      className="flex flex-col gap-1 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-4"
       data-testid="attention.pull"
       data-pull={pull === null ? '' : pullLabel(pull)}
       data-state={state}

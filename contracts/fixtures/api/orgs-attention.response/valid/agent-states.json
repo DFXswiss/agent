@@ -32,6 +32,7 @@
         "since_kind": "working",
         "overview": "working",
         "situation": "working",
+        "work_state": "working",
         "next_action": null,
         "waits_for": "0193000a-0000-7000-8000-00000000000a"
       }
@@ -68,6 +69,7 @@
         "since_kind": "starting",
         "overview": "working",
         "situation": "working",
+        "work_state": "working",
         "next_action": null,
         "waits_for": "0193000a-0000-7000-8000-00000000000a"
       }
@@ -104,6 +106,7 @@
         "since_kind": "done",
         "overview": "no_agent",
         "situation": "result",
+        "work_state": "noagent",
         "next_action": null,
         "waits_for": "0193000a-0000-7000-8000-00000000000a"
       }
@@ -140,6 +143,7 @@
         "since_kind": "needs_decision",
         "overview": "waiting",
         "situation": "answer",
+        "work_state": "waiting",
         "next_action": "answer",
         "waits_for": "0193000a-0000-7000-8000-00000000000a"
       }
@@ -176,6 +180,7 @@
         "since_kind": "needs_decision",
         "overview": "waiting",
         "situation": "decision",
+        "work_state": "waiting",
         "next_action": "continue",
         "waits_for": "0193000a-0000-7000-8000-00000000000a"
       }
@@ -212,6 +217,7 @@
         "since_kind": "needs_decision",
         "overview": "waiting",
         "situation": "merge",
+        "work_state": "merge",
         "next_action": null,
         "waits_for": "0193000a-0000-7000-8000-00000000000a"
       }
@@ -248,6 +254,7 @@
         "since_kind": "needs_decision",
         "overview": "waiting",
         "situation": "person",
+        "work_state": "waiting",
         "next_action": null,
         "waits_for": "0193000b-0000-7000-8000-00000000000b"
       }
@@ -284,6 +291,7 @@
         "since_kind": "blocked",
         "overview": "no_agent",
         "situation": "stuck",
+        "work_state": "noagent",
         "next_action": "retry",
         "waits_for": "0193000a-0000-7000-8000-00000000000a"
       }
@@ -324,6 +332,7 @@
         "since_kind": "blocked",
         "overview": "no_agent",
         "situation": "stuck",
+        "work_state": "noagent",
         "next_action": null,
         "waits_for": "0193000a-0000-7000-8000-00000000000a"
       }
@@ -361,6 +370,7 @@
         "since_kind": "paused",
         "overview": "no_agent",
         "situation": "paused",
+        "work_state": "noagent",
         "next_action": null,
         "waits_for": "0193000a-0000-7000-8000-00000000000a"
       }
@@ -397,6 +407,7 @@
         "since_kind": "done",
         "overview": null,
         "situation": null,
+        "work_state": "done",
         "next_action": null,
         "waits_for": "0193000a-0000-7000-8000-00000000000a"
       }
@@ -433,6 +444,7 @@
         "since_kind": "none",
         "overview": "no_agent",
         "situation": "todo",
+        "work_state": "noagent",
         "next_action": null,
         "waits_for": "0193000a-0000-7000-8000-00000000000a"
       }

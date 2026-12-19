@@ -1,20 +1,26 @@
 // The editor of an entry (06-web.md section 6.1): a labelled Markdown text area; for a new entry the optional
-// checkbox "Notify participants" (`notify:true`, 03-api.md section 4.9). Save is possible with 1–65 536 characters;
+// checkbox "Notify participants" (`notify:true`, 03-api.md section 4.9). The new entry is the board's inline form of the
+// DFX Work design ("New entry", no Cancel); an entry being edited has Cancel. Save is possible with 1–65 536 characters;
 // a failure shows the catalog message and keeps the text (a retry re-sends the same sealed event).
 import { useId, useState } from 'react';
 import { sendErrorCode } from '../../core/tasks/send';
 import { validText } from '../../core/whiteboards/project';
 import { useI18n } from '../i18n';
+import { BUTTON, PRIMARY } from '../screens/task/look';
 
 export interface EditorProps {
   readonly initial: string;
   /** Show the notify checkbox (new entries only). */
   readonly withNotify: boolean;
   readonly onSave: (text: string, notify: boolean) => Promise<void>;
-  readonly onCancel: () => void;
+  /** Without it there is no Cancel (the board's inline "New entry"). */
+  readonly onCancel?: () => void;
+  /** The field's label (default "Entry (Markdown)") and its test id. */
+  readonly label?: string;
+  readonly labelTestId?: string;
 }
 
-export function Editor({ initial, withNotify, onSave, onCancel }: EditorProps) {
+export function Editor({ initial, withNotify, onSave, onCancel, label, labelTestId }: EditorProps) {
   const { t, error } = useI18n();
   const textId = useId();
   const [text, setText] = useState(initial);
@@ -33,19 +39,21 @@ export function Editor({ initial, withNotify, onSave, onCancel }: EditorProps) {
   };
   return (
     <form
-      className="flex flex-col gap-2"
+      // the design's entry field: at most 560 px wide
+      className="flex w-full max-w-[560px] flex-col gap-2"
       onSubmit={(event) => {
         event.preventDefault();
         void save();
       }}
       data-testid="whiteboard.editor"
     >
-      <label htmlFor={textId} className="text-sm font-medium">
-        {t('whiteboard.editor.label')}
+      <label htmlFor={textId} className="text-xs text-gray-500" data-testid={labelTestId}>
+        {label ?? t('whiteboard.editor.label')}
       </label>
       <textarea
         id={textId}
-        className="min-h-32 rounded border border-gray-300 p-2 font-mono text-sm"
+        rows={3}
+        className="min-h-24 rounded-[10px] border border-gray-300 bg-white p-2 text-sm"
         value={text}
         onChange={(event) => setText(event.target.value)}
         data-testid="whiteboard.editor.text"
@@ -70,20 +78,17 @@ export function Editor({ initial, withNotify, onSave, onCancel }: EditorProps) {
       <div className="flex gap-2">
         <button
           type="submit"
-          className="min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-50"
+          className={PRIMARY}
           disabled={busy || !validText(text)}
           data-testid="whiteboard.editor.save"
         >
           {busy ? t('whiteboard.editor.saving') : t('whiteboard.editor.save')}
         </button>
-        <button
-          type="button"
-          className="min-h-11 rounded border border-gray-300 px-4"
-          onClick={onCancel}
-          data-testid="whiteboard.editor.cancel"
-        >
-          {t('whiteboard.cancel')}
-        </button>
+        {onCancel !== undefined && (
+          <button type="button" className={BUTTON} onClick={onCancel} data-testid="whiteboard.editor.cancel">
+            {t('whiteboard.cancel')}
+          </button>
+        )}
       </div>
     </form>
   );

@@ -30,8 +30,8 @@ import {
   type VmOffer,
 } from './offers';
 
-const PANEL = 'flex flex-col gap-3 rounded-lg border border-gray-200 bg-white p-4';
-const FIELD = 'min-h-11 rounded border border-gray-300 bg-white px-3';
+const PANEL = 'flex flex-col gap-4 rounded-lg border border-gray-200 bg-white p-4';
+const FIELD = 'min-h-11 rounded border border-gray-300 bg-white px-4';
 const BUTTON = 'min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-50';
 
 type Loaded =
@@ -69,7 +69,7 @@ function Estimate({ estimate }: { readonly estimate: VmEstimate }) {
     disk: gib(estimate.diskGib),
   });
   return (
-    <div className="flex flex-col gap-3" aria-live="polite" data-testid="offers.calc.result">
+    <div className="flex flex-col gap-4" aria-live="polite" data-testid="offers.calc.result">
       <Overview
         testId="offers.calc.summary"
         figures={[
@@ -139,7 +139,7 @@ function Calculator({ offers, onQuery }: { readonly offers: Offers; readonly onQ
         {t('offers.calc.title')}
       </h3>
       <Disclosure summary={t('offers.calc.open')} testId="offers.calc.disclosure">
-        <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-4">
           <p className="text-gray-700">{t('offers.calc.lead')}</p>
           <form className="flex flex-wrap items-end gap-4" onSubmit={submit} noValidate>
             <label className="flex flex-col gap-1 text-sm" htmlFor={`${id}-ram`}>

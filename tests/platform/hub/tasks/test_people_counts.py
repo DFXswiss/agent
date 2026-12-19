@@ -113,6 +113,42 @@ def test_the_open_tasks_per_responsible_person(desk: Desk) -> None:
     assert _people(writer, "/v1/me/tasks/counts")["people"] == body["people"]
 
 
+def _states(body: dict[str, Any]) -> dict[str, dict[str, int]]:
+    return {item["person_id"]: item["by_work_state"] for item in body["people"]["items"]}
+
+
+def test_the_task_states_per_responsible_person(desk: Desk) -> None:
+    """DFX-WORK-STATES: each person names the tasks `open` counts per task state of the design DFX Work, with the
+    mapping of `by_work_state` of the counters (read from the attention record); a task without a record yet counts
+    in none."""
+    found = _scene(desk)
+    admin, writer, reader = desk.scene.admin, desk.scene.writer, desk.scene.reader
+    # the records the hub derived: every captured task without an agent lies in no agent, except the ones another
+    # person assigned, which wait for their person (ADR-351); one waits for its merge, one works
+    desk.execute(
+        "UPDATE hub.task_attention SET category = 'needs_decision', reason = 'merge' WHERE task_id = %s", found["w1"]
+    )
+    desk.execute(
+        "UPDATE hub.task_attention SET category = 'working', reason = 'working' WHERE task_id = %s", found["working"]
+    )
+    desk.execute("DELETE FROM hub.task_attention WHERE task_id = %s", found["w3"])
+    path = f"/v1/orgs/{desk.org}/tasks/counts"
+    body = _people(writer, path)
+    expected = {
+        writer.id: {"merge": 1, "waiting": 0, "working": 0, "noagent": 2, "done": 0},
+        admin.id: {"merge": 0, "waiting": 1, "working": 1, "noagent": 1, "done": 0},
+        reader.id: {"merge": 0, "waiting": 1, "working": 0, "noagent": 0, "done": 0},
+    }
+    assert _states(body) == expected
+    for item in body["people"]["items"]:
+        assert sum(item["by_work_state"].values()) <= item["open"]
+    # the counts follow the filters of the request, as `open` does
+    assert _states(_people(writer, path, work_state="merge")) == {
+        writer.id: {"merge": 1, "waiting": 0, "working": 0, "noagent": 0, "done": 0}
+    }
+    assert _states(_people(writer, "/v1/me/tasks/counts")) == expected
+
+
 def test_an_agent_named_as_the_person_counts_for_its_user(desk: Desk) -> None:
     writer, reader = desk.scene.writer, desk.scene.reader
     task = _capture(desk, writer)

@@ -11,19 +11,19 @@ import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 
 /**
- * The way back of a sub-page of the situation view (`/o/:org/situation`, `/o/:org/people`): to the start page with
- * the view it came from (`query`), or – while the hub has the start page of net free on, which shows no task (ADR-1189)
- * – to the landing page of the tasks, which links every person then (`TasksLandingScreen`). The sub-page of a situation
- * leads back to the start page of net free itself, whose numbers link it (`HomeSituationScreen`, in its lazy chunk:
- * this module is part of the first load through the badge of the navigation).
+ * The way back of the page of every person (`/o/:org/people`): to the situations (`/o/:org/situation`), whose switch
+ * "By person" opens it, or – while the hub has the start page of net free on (ADR-1189) – to the Tasks page, which
+ * links every person then (`OverviewScreen`). The sub-page of a situation leads back to Home itself, which links it
+ * ("Situations", `HomeSituationScreen`, in its lazy chunk: this module is part of the first load through the badge of
+ * the navigation).
  */
-export function useSituationBack(org: string, query: string): { readonly to: string; readonly label: string } {
+export function useSituationBack(org: string): { readonly to: string; readonly label: string } {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const base = `/o/${encodeURIComponent(org)}`;
   return useStore(startNetFreeOn, app.store)
     ? { to: `${base}/tasks`, label: t('shell.page.tasks') }
-    : { to: `${base}${query}`, label: t('home.nav') };
+    : { to: `${base}/situation`, label: t('home.situations') };
 }
 
 export function useSummary(org: string): AttentionSummary | null {

@@ -1,3 +1,9 @@
 {
-  "nav": "Workgroups"
+  "nav": "Workgroups",
+  "tabs": "Workgroup",
+  "tab.tasks": "Tasks",
+  "tab.all": "All tasks",
+  "tab.pulls": "Pull requests",
+  "tab.whiteboard": "Whiteboard",
+  "tab.settings": "Settings"
 }

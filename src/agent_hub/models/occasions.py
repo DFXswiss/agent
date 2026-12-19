@@ -1,19 +1,18 @@
 """The occasions on which the hub decides the model access of live sessions again, besides what their runners report
 (KONZEPT E-73, ADR-818 section 6, step 4).
 
-An observation, a reading and a refusal reach the hub as outbox items (`agent_hub.models.outbox`); their handlers
-keep the fact in the push and leave the decision to `reported(...)`, which runs after the commit of the push in a
-transaction of its own (the push holds the lock of the audit chain, as the write of a credential record below).
-Everything else
-that can change which access a session may use is a write of the hub itself, and the writer calls this module - in
-its own transaction, or, for a write that appends audit rows first (a credential record), in a transaction of its own
-after that write committed (`credential_stored`: a decision made again locks task rows, which no transaction may do
-after the lock of the audit chain):
+An observation, a reading and a refusal reach the hub as outbox items (`agent_hub.models.outbox`); everything else
+that can change which access a session may use is a write of the hub itself. Neither decides in its own transaction:
+the writer keeps its fact and one open row of `hub.access_pending`, and the notification worker decides the sessions
+right after the answer, one session per short transaction (`agent_hub.models.pending`, ADR-1191 section 4). This
+module names the sessions of each occasion:
 
-- `settings(...)` - the owner's access settings changed (`user_settings.model_access`, `fallback_own_to_dfx`,
+- `owner_sessions(...)` - the owner's access settings changed (`user_settings.model_access`, `fallback_own_to_dfx`,
   `fallback_operator_to_platform`, the preferred model): the owner's live sessions;
-- `task(...)` - the task's consent to DFX access was given, or the task's model changed: the task's live sessions;
-- `credential(...)` - a record of an owner's model access was stored (a new record or a new version) or removed: the
+- `task_sessions(...)` - the task's consent to DFX access was given, or the task's model changed: the task's live
+  sessions;
+- `credential_sessions(...)` - a record of an owner's model access was stored (a new record or a new version) or
+  removed: the
   owner's live sessions (an own record serves nobody else), and for a further subscription the sessions on that
   record and - because a record that works again or a new one may serve them - the sessions that wait or have no
   access in an organization the one rule releases it for (`released_in`; a session that waits elsewhere is left to
@@ -23,12 +22,20 @@ after the lock of the audit chain):
   subscription that is no longer released for its organization is moved at once. A stored own subscription ends the
   block a `401`/`403` put on it (`agent_hub.models.limits.renewed`), and a session that kept its order through that
   block gets the audit row `session.model_switched` with the cause `renewed` (HOT-26: the task's quiet line; its
-  runner continues it on the renewed record). A stored own subscription of the second program ends the blocks of its
-  family's key alone (`limits.own_key` with the family), never the first program's, and a session pinned to that
-  family that kept its order through the block gets the same row `renewed`;
-- `read(context, keys, now)` - new readings of some accesses reached the hub: the live sessions without an access
-  that such an access may serve (`unserved`). An order without an access is no placement and names no access key,
-  so neither a limit nor a reading of an access leads to its session by that key;
+  runner continues it on the renewed record). Its `exhausted` marks ended already in the transaction of the record's
+  write (`new_version`), so its waiting sessions are decided again after the answer and run on the new login. A
+  stored own subscription of the second program ends the blocks of its family's key alone (`limits.own_key` with the
+  family), never the first program's, and a session pinned to that family that kept its order through the block gets
+  the same row `renewed`;
+- `new_version(...)` - in the transaction of the write of an owner's own subscription (both credential routes): the
+  `exhausted` marks of its key end (`limits.renewed_marks`) unless the route can tell the new version is a login of
+  the same account (`same_account`: a device's renewal of the stored login, or an upload naming the account the
+  current version was named with, `agent_hub.subscriptions.accounts.same`). In the write, not in
+  `credential_sessions`: the end of a mark is part of the write's fact, so it never waits for the decision after the
+  answer (`agent_hub.models.pending`) nor depends on whether that decision succeeds;
+- `serving(...)` - new readings of some accesses reached the hub: the live sessions without an access that such an
+  access may serve (`unserved`) and whose order would change. An order without an access is no placement and names
+  no access key, so neither a limit nor a reading of an access leads to its session by that key;
 - `review(context)` - the periodic job `models.access_review` (`agent_hub.models.jobs`): release times pass without
   any event, so every `REVIEW_SECONDS` the hub decides again for the sessions whose wait has ended, and for the live
   sessions on a subscription of the organization: a release also ends by a membership, by the platform log or by a
@@ -36,7 +43,8 @@ after the lock of the audit chain):
   well: what left it without one - a limit without a release time, a refusal of its runner, a record that does not
   open - ends without an event that names the session. It also asks for the sessions whose order names an
   access with a limit that is not older than the order (`limits.undecided`): the decision that follows a reported
-  observation or refusal is made after its push (`reported`) and may have failed, and nothing else would decide
+  observation or refusal is made after its push (`agent_hub.models.pending`) and may have failed, and nothing else
+  would decide
   again for a session on an own subscription, an own API key or DFX access - the pass makes that decision within
   `REVIEW_SECONDS`, with the trigger `timer`. Most of these sessions keep their order, so the pass
   first looks at each without any lock (`access.changes`: no task row, no lock of the audit chain, no
@@ -47,11 +55,11 @@ after the lock of the audit chain):
   (`outage`): a waiting order that stays decides nothing again, so no decision would write that notice; an
   organization that fails is logged and does not stop the others.
 
-Each binds the hub configuration the decision needs (`agent_hub.scheduler.settings.bind`: the platform root key and
-the model catalog), so an occasion decides in a hub process that placed no session yet. Every function decides
-through `agent_hub.models.access.decide_again`: a session whose order stays the same gets no new one, a new order is
-announced to its device with the hint `reconcile {}` on `effects`, and the notification rows of a switch go to
-`notices`, which the caller publishes after its commit.
+The worker and `review` bind the hub configuration the decision needs (`agent_hub.scheduler.settings.bind`: the
+platform root key and the model catalog), so an occasion decides in a hub process that placed no session yet. Every
+decision goes through `agent_hub.models.access.decide_again`: a session whose order stays the same gets no new one, a
+new order is announced to its device with the hint `reconcile {}` on `effects`, and the notification rows of a switch
+go to `notices`, which the caller publishes after its commit.
 """
 
 from __future__ import annotations
@@ -65,6 +73,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.config import HubConfig
+from agent_hub.credentials import records
 from agent_hub.models import access, limits, moves
 from agent_hub.notifications import rules
 from agent_hub.notifications.rules import Notification, publish_rows
@@ -82,7 +91,8 @@ PROGRAM_KINDS = frozenset({"openai_api_key", "openai_subscription"})
 """The second agent program's own records under `CK` (the owner decision of 2026-12-14, ADR-1027): a model access of
 the sessions pinned to its family exactly like the first program's (`agent_hub.models.access.program_step`)."""
 PROGRAM_SUBSCRIPTIONS = {"openai_subscription": "openai"}
-"""The second program's own subscription by its family: a stored one ends the blocks of its key (`limits.renewed`)."""
+"""The second program's own subscription by its family: a stored one ends the blocks (`limits.renewed`) and the marks
+(`limits.renewed_marks`) of its key."""
 KINDS = frozenset({SUBSCRIPTION, API_KEY}) | PROGRAM_KINDS
 """The credential kinds that are a model access."""
 REVIEW_SECONDS = 60.0
@@ -122,53 +132,63 @@ _RENEWED = (
     " AND a.applied AND a.kind = 'subscription' AND a.source = 'own' ORDER BY s.id"
 )
 """The owner's live sessions among some that still run on the own subscription by an order a runner carried out:
-all of them are sessions of `_OF_OWNER`, whose task rows `credential` locks before it writes for any of them."""
+all of them are sessions of `_OF_OWNER`, whose task rows `credential_sessions` locks before it writes for any of
+them."""
 
 
 def _sessions(connection: Connection, query: str, *values: object) -> list[UUID]:
     return [UUID(str(row[0])) for row in connection.execute(query, values).fetchall()]
 
 
-def settings(
-    connection: Connection,
-    owner: UUID,
-    now: datetime,
-    *,
-    config: HubConfig,
-    effects: Effects,
-    notices: list[Notification],
-) -> list[UUID]:
-    """The owner's access settings changed (module docstring); the sessions asked."""
-    bound.bind(config)
-    found = _sessions(connection, _OF_OWNER, owner)
-    return access.decide_again(connection, found, now, trigger=access.SETTING, effects=effects, notices=notices)
+def owner_sessions(connection: Connection, owner: UUID) -> list[UUID]:
+    """The owner's live sessions with an order (`settings`, module docstring), by ID."""
+    return _sessions(connection, _OF_OWNER, owner)
 
 
-def task(
-    connection: Connection,
-    task_id: UUID,
-    now: datetime,
-    *,
-    trigger: str,
-    config: HubConfig,
-    effects: Effects,
-    notices: list[Notification],
-) -> list[UUID]:
-    """The task's consent (`access.CONSENT`) or model (`access.MODEL`) changed (module docstring); the sessions
-    asked."""
-    bound.bind(config)
-    found = _sessions(connection, _OF_TASK, task_id)
-    return access.decide_again(connection, found, now, trigger=trigger, effects=effects, notices=notices)
+def task_sessions(connection: Connection, task_id: UUID) -> list[UUID]:
+    """The task's live sessions with an order (`task`, module docstring), by ID."""
+    return _sessions(connection, _OF_TASK, task_id)
 
 
-def _renewed(connection: Connection, owner: UUID, now: datetime, family: str | None = None) -> None:
-    """The owner's own subscription was stored again - the first program's, or with `family` that further program's
-    record: the blocks of its key end (`limits.renewed`), and each live session that kept its order through the
+_STORED_VERSION = "SELECT version FROM hub.credential WHERE owner_id = %s AND kind = %s AND is_primary"
+"""The stored version, read after the owner's principal is locked (`new_version`): the judgement of a late `429` reads
+the record's write time under a share lock of that row (`limits._RENEWED`), so it either commits before the marks end
+(and its mark ends with them) or waits and reads the new write time - also on a first store or one after a removal,
+when no record row exists to lock."""
+
+
+def new_version(
+    connection: Connection, owner: UUID, kind: str, now: datetime, *, expected_version: int, same_account: bool
+) -> None:
+    """A new version of the owner's own record of `kind` is about to be written in this transaction (module
+    docstring): for an own subscription of either program that is not a login of the same account, the `exhausted`
+    marks of its key end (`limits.renewed_marks`); nothing for any other kind. Only while the stored version (0 without
+    a record) is the write's `expected_version`: a repeat of the bytes stored already is an idempotent retry that
+    writes no version (`agent_hub.credentials.records.put_record`), and any other version is refused. Called before
+    the write appends its audit rows; a write refused later rolls the end back. An outbox push takes the lock of the
+    audit chain and the same rows in either order (`agent_hub.outbox.process`, rule 2), so the credential routes run a
+    write PostgreSQL aborts as a deadlock victim once more, as the outbox route does
+    (`agent_hub.credentials.routes._in_transaction`)."""
+    if same_account or (kind != SUBSCRIPTION and kind not in PROGRAM_SUBSCRIPTIONS):
+        return
+    records.lock_owner(connection, owner)  # the write takes it next as well (`records.put_record`)
+    row = connection.execute(_STORED_VERSION, (owner, kind)).fetchone()
+    if (0 if row is None else int(row[0])) != expected_version:
+        return
+    limits.renewed_marks(connection, owner, now, PROGRAM_SUBSCRIPTIONS.get(kind))
+
+
+def _renewed(
+    connection: Connection, owner: UUID, now: datetime, family: str | None = None, stored: datetime | None = None
+) -> None:
+    """The owner's own subscription was stored again at `stored` - the first program's, or with `family` that further
+    program's record: the blocks of its key the hub kept by then end (`limits.renewed`; a block made after the store
+    holds, also when the decision is made again later), and each live session that kept its order through the
     block gets the row `renewed` (module docstring; `access._holds` keeps such a session of either program). The
-    caller holds the task rows of all the owner's live sessions already (`credential`): the first row written here
-    takes the lock of the audit chain, and no task row may be locked after it - `lock_task` only reads a row this
-    transaction holds."""
-    blocked = limits.renewed(connection, owner, now, family)
+    caller holds the task rows of all the owner's live sessions already (`credential_sessions`): the first row written
+    here takes the lock of the audit chain, and no task row may be locked after it - `lock_task` only reads a row
+    this transaction holds."""
+    blocked = limits.renewed(connection, owner, now, family, stored=stored)
     for session, task_id, device, model in connection.execute(_RENEWED, (blocked, owner)).fetchall():
         row = lock_task(connection, task_id)
         assert row is not None  # a session names its task
@@ -176,22 +196,23 @@ def _renewed(connection: Connection, owner: UUID, now: datetime, family: str | N
         moves.stayed(connection, row, shown, "subscription", moves.RENEWED, now=now)
 
 
-def credential(
+def credential_sessions(
     connection: Connection,
     owner: UUID,
     kind: str,
     now: datetime,
     *,
     config: HubConfig,
-    effects: Effects,
-    notices: list[Notification],
     record: UUID | None = None,
     removed: bool = False,
+    stored: datetime,
 ) -> list[UUID]:
-    """A record of the owner's model access was stored, or `removed` (module docstring): `record` names a further
-    subscription, None the owner's own (primary) record of `kind`. The sessions asked; none for any other kind."""
-    if kind not in KINDS:
-        return []
+    """A record of the owner's model access was stored at `stored` (the time of the request), or
+    `removed` (module docstring): `record` names a further
+    subscription, None the owner's own (primary) record of `kind`. The sessions to decide again (with the trigger
+    `access.STORED`, for a further subscription `access.RELEASE`, `agent_hub.models.pending`); `kind` is one of
+    `KINDS` - `pending.credential` leaves no row for any other kind. A stored own subscription ends the blocks of its
+    key here, in the caller's transaction, before any of the sessions is decided."""
     bound.bind(config)
     # an own record serves its owner's sessions only - the waiting ones among them are asked with the others
     found = set(_sessions(connection, _OF_OWNER, owner))
@@ -199,18 +220,16 @@ def credential(
         found.update(limits.sessions_on(connection, [str(record)]))
         found.update(_waiting_for(connection, record, config))
     asked = sorted(found)
-    # every task row first, in one order: the rows `renewed` and the decisions made again take the lock of the audit
-    # chain, and every other writer of a session takes its task row before that lock
-    access.lock_tasks(connection, asked)
-    if record is None and kind == SUBSCRIPTION and not removed:
-        _renewed(connection, owner, now)
-    elif record is None and kind in PROGRAM_SUBSCRIPTIONS and not removed:
+    family = SUBSCRIPTION if kind == SUBSCRIPTION else PROGRAM_SUBSCRIPTIONS.get(kind)
+    if record is None and family is not None and not removed:
+        # every task row first, in one order: the rows `renewed` take the lock of the audit chain, and every other
+        # writer of a session takes its task row before that lock
+        access.lock_tasks(connection, asked)
         # the second program's own record ends the blocks of its family's key alone (`limits.own_key`), and a pinned
         # session that kept its order through such a block (`access._holds`) gets the row `renewed`, as the first
         # program's
-        _renewed(connection, owner, now, PROGRAM_SUBSCRIPTIONS[kind])
-    trigger = access.STORED if record is None else access.RELEASE
-    return access.decide_again(connection, asked, now, trigger=trigger, effects=effects, notices=notices)
+        _renewed(connection, owner, now, None if family == SUBSCRIPTION else family, stored)
+    return asked
 
 
 def _waiting_for(connection: Connection, record: UUID, config: HubConfig) -> list[UUID]:
@@ -224,64 +243,6 @@ def _waiting_for(connection: Connection, record: UUID, config: HubConfig) -> lis
         org for release in released_in(connection, orgs, platform) if release.id == record for org in release.orgs()
     }
     return _sessions(connection, _WAITING_IN, sorted(served))
-
-
-def credential_stored(
-    context: Any,
-    owner: UUID,
-    kind: str,
-    now: datetime,
-    *,
-    record: UUID | None = None,
-    removed: bool = False,
-) -> list[UUID]:
-    """`credential` in a transaction of its own, for the routes that store or remove a record: called **after** the
-    transaction of the record's write committed. That write appends audit rows, so it holds the lock of the audit
-    chain to its end, and a decision made again locks task rows - the order of every other writer of a session is the
-    task first, then the audit chain (`agent_hub.sessions.transitions.apply`). Deciding in the same transaction would
-    take a task lock after the audit lock and could wait for a transition that waits for the audit lock. Here the
-    task rows are locked first, in a transaction that holds nothing yet. The hints and the notification rows are
-    published after its commit. A failure is logged and does not undo the stored record: the runner's refusal of an
-    order it cannot carry out and the periodic job (`review`) decide again for the sessions concerned."""
-    effects, notices = Effects(), list[Notification]()
-    try:
-        with context.pool.connection() as connection, connection.transaction():
-            asked = credential(
-                connection,
-                owner,
-                kind,
-                now,
-                config=context.config,
-                effects=effects,
-                notices=notices,
-                record=record,
-                removed=removed,
-            )
-    except Exception as error:
-        LOG.warning("access.occasion_failed owner=%s kind=%s error=%s", owner, kind, type(error).__name__)
-        return []
-    effects.flush()
-    publish_rows(notices, context.pool)
-    return asked
-
-
-def reported(context: Any, sessions: Sequence[UUID], now: datetime, *, trigger: str) -> list[UUID]:
-    """Decide again for `sessions` because their runner reported a fact about their access - an observation, a
-    reading, a refusal of its order (`agent_hub.models.outbox`); the sessions asked. Called **after** the outbox
-    push that stored the fact committed, in a transaction of its own, for the reason of `credential_stored`: the
-    push stores its events first and so holds the lock of the audit chain to its end, and a decision made again
-    locks task rows, which every other writer of a session takes before that lock. Here the task rows are locked
-    first, in a transaction that holds nothing yet. The hints and the notification rows are published after its
-    commit. `now` is the time the push was received: the limits the push kept were made with it. A failure reaches
-    the caller, which logs it (`agent_hub.outbox.process.Outcome.follow`); the stored fact stays, and `review`
-    decides again for the sessions a limit of it concerns."""
-    bound.bind(context.config)
-    effects, notices = Effects(), list[Notification]()
-    with context.pool.connection() as connection, connection.transaction():
-        asked = access.decide_again(connection, sessions, now, trigger=trigger, effects=effects, notices=notices)
-    effects.flush()
-    publish_rows(notices, context.pool)
-    return asked
 
 
 def unserved(connection: Connection, keys: Sequence[str], config: HubConfig) -> list[UUID]:
@@ -311,22 +272,19 @@ def unserved(connection: Connection, keys: Sequence[str], config: HubConfig) -> 
     return sorted(found)
 
 
-def read(context: Any, keys: Sequence[str], now: datetime, *, trigger: str = access.READING) -> list[UUID]:
+def serving(
+    connection: Connection, keys: Sequence[str], now: datetime, config: HubConfig, verified: access.Pass
+) -> list[UUID]:
     """New readings of the accesses `keys` reached the hub (`agent_hub.models.outbox`), or an answered request ended
-    the block of one (`trigger` `observation`): decide again for the live sessions without an access they may serve
-    (`unserved`); the sessions asked. A reading can end what left such a session without an access - the block of a
-    token file or of a record, a subscription used up without a known release -, and nothing else would tell: its
-    order names no access. Called **after** the push that stored the readings committed, as `reported`, which makes
-    the decisions. Each session is looked at without any lock first (`access.changes`): readings arrive all the time,
-    and a session whose order stays takes no lock."""
-    bound.bind(context.config)
-    with context.pool.connection() as connection, connection.transaction():
-        found = unserved(connection, keys, context.config)
-        # one pass for the looks: the platform state, each organization's figure and the open holds are read once
-        verified = access.platform_once(context.config.platform_root_key)
-        verified.holds.expect(found)
-        asked = [session for session in found if access.changes(connection, session, now, verified)]
-    return reported(context, asked, now, trigger=trigger) if asked else []
+    the block of one (trigger `observation`): the live sessions without an access they may serve (`unserved`) whose
+    order would change, to decide again. A reading can end what left such a session without an access - the block of
+    a token file or of a record, a subscription used up without a known release -, and nothing else would tell: its
+    order names no access. Each session is looked at without any lock first (`access.changes`, with the pass
+    `verified` of the caller: the platform state, each organization's figure and the open holds are read once):
+    readings arrive all the time, and a session whose order stays takes no lock."""
+    found = unserved(connection, keys, config)
+    verified.holds.expect(found)
+    return [session for session in found if access.changes(connection, session, now, verified)]
 
 
 def review(context: Any) -> int:
