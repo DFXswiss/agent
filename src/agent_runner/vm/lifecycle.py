@@ -449,6 +449,9 @@ class VmManager:
             # figures the hub computes the device's load score from (the capacity above just probed the memory, so
             # the reading is this heartbeat's; a failed probe gives no measurement)
             report.update(env.host_load(env.physical_mib(), env.measured_now_mib()))
+        # `vm_pool_cpus`: the cores of the ready agent pool VMs - the hub counts one as a session VM without new disk
+        # only where the session VM has these cores (`Pool.take`; #1855, contracts/changes/DISK-MEASURED.md)
+        report["vm_pool_cpus"] = env.settings.cpus
         for name, value in (("cpus", env.cpus()), ("disk_free_mib", env.disk_free_mib())):
             if value is not None:
                 report[name] = value
@@ -1487,10 +1490,11 @@ class VmManager:
         need = vm_footprint_mib(memory_mib)  # with its host share
         # no check of the CPU: a session the hub placed is not sent back because the device is busy (ADR-819 section 8)
         disk = env.disk_free_mib()
-        # a passing refusal (a golden build fills the volume for a while): the free space holds the VM's disk now, the
-        # same on every class (#1855); the lasting check below counts what every disk may still take
-        if disk is not None and disk < env.settings.disk_gib * 1024:
-            self._refuse(wg_id, "disk", disk_free_mib=disk, need_mib=env.settings.disk_gib * 1024)
+        # a passing refusal (a golden build fills the volume for a while): the free space holds this VM's own disk now -
+        # the clone's or the restart's (`disk_gib`, a larger golden's included), never the pool's size: a 1-core clone
+        # of 15 GiB fits the last 15 GiB however large the pool VMs are; a slot without a new disk needs none (#1855)
+        if disk_gib and disk is not None and disk < disk_gib * 1024:
+            self._refuse(wg_id, "disk", disk_free_mib=disk, need_mib=disk_gib * 1024)
         if disk_gib:
             room = await self.pool.disk_room_gib()
             if room is not None and room < disk_gib:

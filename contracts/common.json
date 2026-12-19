@@ -1292,6 +1292,10 @@
           "$ref": "#/$defs/count",
           "description": "of disk_container_growth_mib, the part of the disks on the work volume (DISK-MEASURED.md); present with disk_work_free_mib"
         },
+        "vm_pool_cpus": {
+          "$ref": "#/$defs/count",
+          "description": "the cores of the device's ready agent pool VMs (pool_ready): a new session VM of these cores takes one without new disk, one of other cores is cloned (DISK-MEASURED.md)"
+        },
         "cpu_use_pct": {
           "$ref": "#/$defs/load_pct",
           "description": "the load measurement of the device, first figure (contracts/changes/E-71.md, ADR-819): the busy share of all cores over the time since the previous measurement, 15 seconds, in whole percent (a device measures with its regular heartbeat every 15 seconds; an early heartbeat and the later frames of a split heartbeat carry no measurement) - the real use of the CPU, not the load average. Present together with memory_use_pct or not at all"
@@ -1354,6 +1358,7 @@
             "disk_container_growth_mib": {},
             "disk_work_free_mib": {},
             "disk_work_growth_mib": {},
+            "vm_pool_cpus": {},
             "cpu_use_pct": {},
             "memory_use_pct": {},
             "cpu_load_pct": {},
@@ -1401,6 +1406,7 @@
               "disk_container_growth_mib",
               "disk_work_free_mib",
               "disk_work_growth_mib",
+              "vm_pool_cpus",
               "cpu_load_pct",
               "cpu_load_max_pct"
             ]

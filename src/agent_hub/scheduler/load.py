@@ -113,7 +113,7 @@ from agent_hub.features import MAC_BOOKING, MULTI_AGENT, VM_CLASSES, Switches
 from agent_hub.macbooking import store as mac_store
 from agent_hub.monitor import keys as monitor_keys
 from agent_hub.platformjoin.sql import self_joined
-from agent_hub.scheduler import health, occupancy, settings
+from agent_hub.scheduler import diskroom, health, occupancy, settings
 from agent_hub.scheduler.core import (
     NO_DEVICE,
     OTHER,
@@ -281,7 +281,9 @@ def _rows(connection: Connection, wg_id: UUID | str, now: datetime, online_secon
         " AND k.recipient_id = d.id AND k.epoch = (SELECT max(e.epoch) FROM hub.scope_epoch e WHERE e.scope = 'org'"
         " AND e.scope_id = w.org_id)), d.kind, w.org_id, d.load_score, d.load_measured_at,"
         # KONZEPT E-89: the device's runner meets the minimum runner version (unknown does not)
-        f" {runner_version.meets_sql('d')}"
+        f" {runner_version.meets_sql('d')},"
+        # the size and class of a new session VM there (its disk, `Candidate.disk_fits`)
+        f" w.session_vm_cpus, {vm_size.class_sql('d')}"
         " FROM hub.wg_device a JOIN hub.wg w ON w.id = a.wg_id"
         " JOIN hub.org_member m ON m.org_id = w.org_id AND m.principal_id = a.device_id AND m.removed_seq IS NULL"
         " JOIN hub.device d ON d.id = a.device_id AND d.state = 'active'"
@@ -308,6 +310,7 @@ def candidates(connection: Connection, wg_id: UUID | str, now: datetime, online_
     found = _rows(connection, wg_id, now, online_seconds)
     unpaid = bool(found) and credit.exhausted(connection, found[0][9], now)
     failed = health.failures(connection, now, [str(row[0]) for row in found])
+    reserved = diskroom.reservations(connection, [str(row[0]) for row in found], now)  # #1855, one statement
     # ADR-1452: the occupancy is not read here (every candidate counts 0): the decision reads it once, after the
     # placement lock (`refreshed`), and a plan made without a lock reads it unlocked (`refreshed(locked=False)`), so a
     # placement runs the count once
@@ -326,9 +329,20 @@ def candidates(connection: Connection, wg_id: UUID | str, now: datetime, online_
             start_failures=failed.get(str(row[0]), 0),
             below_minimum=not row[12],
             cores=occupancy.cores(row[1]),
+            session_cpus=int(row[13] or 0),
+            session_disk_mib=_session_disk_mib(row[13], row[14]),
+            reserved=reserved.get(str(row[0]), diskroom.NONE),
         )
         for row in found
     ]
+
+
+def _session_disk_mib(cpus: Any, vm_class: Any) -> int:
+    """The disk of a new session VM of `cpus` cores on a device of `vm_class` in MiB (`vm_size.disk_gib`); 0 when
+    either is unknown (a device without a class takes no placement anyway, `class_allows`)."""
+    if not cpus or vm_class not in vm_size.CLASSES:
+        return 0
+    return vm_size.disk_gib(int(cpus), str(vm_class)) * 1024
 
 
 def refreshed(connection: Connection, found: list[Candidate], *, locked: bool = True) -> list[Candidate]:

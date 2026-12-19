@@ -30,7 +30,52 @@ from collections.abc import Mapping
 from typing import Literal
 
 from agent_hub.scheduler.core import Capacity
+from agent_hub.scheduler.diskroom import (
+    CONTAINER_FREE,
+    CONTAINER_GROWTH,
+    HEADROOM_MIB,
+    MEASURED,
+    NONE,
+    VOLUMES,
+    WORK_FREE,
+    WORK_GROWTH,
+    Reserved,
+    binding_room_mib,
+    incomplete,
+    reservations,
+    volume_rooms,
+)
 from agent_hub.vm_size import disk_gib
+
+__all__ = [
+    "BASE",
+    "CONTAINER_FREE",
+    "CONTAINER_GROWTH",
+    "FITS",
+    "HEADROOM_MIB",
+    "KEYS",
+    "LATER",
+    "MAX",
+    "MEASURED",
+    "NEVER",
+    "NONE",
+    "POOL",
+    "RECLAIM",
+    "ROOM",
+    "VOLUMES",
+    "WORK_FREE",
+    "WORK_GROWTH",
+    "YIELD",
+    "Fit",
+    "Reserved",
+    "binding_room_mib",
+    "incomplete",
+    "judge",
+    "judge_measured",
+    "need_mib",
+    "reservations",
+    "volume_rooms",
+]
 
 ROOM = "workvm_disk_room_mib"
 RECLAIM = "workvm_disk_reclaim_mib"
@@ -46,60 +91,6 @@ YIELD: Fit = "yield"
 order (`agent_hub.capacity.starts`); never a target of a move, which goes to headroom instead."""
 LATER: Fit = "later"
 NEVER: Fit = "never"
-
-
-CONTAINER_FREE = "disk_container_free_mib"
-CONTAINER_GROWTH = "disk_container_growth_mib"
-WORK_FREE = "disk_work_free_mib"
-WORK_GROWTH = "disk_work_growth_mib"
-MEASURED = (CONTAINER_FREE, CONTAINER_GROWTH, WORK_FREE, WORK_GROWTH)
-"""The measured disk figures of a heartbeat (contracts/changes/DISK-MEASURED.md, `agent_runner.vm.diskfit`): free space
-and the growth the disks may still take, per volume; the hub alone computes a room from them (`binding_room_mib`)."""
-HEADROOM_MIB = 0
-"""Safety headroom the hub keeps on top of what is measured (owner review of 2026-12-19 on #1855): none. The measured
-free space already excludes everything the host holds - macOS, images, stores and the written blocks of every VM - so
-the former `HOST_DISK_RESERVE_GIB` of 40 GiB, which stood for exactly those, is not subtracted again; a genuinely
-additional headroom is a policy of the hub and is set here, never on a device."""
-
-
-def binding_room_mib(
-    figures: Mapping[str, int], *, work: bool, reserved_container_mib: int = 0, reserved_work_mib: int = 0
-) -> int | None:
-    """The disk a new VM may still be promised on the device, from its measured figures, the hub's own reservations
-    not yet in them and `HEADROOM_MIB`; None for a device that reports none of them (a runner before
-    DISK-MEASURED.md).
-
-    Per volume: the container's free space less the growth of every disk and every reservation; for a VM on the work
-    volume (`work`) while that volume has a limit of its own, also the work volume's free space less only the growth
-    and the reservations that land on it - a session disk outside the work volume is charged to the container alone,
-    and no volume is credited with what another one would give back. The smaller of them binds."""
-    rooms = volume_rooms(
-        figures, work=work, reserved_container_mib=reserved_container_mib, reserved_work_mib=reserved_work_mib
-    )
-    return None if rooms is None else min(rooms.values())
-
-
-def incomplete(figures: Mapping[str, int]) -> bool:
-    """A volume's free space without its growth or the other way round (a runner that broke the contract, or a cut
-    heartbeat): such figures are never read with a growth of 0 - no grant is judged on them."""
-    return any((free in figures) != (growth in figures) for free, growth in VOLUMES)
-
-
-VOLUMES = ((CONTAINER_FREE, CONTAINER_GROWTH), (WORK_FREE, WORK_GROWTH))
-"""Each volume's free space and its growth, which come together or not at all."""
-
-
-def volume_rooms(
-    figures: Mapping[str, int], *, work: bool, reserved_container_mib: int = 0, reserved_work_mib: int = 0
-) -> dict[str, int] | None:
-    """The room of every volume a new VM's disk lands on (`binding_room_mib`): `container`, and `work` for a VM on
-    the work volume while it has a limit of its own; None without measured figures."""
-    if CONTAINER_FREE not in figures or incomplete(figures):
-        return None
-    rooms = {"container": figures[CONTAINER_FREE] - figures[CONTAINER_GROWTH] - reserved_container_mib - HEADROOM_MIB}
-    if work and WORK_FREE in figures:
-        rooms["work"] = figures[WORK_FREE] - figures[WORK_GROWTH] - reserved_work_mib - HEADROOM_MIB
-    return rooms
 
 
 def judge_measured(
@@ -124,7 +115,8 @@ def judge_measured(
     )
     if rooms is None:
         return None
-    need = max(need, figures.get(BASE, 0))
+    if work:  # the work image's clone base never binds a session VM
+        need = max(need, figures.get(BASE, 0))
     if all(need <= room for room in rooms.values()):
         return FITS
     after_yield = {**rooms, "container": rooms["container"] + figures.get(POOL, 0)}
@@ -138,17 +130,21 @@ def need_mib(cpus: int, vm_class: str) -> int:
     return disk_gib(cpus, vm_class) * 1024
 
 
-def judge(capacity: Capacity, need: int, *, reserved_mib: int = 0) -> Fit:
+def judge(capacity: Capacity, need: int, *, reserved: Reserved = NONE) -> Fit:
     """Whether a device with `capacity` holds the disk `need` (MiB) of one work VM (module docstring); a device that
-    reports the measured figures is judged by them (`judge_measured`, DISK-MEASURED.md), with `reserved_mib` the
-    disk the hub granted on it since they were measured."""
+    reports the measured figures is judged by them (`judge_measured`, DISK-MEASURED.md), less `reserved`: what the hub
+    granted on it since they were measured (`reservations`; a session VM's disk in the container alone)."""
     figures = capacity.optional
     # a clone never has less disk than its base (Lima does not shrink a disk): the runner reserves the larger
     need = max(need, figures.get(BASE, 0))
     if MAX in figures and need > figures[MAX]:
         return NEVER
     measured = judge_measured(
-        figures, need, work=True, reserved_container_mib=reserved_mib, reserved_work_mib=reserved_mib
+        figures,
+        need,
+        work=True,
+        reserved_container_mib=reserved.container_mib,
+        reserved_work_mib=reserved.work_mib,
     )
     if measured is not None:
         return measured

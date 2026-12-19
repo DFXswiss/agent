@@ -117,7 +117,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from agent_hub.device.runner_version import BELOW_MINIMUM_VERSION
-from agent_hub.scheduler import occupancy
+from agent_hub.scheduler import diskroom, occupancy
 from agent_hub.scheduler.health import FAILING_THRESHOLD
 from agent_hub.vm_size import SIZES, SOLD, disk_gib
 
@@ -190,6 +190,7 @@ OPTIONAL_KEYS = (
     "disk_container_growth_mib",
     "disk_work_free_mib",
     "disk_work_growth_mib",
+    "vm_pool_cpus",
 )
 """The optional counters the hub reads from a stored capacity (the five disk figures of a work start:
 `agent_hub.capacity.disk`). The load measurement of a heartbeat (`LOAD_KEYS`) is
@@ -386,10 +387,9 @@ class Capacity:
         if REASON_MEMORY in reasons or REASON_PROMISED in reasons:
             found.append(STRAIN_MEMORY)
         figures = self.optional
-        room = figures.get("workvm_disk_room_mib")
         # the ready agent pool's disk is no headroom here: a new session goes where its work fits without evicting it
         smallest = max(WORK_DISK_MIN_MIB, figures.get("workvm_disk_base_mib", 0))
-        if room is not None and room + figures.get("workvm_disk_reclaim_mib", 0) < smallest:
+        if _disk_strained(figures, smallest):
             found.append(STRAIN_DISK)
         return tuple(found)
 
@@ -437,7 +437,8 @@ class Capacity:
 
     @property
     def disk_ok(self) -> bool:
-        """Room on the disk for a new VM (always when the device does not report its free disk)."""
+        """Room on the disk for a new VM of an unknown size (always when the device does not report its free disk): the
+        bound of a device's own list, never of a placement, which knows its need (`Candidate.disk_fits`)."""
         return self.disk_free_mib is None or self.disk_free_mib >= NEW_VM_DISK_MIB
 
     def room(self, sessions: int) -> int:
@@ -458,6 +459,18 @@ class Vm:
     vm_id: str
     state: str
     sessions: int = 0
+
+
+def _disk_strained(figures: Mapping[str, int], smallest: int) -> bool:
+    """`STRAIN_DISK`: not even the smallest work VM fits the device's disk now. From the measured figures (#1855: the
+    room per volume, `diskroom.binding_room_mib`; incomplete ones count as no room), else from the former figure of a
+    runner before DISK-MEASURED.md (`workvm_disk_room_mib` plus what a start reclaims); a device without either is never
+    strained by its disk."""
+    if any(key in figures for key in diskroom.MEASURED):
+        measured = diskroom.binding_room_mib(figures, work=True)
+        return measured is None or measured < smallest
+    room = figures.get("workvm_disk_room_mib")
+    return room is not None and room + figures.get("workvm_disk_reclaim_mib", 0) < smallest
 
 
 @dataclass(frozen=True)
@@ -515,6 +528,32 @@ class Candidate:
     turn: int = -1
     """The decision's round, the same for every candidate of it (`occupancy.next_turn`, from 0, set by
     `agent_hub.scheduler.load.refreshed`); -1 outside a decision of the database."""
+    session_cpus: int = 0
+    """The cores of the workgroup's session VM (`hub.wg.session_vm_cpus`); 0 when unknown."""
+    session_disk_mib: int = 0
+    """The disk of one new session VM of the workgroup on this device: 15 GiB per core of its class
+    (`agent_hub.vm_size.disk_gib`); 0 when unknown (then the former bound `NEW_VM_DISK_MIB` applies)."""
+    reserved: diskroom.Reserved = diskroom.NONE
+    """What the hub granted on the device since its capacity last changed (`diskroom.reservations`)."""
+
+    def disk_fits(self, new_vms: int) -> bool:
+        """Whether the device's disk holds the session VMs a placement here adds (#1855): `new_vms` new VMs - the
+        pending sessions' and this one -, of which the ready agent pool VMs of the workgroup's size need no new disk
+        (the runner hands them out only when their cores are the session VM's, `vm_pool_cpus`). A device that reports
+        the measured figures is judged by the container's room less what the hub granted there since
+        (`diskroom.session_room_mib`: no work image base, no legacy work volume); an older runner by its free disk
+        against the exact need, and without a known need by `NEW_VM_DISK_MIB`."""
+        capacity = self.capacity
+        pooled = capacity.optional.get("vm_pool_cpus")
+        taken = min(capacity.pool_ready, new_vms) if pooled is not None and pooled == self.session_cpus else 0
+        cloned = max(new_vms - taken, 0)
+        if cloned == 0:
+            return True
+        need = cloned * (self.session_disk_mib or NEW_VM_DISK_MIB)
+        room = diskroom.session_room_mib(capacity.optional, self.reserved)
+        if room is not None:
+            return need <= room
+        return capacity.disk_free_mib is None or need <= capacity.disk_free_mib - self.reserved.container_mib
 
     def considered(self) -> list[Vm]:
         """The VMs whose room counts, in the order pending sessions use it (running, other, stopped; then by ID)."""
@@ -544,7 +583,7 @@ class Candidate:
         if left[OTHER] > 0:
             return Fit(3, False, slots, pending_new)
         # a new VM takes a ready pool VM (no further slot) or a free slot
-        if self.pinned_vm is None and slots + capacity.pool_ready > 0 and capacity.disk_ok:
+        if self.pinned_vm is None and slots + capacity.pool_ready > 0 and self.disk_fits(pending_new + 1):
             return Fit(3, True, slots, pending_new)
         return Fit(0, False, slots, pending_new)
 

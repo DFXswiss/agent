@@ -336,7 +336,8 @@ def test_a_start_after_a_golden_build_waits_for_a_passing_refusal(harness: Harne
 
     async def body(manager: VmManager) -> Any:
         slept = short_disk(manager, 3)
-        return await manager.ensure_vm(ORG, WG_A), slept, manager.env.settings.disk_gib * 1024
+        # the clone's own disk (#1855): its cores' 15 GiB each, never the pool's size
+        return await manager.ensure_vm(ORG, WG_A), slept, vm_size.disk_gib(SETTINGS.cpus) * 1024
 
     row, slept, need = harness.run(body)
     assert (row.golden_version, slept) == ("g2", [lifecycle.SLOT_WAIT_STEP_S] * 3)
@@ -412,10 +413,13 @@ def test_a_new_vm_whose_disk_the_device_cannot_hold_is_refused(harness: Harness)
 
     async def body(manager: VmManager) -> Any:
         short_disk(manager, 0)  # `sleep` records the waits
-        free_gib(manager, disk - 1)
+        # the free space holds the clone's disk (no passing refusal), but 1 GiB of it is in flight elsewhere: the
+        # measured room is 1 GiB short, a lasting refusal
+        free_gib(manager, disk)
+        manager.pool.disk_reserved = 1
         with pytest.raises(RunnerError) as caught:
             await manager.ensure_vm(ORG, WG_B)
-        free_gib(manager, disk)
+        manager.pool.disk_reserved = 0
         row = await manager.ensure_vm(ORG, WG_B)
         return caught.value, row, await manager.pool.disk_room_gib(), manager.pool.disk_reserved
 
@@ -496,10 +500,11 @@ def test_the_restart_of_a_stopped_vm_books_its_whole_disk(harness: Harness) -> N
 
     async def body(manager: VmManager) -> Any:
         short_disk(manager, 0)
-        free_gib(manager, 179)
+        free_gib(manager, 180)  # the free space holds the disk; 1 GiB in flight elsewhere leaves the room 1 GiB short
+        manager.pool.disk_reserved = 1
         with pytest.raises(RunnerError) as caught:
             await manager._restart(stopped)
-        free_gib(manager, 180)
+        manager.pool.disk_reserved = 0
         running = await manager._restart(stopped)
         return caught.value, running, manager.pool.disk_reserved, await manager.pool.disk_room_gib()
 
