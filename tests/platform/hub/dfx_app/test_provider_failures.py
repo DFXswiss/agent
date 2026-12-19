@@ -1,0 +1,305 @@
+"""U-HUB-dfx-app (ADR-1759 sections 2 to 6): every refusal and failure path of the provider, the identity file and the
+writer's tokens, against the inert double of `support.py`.
+
+Covered: a client made before its binding was refused or went stale (no token after a refusal, a new verification
+before a new token); every malformed authorization; a repository name out of form; a timeout, a broken transport and
+an oversized answer; each status and form of the identity reads and of the mint; an unknown method; each form error of
+`dfx_app.json`; and the writer's `drop` for a refused scope and for a token that is no longer kept.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import httpx
+import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
+
+from agent_hub.dfx_app import identity as identity_file
+from agent_hub.dfx_app import shared, tokens
+from agent_hub.dfx_app.identity import IdentityInvalid, parse
+from agent_hub.dfx_app.provider import Authorization, DfxAppCredentials, DfxAppError, DfxAppProvider
+from agent_hub.pulls.github_app import MAX_BODY_BYTES
+from agent_hub.dfx_app.tokens import HubTokens, TokenUnavailable
+from tests.platform.hub.dfx_app.support import HEAD, INSTALLATION, PRD, REPOS, TENANT, GitHub, provider
+
+WRITE = {"contents": "write", "metadata": "read", "pull_requests": "write"}
+
+
+@pytest.fixture(scope="module")
+def key() -> rsa.RSAPrivateKey:
+    return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
+@pytest.fixture
+def github() -> GitHub:
+    return GitHub()
+
+
+@pytest.fixture
+def made(github: GitHub, key: rsa.RSAPrivateKey) -> DfxAppProvider:
+    return provider(github, key)
+
+
+def _with(key: rsa.RSAPrivateKey, handler: Any) -> DfxAppProvider:
+    return DfxAppProvider(
+        DfxAppCredentials(INSTALLATION, key),
+        identity_file.load(),
+        repos=REPOS,
+        tenant=TENANT,
+        origin=PRD,
+        transport=httpx.MockTransport(handler),
+        clock=lambda: 1_800_000_000.0,
+    )
+
+
+# --- a client made before its binding was refused or went stale ----------------------------------------------------
+
+
+def test_a_client_made_before_a_refusal_gets_no_token_after_it(made: DfxAppProvider, github: GitHub) -> None:
+    client = made.role("coordinator").client("status.hub", "DFXswiss/agent", tenant=TENANT)
+    github.installation["suspended_at"] = "2026-12-19T00:00:00Z"
+    with pytest.raises(DfxAppError):
+        made.verify()
+    mints = len(github.mints())
+    with pytest.raises(DfxAppError) as raised:
+        client.request("GET", "/repos/DFXswiss/agent")
+    assert raised.value.code == "installation_suspended"
+    assert len(github.mints()) == mints
+    assert not github.requests()
+
+
+def test_a_client_whose_binding_went_stale_verifies_again_before_a_new_token(made: DfxAppProvider, github: GitHub) -> None:
+    client = made.role("coordinator").client("status.hub", "DFXswiss/agent", tenant=TENANT)
+    reads = [call.path for call in github.calls].count("/app")
+    github.clock[0] += 3600  # the token is due and the binding is stale
+    github.app["id"] = 1
+    with pytest.raises(DfxAppError) as raised:
+        client.request("GET", "/repos/DFXswiss/agent")
+    assert raised.value.code == "identity_mismatch"
+    assert [call.path for call in github.calls].count("/app") == reads + 1
+    assert len(github.mints()) == 1
+    assert not github.requests()
+
+
+def test_the_writers_token_after_a_refusal_is_refused_too(made: DfxAppProvider, github: GitHub) -> None:
+    hub_tokens = HubTokens(made)
+    hub_tokens.token("DFXswiss/agent", WRITE)
+    github.app["slug"] = "other"
+    with pytest.raises(DfxAppError):
+        made.verify()
+    with pytest.raises(TokenUnavailable) as raised:
+        hub_tokens.token("DFXswiss/agent", WRITE)
+    assert raised.value.code == "identity_mismatch"
+
+
+# --- malformed input ------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("fields", "node"),
+    [
+        (("req", "DFXswiss/agent", 7, "abc"), None),
+        (("req", "DFXswiss/agent", 0, HEAD), None),
+        (("", "DFXswiss/agent", 7, HEAD), None),
+        (("req", "DFXswiss/agent", 7, HEAD), "PR 1; drop"),
+        (("req", "DFXswiss/agent", 7, HEAD), ""),
+    ],
+)
+def test_a_malformed_authorization_is_refused(fields: tuple[str, str, int, str], node: str | None) -> None:
+    request_id, repo, number, head = fields
+    with pytest.raises(DfxAppError) as raised:
+        Authorization(request_id, repo, number, head, node_id=node)
+    assert raised.value.code == "authorization_mismatch"
+
+
+@pytest.mark.parametrize("repo", ["no-slash", "DFXswiss/", "/agent", "DFX swiss/agent"])
+def test_a_repository_name_out_of_form_never_enters_the_scope(key: rsa.RSAPrivateKey, repo: str) -> None:
+    with pytest.raises(DfxAppError) as raised:
+        DfxAppProvider(DfxAppCredentials(INSTALLATION, key), identity_file.load(), repos=[repo], tenant=TENANT, origin=PRD)
+    assert raised.value.code == "repo_outside_scope"
+
+
+def test_an_unknown_method_is_refused_before_a_request(made: DfxAppProvider, github: GitHub) -> None:
+    client = made.role("reader").client("pulls.read", "DFXswiss/agent", tenant=TENANT)
+    with pytest.raises(DfxAppError) as raised:
+        client.request("TRACE", "/repos/DFXswiss/agent")
+    assert raised.value.code == "path_refused"
+    assert not github.requests()
+
+
+# --- the transport --------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [(httpx.ReadTimeout("slow"), "timeout"), (httpx.ConnectError("down"), "unreachable")],
+)
+def test_a_timeout_or_a_broken_transport_is_named(key: rsa.RSAPrivateKey, error: Exception, code: str) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise error
+
+    with pytest.raises(DfxAppError) as raised:
+        _with(key, handler).verify()
+    assert raised.value.code == code
+
+
+def test_an_oversized_answer_is_refused(key: rsa.RSAPrivateKey) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b" " * (MAX_BODY_BYTES + 1))
+
+    with pytest.raises(DfxAppError) as raised:
+        _with(key, handler).verify()
+    assert raised.value.code == "invalid_answer"
+
+
+# --- the identity reads ----------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("path", "answer", "code", "refused"),
+    [
+        ("/app", httpx.Response(401, json={"message": "bad JWT"}), "unauthorized", True),
+        ("/app", httpx.Response(502, json={}), "unavailable", False),
+        ("/app", httpx.Response(200, json=[1]), "invalid_answer", False),
+        (f"/app/installations/{INSTALLATION}", httpx.Response(503, json={}), "unavailable", False),
+        (f"/app/installations/{INSTALLATION}", httpx.Response(200, json=[1]), "invalid_answer", False),
+        (f"/app/installations/{INSTALLATION}", httpx.Response(418, json={}), "invalid_answer", False),
+    ],
+)
+def test_each_failed_identity_read_is_named(
+    key: rsa.RSAPrivateKey, path: str, answer: httpx.Response, code: str, refused: bool
+) -> None:
+    github = GitHub()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return answer if request.url.path == path else github.handler(request)
+
+    made = _with(key, handler)
+    with pytest.raises(DfxAppError) as raised:
+        made.verify()
+    assert raised.value.code == code
+    assert (made.status()["dfx_app"] == "refused") is refused
+
+
+# --- the mint --------------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("answer", "code"),
+    [
+        (httpx.Response(401, json={"message": "bad JWT"}), "unauthorized"),
+        (httpx.Response(403, json={"message": "Forbidden"}), "forbidden"),
+        (httpx.Response(404, json={"message": "Not Found"}), "forbidden"),
+        (httpx.Response(422, json={"message": "not granted to this installation"}), "permission_missing"),
+        (httpx.Response(500, json={}), "unavailable"),
+        (httpx.Response(302, headers={"location": "https://example.test"}), "refused"),
+        (httpx.Response(201, json=["token"]), "invalid_answer"),
+    ],
+)
+def test_each_failed_mint_is_named_and_keeps_nothing(key: rsa.RSAPrivateKey, answer: httpx.Response, code: str) -> None:
+    github = GitHub()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return answer if request.url.path.endswith("/access_tokens") else github.handler(request)
+
+    made = _with(key, handler)
+    with pytest.raises(DfxAppError) as raised:
+        made.role("coordinator").client("status.hub", "DFXswiss/agent", tenant=TENANT)
+    assert raised.value.code == code
+    assert not made.kept_keys()
+
+
+# --- the identity file -----------------------------------------------------------------------------------------------
+
+
+def _shipped() -> dict[str, Any]:
+    return dict(json.loads(identity_file.PATH.read_text()))
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (lambda d: d["app"].update(slug="Not A Slug"), "app.slug has the wrong form"),
+        (lambda d: d.update(production_origin="http://agent.dfx.swiss"), "production_origin"),
+        (lambda d: d.update(production_origin="https://agent.dfx.swiss/path"), "production_origin"),
+        (lambda d: d.update(production_origin="https://localhost"), "production_origin"),
+        (lambda d: d["operations"]["merge"].update(permissions={}), "non-empty object"),
+        (lambda d: d["operations"].update({"Bad Name": d["operations"]["merge"]}), "the name has the wrong form"),
+    ],
+)
+def test_each_form_error_of_the_identity_file_is_refused(change: Any, message: str) -> None:
+    document = copy.deepcopy(_shipped())
+    change(document)
+    with pytest.raises(IdentityInvalid, match=message):
+        parse(document)
+
+
+def test_an_identity_file_over_64_kib_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "large.json"
+    path.write_text(" " * (identity_file.MAX_FILE_BYTES + 1))
+    with pytest.raises(IdentityInvalid, match="64 KiB"):
+        identity_file.load(path)
+
+
+# --- the writer's tokens ---------------------------------------------------------------------------------------------
+
+
+def test_drop_ignores_a_refused_scope_and_a_token_that_is_no_longer_kept(made: DfxAppProvider, github: GitHub) -> None:
+    hub_tokens = HubTokens(made)
+    first = hub_tokens.token("DFXswiss/agent", WRITE)
+    hub_tokens.drop("DFXswiss/not-a-core-repository", WRITE, first)
+    with pytest.raises(TokenUnavailable):
+        hub_tokens.drop("DFXswiss/agent", {"metadata": "read"}, first)
+    hub_tokens.drop("DFXswiss/agent", WRITE, "ghs_" + "q" * 40)
+    assert hub_tokens.token("DFXswiss/agent", WRITE) == first
+    assert len(github.mints()) == 1
+
+
+def test_drop_leaves_the_tokens_of_other_roles_alone(made: DfxAppProvider, github: GitHub) -> None:
+    hub_tokens = HubTokens(made)
+    made.role("reader").client("pulls.read", "DFXswiss/agent", tenant=TENANT)
+    first = hub_tokens.token("DFXswiss/agent", WRITE)
+    hub_tokens.drop("DFXswiss/agent", WRITE, first)
+    assert {key.role for key in made.kept_keys()} == {"reader"}
+
+
+def test_an_unreadable_reader_key_never_counts_as_the_same_key(key: rsa.RSAPrivateKey) -> None:
+    """The reader's own check names an unreadable key first (`load_config`); `credentials` alone does not take it for
+    the App's key."""
+    import base64  # noqa: PLC0415
+
+    from cryptography.hazmat.primitives import serialization  # noqa: PLC0415
+
+    from agent_hub.dfx_app import credentials  # noqa: PLC0415
+
+    pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+    found = credentials(
+        {
+            "AGENT_HUB_DFX_APP_INSTALLATION_ID": str(INSTALLATION),
+            "AGENT_HUB_DFX_APP_KEY": base64.b64encode(pem).decode(),
+            "AGENT_HUB_CORE_REPOS_ORG": TENANT,
+            "AGENT_HUB_GITHUB_APP_KEY": "bm90IGEga2V5",
+        }
+    )
+    assert found is not None
+
+
+def test_install_builds_the_provider_of_a_production_configuration(key: rsa.RSAPrivateKey) -> None:
+    shared.configure(None)
+    config = SimpleNamespace(
+        dfx_app=DfxAppCredentials(INSTALLATION, key),
+        core_repos_org=TENANT,
+        core_repo_aliases={},
+        public=SimpleNamespace(origin=PRD),
+    )
+    try:
+        installed = tokens.install(config)
+        assert isinstance(installed, HubTokens)
+        assert shared.current() is not None
+    finally:
+        shared.configure(None)

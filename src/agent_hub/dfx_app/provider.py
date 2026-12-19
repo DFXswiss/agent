@@ -51,6 +51,7 @@ import httpx
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+from agent_hub.dfx_app import boundary
 from agent_hub.dfx_app.identity import LEVELS, Identity, Operation
 from agent_hub.http import timing
 from agent_hub.pulls.github_app import (
@@ -76,6 +77,8 @@ TOKEN_PREFIX = "ghs_"
 """The prefix of an App installation token; a personal token (`ghp_`, `github_pat_`) or a user token is refused."""
 _TOKEN_RE = re.compile(r"ghs_[A-Za-z0-9_.-]{1,4092}")
 _SHA_RE = re.compile(r"[0-9a-f]{40}")
+_NODE_RE = re.compile(r"[A-Za-z0-9_=-]{1,100}")
+"""A GraphQL node ID of a pull request (`PR_kwDO...`)."""
 _SEGMENT_RE = re.compile(r"[A-Za-z0-9._-]+")
 METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE"})
 WRITES: Mapping[str, tuple[tuple[str, re.Pattern[str]], ...]] = {
@@ -148,15 +151,22 @@ def fingerprint(key: rsa.RSAPrivateKey) -> str:
 @dataclass(frozen=True)
 class Authorization:
     """The independent authorization of one protected ref update: the merge executor's request of exactly this
-    repository, pull request and pinned head (ADR-1660). The client sends the merge only for exactly these."""
+    repository, pull request (its number and, for the merge queue's mutations, its GraphQL node ID) and pinned head
+    (ADR-1660). The client sends the merge and the queue's mutations only for exactly these."""
 
     request_id: str
     repo: str
     number: int
     head_sha: str
+    node_id: str | None = None
 
     def __post_init__(self) -> None:
-        if _SHA_RE.fullmatch(self.head_sha) is None or self.number <= 0 or not self.request_id:
+        if (
+            _SHA_RE.fullmatch(self.head_sha) is None
+            or self.number <= 0
+            or not self.request_id
+            or (self.node_id is not None and _NODE_RE.fullmatch(self.node_id) is None)
+        ):
             raise DfxAppError("authorization_mismatch")
 
 
@@ -219,10 +229,14 @@ class DfxAppProvider:
         *,
         repos: Iterable[str],
         tenant: str,
+        origin: str,
         transport: httpx.BaseTransport | None = None,
         clock: Callable[[], float] = time.time,
         api_url: str = API_URL,
     ) -> None:
+        if not boundary.production(origin, identity):
+            # real DFX access only on the production hub (ADR-1759 section 0): refused before any request
+            raise DfxAppError("environment_refused")
         self._credentials = credentials
         self._app = AppCredentials(identity.app_id, credentials.installation_id, credentials.key)
         self.identity = identity
@@ -457,11 +471,16 @@ class DfxAppProvider:
         return key
 
     def _token(self, key: TokenKey, repo: str, permissions: Mapping[str, str]) -> str:
+        """The token of `key`, kept or minted. Every use passes here, also of a client made before: while the binding is
+        refused nothing is answered, and a stale binding is verified again before a new token is minted."""
         with self._lock:
+            if self._refusal is not None:
+                raise DfxAppError(self._refusal)
             kept = self._tokens.get(key)
             if kept is not None and self._clock() < kept.renew_at:
                 return kept.value
             self._tokens.pop(key, None)
+            self._fresh()
             name = _repo_parts(repo)[1]
             status, _headers, body = self._send(
                 "POST",
@@ -618,7 +637,8 @@ class ScopedClient:
 
     def graphql(self, query: str, variables: Mapping[str, Any] | None = None) -> Answer:
         """One GraphQL request, only for an operation that allows it, and a mutation only from `MUTATIONS` of its
-        operation; the enqueue of a protected operation only with `head` the authorized head."""
+        operation; a protected operation's queue mutations only for the authorized pull request (`id` its node ID) and
+        the enqueue only with `head` the authorized head."""
         if not self.operation.graphql:
             raise DfxAppError("graphql_refused")
         found = dict(variables or {})
@@ -627,7 +647,12 @@ class ScopedClient:
             if folded not in MUTATIONS.get(self.operation.name, frozenset()):
                 raise DfxAppError("graphql_refused")
             authorization = self._authorization
-            if folded == _folded(ENQUEUE) and (authorization is None or found.get("head") != authorization.head_sha):
+            if self.operation.protected and (
+                authorization is None
+                or authorization.node_id is None
+                or found.get("id") != authorization.node_id
+                or (folded == _folded(ENQUEUE) and found.get("head") != authorization.head_sha)
+            ):
                 raise DfxAppError("authorization_mismatch")
         return self._sent("POST", "/graphql", json={"query": query, "variables": found})
 

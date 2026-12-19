@@ -42,11 +42,17 @@ def scope(config: Any) -> list[str]:
 
 
 def build(config: Any, **options: Any) -> DfxAppProvider | None:
-    """The provider of `config`, or None without the App's settings."""
+    """The provider of `config`, or None without the App's settings; only on the production hub (ADR-1759 section 0:
+    `DfxAppProvider` refuses every other origin with `environment_refused` before any request)."""
     if config.dfx_app is None or config.core_repos_org is None:
         return None
     return DfxAppProvider(
-        config.dfx_app, identity_file.load(), repos=scope(config), tenant=config.core_repos_org, **options
+        config.dfx_app,
+        identity_file.load(),
+        repos=scope(config),
+        tenant=config.core_repos_org,
+        origin=config.public.origin,
+        **options,
     )
 
 

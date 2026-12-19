@@ -6,6 +6,7 @@
     "owner": "DFXswiss"
   },
   "installation_account": "DFXswiss",
+  "production_origin": "https://agent.dfx.swiss",
   "approval_names": ["agent/approval"],
   "operations": {
     "pulls.read": {
