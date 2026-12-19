@@ -186,7 +186,12 @@ export function approvalOf(value: unknown): ApprovalRequest {
     return invalid();
   }
   // the hub counts the stored approvals whose keys still count, never more than it stored
-  if (!Array.isArray(approvals) || !Number.isSafeInteger(count) || count < 0 || count > approvals.length) {
+  if (
+    !Array.isArray(approvals) ||
+    !Number.isSafeInteger(count) ||
+    (count as number) < 0 ||
+    (count as number) > approvals.length
+  ) {
     return invalid();
   }
   if (!(APPROVAL_STATES as readonly unknown[]).includes(state)) return invalid();
