@@ -16,7 +16,7 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import psycopg
@@ -24,10 +24,11 @@ import pytest
 from psycopg_pool import ConnectionPool
 
 from agent_hub.attention import store as attention_store
-from agent_hub.contexts import jobs
+from agent_hub.contexts import jobs, watch
 from agent_hub.http import timing
 from agent_hub.sessions import taskstate
 from agent_hub.tasks import completion, obligations
+from agent_hub.urgency import store as urgency
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints
 from tests.platform.hub.contexts.test_merge_obligations_timing import completing
 from tests.platform.hub.contexts.test_pr_links import post as link
@@ -170,3 +171,8 @@ def test_the_reads_sent_together_answer_what_they_answered_alone(
     assert together == alone
     assert set(locked) == set(tasks)
     assert all(session is not None for session in together[2].values())
+    # the two reads of the attention derivation that `read_inputs_all` sends unread, alone and sent: the same answer
+    mains = [cast(UUID, session) for session in together[2].values()]
+    with hub_pool.connection() as connection:
+        assert urgency.held_sessions(connection, mains) == urgency.held_sessions_sent(connection, mains)() == set()
+        assert watch.tasks_untold(connection, tasks, now=now) == watch.tasks_untold_sent(connection, tasks, now=now)()
