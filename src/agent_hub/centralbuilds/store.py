@@ -32,10 +32,10 @@ decides each next row in one transaction (`decide`, the job `centralbuilds.loop`
    section 1.4: the device refused its VM before it existed) waits `placing` with the reason `refused` and that device
    in its row, and every placement of its head leaves out each device that refused it within the hold (`refusing`,
    `refusal_hold`: `AGENT_HUB_REFUSAL_HOLD_SECONDS`, at least two intervals of the loop): just that VM goes to another
-   eligible device, nothing else moves, and while no device
-   can take it, it shows `refused` and is placed as soon as one can. The fourth refused placement ends the build
-   `error` with `refused`, and the next poll judges the same head again (`loop.judged_again`): nothing ran, so nothing
-   repeats, and the hold keeps the refusing devices out of the new build too.
+   eligible device, nothing else moves, and while no device can take it, it shows `refused` and is placed as soon as
+   one can. The fourth refused placement ends the build `error` with `refused`, and the next poll judges the same head
+   again (`loop.judged_again`): that placement ran nothing, and the hold keeps the refusing devices out of the new
+   build too.
 5. **Retries.** A step the executor reported `unreachable` is ordered again by the next pass, which raises its attempt
    (`loop.retry`) and tells the executor; the report itself orders nothing new, so the step repeats only with the
    hub's poll, and the sixth report ends the build `error` with `unreachable`.

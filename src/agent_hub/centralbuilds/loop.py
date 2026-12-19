@@ -10,8 +10,8 @@ and what happened, without a database, so every rule of the section is one funct
   built again until the branch has a new head - unless the rule was signed again since (a higher version: the operator
   has the hub judge the current head again), the build ended `superseded` (the executor saw another head, so the
   current head is judged at the next poll) or ended `error` with `executor_lost` (judged again with another executor)
-  or with `refused` (every placement was refused before a VM existed, so nothing ran: the head waits for a device
-  again, ADR-1774 section 1.4).
+  or with `refused` (the fourth placement was refused before a VM existed, each earlier one refused or lost, so the
+  last placement ran nothing: the head waits for a device again, ADR-1774 section 1.4).
 - `start` - a waiting build goes to the executor's step `judge` once an executor serves it and no build of another
   rule of the same image runs on the same head (two rules whose branches stand on one commit build it once: the second
   waits and is judged once the first ended).

@@ -905,7 +905,7 @@ Until then they stay with the CI controller on the pool device, which takes no b
 - Every installation token the executor mints for these steps is narrowed at GitHub to the rule's repository and to the permission Contents read.
 - A GitHub or registry call that did not answer (`unreachable`, a server error) ends no head: the executor reports it, and the hub orders the same step again at its next poll, at most five times per head, then ends it `error`.
 - A head that ended with `failed` - the build's own exit, `timeout` or `oversized` - or with any other `error` is not built again until the branch has a new head; the hub shows the outcome.
-- Amendment of [ADR-1774](1774-every-vm-is-self-contained-and-placed-independently.md) section 1.4 (pull request #1847): a head that ended `error` with `refused` (all four placements of its build were refused before a VM existed) is judged again at the next poll, like `executor_lost`, because nothing ran.
+- Amendment of [ADR-1774](1774-every-vm-is-self-contained-and-placed-independently.md) section 1.4 (pull request #1847): a head that ended `error` with `refused` (the fourth placement of its build was refused before a VM existed, each earlier one refused or lost) is judged again at the next poll, like `executor_lost`, because its last placement ran nothing.
 - The operator has the hub judge the current head of a rule again by signing a new version of the rule with the same fields (`agent-hub platform build-rule`), for example after an outage of the registry on a branch that moves only with a release.
 
 **3. The hub orders the build VM.**
