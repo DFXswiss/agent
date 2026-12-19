@@ -1865,6 +1865,14 @@ Per session (created by `agent-guest-control`):
   - Properties: `NoExecPaths=/`, `ExecPaths=/opt/claude/claude <python3 realpath> <lib-dynload dir> <exec_paths from build.json>`
 - Group: Resources
   - Properties: main sessions: `MemoryMax=4G`, `MemorySwapMax=512M` (a hard bound with zram in the VM, ADR-364 addendum 1), `CPUQuota=200%`, `TasksMax=256`, `IOAccounting=yes`, `RuntimeMaxSec=8h`; subagent sessions: same with `RuntimeMaxSec=30min`
+  - Exception (ADR-320 section 4, owner decision of 2026-12-19): the main session the hub marks `orchestrator_kept` -
+    the user's hosted orchestrator - gets `RuntimeMaxSec=infinity`: elapsed time never ends it, before or after its
+    pairing, after a reload, a resume or a move to another VM.
+    The runner sends `limits.runtime_unbounded: true` only for such a session and only to a guest with the change
+    `ORCHESTRATOR-LIFETIME` (`agent_runner.sessions.lifetime`); `runtime_max_sec` (8 h) still bounds a turn of the piped second program.
+    The idle suspend leaves such a session alone as well, also before its pairing.
+    Every other session, an older guest and a session the hub lists without the mark keep the limits above; stops,
+    revocations, pauses and the other bounds are unchanged.
 
 - Landlock launcher `agent_guest/sandbox/landlock.py` (stdlib `ctypes`, run as
   `python3 -I /opt/agent-guest/agent_guest/sandbox/landlock.py <args> -- /opt/claude/claude …`): requires ABI ≥ 4
@@ -4552,6 +4560,8 @@ person's setting) the hub sends `attempt` null with the attempt's ID in `pending
 while the workgroup holds it): the device carries nothing out and reads nothing, reports the outcome it stored for that
 ID, and writes an ID it has no row for as `outdated` (it never began it; the row keeps a later order of the ID from
 being carried out) and reports that; an item without it is read and reported exactly as before.
+A link whose attempt the hub's merge executor carries out (ADR-1660 section 3) comes with `attempt` null and no
+`pending_attempt`: the device carries nothing out and reports no outcome for it; the hub takes the executor's.
 A link the device
 cannot open (no record of its session, no key of its epoch) is reported `checking`; with an `auto_merge` in its form it
 carries nothing out and reads nothing, and the attempt it names (`attempt` or `pending_attempt`) is reported like a

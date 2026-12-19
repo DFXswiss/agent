@@ -35,6 +35,7 @@ from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
+from agent_hub.mergepolicy import engine as merge_engine
 from agent_hub.merging import ENDED_SHOWN, MERGE_REPOS, freeze, grants, is_release, policy
 from agent_hub.orgs import rights
 
@@ -47,7 +48,7 @@ LIVE_SHOWN = 500
 COLUMNS = (
     "id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, origin, grant_id, order_id,"
     " policy_version, idempotency_key, state, reason, cancel_requested, attempts, lease_until, merge_sha, created_at,"
-    " updated_at, ended_at, claim_id"
+    " updated_at, ended_at, claim_id, enqueued_at, looked_at"
 )
 _LIST = (
     f"(SELECT {COLUMNS} FROM hub.merge_request WHERE wg_id = %(wg)s AND state IN ('queued', 'running')"
@@ -114,6 +115,8 @@ def view(row: tuple[Any, ...]) -> dict[str, Any]:
         updated,
         ended,
         _claim,
+        _enqueued,
+        _looked,
     ) = row
     return {
         "id": str(ident),
@@ -236,7 +239,8 @@ def _insert(
             origin,
             grant,
             order,
-            policy.current().version(connection, repo, base),
+            # the version of the hub's assessor (ADR-1688), also before the executor runs or while it is off
+            policy.current().version(connection, repo, base) or merge_engine.VERSION,
             key,
             now,
             now,
@@ -370,22 +374,24 @@ def enqueue_automatic(
 
 
 def _settled(row: tuple[Any, ...]) -> bool:
-    """A cancel changes nothing of the request `row`: it ended, or it runs and is marked `cancel_requested` already."""
-    state = row[14]
-    return state not in ("queued", "running") or (state == "running" and bool(row[16]))
+    """A cancel changes nothing of the request `row`: it ended, or it runs or waits in its base's merge queue
+    (`enqueued_at`) and is marked `cancel_requested` already."""
+    state, marked, enqueued = row[14], bool(row[16]), row[24] is not None
+    return state not in ("queued", "running") or (marked and (state == "running" or enqueued))
 
 
 def cancel(
     connection: Connection, user: UUID, wg: UUID, request: UUID, *, now: datetime, session: bool = False
 ) -> dict[str, Any]:
     """`POST /v1/workgroups/{wg}/merge-requests/{request}/cancel` (`wg:write`): the requesting person or an admin of the
-    organization. A queued request ends `cancelled` at once; a running one is marked `cancel_requested`, which the
-    executor honours before its write; an ended one stays as it is.
+    organization. A queued request ends `cancelled` at once; a running one, and a queued one that waits in its base's
+    merge queue (`enqueued_at`), is marked `cancel_requested`, which the executor honours before its write or by taking
+    it out of the merge queue first; an ended one stays as it is.
 
-    A request the read finds ended, or running and marked already, is answered from that read without a row lock: the
-    lock made such a repetition a write transaction with a durable commit of its own that changed nothing (ADR-1191
-    section 4). Only a request to change is locked and read again, so a request that ended or was marked between the
-    two reads stays as it is."""
+    A request the read finds ended, or marked already where a mark is what a cancel writes, is answered from that read
+    without a row lock: the lock made such a repetition a write transaction with a durable commit of its own that
+    changed nothing (ADR-1191 section 4). Only a request to change is locked and read again, so a request that ended or
+    was marked between the two reads stays as it is."""
     rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
     if session:
         raise HubError("mode_needs_instruction")
@@ -401,8 +407,7 @@ def cancel(
     if _settled(row):
         unchanged()  # ended or marked between the read and the lock
         return view(row)
-    state = row[14]
-    if state == "queued":
+    if row[14] == "queued" and row[24] is None:
         changed = connection.execute(
             "UPDATE hub.merge_request SET state = 'cancelled', reason = 'cancelled', updated_at = %s, ended_at = %s"
             f" WHERE id = %s RETURNING {COLUMNS}",

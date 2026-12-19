@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-pr-intents.request.json",
+  "title": "GET /v1/orgs/{org}/pr-intents request",
+  "description": "GET /v1/orgs/{org}/pr-intents carries no body (ADR-1661, only while the switch hub_pr_orchestration is on).",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}

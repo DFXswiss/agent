@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-merge-constraints-put.request.json",
+  "title": "PUT /v1/workgroups/{wg}/merge-constraints request",
+  "description": "Body of PUT /v1/workgroups/{wg}/merge-constraints (ADR-1316 D-7, ADR-1660 amendment of 2026-12-19): a person with wg:write, never a session (403 mode_needs_instruction), publishes the merge constraints of the settings.workgroup event scope_seq with the ID event_id (scope_seq 0 and event_id null: the workgroup has no settings event, the defaults). The hub keeps them only when that event is the newest settings.workgroup event of the workgroup scope it holds (else 409 conflict reason settings_stale); only the author of that event sets its constraints (another person only confirms kept ones, else 409 conflict reason not_settings_author); the same event again with the same constraints changes nothing, with other constraints it disputes the kept ones and is 409 conflict reason constraints_mismatch, and the hub refuses the workgroup's merges until the next settings event.",
+  "$ref": "objects.json#/$defs/merge_constraints_publication"
+}

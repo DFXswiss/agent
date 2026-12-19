@@ -294,8 +294,7 @@ class BoundedServer(ThreadingHTTPServer):
     def process_request(self, request: Any, client_address: Any) -> None:
         if not self.slots.acquire(blocking=False):
             self.refused += 1
-            with contextlib.suppress(OSError):  # the client went away: nothing to answer
-                request.sendall(BUSY)
+            self.busy(request)
             self.shutdown_request(request)
             return
         try:
@@ -303,6 +302,11 @@ class BoundedServer(ThreadingHTTPServer):
         except Exception:
             self.slots.release()
             raise
+
+    def busy(self, request: Any) -> None:
+        """The answer of a connection over the limit, in the serving thread: `503` (`BUSY`)."""
+        with contextlib.suppress(OSError):  # the client went away: nothing to answer
+            request.sendall(BUSY)
 
     def process_request_thread(self, request: Any, client_address: Any) -> None:
         try:

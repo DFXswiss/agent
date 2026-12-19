@@ -12,7 +12,9 @@ import { blockOrg, ensureOrg, orgEntry } from '../../../src/core/store/slices/or
 import { epochKey, WG } from '../../../src/core/log/state';
 import {
   checkBody,
+  constraintsBody,
   DEFAULTS,
+  publishConstraints,
   mergeValues,
   parseSettings,
   REPO_RE,
@@ -185,6 +187,50 @@ describe('saveSettings', () => {
     expect(t.ingested).toEqual([
       { org: t.org, scope: t.wg, items: [{ scope_seq: 12, received_at: null, event: sent }] },
     ]);
+  });
+
+  it('publishes the merge constraints of the saved settings to the hub (ADR-1316 D-7)', async () => {
+    const t = await taskWorld();
+    t.client.on('POST /v1/events', (body) => {
+      const event = (body as { events: { event: { header: { id: string } } }[] }).events[0]!.event;
+      return { results: [{ id: event.header.id, scope_id: t.wg, scope_seq: 12, replayed: false }] };
+    });
+    t.client.on(`PUT /v1/workgroups/${t.wg}/merge-constraints`, () => ({}));
+    const settings = { ...VALID, merge_criteria: { github_approvals: 2 }, separate_duties: true };
+    await saveSettings(t.context, { org: t.org, wg: t.wg, settings, base: '' });
+    const sent = (t.client.of('POST /v1/events')[0]!.body as { events: { event: { header: { id: string } } }[] })
+      .events[0]!.event;
+    expect(t.client.of(`PUT /v1/workgroups/${t.wg}/merge-constraints`).map((call) => call.body)).toEqual([
+      {
+        scope_seq: 12,
+        event_id: sent.header.id,
+        merge_criteria: { passed_verdicts: 0, verdict_profile: 'review', checks_green: false, github_approvals: 2 },
+        separate_duties: true,
+        protected_branches: ['main'],
+      },
+    ]);
+  });
+
+  it('keeps the save when the hub refuses the constraints', async () => {
+    const t = await taskWorld();
+    t.client.on('POST /v1/events', (body) => {
+      const event = (body as { events: { event: { header: { id: string } } }[] }).events[0]!.event;
+      return { results: [{ id: event.header.id, scope_id: t.wg, scope_seq: 3, replayed: false }] };
+    });
+    t.client.on(`PUT /v1/workgroups/${t.wg}/merge-constraints`, () => {
+      throw new HubError('conflict', 409);
+    });
+    await expect(publishConstraints(t.context, t.wg, DEFAULTS, 3, 'e')).resolves.toBe(false);
+    const saved = await saveSettings(t.context, { org: t.org, wg: t.wg, settings: DEFAULTS, base: '' });
+    expect(saved).toContain(' ');
+    expect(t.ingested).toHaveLength(1);
+    expect(constraintsBody(DEFAULTS, 0, null)).toEqual({
+      scope_seq: 0,
+      event_id: null,
+      merge_criteria: { passed_verdicts: 0, verdict_profile: 'review', checks_green: false, github_approvals: 0 },
+      separate_duties: false,
+      protected_branches: [],
+    });
   });
 
   it('refuses a save over a newer event unless told to overwrite', async () => {

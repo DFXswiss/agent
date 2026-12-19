@@ -10,17 +10,18 @@ from __future__ import annotations
 import dataclasses
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import pytest
 
 from agent_hub.automerge.rules import policy as approval
 from agent_hub.crypto.encoding import format_time
-from agent_hub.features import MERGE_EXECUTOR, Switches
+from agent_hub.features import MERGE_CRITERIA_HUB, MERGE_EXECUTOR, Switches
 from agent_hub.mergepolicy import engine
+from agent_hub.mergepolicy.constraints import KeptCriteria
 from agent_hub.mergepolicy.inputs import KEY, config_subset
 from agent_hub.merging import policy
 from agent_hub.merging.policy import Pinned
@@ -84,8 +85,13 @@ def request(base: str = "develop", head: str = HEAD) -> Pinned:
     return Pinned("01a28a0c-0000-7000-8000-0000000000aa", APP.name.lower(), 42, base, head, engine.VERSION, 0)
 
 
+def held(connection: Any, request: Pinned) -> str | None:
+    """A check of the workgroup's kept constraints that finds them holding (the tests of the assessment itself)."""
+    return None
+
+
 def assessor(found: tuple[Any, ...] | None) -> engine.HubAssessor:
-    return engine.HubAssessor(FakePool(found), lambda: NOW)
+    return engine.HubAssessor(FakePool(found), lambda: NOW, criteria_on_hub=True, criteria=held)
 
 
 def test_the_version_is_pinned_and_follows_the_shipped_policy(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -105,7 +111,7 @@ def test_a_persons_request_of_a_clean_head_passes_with_the_method() -> None:
 
 def test_the_read_is_one_statement_by_the_requests_key() -> None:
     pool = FakePool(row(stored(feature_facts(APP))))
-    engine.HubAssessor(pool, lambda: NOW).assess(request())
+    engine.HubAssessor(pool, lambda: NOW, criteria_on_hub=True, criteria=held).assess(request())
     assert pool.asked == [(engine._ROW, ("01a28a0c-0000-7000-8000-0000000000aa",))]
 
 
@@ -211,3 +217,81 @@ def test_install_puts_the_assessor_in_place_and_keeps_the_writer() -> None:
     engine.uninstall()
     assert isinstance(policy.current(), policy.Unassessed)
     assert policy.writer() is writer
+
+
+def test_without_the_owners_decision_d7_no_request_of_any_stage_passes() -> None:
+    """ADR-1316 D-7 (ADR-1660 section 5): the workgroup's merge criteria live with the device; until the owner switched
+    `merge_criteria_hub` on, every request fails on `merge_criteria` without a read - a feature, a release and a direct
+    one alike - and `install` takes the switch from the hub's features."""
+    pool = FakePool(row(stored(feature_facts(APP, change_class="none"))))
+    for base in ("develop", "staging", "main"):
+        found = engine.HubAssessor(pool, lambda: NOW).assess(request(base))
+        assert (found.passes, found.reasons, found.policy_version) == (False, ("merge_criteria",), engine.VERSION)
+    assert pool.asked == []
+    assert engine.install(context(MERGE_EXECUTOR)) is True
+    assert cast(engine.HubAssessor, policy.current()).criteria_on_hub is False
+    hub = context(MERGE_EXECUTOR, MERGE_CRITERIA_HUB)
+    assert engine.install(hub) is True
+    assert cast(engine.HubAssessor, policy.current()).criteria_on_hub is True
+    # the hub keeps the workgroups' constraints (ADR-1660 amendment of 2026-12-19): `install` binds its check to the
+    # hub's clock, and the hand-over to the executor knows it
+    installed = cast(engine.HubAssessor, policy.current()).criteria
+    assert isinstance(engine.WORKGROUP_CRITERIA, KeptCriteria)
+    assert isinstance(installed, KeptCriteria)
+    assert installed is not engine.WORKGROUP_CRITERIA
+    assert installed.clock is hub.clock
+    assert engine.keeps_criteria() is True
+    engine.uninstall()
+
+
+def test_without_the_kept_check_the_default_refuses_and_nothing_is_handed_over(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The fail-closed default stays: with `WORKGROUP_CRITERIA` set back to `no_kept_criteria`, `keeps_criteria` is
+    false and `install` gives the assessor the default as it is."""
+    monkeypatch.setattr(engine, "WORKGROUP_CRITERIA", engine.no_kept_criteria)
+    assert engine.keeps_criteria() is False
+    assert engine.install(context(MERGE_EXECUTOR, MERGE_CRITERIA_HUB)) is True
+    assert cast(engine.HubAssessor, policy.current()).criteria is engine.no_kept_criteria
+    engine.uninstall()
+
+
+def test_the_kept_check_without_a_clock_judges_on_the_wall_clock() -> None:
+    unbound = KeptCriteria()
+    before = datetime.now(UTC)
+    assert before <= unbound.now() <= datetime.now(UTC)
+    assert unbound.on(lambda: NOW).now() == NOW
+
+
+def test_install_gives_the_assessor_the_hubs_check_of_the_kept_constraints(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`install` takes `WORKGROUP_CRITERIA`; `keeps_criteria` is true only once it is not the default."""
+    monkeypatch.setattr(engine, "WORKGROUP_CRITERIA", held)
+    assert engine.keeps_criteria() is True
+    assert engine.install(context(MERGE_EXECUTOR, MERGE_CRITERIA_HUB)) is True
+    assert cast(engine.HubAssessor, policy.current()).criteria is held
+    engine.uninstall()
+
+
+def test_the_hubs_own_conditions_never_stand_for_the_workgroups_constraints() -> None:
+    """ADR-1316 D-7 with the switch on: a clean head that every condition of the hub passes still fails on
+    `merge_criteria` while the hub keeps no constraints of the workgroup (the default check), and a kept constraint
+    that does not hold refuses with its own reason; the check reads in the same connection as the request."""
+    clean = row(stored(feature_facts(APP, change_class="none")))
+    pool = FakePool(clean)
+    found = engine.HubAssessor(pool, lambda: NOW, criteria_on_hub=True).assess(request())
+    assert (found.passes, found.head_sha, found.reasons) == (False, "", ("merge_criteria",))
+    assert engine.no_kept_criteria(None, request()) == "merge_criteria"
+    seen: list[tuple[Any, Pinned]] = []
+
+    def unmet(connection: Any, asked: Pinned) -> str | None:
+        seen.append((connection, asked))
+        return "merge_criteria_checks_green"
+
+    refused = engine.HubAssessor(FakePool(clean), lambda: NOW, criteria_on_hub=True, criteria=unmet).assess(request())
+    assert (refused.passes, refused.reasons) == (False, ("merge_criteria_checks_green",))
+    assert [asked for _connection, asked in seen] == [request()]
+    # an unknown request never reaches the check
+    assert engine.HubAssessor(FakePool(None), lambda: NOW, criteria_on_hub=True, criteria=unmet).assess(
+        request()
+    ).reasons == ("pull_unknown",)
+    assert len(seen) == 1

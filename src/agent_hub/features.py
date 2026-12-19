@@ -171,16 +171,21 @@ the device state names the rule `test_rule`, and the runner refuses a `workvm_ex
 nothing. No route is behind it."""
 MERGE_REQUESTS = "merge_requests"
 """Merge grants, merge requests, merge managers and the merge freeze of the hub (ADR-1660, `agent_hub.merging`): the
-eleven routes of `agent_hub.merging.routes` and the filter `target` of `GET /v1/orgs/{org}/audit` (owner decision of
-2026-12-18). Off, none of them exists; the tables stay. Nothing merges through them while `merge_executor` is off."""
+eleven routes of `agent_hub.merging.routes` that name it and the filter `target` of `GET /v1/orgs/{org}/audit`
+(owner decision of 2026-12-18). Off, none of them exists; the tables stay. Nothing merges through them while
+`merge_executor` is off."""
 MERGE_EXECUTOR = "merge_executor"
 """The hub's single merge executor (ADR-1660 sections 4 and 7): the job `merging.execute`. Where it is on, it still
-claims nothing until the hub holds its own write credential (ADR-1316 D-1)."""
+claims nothing until the hub's shared credential provider of the one App of DFX Agent is in place
+(`merging.jobs.tokens_of`)."""
 HUB_PR_ORCHESTRATION = "hub_pr_orchestration"
 """The shadow of the hub's pull request orchestration (ADR-1661 step 2, `agent_hub.prflow.jobs`): the job
 `prflow.shadow` plans the intents of every pull request of the coordinated core repositories and records them in
 `hub.core_pull_intent`. It writes nothing on GitHub, tells no device and starts no session. Off, the job reads and
-writes nothing. No route is behind it."""
+writes nothing. One read-only route is behind it, `GET /v1/orgs/{org}/pr-intents` (`agent_hub.prflow.view`), which
+shows the recorded intents and their runs; off, it does not exist. The job runs only on PRD's hub and a local one
+(`prflow.live.ORCHESTRATED_ENVIRONMENTS`): DEV and STG have no real access to the DFX repositories (the owner's rule of
+2026-12-19), so a hub there plans nothing, whatever the switch says."""
 HUB_PR_MERGE_HANDOFF = "hub_pr_merge_handoff"
 """Step 4 of ADR-1661 (`agent_hub.prflow.handoff`): while `hub_pr_orchestration` is on too, the job `prflow.shadow`
 hands each merge request it has just recorded for a linked feature pull request to the hub's merge queue of ADR-1660
@@ -190,7 +195,15 @@ HUB_PR_LIVE = "hub_pr_live"
 """Step 5 of ADR-1661 (`agent_hub.prflow.live`): while `hub_pr_orchestration` is on too, the job `prflow.live` carries
 out the recorded GitHub writes of the orchestration (status, Ready, back to draft, dispatch, re-run, cancel) through
 the hub's writer, which does nothing until the hub's start hands it the call of the agent's one existing GitHub App
-installation (`dfx-agent`, its own operation scope). Off, the job reads and writes nothing. No route is behind it."""
+installation (`dfx-agent`, its own operation scope). Only PRD's hub writes (`prflow.live.LIVE_ENVIRONMENTS`); a hub of
+another environment writes nothing, whatever this switch says. Off, the job reads and writes nothing. No route is behind
+it."""
+MERGE_CRITERIA_HUB = "merge_criteria_hub"
+"""The owner's decision D-7 of ADR-1316 for the hub's own merges (ADR-1660 section 5): the workgroup's merge criteria,
+protected branches and separate duties live in the device-held workgroup settings, which the hub cannot read. Off, the
+executor's assessor fails every request on `merge_criteria`, so the hub merges nothing; on, it applies the workgroup's
+own constraints as the hub keeps them (`mergepolicy.engine.HubAssessor.criteria`) and still fails on `merge_criteria`
+while it keeps none; the hub's own conditions never stand for them. No route is behind it."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -225,6 +238,7 @@ FEATURES = (
     HUB_PR_ORCHESTRATION,
     HUB_PR_MERGE_HANDOFF,
     HUB_PR_LIVE,
+    MERGE_CRITERIA_HUB,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

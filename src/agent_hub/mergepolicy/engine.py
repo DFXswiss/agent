@@ -15,8 +15,16 @@
   (`origin` `merge_order`) lifts the class as ADR-1433 says. The method is the one the facts allow
   (`conditions.method_of`). Everything else is refused with the first failing rule as the reason.
 - `install`: the hub's start puts the assessor in place (`agent_hub.app`) when it runs its jobs and the switch
-  `merge_executor` is on; the writer stays as it is (`policy.Unconfigured` until ADR-1316 D-1), so nothing is written
-  before the owner's decision of the write credential.
+  `merge_executor` is on; the writer stays as it is - the executor's job sets the writer on the shared provider
+  (`agent_hub.merging.jobs.wire`, the one App of DFX Agent as the owner decided it on 2026-12-19, ADR-1660 section 7).
+- ADR-1316 D-7: the workgroup's merge criteria, separate duties and protected branches hold for the hub's merges as
+  they are, never replaced by weaker ones. While the owner's switch `merge_criteria_hub` is off, every request fails on
+  `merge_criteria`, of every stage. With it on, the request passes only when the workgroup's own constraints, as the
+  hub keeps them, hold (`HubAssessor.criteria`); without kept constraints (`no_kept_criteria`, the default) it still
+  fails on `merge_criteria`: the hub's own conditions never stand for them. The hub's check is
+  `agent_hub.mergepolicy.constraints.KeptCriteria` (`WORKGROUP_CRITERIA`), the constraints that holders of the
+  workgroup key published for the newest settings event (ADR-1660 amendment of 2026-12-19); `install` binds it to the
+  hub's clock, and the executor runs it in `HubAssessor.assess` right before every write under its lease.
 """
 
 from __future__ import annotations
@@ -31,9 +39,10 @@ from uuid import UUID
 from agent_hub.automerge import hubfacts
 from agent_hub.automerge.conditions import Conditions
 from agent_hub.automerge.rules import policy as approval
-from agent_hub.features import MERGE_EXECUTOR
+from agent_hub.features import MERGE_CRITERIA_HUB, MERGE_EXECUTOR
 from agent_hub.mergepolicy import contract
 from agent_hub.mergepolicy.assess import Inputs, assess
+from agent_hub.mergepolicy.constraints import KeptCriteria
 from agent_hub.mergepolicy.inputs import KEY
 from agent_hub.merging import policy
 from agent_hub.merging.policy import Assessment, Pinned
@@ -43,6 +52,28 @@ ENGINE = "2"
 PERSON = "api"
 """The origin of a person's own request (`agent_hub.merging.requests.create`)."""
 ORDER = "merge_order"
+CRITERIA = "merge_criteria"
+"""The reason of a request whose workgroup's merge constraints do not hold or are not kept on the hub, and of every
+request while the owner's switch `merge_criteria_hub` is off (`HubAssessor.assess`)."""
+Criteria = Callable[[Any, Pinned], str | None]
+"""The check of the workgroup's own merge constraints for a request (ADR-1316 D-7): None when they hold, else the
+reason; it never answers None for constraints it does not know."""
+
+
+def no_kept_criteria(connection: Any, request: Pinned) -> str | None:
+    """The default check: the hub keeps no workgroup constraints, so none is known to hold (module docstring)."""
+    return CRITERIA
+
+
+WORKGROUP_CRITERIA: Criteria = KeptCriteria()
+"""The check `install` gives the hub's assessor: the constraints the hub keeps of every workgroup (`KeptCriteria`,
+bound to the hub's clock by `install`); `no_kept_criteria` stays the fail-closed default of `HubAssessor`."""
+
+
+def keeps_criteria() -> bool:
+    """Whether the hub checks the workgroups' own constraints (`WORKGROUP_CRITERIA` is not the default): every
+    process knows it alike, so the hub hands nothing to its executor that the default would refuse anyway."""
+    return WORKGROUP_CRITERIA is not no_kept_criteria
 
 
 def _version() -> str:
@@ -117,16 +148,33 @@ def inputs_of(row: tuple[Any, ...], request: Pinned, now: datetime) -> tuple[Inp
 class HubAssessor:
     """The merge assessment as the executor's `Assessor` (module docstring)."""
 
-    def __init__(self, pool: Any, clock: Callable[[], datetime]) -> None:
+    def __init__(
+        self,
+        pool: Any,
+        clock: Callable[[], datetime],
+        *,
+        criteria_on_hub: bool = False,
+        criteria: Criteria = no_kept_criteria,
+    ) -> None:
         self.pool = pool
         self.clock = clock
+        self.criteria_on_hub = criteria_on_hub
+        self.criteria = criteria
 
     def version(self, connection: Any, repo: str, base: str) -> str | None:
         return VERSION
 
     def assess(self, request: Pinned) -> Assessment:
+        if not self.criteria_on_hub:
+            # ADR-1316 D-7: until the owner switched `merge_criteria_hub` on, no request of any stage passes
+            # (ADR-1660 section 5)
+            return Assessment(False, "", VERSION, None, (CRITERIA,))
         with self.pool.connection() as connection:
             row = connection.execute(_ROW, (request.id,)).fetchone()
+            refused = None if row is None else self.criteria(connection, request)
+        if refused is not None:
+            # the workgroup's own constraints do not hold or are not kept: never replaced by the hub's conditions
+            return Assessment(False, "", VERSION, None, (refused,))
         if row is None:
             return Assessment(False, "", VERSION, None, ("pull_unknown",))
         inputs, origin = inputs_of(tuple(row), request, self.clock())
@@ -139,9 +187,19 @@ class HubAssessor:
 
 def install(context: Any) -> bool:
     """Put the assessor in place for the hub's merge executor (module docstring); whether it did."""
-    if not context.config.features.enabled(MERGE_EXECUTOR):
+    features = context.config.features
+    if not features.enabled(MERGE_EXECUTOR):
         return False
-    policy.configure(assessor=HubAssessor(context.pool, context.clock), writer_=policy.writer())
+    criteria = WORKGROUP_CRITERIA
+    if isinstance(criteria, KeptCriteria):
+        criteria = criteria.on(context.clock)  # the freshness of the kept facts on the hub's own clock
+    assessor = HubAssessor(
+        context.pool,
+        context.clock,
+        criteria_on_hub=features.enabled(MERGE_CRITERIA_HUB),
+        criteria=criteria,
+    )
+    policy.configure(assessor=assessor, writer_=policy.writer())
     return True
 
 
