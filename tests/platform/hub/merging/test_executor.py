@@ -200,7 +200,9 @@ def test_the_real_writer_merges_a_once_with_one_pinned_put_and_never_mints_for_b
     before = row_of(checkpoints, other)
     ident = queued(checkpoints, 52, engine)
     github.answers[("PUT", "/repos/dfxswiss/agent/pulls/52/merge")] = (200, {"merged": True, "sha": "c" * 40}, {})
-    writer = AppWriter(HubTokens(made), access=lambda _org, _repo: True, transport=httpx.MockTransport(github.handler))
+    writer = AppWriter(
+        HubTokens(lambda: made), access=lambda _org, _repo: True, transport=httpx.MockTransport(github.handler)
+    )
     assert run(checkpoints, engine, writer) == 1  # type: ignore[arg-type]
     assert run(checkpoints, engine, writer) == 0  # type: ignore[arg-type]
     assert state(checkpoints, ident) == ("merged", None, 0, "c" * 40)

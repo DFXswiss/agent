@@ -29,7 +29,7 @@ from agent_hub.http.forwarded import X_FORWARDED_FOR, Network
 from agent_hub.pulls import core_repos
 
 if TYPE_CHECKING:
-    from agent_hub.dfx_app.provider import DfxAppCredentials
+    from agent_hub.dfx_app import DfxAppDelivery
     from agent_hub.github_access import Admission
     from agent_hub.pulls.github_app import AppCredentials
 
@@ -96,9 +96,13 @@ GITHUB_API_URL = "AGENT_HUB_GITHUB_API_URL"
 `api` (a DEV or STG hub names a test endpoint such as the GitHub double, ADR-1778)."""
 GITHUB_CREDENTIAL_VARIABLES = (GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID, GITHUB_APP_KEY)
 DFX_APP_INSTALLATION_ID = "AGENT_HUB_DFX_APP_INSTALLATION_ID"
+DFX_APP_KEY_SOCKET = "AGENT_HUB_DFX_APP_KEY_SOCKET"
+"""The installation of the one GitHub App of DFX Agent (App 6080269, `agent_hub/dfx_app/dfx_app.json`) and the path of
+the per-device secrets socket that hands the hub its own key of it, both or neither (ADR-1759 section 5); read by
+`agent_hub.dfx_app.credentials`. Neither is a secret."""
 DFX_APP_KEY = "AGENT_HUB_DFX_APP_KEY"
-"""The installation of the one GitHub App of DFX Agent (App 6080269, `agent_hub/dfx_app/dfx_app.json`) and the hub's
-own private key of it (the PEM in base64), both or neither (ADR-1759); read by `agent_hub.dfx_app.credentials`."""
+"""Never a setting: the start refuses it, because the key comes only from the socket (`agent_hub.dfx_app.socket_key`),
+never from the environment."""
 SLOW_REQUEST_MS = "AGENT_HUB_SLOW_REQUEST_MS"
 """The bound of a slow request's line `hub.slow` and of a stalled event loop's line `hub.stall`."""
 
@@ -156,6 +160,7 @@ KNOWN_VARIABLES = frozenset(
         GITHUB_API_URL,
         DFX_APP_INSTALLATION_ID,
         DFX_APP_KEY,
+        DFX_APP_KEY_SOCKET,
         SLOW_REQUEST_MS,
     }
 )
@@ -461,10 +466,10 @@ class HubConfig:
     github_writer: bool = False
     """The loaded record's `writer=yes`: the operator's decision that the organization's own installation is the merge
     executor's token source where no shared provider is configured (`merging.jobs.wire`, ADR-1778)."""
-    dfx_app: DfxAppCredentials | None = field(default=None, repr=False)
-    """`AGENT_HUB_DFX_APP_INSTALLATION_ID` and `…_KEY`: the hub's credentials of the one GitHub App of DFX Agent
-    (ADR-1759), checked at the start (`agent_hub.dfx_app.credentials`: both or neither, only with
-    `AGENT_HUB_CORE_REPOS_ORG`, never the reader's key); None = no provider, every user of it stays fail-closed. The
+    dfx_app: DfxAppDelivery | None = None
+    """`AGENT_HUB_DFX_APP_INSTALLATION_ID` and `…_KEY_SOCKET`: where the hub's key of the one GitHub App of DFX Agent
+    comes from (ADR-1759 section 5), checked at the start (`agent_hub.dfx_app.credentials`: both or neither, only with
+    `AGENT_HUB_CORE_REPOS_ORG`, never the key itself); None = no provider, every user of it stays fail-closed. The
     provider acts for that organization only while the organization itself holds the App in a company record
     (`agent_hub.dfx_app.binding`). Read only on the production hub while the containment of ADR-1759 section 0 holds;
     elsewhere always None."""
@@ -1095,7 +1100,7 @@ def _real_access_ignored(environ: Mapping[str, str], origin: str) -> tuple[str, 
     return boundary.ignored(environ, origin)
 
 
-def _dfx_app(environ: Mapping[str, str]) -> DfxAppCredentials | None:
+def _dfx_app(environ: Mapping[str, str]) -> DfxAppDelivery | None:
     """The hub's credentials of the one GitHub App of DFX Agent, checked at the start (ADR-1759). Imported here: the
     package imports the names and `ConfigError` of this module."""
     from agent_hub.dfx_app import credentials  # noqa: PLC0415

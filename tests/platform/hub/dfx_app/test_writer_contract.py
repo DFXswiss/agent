@@ -73,7 +73,9 @@ def test_no_claim_before_the_provider_is_ready_and_the_queue_resumes_on_the_back
     nothing while not ready."""
     bindings = Bindings()
     made = provider(github, key, binding=bindings)
-    writer = AppWriter(HubTokens(made), access=lambda _org, _repo: True, transport=httpx.MockTransport(github.handler))
+    writer = AppWriter(
+        HubTokens(lambda: made), access=lambda _org, _repo: True, transport=httpx.MockTransport(github.handler)
+    )
     clock = lambda: datetime(2026, 12, 19, tzinfo=UTC)  # noqa: E731
     # cold: settings present, no verification yet - not available, and the executor stops before the database
     assert writer.available() is False
@@ -107,7 +109,9 @@ def test_a_missing_unverified_or_invalid_binding_never_makes_the_writer_availabl
     github: GitHub, key: rsa.RSAPrivateKey, bound: dict[tuple[str, int], Binding], code: str
 ) -> None:
     made = provider(github, key, binding=Bindings(bound=bound))
-    writer = AppWriter(HubTokens(made), access=lambda _org, _repo: True, transport=httpx.MockTransport(github.handler))
+    writer = AppWriter(
+        HubTokens(lambda: made), access=lambda _org, _repo: True, transport=httpx.MockTransport(github.handler)
+    )
     with pytest.raises(DfxAppError) as raised:
         made.verify()
     assert raised.value.code == code
@@ -134,7 +138,7 @@ def test_the_pinned_write_goes_once_and_a_401_refreshes_the_token_once(made: Dfx
             return httpx.Response(status, json=body, headers=headers)
         return original(request)
 
-    writer = AppWriter(HubTokens(made), access=lambda _org, _repo: True, transport=httpx.MockTransport(handler))
+    writer = AppWriter(HubTokens(lambda: made), access=lambda _org, _repo: True, transport=httpx.MockTransport(handler))
     written = writer.merge(_request(), "squash")
     assert (written.outcome, written.merge_sha) == ("merged", MERGED)
     puts = [call for call in github.calls if call.method == "PUT"]
@@ -154,7 +158,9 @@ def test_the_writer_reads_with_a_token_of_exactly_its_read_scope(made: DfxAppPro
         {"merged": True, "head": {"sha": HEAD}, "merge_commit_sha": MERGED},
         {},
     )
-    writer = AppWriter(HubTokens(made), access=lambda _org, _repo: True, transport=httpx.MockTransport(github.handler))
+    writer = AppWriter(
+        HubTokens(lambda: made), access=lambda _org, _repo: True, transport=httpx.MockTransport(github.handler)
+    )
     assert writer.merged_at(_request()) == MERGED
     (mint,) = github.mints()
     assert mint.body == {"repositories": ["agent"], "permissions": {"metadata": "read", "pull_requests": "read"}}
@@ -171,7 +177,9 @@ def test_every_refusal_reaches_the_executor_as_the_writers_error(
     made: DfxAppProvider, github: GitHub, break_it: object, code: str
 ) -> None:
     break_it(github)  # type: ignore[operator]
-    writer = AppWriter(HubTokens(made), access=lambda _org, _repo: True, transport=httpx.MockTransport(github.handler))
+    writer = AppWriter(
+        HubTokens(lambda: made), access=lambda _org, _repo: True, transport=httpx.MockTransport(github.handler)
+    )
     with pytest.raises(WriterError) as raised:
         writer.merged_at(_request())
     assert raised.value.code == f"token_{code}"
@@ -179,7 +187,9 @@ def test_every_refusal_reaches_the_executor_as_the_writers_error(
 
 
 def test_a_repository_outside_the_scope_is_the_writers_error_too(made: DfxAppProvider, github: GitHub) -> None:
-    writer = AppWriter(HubTokens(made), access=lambda _org, _repo: True, transport=httpx.MockTransport(github.handler))
+    writer = AppWriter(
+        HubTokens(lambda: made), access=lambda _org, _repo: True, transport=httpx.MockTransport(github.handler)
+    )
     with pytest.raises(WriterError) as raised:
         writer.merged_at(_request("someone-else/agent"))
     assert raised.value.code == "token_repo_outside_account"
@@ -193,7 +203,9 @@ def test_the_merge_goes_to_the_intended_repository_with_the_apps_token_of_the_ch
     chose, for exactly the request's repository and the merge's permissions, and that very token merges exactly the
     pinned head of exactly that pull request."""
     github.answers[("PUT", "/repos/DFXswiss/agent/pulls/7/merge")] = (200, {"merged": True, "sha": MERGED}, {})
-    writer = AppWriter(HubTokens(made), access=lambda _org, _repo: True, transport=httpx.MockTransport(github.handler))
+    writer = AppWriter(
+        HubTokens(lambda: made), access=lambda _org, _repo: True, transport=httpx.MockTransport(github.handler)
+    )
     written = writer.merge(_request(), "squash")
     assert (written.outcome, written.merge_sha) == ("merged", MERGED)
     (mint,) = github.mints()
@@ -215,7 +227,9 @@ def test_the_merge_goes_to_the_intended_repository_with_the_apps_token_of_the_ch
 def test_a_request_of_another_organization_gets_no_token_and_sends_nothing(
     made: DfxAppProvider, github: GitHub
 ) -> None:
-    writer = AppWriter(HubTokens(made), access=lambda _org, _repo: True, transport=httpx.MockTransport(github.handler))
+    writer = AppWriter(
+        HubTokens(lambda: made), access=lambda _org, _repo: True, transport=httpx.MockTransport(github.handler)
+    )
     for call in (
         lambda: writer.merged_at(_request(org=OTHER_TENANT)),
         lambda: writer.merge(_request(org=OTHER_TENANT), "squash"),
@@ -237,8 +251,9 @@ def test_a_request_of_another_organization_gets_no_token_and_sends_nothing(
 def test_without_the_organizations_binding_the_writer_writes_nothing(
     github: GitHub, key: rsa.RSAPrivateKey, bound: dict[tuple[str, int], Binding], code: str
 ) -> None:
+    bound_provider = provider(github, key, binding=Bindings(bound=bound))
     writer = AppWriter(
-        HubTokens(provider(github, key, binding=Bindings(bound=bound))),
+        HubTokens(lambda: bound_provider),
         access=lambda _org, _repo: True,
         transport=httpx.MockTransport(github.handler),
     )
