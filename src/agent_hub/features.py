@@ -196,6 +196,7 @@ out the recorded GitHub writes of the orchestration (status, Ready, back to draf
 the writer the hub's start registered for each pull request's own organization (`prflow.live.OrgWriters`), over that
 organization's existing installation and its authorized repository scope; an organization without one is never written
 for. Off, the job reads and writes nothing. No route is behind it."""
+E93_AGENT_DB_AUTHORITY = "e93_agent_db_authority"
 MERGE_CRITERIA_HUB = "merge_criteria_hub"
 """The owner's decision D-7 of ADR-1316 for the hub's own merges (ADR-1660 section 5): the workgroup's merge criteria,
 protected branches and separate duties live in the device-held workgroup settings, which the hub cannot read. Off, the
@@ -236,6 +237,7 @@ FEATURES = (
     HUB_PR_ORCHESTRATION,
     HUB_PR_MERGE_HANDOFF,
     HUB_PR_LIVE,
+    E93_AGENT_DB_AUTHORITY,
     MERGE_CRITERIA_HUB,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
