@@ -194,8 +194,9 @@ write credential). Off, the job reads and writes nothing. No route is behind it.
 MERGE_CRITERIA_HUB = "merge_criteria_hub"
 """The owner's decision D-7 of ADR-1316 for the hub's own merges (ADR-1660 section 5): the workgroup's merge criteria,
 protected branches and separate duties live in the device-held workgroup settings, which the hub cannot read. Off, the
-executor's assessor fails every request on `merge_criteria`, so the hub merges nothing; on, the hub's own conditions
-(A38 reviews, checks, grants, the merger an App that is no author) stand for them. No route is behind it."""
+executor's assessor fails every request on `merge_criteria`, so the hub merges nothing; on, it applies the workgroup's
+own constraints as the hub keeps them (`mergepolicy.engine.HubAssessor.criteria`) and still fails on `merge_criteria`
+while it keeps none; the hub's own conditions never stand for them. No route is behind it."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
