@@ -59,7 +59,6 @@ from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
-from agent_hub.pulls import tasks
 from agent_hub.pulls.ignores import IGNORED
 
 Connection = psycopg.Connection[Any]
@@ -85,25 +84,32 @@ ENTRIES: LiteralString = (
 )
 """The entries of the setting with their listed row and whether its count is current (`{where}`: one more condition)."""
 
-MINE: LiteralString = (
-    "mine_tasks AS MATERIALIZED (SELECT unnest(%(tasks)s::uuid[]) AS id),"
-    " open_pulls AS MATERIALIZED (SELECT p.repo_id, p.number, p.claimed, p.title FROM hub.core_pull p"
-    " WHERE p.repo_id IN (SELECT e.repo_id FROM entries e WHERE e.current) AND p.state = 'open'"
-    " AND (p.claimed OR p.title ~ '^[0-9a-f]{8} - ')),"
-    " by_rows AS (SELECT x.repo_id, x.number FROM open_pulls o JOIN hub.core_pull_task x ON x.repo_id = o.repo_id"
-    " AND x.number = o.number AND x.org_id = %(org)s JOIN hub.task xt ON xt.id = x.task_id WHERE o.claimed"
-    " GROUP BY x.repo_id, x.number HAVING " + tasks.RESPONSIBLE_BY_ROWS + " IN (SELECT m.id FROM mine_tasks m)),"
-    " by_title AS (SELECT o.repo_id, o.number FROM open_pulls o"
-    + tasks.responsible_join(repo="o.repo_id", number="o.number", title="o.title")
-    + " WHERE NOT o.claimed AND substr(o.title, 1, 8) IN (SELECT unnest(%(prefixes)s::text[]))"
-    " AND t.id IN (SELECT m.id FROM mine_tasks m)),"
-    " mine AS (SELECT repo_id, number FROM by_rows UNION ALL SELECT repo_id, number FROM by_title)"
-)
-"""The open pull requests of the person (module docstring, "The responsible person") in the current entries: those
-whose responsible task is one of the person's tasks `%(tasks)s` (`candidates`). The rule runs once over the open pull
-requests it can name a task for: a `claimed` one by its rows in one grouped pass (`tasks.RESPONSIBLE_BY_ROWS`, the task
-links joined once), an unclaimed one only by its title's task prefix, and only where that prefix is one of the person's
-tasks' (`%(prefixes)s`), through `tasks.responsible_join`. Every other open pull request costs one look at its row."""
+
+@cache
+def _mine() -> LiteralString:
+    """The open pull requests of the person (module docstring, "The responsible person") in the current entries: those
+    whose responsible task is one of the person's tasks `%(tasks)s` (`candidates`). The rule runs once over the open
+    pull requests it can name a task for: a `claimed` one by its rows in one grouped pass (`tasks.RESPONSIBLE_BY_ROWS`,
+    the task links joined once), an unclaimed one only by its title's task prefix, and only where that prefix is one of
+    the person's tasks' (`%(prefixes)s`), through `tasks.responsible_join`. Every other open pull request costs one look
+    at its row. The rule's module is imported here, not with this one: it would close an import cycle through the
+    readers of auto-merge."""
+    from agent_hub.pulls import tasks  # noqa: PLC0415 - see the docstring
+
+    return (
+        "mine_tasks AS MATERIALIZED (SELECT unnest(%(tasks)s::uuid[]) AS id),"
+        " open_pulls AS MATERIALIZED (SELECT p.repo_id, p.number, p.claimed, p.title FROM hub.core_pull p"
+        " WHERE p.repo_id IN (SELECT e.repo_id FROM entries e WHERE e.current) AND p.state = 'open'"
+        " AND (p.claimed OR p.title ~ '^[0-9a-f]{8} - ')),"
+        " by_rows AS (SELECT x.repo_id, x.number FROM open_pulls o JOIN hub.core_pull_task x ON x.repo_id = o.repo_id"
+        " AND x.number = o.number AND x.org_id = %(org)s JOIN hub.task xt ON xt.id = x.task_id WHERE o.claimed"
+        " GROUP BY x.repo_id, x.number HAVING " + tasks.RESPONSIBLE_BY_ROWS + " IN (SELECT m.id FROM mine_tasks m)),"
+        " by_title AS (SELECT o.repo_id, o.number FROM open_pulls o"
+        + tasks.responsible_join(repo="o.repo_id", number="o.number", title="o.title")
+        + " WHERE NOT o.claimed AND substr(o.title, 1, 8) IN (SELECT unnest(%(prefixes)s::text[]))"
+        " AND t.id IN (SELECT m.id FROM mine_tasks m)),"
+        " mine AS (SELECT repo_id, number FROM by_rows UNION ALL SELECT repo_id, number FROM by_title)"
+    )
 
 
 def candidates(connection: Connection, org_id: UUID, person: UUID, wgs: Sequence[UUID]) -> list[UUID]:
@@ -125,10 +131,10 @@ def candidates(connection: Connection, org_id: UUID, person: UUID, wgs: Sequence
 def _counts(person: bool) -> LiteralString:
     """The counts of the page (module docstring): the setting's names in order, each with the open pull requests of the
     organization's listed row of that name (the unique index `core_repo_listed_name`, the partial index of the open pull
-    requests of a repository); with `person` only those of the person (`MINE`), counted per repository in one pass."""
+    requests of a repository); with `person` only those of the person (`_mine`), counted per repository in one pass."""
     if person:
         return (
-            "WITH " + ENTRIES.replace("{where}", "") + ", " + MINE + " SELECT e.name, CASE WHEN e.current THEN"
+            "WITH " + ENTRIES.replace("{where}", "") + ", " + _mine() + " SELECT e.name, CASE WHEN e.current THEN"
             " coalesce(c.n, 0) END FROM entries e LEFT JOIN (SELECT m.repo_id, count(*) AS n FROM mine m"
             " GROUP BY m.repo_id) c ON c.repo_id = e.repo_id ORDER BY e.position"
         )
@@ -153,7 +159,7 @@ def _open_list(person: bool) -> LiteralString:
     """One repository of the setting (module docstring): its name as the setting holds it, whether its count is current
     (the negation of the condition of `_counts` that makes a count null), the count, and one page of its open pull
     requests by the unique index `(repo_id, number)` or the partial index of the open ones; with `person` the count and
-    the page hold only the person's (`MINE`), as `_counts` does."""
+    the page hold only the person's (`_mine`), as `_counts` does."""
     page: LiteralString = (
         " (SELECT coalesce(jsonb_agg(jsonb_build_object('number', x.number, 'title', x.title,"
         " 'author', x.author, 'draft', x.draft, 'base', x.base, 'release', x.release, 'created_at', x.created_at,"
@@ -165,7 +171,7 @@ def _open_list(person: bool) -> LiteralString:
     )
     if person:
         return (
-            "WITH " + ENTRIES.replace("{where}", "AND lower(s.name) = %(name)s") + ", " + MINE + " SELECT e.name,"
+            "WITH " + ENTRIES.replace("{where}", "AND lower(s.name) = %(name)s") + ", " + _mine() + " SELECT e.name,"
             " e.current, CASE WHEN e.current THEN (SELECT count(*) FROM mine) END, CASE WHEN e.current THEN"
             + page.replace("{join}", "JOIN mine m ON m.repo_id = p.repo_id AND m.number = p.number").replace(
                 "{repo}", "e.repo_id"

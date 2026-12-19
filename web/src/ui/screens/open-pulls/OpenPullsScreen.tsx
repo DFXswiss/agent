@@ -1,19 +1,24 @@
 // The open pull request overview of an organization (ADR-1516 as the owner's decision of 2026-12-18 on release #1560
 // amends its section 4): a calm page like every other, without an exception to C2, C3, C14 or E-61.
 //
-// - The landing page `/o/:org/open-pulls` (`Landing`) in the compact look the owner chose on 2026-12-18 instead of the
+// Since the owner's decision of 2026-12-19 (ADR-1516 sections 5 and 6) the overview is the landing page of the one
+// entry "Pull Requests" at `/o/:org/pulls` (its former addresses `/o/:org/open-pulls` and `/open-pulls/all` lead here),
+// each repository a link to its open pull requests (`RepoPullsScreen.tsx`), with the filter "Responsible person" in the
+// calm filter bar (`usePersonFilter`) and a link to the pull request pages of the workgroups.
+//
+// - The landing page `/o/:org/pulls` (`Landing`) in the compact look the owner chose on 2026-12-18 instead of the
 //   tiles, search card and controls of the DFX Work prototype: its head with the (i) of what it counts, its summary
 //   (C14) in one line: the open pull requests of the repositories the hub holds a count of, and the repositories
 //   without a current count, both as the hub computes them (E-58). Below it the first ten rows of the card table
 //   "Organization" / "Repository" / "Open PRs" in the setting's order (C3) and "Show all {n}" to the sub-page when the
 //   setting names more. The search stays on the sub-page; the setting is reached from the navigation of the
 //   organization.
-// - The sub-page `/o/:org/open-pulls/all` is the one place of the whole table (C4): every repository of the setting in
+// - The sub-page `/o/:org/pulls/repos` is the one place of the whole table (C4): every repository of the setting in
 //   the shared sub-page shell, with its search, each row with the same three parts.
 //
 // The organization and the repository are the hub's `owner/name` split at its first slash for display only
 // (`splitRepo`), in the casing the hub answers; the key of a row, its `data-repo` and the search keep the full
-// `owner/name`, so the identity of a row does not change. A row is no link, as before.
+// `owner/name`, so the identity of a row does not change. The repository's name is the link to its open pull requests.
 //
 // The rows are the repositories of the organization's setting (`/o/:org/settings/pull-overview`) as the hub answers
 // them (`GET /v1/orgs/{org}/pulls/open-counts`, read with every visit and again on every live frame `pulls` of the org);

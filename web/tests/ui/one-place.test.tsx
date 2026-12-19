@@ -544,6 +544,18 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/screens/monitoring/MonitoringScreen.tsx',
     'src/ui/shell/AccountMenu.tsx',
   ],
+  // the one entry "Pull Requests" (ADR-1516 section 5): from the page of its setting, whose list it shows, and the way
+  // back of its sub-pages
+  '/o/:org/pulls': [
+    'src/ui/screens/open-pulls/OpenPullsScreen.tsx',
+    'src/ui/screens/pull-overview/PullOverviewScreen.tsx',
+  ],
+  // the pull requests of a workgroup, a secondary page of that entry: from its landing page, and from the deep link of
+  // one pull request to the list of its workgroup
+  '/o/:org/w/:wg/pulls': [
+    'src/ui/screens/github-pull/PullDeepLinkScreen.tsx',
+    'src/ui/screens/open-pulls/OpenPullsScreen.tsx',
+  ],
   // the monitoring page: from the device capacity on the start page (ADR-1291), and the way back of its sub-page of
   // the entries assigned to no device
   '/o/:org/monitoring': [

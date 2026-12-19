@@ -14,6 +14,7 @@ export const COVERS = [
   'route:/o/:org/pulls/repos',
   'list:open-pulls.all',
   'route:/o/:org/pulls/repos/:owner/:name',
+  'list:open-pulls.repo',
   'route:/o/:org/open-pulls',
   'route:/o/:org/open-pulls/all',
   'route:/o/:org/settings/pull-overview',
@@ -48,6 +49,7 @@ test('route:/o/:org/pulls/repos/:owner/:name', async ({ volume }, info) => {
     path: orgPath(volume.data, '/pulls/repos/DFXswiss/agent'),
     primary: (page) => page.getByTestId('open-pulls.repo.back'),
     ready: (page) => page.getByTestId('open-pulls.repo.empty').or(page.getByTestId('open-pulls.repo.rows')),
+    also: ['list:open-pulls.repo'],
   });
 });
 

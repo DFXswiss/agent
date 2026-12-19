@@ -1,5 +1,5 @@
-// The full list of the open pull requests of a workgroup (calm pages WP-6, ADR-796 C4): `/o/:org/pulls/all` (the
-// default workgroup) and `/o/:org/w/:wg/pulls/all`, the sub-page "Show all {n}" of the landing page leads to. In the
+// The full list of the open pull requests of a workgroup (calm pages WP-6, ADR-796 C4): `/o/:org/w/:wg/pulls/all`
+// (the default workgroup's former `/o/:org/pulls/all` leads here, ADR-1516 section 6), the sub-page "Show all {n}" of the landing page leads to. In the
 // shared sub-page shell (`FullListPage`): the way back, the heading with the workgroup's name, the level bar of the
 // workgroups the user reads (the same list of another workgroup), a search over the pull requests (`owner/name#n`), the
 // filters "Age" (older than 24 hours, the hub's `stale`, PR-AGE-RESPONSIBLE), "Responsible" (mine, nobody, or one

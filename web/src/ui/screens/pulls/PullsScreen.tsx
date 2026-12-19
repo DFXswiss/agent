@@ -1,6 +1,7 @@
 // The landing page "Pull requests" of a workgroup (KOR-48, ADR-084 sections 1-3, 06-web.md section 5.6), a calm page
-// (rule E-70, ADR-796, calm pages WP-6) in the DFX Work design (the prototype's `pullsPage`): `/o/:org/pulls` (the
-// default workgroup) and `/o/:org/w/:wg/pulls`. What a person sees who opens "Pull requests":
+// (rule E-70, ADR-796, calm pages WP-6) in the DFX Work design (the prototype's `pullsPage`): `/o/:org/w/:wg/pulls`, a
+// secondary page of the one entry "Pull Requests" whose landing page `/o/:org/pulls` links the default workgroup's
+// (ADR-1516 section 5). What a person sees who opens it:
 //
 // - the head "Pull requests" with, for users who may write in the workgroup, the primary control "Link a pull
 //   request", which opens the form (`LinkForm`: the address and the task, chosen with a search over the titles) in a

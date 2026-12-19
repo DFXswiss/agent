@@ -26,13 +26,13 @@
           "release": { "type": "boolean" },
           "created_at": {
             "anyOf": [
-              { "type": "string", "format": "date-time" },
+              { "$ref": "../common.json#/$defs/time" },
               { "type": "null" }
             ]
           },
           "updated_at": {
             "anyOf": [
-              { "type": "string", "format": "date-time" },
+              { "$ref": "../common.json#/$defs/time" },
               { "type": "null" }
             ]
           },

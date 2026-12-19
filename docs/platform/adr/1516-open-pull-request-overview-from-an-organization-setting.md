@@ -2,10 +2,13 @@
 
 Status: Proposed (2026-12-17); amends [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) sections 1 and 7 narrowly.
 Amended 2026-12-18 by the owner's decision on release #1560 (finding B2): section 4 keeps no exception; the page is a calm page under C2, C3, C14 and E-61 like every other.
+Amended 2026-12-19 by the owner's decision on one entry "Pull Requests" (#1828): sections 5 and 6 move the page to `/o/:org/pulls`, add one repository's open pull requests and the filter by responsible person.
 
 - [KONZEPT](../KONZEPT.md): [E-58](../KONZEPT.md#e-58), [E-61](../KONZEPT.md#e-61), [E-66](../KONZEPT.md#e-66), [E-70](../KONZEPT.md#e-70), [E-83](../KONZEPT.md#e-83), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
-- Summary: A calm page `/o/:org/open-pulls` opens with its heading, two figures of the hub and the first ten rows of a table with the columns "Repository" and "Open PRs"; the sub-page `/o/:org/open-pulls/all` shows every row.
+- Summary: A calm page `/o/:org/pulls`, the landing page of the one entry "Pull Requests" (until section 5 `/o/:org/open-pulls`), opens with its heading, two figures of the hub and the first ten rows of a table with the columns "Organization", "Repository" and "Open PRs".
+  The sub-page `/o/:org/pulls/repos` shows every row, and each repository opens its open pull requests at `/o/:org/pulls/repos/:owner/:name`.
+  A filter by responsible person narrows the counts and the lists to one person's pull requests (section 6).
   Its rows are the repositories of an organization's setting, which admins edit at `/o/:org/settings/pull-overview`; the hub's pull reader of ADR-1137 also reads them.
   A count is every pull request GitHub lists as open, and a dash where the hub holds no current read.
 
@@ -76,7 +79,7 @@ The owner's decision of 2026-12-18 on release #1560 (finding B2) replaces the pa
 
 This section as the owner's decision of 2026-12-18 amends it; until then it held exceptions to C2, C3, C14 and E-61, which are withdrawn.
 
-- The landing page `/o/:org/open-pulls` (category "Tasks", after "Repositories") is built from the calm building blocks and keeps every criterion of [06-web.md section 12.3c](../spec/06-web.md#123c-calm-pages).
+- The landing page `/o/:org/open-pulls` (category "Tasks", after "Repositories"; since section 5 `/o/:org/pulls`, the entry "Pull Requests") is built from the calm building blocks and keeps every criterion of [06-web.md section 12.3c](../spec/06-web.md#123c-calm-pages).
 - It opens with its heading "Open pull requests", one sentence that says what the count counts, and its summary (C14): the figures "Open pull requests" (`total` of section 3, a dash while it is null) and "Repositories without a current count" (`uncounted`).
 - Below the summary stand the first ten repositories of the setting, in its order, in one `ResponsiveTable` with the columns "Organization", "Repository" and "Open PRs" (C3).
 - The columns "Organization" and "Repository" are the hub's `owner/name` split at its first slash for display only, in the casing the hub answers; the count stands at the end of its row.

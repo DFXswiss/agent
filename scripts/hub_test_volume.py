@@ -173,7 +173,7 @@ sessions of another organization; the shared subscriptions get none, so "Who use
 glance, so its head shows ten and its full list `/o/:org/t/:task/pulls` a hundred.
 `pull_overview`: the repositories of the org's setting of the open pull request overview (ADR-1516), the most it may
 hold (`agent_hub.pulls.overview.MAX_REPOS`), so its landing page shows ten rows with "Show all" and its sub-page
-`/o/:org/open-pulls/all` all of them; the first is the core repository of `core_pulls`.
+`/o/:org/pulls/repos` all of them; the first is the core repository of `core_pulls`.
 `children`: the children of the big task, made an epic (work management, WM-08): the hub's bound of children per parent,
 so the tab "Details" shows ten of them and the full list `/o/:org/t/:task/children` all, in more than one page."""
 FLEET_ONLINE = 3
