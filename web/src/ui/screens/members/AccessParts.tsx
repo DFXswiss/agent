@@ -5,11 +5,13 @@
 // - `useAccess`: reads on entry, when the membership log changes, after a reconnect, when the page is shown again and
 //   every `REFRESH_MS` while it is visible (`useFreshReload`), and every `COUNTING_MS` while the hub's job counts the
 //   totals; a failed read shows its failure, never an earlier read as if it were current.
-// - `AccessSummary`: the hub's totals as its job counted them - the accounts and roles, the permanent access as one
-//   number with its split into sign-in passkeys (a disc) and agent pairings (a square), a legend in words and an
-//   `aria-hidden` bar of theme tokens, the valid browser sessions apart, the inactive items apart, the organization's
-//   devices apart with the link to the devices page -, the time of the count (relative, the exact time on request),
-//   "counting" before the first count and while a newer one runs, and "stale" for a count older than `STALE_MS`.
+// - `AccessSummary`: the hub's totals as its job counted them, built from the calm blocks (C14, C6): `ReadState` for
+//   loading and a failure, `Overview` with five figures - accounts (the roles as its hint), permanent access, sign-in
+//   passkeys (a disc), agent pairings (a square), valid browser sessions - and, closed until asked for (its
+//   remainder), the split of the permanent access as an `aria-hidden` bar of theme tokens with its legend, the inactive
+//   items, the organization's devices with the link to the devices page and why other members' times are private;
+//   then the time of the count (relative, the exact time on request) and the hub's `counting` while a count runs. The
+//   client decides no state of its own: whether the totals are current is the hub's `counting`.
 // - `accessColumns`: the hub's figures of each person as columns of the member table (passkeys, agent pairings,
 //   permanent, sessions); a member the hub did not send (a cut list) shows "–", a disabled account says so.
 // - `AccessDetail`: the disclosure of a row (`Disclosure`, keyboard and screen reader): registration where the hub
@@ -26,6 +28,7 @@ import {
   type AccessCounts,
   type AccessOverview,
   type AccessPasskey,
+  type AccessTotals,
   loadAccess,
   type MemberAccessInfo,
 } from '../../../core/org/access';
@@ -37,13 +40,12 @@ import { Card } from '../../calm/Card';
 import { Disclosure } from '../../calm/Disclosure';
 import { TimeLabel } from '../../calm/TimeLabel';
 import type { Column } from '../../calm/ResponsiveTable';
-import { useReason } from '../../settings/sections/github/reason';
+import { type Figure, Overview } from '../../calm/Overview';
+import { ReadState } from '../../calm/ReadState';
 
-/** How often a visible page reads the access again, how soon while the hub's job counts the totals, and when a count
- *  counts as stale. */
+/** How often a visible page reads the access again, and how soon while the hub's job counts the totals. */
 export const REFRESH_MS = 60_000;
 export const COUNTING_MS = 5_000;
-export const STALE_MS = 3 * REFRESH_MS;
 
 export interface AccessRead {
   /** Null while the first read runs, after a failure and for a reader who is no admin. */
@@ -114,7 +116,6 @@ export function AccessMark({ kind }: { readonly kind: 'passkey' | 'agent' }) {
 }
 
 const QUIET = 'text-sm text-gray-600';
-const NUMBER = 'text-3xl font-semibold tabular-nums leading-tight text-gray-900';
 const SPLIT_SEGMENTS = 24;
 
 /** The split bar: as many segments of each kind as their share of `SPLIT_SEGMENTS`, at least one per kind that has any. */
@@ -137,24 +138,63 @@ function SplitBar({ passkeys, agents }: Pick<AccessCounts, 'passkeys' | 'agents'
   );
 }
 
-function StateLine({ read }: { readonly read: AccessRead }) {
+/** The split of the permanent access, its legend in words (no count: the figures above give them), the inactive items,
+ *  the organization's devices with the way to their details and why other members' times are private: the summary's
+ *  detail, closed until asked for (C6). */
+function SummaryDetail({ org, totals }: { readonly org: string; readonly totals: AccessTotals }) {
   const { t } = useI18n();
-  const reason = useReason();
-  if (read.error !== null)
-    return (
-      <div className="flex flex-wrap items-center gap-2 px-4 py-3" role="alert" data-testid="members.accounts.failed">
-        <p className="text-sm text-red-800" data-code={read.error}>
-          {t('members.accounts.failed', { reason: reason(read.error) })}
-        </p>
-        <button type="button" className="min-h-11 text-sm text-blue-800 underline" onClick={read.reload}>
-          {t('members.accounts.retry')}
-        </button>
-      </div>
-    );
+  const plural = useCountText();
+  const { access, inactive, devices } = totals;
+  const inactiveParts = [
+    ...(inactive.passkeys > 0 ? [plural('members.accounts.inactive.passkeys', inactive.passkeys)] : []),
+    ...(inactive.agents > 0 ? [plural('members.accounts.inactive.agents', inactive.agents)] : []),
+  ];
   return (
-    <p className={`px-4 py-3 ${QUIET}`} role="status" data-testid="members.accounts.loading">
-      {t('members.accounts.loading')}
-    </p>
+    <div className="flex min-w-0 flex-col gap-3" data-testid="members.accounts.detail">
+      <div className="flex min-w-0 flex-col gap-2" data-testid="members.accounts.split">
+        <div className="flex flex-wrap justify-between gap-2 text-sm">
+          <span className="inline-flex items-center gap-2" data-testid="members.accounts.split.passkeys">
+            <AccessMark kind="passkey" />
+            {t('members.accounts.column.passkeys')}
+          </span>
+          <span className="inline-flex items-center gap-2" data-testid="members.accounts.split.agents">
+            <AccessMark kind="agent" />
+            {t('members.accounts.column.agents')}
+          </span>
+        </div>
+        <SplitBar passkeys={access.passkeys} agents={access.agents} />
+      </div>
+      <p className={QUIET} data-testid="members.accounts.inactive">
+        {inactiveParts.length === 0
+          ? t('members.accounts.inactive.none')
+          : t('members.accounts.inactive', { list: inactiveParts.join(', ') })}
+      </p>
+      <p className={`flex flex-wrap items-center gap-x-3 ${QUIET}`} data-testid="members.accounts.devices">
+        <span>
+          {t('members.accounts.devices', {
+            platform: plural('members.accounts.devices.platform', devices.platform),
+            org: plural('members.accounts.devices.org', devices.org),
+          })}
+        </span>
+        <Link
+          className="inline-flex min-h-11 items-center text-blue-800 underline"
+          to={`/o/${encodeURIComponent(org)}/devices`}
+        >
+          {t('members.accounts.devices.link')}
+        </Link>
+      </p>
+      <p className={QUIET}>{t('members.accounts.restricted.note')}</p>
+    </div>
+  );
+}
+
+/** A figure's number with the mark of its kind (decorative; the label names the kind). */
+function Marked({ kind, value }: { readonly kind: 'passkey' | 'agent'; readonly value: string }) {
+  return (
+    <span className="inline-flex items-center gap-2">
+      <AccessMark kind={kind} />
+      {value}
+    </span>
   );
 }
 
@@ -172,100 +212,71 @@ export function AccessSummary({
   const plural = useCountText();
   if (read.error === 'not_found') return null;
   const value = read.value;
-  if (value === null)
-    return (
-      <Card title={t('members.accounts.title')} testId="members.accounts">
-        <StateLine read={read} />
-      </Card>
-    );
-  const totals = value.totals;
-  if (totals === null)
-    return (
-      <Card title={t('members.accounts.title')} testId="members.accounts">
-        <p className={`px-4 py-3 ${QUIET}`} role="status" data-testid="members.accounts.counting">
-          {t('members.accounts.counting')}
-        </p>
-      </Card>
-    );
-  const { accounts, access, inactive, devices } = totals;
-  const asOf = parseTime(totals.asOf);
-  const stale = now - asOf > STALE_MS;
-  const meta = t('members.accounts.meta', {
-    accounts: plural('members.accounts.count', accounts.total),
-    admins: plural('members.accounts.admins', accounts.admins),
-    members: plural('members.accounts.members', accounts.members),
-  });
-  const inactiveParts = [
-    ...(inactive.passkeys > 0 ? [plural('members.accounts.inactive.passkeys', inactive.passkeys)] : []),
-    ...(inactive.agents > 0 ? [plural('members.accounts.inactive.agents', inactive.agents)] : []),
-  ];
+  const totals = value?.totals ?? null;
+  const number = (figure: number) => formatNumber(figure, locale);
+  const figures: Figure[] =
+    totals === null
+      ? []
+      : [
+          {
+            id: 'accounts',
+            label: t('members.accounts.figure.accounts'),
+            value: number(totals.accounts.total),
+            hint: t('members.accounts.roles', {
+              admins: plural('members.accounts.admins', totals.accounts.admins),
+              members: plural('members.accounts.members', totals.accounts.members),
+            }),
+          },
+          { id: 'permanent', label: t('members.accounts.permanent'), value: number(totals.access.permanent) },
+          {
+            id: 'passkeys',
+            label: t('members.accounts.column.passkeys'),
+            value: <Marked kind="passkey" value={number(totals.access.passkeys)} />,
+          },
+          {
+            id: 'agents',
+            label: t('members.accounts.column.agents'),
+            value: <Marked kind="agent" value={number(totals.access.agents)} />,
+          },
+          { id: 'sessions', label: t('members.accounts.sessions'), value: number(totals.access.sessions) },
+        ];
   return (
     <Card title={t('members.accounts.title')} testId="members.accounts">
-      <div className="flex min-w-0 flex-col gap-4 p-4">
-        <p className={QUIET} data-testid="members.accounts.meta">
-          {meta}
-        </p>
-        <div className="grid min-w-0 grid-cols-2 items-center gap-4 rounded-xl bg-gray-50 p-4 md:grid-cols-[auto_1fr_auto] md:gap-6">
-          <div data-testid="members.accounts.permanent">
-            <div className={NUMBER}>{formatNumber(access.permanent, locale)}</div>
-            <div className="text-sm">{t('members.accounts.permanent')}</div>
-          </div>
-          <div
-            className="col-span-2 row-start-2 flex min-w-0 flex-col gap-2 md:col-span-1 md:row-start-auto"
-            data-testid="members.accounts.split"
-          >
-            <div className="flex flex-wrap justify-between gap-2 text-sm">
-              <span className="inline-flex items-center gap-2" data-testid="members.accounts.split.passkeys">
-                <AccessMark kind="passkey" />
-                {plural('members.accounts.passkeys', access.passkeys)}
-              </span>
-              <span className="inline-flex items-center gap-2" data-testid="members.accounts.split.agents">
-                <AccessMark kind="agent" />
-                {plural('members.accounts.agents', access.agents)}
-              </span>
-            </div>
-            <SplitBar passkeys={access.passkeys} agents={access.agents} />
-          </div>
-          <div className="border-l border-gray-200 pl-4 md:pl-6" data-testid="members.accounts.sessions">
-            <div className={NUMBER}>{formatNumber(access.sessions, locale)}</div>
-            <div className="text-sm">{t('members.accounts.sessions')}</div>
-          </div>
-        </div>
-        <p className={QUIET} data-testid="members.accounts.inactive">
-          {inactiveParts.length === 0
-            ? t('members.accounts.inactive.none')
-            : t('members.accounts.inactive', { list: inactiveParts.join(', ') })}
-        </p>
-        <p className={`flex flex-wrap items-center gap-x-3 ${QUIET}`} data-testid="members.accounts.devices">
-          <span>
-            {t('members.accounts.devices', {
-              platform: plural('members.accounts.devices.platform', devices.platform),
-              org: plural('members.accounts.devices.org', devices.org),
-            })}
-          </span>
-          <Link
-            className="inline-flex min-h-11 items-center text-blue-800 underline"
-            to={`/o/${encodeURIComponent(org)}/devices`}
-          >
-            {t('members.accounts.devices.link')}
-          </Link>
-        </p>
-        {value.truncated && (
+      <div className="flex min-w-0 flex-col gap-3 p-4">
+        <ReadState
+          read={{ answer: value, error: read.error, reload: read.reload }}
+          failed="members.accounts.failed"
+          loading="members.accounts.loading"
+          testId="members.accounts"
+        />
+        {value !== null && totals === null && (
+          <p className={QUIET} role="status" data-testid="members.accounts.counting">
+            {t('members.accounts.counting')}
+          </p>
+        )}
+        {totals !== null && (
+          <Overview
+            figures={figures}
+            remainder={{ label: t('members.accounts.more'), content: <SummaryDetail org={org} totals={totals} /> }}
+            testId="members.accounts.overview"
+          />
+        )}
+        {value?.truncated === true && (
           <p className={QUIET} data-testid="members.accounts.truncated">
             {t('members.accounts.truncated')}
           </p>
         )}
-        <p
-          className={`flex flex-wrap items-center gap-x-2 ${QUIET}`}
-          data-testid="members.accounts.as-of"
-          data-stale={String(stale)}
-          data-counting={String(value.counting)}
-        >
-          <span>{t(stale ? 'members.accounts.stale' : 'members.accounts.as-of')}</span>
-          <TimeLabel at={asOf} now={now} testId="members.accounts.as-of.time" />
-          {value.counting && <span role="status">{t('members.accounts.recounting')}</span>}
-        </p>
-        <p className={QUIET}>{t('members.accounts.restricted.note')}</p>
+        {totals !== null && (
+          <p
+            className={`flex flex-wrap items-center gap-x-2 ${QUIET}`}
+            data-testid="members.accounts.as-of"
+            data-counting={String(value!.counting)}
+          >
+            <span>{t('members.accounts.as-of')}</span>
+            <TimeLabel at={parseTime(totals.asOf)} now={now} testId="members.accounts.as-of.time" />
+            {value!.counting && <span role="status">{t('members.accounts.recounting')}</span>}
+          </p>
+        )}
       </div>
     </Card>
   );
@@ -443,6 +454,7 @@ function Entry({
 function DetailBody({ info, now }: { readonly info: MemberAccessInfo; readonly now: number }) {
   const { t } = useI18n();
   const plural = useCountText();
+  const counts = info.counts;
   const registeredRestricted = info.restricted.includes('registered_at');
   const lines: ReactNode[] = [];
   lines.push(
@@ -475,7 +487,8 @@ function DetailBody({ info, now }: { readonly info: MemberAccessInfo; readonly n
   return (
     <div className="flex min-w-0 flex-col gap-2 rounded-lg bg-gray-50 p-3" data-testid="members.accounts.detail.body">
       <p className={`flex flex-wrap gap-x-4 gap-y-1 ${QUIET}`}>{lines}</p>
-      {!info.enabled ? (
+      {/* a disabled account: the hub sends no figures (`counts` null) and no items */}
+      {counts === null ? (
         <p className={QUIET} data-testid="members.accounts.detail.disabled">
           {t('members.accounts.disabled')}
         </p>
@@ -520,7 +533,7 @@ function DetailBody({ info, now }: { readonly info: MemberAccessInfo; readonly n
           )}
           <Sessions
             passkeys={info.passkeys}
-            total={info.counts?.sessions ?? 0}
+            total={counts.sessions}
             unlisted={info.sessionsUnlisted}
             now={now}
           />

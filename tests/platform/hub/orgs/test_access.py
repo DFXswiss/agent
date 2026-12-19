@@ -448,6 +448,25 @@ def test_the_job_counts_in_steps_and_holds_the_moment_of_its_first_step(
     assert world.rows("SELECT run_at FROM hub.org_access_totals WHERE org_id = %s", org) == [(None,)]
 
 
+def test_a_page_of_disabled_accounts_reads_no_credential(world: World) -> None:
+    """A page whose members are all disabled lists them without figures and reads no passkey, session or agent."""
+    gone = world.user()
+    draft = org_with(world, (gone, "member"))
+    now = world.hub.clock()
+    execute(world, "UPDATE hub.principal SET disabled_at = %s WHERE id = %s", now, gone.id)
+    ordered = sorted([draft.founder.id, gone.id])
+    after = ordered[0] if ordered[1] == gone.id else None
+    query = "?limit=1" + ("" if after is None else f"&after={after}")
+    page = ok(draft.founder, draft.id, query)
+    (only,) = page["members"]
+    assert (only["user_id"], only["enabled"], only["counts"]) == (gone.id, False, None)
+
+
+def test_the_stored_totals_of_an_organization_nobody_asked_for_are_none_and_due(world: World) -> None:
+    with world.hub.pool.connection() as connection:
+        assert access_totals.read(connection, uuid.uuid4(), world.hub.clock()) == (None, True)
+
+
 def test_a_step_waits_for_nothing_another_process_holds(world: World) -> None:
     draft = org_with(world)
     ok(draft.founder, draft.id)

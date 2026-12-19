@@ -66,6 +66,25 @@ describe('the accounts and access of the members', () => {
       },
     ],
     ['a role that is unknown', { ...basic, members: [{ ...basic.members[0], role: 'owner' }] }],
+    ['an own mark that is no truth value', { ...basic, members: [{ ...basic.members[0], own: 'yes' }] }],
+    ['an enabled mark that is no truth value', { ...basic, members: [{ ...basic.members[0], enabled: 1 }] }],
+    [
+      'a passkey with a count that is no count',
+      { ...basic, members: [{ ...basic.members[0], passkeys: [{ ...basic.members[0]!.passkeys[0], sessions: -1 }] }] },
+    ],
+    ['passkeys that are no list',{ ...basic, members: [{ ...basic.members[0], passkeys: {} }] }],
+    ['agent pairings that are no list', { ...basic, members: [{ ...basic.members[0], agents: null }] }],
+    [
+      'a passkey with a time that is no text',
+      {
+        ...basic,
+        members: [{ ...basic.members[0], passkeys: [{ ...basic.members[0]!.passkeys[0], last_used_at: 5 }] }],
+      },
+    ],
+    [
+      'an agent pairing of a known kind with a time that is no text',
+      { ...basic, members: [{ ...basic.members[0], agents: [{ ...basic.members[0]!.agents[0], activated_at: '' }] }] },
+    ],
     ['a time that is empty', { ...basic, members: [{ ...basic.members[0], joined_at: '' }] }],
   ])('refuses an answer with %s', (_name, body) => {
     expect(accessPage(body)).toBeNull();

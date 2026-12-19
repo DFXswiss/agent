@@ -3613,12 +3613,12 @@ Both pages are calm pages (ADR-796): a landing page with the newest ten and "Sho
   An access a
   member has only because it is an admin (ADR-058) is shown as "reads as admin" and has no ungrant control.
 - Accounts and access, for admins only ([ADR-1811](../adr/1811-accounts-and-access-of-the-members.md), `GET /v1/orgs/{org}/access`): the card "Konten und Zugänge" ("Accounts and access") stands above the member card.
-  It shows the hub's totals as its job counted them: accounts and roles, the permanent access as one number split into sign-in passkeys (a disc) and agent pairings (a square), and the valid browser sessions apart.
-  The removed and inactive items, the organization's devices (with a link to §7.3) and the time of the count stand below; before the first count the card says the totals are being counted.
+  It opens with five figures of the hub's totals as its job counted them (`Overview`, C14): accounts with the roles as their hint, permanent access, sign-in passkeys (a disc), agent pairings (a square) and valid browser sessions.
+  The split of the permanent access, the removed and inactive items, the organization's devices (with a link to §7.3) and why other members' times are private stay closed until asked for (C6); the time of the count stands below, and before the first count the card says the totals are being counted.
   The member table gains the hub's columns of passkeys, agent pairings, permanent access and sessions, and each row opens the person's details: registration where the hub gives it, membership since, each numbered passkey and agent pairing with its kind and times, the valid browser sessions per passkey with the hub's count of the unlisted ones.
   The workgroups stay in the row's own column.
   Times are relative with the exact time on request; the times of another member's access are shown as "Private": the hub gives them only for the reader's own account.
-  The card reads on entry, on every change of the log, after a reconnect, when the page is shown again, every minute while it is visible and every five seconds while the totals are counted; a failed read shows its failure with "Try again", and a count older than three minutes says so.
+  The card reads on entry, on every change of the log, after a reconnect, when the page is shown again, every minute while it is visible and every five seconds while the totals are counted; a failed read shows its failure with "Reload" (`ReadState`), and while the hub counts anew the card says so (the hub's `counting`; the client decides no state of its own).
   A member who is no admin sees none of it, and the page does not ask the hub for it.
 - Volume (ADR-086 §1): the members, the open invitations and every other list of §7.1–§7.4 are windowed lists
   (§12.4: 100 rows at first, "show" adds 50, at most 200 rendered) in the order stated here (members: admins first,

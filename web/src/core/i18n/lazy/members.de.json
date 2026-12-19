@@ -101,9 +101,6 @@
   "invites.above": "{count} Einladungen darüber – anzeigen",
   "invites.more": "{count} weitere Einladungen – anzeigen",
   "accounts.title": "Konten und Zugänge",
-  "accounts.meta": "{accounts} · {admins} und {members}",
-  "accounts.count.one": "{count} Konto",
-  "accounts.count.other": "{count} Konten",
   "accounts.admins.one": "{count} Admin",
   "accounts.admins.other": "{count} Admins",
   "accounts.members.one": "{count} Mitglied",
@@ -135,10 +132,8 @@
   "accounts.devices.org.other": "{count} Organisationsgeräte",
   "accounts.devices.link": "Zu den Geräten",
   "accounts.as-of": "Gezählt",
-  "accounts.stale": "Seit einer Weile nicht gezählt, zuletzt",
   "accounts.loading": "Konten und Zugänge werden geladen…",
   "accounts.failed": "Konten und Zugänge konnten nicht geladen werden: {reason}",
-  "accounts.retry": "Erneut versuchen",
   "accounts.truncated": "Nicht jedes Mitglied ist mit seinen Zugängen aufgeführt: Die Liste wurde gekürzt.",
   "accounts.restricted.note": "Die Zeiten der Zugänge anderer Mitglieder sieht nur die Person selbst: Sie zeigen Aktivität im ganzen Konto, auch ausserhalb dieser Organisation.",
   "accounts.column.passkeys": "Passkeys",
@@ -177,5 +172,8 @@
   "accounts.session.start": "Beginn",
   "accounts.session.until": "Gültig bis",
   "accounts.counting": "Die Summen werden gezählt…",
-  "accounts.recounting": "· wird neu gezählt…"
+  "accounts.recounting": "· wird neu gezählt…",
+  "accounts.figure.accounts": "Konten",
+  "accounts.roles": "{admins} · {members}",
+  "accounts.more": "Aufteilung, entfernte Zugänge und Geräte"
 }
