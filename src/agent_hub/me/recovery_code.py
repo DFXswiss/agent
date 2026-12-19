@@ -34,6 +34,7 @@ same audit step). The `rotate_begin` row of `begin` is therefore the challenge o
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from datetime import datetime
 from typing import Annotated, Any
 
@@ -97,15 +98,21 @@ def begin(context: HubContext, user_id: uuid.UUID) -> dict[str, Any]:
     }
 
 
-def take(context: HubContext, user_id: uuid.UUID, assertion: RecoveryAssertion, now: datetime) -> Ceremony:
-    """Consume the caller's open `recovery_rotate` ceremony (one attempt per challenge; `ceremony_invalid` for any
-    other ceremony, which stays untouched)."""
+def owned_by(user_id: uuid.UUID) -> Callable[[Ceremony], None]:
+    """The check of a proof ceremony before it is consumed: it is the caller's (`ceremony_invalid` for any other one,
+    which stays untouched)."""
 
     def own(ceremony: Ceremony) -> None:
         if ceremony.user_id != user_id:
             raise HubError("ceremony_invalid")
 
-    return take_ceremony(context.pool, assertion.ceremony_id, (ROTATE,), now, own)
+    return own
+
+
+def take(context: HubContext, user_id: uuid.UUID, assertion: RecoveryAssertion, now: datetime) -> Ceremony:
+    """Consume the caller's open `recovery_rotate` ceremony (one attempt per challenge; `ceremony_invalid` for any
+    other ceremony, which stays untouched)."""
+    return take_ceremony(context.pool, assertion.ceremony_id, (ROTATE,), now, owned_by(user_id))
 
 
 def verify_assertion(

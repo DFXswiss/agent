@@ -61,6 +61,9 @@ Each item is a known difference between the two sides at `develop` d5b9c6c; it s
   Target: one requirement per step for both sides, the person's own confirmation where the step needs one.
 - G2, ADR-1528 section 2 (`relay.SESSION_REFUSED`, `PATH_OPTIONS`): the hosted orchestrator's agent tool refuses every command option that reads or writes a path, for example a file of a prompt (`task prompt --file`) or a saved attachment, log or picture (`--output`).
   Target: the same platform action with a path inside the hosted orchestrator's own workspace, without exposing the agent's keys.
+  Narrowed on 2026-12-19: the platform actions themselves reach the hosted orchestrator, because the MCP tool `run` carries the file's content in (`files`) and returns what a command wrote (`outputs`), staged in a private directory (`connector.stage`).
+  Still open: the hosted orchestrator cannot name a file of its workspace by its path (a checkout, a download) and gets a written file as base64 in the result, not as a file of its workspace, while a local agent passes and gets paths.
+  Closing that needs a reader of the workspace that never follows a link out of it and never runs as the account that holds the keys.
 - G3, ADR-1528 section 4, [ADR-320](320-hosted-orchestrator.md) section 3 and [ADR-912](912-orchestrator-reads-code-and-web-pages.md): the platform operations of the hosted orchestrator's session are limited (`profiles.model.ORCHESTRATOR_OPERATIONS`).
   Which of the refused operations a locally connected agent reaches as a platform action is not inventoried yet; each one it reaches is a gap.
 - G4, [11-agent-access.md](../spec/11-agent-access.md) section 11a still describes the limit of ADR-320 section 3, and the rows `telegram-unlink` and `telegram-disconnect` of [agent-parity.md](../agent-parity.md) still say "never the hosted orchestrator"; both texts are reconciled with ADR-1528 and this ADR when the code is.
@@ -78,7 +81,7 @@ Each item is a known difference between the two sides at `develop` d5b9c6c; it s
 - G6: closed by that guard: it fails on every route of the gate, every refused command or option of the agent tool in a session and every operation type that differs between the two sides without an open gap or a reason of section 2, and on a gap that no longer differs.
   For the handlers it is a net, not a proof: it fails on every new call of a predicate on the connection origin and every new SQL line that reads an agent's session, and the review finds the rest.
 - Merge controls: the hub already decided the merge requests, grants, managers and the freeze for the hosted orchestrator as for its user (ADR-1528), while the agent tool in a session refused them; the tool now leaves them to the hub, which still refuses an agent acting as a session.
-- Open: G1 (one requirement per step for both sides, waiting for the owner's choice of the confirmation), G2 (the staged file transport, its own change), G5 and G7.
+- Open: G1 (one requirement per step for both sides, waiting for the owner's choice of the confirmation), G2 (narrowed by the staged file transport: a path of the hosted orchestrator's workspace and outputs as files of it, section 4), G5 and G7.
 - G4: closed: section 11a of `11-agent-access.md` and the rows `telegram-unlink` and `telegram-disconnect` of `agent-parity.md` describe the built code.
 
 ## Consequences

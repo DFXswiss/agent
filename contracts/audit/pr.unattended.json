@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/audit/pr.unattended.json",
   "title": "audit detail pr.unattended",
-  "description": "detail of audit rows with action pr.unattended (ADR-1517): an open pull request of a core repository whose responsible task had no working session and no person-wait got an order of the hub - a notice to the task's newest main session (notice), a new main session of the task (start), or, once per head, the record that the session the hub started ended again without a new head (gave_up), with the hub as actor; or the device of the session reported the notice of an order delivered (delivered), with the device as actor; the hub's row of the pull request (hub.core_pull) and its number; target the task. Metadata only (02-data-model.md section 2.9); every value is flat.",
+  "description": "detail of audit rows with action pr.unattended (ADR-1517): an open pull request of a core repository whose responsible task had no working session and no person-wait got an order of the hub - a notice to the task's newest main session (notice), a new main session of the task (start), or, once per head, the record that the session the hub started ended again without a new head (gave_up), with the hub as actor; or the device of the session reported the notice of an order delivered (delivered), with the device as actor; or, once per head, the count of a pull request the guard leaves alone because it waits for a named person (waits) or has no responsible task (no_task), with the hub as actor (amendment of 2026-12-19); the hub's row of the pull request (hub.core_pull) and its number; target the task, or the pull request's row (target kind core_pull) for no_task. Metadata only (02-data-model.md section 2.9); every value is flat.",
   "type": "object",
   "properties": {
     "pull_id": {
@@ -19,7 +19,9 @@
         "notice",
         "start",
         "gave_up",
-        "delivered"
+        "delivered",
+        "waits",
+        "no_task"
       ]
     }
   },
