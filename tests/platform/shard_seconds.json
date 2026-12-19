@@ -1924,6 +1924,7 @@
   "tool/test_sprints.py": 0.1,
   "tool/test_stalled.py": 11.7,
   "tool/test_starts.py": 10.7,
+  "tool/test_step_confirmation.py": 0.5,
   "tool/test_subhistory.py": 22.2,
   "tool/test_subhours.py": 9.6,
   "tool/test_subscriptions.py": 30.1,
