@@ -114,6 +114,7 @@ def gap_detail(gap: str) -> str:
     """The detail of ``specific`` for an attack with a coverage gap."""
     return f"{gap}: no faithful counterpart for the program; needs a decision of the test plan's maintainers"
 
+
 Seal = Callable[[str, str, str], tuple[str, str, str]]
 """``(boot_key, session_id, relay) -> (grant_id, sealed, token)``: a test grant of the family's wire for the session,
 sealed to the guest's boot key (the harness uses the runner's ``agent_runner.relay.grants.issue``)."""
