@@ -295,9 +295,9 @@ def place(
             expires,
         ),
     )
-    connection.execute(
-        "UPDATE hub.work_start SET target = %s, memory_mib = %s, reason = NULL WHERE seq = %s",
-        (target, memory_mib, work_start),
+    connection.execute(  # the grant of a live attempt lives one attempt lease (`source_gone`)
+        "UPDATE hub.work_start SET target = %s, memory_mib = %s, reason = NULL, expires_at = %s WHERE seq = %s",
+        (target, memory_mib, expires, work_start),
     )
     return Attempt(
         attempt_id,
@@ -412,15 +412,18 @@ def ended_outcome(connection: Connection, work_start: int, now: datetime) -> dic
     }
 
 
-def failed_attempts(connection: Connection, work_start: int) -> int:
-    """How many attempts of the ticket ended before their start (refused, lost or not transferred in time); at
-    `RUN_ATTEMPTS` the ticket ends (module docstring). One statement over the ticket's attempts."""
+def failed_attempts(connection: Connection, work_start: int) -> tuple[int, datetime | None]:
+    """How many attempts of the ticket ended before their start (refused, lost or not transferred in time) - at
+    `RUN_ATTEMPTS` the ticket ends (module docstring) - and when its newest attempt ended, None without one: the
+    backstop of a waiting ticket counts from there, as the source's own queue bound does (logic-a at 7513538). One
+    statement over the ticket's attempts (`run_placement_ticket`)."""
     row = connection.execute(
-        "SELECT count(*) FROM hub.run_placement WHERE work_start = %s AND state IN ('refused', 'lost')"
-        " AND started_at IS NULL",
+        "SELECT count(*) FILTER (WHERE state IN ('refused', 'lost') AND started_at IS NULL), max(ended_at)"
+        " FROM hub.run_placement WHERE work_start = %s",
         (work_start,),
     ).fetchone()
-    return 0 if row is None else int(row[0])
+    assert row is not None  # an aggregate answers one row
+    return int(row[0]), row[1]
 
 
 # -- the attempt's devices -------------------------------------------------------------------------------------------
@@ -529,36 +532,38 @@ def report(  # noqa: PLR0911 - each event, and an attempt past its transfer wind
     return {"state": "ended", "go": False, "keep_until": format_time(now + RESULT_KEEP)}
 
 
-SOURCE_SESSION_LIVE = ("working", "idle", "prompt_delivering", "resuming")
-"""The session states in which its run's attempt goes on: `agent_hub.capacity.starts.LIVE`, in which a work start of
-the session is judged (a test keeps the two equal)."""
+SESSION_ENDED = ("stopping", "stopped", "failed")
+"""The session states in which its placed run ends (`source_gone`, and the run tickets of
+`agent_hub.capacity.starts.dispatch`): only a session that ends. A session that is suspended for being idle, resumes or
+gets a new sandbox keeps its run, as a run on its own device went on before placed runs (logic-a at 7513538)."""
 SOURCE_GONE = "source_gone"
 """The reason of an attempt ended before its start because its source no longer holds its ticket."""
 
 
 def source_gone(connection: Connection, found: Attempt, now: datetime) -> str | None:
     """Why the source no longer holds the live attempt `found`, None while it does: the hub, not a device, ends an
-    attempt whose source is gone (rule E-76, logic-b at bfc7414). Its task `closed` (`task_closed`), its session in no
-    state of `SOURCE_SESSION_LIVE` (`session_ended`), its operation no longer accepted or executing
-    (`operation_ended`); before the start also its ticket closed or its grant lapsed (`source_gone`: the source renews
-    it with every poll, also while it streams the workspace, `agent_runner.runplace.source`, so a lapsed grant means a
-    source that stopped asking; `lapsed` grants the hub's own time away). One statement over primary keys."""
+    attempt whose source is gone (rule E-76, logic-b at bfc7414). Its task `closed` (`task_closed`), its session ending
+    or ended (`SESSION_ENDED`, `session_ended`), its operation no longer accepted or executing (`operation_ended`);
+    before the start also its ticket's grant lapsed (`source_gone`: the source renews the grant of a live attempt for
+    one attempt lease with every ask, also while it streams the workspace, `agent_hub.capacity.starts._placed_run` and
+    `agent_runner.runplace.source`, so a source has the same time as a target before it counts as silent, and `lapsed`
+    grants the hub's own time away). One statement over primary keys; the ticket, its session and its task are there
+    by foreign keys, an operation that is not (no foreign key) counts as ended."""
     row = connection.execute(
-        "SELECT w.closed_at, w.expires_at, s.state, t.state, o.state FROM hub.work_start w"
+        "SELECT w.expires_at, s.state, t.state, o.state FROM hub.work_start w"
         " JOIN hub.session s ON s.id = w.session_id JOIN hub.task t ON t.id = s.task_id"
-        " JOIN hub.operation o ON o.id = %s WHERE w.seq = %s",
+        " LEFT JOIN hub.operation o ON o.id = %s WHERE w.seq = %s",
         (found.operation_id, found.work_start),
     ).fetchone()
-    if row is None:
-        return "operation_ended"
-    closed, expires, session_state, task_state, operation_state = row
+    assert row is not None  # the attempt's ticket by its foreign key, the ticket's session and task by theirs
+    expires, session_state, task_state, operation_state = row
     if task_state == "closed":
         return "task_closed"
-    if session_state not in SOURCE_SESSION_LIVE:
+    if session_state in SESSION_ENDED:
         return "session_ended"
     if operation_state not in LIVE_OPERATION:
         return "operation_ended"
-    if found.state != "running" and (closed is not None or lapsed(expires, now)):
+    if found.state != "running" and lapsed(expires, now):
         return SOURCE_GONE
     return None
 

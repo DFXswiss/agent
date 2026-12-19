@@ -242,7 +242,7 @@ def _directly(
         answers["stream end opened (admitted)"].append(found.state)
         started = time.perf_counter()
         with hub.pool.connection() as connection, connection.transaction():
-            count = store.failed_attempts(connection, found.work_start)
+            count, _last_ended = store.failed_attempts(connection, found.work_start)
         figures["run attempts counted"].append(time.perf_counter() - started)
         answers["run attempts counted"].append(str(count))
 
@@ -325,6 +325,17 @@ def _measure(
             figures[f"run report {name}"].append(hub_time.seconds[-1])
             answers[f"run report {name}"].append(str(response.json()["state"]))
     _meeting(desk, fleet=fleet, devices=devices, figures=figures, answers=answers, mains=mains, poll=poll)
+    _gone_reports(
+        desk,
+        fleet=fleet,
+        hub_time=hub_time,
+        devices=devices,
+        figures=figures,
+        answers=answers,
+        mains=mains,
+        operations=operations,
+        poll=poll,
+    )
     with hub.pool.connection() as connection, connection.transaction():
         connection.execute(_PLATFORM)
 
@@ -364,6 +375,82 @@ def _measure(
     )
     assert set(answers["run admission, ineligible"]) == {"ineligible"}, answers
     _occupancy(desk, figures=figures, answers=answers)
+
+
+_GONE = {
+    # each reason of `store.source_gone`: what makes the source gone, read before (the value to set back) and set back
+    "operation": (
+        "SELECT state FROM hub.operation WHERE id = %(op)s",
+        "UPDATE hub.operation SET state = 'succeeded' WHERE id = %(op)s",
+        "UPDATE hub.operation SET state = %(was)s WHERE id = %(op)s",
+    ),
+    "session": (
+        "SELECT state FROM hub.session WHERE id = %(session)s",
+        "UPDATE hub.session SET state = 'stopping' WHERE id = %(session)s",
+        "UPDATE hub.session SET state = %(was)s WHERE id = %(session)s",
+    ),
+    "task": (
+        "SELECT t.state FROM hub.task t JOIN hub.session s ON s.task_id = t.id WHERE s.id = %(session)s",
+        "UPDATE hub.task SET state = 'closed', closed_at = %(now)s"
+        " WHERE id = (SELECT task_id FROM hub.session WHERE id = %(session)s)",
+        "UPDATE hub.task SET state = %(was)s, closed_at = NULL"
+        " WHERE id = (SELECT task_id FROM hub.session WHERE id = %(session)s)",
+    ),
+    "grant": (
+        "SELECT 1",
+        "UPDATE hub.work_start SET expires_at = %(now)s - interval '1 second'"
+        " WHERE seq = (SELECT work_start FROM hub.run_placement WHERE id = %(placement)s)",
+        "SELECT %(was)s",
+    ),
+}
+"""The four ways a source is gone (`agent_hub.runplace.store.source_gone`) as the test makes and undoes them."""
+
+
+def _gone_reports(
+    desk: Desk,
+    *,
+    fleet: Fleet,
+    hub_time: HubTime,
+    devices: dict[str, Any],
+    figures: dict[str, list[float]],
+    answers: dict[str, list[str]],
+    mains: list[str],
+    operations: dict[str, str],
+    poll: Callable[[str, int], dict[str, Any]],
+) -> None:
+    """`run report, source gone`: a report of the target that finds its source gone and ends the attempt (`_gone`: the
+    attempt's end and its ticket's write), measured whole at the hub `TRIES` times, the four reasons in turn - an ended
+    operation, a session out of its live states, a closed task, a lapsed grant (logic-b at bfc7414). The admission's
+    sessions take part again under new tickets; the test makes each reason and sets it back, unmeasured."""
+    hub = desk.hub
+    name = "run report, source gone"
+    figures[name], answers[name] = [], []
+    kinds = tuple(_GONE)
+    for index in range(TRIES):
+        hub.clock.advance(4)
+        for device in devices.values():
+            desk.online(device, ROOMY)
+        main = mains[index]
+        answer = poll(main, 7000 + index)
+        assert answer["state"] == "placed", answer
+        target = fleet.client(devices[answer["device_id"]])
+        pid = answer["placement_id"]
+        target.post(REPORT, json={"placement_id": pid, "event": "accepted"})
+        read, make, undo = _GONE[kinds[index % len(kinds)]]
+        params: dict[str, Any] = {"session": main, "op": operations[main], "now": hub.clock(), "placement": pid}
+        with hub.pool.connection() as connection, connection.transaction():
+            was = connection.execute(read, params).fetchone()
+            assert was is not None
+            connection.execute(make, params)
+        before = len(hub_time.seconds)
+        response = target.post(REPORT, json={"placement_id": pid, "event": "alive"})
+        assert response.status_code == 200, response.text
+        assert len(hub_time.seconds) == before + 1
+        figures[name].append(hub_time.seconds[-1])
+        answers[name].append(str(response.json()["state"]))
+        with hub.pool.connection() as connection, connection.transaction():
+            connection.execute(undo, {**params, "was": was[0]})
+    assert set(answers[name]) == {"cancelled"}, answers[name]
 
 
 def _meeting(

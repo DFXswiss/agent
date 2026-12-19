@@ -456,7 +456,9 @@ def _dispatch_run(  # noqa: PLR0911 - closed, duplicate, placed, waiting and end
     )
     if retry > now:
         return {"state": "unplaced", "reason": judged or PENDING}
-    failed = runplace.failed_attempts(db, seq)
+    failed, last_ended = runplace.failed_attempts(db, seq)
+    # the backstop counts a wait without an attempt: from the end of the ticket's last attempt (logic-a at 7513538)
+    waiting_since = created if last_ended is None else max(created, last_ended)
     if failed >= runplace.RUN_ATTEMPTS:  # the hub decides how often a run is tried (rule E-76)
         return _end(db, seq, REFUSED, attempts(disk_need, req.cpus, failed), now)
     ahead = db.execute(
@@ -472,8 +474,8 @@ def _dispatch_run(  # noqa: PLR0911 - closed, duplicate, placed, waiting and end
         return placed
     if result == IMPOSSIBLE:
         return _end(db, seq, reason, impossible(None, disk_need, req.cpus), now)
-    if reason in BOUNDED and now - created >= BACKSTOP:
-        return _end(db, seq, reason, waited(None, disk_need, req.cpus, now - created, reason), now)
+    if reason in BOUNDED and now - waiting_since >= BACKSTOP:
+        return _end(db, seq, reason, waited(None, disk_need, req.cpus, now - waiting_since, reason), now)
     db.execute("UPDATE hub.work_start SET retry_at=%s,reason=%s WHERE seq=%s", (now + RETRY, reason, seq))
     return {"state": "unplaced", "reason": reason}
 
@@ -482,11 +484,13 @@ def _placed_run(db: room.Connection, seq: int, now: datetime, *, closed: bool) -
     """The answer of a run ticket whose start is placed (on any device, the caller's own included): its live attempt
     (settled at `now`: a lease that ran out, or a transfer that did not finish in `runplace.TRANSFER_WINDOW`, ends it,
     `runplace.settle`), or, once the ticket closed, the attempt that started. None: no attempt lives, so the ticket is
-    judged (or answered `closed`) as any other."""
+    judged (or answered `closed`) as any other. The ask renews the grant of a live attempt for one attempt lease, the
+    time a target has as well: until it lapses the target stays booked, and the hub takes the source for gone only
+    after it (`runplace.source_gone`)."""
     if not closed:
         attempt = runplace.live(db, seq)
         if attempt is not None and runplace.settle(db, attempt, now) is not None:
-            db.execute("UPDATE hub.work_start SET expires_at=%s WHERE seq=%s", (now + LEASE, seq))
+            db.execute("UPDATE hub.work_start SET expires_at=%s WHERE seq=%s", (now + runplace.ATTEMPT_LEASE, seq))
             return runplace.answer(attempt)
     return runplace.ended_outcome(db, seq, now)
 
@@ -618,7 +622,11 @@ def dispatch(
         return _close(db, key, now, operation=req.operation_id)
     task, session = _lock_owner(db, device, req, task_id)
     _task_id, state, task_state, _depth, _moved, _held = session
-    if (req.kind in ("work", "run") and state not in LIVE) or task_state == "closed":
+    if (
+        (req.kind == "work" and state not in LIVE)
+        or (req.kind == "run" and state in runplace.SESSION_ENDED)  # a suspended session keeps its run
+        or task_state == "closed"
+    ):
         return _close(db, key, now, operation=req.operation_id)
     if req.kind == "run":
         return _dispatch_run(db, device, req, now, online, task=task, key=key)

@@ -398,6 +398,33 @@ def test_the_source_keeps_its_ticket_while_the_workspace_streams(tmp_path: Path)
     assert all(body.get("ticket") == hub.sent[0][1]["ticket"] for _path, body in hub.sent)
 
 
+def test_the_hubs_end_of_the_ticket_during_a_transfer_ends_the_run_with_its_message(tmp_path: Path) -> None:
+    """The attempt ended while the workspace streamed and the hub ended the ticket (`impossible`, its attempts used
+    up): the ask that keeps the ticket gets that answer, and the run ends with the hub's message, not a generic close
+    (logic-a at 7513538)."""
+    final = {"state": "impossible", "reason": "wait", "message": "The test run could not be started on 5 devices."}
+    hub = Hub([placed("accepted"), final])
+    two_polls = asyncio.Event()
+
+    class Slow(End):
+        async def recv(self) -> bytes | str:
+            await two_polls.wait()
+            return await super().recv()
+
+    async def counting(path: str, body: Mapping[str, Any]) -> Mapping[str, Any]:
+        answer = await Hub.post(hub, path, body)
+        if hub.actions().count("poll") >= 2:
+            two_polls.set()
+        return answer
+
+    made, _logs = make(hub, connect=streams(Slow([stream.STORED])), keep_sleep=lambda _s: asyncio.sleep(0.001))
+    made.post = counting
+    with pytest.raises(OperationFailed) as failed:
+        go(made, exported(tmp_path))
+    assert (failed.value.code, failed.value.retryable) == ("workvm_unavailable", True)
+    assert failed.value.message == final["message"]
+
+
 def test_a_run_that_fails_after_its_placement_ends_its_attempt_and_its_ticket(tmp_path: Path) -> None:
     """A refusal of the hub, an empty export or a broken transfer ends the run: its live attempt is cancelled and its
     ticket closed, so no target keeps a VM for a run nobody follows (logic-b at 858711e)."""

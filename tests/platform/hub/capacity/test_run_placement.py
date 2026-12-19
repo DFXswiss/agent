@@ -695,8 +695,59 @@ def test_heartbeats_keep_the_hub_serving_while_a_source_waits_in_its_stream(beat
     store.started()
 
 
-def test_the_source_session_states_are_those_in_which_a_work_start_is_judged() -> None:
-    assert store.SOURCE_SESSION_LIVE == starts.LIVE
+@pytest.mark.parametrize("state", ["suspended", "vm_assigning", "agent_starting"])
+def test_a_suspended_or_resuming_session_keeps_its_placed_run(scene: Moves, state: str) -> None:
+    """A session the runner suspends for being idle (or that resumes into a new sandbox) while its test run executes
+    keeps the run, as a run on its own device went on before (logic-a at 7513538): the target's reports go on, the
+    source's poll is answered, and the result is kept; only a session that ends (`store.SESSION_ENDED`) ends it."""
+    _, session = scene.task(state="working")
+    op = operation(scene, session)
+    answer = poll(scene, session, op).json()
+    target = scene.fleet.client(_target_of(scene, answer))
+    pid = answer["placement_id"]
+    target.post(REPORT, json={"placement_id": pid, "event": "accepted"})
+    assert target.post(REPORT, json={"placement_id": pid, "event": "started", "token": "c" * 32}).json()["go"]
+    scene.desk.execute("UPDATE hub.session SET state = %s WHERE id = %s", state, session)
+    assert target.post(REPORT, json={"placement_id": pid, "event": "alive"}).json() == {"state": "running", "go": False}
+    assert poll(scene, session, op).json()["placement_state"] == "running"
+    ended = target.post(REPORT, json={"placement_id": pid, "event": "ended", "outcome": "passed"}).json()
+    assert (ended["state"], "keep_until" in ended) == ("ended", True)
+    assert attempts(scene, session) == [(answer["device_id"], "ended", None)]
+
+
+def test_the_grant_of_a_live_attempt_lives_one_attempt_lease(scene: Moves) -> None:
+    """The source's grant of a live attempt is renewed for one attempt lease by every ask, the time a target has
+    (logic-a at 7513538): one slow request of the source neither frees the target's booking nor makes it gone."""
+    _, session = scene.task(state="working")
+    op = operation(scene, session)
+    answer = poll(scene, session, op).json()
+    grant = "SELECT w.expires_at FROM hub.work_start w JOIN hub.run_placement p ON p.work_start = w.seq WHERE p.id = %s"
+    assert scene.desk.rows(grant, answer["placement_id"]) == [(scene.now() + store.ATTEMPT_LEASE,)]
+    scene.desk.hub.clock.advance(10)
+    poll(scene, session, op)
+    assert scene.desk.rows(grant, answer["placement_id"]) == [(scene.now() + store.ATTEMPT_LEASE,)]
+
+
+def test_the_backstop_counts_a_wait_from_the_end_of_the_last_attempt(scene: Moves) -> None:
+    """An attempt that took longer than the backstop and then ended before its start leaves the ticket a whole backstop
+    to be placed again, as the source's own queue bound does (logic-a at 7513538): the hub ends it `impossible` only a
+    backstop after that attempt's end."""
+    _, session = scene.task(state="working")
+    op = operation(scene, session)
+    answer = poll(scene, session, op).json()
+    target = scene.fleet.client(_target_of(scene, answer))
+    pid = answer["placement_id"]
+    target.post(REPORT, json={"placement_id": pid, "event": "accepted"})
+    for _ in range(int(starts.BACKSTOP.total_seconds()) // 20 + 1):  # longer than the backstop, kept alive
+        scene.desk.hub.clock.advance(20)
+        poll(scene, session, op)
+        target.post(REPORT, json={"placement_id": pid, "event": "alive"})
+    target.post(REPORT, json={"placement_id": pid, "event": "refused", "reason": "full"})
+    scene.desk.execute("UPDATE hub.device SET features = array_remove(features, 'run.placed')")
+    scene.desk.hub.clock.advance(int(starts.RETRY.total_seconds()) + 1)
+    assert poll(scene, session, op).json() == {"state": "unplaced", "reason": starts.INELIGIBLE}
+    scene.desk.hub.clock.advance(int(starts.BACKSTOP.total_seconds()))
+    assert poll(scene, session, op).json()["state"] == "impossible"
 
 
 @pytest.mark.parametrize("asking", [True, False])
@@ -737,13 +788,15 @@ def test_a_source_that_stops_asking_before_the_start_loses_the_attempt_on_the_ta
 
 @pytest.mark.parametrize(
     ("ended", "started"),
-    [("session", False), ("session", True), ("operation", False), ("operation", True)],
+    [(kind, started) for kind in ("session", "task", "operation") for started in (False, True)],
 )
-def test_the_target_stops_an_attempt_whose_session_or_operation_ended(scene: Moves, ended: str, started: bool) -> None:
-    """The hub ends a live attempt whose session left its live states or whose operation ended, on the target's next
-    report, before and after the start - not a device's word (logic-b at bfc7414): the attempt ends `cancelled`, the
-    ticket closes and the target stops its VM."""
-    _, session = scene.task(state="working")
+def test_the_target_stops_an_attempt_whose_session_task_or_operation_ended(
+    scene: Moves, ended: str, started: bool
+) -> None:
+    """The hub ends a live attempt whose session left its live states, whose task closed or whose operation ended, on
+    the target's next report, before and after the start - not a device's word (logic-b at bfc7414): the attempt ends
+    `cancelled`, the ticket closes and the target stops its VM."""
+    task, session = scene.task(state="working")
     op = operation(scene, session)
     answer = poll(scene, session, op).json()
     target = scene.fleet.client(_target_of(scene, answer))
@@ -753,9 +806,11 @@ def test_the_target_stops_an_attempt_whose_session_or_operation_ended(scene: Mov
         assert target.post(REPORT, json={"placement_id": pid, "event": "started", "token": "a" * 32}).json()["go"]
     if ended == "session":
         scene.desk.execute("UPDATE hub.session SET state = 'stopping' WHERE id = %s", session)
+    elif ended == "task":
+        scene.desk.execute("UPDATE hub.task SET state = 'closed', closed_at = now() WHERE id = %s", task)
     else:
         scene.desk.execute("UPDATE hub.operation SET state = 'succeeded' WHERE id = %s", op)
-    reason = "session_ended" if ended == "session" else "operation_ended"
+    reason = {"session": "session_ended", "task": "task_closed", "operation": "operation_ended"}[ended]
     assert target.post(REPORT, json={"placement_id": pid, "event": "alive"}).json() == {
         "state": "cancelled",
         "go": False,

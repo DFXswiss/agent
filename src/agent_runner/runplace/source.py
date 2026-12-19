@@ -235,6 +235,9 @@ class Source:
             finally:
                 keeper.cancel()
                 await asyncio.gather(keeper, return_exceptions=True)
+            final = None if keeper.cancelled() or keeper.exception() is not None else keeper.result()
+            if final is not None:  # the hub ended the ticket meanwhile: its own answer ends the run (logic-a)
+                raise _impossible(final)
             await self.sleep(self.poll)
             return None
         if state == "ended":
@@ -270,26 +273,24 @@ class Source:
                     "workvm_unavailable", retryable=True, retry_after=60, message="Central VM admission unavailable."
                 ) from refused
             if answer.get("state") == "impossible":
-                waited = answer.get("reason") == "wait"
-                raise OperationFailed(
-                    "workvm_unavailable",
-                    retryable=waited,
-                    retry_after=60 if waited else None,
-                    message=str(answer.get("message") or "No device can ever hold this VM size.")[:400],
-                )
+                raise _impossible(answer)
             return answer
 
-    async def _keep_ticket(self, body: Mapping[str, Any]) -> None:
-        """Ask for the ticket every `poll` seconds while the workspace streams, its answers left to the next ask of
-        `_placed_run`: the hub renews the ticket's grant with each ask, so the target stays booked with the run's VM
-        (occupancy, bookings, one open grant per device) as long as this source holds the run, and a grant that lapses
-        tells the hub that the source is gone (`agent_hub.runplace.store.source_gone`; logic-b at bfc7414)."""
+    async def _keep_ticket(self, body: Mapping[str, Any]) -> Mapping[str, Any] | None:
+        """Ask for the ticket every `poll` seconds while the workspace streams: the hub renews the grant of the live
+        attempt with each ask, so the target stays booked with the run's VM (occupancy, bookings, one open grant per
+        device) as long as this source holds the run, and a grant that lapses tells the hub that the source is gone
+        (`agent_hub.runplace.store.source_gone`; logic-b at bfc7414). Every answer is left to the next ask of
+        `_placed_run` but the hub's end of the ticket (`impossible`), which is returned: its message ends the run."""
         while True:
             await self.keep_sleep(self.poll)
             try:
-                await self.post(WORK_START, {**body, "action": "poll"})
+                answer = await self.post(WORK_START, {**body, "action": "poll"})
             except Exception as error:  # the next ask decides; a lapsed grant ends only an attempt that never ran
                 self.log(f"runner.runplace keep_failed error={type(error).__name__}")
+                continue
+            if answer.get("state") == "impossible":
+                return answer
 
     async def _close(self, body: Mapping[str, Any]) -> None:
         try:
@@ -426,6 +427,18 @@ def _measure(path: Path) -> tuple[int, str]:
             size += len(piece)
             hasher.update(piece)
     return size, b64u_encode(hasher.digest())
+
+
+def _impossible(answer: Mapping[str, Any]) -> OperationFailed:
+    """The run's failure for the hub's end of its ticket (`impossible`), with the hub's message: retryable after a
+    wait the hub bounded (`wait`), not for a size no device can ever hold."""
+    waited = answer.get("reason") == "wait"
+    return OperationFailed(
+        "workvm_unavailable",
+        retryable=waited,
+        retry_after=60 if waited else None,
+        message=str(answer.get("message") or "No device can ever hold this VM size.")[:400],
+    )
 
 
 def _ended(state: str, reason: str) -> dict[str, Any]:
