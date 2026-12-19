@@ -74,7 +74,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1738: `POST /v1/workgroups/{wg}/merge-orders` and its `.../{order}/end` are the violation [V22](#v22) as well, until then held in M35 and M36.
 - The reasons: a new order took 123.6 and 110.0 ms on GitHub's runners on develop 23f7b0cd, the end of an order up to 270.4 ms on a work VM with a delayed disk; `GET /v1/workgroups/{wg}/merge-orders` holds as [M34](#m34).
 - Since #1687: the three merge-manager routes `/v1/orgs/{org}/merge-managers` hold as [M52](#m52); `GET /v1/orgs/{org}/audit` with the filter `target` is measured there too, the route without it stays not measured.
-- Since #1755: `GET /v1/orgs/{org}/audit` is the violation [V44](#v44) (one more row with a violation than the counts above): with the filter `target` a cold first execution took 422 ms in Review 2 of #1709.
+- Since #1755: `GET /v1/orgs/{org}/audit` (until then not measured) and `POST /v1/orgs/{org}/merge-managers/{manager}/end` (until then held in M52) are the violation [V44](#v44): with the filter `target` a cold first execution took 422 ms in Review 2 of #1709, and a commit of the end 115.5 ms in the timing run of #1755.
 - Since #1447: `GET /v1/workgroups/{wg}/tasks` is the violation [V16](#v16), until then the held entry M7, because its read of a task's children had requests over 100 ms.
 - Since #1499: six routes of auto-fix and pr-watch are the violation [V17](#v17), measured on GitHub's runners (one of them, `POST /v1/device/pr-watch`, also an open call).
 - Since #1505: six routes of the approval passkeys and the passkey registration are partly measured as [P5](#p5).
@@ -1319,6 +1319,12 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Repair: #1755: the page takes the window's rows one by one and stops at `limit + 1`, the window's size is read only behind a short page, and `TARGET_SCAN` is 500.
 - So one request reads at most 500 of the target's rows from the table; the time of a cold request is that count times the disk's random read time.
 - The timing test asserts it right after its bulk load, before ANALYZE and VACUUM, on new connections; CI has not measured it yet, so the call stays a violation.
+- Its cold phase on #1755 at 11,800,000 rows (`AGENT_HUB_AUDIT_TIMING_VOLUME=production`), first executions in ms: scattered targets of about 1,000 rows alone 3.9, with `wg` 4.3, as a member 2.7; the organization's target 2.1, its leaf 3.2, its group behind the deep cursor 1.9.
+- Its three explained first executions at most 1.7 ms: a full page read 201 rows and never the window's size, a window that matches nothing 500 rows.
+- The same run: the 20 statements at most 3.6 ms first and 1.4 ms warm, the calls at most 16.5 ms; at 2,000,000 rows the cold phase at most 4.0 ms and the calls at most 9.6 ms (work VM with 8 cores, PostgreSQL 16, page cache of the load warm).
+- Call, also: `POST /v1/orgs/{org}/merge-managers/{manager}/end` (until #1755 held in [M52](#m52)), which #1755 does not change.
+- In that run at 2,000,000 rows the hub's statement log named one `COMMIT` of it at 115.5 ms (`agent_hub/merging/routes.py` `_end_manager`), right after the load's 3 GB of WAL; the timer of the call measured at most 20.1 ms for its 200 calls.
+- Repair of that call: none yet; its commit waits for the flush of the WAL, which #1755 does not touch.
 
 ## Held
 
@@ -1634,7 +1640,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 
 ### M52
 
-- Since #1755 `GET /v1/orgs/{org}/audit` with the filter `target` is the violation [V44](#v44) (a cold first execution of 422 ms); its figures below stay as measured, the three merge-manager routes hold.
+- Since #1755 `GET /v1/orgs/{org}/audit` with the filter `target` is the violation [V44](#v44) (a cold first execution of 422 ms); its figures below stay as measured; so is the end of a manager (a commit of 115.5 ms), the other two merge-manager routes hold.
 - Calls: the three routes of the merge managers and `GET /v1/orgs/{org}/audit` with the filter `target` (ADR-1660, owner decision of 2026-12-18), 200 requests each after 20 warm ones, slowest / p99 / median in ms; 0 of 1,600 over 100 ms.
 - `GET /v1/orgs/{org}/merge-managers` (98 live and the newest 100 of 1,000 ended managers, `cut`): admin 14.3 / 12.4 / 4.0, member 5.6 / 5.3 / 3.9.
 - `POST /v1/orgs/{org}/merge-managers`: a new manager with its audit row 7.8 / 7.0 / 4.5; the same live manager again 5.5 / 5.4 / 4.0.
@@ -2252,7 +2258,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | PUT | `/v1/orgs/{org}/merge-freeze` | browser | plain | holds [M49](#m49) |
 | GET | `/v1/orgs/{org}/merge-managers` | browser | plain | holds [M52](#m52) |
 | POST | `/v1/orgs/{org}/merge-managers` | browser | plain | holds [M52](#m52) |
-| POST | `/v1/orgs/{org}/merge-managers/{manager}/end` | browser | plain | holds [M52](#m52) |
+| POST | `/v1/orgs/{org}/merge-managers/{manager}/end` | browser | plain | violation [V44](#v44) |
 | GET | `/v1/orgs/{org}/milestones` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/milestones` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/milestones/{milestone}` | browser | plain | not measured |
