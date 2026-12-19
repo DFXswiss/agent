@@ -34,7 +34,6 @@ import {
   releaseTarget,
   send,
   SendFailed,
-  UNDELIVERED,
   sign,
   unusedKeys,
 } from '../../../src/core/release/releaseApproval';
@@ -453,39 +452,5 @@ describe('one approval', () => {
     expect(counted(signed, approvalOf({ ...answered(shown, [first.fingerprint]), request_id: 'e'.repeat(64) }))).toBe(
       false,
     );
-  });
-
-  it('posts the same entry again first after the hub found it undelivered, then the same approval', async () => {
-    const { client, hub, context, proposal: shown, auth, first } = await ready();
-    const signed = await sign(context, auth.credentials, {
-      wg: WG,
-      proposal: shown,
-      key: first,
-      rpId: RP,
-      origin: ORIGIN,
-    });
-    const gestures = auth.state.lastGet;
-    hub.approve = () => {
-      throw new HubError('conflict', 409, { reason: UNDELIVERED });
-    };
-    const refused = (await send(context, signed).catch((caught: unknown) => caught)) as SendFailed;
-    // the mailbox answered, but the hub does not find the entry: the next send posts it again
-    expect(refused.signed.stored).toBeNull();
-    hub.approve = () => answered(shown, [first.fingerprint]);
-    const request = await send(context, refused.signed);
-    expect(counted(refused.signed, request)).toBe(true);
-    const entries = client.of(`POST /v1/deploy-targets/${TARGET}/signatures`).map((call) => JSON.stringify(call.body));
-    expect(entries).toHaveLength(2);
-    expect(entries[1]).toBe(entries[0]);
-    const bodies = client.of(`POST /v1/workgroups/${WG}/release-approvals`).map((call) => JSON.stringify(call.body));
-    expect(bodies).toHaveLength(2);
-    expect(bodies[1]).toBe(bodies[0]);
-    expect(auth.state.lastGet).toBe(gestures);
-    // another refusal keeps what the mailbox took
-    hub.approve = () => {
-      throw new HubError('conflict', 409, { reason: 'key_used' });
-    };
-    const other = (await send(context, refused.signed).catch((caught: unknown) => caught)) as SendFailed;
-    expect(other.signed.stored).not.toBeNull();
   });
 });

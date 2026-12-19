@@ -64,7 +64,7 @@
   "approve.reason.request_ordered": "Dieser Antrag hat seine zwei Freigaben schon; der Hub merged ihn.",
   "approve.reason.frozen": "Merges sind in dieser Organisation eingefroren.",
   "approve.reason.duplicate": "Eine andere Merge-Anfrage dieses Pull Requests ist offen.",
-  "approve.reason.signature_undelivered": "Das Postfach des empfangenden Geräts enthält die Signatur dieser Freigabe noch nicht, deshalb hat der Hub sie nicht gezählt. Deine Freigabe bleibt auf dieser Seite: «Freigabe erneut senden» legt zuerst dieselbe Signatur ins Postfach und sendet dann dieselbe Freigabe – ohne neue Bestätigung mit deinem Schlüssel.",
+  "approve.reason.signature_undelivered": "Die Freigabe wurde nicht gezählt. Die Signatur fehlt im Postfach des Deployment-Dienstes.",
   "approve.reason.other": "Der Hub hat die Freigabe abgelehnt (Grund {code}).",
   "targets.title": "Deploy-Ziele",
   "targets.info": "Ein Deploy-Ziel ist ein Gerät, das nur mit zwei gültigen Signaturen seiner eigenen Allowlist in Produktion ausrollt. Der Hub speichert nur öffentliche Schlüssel und einen unter dem Arbeitsgruppenschlüssel versiegelten Datensatz; er hält kein Zugangsmittel des Ziels.",

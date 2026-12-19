@@ -20,7 +20,6 @@ import { getAssertion, type Credentials } from '../account/ceremony';
 import { b64uDecode } from '../encoding/b64u';
 import { bytesOf, equalBytes, utf8 } from '../encoding/bytes';
 import { isPlainObject } from '../encoding/json';
-import { mergeErrorReason } from '../merges/api';
 import { isMergeRequest, type MergeRequest } from '../merges/model';
 import { HubError } from '../net/signedFetch';
 import { TIMEOUT_MS } from '../passkey/options';
@@ -311,14 +310,9 @@ export class SendFailed extends Error {
   }
 }
 
-/** The hub's refusal of an approval whose sealed signature entry the device's mailbox does not hold (device first,
- *  ADR-1821): the same approval is sent again, its same entry posted to the mailbox first. */
-export const UNDELIVERED = 'signature_undelivered';
-
 /** Sends a kept approval: the sealed entry to the device's mailbox (`POST .../signatures`, skipped once stored), then
  *  the same signature to the hub (`POST release-approvals`). Answers the hub's request; any failure rejects with
- *  `SendFailed` carrying what was stored - after `signature_undelivered` the entry counts as not stored, so the next
- *  send posts the same entry again (the mailbox answers a repeat with its `seq`). */
+ *  `SendFailed` carrying what was stored. */
 export async function send(context: Context, signed: Signed): Promise<ApprovalRequest> {
   let current = signed;
   try {
@@ -338,7 +332,7 @@ export async function send(context: Context, signed: Signed): Promise<ApprovalRe
     if (request.requestId !== proposal.request.requestId) return invalid();
     return request;
   } catch (caught) {
-    throw new SendFailed(mergeErrorReason(caught) === UNDELIVERED ? { ...current, stored: null } : current, caught);
+    throw new SendFailed(current, caught);
   }
 }
 
