@@ -90,6 +90,7 @@ This section as the owner's decision of 2026-12-18 amends it; until then it held
 - E-61 holds without an exception: the count of this page is GitHub's count of open pull requests of the setting's repositories, and no other page shows it.
 - The count "Open" of the repositories page of ADR-1137 is another figure (the pull requests from a feature branch into the counting base, without release pull requests and without those the reader ignores) of another list of repositories; neither page shows the other's figure, and the sentence of each page names what it counts.
 - The setting stays the one place of the list of repositories (section 1), and the counts stay the organization's own rows (section 3).
+- The owner's order of 2026-12-19 adds one exception to this section: the chart of section 8 stands open at the top of the landing page, above its summary (C6, C14; ADR-796 section 10).
 
 ### 8. The open pull requests over time
 

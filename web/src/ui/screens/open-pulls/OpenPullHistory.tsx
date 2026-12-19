@@ -11,8 +11,8 @@
 //   partial or missing slot is null: the line breaks there, never a zero and never a line across a gap.
 // - Honest states: reading, a failed read with "Reload", no snapshot yet, one snapshot (its figure in a sentence, no
 //   line), no complete slot in the window; beside the chart the freshness (the newest snapshot and since when the hub
-//   takes them) and how many slots are gaps. A newest snapshot older than two slots is said. A single complete slot
-//   is a sentence, never a line; the chart starts with the second.
+//   takes them) and how many slots are gaps. A newest snapshot older than two slots is said. A history of one single
+//   snapshot is a sentence; every other window with a complete slot is the chart, a count between gaps as a dot.
 //
 // The chart reads again when its window, person or org changes, on "Reload", every five minutes while the page is
 // visible and when it becomes visible again (the shared `useFreshReload`); an answer of an older read is dropped.
@@ -191,12 +191,14 @@ export function OpenPullHistory({ org }: { readonly org: string }) {
           {t('repos.open.history.none-complete')}
         </p>
       )}
-      {answer !== null && complete.length === 1 && (
+      {/* the whole history is one snapshot only when the answer holds one slot: the hub starts the points at the later
+          of the window's start and the first snapshot and ends them at the newest slot */}
+      {answer !== null && answer.points.length === 1 && complete.length === 1 && (
         <p className="text-sm text-gray-700" data-testid="open-pulls.history.one">
           {t('repos.open.history.one', { count: count(complete[0]!.open!), at: time(complete[0]!.at) })}
         </p>
       )}
-      {answer !== null && data !== null && complete.length > 1 && (
+      {answer !== null && data !== null && complete.length > 0 && answer.points.length > 1 && (
         <Chart
           id="open-pulls-history"
           title={title}

@@ -164,6 +164,25 @@ describe('the chart of the open pull requests over time', () => {
     }
   });
 
+  it('calls a window with one complete count of a longer history no single snapshot, and draws it', async () => {
+    const t = await taskWorld();
+    // 24 hours of a history that began days earlier: one complete slot among gaps
+    serve(t, () => ({
+      ...answer([
+        [0, null, 'missing'],
+        [1, 9, 'complete'],
+        [2, null, 'partial'],
+      ]),
+      days: 1,
+      first_at: slot(-200),
+    }));
+    mount(t, PAGES, `/o/${t.org}/open-pulls?history=24h`);
+    const chart = await screen.findByTestId('monitoring.chart');
+    expect(screen.queryByTestId('open-pulls.history.one')).toBeNull();
+    expect(JSON.parse((await within(chart).findByTestId('uplot')).dataset.values!)).toEqual([null, 9, null]);
+    expect(screen.getByTestId('open-pulls.history.gaps')).toHaveTextContent('2 of 3 slots');
+  });
+
   it('shows a failed read with Reload and no figure', async () => {
     const t = await taskWorld();
     let fail = true;
