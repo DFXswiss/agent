@@ -7850,7 +7850,7 @@
     },
     "auto_merge_assignment": {
       "type": "object",
-      "description": "contracts/changes/ADR-695.md: the auto_merge of an assignment item of GET /v1/device/pr-watch, present only for a candidate link and for a link whose outcome is pending (the hub ordered a merge and has not taken its outcome): the merge account (identity_id, the only identity the device merges with; null for a link whose outcome is pending while the workgroup switch is off or names no valid merge account), the built-in protected paths of ADR-695 section 4 (globs, ** and * as in .gitignore), the branches that are never an auto-merge base, the extra named checks of the link, and the merge the hub ordered that the device has not reported yet (attempt, only while the link is a candidate that no person's setting restarted since the order; null otherwise, and then pending_attempt names that attempt's ID for the report only: the device never carries it out, reports the outcome it stored for it, and records and reports an attempt it has no row for as outdated; a device that cannot open the link carries out neither attempt nor pending_attempt and reports the attempt either names like a pending one)",
+      "description": "contracts/changes/ADR-695.md: the auto_merge of an assignment item of GET /v1/device/pr-watch, present only for a candidate link and for a link whose outcome is pending (the hub ordered a merge and has not taken its outcome): the merge account (identity_id, the only identity the device merges with; null for a link whose outcome is pending while the workgroup switch is off or names no valid merge account), the built-in protected paths of ADR-695 section 4 (globs, ** and * as in .gitignore), the branches that are never an auto-merge base, the extra named checks of the link, and the merge the hub ordered that the device has not reported yet (attempt, only while the link is a candidate that no person's setting restarted since the order; null otherwise, and then pending_attempt names that attempt's ID for the report only: the device never carries it out, reports the outcome it stored for it, and records and reports an attempt it has no row for as outdated; a device that cannot open the link carries out neither attempt nor pending_attempt and reports the attempt either names like a pending one; a link whose attempt the hub's merge executor carries out, ADR-1660 section 3, has attempt null and no pending_attempt: the device carries nothing out and reports nothing for it)",
       "properties": {
         "identity_id": {
           "anyOf": [
@@ -11437,6 +11437,144 @@
         "set_at",
         "ended_by",
         "ended_at"
+      ],
+      "additionalProperties": false
+    },
+    "merge_criteria_values": {
+      "type": "object",
+      "description": "ADR-1316 D-7: the merge criteria of a workgroup's settings (contracts/events/settings.workgroup.json merge_criteria) with every field named, its default filled in: passed_verdicts of sessions with verdict_profile on exactly the head, checks_green, github_approvals of exactly the head",
+      "properties": {
+        "passed_verdicts": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "verdict_profile": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,39}$"
+        },
+        "checks_green": {
+          "type": "boolean"
+        },
+        "github_approvals": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        }
+      },
+      "required": [
+        "passed_verdicts",
+        "verdict_profile",
+        "checks_green",
+        "github_approvals"
+      ],
+      "additionalProperties": false
+    },
+    "merge_constraints_publication": {
+      "type": "object",
+      "description": "ADR-1316 D-7: the merge constraints of the settings.workgroup event scope_seq with the ID event_id, published in the clear by a holder of the workgroup key (scope_seq 0 and event_id null: the workgroup has no settings event, the defaults); protected_branches are the settings' patterns (* any characters but /)",
+      "properties": {
+        "scope_seq": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "event_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "merge_criteria": {
+          "$ref": "#/$defs/merge_criteria_values"
+        },
+        "separate_duties": {
+          "type": "boolean"
+        },
+        "protected_branches": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._/*+-]{1,200}$"
+          },
+          "maxItems": 100
+        }
+      },
+      "required": [
+        "scope_seq",
+        "event_id",
+        "merge_criteria",
+        "separate_duties",
+        "protected_branches"
+      ],
+      "additionalProperties": false
+    },
+    "merge_constraints": {
+      "type": "object",
+      "description": "ADR-1316 D-7: the merge constraints the hub keeps of a workgroup and applies to its own merges - those of the settings.workgroup event scope_seq/event_id (0/null: none), who published them (published_kind user, published_by the person's ID; no device publishes them, KONZEPT E-88) and when; current is true while that event is the newest settings.workgroup event of the workgroup scope the hub holds, else the hub refuses the workgroup's merges with merge_criteria; disputed is true once a publication named other constraints for the same event, and the hub then refuses the workgroup's merges with merge_criteria until the next settings event is published (fail closed)",
+      "properties": {
+        "scope_seq": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "event_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "merge_criteria": {
+          "$ref": "#/$defs/merge_criteria_values"
+        },
+        "separate_duties": {
+          "type": "boolean"
+        },
+        "protected_branches": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._/*+-]{1,200}$"
+          },
+          "maxItems": 100
+        },
+        "published_kind": {
+          "enum": [
+            "user"
+          ]
+        },
+        "published_by": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "published_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "current": {
+          "type": "boolean"
+        },
+        "disputed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "scope_seq",
+        "event_id",
+        "merge_criteria",
+        "separate_duties",
+        "protected_branches",
+        "published_kind",
+        "published_by",
+        "published_at",
+        "current",
+        "disputed"
       ],
       "additionalProperties": false
     }

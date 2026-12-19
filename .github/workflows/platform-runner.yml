@@ -7,9 +7,8 @@
 # ADR-863, ADR-889: this is a heavy suite and runs only on an explicit manual start, when a person asks for it: `gh
 # workflow run platform-runner.yml --ref <branch>`, or Actions -> platform-runner -> Run workflow. No pull request
 # event, no label (also not the label `ci`), no ready for review, no Review 1 comment and no push starts it, and none of
-# them starts a gate job either. The one exception: on the newest staging head, once per head, the release suites
-# (platform-release-suites.yml) call it on the push to staging (ADR-1065 section 9), or the release gate dispatches it
-# (ADR-1065 section 8).
+# them starts a gate job either. On the newest staging head a person starts it through the release suites
+# (platform-release-suites.yml, ADR-1065 section 11).
 # No job waits for a build job: each shard builds the OPAQUE binding (native/opaque) itself from a cached wheel.
 #
 # A manual run is no pull request event, so `plan` (scripts/ci_plan.py over scripts/affected_tests.py) selects
@@ -18,7 +17,7 @@ name: platform-runner
 
 on:
   workflow_dispatch:
-  # the release suites (platform-release-suites.yml) call it on a push to staging (ADR-1065 section 9)
+  # the release suites (platform-release-suites.yml) call it when a person starts them (ADR-1065 section 11)
   workflow_call:
 
 permissions:
@@ -85,6 +84,14 @@ jobs:
           POSTGRES_PASSWORD: postgres
         ports:
           - 127.0.0.1:55432:5432
+        # As in the job `timing` (#1643): its data directory, with the WAL in it, lies on the runner's local resource
+        # disk `/mnt` instead of the OS disk. On the OS disk platform tests 15/63 (staging run 50334678209) and 15/64
+        # (develop run 50459683229) ran out of their 9 minutes; the same shard took 110 s on a 4-core work VM and 330 s
+        # with about 20 ms per synced write, its worker-seconds 291 -> 1,267, and five of its tests failed on hub
+        # COMMITs over the 100 ms budget. Every durability setting stays as it is; the step "The disks of the test
+        # database" prints which disk holds the data and the sync latency of both.
+        volumes:
+          - /mnt/pgdata:/var/lib/postgresql/data
         options: >-
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s
@@ -142,6 +149,20 @@ jobs:
         run: "{ grep -rlZ packages.microsoft.com /etc/apt/sources.list.d || true; } | xargs -0r sudo rm -f"
       # Headless Chromium for the mailbox-automation suites of the runner (RUN-13, Playwright for Python).
       - run: python -m playwright install --with-deps chromium
+      # Observability only, as in the job `timing`: the disk of the service's data directory and the sync latency of the
+      # OS disk and of `/mnt` (200 synchronous 8 kB writes each), the latency a commit's WAL flush waits for.
+      - name: The disks of the test database
+        run: |
+          echo "OS disk: $(findmnt --target "$RUNNER_TEMP" -no SOURCE,FSTYPE)"
+          echo "/mnt: $(findmnt --target /mnt -no SOURCE,FSTYPE,TARGET)"
+          docker inspect --format '{{ range .Mounts }}{{ .Source }} -> {{ .Destination }} {{ end }}' \
+            "${{ job.services.postgres.id }}"
+          for dir in "$RUNNER_TEMP" /mnt; do
+            seconds=$(sudo dd if=/dev/zero of="$dir/sync-probe" bs=8k count=200 oflag=dsync 2>&1 \
+              | awk -F', ' '/copied/ { print $(NF-1) + 0 }')
+            sudo rm -f "$dir/sync-probe"
+            awk -v dir="$dir" -v s="$seconds" 'BEGIN { printf "%s: 200 synchronous 8 kB writes in %.3f s, %.2f ms each\n", dir, s, s * 5 }'
+          done
       # the tests marked `timing` run in the job `timing`, never next to the other workers of a shard
       - run: >-
           coverage run --rcfile=.coveragerc-platform -m pytest -c tests/platform/pytest.ini

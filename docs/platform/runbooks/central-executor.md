@@ -290,6 +290,8 @@ Paste the token, press Enter, then Ctrl-D.
 - Way back: `agent-hub platform secret --key-file <root key file> --hub <hub> --kind registry --name registry-1.docker.io --remove` (only these options: a new version without the token), and the token revoked at the registry.
 
 **2. The GitHub App of the image builds.**
+Since the owner's decision of 2026-12-19 that every GitHub function of the Agent runs under the one existing App "DFX Agent" ([hub-only-merge-github-enforcement.md](hub-only-merge-github-enforcement.md)), an owner creates no new App for the builds; the steps below describe the builds' own App as it exists until the single-App work retires it.
+After that the central executor signs with a key of its own of "DFX Agent" (the App "agent CI" named below), with tokens narrowed to Contents read and Metadata read.
 The builds use a dedicated GitHub App of their own, never the App "agent CI" of the CI controller: its key can read the code of the build rules' repositories and nothing else.
 An owner of the GitHub organization of the repositories creates it from a manifest (**Settings → Developer settings → GitHub Apps → New GitHub App**, or `POST https://github.com/organizations/<org>/settings/apps/new` with the manifest).
 - Permissions: the repository permissions **Contents: Read-only** and **Metadata: Read-only** only, no organization or account permission, no webhook, no event; installable only on this account.
@@ -363,6 +365,11 @@ agent-hub platform build-rule --key-file <root key file> --hub <hub> --label <la
 - `build_rule_conflict` also when another rule names the image (an external image is built by one rule only), or another external rule names the same recipe directory of the same branch.
 - The executor refuses a build in the step `judge` or `fetch` with: `recipe_missing`, `build_conf_invalid` (a key missing or twice, a short SHA, a value out of form), `source_not_allowed` (`REPO` is no `--source`), `build_conf_image` (`IMAGE` is not `--image`), `from_unpinned`, `cargo_unlocked` (a cargo build without `--locked`).
   `from_unpinned` is an image of a `FROM`, `COPY --from`, `ADD --from`, `RUN --mount` or the frontend that is neither pinned by digest nor an earlier stage.
+  A `RUN --mount` spec is read as BuildKit's CSV, with quoted fields and its keys in any case; a spec BuildKit could not read (a stray `"`) is `build_conf_invalid`.
+  A cargo build (the word `cargo` and later `build`, `install` or `b` in one command; commands end at `&&`, `||`, `;`, `|`, `&` and a newline) must prove its lock literally, in the shell and the exec form: plain words only (letters, digits, blanks and `-_./=:,+@%^~`), as `[NAME=value ...] cargo [options] build|install|b ... --locked ...`.
+  A `SHELL` is `build_conf_invalid` unless it is `["/bin/sh", "-c"]` or alike: `/bin/` or `/usr/bin/` `sh`, `bash`, `ash` or `dash`, only `-e`, `-u`, `-x` or `-o pipefail`, and `-c` last (for example `["/bin/bash", "-o", "pipefail", "-c"]`).
+  A quote, `$` (also `-j $(nproc)`), redirection, backtick, glob or comment in that command, or a shell or other program running cargo (`sh -c '...'`, `env cargo ...`, also an option word holding cargo such as `env -Scargo build`), is `cargo_unlocked`: write the build as a plain command.
+  Fail closed, any command with the word `cargo` and such a character after it counts as a cargo build, also one without a build such as `echo "installing cargo"`: keep quotes and `$` out of commands that name cargo.
   The frontend is found as BuildKit v0.29.0 finds it: after a BOM and a `#!` line, a `#` or `//` syntax directive, or the `syntax` of a JSON document; a JSON document or a Dockerfile without `FROM` is `build_conf_invalid`.
   It also refuses with `source_tag_missing`, `source_tag_moved` (the tag no longer names `COMMIT` on the source remote), `source_commit_mismatch`.
 - Every step first reads the socket (section 9a) and refuses before anything else without its answer: `credential_socket_unavailable`, `credential_socket_invalid`, `credential_missing`.
@@ -426,6 +433,7 @@ The seams read the records of section 9: the hub's loop reads only the rules sto
 So the hub reads the branch heads of the rules the root signed (check 2), and orders a step only of an executor that announces `central.builds` and reported its channel.
 Built as well (pull request #1632): the archive channel's transport for the image builds (D-538-6, `agent_runner.central.archive`): the executor serves it on `ARCHIVE_LISTEN` with its own TLS front, the certificate and key of `ARCHIVE_TLS`.
 It gives the head archive only to the device of the build's current placement and takes the image archive only from it, by its own desired state; every request is signed by the device's key, every answer by the executor's, and the archives are sealed in parts of at most 1 MiB in order.
+The TLS handshake of a connection runs in that connection's own thread within 120 s (`TIMEOUT_S`), so a client that connects and sends nothing never holds up the next one; a connection over the 64 at once is closed without an answer (#1771).
 A runner device with a CI area announces `ci.central_build`.
 It fails closed until provisioned: without `ARCHIVE_URL`, `ARCHIVE_LISTEN` and `ARCHIVE_TLS` whose material loads, `agent_runner.central.buildseams.channel_ready` is false, so the executor announces no `central.builds` and the hub orders no step and places no build, whatever the rules say.
 Not built: the archives of handed-over sessions (section 4b of ADR-538), which take the same transport later.

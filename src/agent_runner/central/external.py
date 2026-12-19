@@ -12,9 +12,10 @@ checks everything before it builds and after the build, and every check fails cl
 - **The Dockerfile** (`check_dockerfile`): every `FROM`, `COPY --from`, `ADD --from`, `RUN --mount=...,from=` and
   the frontend a syntax directive names - found as BuildKit v0.29.0 finds it (`syntax_of`: after a BOM and a `#!`
   line, `#` and `//` directives, a JSON object's `syntax`) - names its image by digest (`@sha256:<64 hex>`, no
-  variable) or an earlier stage (`from_unpinned`); a JSON object or a Dockerfile without `FROM` is refused
-  (`build_conf_invalid`); every `cargo build` or `cargo install` passes `--locked` or `--frozen`
-  (`cargo_unlocked`).
+  variable) or an earlier stage (`from_unpinned`); a mount spec is read as BuildKit's CSV (`mount_fields`, its keys in
+  any case), and one BuildKit could not read is refused; a JSON object or a Dockerfile without `FROM` is refused
+  (`build_conf_invalid`); every `cargo build` or `cargo install`, in a `RUN` of the shell or the exec form, proves
+  `--locked` or `--frozen` by a plain literal command (`locked_literally`; `cargo_unlocked` otherwise).
 - **The source** (`Git`): the tag `TAG` on the source remote resolves - peeled, as `git ls-remote` names an annotated
   tag's commit - to exactly `COMMIT` (`source_tag_moved`; a tag that does not exist is `source_tag_missing`); the source
   is fetched at `COMMIT` and its checked-out head must be `COMMIT` (`source_commit_mismatch`). The fetch is anonymous
@@ -72,9 +73,12 @@ TAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 REVISION_RE = re.compile(r"^[1-9][0-9]{0,5}$")
 DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
-DIRECTIVE_RE = re.compile(r"([a-zA-Z][a-zA-Z0-9]*)[\t\n\f\r ]*=[\t\n\f\r ]*(.+?)[\t\n\f\r ]*")
+DIRECTIVE_RE = re.compile(r"([a-zA-Z][a-zA-Z0-9]*)[\t\n\f\r ]*=")
+DIRECTIVE_SPACE = "\t\n\f\r "
 """BuildKit's directive after its comment prefix: `directiveRegexp` of `frontend/dockerfile/parser/directives.go` at
-v0.29.0, `^([a-zA-Z][a-zA-Z0-9]*)\\s*=\\s*(.+?)\\s*$`, where Go's `\\s` is `[\\t\\n\\f\\r ]`."""
+v0.29.0, `^([a-zA-Z][a-zA-Z0-9]*)\\s*=\\s*(.+?)\\s*$`, where Go's `\\s` is `[\\t\\n\\f\\r ]` (`DIRECTIVE_SPACE`). Read
+in linear time (`directive`): the key and `=` by `DIRECTIVE_RE`, the value stripped of that space (Review 1 of #1771
+at 9d5963cf: the whole pattern with `fullmatch` backtracked quadratically over a value's inner space)."""
 DIRECTIVES = frozenset({"syntax", "escape", "check"})
 """BuildKit's `validDirectives`: any other key ends the directives."""
 DIRECTIVE_PREFIXES = ("#", "//")
@@ -94,8 +98,32 @@ SPLIT_RE = re.compile(r"[\t\v\f\r ]+")
 HEREDOC_RE = re.compile(r"<<")
 """A heredoc of `RUN`, `COPY` or `ADD`: its lines are no instructions to BuildKit, so a recipe takes none."""
 FROM_IMAGE_RE = re.compile(r"^[a-z0-9][a-z0-9._/:-]*@sha256:[0-9a-f]{64}$")
-CARGO_RE = re.compile(r"\bcargo\s+(?:\+\S+\s+)?(?:build|install|b)\b")
-LOCKED_RE = re.compile(r"(?:^|\s)--(?:locked|frozen)(?:\s|$)")
+CARGO_RE = re.compile(r"(?:(?<![\w.:,+@%^~-])|(?<=-S))cargo(?![\w./=:,+@%^~-])")
+CARGO_BUILD_RE = re.compile(r"(?<![\w./=:,+@%^~-])(?:build|install|b)(?![\w./=:,+@%^~-])")
+"""A cargo build of one command (`cargo_build`): the word `cargo` (`CARGO_RE`) and, anywhere after it, the word
+`build`, `install` or `b` - fail closed, so global options before the subcommand (`cargo -q build`, `cargo --color never
+build`, `cargo +nightly b`) count as well (Review 1 of #1771); such a command needs `--locked` or `--frozen` as a word
+of its own (`LOCKED_WORDS`). A part of a longer word is no such word - every character `LITERAL_RE` takes other than
+a blank belongs to the word: `cargo/` names a directory, `/build`, `--out=build` or `build.docs` are no subcommand
+(Reviews of #1771 at 8af9a164 and 1302ad69) - while `/usr/local/cargo/bin/cargo` stays the program cargo, and so does
+a `cargo` after `=` or `-S`, which a program may run (`env --split-string=cargo build`, `env -Scargo build`: Review 1
+of #1798)."""
+OPTION_CARGO_RE = re.compile(r"cargo(?![\w./=:,+@%^~-])")
+NON_LITERAL_RE = re.compile(r"[^A-Za-z0-9_./=:,+@%^~ \t-]")
+"""A character `LITERAL_RE` excludes (`cargo_build`): after the word `cargo` in the same command, the shell or a
+wrapper may put a subcommand together from it (`cargo bu''ild`, `cargo ${X:-build}`, `env -S cargo\\_build`), so the
+command counts as a cargo build, which it never proves literally (Review 2 of #1798, fail closed)."""
+LOCKED_WORDS = frozenset({"--locked", "--frozen"})
+CARGO_SUBCOMMANDS = frozenset({"build", "install", "b"})
+COMMAND_SPLIT_RE = re.compile(r"&&|\|\||[;|&\n]")
+"""Where a shell text ends one command (`_check_cargo`): `&&`, `||`, `;`, a pipe, `&` and a newline."""
+LITERAL_RE = re.compile(r"[A-Za-z0-9_./=:,+@%^~ \t-]*")
+"""A literal command or word (`_check_cargo`): no quote, backslash, `$`, redirection, backtick, glob, bracket, brace or
+comment - nothing the shell would read other than as plain words split at blanks."""
+ASSIGNMENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+SHELL_PATH_RE = re.compile(r"/(?:usr/)?bin/(?:sh|bash|ash|dash)")
+SHELL_OPTIONS = frozenset({"-e", "-u", "-x", "-eu", "-ex", "-ux", "-eux", "-o"})
+"""The shells and fixed options a `SHELL` may name (`_check_shell`); `-o` only as `-o pipefail`."""
 USER_RE = re.compile(r"([0-9]{1,10})(?::([0-9]{1,10}))?")
 """The only `User` an image may run as: a numeric uid, optionally `:` and a numeric gid, digits only. A name is never
 taken - its uid is whatever the image's own `/etc/passwd` says, so `toor` may be uid 0 - nor a sign or a space."""
@@ -264,9 +292,48 @@ def _check_source(image: str, stages: set[str], *, index: bool = True) -> None:
         raise Refused(FROM_UNPINNED)
 
 
-def _check_mount(spec: str, stages: set[str]) -> None:
-    """`RUN --mount=...,from=<image>`: the image a mount takes its files from (`_check_source`)."""
-    for option in spec.split(","):
+def mount_fields(spec: str) -> list[str]:
+    """The fields of a `RUN --mount=` spec as BuildKit v0.29.0 reads them (`instructions.ParseMount`:
+    `csvvalue.Fields`, Go's `encoding/csv` rules with the comma `,`): a field that starts with `"` is quoted up to the
+    `"` before a `,` or the end, `""` inside it is one `"`; a `"` anywhere else, or text after a closing `"`, is
+    BuildKit's parse error, refused here (`build_conf_invalid`, fail closed: Review 2 of #1632, D1)."""
+    fields: list[str] = []
+    pos, end = 0, len(spec)
+    while True:
+        if spec.startswith('"', pos):
+            field, pos = "", pos + 1
+            while True:
+                close = spec.find('"', pos)
+                if close < 0:
+                    raise Refused(CONF_INVALID)
+                field += spec[pos:close]
+                pos = close + 1
+                if spec.startswith('"', pos):  # `""`: one `"`
+                    field += '"'
+                    pos += 1
+                    continue
+                if pos != end and spec[pos] != ",":
+                    raise Refused(CONF_INVALID)
+                break
+        else:
+            comma = spec.find(",", pos)
+            field = spec[pos : end if comma < 0 else comma]
+            if '"' in field:
+                raise Refused(CONF_INVALID)
+            pos = end if comma < 0 else comma
+        fields.append(field)
+        if pos == end:
+            return fields
+        pos += 1  # the `,`
+
+
+def _check_mount(spec: str, stages: set[str], *, flag: bool = True) -> None:
+    """`RUN --mount=...,from=<image>`: the image a mount takes its files from (`_check_source`), each field as BuildKit
+    reads it (`mount_fields`) and its key in any case, as BuildKit lower-cases it. A word of the line that is no flag to
+    BuildKit (`flag` false, the stricter reading of `_check_instruction`) still holds the shell's quotes: its fields are
+    split at every `,` with every quote dropped, and never refused as unreadable."""
+    fields = mount_fields(spec) if flag else [field.replace('"', "").replace("'", "") for field in spec.split(",")]
+    for option in fields:
         key, sign, value = option.partition("=")
         if sign and key.strip().casefold() == "from":
             _check_source(value.strip(), stages)
@@ -285,12 +352,29 @@ def _directives(text: str, prefix: str, *, parse: bool = False) -> list[tuple[st
         line = raw_line.rstrip("\r").lstrip(GO_SPACE) if parse else raw_line.removesuffix("\r")
         if not line.startswith(prefix):
             break
-        match = DIRECTIVE_RE.fullmatch(line.removeprefix(prefix).lstrip(GO_SPACE))
-        key = match.group(1).lower() if match is not None else None
+        match = directive(line.removeprefix(prefix).lstrip(GO_SPACE))
+        key = match[0].lower() if match is not None else None
         if match is None or key not in DIRECTIVES or any(key == seen for seen, _ in found):
             break
-        found.append((str(key), match.group(2)))
+        found.append((str(key), match[1]))
     return found
+
+
+def directive(line: str) -> tuple[str, str] | None:
+    """`(key, value)` of a directive line after its prefix, as BuildKit's `directiveRegexp` matches the whole line
+    (`DIRECTIVE_RE`), None for no directive: the value is the rest after `=` stripped of `DIRECTIVE_SPACE`; a rest of
+    that space only gives its last character other than `\\n` (the pattern's `(.+?)` takes one, and `.` takes no
+    `\\n`), an empty rest or a value with a `\\n` inside no directive."""
+    match = DIRECTIVE_RE.match(line)
+    if match is None:
+        return None
+    rest = line[match.end() :]
+    value = rest.strip(DIRECTIVE_SPACE)
+    if not value:
+        value = rest.replace("\n", "")[-1:]
+    if not value or "\n" in value:
+        return None
+    return match.group(1), value
 
 
 def syntax_of(text: str) -> str | None:
@@ -359,10 +443,28 @@ def check_dockerfile(raw: bytes) -> None:
         if word == "FROM":
             _check_from(rest, stages, count)
             count += 1
+        elif word == "SHELL":
+            _check_shell(rest)
         else:
             _check_instruction(word, rest, stages)
     if count == 0:
         raise Refused(CONF_INVALID)  # no FROM: nothing a recipe builds
+
+
+def _check_shell(rest: str) -> None:
+    """A `SHELL` (`check_dockerfile`): BuildKit v0.29.0 runs a shell-form `RUN` as the `SHELL` words followed by its
+    text, so the literal command contract holds only under a POSIX shell that runs that text as given (Review 2 of
+    #1771): a JSON array of `/bin/` or `/usr/bin/` with `sh`, `bash`, `ash` or `dash`, then only options of
+    `SHELL_OPTIONS` (`-o` only before `pipefail`), and `-c` as its last word; any other is `build_conf_invalid`."""
+    words = exec_words(rest)
+    if words is None or len(words) < 2 or SHELL_PATH_RE.fullmatch(words[0]) is None or words[-1] != "-c":
+        raise Refused(CONF_INVALID)
+    options = words[1:-1]
+    for index, option in enumerate(options):
+        if option == "pipefail" and index > 0 and options[index - 1] == "-o":
+            continue
+        if option not in SHELL_OPTIONS or (option == "-o" and options[index + 1 : index + 2] != ["pipefail"]):
+            raise Refused(CONF_INVALID)
 
 
 def _check_from(rest: str, stages: set[str], count: int) -> None:
@@ -386,16 +488,73 @@ def _check_from(rest: str, stages: set[str], count: int) -> None:
 def _check_instruction(word: str, rest: str, stages: set[str]) -> None:
     """Every other instruction (`check_dockerfile`): the images `COPY --from`, `ADD --from` and `RUN --mount=...,from=`
     take files from - each flag as BuildKit reads it (`builder_flags`) and, stricter, every word of the arguments that
-    looks like such a flag - and the cargo builds of a `RUN`."""
-    for flag in builder_flags(rest)[1] + rest.split():
+    looks like such a flag - and the cargo builds of a `RUN`, in the shell form and in the exec form (`exec_words`)."""
+    remaining, flags = builder_flags(rest)
+    for index, flag in enumerate(flags + rest.split()):
         if word in ("COPY", "ADD") and flag.startswith("--from="):
             _check_source(flag.removeprefix("--from="), stages)
         if word == "RUN" and flag.startswith("--mount="):
-            _check_mount(flag.removeprefix("--mount="), stages)
-    if word == "RUN" and CARGO_RE.search(rest) is not None:
-        for command in re.split(r"&&|;|\|\|", rest):
-            if CARGO_RE.search(command) is not None and LOCKED_RE.search(command) is None:
+            _check_mount(flag.removeprefix("--mount="), stages, flag=index < len(flags))
+    if word != "RUN":
+        return
+    words = exec_words(remaining)
+    if words is None:  # the shell form: the text BuildKit hands to the shell, after the instruction's flags
+        for command in COMMAND_SPLIT_RE.split(remaining):
+            if cargo_build(command) and not (LITERAL_RE.fullmatch(command) and locked_literally(command.split())):
                 raise Refused(CARGO_UNLOCKED)
+    elif cargo_build(" ".join(words)) and not locked_literally(words):  # the exec form: no shell reads the words
+        raise Refused(CARGO_UNLOCKED)
+
+
+def locked_literally(words: list[str]) -> bool:
+    """The literal command contract of a cargo build (`cargo_unlocked` otherwise, fail closed; owner's direction after
+    the reviews of #1771): its words - in the shell form of a command whose text is literal (`LITERAL_RE`), split at
+    blanks; in the exec form the JSON array's strings as they are - are `NAME=value` assignments, then `cargo` (by any
+    path), then up to the first `build`, `install` or `b` its global options, and after that subcommand `--locked` or
+    `--frozen` as a word of its own. Anything else - a quote, an expansion, a redirection, a comment, a shell or other
+    program running cargo - cannot prove the lock and is refused."""
+    index = 0
+    while index < len(words) and ASSIGNMENT_RE.match(words[index]):
+        index += 1
+    if index == len(words) or words[index].rsplit("/", 1)[-1] != "cargo":
+        return False
+    subcommand = next((at for at in range(index + 1, len(words)) if words[at] in CARGO_SUBCOMMANDS), None)
+    return subcommand is not None and not LOCKED_WORDS.isdisjoint(words[subcommand + 1 :])
+
+
+def cargo_build(command: str) -> bool:
+    """One command is a cargo build (`CARGO_BUILD_RE`), found in linear time: the first word `cargo`, then one search
+    for the subcommand after it - never a scan to the end from every `cargo` (Review 2 of #1771: a lazy `cargo.*?build`
+    took 56 s on a Dockerfile of `cargo ` words in the executor's event loop). A word that starts with `-` and holds
+    `cargo` at the end of a word part (`OPTION_CARGO_RE`) names cargo as well, no build word needed (Review 1 of #1798
+    at 8ffab58a: `env -vScargo build`, `su -ccargo\\ build`): a wrapper may run it, and such a command never proves its
+    lock literally (fail closed); `--output=/tmp/cargo.tgz` or `--target-dir=/x/cargo-target` name no cargo (pass 3).
+    So does the word `cargo` followed anywhere later by a character `LITERAL_RE` excludes (`NON_LITERAL_RE`, one more
+    scan after the first `cargo`): the shell may put the subcommand together from it."""
+    found = CARGO_RE.search(command)
+    if found is not None and (
+        CARGO_BUILD_RE.search(command, found.end()) is not None
+        or NON_LITERAL_RE.search(command, found.end()) is not None
+    ):
+        return True
+    return any(word.startswith("-") and OPTION_CARGO_RE.search(word) is not None for word in command.split())
+
+
+def exec_words(arguments: str) -> list[str] | None:
+    """The words of a `RUN` in the exec form, a JSON array of strings (BuildKit v0.29.0, `parseMaybeJSON`), None for
+    the shell form: `RUN ["cargo", "build"]` runs cargo as well (Review 2 of #1632, D3). As BuildKit's `parseJSON`,
+    the leading space of Go's `unicode.IsSpace` (`GO_SPACE`, also U+00A0 or U+3000) is dropped before the text is read
+    as JSON (Review 1 of #1771)."""
+    stripped = arguments.lstrip(GO_SPACE)
+    if not stripped.startswith("["):
+        return None
+    try:
+        found = json.loads(stripped)
+    except (ValueError, RecursionError):  # nested too deep: BuildKit's decoder gives up too, the shell form is checked
+        return None
+    if not isinstance(found, list) or not all(isinstance(item, str) for item in found):
+        return None
+    return [str(item) for item in found]
 
 
 def check_recipe(conf_raw: bytes | None, dockerfile_raw: bytes | None, rule: Mapping[str, Any]) -> Conf:
@@ -623,7 +782,8 @@ def _json(data: bytes | None) -> Any:
         return None
     try:
         return json.loads(data)
-    except ValueError:
+    # no JSON, or nested deeper than the parser goes: no document (Review 1 of #1771)
+    except (ValueError, RecursionError):
         return None
 
 

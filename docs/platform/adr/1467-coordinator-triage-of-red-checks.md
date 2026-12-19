@@ -24,7 +24,7 @@ For this ADR that is: the coordinator discards the failures of stale heads inste
 - DFXswiss/app words it without a title as "The branch moved after the gate's check (dispatched for H, the branch is at H')" (its `.github/workflows/pr.yml`).
 - Its check run belongs to the commit H', the new head, so a reader of the head's checks sees a red check of H' that says nothing about H'.
 - Until a newer run of the same name exists on H', and while that run is queued or running, the red stale run stays among the head's check runs, and ADR-1417's coordinator gives the job `fix_checks` for it.
-- The hub has no GitHub write credential (ADR-1417 §6, open decision D-1 of ADR-1316): every GitHub write of the process is an operation of the task's session.
+- The hub's only GitHub write credential is its merge executor's writer on DFX Agent's one App, which writes only merges (ADR-1660; D-1 of ADR-1316 is open for any other write): every GitHub write of the process is an operation of the task's session.
 - The only device orders with a write account are auto-merge's start of the CI gate and its Ready (`agent_hub.automerge.store`, "Carried out"); they run only for a candidate of auto-merge that is no draft and in a class, which a pull request in the coordinator's step `checks` mostly is not, and a new device order would add coordination to the device, which E-88 forbids.
 
 ## Decision

@@ -43,6 +43,7 @@
         "tests/platform/hub/test_get_bounds.py",
         "tests/platform/hub/statement_budget.py",
         "tests/platform/hub/agents/test_combinations.py",
+        "tests/platform/hub/agents/test_local_hosted_parity.py",
         "tests/platform/hub/agents/test_scope.py",
         "tests/platform/hub/contexts/support.py",
         "tests/platform/hub/storage/test_history.py",

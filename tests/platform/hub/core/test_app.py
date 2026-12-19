@@ -138,6 +138,51 @@ def test_the_lifespan_installs_the_merge_assessment_while_the_executor_runs(
         merging_policy.configure()
 
 
+@pytest.mark.parametrize("configured", [True, False])
+def test_the_one_apps_tokens_are_in_place_before_merging_starts(
+    hub_config: HubConfig,
+    clock: FixedClock,
+    hub_pool: ConnectionPool[psycopg.Connection[Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    configured: bool,
+) -> None:
+    """ADR-1759 section 7: the hub's start puts `context.github_tokens` (the merge writer's tokens of the one App of
+    DFX Agent, `agent_hub.dfx_app.tokens.HubTokens`) on the context before the merge assessment is installed and before
+    any job runs, so the merge job's first pass finds it; the start reads no socket and calls no GitHub for it, and
+    without the App's settings the context holds None and the writer stays fail-closed."""
+    from agent_hub.dfx_app.tokens import HubTokens  # noqa: PLC0415
+
+    config = dataclasses.replace(hub_config, features=hub_config.features)
+    if configured:
+        delivery = dataclasses.make_dataclass("Delivery", ["installation_id", "socket"])(4242, "/nonexistent/s.sock")
+        config = dataclasses.replace(config, dfx_app=delivery, core_repos_org="01a20964-2442-7c23-b94c-000000000001")
+    seen: list[tuple[str, object]] = []
+    original = merge_engine.install
+
+    def install(context: Any) -> bool:
+        seen.append(("merge_assessment", context.github_tokens))
+        return original(context)
+
+    def first_job(context: Any) -> None:
+        seen.append(("job", context.github_tokens))
+
+    monkeypatch.setattr(merge_engine, "install", install)
+    merging_policy.configure()
+    try:
+        job = Job("test.first", 3600, first_job)
+        app = create_app(config, pool=hub_pool, clock=clock, jobs=[job], run_jobs=True)
+        with TestClient(app, base_url=config.public.origin):
+            deadline = time.monotonic() + 5
+            while len(seen) < 2 and time.monotonic() < deadline:
+                time.sleep(0.01)
+            tokens = app.state.hub.github_tokens
+    finally:
+        merging_policy.configure()
+    assert [name for name, _ in seen] == ["merge_assessment", "job"]
+    assert all(found is tokens for _, found in seen)
+    assert isinstance(tokens, HubTokens) if configured else tokens is None
+
+
 def test_a_failing_at_start_job_stops_the_start_and_closes_the_own_pool(
     hub_config: HubConfig, clock: FixedClock, hub_pool: ConnectionPool[psycopg.Connection[Any]]
 ) -> None:
@@ -245,3 +290,60 @@ def test_lifespan_scope_passes_through(hub_config: HubConfig) -> None:
         return sent
 
     assert asyncio.run(lifespan()) == ["lifespan.startup.complete", "lifespan.shutdown.complete"]
+
+
+def test_the_start_with_the_secrets_socket_then_the_background_job_makes_the_writer_ready_without_a_restart(
+    hub_config: HubConfig,
+    clock: FixedClock,
+    hub_pool: ConnectionPool[psycopg.Connection[Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ADR-1759 sections 5 and 7 with the real start (`create_app`, `dfx_tokens.install(config, pool)`) and a bound
+    secrets socket that hands over a key: the start reads no socket and calls no GitHub, the merge writer is not
+    available and names no organization; the background job `dfx_app.verify` then takes the key from the socket,
+    binds the organization's choice and verifies, and the very same `context.github_tokens` is ready for exactly that
+    organization - no restart. The test hub's URL stands in for the production hub here (`boundary.production`), the
+    organization's binding and GitHub are the inert doubles of `tests/platform/hub/dfx_app/support.py`."""
+    import httpx  # noqa: PLC0415
+    from cryptography.hazmat.primitives.asymmetric import rsa  # noqa: PLC0415
+
+    from agent_hub.dfx_app import boundary, jobs, shared  # noqa: PLC0415
+    from agent_hub.dfx_app.tokens import HubTokens  # noqa: PLC0415
+    from agent_hub.merging.github_writer import AppWriter  # noqa: PLC0415
+    from tests.platform.hub.dfx_app.socket_fixture import b64, serve  # noqa: PLC0415
+    from tests.platform.hub.dfx_app.support import INSTALLATION, TENANT, Bindings, GitHub  # noqa: PLC0415
+
+    monkeypatch.setattr(boundary, "production", lambda origin: True)
+    key, github = rsa.generate_private_key(public_exponent=65537, key_size=2048), GitHub()
+    original = shared.build
+
+    def build(config: Any, pool: Any, **options: Any) -> Any:
+        return original(
+            config,
+            pool,
+            binding=Bindings(),
+            transport=httpx.MockTransport(github.handler),
+            clock=lambda: github.clock[0],
+        )
+
+    monkeypatch.setattr(shared, "build", build)
+    shared.configure(None)
+    with serve(f"AGENT_HUB_DFX_APP_KEY={b64(key)}\n".encode()) as path:
+        delivery = dataclasses.make_dataclass("Delivery", ["installation_id", "socket"])(INSTALLATION, path)
+        config = dataclasses.replace(hub_config, dfx_app=delivery, core_repos_org=TENANT)
+        merging_policy.configure()
+        try:
+            app = create_app(config, pool=hub_pool, clock=clock, jobs=[], run_jobs=True)
+            with TestClient(app, base_url=config.public.origin):
+                context = app.state.hub
+                tokens = context.github_tokens
+                assert isinstance(tokens, HubTokens)
+                writer = AppWriter(tokens)
+                assert (writer.available(), writer.organizations()) == (False, frozenset())
+                assert not github.calls  # the start read no socket and called no GitHub
+                assert jobs.verify(context) == 1  # the background job: key from the socket, binding, verification
+                assert (writer.available(), writer.organizations()) == (True, frozenset({TENANT}))
+                assert context.github_tokens is tokens
+        finally:
+            merging_policy.configure()
+            shared.configure(None)

@@ -6,12 +6,12 @@
 | [platform-pr-check](../.github/workflows/platform-pr-check.yml) | push | push | push + PR after Review 1 | 04:28 |
 | [Release source branch](../.github/workflows/platform-release-source.yml) | PR | PR | — | 00:18 |
 | [Release gate](../.github/workflows/platform-release-gate.yml) | release PR + CI dispatch | — | schedule + comment + CI run | 00:27 |
-| [Release suites](../.github/workflows/platform-release-suites.yml) | — | push + CI dispatch | — | — |
-| [test](../.github/workflows/test.yml) | — | push + CI dispatch | — | 05:45 |
-| [platform-runner](../.github/workflows/platform-runner.yml) | — | push + CI dispatch | — | — |
-| [platform-guest-linux](../.github/workflows/platform-guest-linux.yml) | — | push + CI dispatch | — | 05:33 |
-| [platform-web](../.github/workflows/platform-web.yml) | — | push + CI dispatch | — | 05:54 |
-| [platform-web-e2e](../.github/workflows/platform-web-e2e.yml) | — | push + CI dispatch | — | — |
+| [Release suites](../.github/workflows/platform-release-suites.yml) | — | — | — | — |
+| [test](../.github/workflows/test.yml) | — | — | — | 05:45 |
+| [platform-runner](../.github/workflows/platform-runner.yml) | — | — | — | — |
+| [platform-guest-linux](../.github/workflows/platform-guest-linux.yml) | — | — | — | 05:33 |
+| [platform-web](../.github/workflows/platform-web.yml) | — | — | — | 05:54 |
+| [platform-web-e2e](../.github/workflows/platform-web-e2e.yml) | — | — | — | — |
 | agent-core: [DEV](../.github/workflows/agent-core-dev.yaml), [PRD](../.github/workflows/agent-core-prd.yaml) | — | — | — | — |
 | Cancel: [ci cancel](../.github/workflows/ci-cancel.yml), [nothing](../.github/workflows/ci-cancel-nothing.yml) | — | — | — | — |
 | [agent/static](../.agent/ci.json) | — | — | — | — |
