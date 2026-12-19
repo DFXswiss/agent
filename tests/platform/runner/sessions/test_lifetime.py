@@ -118,4 +118,7 @@ def test_a_child_or_no_device_state_never_gets_it() -> None:
     assert asyncio.run(lifetime.limits(Env(child), sid, 0, None)) == MAIN
     assert asyncio.run(lifetime.limits(Env(None), sid, 0, None)) == MAIN
     assert asyncio.run(lifetime.limits(Env({"sessions": None}), sid, 0, None)) == MAIN
+    # an entry that is no object is read past, the session's own entry still counts
+    after_junk = {"sessions": ["junk", *marked["sessions"]]}
+    assert asyncio.run(lifetime.limits(Env(after_junk), sid, 0, None)) == {**MAIN, "runtime_unbounded": True}
     assert MAIN["runtime_max_sec"] == 8 * 3600  # every other main session keeps 8 h
