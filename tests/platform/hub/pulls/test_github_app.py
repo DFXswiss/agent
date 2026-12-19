@@ -248,8 +248,7 @@ def test_the_variables_give_the_credentials(key: rsa.RSAPrivateKey, key_b64: str
             "AGENT_HUB_GITHUB_APP_ID": "42",
             "AGENT_HUB_GITHUB_APP_INSTALLATION_ID": "77",
             "AGENT_HUB_GITHUB_APP_KEY": key_b64,
-        },
-        environment="prd",
+        }
     )
     assert repr(client) == "GitHubApp(app_id=42, installation_id=77)"
 

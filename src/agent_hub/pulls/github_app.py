@@ -50,8 +50,8 @@ from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
-from agent_hub import containment
 from agent_hub.config import GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID, GITHUB_APP_KEY, ConfigError
+from agent_hub.github_access import NOT_FOUND, repo_of_path, repo_of_variables
 from agent_hub.http import timing
 
 API_URL = "https://api.github.com"
@@ -389,15 +389,16 @@ class GitHubApp:
         transport: httpx.AsyncBaseTransport | None = None,
         clock: Callable[[], float] = time.time,
         api_url: str = API_URL,
-        environment: str | None = None,
+        scope: Callable[[str], bool] | None = None,
     ) -> None:
-        self._environment = environment
-        """The hub's environment (`agent_hub.containment`): outside `prd` - also when none is named - no request to the
-        real GitHub leaves the client (ADR-1778)."""
         self._app = app
         self._transport = transport
         self._clock = clock
         self._api_url = api_url
+        self._scope = scope
+        """The authorized scope of the organization's installation (`agent_hub.github_access`, ADR-1778): a repository
+        it does not cover is refused `not_found` before a token is asked or a request sent. The hub builds every
+        client with one (`github_access.client_of`); None only for a client a test builds for its own fake."""
         self._token: _Token | None = None
         self._lock = asyncio.Lock()
         self.guard = RateGuard()
@@ -406,6 +407,12 @@ class GitHubApp:
 
     def __repr__(self) -> str:
         return f"GitHubApp(app_id={self._app.app_id}, installation_id={self._app.installation_id})"
+
+    def _scoped(self, repo: str | None) -> None:
+        """Refuse `not_found` a call whose repository the scope does not cover, and one that names none, before
+        anything is sent (`scope`, ADR-1778); a client without a scope passes every call."""
+        if self._scope is not None and (repo is None or not self._scope(repo)):
+            raise GitHubAppError(NOT_FOUND, 404)
 
     def status(self) -> dict[str, Any]:
         """The reader's state for every answer: `ok` with the reconciliation's period, or `throttled` with
@@ -435,7 +442,6 @@ class GitHubApp:
         if etag is not None:
             headers["If-None-Match"] = etag
         url = f"{self._api_url}{path}"
-        self._contained()
         body = payload if method == "POST" else None
         try:
             with timing.outbound_call():  # its time counts as an outbound call of the request or job
@@ -483,21 +489,11 @@ class GitHubApp:
     async def token(self) -> str:
         """The installation token, taken or renewed when due; one exchange at a time. A call that waited for the lock
         while another one's exchange was refused with a rate limit sends nothing: it is refused `throttled`."""
-        self._contained()  # outside `prd` no JWT is signed and no token asked for (ADR-1778)
         async with self._lock:
             if self._token is None or self._clock() >= self._token.renew_at:
                 self._admitted()
                 self._token = await self._exchange()
             return self._token.value
-
-    def _contained(self) -> None:
-        """Refuse `real_github_refused` outside `prd` when the client's address is the real GitHub
-        (`agent_hub.containment.check`, ADR-1778): the defence in depth behind the configuration, which loads no
-        credential there."""
-        try:
-            containment.check(self._environment, self._api_url)
-        except containment.RealGitHubRefused:
-            raise GitHubAppError(containment.REFUSED) from None
 
     def _admitted(self) -> None:
         """Refuse `throttled` while the guard holds every query (the last check before a request is sent)."""
@@ -546,6 +542,7 @@ class GitHubApp:
             raise ValueError("a query of the reader asks rateLimit { remaining resetAt } (ADR-1137 section 3)")
         if READY in re.sub(r"\s+", "", query).casefold():
             raise ValueError("the reader never takes a pull request out of draft (ADR-1298)")
+        self._scoped(repo_of_variables(variables))
         self._admitted()
         token = await self.token()
         self._admitted()  # another call may have been refused with a rate limit while this one waited
@@ -569,6 +566,7 @@ class GitHubApp:
         patches, ADR-1468) never stays in the process beyond its caller (E-67)."""
         if not path.startswith("/") or "?" in path:
             raise ValueError("a REST path of the reader starts with / and carries no query")
+        self._scoped(repo_of_path(path))
         self._admitted()
         token = await self.token()
         self._admitted()
@@ -618,24 +616,8 @@ def reader_status(app: GitHubApp | None) -> dict[str, Any]:
     return {"reader": "not_configured"} if app is None else app.status()
 
 
-def from_environ(
-    environ: Mapping[str, str],
-    *,
-    transport: httpx.AsyncBaseTransport | None = None,
-    environment: str | None = None,
-) -> GitHubApp | None:
+def from_environ(environ: Mapping[str, str], *, transport: httpx.AsyncBaseTransport | None = None) -> GitHubApp | None:
     """The hub's App client, or None (`not_configured`) without the variables; `ConfigError` when they are out of
-    form. Outside `prd` always None: the variables are not read (ADR-1778)."""
-    if not containment.real_github_allowed(environment):
-        return None
+    form."""
     found = credentials(environ)
-    return None if found is None else GitHubApp(found, transport=transport, environment=environment)
-
-
-def client_of(context: Any) -> GitHubApp | None:
-    """The App client of a job's context (`HubConfig.github_app`) in the hub's environment: None outside `prd`
-    whatever the configuration holds (`agent_hub.containment`, ADR-1778), and without credentials."""
-    if not containment.allowed(context):
-        return None
-    found = getattr(context.config, "github_app", None)
-    return None if found is None else GitHubApp(found, environment=containment.environment_of(context))
+    return None if found is None else GitHubApp(found, transport=transport)

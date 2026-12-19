@@ -20,11 +20,11 @@ from typing import Any
 from urllib.parse import quote
 from uuid import UUID
 
-from agent_hub import containment
+from agent_hub import github_access
 from agent_hub.centralbuilds import store
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
-from agent_hub.pulls.github_app import GitHubApp, GitHubAppError, client_of
+from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
 from agent_hub.stream.publish import hint
 
 LOG = logging.getLogger("agent_hub.centralbuilds")
@@ -35,8 +35,11 @@ NOT_CONFIGURED = "not_configured"
 class Heads:
     """The head reads of one hub process: one App client on one event loop (module docstring)."""
 
-    def __init__(self, app: GitHubApp | None) -> None:
+    def __init__(self, app: GitHubApp | None, scope: github_access.Scope | None = None) -> None:
         self.app = app
+        self.scope = scope
+        """The authorized scope of the organization whose installation `app` is (ADR-1778): the client refuses the
+        head of a rule's repository outside it `not_found`, so no build of it is decided; `heads_of` always sets it."""
         self.loop = asyncio.new_event_loop()
 
     async def _one(self, rule: store.RuleView) -> store.Read:
@@ -74,27 +77,28 @@ _state: dict[str, Heads | None] = {"heads": None}
 
 
 def heads_of(context: Any) -> Heads:
-    """The head reads of this hub process, made on the first pass from the App credentials of the configuration."""
+    """The head reads of this hub process, made on the first pass from the organization's installation the
+    configuration provisioned, with its scope (`agent_hub.github_access`, ADR-1778)."""
     found = _state["heads"]
     if found is None:
-        found = Heads(client_of(context))
+        found = Heads(github_access.client_of(context), github_access.scope_of(context))
         _state["heads"] = found
     return found
 
 
 def run(context: Any) -> int:
-    """One pass (module docstring); the number of rows written. Outside `prd` the pass returns before any read: no
-    head is read, no build decided and no executor or device told of a build of a real repository (ADR-1778)."""
-    if not containment.allowed(context):
-        return 0
+    """One pass (module docstring); the number of rows written."""
     root = context.config.platform_root_key
     if root is None:
         return 0
+    reads = heads_of(context)
     with transaction(context.pool) as connection:
         rules = store.to_read(connection)
+        if rules and reads.scope is not None:
+            reads.scope.refresh(connection)  # the organization's scope, one keyed statement per pass (ADR-1778)
     if not rules:
         return 0
-    heads = heads_of(context).read(rules)
+    heads = reads.read(rules)
     with transaction(context.pool) as connection:
         changes = store.decide(connection, root, heads, context.clock(), context.config.device_online_seconds)
     for who in sorted(changes.told):

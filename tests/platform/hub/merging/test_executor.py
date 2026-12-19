@@ -22,6 +22,7 @@ from agent_hub.features import MERGE_EXECUTOR, Switches
 from agent_hub.mergepolicy import engine as merge_engine
 from agent_hub.merging import executor, jobs, policy, requests
 from agent_hub.merging.github_writer import AppWriter, WriterError
+from tests.platform.hub import installation
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.merging.support import (
     HEAD,
@@ -140,7 +141,7 @@ def test_the_job_runs_only_while_its_switch_is_on(checkpoints: Checkpoints) -> N
     hub = checkpoints.outbox.hub
     context = SimpleNamespace(pool=hub.pool, clock=hub.clock, config=SimpleNamespace(features=Switches("stg")))
     assert jobs.execute(context) == 0
-    context.config.features = Switches("prd", frozenset({MERGE_EXECUTOR}))
+    context.config.features = Switches("local", frozenset({MERGE_EXECUTOR}))
     assert jobs.execute(context) == 0  # on, but the shipped writer claims nothing
     assert state(checkpoints, ident) == ("queued", None, 0, None)
 
@@ -368,7 +369,7 @@ def test_the_job_runs_a_pass_with_the_configured_seams(checkpoints: Checkpoints)
     policy.configure(assessor=engine, writer_=writer)
     hub = checkpoints.outbox.hub
     context = SimpleNamespace(
-        pool=hub.pool, clock=hub.clock, config=SimpleNamespace(features=Switches("prd", frozenset({MERGE_EXECUTOR})))
+        pool=hub.pool, clock=hub.clock, config=SimpleNamespace(features=Switches("local", frozenset({MERGE_EXECUTOR})))
     )
     assert jobs.execute(context) == 1
     assert state(checkpoints, ident)[0] == "merged"
@@ -823,14 +824,18 @@ def test_the_job_wires_the_shared_provider_once_and_stays_fail_closed_without_it
     hub = checkpoints.outbox.hub
     engine = Engine()
     policy.configure(assessor=engine)
-    features = Switches("prd", frozenset({MERGE_EXECUTOR}))
+    features = Switches("local", frozenset({MERGE_EXECUTOR}))
     bare = SimpleNamespace(pool=hub.pool, clock=hub.clock, config=SimpleNamespace(features=features))
     assert jobs.tokens_of(bare) is None
     assert jobs.wire(bare) is False
     assert isinstance(policy.writer(), policy.Unconfigured)
     tokens = SimpleNamespace(token=lambda repo, permissions: "t", drop=lambda repo, permissions, token: None)
+    # the provider without the organization's installation on this hub wires nothing either (ADR-1778)
+    uninstalled = SimpleNamespace(pool=hub.pool, clock=hub.clock, config=installation.config(features, org=None))
+    uninstalled.github_tokens = tokens
+    assert jobs.wire(uninstalled) is False
     context = SimpleNamespace(
-        pool=hub.pool, clock=hub.clock, config=SimpleNamespace(features=features), github_tokens=tokens
+        pool=hub.pool, clock=hub.clock, config=installation.config(features), github_tokens=tokens
     )
     assert jobs.tokens_of(context) is tokens
     monkeypatch.setattr(executor, "run_pass", lambda pool, clock: 0)

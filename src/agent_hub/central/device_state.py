@@ -290,11 +290,9 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         section["redeliveries"] = _redeliveries(request)
     if platform and store.HANDOVER in features:
         section["transfers"] = _transfers(request)
-    # outside `prd` no device is ordered to read, fetch or build a real repository (ADR-1778): no build orders at all
-    real = containment.real_github_allowed(request.config.features.environment)
-    if real and executor and builds.FEATURE in features:
+    if executor and builds.FEATURE in features:
         section.update(builds.executor_section(request.connection, request.device_id))
-    placed = real and platform and builds.DEVICE_FEATURE in features
+    placed = platform and builds.DEVICE_FEATURE in features
     return {
         "central": section,
         "central_builds": builds.device_orders(request.connection, request.device_id) if placed else OMIT,

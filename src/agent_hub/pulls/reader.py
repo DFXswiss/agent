@@ -60,9 +60,10 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
+from agent_hub import github_access
 from agent_hub.db.pool import transaction
 from agent_hub.pulls import core_repos, derive, frames, metrics, rules, store
-from agent_hub.pulls.github_app import GitHubApp, GitHubAppError, client_of
+from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
 from agent_hub.pulls.graphql import (
     GUARD_FILE,
     PULL_QUERY,
@@ -115,6 +116,10 @@ class Reader:
     """The reader of one hub process (module docstring)."""
 
     app: GitHubApp | None
+    scope: github_access.Scope | None = None
+    """The authorized scope of the organization whose installation `app` is (`agent_hub.github_access`, ADR-1778):
+    each pass reads it again and reads only the listed repositories of that organization it covers; every other one
+    says `not_configured`. `reader_of` always sets it with the client; None only for a reader a test builds."""
     queue: DirtyQueue = QUEUE
     entries: Mapping[str, core_repos.CoreRepo] = field(default_factory=dict)
     due: dict[UUID, float] = field(default_factory=dict)
@@ -135,18 +140,20 @@ class Reader:
     async def _pass(self, context: Any) -> set[UUID]:
         now = context.clock()
         with transaction(context.pool) as connection:
+            if self.scope is not None:
+                self.scope.refresh(connection)
             repos = store.listed(connection)
             changed = {repo.org_id for repo in repos if self._set_state(connection, repo, now)}
         if self.app is None or self.app.guard.paused_until(now.timestamp()) is not None:
             self.was_held = self.app is not None
             return changed
-        readable = [repo for repo in repos if repo.full_name is not None]
+        readable = [repo for repo in repos if self._permitted(repo)]
         try:
             await self._reconcile_due(context, readable, now.timestamp(), changed)
             # read the repositories again: a reconciliation of this pass may have written a repository's default
             # branch (its first read), and a pull request read below derives `counted` from it
             with transaction(context.pool) as connection:
-                readable = [repo for repo in store.listed(connection) if repo.full_name is not None]
+                readable = [repo for repo in store.listed(connection) if self._permitted(repo)]
             await self._read_queue(context, {repo.id: repo for repo in readable}, changed)
             # the facts of auto-merge after the reader's own reads, on its loop and budget (ADR-1316 P5)
             from agent_hub.automerge import hubfacts  # noqa: PLC0415 - auto-merge imports the pulls area
@@ -168,8 +175,15 @@ class Reader:
             self.reconciling.clear()
         return changed
 
+    def _permitted(self, repo: store.Repo) -> bool:
+        """Whether the pass reads `repo`: it has a name and, with a scope, its organization's installation covers it
+        (`scope`, ADR-1778)."""
+        if repo.full_name is None:
+            return False
+        return self.scope is None or self.scope.permits(repo.org_id, repo.full_name)
+
     def _set_state(self, connection: Any, repo: store.Repo, now: datetime) -> bool:
-        if self.app is None:
+        if self.app is None or (self.scope is not None and not self.scope.permits(repo.org_id, repo.full_name)):
             return store.set_reader(connection, repo, "not_configured", None, None)
         held = self.app.guard.paused_until(now.timestamp())
         if held is not None:
@@ -443,11 +457,11 @@ _state: dict[str, Reader | None] = {"reader": None}
 
 
 def reader_of(context: Any) -> Reader:
-    """The reader of this hub process, made on the first pass from the App credentials of the configuration; outside
-    `prd` without a client, so it reads nothing (`github_app.client_of`, ADR-1778)."""
+    """The reader of this hub process, made on the first pass from the organization's installation the configuration
+    provisioned, with its scope (`agent_hub.github_access`, ADR-1778); without one it reads nothing."""
     found = _state["reader"]
     if found is None:
-        found = Reader(client_of(context))
+        found = Reader(github_access.client_of(context), github_access.scope_of(context))
         _state["reader"] = found
     return found
 

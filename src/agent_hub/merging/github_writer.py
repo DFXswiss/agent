@@ -25,19 +25,22 @@ Agent (the owner's decision of 2026-12-19, superseding a separate merge App of A
 - **The read.** `merged_at` answers the merge commit when GitHub says the pull request is merged at the pinned head,
   else None. A failed read raises `WriterError`, which leaves the request to its lease (`executor.run_pass`).
 
+- **The organization's scope** (ADR-1778): the writer acts only for the organization whose installation the provider
+  holds and only on the repositories that organization authorized (`access`, `agent_hub.github_access`); a request
+  of another organization or outside the scope is refused `not_found` before any token is asked.
+
 Every call is bounded by `TIMEOUT_SECONDS`, well inside `policy.ANSWER_SECONDS`; no redirect is followed.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from types import MappingProxyType
 from typing import Any
 
 import httpx
 
-from agent_hub import containment
 from agent_hub.merging.policy import ANSWER_SECONDS, Pinned, TokenSource, TokenUnavailable, Written
 from agent_hub.pulls.github_app import API_URL, API_VERSION, TIMEOUT_SECONDS
 
@@ -66,6 +69,8 @@ _ENQUEUE = (
     " { mergeQueueEntry { id } } }"
 )
 _DEQUEUE = "mutation($id: ID!) { dequeuePullRequest(input: {id: $id}) { mergeQueueEntry { id } } }"
+SCOPE_REFUSED = "not_found"
+"""The code of a request outside the organization's scope (`AppWriter.access`, ADR-1778)."""
 
 assert TIMEOUT_SECONDS < ANSWER_SECONDS
 
@@ -83,14 +88,21 @@ class AppWriter:
     """The writer of the executor with the one App of DFX Agent through the shared provider (module docstring)."""
 
     def __init__(
-        self, tokens: TokenSource, *, transport: httpx.BaseTransport | None = None, environment: str | None = None
+        self,
+        tokens: TokenSource,
+        *,
+        access: Callable[[str, str], bool],
+        transport: httpx.BaseTransport | None = None,
+        api_url: str = API_URL,
     ) -> None:
-        self._environment = environment
-        """The hub's environment (`agent_hub.containment`): outside `prd` - also when none is named - the writer asks
-        the provider for no token and sends nothing (ADR-1778)."""
         self._tokens = tokens
+        self._access = access
+        """Whether organization `org` may have repository `repo` written through the installation the provider holds
+        (`agent_hub.github_access.Scope.permits`, ADR-1778): a request outside it is refused `not_found` before a
+        token is asked - its merge `refused`, its reads `WriterError` - so another organization's repository and one
+        outside the scope look alike."""
         self._client = httpx.Client(
-            base_url=API_URL,
+            base_url=api_url,
             timeout=TIMEOUT_SECONDS,
             transport=transport,
             follow_redirects=False,
@@ -105,18 +117,12 @@ class AppWriter:
         return "AppWriter(shared provider)"
 
     def available(self) -> bool:
-        """Only in `prd` (`agent_hub.containment`, ADR-1778)."""
-        return containment.real_github_allowed(self._environment)
+        return True
 
     # --- the token -------------------------------------------------------------------------------------------------
 
     def _token(self, repo: str, scope: Mapping[str, str]) -> str:
-        """A token of exactly `repo` and `scope` from the shared provider (module docstring). Outside `prd` the provider
-        is never asked: `WriterError` `real_github_refused` before anything (`agent_hub.containment.check`)."""
-        try:
-            containment.check(self._environment, API_URL)
-        except containment.RealGitHubRefused:
-            raise WriterError(containment.REFUSED) from None
+        """A token of exactly `repo` and `scope` from the shared provider (module docstring)."""
         try:
             return self._tokens.token(repo, scope)
         except TokenUnavailable as refused:
@@ -146,7 +152,16 @@ class AppWriter:
 
     # --- the reads -------------------------------------------------------------------------------------------------
 
+    def _permitted(self, request: Pinned) -> bool:
+        return self._access(request.org, request.repo)
+
+    def _scoped(self, request: Pinned) -> None:
+        """`WriterError` `not_found` for a request outside the organization's scope (`access`)."""
+        if not self._permitted(request):
+            raise WriterError(SCOPE_REFUSED)
+
     def merged_at(self, request: Pinned) -> str | None:
+        self._scoped(request)
         body = _json(self._read("GET", f"/repos/{request.repo}/pulls/{request.number}", request.repo))
         head = body.get("head")
         head_sha = head.get("sha") if isinstance(head, dict) else None
@@ -203,13 +218,15 @@ class AppWriter:
 
     def queued(self, request: Pinned) -> bool:
         """Whether the pull request waits in its base's merge queue; `WriterError` when GitHub does not tell."""
+        self._scoped(request)
         pull = self._pull(request)
         return pull is not None and pull[1] is not None
 
     def dequeue(self, request: Pinned) -> bool:
         """Take the pull request out of its base's merge queue; True when it no longer waits there (also when it never
-        did), False when that is not known (the executor then keeps the request alive)."""
+        did), False when that is not known (the executor then keeps the request alive) - also outside the scope."""
         try:
+            self._scoped(request)
             pull = self._pull(request)
             if pull is None or pull[1] is None:
                 return True
@@ -224,6 +241,11 @@ class AppWriter:
     # --- the write -------------------------------------------------------------------------------------------------
 
     def merge(self, request: Pinned, method: str) -> Written:
+        if not self._permitted(request):  # outside the organization's scope: refused, nothing asked (ADR-1778)
+            return Written("refused", code=SCOPE_REFUSED)
+        return self._merge(request, method)
+
+    def _merge(self, request: Pinned, method: str) -> Written:
         self._token(request.repo, WRITE)  # a token not given raises before anything is written (module docstring)
         try:
             answer = self._call(

@@ -32,7 +32,7 @@ from fastapi import FastAPI
 from psycopg_pool import ConnectionPool
 from starlette.routing import BaseRoute
 
-from agent_hub import __version__, signals, static_routes
+from agent_hub import __version__, github_access, signals, static_routes
 from agent_hub.auth.keys import KeyResolver, check_resolvers
 from agent_hub.clock import Clock, system_clock
 from agent_hub.config import HubConfig
@@ -151,6 +151,8 @@ def _merging_started(context: Any, config: HubConfig, *, run_jobs: bool) -> bool
         and features.enabled(MERGE_CRITERIA_HUB)
         # the shared credential provider of the one App of DFX Agent, the writer's only way to a token
         and merging_jobs.tokens_of(context) is not None
+        # the organization's installation on this hub, without which the writer is not wired (ADR-1778)
+        and github_access.installation_of(config) is not None
         # without the workgroups' own constraints kept the executor refuses every request (ADR-1316 D-7): the device
         # keeps carrying auto-merge out instead
         and merge_engine.keeps_criteria()

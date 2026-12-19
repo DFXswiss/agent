@@ -51,13 +51,14 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub import github_access
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.features import TASK_GLANCE
 from agent_hub.glance import stages
 from agent_hub.glance.github import AppSource, GraphQL
 from agent_hub.pulls import core_repos
-from agent_hub.pulls.github_app import GitHubApp, GitHubAppError, client_of
+from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
 
@@ -116,6 +117,9 @@ class _State:
     """The App client and the event loop of this hub process (the client's token and lock belong to one loop)."""
 
     app: GitHubApp | None = None
+    scope: github_access.Scope | None = None
+    """The authorized scope of the organization whose installation `app` is (ADR-1778): a pass checks only the due
+    pull requests of that organization's repositories it covers; `app_of` always sets it with the client."""
     made: bool = False
     loop: asyncio.AbstractEventLoop = field(default_factory=asyncio.new_event_loop)
 
@@ -124,10 +128,11 @@ STATE = _State()
 
 
 def app_of(context: Any) -> GitHubApp | None:
-    """The App client of this process, made once from the configuration's credentials (module docstring); none outside
-    `prd`, so the job checks no stage at GitHub there (`github_app.client_of`, ADR-1778)."""
+    """The App client of this process, made once from the organization's installation the configuration provisioned,
+    with its scope (`agent_hub.github_access`, ADR-1778; module docstring)."""
     if not STATE.made:
-        STATE.app = client_of(context)
+        STATE.app = github_access.client_of(context)
+        STATE.scope = github_access.scope_of(context)
         STATE.made = True
     return STATE.app
 
@@ -379,7 +384,11 @@ def run_pass(context: Any, app: App | None) -> list[UUID]:
         changed += reverts(connection, now)
     if app is not None and _spare(app, now):
         with transaction(context.pool) as connection:
+            if STATE.scope is not None:
+                STATE.scope.refresh(connection)  # one keyed statement per pass (ADR-1778)
             pulls = due(connection, now, flows())
+        if STATE.scope is not None:
+            pulls = [pull for pull in pulls if STATE.scope.permits(pull.org_id, pull.full_name)]
         for pull in pulls:
             if not _spare(app, context.clock()):
                 LOG.info("glance.stages yields: the GitHub App's budget is below its slow mark")

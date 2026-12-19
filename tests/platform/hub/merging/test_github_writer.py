@@ -65,7 +65,10 @@ class GitHub:
 
 
 def writer(github: GitHub, tokens: Tokens | None = None) -> AppWriter:
-    return AppWriter(Tokens() if tokens is None else tokens, transport=httpx.MockTransport(github), environment="prd")
+    # every request of these tests is in the organization's scope; `test_github_access.py` tests the refusals
+    return AppWriter(
+        Tokens() if tokens is None else tokens, access=lambda _org, _repo: True, transport=httpx.MockTransport(github)
+    )
 
 
 MERGE = "/repos/dfxswiss/agent/pulls/7/merge"

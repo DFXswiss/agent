@@ -3,14 +3,12 @@ device's reports, the job of the loop and the fields of the desired state, throu
 
 from __future__ import annotations
 
-from dataclasses import replace
 from typing import Any
 from uuid import UUID
 
 import pytest
 
 from agent_hub.centralbuilds import jobs, loop, seams, store
-from agent_hub.features import Switches
 from agent_hub.pulls.github_app import GitHubAppError, RateGuard, RestAnswer
 from tests.platform.hub.central.test_central import central_state, certificate, features, post
 from tests.platform.hub.central.test_renewals import online
@@ -137,7 +135,7 @@ def test_the_job_runs_one_pass(desk: Desk, executor: Actor, monkeypatch: pytest.
 
     class Context:
         pool = desk.hub.pool
-        config = _prd(desk.hub.config)
+        config = desk.hub.config
         clock = staticmethod(desk.hub.clock)
 
     # without the records (#1397's kinds) no executor takes it: the build waits, one row
@@ -168,7 +166,7 @@ def test_the_jobs_pass_ends_a_build_without_an_owner_instead_of_placing_it(
 
     class Context:
         pool = desk.hub.pool
-        config = _prd(desk.hub.config)
+        config = desk.hub.config
         clock = staticmethod(desk.hub.clock)
 
     assert jobs.run(Context()) == 1
@@ -179,45 +177,17 @@ def test_the_jobs_pass_ends_a_build_without_an_owner_instead_of_placing_it(
 
 def test_no_root_key_runs_nothing(desk: Desk) -> None:
     class Context:
-        config = type("Config", (), {"platform_root_key": None, "features": Switches("prd")})()
+        config = type("Config", (), {"platform_root_key": None})()
 
     assert jobs.run(Context()) == 0
-
-
-@pytest.mark.parametrize("environment", ["dev", "stg", "local"])
-def test_outside_prd_the_pass_reads_and_orders_nothing(
-    desk: Desk, executor: Actor, monkeypatch: pytest.MonkeyPatch, environment: str
-) -> None:
-    """ADR-1778: outside `prd` the pass returns before any read - no head is read, no build decided, nobody told -
-    even with an App client in place."""
-    told: list[UUID] = []
-    monkeypatch.setattr(jobs, "hint", lambda device, kind: told.append(device))
-    answers = App({"commit": {"sha": HEAD}})
-    monkeypatch.setitem(jobs._state, "heads", jobs.Heads(answers))  # type: ignore[arg-type]
-
-    class Context:
-        pool = desk.hub.pool
-        config = replace(desk.hub.config, features=Switches(environment, desk.hub.config.features.on))
-        clock = staticmethod(desk.hub.clock)
-
-    assert jobs.run(Context()) == 0
-    assert answers.paths == []
-    assert told == []
-    with desk.hub.pool.connection() as connection:
-        assert RULE_ID not in store.newest(connection, [RULE_ID])
 
 
 def test_the_heads_of_one_process_are_made_once(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(jobs._state, "heads", None)
 
     class Context:
-        config = type("Config", (), {"github_app": None, "features": Switches("prd")})()
+        config = type("Config", (), {"github_app": None})()
 
     first = jobs.heads_of(Context())
     assert first.app is None
     assert jobs.heads_of(Context()) is first
-
-
-def _prd(config: Any) -> Any:
-    """The hub's test configuration in `prd`, the only environment whose pass reads GitHub (ADR-1778)."""
-    return replace(config, features=Switches("prd", config.features.on))

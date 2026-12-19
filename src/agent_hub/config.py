@@ -23,13 +23,13 @@ from urllib.parse import urlsplit
 
 from agent_core.record.connection import ConnectionString, ConnectionStringError, parse_connection_string
 from agent_core.signing import SEED_RE, HubSigner, b64url_decode, ed25519_public_key_valid, valid_key_id
-from agent_hub import containment
 from agent_hub import features as feature_file
 from agent_hub.http.forwarded import HEADERS as FORWARDING_HEADERS
 from agent_hub.http.forwarded import X_FORWARDED_FOR, Network
 from agent_hub.pulls import core_repos
 
 if TYPE_CHECKING:
+    from agent_hub.github_access import Admission
     from agent_hub.pulls.github_app import AppCredentials
 
 PREFIX = "AGENT_HUB_"
@@ -86,8 +86,13 @@ GITHUB_APP_ID = "AGENT_HUB_GITHUB_APP_ID"
 GITHUB_APP_INSTALLATION_ID = "AGENT_HUB_GITHUB_APP_INSTALLATION_ID"
 GITHUB_APP_KEY = "AGENT_HUB_GITHUB_APP_KEY"
 """The hub's read-only GitHub App of ADR-1137 section 2; read by `agent_hub.pulls.github_app.credentials`."""
+GITHUB_APP_PROVISIONED = "AGENT_HUB_GITHUB_APP_PROVISIONED"
+"""The provisioning record of that App's credential: `<environment>:<organization ID>:<SHA-256 of its public key>`;
+the credential is loaded only on the hub and for the organization it names (`agent_hub.github_access`, ADR-1778)."""
+GITHUB_API_URL = "AGENT_HUB_GITHUB_API_URL"
+"""The GitHub API the organization's installation lives at (default `https://api.github.com`; a DEV or STG hub may
+name a test endpoint such as the GitHub double, ADR-1778)."""
 GITHUB_CREDENTIAL_VARIABLES = (GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID, GITHUB_APP_KEY)
-"""The hub's GitHub credential variables: read only in `prd`, never elsewhere (`agent_hub.containment`, ADR-1778)."""
 SLOW_REQUEST_MS = "AGENT_HUB_SLOW_REQUEST_MS"
 """The bound of a slow request's line `hub.slow` and of a stalled event loop's line `hub.stall`."""
 
@@ -141,6 +146,8 @@ KNOWN_VARIABLES = frozenset(
         GITHUB_APP_ID,
         GITHUB_APP_INSTALLATION_ID,
         GITHUB_APP_KEY,
+        GITHUB_APP_PROVISIONED,
+        GITHUB_API_URL,
         SLOW_REQUEST_MS,
     }
 )
@@ -433,11 +440,14 @@ class HubConfig:
     github_app: AppCredentials | None = field(default=None, repr=False)
     """`AGENT_HUB_GITHUB_APP_ID`, `…_INSTALLATION_ID` and `…_KEY`: the hub's read-only GitHub App (ADR-1137 section 2),
     checked at the start (`agent_hub.pulls.github_app.credentials`: all three or none, a malformed value stops the
-    start without naming it); None = the pull reader does not run and every repository says `not_configured`. Outside
-    `prd` always None: the variables are never read, also not checked (`agent_hub.containment`, ADR-1778)."""
-    github_ignored: tuple[str, ...] = ()
-    """The names of `GITHUB_CREDENTIAL_VARIABLES` set in the environment of a hub outside `prd`: ignored, never read,
-    named once at the start (`agent_hub.containment.start_line`, ADR-1778)."""
+    start without naming it); None = the pull reader does not run and every repository says `not_configured`. Loaded
+    only when `AGENT_HUB_GITHUB_APP_PROVISIONED` names this hub's environment, `core_repos_org` and the key
+    (`agent_hub.github_access.admit`, ADR-1778); otherwise None and `github_refused` says why."""
+    github_refused: str | None = None
+    """Why credential variables that are set were not loaded (`agent_hub.github_access.REASONS`), None when they were
+    loaded or none is set; named once at the start (`agent_hub.cli`), never a value."""
+    github_api_url: str = "https://api.github.com"
+    """`AGENT_HUB_GITHUB_API_URL`: the GitHub API of the organization's installation (ADR-1778)."""
     slow_request_ms: int = DEFAULT_SLOW_REQUEST_MS
     """`AGENT_HUB_SLOW_REQUEST_MS`: the bound of a slow request's line `hub.slow` and of a stalled event loop's line
     `hub.stall` (1 to 600000 ms; default 1000)."""
@@ -918,7 +928,8 @@ def load_config(
         raise ConfigError(f"{PLATFORM_ROOT_KEY} must be the b64u text of a valid Ed25519 public key")
     trusted = _trusted_proxies(environ)
     features = _features(public, features_path)
-    real_github = containment.real_github_allowed(features.environment)
+    core_repos_org = parse_core_repos_org(_value(environ, CORE_REPOS_ORG))
+    admitted = _github_app(environ, features.environment, core_repos_org)
     return HubConfig(
         public=public,
         database=database,
@@ -982,27 +993,44 @@ def load_config(
         loki=_loki(environ),
         features=features,
         commit=parse_commit(environ.get(COMMIT)),
-        core_repos_org=parse_core_repos_org(_value(environ, CORE_REPOS_ORG)),
+        core_repos_org=core_repos_org,
         core_repo_aliases=parse_core_repo_aliases(
             _value(environ, CORE_REPO_ALIASES), _core_repo_names(core_repos_path)
         ),
-        # outside `prd` the GitHub credential is never read, also not checked (ADR-1778)
-        github_app=_github_app(environ) if real_github else None,
-        github_ignored=() if real_github else _github_set(environ),
+        github_app=admitted.credentials,
+        github_refused=admitted.reason,
+        github_api_url=_github_api_url(environ),
         slow_request_ms=_bounded_int(
             environ, SLOW_REQUEST_MS, DEFAULT_SLOW_REQUEST_MS, _SECONDS_RE, MAX_SLOW_REQUEST_MS
         ),
     )
 
 
-def _github_app(environ: Mapping[str, str]) -> AppCredentials | None:
-    """The App's credentials, checked at the start (ADR-1137 section 2). Imported here: the client module imports the
-    names and `ConfigError` of this module."""
+def _github_app(environ: Mapping[str, str], environment: str, org_id: str | None) -> Admission:
+    """The App's credentials, checked at the start (ADR-1137 section 2), loaded only for the environment and the
+    organization their provisioning record names (`agent_hub.github_access.admit`, ADR-1778). Imported here: the
+    client module imports the names and `ConfigError` of this module."""
+    from agent_hub.github_access import admit  # noqa: PLC0415
     from agent_hub.pulls.github_app import credentials  # noqa: PLC0415
 
-    return credentials(environ)
+    return admit(
+        environ,
+        environment,
+        org_id,
+        variables=GITHUB_CREDENTIAL_VARIABLES,
+        provisioned=GITHUB_APP_PROVISIONED,
+        load=credentials,
+    )
 
 
-def _github_set(environ: Mapping[str, str]) -> tuple[str, ...]:
-    """The names of the GitHub credential variables set (not empty) in the environment; their values are not read."""
-    return tuple(name for name in GITHUB_CREDENTIAL_VARIABLES if environ.get(name))
+_API_URL_RE = re.compile(r"https?://[A-Za-z0-9.-]+(?::[0-9]{1,5})?")
+
+
+def _github_api_url(environ: Mapping[str, str]) -> str:
+    """`AGENT_HUB_GITHUB_API_URL`: an `http(s)://host[:port]` without path, query or user (default the real API)."""
+    value = _value(environ, GITHUB_API_URL)
+    if value is None:
+        return "https://api.github.com"
+    if _API_URL_RE.fullmatch(value) is None:
+        raise ConfigError(f"{GITHUB_API_URL} must be an http(s) origin without path, query or user")
+    return value

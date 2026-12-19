@@ -19,7 +19,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import NoReturn
 
-from agent_runner import __version__, containment, lifecycle, registry, service
+from agent_runner import __version__, hub_binding, lifecycle, registry, service
 from agent_runner.config import HUB_NAMES, Config, load_config, with_class
 from agent_runner.errors import RunnerError
 from agent_runner.host import Host
@@ -102,11 +102,8 @@ class CommandContext:
             identity = None
         kind = identity.device.kind if identity is not None else None
         config = load_config(self.host.env, platform=self.host.platform, device_kind=kind, require=require)
-        # the environment of the hub the device is enrolled to (its identity's hub, else the configured one): outside
-        # `prd` no request reaches the real GitHub (`agent_runner.containment`, ADR-1778)
-        hub_url = identity.device.hub_url if identity is not None else config.hub_url
-        if hub_url:
-            containment.enroll(hub_url)
+        if identity is not None:  # a device configured for another hub than it is enrolled to sends nothing to GitHub
+            hub_binding.bind(identity.device.hub_url, config.hub_url)  # (`agent_runner.hub_binding`, ADR-1778)
         # the device's class as the hub last named it (`vm.device_class`): every VM is sized with it, and a former
         # `WORKVM_MAX_SIZE` is translated by it (ADR-1085 D4)
         return with_class(config, device_class.read(config.home))

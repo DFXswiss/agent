@@ -21,6 +21,7 @@ from agent_hub.glance.github import AppSource, parse, query_of
 from agent_hub.glance.stages import Compared
 from agent_hub.pulls.github_app import AppCredentials, GitHubApp, GitHubAppError, GraphQLAnswer, GraphQLIssue
 from agent_hub.stream.publish import MemoryPublisher
+from tests.platform.hub import installation
 from tests.platform.hub.conftest import FIXED_NOW
 from tests.platform.hub.glance.core import SHA_C, SHA_D, Core, minutes
 from tests.platform.hub.glance.gitrepo import GitRepo, GitSource
@@ -53,7 +54,7 @@ class _App:
 @pytest.fixture(autouse=True)
 def fresh_check_state() -> Iterator[None]:
     yield
-    check.STATE.app, check.STATE.made = None, False
+    check.STATE.app, check.STATE.scope, check.STATE.made = None, None, False
 
 
 def _context(ops: Ops, switches: Switches | None = None) -> Any:
@@ -485,14 +486,13 @@ def test_the_app_is_made_once_from_the_configuration() -> None:
     assert check.app_of(SimpleNamespace(config=SimpleNamespace())) is None
     check.STATE.made = False
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    credentials = AppCredentials(1, 2, key)
-    for environment in ("dev", "stg", "local"):  # ADR-1778: outside `prd` no client, so no stage is read at GitHub
-        check.STATE.made = False
-        contained = SimpleNamespace(github_app=credentials, features=Switches(environment))
-        assert check.app_of(SimpleNamespace(config=contained)) is None
+    # ADR-1778: credentials without the organization they were provisioned for are no installation
+    assert check.app_of(SimpleNamespace(config=SimpleNamespace(github_app=AppCredentials(1, 2, key)))) is None
     check.STATE.made = False
-    made = check.app_of(SimpleNamespace(config=SimpleNamespace(github_app=credentials, features=Switches("prd"))))
+    made = check.app_of(SimpleNamespace(config=installation.config()))
     assert isinstance(made, GitHubApp)
+    assert check.STATE.scope is not None
+    assert check.STATE.scope.org_id == installation.ORG_A
     assert check.app_of(SimpleNamespace(config=SimpleNamespace())) is made
 
 

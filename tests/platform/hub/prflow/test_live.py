@@ -87,7 +87,7 @@ def test_a_status_is_posted_on_the_head_as_success_with_its_explanation(explanat
     """Until part 6 retires the guard, every reader counts a commit status as a check: the hub posts `agent/hub` only
     as `success` and explains in the description, so it never holds a pull request."""
     fake = Fake()
-    GitHubWriter(fake, {}, environment="prd").write(_write("status", description=explanation))
+    GitHubWriter(fake, {}).write(_write("status", description=explanation))
     assert fake.calls == [
         (
             "POST",
@@ -102,7 +102,7 @@ def test_a_status_is_posted_on_the_head_as_success_with_its_explanation(explanat
 )
 def test_ready_and_draft_go_through_the_node_of_the_pull_request(kind: str, mutation: str) -> None:
     fake = Fake({("GET", f"/repos/{REPO}/pulls/7"): (200, {"node_id": "PR_node"})})
-    GitHubWriter(fake, {}, environment="prd").write(_write(kind))
+    GitHubWriter(fake, {}).write(_write(kind))
     assert fake.calls[1][1] == "/graphql"
     assert mutation in fake.calls[1][2]["query"]
     assert fake.calls[1][2]["variables"] == {"id": "PR_node"}
@@ -110,12 +110,12 @@ def test_ready_and_draft_go_through_the_node_of_the_pull_request(kind: str, muta
 
 def test_a_pull_request_without_a_node_or_a_graphql_error_is_refused() -> None:
     with pytest.raises(WriteRefused, match="no_node_id"):
-        GitHubWriter(Fake(), {}, environment="prd").write(_write("ready"))
+        GitHubWriter(Fake(), {}).write(_write("ready"))
     errors = Fake(
         {("GET", f"/repos/{REPO}/pulls/7"): (200, {"node_id": "PR_node"}), ("POST", "/graphql"): (200, {"errors": [1]})}
     )
     with pytest.raises(WriteRefused, match="graphql_error"):
-        GitHubWriter(errors, {}, environment="prd").write(_write("ready"))
+        GitHubWriter(errors, {}).write(_write("ready"))
 
 
 def test_cancel_and_rerun_touch_only_the_runs_they_mean() -> None:
@@ -132,21 +132,21 @@ def test_cancel_and_rerun_touch_only_the_runs_they_mean() -> None:
     }
     light = {REPO: ["pr-check.yml", "static.yml"]}
     fake = Fake({("GET", RUNS): (200, runs)})
-    GitHubWriter(fake, {}, environment="prd").write(_write("ci_cancel"))
+    GitHubWriter(fake, {}).write(_write("ci_cancel"))
     assert _posts(fake) == [f"/repos/{REPO}/actions/runs/1/cancel", f"/repos/{REPO}/actions/runs/2/cancel"]
     # a re-run starts only the red light runs again, never a heavy suite (ADR-902)
     fake = Fake({("GET", RUNS): (200, runs)})
-    GitHubWriter(fake, light, environment="prd").write(_write("ci_rerun"))
+    GitHubWriter(fake, light).write(_write("ci_rerun"))
     assert _posts(fake) == [
         f"/repos/{REPO}/actions/runs/3/rerun-failed-jobs",
         f"/repos/{REPO}/actions/runs/6/rerun-failed-jobs",
     ]
     with pytest.raises(WriteRefused, match="no_light_workflows"):
-        GitHubWriter(Fake({("GET", RUNS): (200, runs)}), {}, environment="prd").write(_write("ci_rerun"))
+        GitHubWriter(Fake({("GET", RUNS): (200, runs)}), {}).write(_write("ci_rerun"))
     answers: tuple[Any, ...] = ([], {"workflow_runs": None})
     for answer in answers:
         nothing = Fake({("GET", RUNS): (200, answer)})
-        GitHubWriter(nothing, {}, environment="prd").write(_write("ci_cancel"))
+        GitHubWriter(nothing, {}).write(_write("ci_cancel"))
         assert len(nothing.calls) == 1
 
 
@@ -154,11 +154,11 @@ def test_the_runs_of_a_head_are_read_page_by_page_up_to_the_bound() -> None:
     full = {"workflow_runs": [{"id": index, "status": "completed"} for index in range(100)]}
     last = {"workflow_runs": [{"id": 1000, "status": "queued"}]}
     fake = Fake({("GET", _page(1)): (200, full), ("GET", _page(2)): (200, last)})
-    GitHubWriter(fake, {}, environment="prd").write(_write("ci_cancel"))
+    GitHubWriter(fake, {}).write(_write("ci_cancel"))
     assert [path for method, path, _ in fake.calls if method == "GET"] == [_page(1), _page(2)]
     assert _posts(fake) == [f"/repos/{REPO}/actions/runs/1000/cancel"]
     endless = Fake({("GET", _page(page)): (200, full) for page in range(1, live.RUN_PAGES + 2)})
-    GitHubWriter(endless, {}, environment="prd").write(_write("ci_cancel"))
+    GitHubWriter(endless, {}).write(_write("ci_cancel"))
     assert len(endless.calls) == live.RUN_PAGES
 
 
@@ -174,40 +174,38 @@ def test_a_refusal_never_stops_the_other_runs_and_an_ended_run_is_done() -> None
         }
     )
     with pytest.raises(WriteRefused, match="github_403"):
-        GitHubWriter(fake, {}, environment="prd").write(_write("ci_cancel"))
+        GitHubWriter(fake, {}).write(_write("ci_cancel"))
     assert _posts(fake) == [cancel.format(index) for index in (1, 2, 3, 4)]
     ended = Fake({("GET", RUNS): (200, runs), ("POST", cancel.format(1)): (409, {})})
-    GitHubWriter(ended, {}, environment="prd").write(_write("ci_cancel"))  # a run that already ended needs nothing more
+    GitHubWriter(ended, {}).write(_write("ci_cancel"))  # a run that already ended needs nothing more
     files = {REPO: ["pr-check.yml", "static.yml"]}
     dispatch = f"/repos/{REPO}/actions/workflows/{{}}/dispatches"
     refusing = Fake({("POST", dispatch.format("pr-check.yml")): (422, {})})
     with pytest.raises(WriteRefused, match="github_422"):
-        GitHubWriter(refusing, files, environment="prd").write(_write("ci_dispatch"))
+        GitHubWriter(refusing, files).write(_write("ci_dispatch"))
     assert _posts(refusing) == [dispatch.format("pr-check.yml"), dispatch.format("static.yml")]
 
 
 @pytest.mark.parametrize("kind", ["ci_dispatch", "ci_recover"])
 def test_a_dispatch_starts_the_named_light_workflows_for_the_head(kind: str) -> None:
     fake = Fake()
-    GitHubWriter(fake, {"Invented-Org/Invented-Core": ["pr-check.yml", "static.yml"]}, environment="prd").write(
-        _write(kind)
-    )
+    GitHubWriter(fake, {"Invented-Org/Invented-Core": ["pr-check.yml", "static.yml"]}).write(_write(kind))
     body = {"ref": "feature", "inputs": {"head": HEAD, "pr": "7"}}
     assert fake.calls == [
         ("POST", f"/repos/{REPO}/actions/workflows/pr-check.yml/dispatches", body),
         ("POST", f"/repos/{REPO}/actions/workflows/static.yml/dispatches", body),
     ]
     with pytest.raises(WriteRefused, match="no_light_workflows"):
-        GitHubWriter(Fake(), {}, environment="prd").write(_write(kind))
+        GitHubWriter(Fake(), {}).write(_write(kind))
 
 
 def test_a_refusal_of_github_and_an_unknown_kind_are_refused() -> None:
     refusing = Fake({("POST", f"/repos/{REPO}/statuses/{HEAD}"): (403, {})})
     with pytest.raises(WriteRefused, match="github_403"):
-        GitHubWriter(refusing, {}, environment="prd").write(_write("status", description="x"))
+        GitHubWriter(refusing, {}).write(_write("status", description="x"))
     with pytest.raises(WriteRefused, match="unknown_kind"):
-        GitHubWriter(Fake(), {}, environment="prd").write(_write("merge_request"))
-    assert GitHubWriter(Fake(), {}, environment="prd").available()
+        GitHubWriter(Fake(), {}).write(_write("merge_request"))
+    assert GitHubWriter(Fake(), {}).available()
 
 
 def test_the_shipped_writer_is_unconfigured() -> None:
@@ -543,9 +541,9 @@ def test_a_refusal_of_github_is_recorded_once_with_its_status(
     repo = _seed(owner)
     key = _intent(owner, repo, "status", clock())
     refusing = Fake({("POST", f"/repos/{REPO}/statuses/{HEAD}"): (403, {})})
-    assert live.run_pass(hub_pool, clock(), GitHubWriter(refusing, {}, environment="prd")) == {"refused:github_403": 1}
+    assert live.run_pass(hub_pool, clock(), GitHubWriter(refusing, {})) == {"refused:github_403": 1}
     assert _runs(owner) == {key: "refused:github_403"}
-    assert live.run_pass(hub_pool, clock(), GitHubWriter(refusing, {}, environment="prd")) == {}
+    assert live.run_pass(hub_pool, clock(), GitHubWriter(refusing, {})) == {}
     assert len(refusing.calls) == 1
 
 
@@ -609,7 +607,7 @@ def test_nothing_runs_without_a_writer_or_with_a_switch_off(
     ):
         context = SimpleNamespace(pool=hub_pool, clock=clock, config=SimpleNamespace(features=switches))
         assert live.sweep(context) == {}
-    assert (assessor.asked, writer.writes) == (0, [])
+    assert writer.writes == []
     context = SimpleNamespace(pool=hub_pool, clock=clock, config=SimpleNamespace(features=both))
     assert live.sweep(context) == {"done": 2}  # the job asks the shadow job's assessor
     assert (assessor.asked, _runs(owner)[ready]) == (1, "done")
