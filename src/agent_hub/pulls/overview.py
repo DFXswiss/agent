@@ -40,8 +40,10 @@ of its responsible task (`agent_hub.pulls.tasks.responsible_join`, ADR-1137 sect
 owner, an agent read as its user (`agent_hub.tasks.people.PERSON_SQL`), the rule a workgroup's pull request pages fall
 back to when no person was set on a link by hand. The workgroup's links themselves (`hub.pr_link`, with that hand-set
 person) are sealed and name no repository the hub could count (ADR-014), so the hub filters by the task; only a task
-in a workgroup the caller reads (`readable`) names a person, so the filter reveals nothing of another workgroup. Every
-count without `person` stays as it is.
+in a workgroup the caller reads (`readable`, one statement over the caller's own workgroup access) names a person, so
+the filter reveals nothing of another workgroup. With `person` each read takes two statements more before its own: the
+workgroups the caller reads and the person's tasks among them (`candidates`). Every count without `person` stays as it
+is, one statement.
 
 Only the organization's own rows count, so a setting of another organization that names the same repository reads
 nothing of the core organization (ADR-1516 section 3).
@@ -195,17 +197,20 @@ def _open_list(person: bool) -> LiteralString:
     )
 
 
-WORKGROUPS: LiteralString = "SELECT id FROM hub.wg WHERE org_id = %s"
+READABLE: LiteralString = (
+    "SELECT a.wg_id FROM hub.wg_access a JOIN hub.wg w ON w.id = a.wg_id"
+    " WHERE w.org_id = %s AND a.user_id = %s AND a.revoked_seq IS NULL"
+)
+"""The workgroups of the organization the caller reads by the caller's own access (`hub.wg_access`, an admin's
+inherited read rows included): one statement, whatever the number of workgroups - the set the live channel reads
+too (`agent_hub.stream.sse.readable_scopes`). A support release gives no workgroup here: the filter is
+a member's, and it may only ever narrow what is attributed, never widen it."""
 
 
 def readable(connection: Connection, org_id: UUID, user: UUID) -> list[UUID]:
-    """The workgroups of the organization the caller reads (`rights.readable_wgs`, the right `wg:read` of every
-    workgroup page): only their tasks name a person for the filter, so no pull request is attributed through a
-    workgroup the caller cannot read."""
-    from agent_hub.orgs import rights  # noqa: PLC0415 - the rights module imports the areas' readers
-
-    ids = [UUID(str(row[0])) for row in connection.execute(WORKGROUPS, (org_id,)).fetchall()]
-    return sorted(rights.readable_wgs(connection, user, ids))
+    """The workgroups of the organization the caller reads (`READABLE`): only their tasks name a person for the filter,
+    so no pull request is attributed through a workgroup the caller cannot read."""
+    return sorted(UUID(str(row[0])) for row in connection.execute(READABLE, (org_id, user)).fetchall())
 
 
 def setting(connection: Connection, org_id: UUID | str) -> list[str]:

@@ -3,8 +3,8 @@ organization's setting at its 50 entries; 200 calls of each route of the open pu
 of one repository's open pull requests, the setting, an unchanged save and a save that changes the list of the core
 organization (which writes the reader's list in its transaction) - through the hub app as a member's or an admin's
 signed request, on a real PostgreSQL. Each request is measured whole (signature, rights, audit, statement, encoding);
-the p95 stays below 100 ms in the hub's process, and the maximum per request is printed as the figure of ADR-1191
-section 6."""
+every request stays below 100 ms in the hub's process (ADR-1191), and the p95 and the maximum per request are printed
+as the figures of ADR-1191 section 6."""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ from tests.platform.hub.pulls.timing_links import job_summary
 from tests.platform.hub.quiet import quiet
 
 REPOS, PULLS, CALLS = 50, 1000, 200
-P95_SECONDS = 0.100
+LIMIT_SECONDS = 0.100
 V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
 SEED = f"""
 INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, read_at, reconciled_at, reader, reconcile_seconds)
@@ -75,7 +75,7 @@ def measure(request: Callable[[], httpx.Response]) -> list[float]:
 
 
 @pytest.mark.timing
-def test_every_route_of_the_overview_stays_below_100_ms_at_the_95th_percentile(
+def test_every_request_of_the_overview_stays_below_100_ms(
     desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setitem(limits.PER_MINUTE, "session", CALLS * 10)
@@ -138,4 +138,6 @@ def test_every_route_of_the_overview_stays_below_100_ms_at_the_95th_percentile(
     print("p95 seconds:", p95s)
     print("per request, the maximum in ms:", maxima)
     job_summary(f"`routes/test_pull_overview_timing.py` (hub routes), per request the maximum in ms: {maxima}")
-    assert all(value < P95_SECONDS for value in p95s.values()), p95s
+    # ADR-1191: every request, not only the 95th percentile, stays below 100 ms
+    slow = {name: sum(1 for value in values if value >= LIMIT_SECONDS) for name, values in durations.items()}
+    assert all(count == 0 for count in slow.values()), (slow, maxima)

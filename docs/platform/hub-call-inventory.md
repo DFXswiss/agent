@@ -1374,9 +1374,9 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - The predicate `reconciled_at IS NULL` of #1820 (a dash until a repository's first completed reconciliation), alone with `test_pull_overview_timing.py`, three runs of 200 requests each, 4 cores and PostgreSQL 16 on 2026-12-19.
 - Before, develop 6be68415: p95 4.6 to 4.8 ms, slowest 5.4 to 6.0 ms, 0 of 600 over 100 ms; after, #1820 at a7e257ca: p95 4.6 to 5.1 ms, slowest 5.9 to 6.1 ms, 0 of 600 over 100 ms.
 - Repair: #1697 (merged) for the wait behind device work, #1653 for the audit-lock wait; the call holds under both loads only with both, and it stays a violation until a run of CI measures it within the bound (owner order of 2026-12-19).
-- With the filter `person` of ADR-1516 section 6 (#1828): three statements before the count - the organization's workgroups, which of them the caller reads (`rights.readable_wgs`, plus one `can` per workgroup the caller reads only by a support release) and the person's tasks -, and the count in one grouped pass over the task links of the claimed open pull requests.
-- At the volume above with 9,000 of the open pull requests claimed and a person with 3,001 tasks, 200 requests each: with `person` p95 32.7 ms, slowest 35.2 ms; without it in the same run p95 4.3 ms, slowest 5.3 ms; 0 of 400 over 100 ms.
-- Measured: by #1828 at its head a438345 on 2026-12-19 in a work VM with 2 cores and PostgreSQL 16, `test_pull_overview_timing.py`; the call stays a violation as the line above says.
+- With the filter `person` of ADR-1516 section 6 (#1828): two statements before the count - the workgroups of the organization the caller reads by its own access (`overview.READABLE`, one statement whatever their number; a support release widens nothing) and the person's tasks in them -, and the count in one grouped pass over the task links of the claimed open pull requests.
+- At the volume above with 9,000 of the open pull requests claimed and a person with 3,001 tasks, 200 requests each: with `person` p95 31.5 ms, slowest 33.2 ms; without it in the same run p95 4.3 ms, slowest 4.6 ms; 0 of 400 over 100 ms, which the test asserts for every request.
+- Measured: by #1828 on its review fix after 4908065 (one statement for the readable workgroups) on 2026-12-19 in a work VM with 2 cores and PostgreSQL 16, `test_pull_overview_timing.py`; the call stays a violation as the line above says.
 
 ### V48
 
@@ -1783,9 +1783,9 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 
 ### M61
 
-- Call: `GET /v1/orgs/{org}/pulls/open-list` (ADR-1516 section 5), one page of 50 of one repository's open pull requests, at the volume of [V47](#v47): the first page p95 4.1 ms, slowest 5.3 ms; a page after number 101 p95 3.4 ms, slowest 7.4 ms.
-- With `person` (ADR-1516 section 6; 9,000 claimed open pull requests, a person with 3,001 tasks; three statements before the page, as V47 names them): p95 15.6 ms, slowest 18.3 ms; 200 requests each, 0 of 600 over 100 ms.
-- Measured: by #1828 at its head a438345 on 2026-12-19 in a work VM with 2 cores and PostgreSQL 16, each request whole through the hub's application, `tests/platform/hub/pulls/routes/test_pull_overview_timing.py`.
+- Call: `GET /v1/orgs/{org}/pulls/open-list` (ADR-1516 section 5), one page of 50 of one repository's open pull requests, at the volume of [V47](#v47): the first page p95 3.5 ms, slowest 4.5 ms; a page after number 101 p95 3.1 ms, slowest 5.6 ms.
+- With `person` (ADR-1516 section 6; 9,000 claimed open pull requests, a person with 3,001 tasks; two statements before the page, as V47 names them): p95 15.5 ms, slowest 22.3 ms; 200 requests each, 0 of 600 over 100 ms, which the test asserts for every request.
+- Measured: by #1828 on its review fix after 4908065 on 2026-12-19 in a work VM with 2 cores and PostgreSQL 16, each request whole through the hub's application, `tests/platform/hub/pulls/routes/test_pull_overview_timing.py`.
 
 ### M62
 
