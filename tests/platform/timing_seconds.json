@@ -47,6 +47,7 @@
   "hub/openpulls/test_openpulls_timing.py": 13.7,
   "hub/operations/test_central_transfers_timing.py": 136.4,
   "hub/operations/test_dispatch_volume.py": 51.7,
+  "hub/orgs/test_access_timing.py": 30.0,
   "hub/prflow/test_live_timing.py": 4.8,
   "hub/prflow/test_shadow_timing.py": 8.7,
   "hub/pulls/routes/test_open_counts_audit_lock_timing.py": 3.0,

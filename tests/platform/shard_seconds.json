@@ -743,6 +743,8 @@
   "hub/operations/test_subagents.py": 19.8,
   "hub/operations/test_task_complete.py": 16.7,
   "hub/operations/test_triggered.py": 1.3,
+  "hub/orgs/test_access.py": 12.0,
+  "hub/orgs/test_access_timing.py": 30.0,
   "hub/orgs/test_admin_access.py": 1.1,
   "hub/orgs/test_admit.py": 9.7,
   "hub/orgs/test_append.py": 16.4,
