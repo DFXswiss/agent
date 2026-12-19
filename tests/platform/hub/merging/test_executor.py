@@ -22,6 +22,7 @@ from agent_hub.features import MERGE_EXECUTOR, Switches
 from agent_hub.mergepolicy import engine as merge_engine
 from agent_hub.merging import executor, jobs, policy, requests
 from agent_hub.merging.github_writer import AppWriter, WriterError
+from tests.platform.hub import installation
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.merging.support import (
     HEAD,
@@ -199,7 +200,9 @@ def test_the_real_writer_merges_a_once_with_one_pinned_put_and_never_mints_for_b
     before = row_of(checkpoints, other)
     ident = queued(checkpoints, 52, engine)
     github.answers[("PUT", "/repos/dfxswiss/agent/pulls/52/merge")] = (200, {"merged": True, "sha": "c" * 40}, {})
-    writer = AppWriter(HubTokens(lambda: made), transport=httpx.MockTransport(github.handler))
+    writer = AppWriter(
+        HubTokens(lambda: made), access=lambda _org, _repo: True, transport=httpx.MockTransport(github.handler)
+    )
     assert run(checkpoints, engine, writer) == 1  # type: ignore[arg-type]
     assert run(checkpoints, engine, writer) == 0  # type: ignore[arg-type]
     assert state(checkpoints, ident) == ("merged", None, 0, "c" * 40)
@@ -948,12 +951,22 @@ def test_the_job_wires_the_shared_provider_once_and_stays_fail_closed_without_it
     # another object under the name (for example a dict of OAuth tokens) is no provider: no writer
     for other in ({"dfxswiss/agent": "t"}, SimpleNamespace(token=lambda repo, permissions: "t"), "t"):
         assert jobs.tokens_of(SimpleNamespace(github_tokens=other)) is None
-    assert jobs.wire(SimpleNamespace(github_tokens={"dfxswiss/agent": "t"})) is False
+    # also on a hub with the organization's installation (ADR-1778), whose record does not make it the token source
+    installed = SimpleNamespace(config=installation.config(features), github_tokens={"dfxswiss/agent": "t"})
+    assert jobs.wire(installed) is False
     assert isinstance(policy.writer(), policy.Unconfigured)
-    tokens = SimpleNamespace(token=lambda repo, permissions: "t", drop=lambda repo, permissions, token: None)
-    context = SimpleNamespace(
-        pool=hub.pool, clock=hub.clock, config=SimpleNamespace(features=features), github_tokens=tokens
+    tokens = SimpleNamespace(
+        token=lambda repo, permissions: "t", drop=lambda repo, permissions, token: None, installed=frozenset
     )
+    # the provider without the organization it acts for wires nothing (ADR-1778)
+    unorganized = SimpleNamespace(pool=hub.pool, clock=hub.clock, config=installation.config(features, org=None))
+    unorganized.github_tokens = tokens
+    assert jobs.wire(unorganized) is False
+    # the provider's path needs nothing of the reader App (no `AGENT_HUB_GITHUB_APP_*`, record or API setting)
+    context = SimpleNamespace(
+        pool=hub.pool, clock=hub.clock, config=installation.config(features, github_api_url=None), github_tokens=tokens
+    )
+    context.config.github_app = None
     assert jobs.tokens_of(context) is tokens
     monkeypatch.setattr(executor, "run_pass", lambda pool, clock: 0)
     assert jobs.execute(context) == 0

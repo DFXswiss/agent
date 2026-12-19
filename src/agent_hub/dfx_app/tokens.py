@@ -93,6 +93,14 @@ class HubTokens:
         provider = self._source()
         return frozenset({provider.tenant}) if provider is not None and provider.ready() else frozenset()
 
+    def installed(self) -> frozenset[str] | None:
+        """What the installation the organization chose reaches, as GitHub reports it
+        (`DfxAppProvider.installed_repositories`): the writer's side of the organization's scope (ADR-1778), read by
+        the executor's job outside every request and transaction. None while the process has no provider or GitHub
+        gives no answer (the scope stays unknown or keeps its last answer)."""
+        provider = self._source()
+        return None if provider is None else provider.installed_repositories()
+
     def token(self, repo: str, permissions: Mapping[str, str], *, org: str) -> str:
         name = self._operation(permissions)
         provider = self._provider()
