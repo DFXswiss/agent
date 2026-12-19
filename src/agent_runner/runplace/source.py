@@ -7,7 +7,7 @@ follows the answer. One path for every placement, also one on this device itself
    every `QUEUE_POLL` seconds. `unplaced` waits (the hub names why); `impossible` ends the run with the hub's message;
    `placed` names the attempt and its target. A cancel of the run (its session ended, its task closed, the credit ran
    out) is told to the hub (`POST /v1/device/run-placements/cancel`) and ends the run `cancelled`.
-2. **Transfer** (`_transfer`), while the attempt is `placed` or `accepted`: the order and the exported workspace are
+2. **Transfer** (`_transfer`), once the target accepted the attempt (it holds the VM) and while it waits for it: the order and the exported workspace are
    sealed to the target's certified device key, which this runner reads from its own verified platform log - never
    from the hub - and stream over `workspace` in the role `source`: the order, every part in order, `D`; the target
    answers `S` once it holds the whole workspace and checked it. A broken stream is begun again from the order while the
@@ -165,7 +165,7 @@ class Source:
         if self.placed is not None and placement not in tries:
             await self.placed(run_id, placement)
             tries.setdefault(placement, 0)
-        if state in ("placed", "accepted") and placement not in transferred:
+        if state == "accepted" and placement not in transferred:
             if tries.get(placement, 0) < TRANSFERS:
                 tries[placement] = tries.get(placement, 0) + 1
                 if await self._transfer(order, exported, placement, target):

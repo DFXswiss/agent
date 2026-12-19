@@ -32,6 +32,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
+from agent_runner.crypto import ids
 from agent_runner.github import snapshot
 from agent_runner.operations.extensions import OperationContext
 from agent_runner.runplace import stream
@@ -47,8 +48,12 @@ from .kit import START, World, open_pool, session
 
 OP = "0193000a-0000-7000-8000-0000000000f1"
 ACTOR = "0193000a-0000-7000-8000-0000000000f3"
+OP_TWO = "0193000a-0000-7000-8000-0000000000f4"
+OP_ONE = "0193000a-0000-7000-8000-0000000000f5"
 DEVICE_A = "0193000a-0000-7000-8000-0000000000a1"
 DEVICE_B = "0193000a-0000-7000-8000-0000000000b1"
+PAIR_SECONDS = 1.0
+"""The fake hub's pairing wait (the hub's own is `agent_hub.runplace.stream.PAIR_SECONDS`)."""
 PYTEST_PASS = b"collected 3 items\n...\n==== 3 passed in 0.10s ====\n"
 WORKSPACE = {
     "repos/o/r/test_calc.py": b"assert 1 + 1 == 2\n",
@@ -117,7 +122,7 @@ class FakeHub:
         current = self.by_operation.get(operation)
         if current is None or self.attempts[current]["state"] in ("refused", "lost") and operation not in self.started:
             target = self.choose(self.refused.get(operation, set()))
-            placement = str(uuid.uuid4())
+            placement = ids.uuid7()
             self.attempts[placement] = {
                 "placement_id": placement,
                 "operation_id": operation,
@@ -185,7 +190,11 @@ class FakeHub:
             other = "target" if role == "source" else "source"
             if len(ends.joined) == 2:
                 ends.paired.set()
-            await ends.paired.wait()
+            try:
+                await asyncio.wait_for(ends.paired.wait(), PAIR_SECONDS)
+            except TimeoutError:
+                ends.joined.discard(role)
+                raise stream.StreamBroken("unpaired") from None
 
             class End:
                 first = True
@@ -242,8 +251,8 @@ def scene(runner_pg_admin: str, runner_dsn: str, tmp_path: Path, monkeypatch: py
     drop_database(runner_pg_admin, second)
 
 
-def ctx() -> OperationContext:
-    op: Any = SimpleNamespace(id=OP, actor_id=ACTOR)
+def ctx(operation: str = OP) -> OperationContext:
+    op: Any = SimpleNamespace(id=operation, actor_id=ACTOR)
     return OperationContext(context=None, operation=op, session=session(), params=dict(PARAMS), data={}, attempt=1,
                             env="env")
 
@@ -259,7 +268,9 @@ def runs_of(device: Device, placed: Callable[[Any], Any] | None = None) -> Runs:
     )
 
 
-def play(devices: dict[str, Device], hub: FakeHub | None, *, source: str = DEVICE_A) -> dict[str, Any]:
+def play(
+    devices: dict[str, Device], hub: FakeHub | None, *, source: str = DEVICE_A, operation: str = OP
+) -> dict[str, Any]:
     """Run the scene's `test.run` once from `A`: placed through `hub`, or on `A` as built when `hub` is None."""
 
     async def main() -> dict[str, Any]:
@@ -277,7 +288,7 @@ def play(devices: dict[str, Device], hub: FakeHub | None, *, source: str = DEVIC
         try:
             keys = {device_id: device.keys() for device_id, device in devices.items()}
             if hub is None:
-                return await runs_of(devices[source]).execute(ctx())
+                return await runs_of(devices[source]).execute(ctx(operation))
             targets = {
                 device_id: Target(
                     device=device_id,
@@ -317,7 +328,7 @@ def play(devices: dict[str, Device], hub: FakeHub | None, *, source: str = DEVIC
 
             loop = asyncio.ensure_future(reconcile())
             try:
-                return await asyncio.wait_for(runs_of(origin, lambda _context: placed).execute(ctx()), 60)
+                return await asyncio.wait_for(runs_of(origin, lambda _context: placed).execute(ctx(operation)), 60)
             finally:
                 loop.cancel()
                 for target in targets.values():
@@ -347,12 +358,12 @@ def test_two_devices_one_device_and_the_built_path_give_the_same_run(scene: dict
     applied_built = [entry for entry in scene[DEVICE_A].world.helper.applied]
     for device in scene.values():
         device.world.helper.applied.clear()
-    two = play(scene, FakeHub(choose=lambda refused: DEVICE_B))
+    two = play(scene, FakeHub(choose=lambda refused: DEVICE_B), operation=OP_TWO)
     assert scene[DEVICE_B].world.helper.applied, "the run's workspace was mirrored into a VM on B"
     applied_two = list(scene[DEVICE_B].world.helper.applied)
     for device in scene.values():
         device.world.helper.applied.clear()
-    one = play(scene, FakeHub(choose=lambda refused: DEVICE_A))
+    one = play(scene, FakeHub(choose=lambda refused: DEVICE_A), operation=OP_ONE)
     applied_one = list(scene[DEVICE_A].world.helper.applied)
     assert same(two) == same(one) == same(built)
     assert two["state"] == "passed"
