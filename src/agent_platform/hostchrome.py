@@ -667,7 +667,8 @@ GRACE = 0.01
 """How long the bridge waits in place for a lookup it just started (most come from the system's cache at once) before
 its request is set aside (`Browser.parked`)."""
 PARKED_STEP = 0.02
-"""How long one read of the browser's messages waits while a request waits for a lookup (`Browser.pump`)."""
+"""How long one read of the browser's messages waits while a request waits for a lookup or for the report of its type
+(`Browser.pump`, `Browser.unreported`)."""
 
 
 EXEMPT: frozenset[tuple[str, int]] = frozenset()
@@ -949,8 +950,9 @@ class Browser:
         """What the bridge keeps of the requests of one operation (Review 2 of #1044 at aab3c99, defect 1, and at
         a349734, defects 1 to 3)."""
         self.types: dict[str, str] = {}
-        """The type `Network.requestWillBeSent` reported per request, before the browser pauses it (a prefetch is
-        paused as `Fetch` but reported as `Other`): judged with the paused type (`paused`, `REFUSED_TYPES`)."""
+        """The type `Network.requestWillBeSent` reported per request, before or after the browser pauses it (a
+        prefetch is paused as `Fetch` but reported as `Other`): judged with the paused type (`paused`,
+        `REFUSED_TYPES`); a request paused with a type of `UNREPORTED` waits for it (`unreported`)."""
         self.awaited: dict[str, float] = {}
         """The requests paused with a type of `UNREPORTED` that wait for their report (`Network` request ID: when the
         bridge first saw them paused; `unreported`)."""
@@ -1012,8 +1014,9 @@ class Browser:
         return True
 
     def unpark(self) -> None:
-        """Judge again the requests that wait for a lookup (`parked`): each whose lookup ended or ran out goes on or is
-        failed (`paused`), the others wait on."""
+        """Judge again the requests that wait for a lookup or for the report of their type (`parked`): each whose
+        lookup ended or ran out, or whose report came or did not come in time, goes on or is failed (`paused`), the
+        others wait on."""
         parked, self.parked = self.parked, []
         for params, session in parked:
             self.paused(params, session)
@@ -1349,12 +1352,12 @@ class Browser:
 
     def slice(self) -> float:
         """How long one read of the browser's messages waits: `STEP`, or `PARKED_STEP` while a request waits for a
-        lookup (`parked`)."""
+        lookup or for the report of its type (`parked`)."""
         return PARKED_STEP if self.parked else STEP
 
     def pump(self, most: float | None = None) -> None:
-        """Judge again the requests that wait for a lookup (`unpark`) and read what the browser sends within one
-        `slice`, at most `most` (its events, kept in `events`); `failed` when the connection ends."""
+        """Judge again the requests that wait for a lookup or a report (`unpark`) and read what the browser sends within
+        one `slice`, at most `most` (its events, kept in `events`); `failed` when the connection ends."""
         try:
             self.unpark()
             found = json.loads(self.socket.recv(timeout=self.slice() if most is None else min(self.slice(), most)))
