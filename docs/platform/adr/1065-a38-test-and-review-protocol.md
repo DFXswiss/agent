@@ -282,8 +282,8 @@ So, superseding only the automatic starts of sections 8 and 9:
   (`refs/pull/<n>/merge`, for a release pull request the tree of `staging`), so it starts no suite from the merge of
   this amendment into `staging` on; the `workflow_run`, comment and schedule runs use the default branch's file,
   `develop`.
-  Only a dispatch of the gate on `main` runs main's file: until this amendment reaches `main`, a person's dispatch
-  there runs main's older gate, which dispatches `release suites` on `staging` when none shows at the head.
+  Only a dispatch of the gate on `main` runs main's file; since release #1805 (main 814752e) it holds this amendment,
+  so no gate file on `main`, `staging` or `develop` starts a suite.
 
 ## Consequences
 

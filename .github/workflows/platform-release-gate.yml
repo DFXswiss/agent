@@ -64,10 +64,8 @@
 # Which file runs: the `pull_request` run of the release pull request runs the file of its merge ref
 # `refs/pull/<n>/merge`, whose tree for a release pull request is the tree of staging (run 50496656518 of #1805: event
 # `pull_request`, merge ref 5fe54c59 with the tree of staging ce2eb13e, `actions: read`); comment, `workflow_run` and
-# schedule runs use the file of the default branch, develop. No event runs main's file except a dispatch on main: until
-# a release brings this file to main, a person's dispatch of the gate on main runs main's older gate, which dispatches
-# the release suites on staging when no run of them shows at the head. The jobs `report <suite>` dispatch the gate on
-# main only from a run of the release suites a person started, so that older gate then finds the run and starts nothing.
+# schedule runs use the file of the default branch, develop. No event runs main's file except a dispatch on main; since
+# release #1805 (main 814752e) main holds this file too, so no gate file on main, staging or develop starts a suite.
 #
 # When it judges: (a) the release pull request staging -> main of this repository is opened, reopened, synchronized,
 # edited or marked ready; (b) a comment on a pull request is created, edited or deleted whose body holds the record

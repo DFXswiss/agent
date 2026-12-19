@@ -168,8 +168,8 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel.yml": "775fd4649c5485c18b246a6fcd922fbfb889ab6b4a087912b9ff5dc26fc36c15",
     f"{WF}ci-cancel-nothing.yml": "c70bc1f7bea3c3df4c007714784e0a458710f66187e114c771ed6b984004e776",
     f"{WF}platform-release-source.yml": "05db067163d90303f127c307c6b838dc55beefcf0310860509868cee17d89286",
-    f"{WF}{RELEASE_GATE_FILE}": "833c8bc703424217417fa35e481fd0866e245ff842a9bb8ee422f89efe3667ae",
-    f"{WF}{RELEASE_SUITES_FILE}": "9836f236875106b502e304072366542014572939d48096e14a5c8aec0fecd358",
+    f"{WF}{RELEASE_GATE_FILE}": "3eca528886fd5608bbbdc5cb7af1cf2401636f3d3a6179650c80b337f568da10",
+    f"{WF}{RELEASE_SUITES_FILE}": "c6b88c2c1975de9a22ecc4e2c58060cab4b39c516b73da99d51a8818cc400929",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
 }
