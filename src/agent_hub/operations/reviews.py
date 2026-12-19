@@ -60,8 +60,8 @@ the hub reads neither), head, kind, result (`defects` and, for Review 2, `blocks
 written in the registration's transaction when it accepts the operation (`claim`, after the dedupe slot): a second
 operation for that row is refused with `CODE` while the first one is pending, executing or succeeded. A live row of
 the same result with an unknown model, or a new review with an unknown model next to a live row of any model, holds as
-well (the rule of `other_model`; checked under a lock of the pull request, head and kind, `CLAIM_LOCK`). A review without `pull` cannot be
-told apart and is refused (`repeated`). When the operation fails or expires the row is released (`release`, from
+well (the rule of `other_model`; checked under a lock of the pull request, head and kind, `CLAIM_LOCK`). A review
+without `pull` cannot be told apart and is refused (`repeated`). When the operation fails or expires the row is released (`release`, from
 `agent_hub.outbox.handlers_operation`), never deleted (KONZEPT E-66), so the review can be posted again. The same
 holds for a refusal after the claim in the registration itself: a hand-over the hub cannot route is `rejected` with
 `params_lost` and releases its row (`agent_hub.operations.register._write_decision`, ADR-538 section 4b point 1).
