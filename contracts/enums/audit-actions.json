@@ -1342,6 +1342,10 @@
       "group": "read"
     },
     {
+      "action": "read.org.pr_intents",
+      "group": "read"
+    },
+    {
       "action": "mac_booking.book",
       "group": "settings"
     },

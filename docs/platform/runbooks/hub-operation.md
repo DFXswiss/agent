@@ -102,8 +102,9 @@ host of `PUBLIC_URL`).
 ### 2.1 The reader of the core repositories' pull requests (ADR-1137, rule E-83)
 
 The hub reads the pull requests of the core repositories of `docs/a38.md` itself with a read-only GitHub App of its own.
+Since the owner's decision of 2026-12-19 no new App is created for it: an operator sets up no further reader App, the existing reader runs as it is, and the single-App work replaces it by "DFX Agent" ([hub-only-merge-github-enforcement.md](hub-only-merge-github-enforcement.md)).
 Only production runs the reader: one App installation is one rate limit bucket.
-STG and DEV leave the variables unset, or get an App of their own.
+STG and DEV leave the variables unset; since 2026-12-19 they get no reader App of their own.
 The variables below exist from the release that carries the App client of ADR-1137 on; a hub before it refuses every unknown `AGENT_HUB_*` name, so set them only once the environment's branch contains that release.
 Without them the reader does not run and every answer of the pull request routes says `reader: "not_configured"`.
 A partial or malformed set of the three App variables refuses the hub's start; the message names the variable and never its value.
@@ -141,6 +142,22 @@ Rotating the webhook secret (a platform operator and an owner of DFXswiss togeth
 4. The older hook ends by itself after the day, or at once with `agent-platform github webhook retire --id <id>` once step 3 succeeded for every webhook.
 
 A webhook missed in step 2 is refused (`401 signature_invalid`, counted per reason) once the older secret ended; the reconciliation keeps the core repositories at most 60 seconds behind meanwhile, but every other use of the deliveries (ADR-798) waits for its fallback.
+
+### 2.2 The merge executor's writer (ADR-1660 section 7)
+
+The merge executor merges with the one existing GitHub App of DFX Agent (`dfx-agent`, App 6080269; the owner's decision of 2026-12-19, superseding a separate merge App of ADR-1316 D-1), through the hub's shared credential provider of task #2218: a short-lived token per repository of the mandate and per operation (`READ`, `WRITE` of `merging.github_writer`), never installation-wide.
+There is no App, installation, key or variable of its own for merging; no App is created and no key is copied for it.
+Without the shared provider the executor's writer stays fail-closed: it claims nothing, and every merge request waits (the assessor, ADR-1688, is put in place by the switch alone).
+
+1. **The shared provider** (task #2218): in place at the hub's start (`context.github_tokens`, `merging.policy.TokenSource`), bound to the verified identity of App 6080269 and its DFXswiss installation, refusing every scope but the asked repository and permissions.
+2. **GitHub's side** stays as it is: no ruleset, branch protection, role or installation is changed by this runbook.
+5. **The switches**: `merge_requests` and `merge_executor` on for the environment in `src/agent_hub/features.json` (a reviewed change), then a release.
+   The executor still refuses every request with `merge_criteria` until the switch `merge_criteria_hub` is on for the environment in the same way and the hub keeps the request's workgroup's own merge criteria, separate duties and protected branches (ADR-1316 D-7; they live in device-held settings, and the hub's own conditions never stand for them).
+6. Restart the hub; the log line `merging.execute wired the shared provider` says the executor runs with it.
+7. **The merge managers**: an admin of the organization appoints at least one merge manager (`POST /v1/orgs/{org}/merge-managers` `{person_id}`, ADR-1660 as amended on 2026-12-18); only a live merge manager sets grants (`merge-grants`) and freezes, everyone else is refused with `not_merge_manager`.
+
+Emergency stop: a merge manager (step 7) sends `PUT /v1/orgs/{org}/merge-freeze {"frozen": true}` at once; the workgroup's auto-merge switch stops the hub's own paths.
+Taking the shared provider away (task #2218) stops every write within the life of the last token it gave.
 
 ## 3. Database and start
 

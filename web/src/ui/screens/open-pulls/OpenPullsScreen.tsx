@@ -25,9 +25,10 @@
 //
 // One read of the org runs at a time: a live frame, "Reload" or the fallback that comes while one runs asks for at most
 // one follow-up read, which starts when it ends, so frames faster than the answers neither pile up reads nor starve
-// the page of an answer. Besides the live frames the page reads again `FALLBACK_MS` after its newest read, only while
-// it is visible; it checks at once when it becomes visible or gets the focus again. An answer for another org, of an
-// older read or after the page closed is dropped.
+// the page of an answer. Besides the live frames the page reads again every `FALLBACK_MS` while it is visible, at once
+// when it becomes visible or its window gets the focus again, and after a reconnect of the live channel - the shared
+// `useFreshReload`, never a clock of its own. An answer for another org, of an older read or after the page closed is
+// dropped.
 import '../../../core/i18n/lazy/repos';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
@@ -44,6 +45,7 @@ import { Page } from '../../calm/Page';
 import { type HubReadView, ReadState } from '../../calm/ReadState';
 import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
 import { TimeLabel } from '../../calm/TimeLabel';
+import { useFreshReload } from '../../hooks/useFreshReload';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
@@ -53,10 +55,8 @@ import { useChanges } from '../repos/hooks';
 /** The address of the landing page of `org`. */
 export const openPullsPath = (org: string): string => `/o/${encodeURIComponent(org)}/open-pulls`;
 
-/** The fallback beside the live frames: the page reads again this long after its newest read, while it is visible. */
+/** The fallback beside the live frames: the page reads again this often while it is visible (`useFreshReload`). */
 export const FALLBACK_MS = 20_000;
-/** How often the page checks whether the fallback is due (a check sends nothing). */
-const FALLBACK_CHECK_MS = 1_000;
 
 /** The read of the counts of `org`: the answer, the code of the newest failure and "Reload". */
 export interface OpenCountsRead extends HubReadView {
@@ -64,8 +64,6 @@ export interface OpenCountsRead extends HubReadView {
   /** When the newest answer of the Agent API for `org` arrived (Unix milliseconds), null before the first. */
   readonly readAt: number | null;
 }
-
-const visible = (): boolean => document.visibilityState !== 'hidden';
 
 /** What the hook keeps across renders to run one read at a time (module comment). */
 interface ReadControl {
@@ -79,8 +77,6 @@ interface ReadControl {
   runningOrg: string | null;
   /** A follow-up read of `org` is asked for while one runs (at most one). */
   queued: boolean;
-  /** When the newest read started (Unix milliseconds), for the fallback. */
-  started: number;
   /** False once the page closed: nothing is set and nothing more is read. */
   alive: boolean;
 }
@@ -104,7 +100,6 @@ export function useOpenCounts(org: string): OpenCountsRead {
     running: null,
     runningOrg: null,
     queued: false,
-    started: 0,
     alive: false,
   });
   const request = useCallback(function read(): void {
@@ -121,7 +116,6 @@ export function useOpenCounts(org: string): OpenCountsRead {
     c.running = seq;
     c.runningOrg = target;
     c.queued = false;
-    c.started = Date.now();
     const current = () => c.alive && c.org === target && c.seq === seq;
     loadOpenCounts(c.tasks, target)
       .then(
@@ -165,34 +159,8 @@ export function useOpenCounts(org: string): OpenCountsRead {
     }
     request();
   }, [app, org, changes, request]);
-  // the fallback: checked every second only while the page is visible, at once when it becomes visible or gets the
-  // focus; a check sends nothing unless `FALLBACK_MS` passed since the newest read and none runs
-  useEffect(() => {
-    let timer: number | undefined;
-    const due = () => {
-      const c = control.current;
-      // called only while visible: `sync` checks it, and the interval stops while the page is hidden
-      if (c.running !== null || Date.now() - c.started < FALLBACK_MS) return;
-      request();
-    };
-    const sync = () => {
-      if (!visible()) {
-        window.clearInterval(timer);
-        timer = undefined;
-        return;
-      }
-      due();
-      if (timer === undefined) timer = window.setInterval(due, FALLBACK_CHECK_MS);
-    };
-    sync();
-    document.addEventListener('visibilitychange', sync);
-    window.addEventListener('focus', sync);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', sync);
-      window.removeEventListener('focus', sync);
-    };
-  }, [request]);
+  // the fallback (module comment): a read it asks for while one runs is the one follow-up of `request`
+  useFreshReload(app.store, request, FALLBACK_MS, { focus: true });
   const mine = state?.org === org ? state : null;
   return { answer: mine?.answer ?? null, error: mine?.error ?? null, readAt: mine?.readAt ?? null, reload: request };
 }

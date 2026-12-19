@@ -1,0 +1,19 @@
+{
+  "description": "Endpoints added by ADR-1661 (contracts/changes/ADR-1661.md): the read-only view of the intents the hub's pull request orchestration recorded and their runs (03-api.md section 4.20).",
+  "rights": [
+    "org:member"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/pr-intents",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.20"
+    }
+  ]
+}

@@ -2443,7 +2443,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   zentrale Zertifikat, die Weiterleitung von Geräteanfragen und Operationen mit Zugangsdaten an einen zentralen
   Ausführungsdienst und das Flag im Soll-Zustand; solange kein zentraler Ausführungsdienst läuft, ändert sich nichts.
   **Geändert durch [E-83](#e-83)** (2026-12-14): Den Zustand der Pull Requests der Core-Repositories liest der Hub selbst mit dem Schlüssel einer nur lesenden GitHub App und hält ihn im Klartext ([ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
-  **Geschärft durch [E-88](#e-88)** (2026-12-15): Jedes Lesen und Schreiben bei GitHub für die Koordination macht der Hub selbst; ob er zum Schreiben eine zweite App hält, die nur er hat, ist der offene Entscheid D-1 des Auftraggebers ([ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md)), und bis dahin gilt diese Regel ohne weitere Ausnahme.
+  **Geschärft durch [E-88](#e-88)** (2026-12-15): Jedes Lesen und Schreiben bei GitHub für die Koordination macht der Hub selbst; zum Mergen hält er eine zweite App, die nur er hat (Entscheid D-1 des Auftraggebers vom 2026-12-18, [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md), [ADR-1660](adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) Abschnitt 7);
+  darüber hinaus gilt diese Regel ohne weitere Ausnahme.
   **Host des zentralen Ausführungsdienstes** (Entscheid des Auftraggebers vom 2026-12-16, ändert D-538-2 vom 2026-12-12): Er läuft auf dem Hub-Host, nie auf einem Runner-Gerät ([ADR-538](adr/538-a-runner-is-only-hardware.md) §1, §8 und §9).
   Wortlaut: „nein, zentrale stelle ist […], niemals ein runner“ und „auf […] löuft der agent api, das ist der hub, das ist die zentrale“.
   Wer den Hub-Host beherrscht, erreicht damit die Schlüssel des zentralen Ausführungsdienstes und die Zugangsdaten, die sie öffnen.
@@ -4018,8 +4019,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Das Lesen scheiterte, das Gerät verschluckte den Fehler, und der Hub zeigte „unread“ ohne Fehler und ohne Kontingent; die Kette im Code und was davon belegt ist, steht in ADR-1316, Kontext.
   Schärft [E-76](#e-76) (ein Gerät entscheidet nichts) und [E-78](#e-78) (reine VM-Hoster): für die Koordination führt das Gerät auch nichts aus; die Aufteilung „der Hub entscheidet, das Gerät führt aus“ von [ADR-820](adr/820-a-device-decides-nothing.md) gilt nur noch für die Ausführung.
   Ändert [ADR-538](adr/538-a-runner-is-only-hardware.md) §1 und §6 und [ADR-695](adr/695-auto-merge-per-task-and-pull-request.md) (das überwachende Gerät führt den Merge aus).
-  Ob der Hub zum Schreiben bei GitHub eine zweite App nur für sich erhält, als weitere Ausnahme zu [E-62](#e-62) und KM-36 neben der nur lesenden App von [E-83](#e-83), ist offen (ADR-1316, Entscheid D-1): Die Anweisung vom 2026-12-15 nahm alles aus, was Geheimnisse berührt, und darüber entscheidet nur der Auftraggeber.
-- **Umsetzung:** offen – [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) (Regel, Grenze, Entscheide D-2 bis D-7 des Orchestrators vom 2026-12-15 im Auftrag des Auftraggebers, D-1 offen); Bestandsaufnahme und Arbeitspakete P1 bis P12 in [runner-coordination-inventory.md](runner-coordination-inventory.md); die Prüfung `tests/platform/test_runner_coordination.py` hält den Stand fest.
+  Zum Mergen erhält der Hub eine zweite App nur für sich, als weitere Ausnahme zu [E-62](#e-62) und KM-36 neben der nur lesenden App von [E-83](#e-83): Entscheid D-1 des Auftraggebers vom 2026-12-18 (ADR-1316, ADR-1660); der Auftraggeber legt die App und ihren Schlüssel selbst an.
+  Schreibrechte für Checks, Status und Actions (P10, P11a) bleiben offen.
+- **Umsetzung:** offen – [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) (Regel, Grenze, Entscheide D-2 bis D-7 des Orchestrators vom 2026-12-15 im Auftrag des Auftraggebers, D-1 vom Auftraggeber am 2026-12-18 für den Merge entschieden); Bestandsaufnahme und Arbeitspakete P1 bis P12 in [runner-coordination-inventory.md](runner-coordination-inventory.md);
+  die Prüfung `tests/platform/test_runner_coordination.py` hält den Stand fest.
   Was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen) (Zeile „E-78, E-88 Koordination auf den Runner-Geräten“).
 
 <a id="e-89"></a>
@@ -4070,6 +4073,35 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Ergänzt [E-84](#e-84) Punkt 2.
   Die Tests eines öffentlichen Repositories laufen weiter auf GitHub Actions ([ADR-552](adr/552-tests-of-public-repositories-run-on-github-actions.md)); einen gezielten Test eines öffentlichen Repositories darf eine Session weiter in der Arbeits-VM untersuchen.
 - **Umsetzung:** gebaut – [ADR-1594](adr/1594-agent-tests-run-in-test-vms.md), hinter dem Schalter `tests_in_run_vm` (`src/agent_hub/features.json`).
+
+<a id="e-91"></a>
+
+### E-91 – Lokal verbundene Agenten und der gehostete Orchestrator eines Nutzers können auf der Plattform genau dasselbe
+
+- **Datum:** 2026-12-19
+- **Regel:** Verbindlich gilt der englische Wortlaut:
+  "For the same user, every action available on agent.dfx.swiss to a locally connected agent MUST be equally available to the hosted platform orchestrator, and vice versa.
+  With the same user rights, resource, state and inputs, both MUST have the same effective capabilities, scope, approval requirements and results.
+  Connection origin alone MUST NEVER grant or deny a platform action.
+  This applies to all existing and future reads, writes, administrative actions and tools.
+  A missing tool, an extra manual step or delegation required only on one side is a parity defect.
+  Required personal confirmations and hardware-backed proofs must remain equally enforced for both."
+  1. **Nur Plattform-Aktionen.**
+     Gemeint sind die Routen der Agent-API, die Befehle des Agent-Werkzeugs, die sie aufrufen, und die Operationen der Plattform für den Nutzer, für jeden lokal verbundenen Agenten, welches Programm ihn auch betreibt, Claude Code und Codex gleich.
+     Funktionen des lokalen Rechners, die keine Plattform-Aktion sind (seine Dateien, Shell und Programme, das Koppeln dieses Rechners, seine Fenster, die Einrichtung der Laptop-Brücke dort), fallen nicht darunter.
+  2. **Kontrollen bleiben gleich streng.**
+     Eine persönliche Bestätigung der Person und ein hardwaregestützter Nachweis – bei DFX die age-Schlüssel je Gerät und die YubiKeys – werden von beiden Seiten gleich verlangt.
+     Eine Lücke wird nie geschlossen, indem eine Kontrolle wegfällt: braucht heute nur eine Seite eine Bestätigung, gilt dieselbe Anforderung für beide, ausser der Auftraggeber entscheidet anders für beide.
+  3. **Abweichungen sind Lücken, keine Ausnahmen.**
+     Jede ältere Einschränkung, die die beiden Seiten verschieden behandelt, auch in [ADR-1528](adr/1528-the-hosted-orchestrator-may-do-what-its-user-may.md) und in den Merge-Regeln, ist eine Umsetzungslücke gegen dieses Ziel, keine dauerhafte Ausnahme und keine Erlaubnis, eine Kontrolle zu umgehen.
+     Bis eine Änderung sie schliesst, bleibt der gebaute Stand, wie er ist.
+- **Wortlaut:** „Owner decision: full parity on agent.dfx.swiss between a user's locally connected agents (including Codex) and their hosted platform orchestrator.“
+  Dazu der normative Text oben und die Grenzen „Scope platform actions only, not unrelated local computer functions“ und „Mark conflicting historical restrictions (including ADR-1528, merge rules if applicable) as implementation gaps against the target, not permanent exceptions or authorization to bypass controls.“
+  (Auftrag vom 2026-12-19, über den Agenten erteilt.)
+- **Bezug:** Schärft [E-49](#e-49) (ein Agent ist seinem Nutzer gleichgestellt) für die beiden Arten von Agenten eines Nutzers; die geschriebenen Ausnahmen von E-49 und [E-55](#e-55) gelten für beide Seiten gleich.
+  Ergänzt [E-74](#e-74) (die gehostete Session erreicht, was die lokale erreicht) für den gehosteten Orchestrator und [E-81](#e-81) (Codex und weitere Agentenprogramme).
+  Erweitert nicht, was der Agent einer Task-Session darf ([E-72](#e-72)).
+- **Umsetzung:** offen – [ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) (Regel, Geltungsbereich, Lücken G1 bis G7); die Lücken stehen unter [Offene Abweichungen](#d-offen) (Zeile „E-91 Gleichstellung lokaler Agenten und des gehosteten Orchestrators“).
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
@@ -4369,7 +4401,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Die vollständige Liste mit Klassen steht in [runner-coordination-inventory.md](runner-coordination-inventory.md); die Prüfung `tests/platform/test_runner_coordination.py` hält sie fest
   - Schließt: die Arbeitspakete P1 bis P12 von [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) Abschnitt 8; P1 ist mit Pull Request #1317 erledigt, P2 mit Pull Request #1318.
     Die Entscheide D-2 bis D-7 hat der Orchestrator am 2026-12-15 (22:15 MEZ, jeweils die empfohlene Option) getroffen, im Auftrag des Auftraggebers vom 2026-12-15 (alle offenen Pull Requests fertigstellen, allein entscheiden); der Auftraggeber kann jeden davon rückgängig machen, ADR-1316 Abschnitt 9.
-    D-1 ist offen und wartet auf den Entscheid des Auftraggebers, denn jener Auftrag nahm alles aus, was Geheimnisse berührt; bis dahin warten P6, P10 und P11a, und für sie entsteht kein Code, keine App und kein Schlüssel.
+    D-1 hat der Auftraggeber am 2026-12-18 für den Merge entschieden (P6: die Merge-App des Hubs, ADR-1660); P10 und P11a warten weiter auf ihn, und für sie entsteht kein Code, keine App und kein Schlüssel.
     Empfehlung zu D-1: Eine zweite GitHub App, die nur der Hub hält, mit genau den nötigen Schreibrechten (Inhalte und Pull Requests für Merge und Bereit-Markieren, Actions für den Start des Gates, Checks und Commit-Status); ihr Schlüssel läge wie der der lesenden App in der Dienstumgebung des Hubs, Anlegen und Installieren wäre ein Schritt des Betreibers.
     D-2: Die Koordination des Hubs umfasst jedes Repository, in dem die Apps des Hubs installiert sind; der Hub hält Repository und Nummer jedes verknüpften Pull Requests im Klartext, wie ADR-1137 für die Core-Repositories.
     D-3: Alles am zentralen Ausführer von ADR-538, was Koordination ist (Approval-Gate, Messen von Kontingenten und Abos, Audits von Webhooks und Apps), wandert in den Prozess des Hubs; die Verwahrung der Zugangsdaten für Sessions (Modell-Relay, Logins) bleibt bei ADR-538 P4 bis P6.
@@ -4384,6 +4416,11 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Offen sind die Bereitstellung des zentralen Ausführers, das Abnahme-Gate (`images/atk-gate.json`: beide Programme `passed` false) und der Abo-Zugang von Google (Entscheid des Owners).
     Seit dem Nachtrag vom 2026-12-14 soll Codex genau wie Claude Code laufen (Datensätze unter `CK`, doppelter Weg, ChatGPT-Plan-Login erlaubt, alle Session-Arten ausser dem Fenster); gebaut ist das noch nicht
   - Schließt: [ADR-1027](adr/1027-agent-programs-provider-families-and-access-kinds.md) (Pull Request #1027, Nachtrag vom 2026-12-14 mit Pull Request #1069); Bereitstellung nach D-538-2, Gate nach ADR-021, Abo-Zugang von Google nach ADR-1027 Abschnitt 12 b; Gleichstellung von Codex: die Pull Requests nach #1069
+- Regel / Stelle: [E-91](#e-91) Gleichstellung lokaler Agenten und des gehosteten Orchestrators
+  - Gebauter Stand heute (`develop` d5b9c6c): Der gehostete Orchestrator und ein lokal verbundener Agent desselben Nutzers sind noch nicht gleichgestellt.
+    Der Hub verweigert ihm die Schritte von [ADR-1528](adr/1528-the-hosted-orchestrator-may-do-what-its-user-may.md) Abschnitt 3, die ein lokaler Agent macht (`ORCHESTRATOR_EXCEPTIONS`), sein Werkzeug jede Option mit einem Pfad (`PATH_OPTIONS`), und seine Session hat nur die Operationen von ADR-1528 Abschnitt 4.
+    Die Texte von [11-agent-access.md](spec/11-agent-access.md) Abschnitt 11a, der Zeilen `telegram-unlink` und `telegram-disconnect` von [agent-parity.md](agent-parity.md) und des Harness-Blocks „Hosted orchestrator“ beschreiben noch ältere oder gebaute Grenzen; kein Test hält die Gleichstellung fest, und `AGENTS.md` nennt die Regel noch nicht
+  - Schließt: die Lücken G1 bis G7 von [ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) Abschnitt 4, je mit einer eigenen Änderung, die keine Bestätigung und keinen hardwaregestützten Nachweis abschwächt; `AGENTS.md` ergänzt eine Person
 - Regel / Stelle: [E-87](#e-87) Aufrufe, die ihrer Art nach nicht mit einer Antwort in 100 ms enden
   - Gebauter Stand heute: Der Live-Kanal `GET /v1/stream` und die WebSockets `/v1/device/ws`, `/v1/sessions/{session}/terminal/{request}`, `/v1/device/terminal/{request}`, `/v1/vnc/{request}` und `/v1/device/vnc/{request}` bleiben offen.
     Der Long Poll `POST /v1/me/host/poll` wartet bis zu 20 s; Terminal und Fernbildschirm warten bis zu 120 s auf ihr anderes Ende (`agent_hub.vnc.relay.PAIR_SECONDS`).
@@ -4402,7 +4439,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Der Pool des Hub-Prozesses hat 10 Verbindungen (die Voreinstellung `max_size` von `agent_hub.db.pool.open_pool`), und eine Anfrage wartet bis zu 30 s auf eine (`agent_hub.app.POOL_OPEN_TIMEOUT_SECONDS`, als `timeout` an `open_pool` übergeben).
     Eine wiederholte Lesung wartet bis zu 30 s, bis die erste Zeile ihres Schlüssels im Leseprotokoll steht (`agent_hub.http.readlog.FIRST_WAIT_SECONDS`); `GET /v1/health` wartet bis zu 2 s auf eine Verbindung (`agent_hub.health.routes.PROBE_TIMEOUT_SECONDS`).
     `POST /v1/device/loki/query` ruft den Log-Speicher innerhalb der Anfrage auf und wartet bis zu 20 s auf ihn (`agent_hub.loki.client.TIMEOUT_SECONDS`).
-    Beratende Sperren (`pg_advisory_xact_lock`, 55 Stellen im Python-Code von `src/agent_hub` und zwei Trigger) warten ohne Grenze, denn kein Anfrageweg setzt einen `lock_timeout`; die Audit-Sperre `AUDIT_LOCK` (`agent_hub.audit.chain.append_audit`) nimmt jede schreibende Anfrage und die erste Lesung jedes Schlüssels im Leseprotokoll; alle Stellen stehen in ADR-1191 Abschnitt 9.
+    Beratende Sperren (`pg_advisory_xact_lock`, 55 Stellen im Python-Code von `src/agent_hub` und zwei Trigger) warten ohne Grenze, denn kein Anfrageweg setzt einen `lock_timeout`; die Audit-Sperre `AUDIT_LOCK` (`agent_hub.audit.chain.append_audit`) nimmt jede schreibende Anfrage; alle Stellen stehen in ADR-1191 Abschnitt 9.
+    Die erste Lesung jedes Schlüssels im Leseprotokoll nimmt sie seit #1653 nur, wenn sie frei ist (`pg_try_advisory_xact_lock`), und wartet sonst nicht (ADR-063 Abschnitt 3, Nachtrag vom 2026-12-18).
     Aus demselben Grund wartet eine Anfrage ohne Grenze auf jede Zeilensperre (`SELECT ... FOR UPDATE`/`FOR SHARE` ohne `NOWAIT` oder `SKIP LOCKED`, ein widersprechendes `UPDATE` oder `DELETE`); nur die Anweisungen einer Aufgabenabfrage enden bei beiden Sperren nach ihrer Zeitgrenze von 10 s.
     Während die Speicherbereinigung des Betreibers (`agent-hub storage-cleanup`, [Runbook](runbooks/hub-storage.md)) einen Stapel löscht, warten die Verschiebungen des Hubs in dieses Archiv und jede aufbewahrte Änderung einer Tabelle mit Verlauf auf die Sperre dieser Tabelle, gemessen bis zu 1,3 s.
     Während `agent-hub storage-reclaim` ohne `--plain` eine Tabelle kopiert ([Runbook](runbooks/hub-storage.md) Abschnitt 4, ACCESS-EXCLUSIVE-Sperre, etwa eine Minute je GB), warten alle Leser und Schreiber dieser Tabelle mit je einer Verbindung des Pools; bei `context_chunk` dauert das 40 Minuten oder mehr, und die wartenden Anfragen können den Pool erschöpfen und den ganzen Hub anhalten.

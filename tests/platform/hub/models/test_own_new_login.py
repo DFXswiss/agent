@@ -19,12 +19,13 @@ import pytest
 
 from agent_hub.credentials.records import load_identity
 from agent_hub.crypto.encoding import format_time
-from agent_hub.models import access, limits, occasions
+from agent_hub.models import access, limits, occasions, pending
 from agent_hub.models.access import Order
 from agent_hub.notifications.rules import Notification
 from agent_hub.scheduler import settings
 from agent_hub.sessions.effects import Effects
 from agent_hub.subscriptions import refusals
+from tests.platform.hub.models.pending_support import left
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _current, _decide, _limit, _session
 from tests.platform.hub.models.test_choice import _record
@@ -103,8 +104,9 @@ def _stored(
     keys: Keys, owner: str, kind: str = SUBSCRIPTION, *, same_account: bool = False, **options: Any
 ) -> list[str]:
     """What the credential routes do with a stored record: `occasions.new_version` in the transaction of the write
-    (unless it is a removal), then the occasion after its commit; the sessions asked."""
-    settings.unbind()  # the occasion binds the configuration itself
+    (unless it is a removal), with the open row of the occasion (`pending.credential`), decided as the worker decides
+    it right after the answer (`pending_support.left`); the sessions decided."""
+    settings.unbind()  # the worker binds the configuration itself
     if not options.get("removed", False):
         with keys.hub.pool.connection() as connection, connection.transaction():
             # the helper `_new_version` wrote the version already: the write expected the version it replaced, and
@@ -114,19 +116,10 @@ def _stored(
             occasions.new_version(
                 connection, UUID(owner), kind, _now(keys), expected_version=expected, same_account=same_account
             )
-    effects, notices = Effects(), list[Notification]()
-    with keys.hub.pool.connection() as connection, connection.transaction():
-        asked = occasions.credential(
-            connection,
-            UUID(owner),
-            kind,
-            _now(keys),
-            config=keys.hub.config,
-            effects=effects,
-            notices=notices,
-            **options,
-        )
-    return [str(session) for session in asked]
+    return left(
+        keys,
+        lambda connection, effects: pending.credential(connection, effects, UUID(owner), kind, _now(keys), **options),
+    )
 
 
 def _marks(keys: Keys, key: str) -> list[tuple[Any, ...]]:

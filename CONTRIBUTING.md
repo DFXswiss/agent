@@ -8,6 +8,17 @@ The review does not change files.
 - **Everything is stored centrally** ([KONZEPT E-50](docs/platform/KONZEPT.md#e-50)): everything a session needs – passwords, tokens, keys, connected accounts, subscriptions, settings – is stored on agent.dfx.swiss and available on every device of the platform without a manual step per device.
   Never build something that keeps it only on one device, only in one browser or only with one local agent.
   "Centrally" means at the central executor of the platform, never on a runner device ([KONZEPT E-62](docs/platform/KONZEPT.md#e-62), next point).
+- **Local agents and the hosted orchestrator have the same platform actions** ([KONZEPT E-91](docs/platform/KONZEPT.md#e-91), [ADR-1750](docs/platform/adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md)): a binding rule of the owner, in its normative wording:
+  "For the same user, every action available on agent.dfx.swiss to a locally connected agent MUST be equally available to the hosted platform orchestrator, and vice versa.
+  With the same user rights, resource, state and inputs, both MUST have the same effective capabilities, scope, approval requirements and results.
+  Connection origin alone MUST NEVER grant or deny a platform action.
+  This applies to all existing and future reads, writes, administrative actions and tools.
+  A missing tool, an extra manual step or delegation required only on one side is a parity defect.
+  Required personal confirmations and hardware-backed proofs must remain equally enforced for both."
+  It covers platform actions only (Agent API routes, agent tool commands and platform operations), for every agent program, Codex included, and not the functions of the local computer (ADR-1750 section 2).
+  Never add a platform action, tool or step to one side only; offer it to both in the same change, or name the gap the change leaves.
+  Never close a gap by weakening a control: a personal confirmation or a hardware-backed proof (for DFX the per-device age keys and the YubiKeys) is required of both sides alike.
+  Older restrictions that treat the two sides differently, ADR-1528 and the merge rules included, are implementation gaps listed in ADR-1750 section 4 and [KONZEPT part D](docs/platform/KONZEPT.md#d-offen), never permanent exceptions and never a permission to go around a refusal.
 - **A runner device is only hardware** ([KONZEPT E-62](docs/platform/KONZEPT.md#e-62), [ADR-538](docs/platform/adr/538-a-runner-is-only-hardware.md)): a runner device provides Lima VMs to the platform and nothing else.
   It authenticates as a device, takes orders, runs VMs from the golden, reports capacity, health and metrics and carries data between the platform and its VMs without being able to read or use it.
   Never build anything that makes a runner device hold, store, open, renew, measure or log in a subscription or credential, run an operation with a credential, or need Claude Code or another login program on its host.

@@ -19,8 +19,10 @@ stored first (org rows, scope heads, audit lock), then the handlers run in `orig
 rows before session rows and writes its audit rows last. A handler whose effect locks the task rows of other sessions
 and then takes the lock of the audit chain again - a decision of the model access made again
 (`agent_hub.models.outbox`) - does not do it in the push: the push may hold the lock of the audit chain already (its
-events, an earlier item), and every other writer of a session takes the task row first. It leaves that work in
-`item.later`, which the route runs after the commit (`agent_hub.outbox.process.Outcome.follow`).
+events, an earlier item), and every other writer of a session takes the task row first. It keeps an open row of
+`hub.access_pending` instead, which the notification worker decides right after the answer
+(`agent_hub.models.pending`). `item.later`, which the route runs after the commit
+(`agent_hub.outbox.process.Outcome.follow`), still carries the log counts of `agent_hub.outbox.handlers_audit`.
 """
 
 from __future__ import annotations
