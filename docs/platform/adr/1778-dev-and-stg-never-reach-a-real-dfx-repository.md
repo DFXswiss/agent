@@ -77,6 +77,8 @@ Per guarded path DEV and STG (and `local`) make no call and load no credential e
 ### 5. What the guard does not cover
 
 - **The CI controller `agent-ci`** ([16-ci-runners.md](../spec/16-ci-runners.md)) holds the App key in its own configuration and talks to its runner over a socket, not to a hub, so it is not enrolled; it is kept out of DEV and STG by the operator step below, and a follow-up lets it take the environment of its runner over the link.
+- **GitHub's webhooks into the hub** (`POST /v1/github/webhooks`, [ADR-798](798-github-limit-never-holds-up-work.md)): the hub sends nothing there, it only receives, and it cannot tell a real delivery from one of a double signed with a hook's secret.
+  A DEV or STG hub therefore keeps no hook of a real owner: the operator steps retire them and remove every webhook at GitHub that points to a DEV or STG host.
 - **A work VM's own network**: a session in a work VM of a DEV or STG device can still open `github.com` by itself; only egress rules of those devices close that, an operator's measure outside this change.
 - **Tool downloads** of the CI runner (`agent_runner.ci.build`, released scanner binaries) and the runner's own release feed read no DFX repository and are unchanged.
 
@@ -86,7 +88,8 @@ Per guarded path DEV and STG (and `local`) make no call and load no credential e
    The hub would ignore them; they still must not be there.
 2. Key "DFX Agent" (6080269) on PRD only; DEV and STG get no real GitHub App, OAuth App or CI App, only synthetic fixtures.
 3. Do not install `agent-ci` with a real App key on a DEV or STG host.
-4. After the next deploy of DEV and STG, check the hub's start log for the line `agent-hub: github.disabled environment=<env>`.
+4. Retire every webhook hook of a real owner on the DEV and STG hubs (`agent-platform github webhook list`, then the retire route) and remove at GitHub every webhook of DFXswiss or of an App that points to a DEV or STG host.
+5. After the next deploy of DEV and STG, check the hub's start log for the line `agent-hub: github.disabled environment=<env>`.
 
 ## Consequences
 
