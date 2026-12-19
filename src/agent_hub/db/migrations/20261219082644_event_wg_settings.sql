@@ -1,5 +1,5 @@
--- 20261219082643_event_wg_settings: the newest settings.workgroup event of a workgroup scope through an index, for the hub's kept merge constraints (ADR-1316 D-7)
--- requires: 20261219082642_wg_merge_constraints
+-- 20261219082644_event_wg_settings: the newest settings.workgroup event of a workgroup scope through an index, for the hub's kept merge constraints (ADR-1316 D-7)
+-- requires: 20261219082643_wg_merge_constraints
 -- transaction: none
 --
 -- The hub keeps a workgroup's merge constraints only while the settings event they mirror is the newest

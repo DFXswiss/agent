@@ -71,7 +71,16 @@ What existed before this decision:
 
 - Auto-merge (ADR-695), a merge order (ADR-1433) and the coordinator (ADR-1417) do not call a merge of their own once the executor is on: they enqueue a merge request with `actor_kind` `hub` and their `origin` (`auto_merge`, `merge_order`, `coordinator`) through `agent_hub.merging.requests.enqueue_automatic`, pinned the same way, and the executor treats it like a person's.
 - The API, the agent tool, the web client and the hosted orchestrator all use the route of section 2 (`origin` `api`); there is no second door.
-- Until the switch of section 7 is on, the existing device path of ADR-695 section 10 keeps carrying out the automatic merges unchanged, and nothing enqueues automatically.
+- Until the switches `merge_executor` and `merge_criteria_hub` (sections 5 and 7) are on, the hub has the shared provider of DFX Agent's one App (section 7) and it keeps the workgroups' own merge constraints (section 5, `mergepolicy.engine.keeps_criteria`), the existing device path of ADR-695 section 10 keeps carrying out the automatic merges unchanged, and nothing enqueues automatically.
+- With all four, auto-merge hands every attempt it orders for a repository of the mandate to the executor (`automerge.store`, "Executed by the hub"; pull request #1689): the device gets no order, and the executor's outcome settles the link at its next report.
+  Only a refusal of exactly the head and a person's cancel count as `refused`, and nothing is ever given to the device instead.
+  A freeze, any other live request on the pull request (a person's, another workgroup's, or one of the hub's own still being let go or from another path), or a pull request whose lock the report cannot take within 20 ms (a report waits so at most once) orders nothing that round; every other refusal or end of the hub's side counts as unclear.
+  One report tries at most two hand-overs; its later ordered links order nothing and are decided at their next report, so a report of many finished links keeps its cost.
+  A report reads its organization's freeze and the live requests on its pull requests at most once each; a link of a held pull request is taken back without a try and uses no turn, so held pull requests never starve a report's later links, and every try counts, a refused one as well.
+  While the freeze holds, a link whose order the hub took back is not decided again as long as its head stays, and nothing is tried; a new head is decided.
+  A report with a handed link reads the executor's requests of all its handed attempts in one statement, not one per link, also while the hand-over is off and its requests are drained; a report without one reads nothing for them, and a request it read as marked already costs no stop statement.
+  The executor merges such an attempt with the hub's one merge writer of section 7; auto-merge has no writer, token or variable of its own.
+  Every process of the hub knows from its configuration whether it hands over (`merging.policy.hands_over`), whether or not it runs the executor's job.
 
 ### 4. One executor per base revalidates everything right before the write
 
@@ -188,10 +197,10 @@ The owner's order (ADR-1316 D-7): the hub keeps every existing merge constraint 
 It amends section 5; every other section stays as it is.
 
 - The constraints - the merge criteria (`passed_verdicts`, `verdict_profile`, `checks_green`, `github_approvals`), `separate_duties` and `protected_branches` - live in the workgroup's `settings.workgroup` events, sealed with the workgroup key, which the hub never gets.
-  A holder of that key publishes them in the clear, with the `scope_seq` and ID of the settings event they mirror (`hub.wg_merge_constraints`, migration `20261219082642_wg_merge_constraints`, one row per workgroup, its old values in `hub.row_history`):
+  A holder of that key publishes them in the clear, with the `scope_seq` and ID of the settings event they mirror (`hub.wg_merge_constraints`, migration `20261219082643_wg_merge_constraints`, one row per workgroup, its old values in `hub.row_history`):
   - a person with `wg:write`, never a session: `PUT /v1/workgroups/{wg}/merge-constraints`, sent by the web client and `agent-platform wg settings` right after every save;
   - a device assigned to the workgroup: `PUT /v1/device/workgroups/{wg}/merge-constraints`, the runner's background step every ten minutes, which migrates every existing workgroup without a person (a workgroup without any settings event publishes `scope_seq` 0, the defaults).
-- The hub keeps a publication only when it names exactly the newest `settings.workgroup` event of the workgroup scope it holds (`409 conflict` `settings_stale` otherwise; index `event_wg_settings`, migration `20261219082643_event_wg_settings`).
+- The hub keeps a publication only when it names exactly the newest `settings.workgroup` event of the workgroup scope it holds (`409 conflict` `settings_stale` otherwise; index `event_wg_settings`, migration `20261219082644_event_wg_settings`).
   The same event again with the same constraints changes nothing; with other constraints it is `409 conflict` `constraints_mismatch`, and the first publication of the event stands until the next save.
   Every kept publication is audited (`workgroup.merge_constraints`, actor the person or the device, the patterns only by their number); `GET /v1/workgroups/{wg}/merge-constraints` (`wg:read`) shows them with `newest_seq` and `current`.
 - The module seam `engine.WORKGROUP_CRITERIA` is `KeptCriteria`, so `engine.keeps_criteria()` is true; `install` binds it to the hub's clock, and the executor runs it in `HubAssessor.assess` right before every write under its lease (`no_kept_criteria` stays the fail-closed default of the assessor).

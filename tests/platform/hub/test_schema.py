@@ -1180,6 +1180,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("reason_detail", J),  # 20261215194512_auto_merge_read_reasons (ADR-1316 P5)
         ("head_sha", T),  # 20261215213012_core_pull_facts (ADR-1316 P5): the head of the hub's own facts
         ("class_reason", T),  # 20261216021500_auto_merge_class_reason
+        ("handed", U),  # 20261219082642_auto_merge_handed (ADR-1660 section 3)
     ],
     # the merge orders of a person (ADR-1433, migration 20261216200512_auto_merge_orders): ended, never deleted
     "auto_merge_order": [
@@ -1270,7 +1271,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("ended_by", U),
         ("ended_at", TS),
     ],
-    # the merge constraints the hub keeps of a workgroup (ADR-1316 D-7, migration 20261219082642_wg_merge_constraints)
+    # the merge constraints the hub keeps of a workgroup (ADR-1316 D-7, migration 20261219082643_wg_merge_constraints)
     "wg_merge_constraints": [
         ("wg_id", U),
         ("org_id", U),
@@ -4159,7 +4160,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "merge_freeze",  # overwritten, never deleted (E-66, migration 20261218170000_merge_requests)
             "access_pending",  # opened and closed again, never deleted (migration 20261218193348_access_pending)
             "merge_manager",  # ended, never deleted (E-66, migration 20261218190121_merge_managers)
-            "wg_merge_constraints",  # overwritten, never deleted (E-66, migration 20261219082642_wg_merge_constraints)
+            "wg_merge_constraints",  # overwritten, never deleted (E-66, migration 20261219082643_wg_merge_constraints)
             "core_pull_facts",  # never deleted (E-66, migration 20261215213012_core_pull_facts)
             "pr_fix_setting",
             "pr_fix",
