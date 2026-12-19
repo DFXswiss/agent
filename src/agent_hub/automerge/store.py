@@ -1141,22 +1141,20 @@ _ENDED = (
 """`Link.ended` of one link as `_LINKS` computes it, read by its primary key (`_current`)."""
 
 
-def _current(connection: Connection, key: Key, prefetched: Prefetched | None, before: State | None) -> Link:
+def _current(connection: Connection, key: Key, prefetched: Prefetched, before: State | None) -> Link:
     """The link `decide` decides, as `links` reads it at this moment in the report's transaction: from the report's
-    prefetch (`Prefetched.links`) where it holds the link, with the two parts the report itself changes after that read
-    taken anew - the auto-merge state, which `decide` has just locked (`before`, with `handed` from it as `_link`
-    derives it), and `ended`, which reads the watch state the report wrote for this item just before (`_ENDED`). The
-    other parts are those of the report's start, as its kept facts are (`hubfacts.kept_many`): a person's setting and
-    release, a task's mode and state and a merge order are written by writers that audit, which cannot commit while the
-    report holds the audit lock (`agent_hub.contexts.watch._lock`); the core pull state and its task links that a merge
-    order's cover reads come from the hub's reader, whose commit during the report is seen at the next report, and the
-    merge executor checks the exact head and assesses the request again before it merges (`agent_hub.merging.executor`).
-    Without a prefetch the link is read here (`links`)."""
-    found = None if prefetched is None else prefetched.links.get(key)
-    if found is None:
-        return links(connection, [key])[key]
+    prefetch (`Prefetched.links`, which holds every candidate's link), with the two parts the report itself changes
+    after that read taken anew - the auto-merge state, which `decide` has just locked (`before`, with `handed` from it
+    as `_link` derives it), and `ended`, which reads the watch state the report wrote for this item just before
+    (`_ENDED`). The other parts are those of the report's start, as its kept facts are (`hubfacts.kept_many`): a
+    person's setting and release, a task's mode and state and a merge order are written by writers that audit, which
+    cannot commit while the report holds the audit lock (`agent_hub.contexts.watch._lock`); the core pull state and its
+    task links that a merge order's cover reads come from the hub's reader, whose commit during the report is seen at
+    the next report, and the merge executor checks the exact head and assesses the request again before it merges
+    (`agent_hub.merging.executor`)."""
+    found = prefetched.links[key]
     ended = found.ended
-    if key not in cast(Prefetched, prefetched).fresh:  # the watch row was stored after the prefetch: read it anew
+    if key not in prefetched.fresh:  # the watch row was stored after the prefetch: read it anew
         ended = bool(cast(tuple[Any, ...], connection.execute(_ENDED, key).fetchone())[0])
     handed = before is not None and before.attempt is not None and before.handed == before.attempt
     return replace(found, state=before, ended=ended, handed=handed)
@@ -1424,13 +1422,13 @@ def _decided(
     decision: Decision,
     *,
     now: datetime,
-    prefetched: Prefetched | None,
+    prefetched: Prefetched,
 ) -> Facts | None:
     """Decide a candidate that waits for no outcome (`decide`) on the hub's own facts of its core pull request while
     they are fresh (ADR-1316 P5, `hubfacts.fresh`; a device's facts are never taken any more, whatever an older runner
     reports), and hand an ordered attempt to the hub's executor (`_hand_over`); the facts decided on, None without."""
-    found = hubfacts.kept(connection, key, now) if prefetched is None else prefetched.kept.get(key)
-    memo = Prefetched({} if found is None else {key: found}, {}) if prefetched is None else prefetched
+    found = prefetched.kept.get(key)
+    memo = prefetched
     if (
         found is not None
         and merging_policy.hands_over()
@@ -1446,8 +1444,7 @@ def _decided(
     facts = None if found is None else hubfacts.facts_of(found, link.conditions)
     unread = None
     if facts is None:
-        read = None if prefetched is None else prefetched.reads.get(key, reads.NOT_TIED)
-        unread = reads.why(connection, key) if read is None else reads.reason_of(read)
+        unread = reads.reason_of(prefetched.reads.get(key, reads.NOT_TIED))
     _facts(decision, link, facts, now, unread)
     if decision.ordered is not None and found is not None and merging_policy.hands_over():
         _hand_over(connection, link, decision, found, now, memo=memo)
@@ -1461,26 +1458,23 @@ def decide(
     scope: Scope,
     *,
     now: datetime,
-    prefetched: Prefetched | None = None,
+    prefetched: Prefetched,
 ) -> tuple[dict[str, Any], list[str]]:
     """The decision on the `auto_merge` of one report item (module docstring) inside the report's transaction, which
     holds the audit lock already: `(answer, events)` - the answer's `auto_merge` and the events to count.
-    `prefetched`: the report's kept facts and reads (`prefetch`); without it the link's rows are read here."""
+    `prefetched`: the report's kept facts, reads, links and locked states of all its candidates (`prefetch`)."""
     # the state the report locked for the link, taken once: a link the report names twice reads its own write the
     # second time (`_locked`)
-    if prefetched is not None and key in prefetched.locked:
-        before = prefetched.locked.pop(key)
-    else:
-        before = _locked(connection, key)
+    before = prefetched.locked.pop(key) if key in prefetched.locked else _locked(connection, key)
     link = _current(connection, key, prefetched, before)
     decision = Decision(before, [])
     reported = report.attempt
     if link.handed and before is not None and before.attempt is not None:
         # an attempt the hub's executor carries out: its outcome is the executor's, never a device's; it is stopped
         # when its ground went (`_stopped`)
-        found = hubfacts.kept(connection, key, now) if prefetched is None else prefetched.kept.get(key)
+        found = prefetched.kept.get(key)
         gone = _gone(link, before, None if found is None else hubfacts.facts_of(found, link.conditions))
-        executed = None if prefetched is None else prefetched.executed_of(connection).get(key)
+        executed = prefetched.executed_of(connection).get(key)
         reported = _executed(connection, link, before, gone=gone, known=executed)
         if reported is None:
             reported = _stopped(connection, link, before, gone, now, known=executed)

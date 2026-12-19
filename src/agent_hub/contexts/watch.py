@@ -914,7 +914,7 @@ def _one(
     online: int,
     effects: Effects,
     locked: frozenset[UUID],
-    prefetched: automerge.Prefetched | None = None,
+    prefetched: automerge.Prefetched,
 ) -> tuple[dict[str, Any], list[str], list[str], Framed | None]:
     """The answer of one item, the `pr.conflict` events it audited, the auto-merge events it audited (counted after
     the commit) and what decides its live frame after the report's last item (`Framed`, None for an item that sends
@@ -966,7 +966,7 @@ def _rest(
     online: int,
     effects: Effects,
     locked: frozenset[UUID],
-    prefetched: automerge.Prefetched | None,
+    prefetched: automerge.Prefetched,
 ) -> tuple[dict[str, Any], list[str], list[str], Framed | None]:
     """`_one` of an item whose link the device watches (`scope`) once its watch is stored (`stored`): its auto-merge
     decision, its conflict events and what decides its live frame."""
@@ -1167,9 +1167,6 @@ def _shown_anew(previous: tuple[Any, ...] | None, item: Item, now: datetime) -> 
     return bool(previous[1] != item.state or previous[0] != key or stale)
 
 
-def _untold_of(connection: Connection, wg_id: str, key: tuple[int, str], now: datetime, online: int) -> Any:
-    """`untold` of one link as the list serves it (`untold`), None within the bound."""
-    return untold(connection, UUID(wg_id), [key], now=now, online_seconds=online).get(key)
 
 
 def autofix_on(switches: Switches | None) -> bool:
@@ -1235,11 +1232,10 @@ def _lock(connection: Connection, view: DeviceView, device: UUID, items: list[It
     )
     for task_id in sorted(tasks, key=str):
         connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (PROMPT_LOCK, str(task_id)))
+    # one statement for every link (a report holds at least one item, `WatchRequest`), locked in the order of the keys
+    # (the lock is taken above the sort), as the statement per link took them: one round trip, not one per link
     keys = sorted({(item.wg_id, item.epoch, item.tag) for item in items})
-    if keys:
-        # one statement for every link, locked in the order of the keys (the lock is taken above the sort), as the
-        # statement per link took them: one round trip instead of one per link (ADR-1191)
-        connection.execute(_KEY_SHARE, ([key[0] for key in keys], [key[1] for key in keys], [key[2] for key in keys]))
+    connection.execute(_KEY_SHARE, ([key[0] for key in keys], [key[1] for key in keys], [key[2] for key in keys]))
     if any(item.state == "conflict" or item.auto_merge is not None for item in items):
         connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
     return tasks
@@ -1261,7 +1257,10 @@ def report(
     `pr.auto_merge` (its events are appended to `counted`, which the caller counts after the commit); a report that
     only confirms or refreshes a state is the device's metadata and audits nothing (`unchanged`)."""
     locked = _lock(connection, view, device, items)
-    before = _untold_all(connection, items, now=now, online=online_seconds)  # each link's `untold` at the start
+    # each link's `untold` at the start, of the workgroups the device reads (no other link is framed)
+    before = _untold_all(
+        connection, [item for item in items if view.reads_wg(item.wg_id)], now=now, online=online_seconds
+    )
     batch = _batch(connection, view, device, items, locked, now=now)
     # the hub's kept facts, the reasons without facts, the links and the locked auto-merge states of every candidate
     # at once (ADR-1191), not per link: read after the batch stored its watch rows, so a link's `ended` is current for

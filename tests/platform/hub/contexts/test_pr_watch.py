@@ -871,3 +871,21 @@ def test_a_report_stores_its_links_without_a_statement_per_link(
     assert desk.rows("SELECT conflict_key, conflict_since FROM hub.pr_link_watch WHERE tag = %s", TAG) == [
         (NEWER, since)
     ]
+
+
+def test_a_link_named_twice_goes_item_by_item_also_checking_and_unwatched(checkpoints: Checkpoints) -> None:
+    """The item-by-item way of a link the report names twice (`watch._one`): `checking` of a stored state renews only
+    `polled_at` and the reason (`_watch`, `_polled`), and a link of a workgroup the device does not read is not found
+    either time (`_watched`)."""
+    desk = checkpoints.outbox.desk
+    scene(checkpoints)
+    assert report(checkpoints, item("clean")) == (200, {"items": [answer()]})
+    [(polled,)] = desk.rows("SELECT polled_at FROM hub.pr_link_watch WHERE tag = %s", TAG)
+    checking = item("checking", reason="pending")
+    assert report(checkpoints, checking, checking) == (200, {"items": [answer(), answer()]})
+    [(state, reason, renewed)] = desk.rows("SELECT state, reason, polled_at FROM hub.pr_link_watch WHERE tag = %s", TAG)
+    assert (state, reason) == ("clean", "pending")
+    assert renewed > polled
+    elsewhere = {**item("clean"), "wg_id": str(checkpoints.scene.org)}  # no workgroup the device reads
+    unread = {"wg_id": elsewhere["wg_id"], "epoch": 1, "tag": TAG, "found": False}
+    assert report(checkpoints, elsewhere, elsewhere) == (200, {"items": [unread, unread]})

@@ -574,6 +574,19 @@ def test_a_report_decides_on_the_states_and_links_it_read_once(
     assert checkpoints.outbox.desk.rows("SELECT state FROM hub.merge_request WHERE id = %s", ident) == [("cancelled",)]
 
 
+def test_a_decision_on_facts_without_merge_methods_audits_no_method(checkpoints: Checkpoints) -> None:
+    """`_audit` of a decision on the hub's facts whose merge methods it did not read (`merge_methods` None): the row
+    carries the facts' flags and no `merge_method` (the arc of `_audit` this change keeps covered)."""
+    ready(checkpoints)
+    without = {name: value for name, value in facts().items() if name != "merge_methods"}
+    decided(checkpoints, merge_item(without))
+    [(detail,)] = checkpoints.outbox.desk.rows(
+        "SELECT detail FROM hub.audit WHERE action = 'pr.auto_merge' ORDER BY seq DESC LIMIT 1"
+    )
+    assert "merge_method" not in detail
+    assert set(automerge_store.FACT_FLAGS) <= set(detail)
+
+
 def test_a_report_beyond_its_budget_orders_nothing(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
     """A report whose budget of hand-overs is used up (here none for the report) takes its ordered links back without a
     try; the next report with room hands the attempt over."""
