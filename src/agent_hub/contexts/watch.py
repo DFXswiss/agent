@@ -1293,12 +1293,16 @@ def untold_scan(
 
 _LAST_AUDITED = (
     "SELECT task_id, target_id, (detail ->> 'epoch')::int, detail ->> 'reason', max(at) FROM hub.audit"
-    " WHERE task_id = ANY(%s::uuid[]) AND action = %s AND detail ->> 'event' = %s GROUP BY 1, 2, 3, 4"
+    " WHERE org_id IS NOT NULL AND target_id IS NOT NULL AND org_id = ANY(%s::uuid[]) AND target_id = ANY(%s::text[])"
+    f" AND action = '{AUDIT}' AND detail ->> 'event' = '{UNTOLD_EVENT}'"
+    " GROUP BY 1, 2, 3, 4"
 )
-"""The newest `untold` audit of each link and reason of the scan's tasks (`_audited`): one read of the tasks' rows of
-the action by an index of the audit's task (`audit_task_action`, `audit_task`), grouped, so its time grows with those
-rows alone - never with candidates times audits, as one `_AUDITED` for all candidates could where the planner chose a
-nested loop for it (Review 1 of #1725: 100.1 and 103.8 ms over 2,001 links)."""
+"""The newest `untold` audit of each link and reason of the scan's links (`_audited`): one read of the audit rows whose
+target is one of the links, by the index `audit_org_target` (organization and target; the `IS NOT NULL` terms are its
+predicate), grouped. So its time grows with the audit rows of the scanned links alone - not with the other rows of
+their tasks, which no index of the action serves (Review 2 of #1725: a read by task took 164.8 to 176.6 ms with 741,202
+audit rows on the scanned task), and not with candidates times audits, as one `_AUDITED` for all candidates could
+where the planner chose a nested loop for it (Review 1 of #1725: 100.1 and 103.8 ms over 2,001 links)."""
 
 
 def _audited(connection: Connection, candidates: list[tuple[tuple[Any, ...], dict[str, Any]]]) -> set[int]:
@@ -1306,10 +1310,11 @@ def _audited(connection: Connection, candidates: list[tuple[tuple[Any, ...], dic
     count from - the decision of `_AUDITED`, from `_LAST_AUDITED`; none for no candidate."""
     if not candidates:
         return set()
-    tasks = sorted({str(row[14]) for row, _shown in candidates})
+    orgs = sorted({str(row[15]) for row, _shown in candidates})
+    tags = sorted({row[2] for row, _shown in candidates})
     newest = {
         (str(task), tag, epoch, reason): at
-        for task, tag, epoch, reason, at in connection.execute(_LAST_AUDITED, (tasks, AUDIT, UNTOLD_EVENT))
+        for task, tag, epoch, reason, at in connection.execute(_LAST_AUDITED, (orgs, tags))
     }
     found = set()
     for n, (row, shown) in enumerate(candidates, 1):
