@@ -72,7 +72,7 @@ def test_a_main_session_without_the_hubs_mark_keeps_its_runtime(rig: Rig, mark: 
         await golden_changes(env, lifetime.LIFETIME.name)
         assert (await Starter(found.session_env).start(desired())).started
         assert created(found)["limits"] == MAIN
-        assert not any(line.startswith("lifetime_unsupported") for line in found.lines)
+        assert not any("lifetime_unsupported" in line for line in found.lines)
 
     run(rig, body)
 
@@ -92,7 +92,7 @@ def test_an_older_guest_gets_the_runtime_and_the_start_succeeds(rig: Rig) -> Non
         found = await kit(env, desired_state={"sessions": [listed(orchestrator_kept=True)]})
         assert (await Starter(found.session_env).start(desired())).started
         assert created(found)["limits"] == MAIN
-        assert any(line.startswith(f"lifetime_unsupported session_id={session_id()}") for line in found.lines)
+        assert f"runner.session lifetime_unsupported session_id={session_id()} vm_id=vm-00000001" in found.lines
 
     run(rig, body)
 

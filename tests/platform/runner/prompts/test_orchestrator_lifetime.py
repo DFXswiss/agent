@@ -86,7 +86,7 @@ def test_an_older_guest_keeps_the_runtime_and_the_runner_logs_it(rig: Rig) -> No
         [request] = creates(pk)
         assert "runtime_unbounded" not in request["limits"]
         assert request["limits"]["runtime_max_sec"] == EIGHT_HOURS
-        assert any(line.startswith(f"lifetime_unsupported session_id={sid}") for line in pk.lines)
+        assert any(f"runner.session lifetime_unsupported session_id={sid}" in line for line in pk.lines)
 
     run(rig, body)
 
@@ -101,6 +101,6 @@ def test_a_main_session_the_hub_does_not_mark_keeps_its_runtime(rig: Rig) -> Non
         [request] = creates(pk)
         assert "runtime_unbounded" not in request["limits"]
         assert request["limits"]["runtime_max_sec"] == EIGHT_HOURS
-        assert not any(line.startswith("lifetime_unsupported") for line in pk.lines)
+        assert not any("lifetime_unsupported" in line for line in pk.lines)
 
     run(rig, body)
