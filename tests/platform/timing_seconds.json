@@ -58,6 +58,7 @@
   "hub/pulls/test_a38_review_timing.py": 1.7,
   "hub/pulls/test_pull_reader.py": 1.5,
   "hub/pulls/test_pulls_read_timing.py": 75.0,
+  "hub/release/test_release_timing.py": 10.0,
   "hub/repos/test_repos_timing.py": 1.9,
   "hub/scheduler/test_runner_version_timing.py": 60.2,
   "hub/starts/test_volume.py": 3.4,

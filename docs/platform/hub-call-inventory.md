@@ -50,6 +50,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1751: the two routes of the merge constraints the hub keeps (`GET` and `PUT /v1/workgroups/{wg}/merge-constraints`; no device route, KONZEPT E-88), the statements of the executor's check and auto-merge's read of the workgroups it hands over hold as [M60](#m60).
 - Since #1741: the repetition of `POST /v1/workgroups/{wg}/merge-orders/{order}/end` (the end of an ended order), which took up to 274.1 ms on a work VM with a delayed disk before, is answered from a read; the end of an open order keeps a durable commit whose flush is over the bound there, so the route stays in [V22](#v22).
 - Since #1687: the three merge-manager routes `/v1/orgs/{org}/merge-managers` hold as [M52](#m52); `GET /v1/orgs/{org}/audit` with the filter `target` is measured there too and is since #1745 the violation [V49](#v49) (statements over 100 ms before #1709, which repairs it); the route without the filter is not measured.
+- Since #1830: the two routes of the release approvals of DFXswiss/agent (`GET` and `POST /v1/workgroups/{wg}/release-approvals`, ADR-1821) and the executor's release check hold as [M61](#m61); the facts of GitHub come from the job `release.facts`, never from a request.
 - Since #1447: `GET /v1/workgroups/{wg}/tasks` is the violation [V16](#v16), until then the held entry M7, because its read of a task's children had requests over 100 ms.
 - Since #1499: six routes of auto-fix and pr-watch are the violation [V17](#v17), measured on GitHub's runners (one of them, `POST /v1/device/pr-watch`, also an open call).
 - Since #1505: six routes of the approval passkeys and the passkey registration are partly measured as [P5](#p5).
@@ -1683,6 +1684,18 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 
 A call measured per request only on an older version of its code, only on a small scene, or only as a percentile, with no request or statement over 100 ms recorded: not held at a volume like production's; a recorded request or statement over 100 ms makes it a violation instead (owner order of 2026-12-19).
 
+### M61
+
+- Calls: the two routes of the release approvals (ADR-1821, behind `merge_requests`), 100 requests each after 10 warm ones, slowest / p99 / median in ms; 0 of 300 over 100 ms (`tests/platform/hub/release/test_release_timing.py`).
+- The figures are the runs at the head that checks the trusted configuration (`agent_hub.release.trust`, memory only) and reads the real mailbox of #1827 (`hub.deploy_target`, `hub.deploy_entry`, one primary-key statement each), two runs, the slower of each named.
+- Volume: 20,000 release requests (half of them of other workgroups, half of other pull requests of the scene's workgroup) with two approvals each, and 5,000 kept facts of other organizations.
+- `GET /v1/workgroups/{wg}/release-approvals`: 4.6 / 4.6 / 2.8.
+- `POST /v1/workgroups/{wg}/release-approvals`: an idempotent repetition 11.2 / 11.2 / 2.9; the second approval that checks the trust, the target and the allowlist, verifies both signatures and creates the merge request 11.7 / 11.7 / 7.6.
+- The executor's release check (`agent_hub.release.gate.check_merge`, a job, held to the same bound), 100 executions: 1.1 / 1.1 / 0.6.
+- Every statement lies within its request's figure, so none is over 100 ms; the test suite's statement guard reported none over the bound.
+- Measured: 2026-12-19 on a work VM with 2 cores, head of #1830 after the merge of #1827; the p99 equals the slowest over 100 values.
+- Before the trust check (head d4c0a417): 6.3, 7.8, 14.4 and 1.3 ms as the slowest of the same calls.
+
 ### P2
 
 - Since #1734 `GET /v1/orgs/{org}/pulls` is the violation [V37](#v37): a request over 100 ms was measured (figures there), and no run of CI has measured it within the bound since.
@@ -2422,6 +2435,8 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/workgroups/{wg}/merge-requests` | browser | plain | holds [M49](#m49) |
 | POST | `/v1/workgroups/{wg}/merge-requests` | browser | plain | holds [M49](#m49) |
 | POST | `/v1/workgroups/{wg}/merge-requests/{request}/cancel` | browser | plain | violation [V22](#v22) |
+| GET | `/v1/workgroups/{wg}/release-approvals` | browser | plain | holds [M61](#m61) |
+| POST | `/v1/workgroups/{wg}/release-approvals` | browser | plain | holds [M61](#m61) |
 | GET | `/v1/workgroups/{wg}/placement` | browser | plain | not measured |
 | PUT | `/v1/workgroups/{wg}/placement` | browser | plain | not measured |
 | POST | `/v1/workgroups/{wg}/pr-involvement` | browser | plain | not measured |

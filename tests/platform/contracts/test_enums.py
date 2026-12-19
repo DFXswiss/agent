@@ -628,6 +628,9 @@ ADR1660_AUDIT = "workgroup.merge_grant workgroup.merge_grant_revoke org.merge_fr
 MERGE_MANAGER_AUDIT = "org.merge_manager org.merge_manager_end"
 """An admin appoints or ends a merge manager, who alone sets merge grants and freezes merges (ADR-1660, owner decision
 of 2026-12-18, contracts/changes/ADR-1660.md)."""
+RELEASE_APPROVAL_AUDIT = "pr.release_approval"
+"""A release request of DFXswiss/agent got a verified approval, was ordered by the second one or was voided (ADR-1821,
+contracts/changes/ADR-1821.md)."""
 MERGE_CONSTRAINTS_AUDIT = "workgroup.merge_constraints"
 """A person publishes a workgroup's merge constraints (never a device, KONZEPT E-88), which the hub keeps for its own
 merges (ADR-1316 D-7, amendment of 2026-12-19, contracts/changes/ADR-1660.md)."""

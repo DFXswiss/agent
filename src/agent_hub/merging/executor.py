@@ -16,7 +16,11 @@
   policy version - with the reason of the workgroup's own criteria instead when they refuse exactly the head
   (`branch_protected`, `checks_not_green`, `approvals_missing`; `policy.HEAD_CRITERIA`, ADR-1316 D-7). The checks run
   once before the assessment and once after it; the second time also renews the lease, which must still hold, so the
-  write starts with a full lease (the writer answers within `policy.ANSWER_SECONDS`).
+  write starts with a full lease (the writer answers within `policy.ANSWER_SECONDS`). A request into `main` of
+  `dfxswiss/agent` takes the release gate's check instead of the pull request's facts (ADR-1821 section 5,
+  `agent_hub.release.gate.check_merge`): origin `release`, two stored approvals of distinct fingerprints that verify
+  again over its text, not expired, its head, base and merge tree still the hub's facts - else `release_unapproved`,
+  `release_expired` or `release_stale`, never written.
 - **One write**: the writer gets the pinned head as GitHub's expected head SHA, so GitHub itself refuses a moved head.
   An unclear answer or a lost lease is never written again blindly: the request returns to `queued`, and every later
   attempt first asks the writer whether the pull request is already merged at the pinned head and then ends `merged`
@@ -57,6 +61,8 @@ from agent_hub.merging import freeze, grants, policy, requests
 from agent_hub.merging.github_writer import WriterError
 from agent_hub.merging.policy import Assessment, Assessor, Pinned, Writer, Written
 from agent_hub.orgs import rights
+from agent_hub.release import gate as release_gate
+from agent_hub.release import text as release_text
 
 Connection = psycopg.Connection[Any]
 Pool = ConnectionPool[Connection]
@@ -214,7 +220,10 @@ def revalidate(connection: Connection, row: tuple[Any, ...], now: datetime, asse
         return "cancelled"
     if freeze.frozen(connection, row[ORG]):
         return REQUEUED
-    reason = _authority(connection, row, now) or _facts(connection, row)
+    released = release_text.governs(str(row[REPO]), str(row[BASE]))  # ADR-1821: the release's own proof and facts
+    reason = _authority(connection, row, now) or (
+        release_gate.check_merge(connection, row, now) if released else _facts(connection, row)
+    )
     if reason is not None:
         return reason
     current = assessor.version(connection, row[REPO], row[BASE])

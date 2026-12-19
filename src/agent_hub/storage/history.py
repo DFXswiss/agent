@@ -580,6 +580,11 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the merge managers of an organization (ADR-1660 amendment of 2026-12-18, 20261218190121_merge_managers):
         # ended, never deleted
         "merge_manager": (Kept(ORG, ("id",)),),
+        # the release gate of ADR-1821 (20261219170459_release_approvals): a release request turns ordered or void,
+        # never deleted; the facts of a release pull request are overwritten by the job `release.facts`, whose read
+        # time alone keeps nothing (`release_approval` is append-only)
+        "release_request": (Kept(WG, ("id",)),),
+        "release_fact": (Kept(ORG, ("org_id", "number"), bumped=("read_at", "error_at")),),
         # the merge constraints the hub keeps of a workgroup (ADR-1316 D-7, 20261219132049_wg_merge_constraints): one
         # row per workgroup, overwritten by the next publication, never deleted
         "wg_merge_constraints": (Kept(WG, ("wg_id",)),),
