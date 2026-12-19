@@ -319,30 +319,65 @@ class _AppHttp:
 
         return app_jwt(self._installation.credentials, self._clock())
 
-    def _mint(self, body: Mapping[str, Any]) -> str | None:
-        """An installation token for `body` (`repositories`, `permissions`), None when GitHub gives none."""
+    def _mint(self, permissions: Mapping[str, str], repo: str | None = None) -> tuple[str, float] | None:
+        """An installation token of exactly `permissions` (and, with `repo`, of exactly that one repository) with the
+        time it expires, None when GitHub gives none or anything else (`_minted`): nothing of such an answer is used or
+        kept, as the shared provider's own exchange requires (`dfx_app.provider`, ADR-1759 section 3)."""
+        body: dict[str, Any] = {"permissions": dict(permissions)}
+        if repo is not None:
+            body["repositories"] = [repo.split("/", 1)[1]]
         path = f"/app/installations/{self._installation.credentials.installation_id}/access_tokens"
-        answer = self._client.post(path, json=dict(body), headers={"Authorization": f"Bearer {self._jwt()}"})
-        found = answer.json() if answer.status_code == 201 else {}
-        token = found.get("token") if isinstance(found, dict) else None
-        return token if isinstance(token, str) and token else None
+        answer = self._client.post(path, json=body, headers={"Authorization": f"Bearer {self._jwt()}"})
+        return _minted(answer.json() if answer.status_code == 201 else None, permissions, repo, self._clock())
 
     def close(self) -> None:
         """Close the connections."""
         self._client.close()
 
 
+_TOKEN_RE = re.compile(r"ghs_[A-Za-z0-9_.-]{1,4092}")
+"""An App installation token; a personal token (`ghp_`, `github_pat_`) or a user token is never used."""
+
+
+def _minted(found: Any, permissions: Mapping[str, str], repo: str | None, now: float) -> tuple[str, float] | None:
+    """The token and its expiry of GitHub's answer to an exchange, only when the answer is exactly what was asked: an
+    installation token (`ghs_`), the echoed `permissions` exactly the asked ones, a valid `expires_at` after `now`,
+    and with `repo` the selection `selected` of exactly that one repository; None otherwise."""
+    from agent_hub.pulls.github_app import _instant  # noqa: PLC0415 - the client module imports the configuration
+
+    if not isinstance(found, dict):
+        return None
+    token, until = found.get("token"), _instant(found.get("expires_at"))
+    if not isinstance(token, str) or _TOKEN_RE.fullmatch(token) is None:
+        return None
+    if found.get("permissions") != dict(permissions) or until is None or until <= now:
+        return None
+    if repo is not None:
+        repositories = found.get("repositories")
+        if (
+            found.get("repository_selection") != "selected"
+            or not isinstance(repositories, list)
+            or len(repositories) != 1
+            or not isinstance(repositories[0], dict)
+            or str(repositories[0].get("full_name", "")).lower() != repo.lower()
+        ):
+            return None
+    return token, until
+
+
 class InstalledRepositories(_AppHttp):
-    """What the installation reaches as GitHub reports it (`GET /installation/repositories`), with a token that may
-    read metadata only; at most `MAX_INSTALLED` repositories. None when GitHub does not answer."""
+    """What the installation reaches as GitHub reports it (`GET /installation/repositories`), with a token GitHub
+    reports as exactly `metadata` read (`_minted`); at most `MAX_INSTALLED` repositories. None when GitHub does not
+    answer or gives any other token: nothing is read with it, and the scope stays as it was."""
 
     def __call__(self) -> frozenset[str] | None:
         import httpx  # noqa: PLC0415
 
         try:
-            token = self._mint({"permissions": {"metadata": "read"}})
-            if token is None:
+            minted = self._mint({"metadata": "read"})
+            if minted is None:
                 return None
+            token = minted[0]
             found: set[str] = set()
             for page in range(1, MAX_INSTALLED // 100 + 1):
                 answer = self._client.get(
@@ -456,6 +491,8 @@ def refresh(context: Any, connection: Any) -> Scope | None:
 
 TOKEN_RENEW_SECONDS = 1800
 """A token of the installation is used for at most half of GitHub's hour."""
+TOKEN_EXPIRY_MARGIN = 300
+"""A kept token is renewed at least this long before the `expires_at` GitHub named."""
 
 
 class InstallationTokens(_AppHttp):
@@ -463,7 +500,10 @@ class InstallationTokens(_AppHttp):
     wired only where the record says `writer=yes` and no shared provider is configured (`merging.jobs.wire`): a token
     narrowed to exactly one repository of the scope and exactly the asked permissions, never installation-wide. A
     repository outside the scope is refused `repository_refused` before anything is sent; a refusal of GitHub (or the
-    double) is `scope_refused`, no answer `unreachable`. Used in the executor's job only, never in a request."""
+    double), and an answer that is not exactly the asked token (`_minted`: a widened or missing permission, another or
+    a further repository, a selection other than `selected`, no valid expiry, no installation token), is
+    `scope_refused` and keeps nothing; no answer is `unreachable`. Used in the executor's job only, never in a
+    request."""
 
     def __init__(
         self,
@@ -505,13 +545,15 @@ class InstallationTokens(_AppHttp):
             if kept is not None and kept[1] > now:
                 return kept[0]
         try:
-            token = self._mint({"repositories": [repo.split("/", 1)[1]], "permissions": dict(permissions)})
+            minted = self._mint(permissions, repo)
         except (httpx.HTTPError, ValueError):
             raise TokenUnavailable("unreachable") from None
-        if token is None:
+        if minted is None:  # no token, or not exactly the asked one (`_minted`): nothing is used or kept
             raise TokenUnavailable("scope_refused")
+        token, until = minted
         with self._lock:
-            self._tokens[key] = (token, now + TOKEN_RENEW_SECONDS)
+            # renewed after half of GitHub's hour, and in any case before the time GitHub names
+            self._tokens[key] = (token, min(now + TOKEN_RENEW_SECONDS, until - TOKEN_EXPIRY_MARGIN))
         return token
 
     def drop(self, repo: str, permissions: Mapping[str, str], token: str, *, org: str) -> None:

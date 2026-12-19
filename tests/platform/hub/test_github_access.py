@@ -33,7 +33,7 @@ from agent_hub.db.pool import open_pool
 from agent_hub.features import Switches
 from agent_hub.merging import grants
 from agent_hub.merging.github_writer import AppWriter, WriterError
-from agent_hub.merging.policy import Pinned
+from agent_hub.merging.policy import Pinned, TokenUnavailable
 from agent_hub.pulls import core_repos, reader, sync
 from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError, RateGuard, RestAnswer
@@ -210,8 +210,17 @@ def test_the_installation_s_repositories_are_read_bounded_and_kept_outside_reque
         if failing[0]:
             return httpx.Response(503, json={"message": "unavailable"})
         if request.url.path.endswith("/access_tokens"):
-            assert json.loads(request.content) == {"permissions": {"metadata": "read"}}
-            return httpx.Response(201, json={"token": "ghs_metadata", "expires_at": "2099-01-01T00:00:00Z"})
+            asked = json.loads(request.content)
+            assert asked == {"permissions": {"metadata": "read"}}
+            return httpx.Response(
+                201,
+                json={
+                    "token": "ghs_metadata",
+                    "expires_at": "2099-01-01T00:00:00Z",
+                    "permissions": asked["permissions"],  # GitHub echoes what it granted
+                    "repository_selection": "selected",
+                },
+            )
         page = int(request.url.params["page"])
         names = pages[page]
         return httpx.Response(200, json={"total_count": 1200, "repositories": [{"full_name": n} for n in names]})
@@ -233,6 +242,113 @@ def test_the_installation_s_repositories_are_read_bounded_and_kept_outside_reque
     scope.refresh_installed()
     assert len(scope._installed) == github_access.MAX_INSTALLED  # a failed read keeps the last answer
     source.close()
+
+
+NOW_EPOCH = 1_800_000_000.0
+"""The clock of the exchange tests (epoch seconds; GitHub's `expires_at` is compared with it)."""
+WRITE = {"contents": "write", "metadata": "read", "pull_requests": "write"}
+EXCHANGE_CASES = (
+    "widened",
+    "widened-all",
+    "no-permissions",
+    "no-expiry",
+    "expired",
+    "malformed-expiry",
+    "personal-token",
+    "empty-token",
+)
+WRITER_CASES = (*EXCHANGE_CASES, "other-repository", "extra-repository", "no-repositories", "selection-all")
+
+
+def _exchange(case: str, body: dict[str, Any]) -> dict[str, Any]:
+    """GitHub's answer to a token exchange of `body`, exactly what was asked, then changed as `case` names."""
+    names = body.get("repositories")
+    answer: dict[str, Any] = {
+        "token": "ghs_" + "t" * 36,
+        "expires_at": "2027-01-15T09:00:00Z",  # an hour after NOW_EPOCH
+        "permissions": dict(body["permissions"]),
+        "repository_selection": "selected",
+    }
+    if names is not None:
+        answer["repositories"] = [{"full_name": f"synthetic-org/{name}"} for name in names]
+    changes: dict[str, dict[str, Any]] = {
+        "widened": {"permissions": {**body["permissions"], "administration": "write"}},
+        "widened-all": {"permissions": {**body["permissions"], "contents": "write"}, "repository_selection": "all"},
+        "no-expiry": {"expires_at": None},
+        "expired": {"expires_at": "2027-01-15T07:00:00Z"},
+        "malformed-expiry": {"expires_at": "soon"},
+        "personal-token": {"token": "ghp_" + "t" * 36},
+        "empty-token": {"token": ""},
+        "other-repository": {"repositories": [{"full_name": "synthetic-org/beta"}]},
+        "extra-repository": {
+            "repositories": [{"full_name": "synthetic-org/alpha"}, {"full_name": "synthetic-org/beta"}]
+        },
+        "selection-all": {"repository_selection": "all"},
+    }
+    answer.update(changes.get(case, {}))
+    if case == "no-permissions":
+        del answer["permissions"]
+    if case == "no-repositories":
+        del answer["repositories"]
+    return answer
+
+
+def _exchanging(case: str, calls: list[str]) -> httpx.MockTransport:
+    def github(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        if request.url.path.endswith("/access_tokens"):
+            return httpx.Response(201, json=_exchange(case, json.loads(request.content)))
+        return httpx.Response(200, json={"total_count": 1, "repositories": [{"full_name": "synthetic-org/alpha"}]})
+
+    return httpx.MockTransport(github)
+
+
+@pytest.mark.parametrize("case", ["exact", *EXCHANGE_CASES])
+def test_the_installation_s_repositories_are_read_only_with_exactly_a_metadata_token(case: str) -> None:
+    """The token of the read must be exactly what was asked - an installation token of `metadata` read with a valid
+    expiry -, as for every token of the shared provider (ADR-1759 section 3); with any other no read is sent and the
+    scope stays unknown."""
+    found = github_access.installation_of(installation.config(github_api_url=API))
+    assert found is not None
+    calls: list[str] = []
+    source = github_access.InstalledRepositories(found, transport=_exchanging(case, calls), clock=lambda: NOW_EPOCH)
+    scope = github_access.Scope(ORG_A, source)
+    scope.refresh_installed()
+    if case == "exact":
+        assert scope.known
+        assert scope._installed == frozenset({"synthetic-org/alpha"})
+        assert calls[-1] == "/installation/repositories"
+    else:
+        assert scope.known is False
+        assert "/installation/repositories" not in calls
+        assert len(calls) == 1  # the exchange only
+    source.close()
+
+
+@pytest.mark.parametrize("case", ["exact", *WRITER_CASES])
+def test_the_writer_keeps_only_exactly_the_asked_token(case: str) -> None:
+    """`InstallationTokens` (`writer=yes`): a token for exactly the request's repository (selection `selected`, that one
+    repository), exactly the asked permissions, a valid expiry and an installation token; any other answer is refused
+    `scope_refused` and nothing is kept, so the next request exchanges again."""
+    found = github_access.installation_of(installation.config(github_api_url=API, github_writer=True))
+    assert found is not None
+    scope = github_access.Scope(ORG_A)
+    scope.set_installed(frozenset({"synthetic-org/alpha"}))
+    scope._listed = frozenset({"synthetic-org/alpha"})
+    calls: list[str] = []
+    tokens = github_access.InstallationTokens(found, scope, transport=_exchanging(case, calls), clock=lambda: NOW_EPOCH)
+    if case == "exact":
+        assert tokens.token("synthetic-org/alpha", WRITE, org=ORG_A) == "ghs_" + "t" * 36
+        assert tokens.token("synthetic-org/alpha", WRITE, org=ORG_A) == "ghs_" + "t" * 36
+        assert len(calls) == 1  # kept, within the hour GitHub named
+    else:
+        for _ in range(2):
+            with pytest.raises(TokenUnavailable) as refused:
+                tokens.token("synthetic-org/alpha", WRITE, org=ORG_A)
+            assert refused.value.code == "scope_refused"
+        assert len(calls) == 2  # nothing kept: each request exchanges again, and nothing else is sent
+        assert tokens._tokens == {}
+    tokens.close()
 
 
 # --- scenario 2 and 3: outside the scope and another organization's repository look alike ---------------------------
