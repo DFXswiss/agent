@@ -74,6 +74,7 @@ from agent_hub.pulls.github_app import (
     TIMEOUT_SECONDS,
     AppCredentials,
     RateGuard,
+    _bounded,
     _hold_until,
     _json,
     _rest_message,
@@ -359,7 +360,42 @@ class DfxAppProvider:
         remaining, reset = number("x-ratelimit-remaining"), number("x-ratelimit-reset")
         self.guard.limit = number("x-ratelimit-limit") or self.guard.limit
         if remaining is not None and reset is not None:
-            self.guard.observe(remaining, float(reset))
+            # at most `MAX_WAIT_SECONDS` ahead, as the reader App's client takes it: an absurd reset never reaches
+            # a reader's state (`iso`, `datetime.fromtimestamp`)
+            self.guard.observe(remaining, _bounded(float(reset), self._clock()))
+
+    def _exchange(
+        self,
+        method: str,
+        path: str,
+        headers: Mapping[str, str],
+        json: Any,
+        params: Mapping[str, str | int] | None,
+    ) -> tuple[int, httpx.Headers, bytes]:
+        """One request within one deadline of `TIMEOUT_SECONDS` in total (as the reader App's client's
+        `asyncio.timeout`), its body read piece by piece and refused as soon as it passes `MAX_BODY_BYTES`, never held
+        whole first. A timeout is `timeout`, a connection that fails `unreachable`, a body that does not fit its
+        encoding or its bound `invalid_answer` - always the provider's own error, never one of `httpx`."""
+        deadline = time.monotonic() + TIMEOUT_SECONDS
+        body = bytearray()
+        try:
+            with (
+                timing.outbound_call(),
+                self._http.stream(method, path, headers=dict(headers), json=json, params=dict(params or {})) as answer,
+            ):
+                for chunk in answer.iter_bytes():
+                    body += chunk
+                    if len(body) > MAX_BODY_BYTES:
+                        raise DfxAppError("invalid_answer", answer.status_code)
+                    if time.monotonic() > deadline:
+                        raise DfxAppError("timeout")
+                return answer.status_code, answer.headers, bytes(body)
+        except httpx.TimeoutException:
+            raise DfxAppError("timeout") from None
+        except httpx.TransportError:
+            raise DfxAppError("unreachable") from None
+        except httpx.HTTPError:  # a body that does not fit its content-encoding, and every other error of httpx
+            raise DfxAppError("invalid_answer") from None
 
     def _send(
         self,
@@ -375,28 +411,13 @@ class DfxAppProvider:
         headers = {"Authorization": authorization}
         if etag:
             headers["If-None-Match"] = etag
-        try:
-            with timing.outbound_call():
-                response = self._http.request(
-                    method,
-                    path,
-                    headers=headers,
-                    json=json,
-                    params=dict(params or {}),
-                )
-        except httpx.TimeoutException:
-            raise DfxAppError("timeout") from None
-        except httpx.TransportError:
-            raise DfxAppError("unreachable") from None
-        body = response.content
-        if len(body) > MAX_BODY_BYTES:
-            raise DfxAppError("invalid_answer", response.status_code)
-        self._observe(response.headers)
-        until = _hold_until(response.status_code, response.headers, body, self._clock())
-        if until is not None and response.status_code in (403, 429):
+        status, answer_headers, body = self._exchange(method, path, headers, json, params)
+        self._observe(answer_headers)
+        until = _hold_until(status, answer_headers, body, self._clock())
+        if until is not None and status in (403, 429):
             self.guard.hold(until)
-            raise DfxAppError("rate_limited", response.status_code, reset_at=until, message=_rest_message(body))
-        return response.status_code, response.headers, body
+            raise DfxAppError("rate_limited", status, reset_at=until, message=_rest_message(body))
+        return status, answer_headers, body
 
     def _app_get(self, path: str) -> tuple[int, Any]:
         status, _headers, body = self._send("GET", path, f"Bearer {app_jwt(self._app, self._clock())}")
