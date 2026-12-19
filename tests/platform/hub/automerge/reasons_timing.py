@@ -271,8 +271,8 @@ def measured_route(
     database: HubDatabase,
 ) -> None:
     """Seed the volume (`prepare`), quiet the database (`tests/platform/hub/quiet.py`), measure the one route `route`
-    (`measure`), print its figures and hold its bound: every call below `BOUND_SECONDS`, for the report of `CANDIDATES`
-    links the median per link below `PER_LINK_SECONDS`."""
+    (`measure`), print its figures and hold its bound: every call below `BOUND_SECONDS`, the report of `CANDIDATES`
+    links included, and for that report also the median per link below `PER_LINK_SECONDS`."""
     timer, routes = prepare(checkpoints, owner, monkeypatch)
     quiet(database, *SEEDED)
     many = next(name for name in routes if name.startswith(MANY) and "candidates" in name)
@@ -280,10 +280,9 @@ def measured_route(
     durations = measure(timer, routes[name])
     print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
     if name == many:
-        # a report of `CANDIDATES` links breaks the bound before ADR-1316 P5 already (every item is decided on its own,
-        # about 7 ms each on the base); the hub's facts and reasons of a report are read in two statements for all of
-        # them (`store.prefetch`), so the cost per link stays the base's
+        # the hub's facts, reasons and links of a report are read in one statement each for all of its candidates
+        # (`store.prefetch`), and the links' `untold` once per workgroup before and after the items
+        # (`agent_hub.contexts.watch._frames`): read per link, their plans alone put this report over 100 ms (#1794)
         assert sorted(durations)[len(durations) // 2] / CANDIDATES < PER_LINK_SECONDS
-        return
     over = [round(value * 1000, 1) for value in durations if value >= BOUND_SECONDS]
     assert not over, {name: over}

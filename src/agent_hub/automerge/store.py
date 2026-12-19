@@ -160,7 +160,7 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
-from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
+from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit, held_within, hold
 from agent_hub.audit.recorder import unchanged
 from agent_hub.automerge import hubfacts, orders, reads
 from agent_hub.automerge.conditions import (
@@ -997,7 +997,9 @@ def _audit(
         detail.update({flag: getattr(facts, flag) for flag in FINISHED_FLAGS if getattr(facts, flag) is not None})
         if facts.merge_methods is not None:
             detail["merge_method"] = method_of(facts)  # the method the hub orders on these facts, null for none
-    append_audit(
+    # kept for the report's one append when it runs inside `audit.chain.held` (`agent_hub.contexts.watch.report`),
+    # appended at once otherwise
+    hold(
         connection,
         AuditRow(
             at=now,
@@ -1041,6 +1043,11 @@ class Prefetched:
     """The executor's request of every handed attempt of the report (`Executed`) once `executed_of` read it: only when
     a link of the report is handed over, also while the hand-over is off and its links are let go, so a report without
     a handed link (every report while the executor never ran) reads nothing for it."""
+    links: Mapping[Key, Link] = field(default_factory=dict)
+    """Every link of the report as `links` reads it, in one statement for all of them (`prefetch`). `_LINKS` costs about
+    1 ms to plan and 0.05 ms to run, and PostgreSQL plans it at every execution, prepared or not: read per item, it was
+    about half of a report of 50 links (ADR-1191). `decide` takes a link from here and replaces the two parts the report
+    itself changes before it decides the link (`_current`)."""
 
     def executed_of(self, connection: Connection) -> dict[Key, Executed]:
         """The executor's requests of the report's handed attempts, read in one statement at the first handed link of
@@ -1078,11 +1085,44 @@ def _executed_many(connection: Connection, keys: tuple[Key, ...]) -> dict[Key, E
 
 
 def prefetch(connection: Connection, keys: Iterable[Key], now: datetime) -> Prefetched:
-    """The kept facts that are fresh at `now` (`hubfacts.fresh`) and the reads of every link of a report in two
-    statements, whatever the number of links (ADR-1191: one statement per report instead of two per link); the
-    executor's requests follow in one more only for a report with a handed link (`Prefetched.executed_of`)."""
+    """The kept facts that are fresh at `now` (`hubfacts.fresh`), the reads and the links (`links`) of every link of a
+    report in three statements, whatever the number of links (ADR-1191: one statement per report instead of three per
+    link); the executor's requests follow in one more only for a report with a handed link
+    (`Prefetched.executed_of`)."""
     wanted = list(dict.fromkeys(keys))
-    return Prefetched(hubfacts.kept_many(connection, wanted, now), reads.rows(connection, wanted), keys=tuple(wanted))
+    return Prefetched(
+        hubfacts.kept_many(connection, wanted, now),
+        reads.rows(connection, wanted),
+        keys=tuple(wanted),
+        links=links(connection, wanted),
+    )
+
+
+_ENDED = (
+    "SELECT l.outcome IS NOT NULL OR w.state IS NOT DISTINCT FROM 'merged' FROM hub.pr_link l"
+    " LEFT JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
+    " WHERE l.wg_id = %s AND l.epoch = %s AND l.tag = %s"
+)
+"""`Link.ended` of one link as `_LINKS` computes it, read by its primary key (`_current`)."""
+
+
+def _current(connection: Connection, key: Key, prefetched: Prefetched | None, before: State | None) -> Link:
+    """The link `decide` decides, as `links` reads it at this moment in the report's transaction: from the report's
+    prefetch (`Prefetched.links`) where it holds the link, with the two parts the report itself changes after that read
+    taken anew - the auto-merge state, which `decide` has just locked (`before`, with `handed` from it as `_link`
+    derives it), and `ended`, which reads the watch state the report wrote for this item just before (`_ENDED`). The
+    other parts are those of the report's start, as its kept facts are (`hubfacts.kept_many`): a person's setting and
+    release, a task's mode and state and a merge order are written by writers that audit, which cannot commit while the
+    report holds the audit lock (`agent_hub.contexts.watch._lock`); the core pull state and its task links that a merge
+    order's cover reads come from the hub's reader, whose commit during the report is seen at the next report, and the
+    merge executor checks the exact head and assesses the request again before it merges (`agent_hub.merging.executor`).
+    Without a prefetch the link is read here (`links`)."""
+    found = None if prefetched is None else prefetched.links.get(key)
+    if found is None:
+        return links(connection, [key])[key]
+    row = connection.execute(_ENDED, key).fetchone()
+    handed = before is not None and before.attempt is not None and before.handed == before.attempt
+    return replace(found, state=before, ended=bool(cast(tuple[Any, ...], row)[0]), handed=handed)
 
 
 _EXECUTED = (
@@ -1243,7 +1283,9 @@ def _hand_over(
     holders = memo.held.setdefault(link.org_id, {}).setdefault((found.repo.lower(), found.number), set())
     previous = cast(tuple[Any, ...], connection.execute("SELECT current_setting('lock_timeout')").fetchone())[0]
     try:
-        with connection.transaction():
+        # the report's kept audit rows (`audit.chain.held`) never ride in the savepoint, and the queue's row of a try
+        # the savepoint undoes is dropped with it (`held_within`)
+        with held_within(connection), connection.transaction():
             # the report holds the audit lock: it waits for no other lock longer than `HAND_OVER_LOCK_TIMEOUT`, so a
             # person's request or the executor on the same pull request never waits for it crosswise
             connection.execute("SELECT set_config('lock_timeout', %s, true)", (HAND_OVER_LOCK_TIMEOUT,))
@@ -1388,7 +1430,7 @@ def decide(
     holds the audit lock already: `(answer, events)` - the answer's `auto_merge` and the events to count.
     `prefetched`: the report's kept facts and reads (`prefetch`); without it the link's rows are read here."""
     before = _locked(connection, key)
-    link = links(connection, [key])[key]
+    link = _current(connection, key, prefetched, before)
     decision = Decision(before, [])
     reported = report.attempt
     if link.handed and before is not None and before.attempt is not None:

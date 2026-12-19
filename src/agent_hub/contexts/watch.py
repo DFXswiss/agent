@@ -148,7 +148,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
+from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit, held, hold
 from agent_hub.audit.recorder import unchanged
 from agent_hub.automerge import store as automerge
 from agent_hub.crypto.encoding import format_time
@@ -695,8 +695,8 @@ def _watched(connection: Connection, view: DeviceView, device: UUID, item: Item)
 
 def _audit(connection: Connection, device: UUID, item: Item, scope: Watched, *, event: str, now: datetime) -> None:
     """`pr.conflict {epoch, event}` on the task (actor the device, target the link): a new conflict was `detected`, a
-    session was `told` of it, or a session was `started` for it."""
-    append_audit(
+    session was `told` of it, or a session was `started` for it; kept for the report's one append (`report`)."""
+    hold(
         connection,
         AuditRow(
             at=now,
@@ -753,21 +753,21 @@ def _one(
     effects: Effects,
     locked: frozenset[UUID],
     prefetched: automerge.Prefetched | None = None,
-) -> tuple[dict[str, Any], list[str], list[str]]:
-    """The answer of one item, the `pr.conflict` events it audited and the auto-merge events it audited (counted after
-    the commit); a session is started only for a task whose prompt lock the report took first (`locked`) - a session
-    that ended after the report took its locks waits for the next report. An item with `auto_merge` is decided by
+) -> tuple[dict[str, Any], list[str], list[str], Framed | None]:
+    """The answer of one item, the `pr.conflict` events it audited, the auto-merge events it audited (counted after
+    the commit) and what decides its live frame after the report's last item (`Framed`, None for an item that sends
+    none); a session is started only for a task whose prompt lock the report took first (`locked`) - a session that
+    ended after the report took its locks waits for the next report. An item with `auto_merge` is decided by
     `agent_hub.automerge.store.decide` (ADR-695 section 10 points 4 and 6) after its merge state was kept; the item of
     a closed task (found only while its auto-merge outcome is pending) is only decided and renews `polled_at`: no merge
     state, no notice, no session, no audit (module docstring, "Closed tasks")."""
     answer: dict[str, Any] = {"wg_id": item.wg_id, "epoch": item.epoch, "tag": item.tag, "found": False}
     scope = _watched(connection, view, device, item)
     if scope is None:
-        return answer, [], []
+        return answer, [], [], None
     answer["found"] = True
     previous: tuple[Any, ...] | None = None
     told_key: str | None = None
-    before: Any = None
     texted = False
     if scope.task_open:  # a closed task stores nothing of the watch: a reopened task detects the conflict anew
         previous = connection.execute(
@@ -775,7 +775,6 @@ def _one(
             " WHERE wg_id = %s AND epoch = %s AND tag = %s",
             (item.wg_id, item.epoch, item.tag),
         ).fetchone()
-        before = _untold_of(connection, item.wg_id, (item.epoch, item.tag), now, online)
         told_key = _watch(connection, item, scope.task_id, now)
         texted = _text(connection, item, now)
     else:  # only the assignment order: the link moves to the end like every reported one, its stored state stays
@@ -789,7 +788,7 @@ def _one(
         )
     events: list[str] = []
     if not scope.task_open:  # a closed task: no notice, no session, no audit, no frame (its stored state stays)
-        return answer, events, merged
+        return answer, events, merged, None
     if item.state == "conflict":
         events = _conflict_events(
             connection,
@@ -802,12 +801,61 @@ def _one(
             effects=effects,
             locked=locked,
         )
-    # the live frame of what the report changed of the link (PR-LIST-OPEN): its kept state, or its `untold` - also a
-    # session told or another reason, which leave the state as it was
-    shown = _untold_of(connection, item.wg_id, (item.epoch, item.tag), now, online)
-    if _shown_anew(previous, item, now) or shown != before or texted:
-        link_frame(connection, effects, scope.org_id, (item.wg_id, item.epoch, item.tag), now=now, shown=shown)
-    return answer, events, merged
+    return answer, events, merged, Framed(item, scope.org_id, _shown_anew(previous, item, now) or texted)
+
+
+@dataclass(frozen=True)
+class Framed:
+    """An item of an open task whose live frame `report` decides after its last item (`_frames`): its organization,
+    and whether the item changed its kept state or its text (`_shown_anew`, `_text`), which sends the frame whatever
+    its `untold`."""
+
+    item: Item
+    org_id: UUID
+    changed: bool
+
+
+def _untold_all(
+    connection: Connection, items: list[Item], *, now: datetime, online: int
+) -> dict[tuple[str, int, str], Any]:
+    """`untold` of every reported link, one statement per workgroup of the report (`untold`), by `(wg_id, epoch,
+    tag)`; a link within the bound or not untold is not in the answer."""
+    wanted: dict[str, list[tuple[int, str]]] = {}
+    for item in items:
+        wanted.setdefault(item.wg_id, []).append((item.epoch, item.tag))
+    found: dict[tuple[str, int, str], Any] = {}
+    for wg_id, links in wanted.items():
+        for (epoch, tag), shown in untold(
+            connection, UUID(wg_id), list(dict.fromkeys(links)), now=now, online_seconds=online
+        ).items():
+            found[(wg_id, epoch, tag)] = shown
+    return found
+
+
+def _frames(
+    connection: Connection,
+    framed: list[Framed],
+    before: dict[tuple[str, int, str], Any],
+    *,
+    now: datetime,
+    online: int,
+    effects: Effects,
+) -> None:
+    """The live frame of every link the report changed what a reader is shown of (PR-LIST-OPEN), in the order of the
+    items: its kept state or text (`Framed.changed`), or its `untold` - also a session told, a session started or
+    another reason, which leave the state as it was. `untold` is compared between the report's start (`before`) and
+    its end, one statement per workgroup each (`_untold_all`), not two per link: read per item it cost two plans of
+    about 0.3 ms each per link (ADR-1191). A frame carries the link's state at the end of the report, so a session the
+    report started for a task also frames that task's other reported links, which a read right after each item did not
+    see."""
+    if not framed:
+        return
+    after = _untold_all(connection, [entry.item for entry in framed], now=now, online=online)
+    for entry in framed:
+        key = (entry.item.wg_id, entry.item.epoch, entry.item.tag)
+        shown = after.get(key)
+        if entry.changed or shown != before.get(key):
+            link_frame(connection, effects, entry.org_id, key, now=now, shown=shown)
 
 
 def _conflict_events(
@@ -954,24 +1002,34 @@ def report(
     prefetched = automerge.prefetch(
         connection, [(item.wg_id, item.epoch, item.tag) for item in items if item.auto_merge is not None], now
     )
+    before = _untold_all(connection, items, now=now, online=online_seconds)  # each link's `untold` at the start
     answers: list[dict[str, Any]] = []
+    framed: list[Framed] = []
     audited = False
-    for item in items:
-        answer, events, merged = _one(
-            connection,
-            view,
-            device,
-            item,
-            now=now,
-            online=online_seconds,
-            effects=effects,
-            locked=locked,
-            prefetched=prefetched,
-        )
-        answers.append(answer)
-        audited = audited or bool(events) or bool(merged)
-        if counted is not None:
-            counted.extend(merged)
+    # the report's `pr.conflict`, `pr.auto_merge` and `pr.merge_request` rows are kept and appended together, in their
+    # order, at the end of the block (`audit.chain.held`): one read of the chain's head and one insert instead of three
+    # statements per row, about 66 rows for a report that stops 22 handed links (ADR-1191). The report holds the audit
+    # lock from `_lock` on, so no other row can come between them; an append in between appends the kept rows first.
+    with held(connection):
+        for item in items:
+            answer, events, merged, frame = _one(
+                connection,
+                view,
+                device,
+                item,
+                now=now,
+                online=online_seconds,
+                effects=effects,
+                locked=locked,
+                prefetched=prefetched,
+            )
+            answers.append(answer)
+            if frame is not None:
+                framed.append(frame)
+            audited = audited or bool(events) or bool(merged)
+            if counted is not None:
+                counted.extend(merged)
+    _frames(connection, framed, before, now=now, online=online_seconds, effects=effects)
     if not audited:
         unchanged()
     return {"items": answers}

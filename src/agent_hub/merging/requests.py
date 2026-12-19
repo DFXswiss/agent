@@ -30,7 +30,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import AuditRow, hold
 from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
@@ -152,9 +152,11 @@ def audit(
     result: str = "ok",
 ) -> None:
     """One `pr.merge_request` row: the request, its origin, its state after `event`, the reason and the attempt. No
-    repository or branch name (02-data-model.md section 2.9): the request's record names them."""
+    repository or branch name (02-data-model.md section 2.9): the request's record names them. Kept for one append of
+    all of a pr-watch report's rows inside `audit.chain.held` (`agent_hub.contexts.watch.report`, whose hand-overs and
+    stops come here), appended at once everywhere else (`audit.chain.hold`)."""
     found = view(row)
-    append_audit(
+    hold(
         connection,
         AuditRow(
             at=now,

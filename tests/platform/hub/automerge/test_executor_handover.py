@@ -16,6 +16,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub import app
+from agent_hub.audit import chain as audit_chain
 from agent_hub.automerge import store as automerge_store
 from agent_hub.crypto.ids import uuid7
 from agent_hub.features import MERGE_CRITERIA_HUB, MERGE_EXECUTOR, Switches
@@ -507,6 +508,47 @@ def test_a_report_reads_the_executors_requests_once(checkpoints: Checkpoints, mo
     assert [(entry["state"], entry["attempt"]) for entry in found] == [("merging", None), ("merging", None)]
     assert attempt_of(checkpoints) != attempt  # handed again under a new attempt, whose request is queued
     assert sorted(state for (state,) in desk.rows("SELECT state FROM hub.merge_request")) == ["failed", "queued"]
+
+
+def test_a_report_appends_its_audit_rows_in_one_append(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The rows of one report - here the stop of a handed attempt after the hand-over ended: the request's cancel
+    (`pr.merge_request`), the attempt `outdated` and the device's new order (`pr.auto_merge`) - go into the chain in one
+    append at the report's end (`agent_hub.contexts.watch.report`, `audit.chain.held`), in the order they were made,
+    and the chain verifies (ADR-1191: three statements per row before)."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    decided(checkpoints, merge_item(facts()))
+    ident = request_of(checkpoints)[0]
+    desk = checkpoints.outbox.desk
+    [(before,)] = desk.rows("SELECT max(seq) FROM hub.audit")
+    appended: list[int] = []
+    append = audit_chain._append
+
+    def counted(connection: Any, rows: Any, *, wait: bool) -> Any:
+        appended.append(len(rows))
+        return append(connection, rows, wait=wait)
+
+    monkeypatch.setattr(audit_chain, "_append", counted)
+    policy.set_hand_over(False)
+    [found] = decided(checkpoints, merge_item(facts()))
+    assert found["attempt"] is not None  # stopped and decided again on the same report, for the device
+    [(state,)] = desk.rows("SELECT state FROM hub.merge_request WHERE id = %s", ident)
+    assert state == "cancelled"
+    rows = desk.rows(
+        "SELECT action, detail->>'event' FROM hub.audit WHERE seq > %s AND action IN ('pr.merge_request',"
+        " 'pr.auto_merge') ORDER BY seq",
+        before,
+    )
+    assert [tuple(row) for row in rows] == [
+        ("pr.merge_request", "cancel"),
+        ("pr.auto_merge", "outdated"),
+        ("pr.auto_merge", "ordered"),
+    ]
+    assert appended.count(3) == 1, appended  # the report's three rows in one append
+    with checkpoints.outbox.hub.pool.connection() as connection:
+        assert audit_chain.verify_chain(connection).ok
 
 
 def test_a_report_beyond_its_budget_orders_nothing(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
