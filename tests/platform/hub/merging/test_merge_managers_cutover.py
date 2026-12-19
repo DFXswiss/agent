@@ -57,6 +57,7 @@ REQUEST_KEYS = {
     "created_at",
     "updated_at",
     "ended_at",
+    "blockers",  # ADR-1822: additive, null unless the request was refused
 }
 FREEZE_KEYS = {"frozen", "set_by", "set_at"}
 
