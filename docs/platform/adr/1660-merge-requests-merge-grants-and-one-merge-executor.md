@@ -204,7 +204,7 @@ It amends section 5; every other section stays as it is.
 - The constraints - the merge criteria (`passed_verdicts`, `verdict_profile`, `checks_green`, `github_approvals`), `separate_duties` and `protected_branches` - live in the workgroup's `settings.workgroup` events, sealed with the workgroup key, which the hub never gets.
   A holder of that key publishes them in the clear, with the `scope_seq` and ID of the settings event they mirror (`hub.wg_merge_constraints`, migration `20261219082644_wg_merge_constraints`, one row per workgroup, its old values in `hub.row_history`):
   - a person with `wg:write`, never a session: `PUT /v1/workgroups/{wg}/merge-constraints`, sent through the Agent API by the web client and `agent-platform wg settings` right after every save (a workgroup without any settings event publishes `scope_seq` 0, the defaults);
-  - never a device: a device coordinates nothing (KONZEPT E-88, ADR-1316; E-78: runner devices get no new functions), so neither a runner step nor a device route publishes them.
+  - never a device: a device coordinates nothing ([E-88](../KONZEPT.md#e-88), ADR-1316; [E-78](../KONZEPT.md#e-78): runner devices get no new functions), so neither a runner step nor a device route publishes them.
   A workgroup no person published has no kept row: the hub never hands its merges over, and they keep the device's way (fail-safe).
 - The hub keeps a publication only when it names exactly the newest `settings.workgroup` event of the workgroup scope it holds (`409 conflict` `settings_stale` otherwise; index `event_wg_settings`, migration `20261219082645_event_wg_settings`).
 - The clear copy is bound to the sealed settings by their author, the `author_kind` and `author_id` the hub verified with the settings event:
