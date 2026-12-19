@@ -351,7 +351,7 @@ RELEASE_GATE_FOLLOWS = [
     "release suites",
 ]
 """The workflows whose runs the release gate follows (`workflow_run`): the six workflows it judges and the release
-suites, which run the heavy suites on the push to staging."""
+suites, which run the heavy suites when a person starts them (ADR-1065 section 11)."""
 RELEASE_GATE_FOLLOW_TYPES = ["requested", "in_progress", "completed"]
 """The run events the release gate follows: a run that is requested, in progress or completed, so a heavy suite shows
 `running` on the release head while it runs and its result once it ended (owner decision of 2026-12-14)."""
@@ -557,7 +557,7 @@ def _ref_starts_a_run(spec: dict[str, Any], ref: str) -> bool:
 
 
 HEAVY_TRIGGER_SET: dict[str, dict[str, Any]] = {"workflow_dispatch": {}, "workflow_call": {}}
-"""A heavy suite: by hand, or called by the release suites on the push to staging (`RELEASE_SUITES_FILE`)."""
+"""A heavy suite: by hand, or called by the release suites a person started (`RELEASE_SUITES_FILE`)."""
 TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
     "agent-core-dev.yaml": {"push": {"branches": ["develop"]}, "workflow_dispatch": {}},
     "agent-core-prd.yaml": {"push": {"branches": ["main"]}, "workflow_dispatch": {}},

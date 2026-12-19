@@ -1,7 +1,7 @@
 """scripts/review_hold.py and the triggers of the CI workflows (ADR-863, ADR-889, ADR-902): the heavy suites run only on
-an explicit manual start or as the release suites of a push to staging (ADR-1065 section 9), the light checks start on
-a pull request only through the gate `ci after review 1` (no label starts them), and every old gate copy stays held.
-The whole rule is enforced by test_ci_start_rule.py."""
+an explicit manual start, also as the release suites a person starts on staging (ADR-1065 section 11), the light
+checks start on a pull request only through the gate `ci after review 1` (no label starts them), and every old gate
+copy stays held. The whole rule is enforced by test_ci_start_rule.py."""
 
 from __future__ import annotations
 
@@ -24,10 +24,10 @@ sys.modules["review_hold"] = hold
 SPEC.loader.exec_module(hold)
 
 HEAVY = ("test.yml", "platform-runner.yml", "platform-web.yml", "platform-web-e2e.yml")
-"""The heavy suites: only `workflow_dispatch` starts them, or a call of the release suites on staging."""
+"""The heavy suites: only `workflow_dispatch` starts them, or a call of the release suites a person started."""
 RELEASE_SUITES = "platform-release-suites.yml"
-"""The one caller of the heavy suites (ADR-1065 section 9, addendum of 2026-12-17): started by a push to staging or by
-hand, and each call is skipped on any branch other than staging."""
+"""The one caller of the heavy suites (ADR-1065 sections 9 and 11): started only by hand, and each call is skipped on
+any branch other than staging."""
 RELEASE_SUITES_CONDITION = "github.ref == 'refs/heads/staging'"
 FAST = ("platform-static.yml",)
 """The light check of the change the gate dispatches after Review 1 (besides the required platform-pr-check.yml)."""
@@ -94,7 +94,7 @@ def test_the_guest_tests_start_only_through_a_manual_run() -> None:
 
 def test_no_other_workflow_starts_a_heavy_suite() -> None:
     """Only platform-runner.yml calls the guest tests, and only the release suites call a heavy suite: once each, on
-    staging only, and the release suites start only on a push to staging or by hand. No other workflow names a heavy
+    staging only, and the release suites start only by hand (ADR-1065 section 11). No other workflow names a heavy
     suite in `uses`."""
     called = []
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
@@ -110,7 +110,7 @@ def test_no_other_workflow_starts_a_heavy_suite() -> None:
                 continue
             assert not any(heavy in uses for heavy in (*HEAVY, "platform-guest-linux.yml")), (path.name, job_name)
     assert sorted(called) == sorted(f"./.github/workflows/{name}" for name in HEAVY)
-    assert triggers(RELEASE_SUITES) == {"push": {"branches": ["staging"]}, "workflow_dispatch": None}
+    assert triggers(RELEASE_SUITES) == {"workflow_dispatch": None}
 
 
 @pytest.mark.parametrize("name", [*FAST, REQUIRED])

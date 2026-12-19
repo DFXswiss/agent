@@ -89,7 +89,7 @@ def test_a_client_whose_binding_went_stale_verifies_again_before_a_new_token(
 
 
 def test_the_writers_token_after_a_refusal_is_refused_too(made: DfxAppProvider, github: GitHub) -> None:
-    hub_tokens = HubTokens(made)
+    hub_tokens = HubTokens(lambda: made)
     hub_tokens.token("DFXswiss/agent", WRITE, org=TENANT)
     github.app["slug"] = "other"
     with pytest.raises(DfxAppError):
@@ -264,7 +264,7 @@ def test_an_identity_file_over_64_kib_is_refused(tmp_path: Path) -> None:
 
 
 def test_drop_ignores_a_refused_scope_and_a_token_that_is_no_longer_kept(made: DfxAppProvider, github: GitHub) -> None:
-    hub_tokens = HubTokens(made)
+    hub_tokens = HubTokens(lambda: made)
     first = hub_tokens.token("DFXswiss/agent", WRITE, org=TENANT)
     hub_tokens.drop("someone-else/agent", WRITE, first, org=TENANT)
     with pytest.raises(TokenUnavailable):
@@ -275,45 +275,60 @@ def test_drop_ignores_a_refused_scope_and_a_token_that_is_no_longer_kept(made: D
 
 
 def test_drop_leaves_the_tokens_of_other_roles_alone(made: DfxAppProvider, github: GitHub) -> None:
-    hub_tokens = HubTokens(made)
+    hub_tokens = HubTokens(lambda: made)
     made.role("reader").client("pulls.read", "DFXswiss/agent", tenant=TENANT)
     first = hub_tokens.token("DFXswiss/agent", WRITE, org=TENANT)
     hub_tokens.drop("DFXswiss/agent", WRITE, first, org=TENANT)
     assert {key.role for key in made.kept_keys()} == {"reader"}
 
 
-def test_an_unreadable_reader_key_never_counts_as_the_same_key(key: rsa.RSAPrivateKey) -> None:
-    """The reader's own check names an unreadable key first (`load_config`); `credentials` alone does not take it for
-    the App's key."""
-    import base64  # noqa: PLC0415
-
-    from cryptography.hazmat.primitives import serialization  # noqa: PLC0415
-
-    from agent_hub.dfx_app import credentials  # noqa: PLC0415
-
-    pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
-    found = credentials(
-        {
-            "AGENT_HUB_DFX_APP_INSTALLATION_ID": str(INSTALLATION),
-            "AGENT_HUB_DFX_APP_KEY": base64.b64encode(pem).decode(),
-            "AGENT_HUB_CORE_REPOS_ORG": TENANT,
-            "AGENT_HUB_GITHUB_APP_KEY": "bm90IGEga2V5",
-        }
-    )
-    assert found is not None
-
-
-def test_install_builds_the_provider_of_a_production_configuration(key: rsa.RSAPrivateKey) -> None:
+def test_install_reads_nothing_and_builds_no_provider(key: rsa.RSAPrivateKey) -> None:
+    """The start's `install` only answers the token source; the provider comes from the job `dfx_app.verify` once the
+    socket handed over the key, so until then every token is refused with the reason."""
     shared.configure(None)
     config = SimpleNamespace(
-        dfx_app=DfxAppCredentials(INSTALLATION, key),
+        dfx_app=SimpleNamespace(installation_id=INSTALLATION, socket=Path("/nonexistent/s.sock")),
         core_repos_org=TENANT,
         core_repo_aliases={},
         public=SimpleNamespace(origin=PRD),
     )
-    try:
-        installed = tokens.install(config, pool=None)  # the binding reads the pool only at the first verification
-        assert isinstance(installed, HubTokens)
-        assert shared.current() is not None
-    finally:
-        shared.configure(None)
+    installed = tokens.install(config)
+    assert isinstance(installed, HubTokens)
+    assert shared.current() is None
+    with pytest.raises(TokenUnavailable) as raised:
+        installed.token("DFXswiss/agent", WRITE, org=TENANT)
+    assert raised.value.code == "not_configured"
+
+
+class NoNetwork(httpx.BaseTransport):
+    """A transport that fails the test on any request."""
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        raise AssertionError(f"no request may be sent: {request.method} {request.url.path}")
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "https://dev-agent.dfx.swiss",
+        "https://stg-agent.dfx.swiss",
+        "http://localhost:8788",
+        "https://hub.example.com",
+        "",
+    ],
+)
+def test_the_provider_itself_refuses_every_origin_but_production_without_a_request(
+    key: rsa.RSAPrivateKey, origin: str
+) -> None:
+    bindings = Bindings()
+    with pytest.raises(DfxAppError) as raised:
+        DfxAppProvider(
+            DfxAppCredentials(INSTALLATION, key),
+            identity_file.load(),
+            tenant=TENANT,
+            origin=origin,
+            binding=bindings,
+            transport=NoNetwork(),
+        )
+    assert raised.value.code == "environment_refused"
+    assert not bindings.asked
