@@ -240,7 +240,7 @@ The review does not change files.
   How it works here: the light workflows `platform-static` (lint, format, types; its paths) and the required `platform-pr-check` have no pull request trigger for ordinary pull requests; the gate `ci after review 1` runs on the comment, checks it against the current head through the API, runs no code of the pull request and dispatches them for exactly that head (ADR-902, section 1).
   `platform-pr-check` checks the JSON and Markdown files and runs the fast consistency tests of `tests/platform/light-consistency.json` (section "Heavy test suites").
   `platform-pr-check` also runs the release build checks of the web client when the change touches what that build reads (section "Heavy test suites"), so a pull request that crosses the first-load budget cannot be merged.
-  `platform-pr-check` also runs the static checks of the web client and the E2E harness on every run (`make platform-static-web`: eslint, prettier and tsc, ruff and mypy of the harness), so a formatting or type error of `web/` or `e2e/platform` cannot be merged.
+  On feature PRs `platform-pr-check` also runs the static checks of the web client and the E2E harness (`make platform-static-web`: eslint, prettier and tsc, ruff and mypy of the harness), so a formatting or type error of `web/` or `e2e/platform` cannot be merged.
   A pull request from a fork gets no CI from the gate: a dispatch runs only branches of this repository, and the fork's head is never pushed to a branch of this repository and dispatched there, because that would run the fork's workflow files with this repository's secrets.
   A person takes the change into a branch of this repository by a new commit only after a review confirmed that no change of `.github/`, a workflow or a script is taken over unreviewed; that branch's pull request then follows the gate like every other.
   `release source branch` (`platform-release-source.yml`) is a narrow fail-closed exception for the owner to confirm: it runs on every pull request into `staging` or `main`, which no ordinary pull request targets, and fails a pull request that is not the bot-opened release pull request in its first step, which reads only event facts;
@@ -543,7 +543,10 @@ A test of that kind that is on neither file is added to the list by the change t
 The release build checks of the web client (`make platform-web-check`: reproducible build, CSP/SRI, the guide's bytes, the first-load budget) are light: the required job `check` of `platform-pr-check` runs them on every push run and on a dispatch whose change touches `web/`, `src/agent_platform/guide.md`, the `Makefile` or that workflow against the tip of develop, and when that comparison fails.
 A dispatch on develop, staging or main always runs them, since on develop that comparison would compare the tip with itself.
 Every run of the merge queue of develop runs them as well, on the merge result ([ADR-1458](docs/platform/adr/1458-a-merge-queue-checks-every-merge-into-develop.md)).
-The static checks of the web client and the E2E harness (`make platform-static-web`: `npm run lint` and `npm run typecheck` of `web/`, eslint, prettier, tsc, ruff and mypy of `e2e/platform`) are light as well: the required job `check` of `platform-pr-check` runs them on every run, without a condition.
+The static checks of the web client and the E2E harness (`make platform-static-web`: `npm run lint` and `npm run typecheck` of `web/`, eslint, prettier, tsc, ruff and mypy of `e2e/platform`) are light as well.
+On feature PRs and merge groups `check` runs them unconditionally.
+On every push to develop, staging or main the second required job `static` runs them alongside the Python checks.
+A manual retry on a release branch includes them in either light job.
 Every heavy suite runs only on an explicit manual start, on any branch: `gh workflow run <workflow> --ref <branch>`, or on GitHub Actions -> the workflow -> Run workflow -> the branch; a newer commit of a feature branch cancels it.
 On develop, staging or main a newer commit cancels no heavy suite: the suite runs to its end and reports on the commit it started on, and the new head needs its own run.
 Staging is no exception: the release gate requires every heavy suite on the newest staging head and starts none, and a person's run there replaces a run of an older staging head in the suite's group ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 8, amended 2026-12-19).
@@ -590,14 +593,14 @@ Required checks remain required even when run manually.
 The following allocations are upper bounds in runner-minutes, including the update of an existing release pull request.
 
 - Feature PR after Review 1 — 1 for dispatch, 7 for `check` and at most 2 for `static` on matching paths.
-- Push to `develop` — 6 for `check`, 2 for `static`, 1 for opening release PRs and 1 for checking the release source.
+- Push to `develop` — 5 for `check`, 3 for `static`, 1 for opening release PRs and 1 for checking the release source.
 - Push to `staging` — 5 for `check`, 2 for `static`, 1 for opening release PRs, 1 for checking the release source and 1 for judging the release PR into `main`.
-- Push to `main` — 7 for `check` and 2 for `static`.
+- Push to `main` — 5 for `check` and 3 for `static`.
 
 `tests/platform/test_ci_budget.py` reads the job limits and checks these sums in the light suite.
 The review gate requests the same `check` for a documentation-only change as for a code change.
 The coordinator can start the same light jobs before Review 1 (ADR-1478).
-The gate looks for existing dispatches on that repository, workflow, branch and commit and only starts missing jobs.
+The gate matches the repository, workflow, branch, requested commit in the run title and actual commit before skipping a duplicate dispatch.
 A failed job still requires a manual retry.
 The fast UI tests in `scripts/light_consistency.py` cover the PR overview and release approval screens for any web change and on every combined release head.
 On `develop` a burst of merges can replace waiting light runs without interrupting the running ones or serializing merges.

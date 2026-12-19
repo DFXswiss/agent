@@ -273,6 +273,9 @@ jobs:
                   raise RuntimeError("incomplete dispatch history for this head")
               return any(
                   run["head_sha"] == head and run["head_branch"] == branch
+                  # GitHub records the new tip if the branch moved before dispatch. Its requested SHA
+                  # is still the old one, so that run must not suppress the new tip's own light check.
+                  and run["display_title"] == f"{workflow.removesuffix('.yml')} for {head}"
                   and run["event"] == "workflow_dispatch" and (run.get("head_repository") or {}).get("full_name") == repo
                   for run in runs["workflow_runs"]
               )

@@ -113,7 +113,7 @@ and the pull request through the API, check out no code of it and build or test 
    Nothing around the first step may neutralise it either: the light workflows have no `defaults` at the workflow or job level (a default shell such as `true {0}` would replace bash, a default `working-directory` would move or fail it before its `run`), and their workflow- and job-level `env` is exactly a pinned map, today empty (`BASH_ENV`, `ENV`, `SHELLOPTS`, `BASHOPTS`,
    `BASH_FUNC_*` or `PATH` would change what its bash runs).
    No action may run before it either: an action's `pre` hook (`runs.pre` of a JavaScript action, `pre-entrypoint` of a container action) runs before the first step and could write `BASH_ENV` or `PATH` through `$GITHUB_ENV` and `$GITHUB_PATH` or start a container, so each light job may use only the actions it uses today, pinned by exact name and commit (`actions/checkout` in both,
-   `actions/setup-python` in both and `actions/setup-node` in `platform-pr-check`, which run its fast consistency tests and the release build checks of the web client; none has a `pre` hook), and every other `uses:` - another action or ref, a local `./` action, a `docker://` image or a called workflow - is refused.
+   `actions/setup-python` in both and `actions/setup-node` in both for web checks; none has a `pre` hook), and every other `uses:` - another action or ref, a local `./` action, a `docker://` image or a called workflow - is refused.
    The first step is compared whole, its `run` text included, so no line may be added, removed or changed (an early `exit 0` on GitHub or a replaced `exit 1` would make it green), and each light job runs on exactly `runs-on: ubuntu-latest` (no self-hosted runner, label list, group or expression).
 
    GitHub compares expressions and concurrency group names without case.
@@ -453,11 +453,13 @@ eslint, prettier, tsc, ruff and mypy of `e2e/platform` ran in no workflow at all
 So prettier findings of two web tests reached develop unnoticed and turned release #1434 red (fixed by #1482).
 The same gap had left two E2E specs unformatted and two with undefined names since #636; this change fixes them, so the new step starts green.
 These checks build nothing and need no service, database, browser or Docker, so they are light.
-The required job `check` of `platform-pr-check` runs them on every run, without a condition, as `make platform-static-web`, after `npm ci --prefix web` and the Python install it already does.
+The required job `check` runs them for every feature PR after `npm ci --prefix web` and the Python install.
+On a push to develop, staging or main, `static` always runs and takes `platform-static-web` alongside its Python checks so the two runners share the work.
+Both jobs use the same pinned setup actions and validate the head before setup.
 One after the other they took 120 s on GitHub's runner and pushed the job to 326 s, over the five minutes of a light check.
-So the target has four independent parts (lint and types of `web/`, the JavaScript and the Python checks of `e2e/platform`), and the step runs them side by side on the runner's four cores (`make -j4`).
+So the target runs five independent checks with `make -j4` (lint, format and types of `web/`, the JavaScript and Python checks of `e2e/platform`).
 The heavy suite `platform-web` keeps running the checks of `web/` as part of its whole run; for `e2e/platform` this step is the only CI run.
-The gate, its path lists, the canceller, `.github/pr-guard.json`, `.agent/ci.json` and the job's limit of 8 minutes stay as they are; `tests/platform/test_ci_start_rule.py` pins the step and the Makefile recipe.
+The gate's path lists stay the same and `tests/platform/test_ci_start_rule.py` checks the division of work and the Makefile recipe.
 
 ## Addendum: the release gate starts the heavy suites of the newest staging head
 

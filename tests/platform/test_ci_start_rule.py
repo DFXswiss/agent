@@ -164,7 +164,7 @@ SCRIPT = re.compile(
 """A path of a repository script in a command."""
 WF = ".github/workflows/"
 CONTROL_FILE_PINS = {
-    f"{WF}ci-after-review-1.yml": "70f9163cd5e15509368a7fdd6f3c164cd1c89fd1b3ff685114aef7edabc18a5f",
+    f"{WF}ci-after-review-1.yml": "dd39b8a6b8f47e6d42868698b57e734d86a5fee9d78d9af860ae97a6f891a0f9",
     f"{WF}ci-cancel.yml": "775fd4649c5485c18b246a6fcd922fbfb889ab6b4a087912b9ff5dc26fc36c15",
     f"{WF}ci-cancel-nothing.yml": "c70bc1f7bea3c3df4c007714784e0a458710f66187e114c771ed6b984004e776",
     f"{WF}platform-release-source.yml": "ca0719bdb6acfc4c41f0fc83d93e99681956b7961f48d64403d278c0be09e784",
@@ -180,7 +180,7 @@ pin here is updated, so every change shows as a visible pin update in the pull r
 `platform-static` and `platform-pr-check` are not pinned whole; their structural checks stay."""
 RUNNERS = frozenset({"ubuntu-latest"})
 """The only runner of an automatically started light, control or gate job: a standard GitHub runner, no larger size."""
-GATE_SCRIPT_SHA256 = "61f965dd782087784425d1e7d73fb856c4adb4bf1b21cc5c1391a6bf4f678c20"
+GATE_SCRIPT_SHA256 = "347773f057f09e6c100bb976eecfc52b522c8ad92a6ca089b30dc736fd368fa9"
 """SHA-256 of the exact text of the gate step's script (`run`, ADR-902): the whole script is pinned, so no part of it
 - its light-workflow list, its one dispatch, its checks of the review, the draft, the state and the head - can change
 without the owner's review and a new pin here. Its behaviour is tested by running it with a fake `gh`."""
@@ -1959,7 +1959,7 @@ CHECKOUT_ACTION = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
 SETUP_PYTHON_ACTION = "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
 SETUP_NODE_ACTION = "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"
 LIGHT_ACTIONS: dict[str, frozenset[str]] = {
-    "platform-static.yml/static": frozenset({CHECKOUT_ACTION, SETUP_PYTHON_ACTION}),
+    "platform-static.yml/static": frozenset({CHECKOUT_ACTION, SETUP_PYTHON_ACTION, SETUP_NODE_ACTION}),
     # setup-python v7.1.0 for the fast consistency tests of the platform, setup-node v7.2.0 for those of the web client
     # and the release build checks of the web client (each one's `runs`: `main` and `post`, no `pre`)
     "platform-pr-check.yml/check": frozenset({CHECKOUT_ACTION, SETUP_PYTHON_ACTION, SETUP_NODE_ACTION}),
@@ -3034,9 +3034,9 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         for name, job in sorted(LIGHT_JOBS)
     ],
     (
-        "S7-setup-node-in-the-static-check",
+        "S7-unpinned-setup-node-in-the-static-check",
         "platform-static.yml",
-        lambda d: d["jobs"]["static"]["steps"].insert(1, {"uses": SETUP_NODE_ACTION}),
+        lambda d: d["jobs"]["static"]["steps"].insert(1, {"uses": "actions/setup-node@v7"}),
         "not a pinned action",
     ),
     *[
@@ -3747,7 +3747,11 @@ def test_a_coordinator_dispatch_is_not_repeated_after_review(tmp_path: Path, con
         "head_sha": HEAD,
         "conclusion": conclusion,
     }
-    calls = run_gate(tmp_path, comments=[review_comment()], dispatches={name: [run] for name in LIGHT_FILES})
+    calls = run_gate(
+        tmp_path,
+        comments=[review_comment()],
+        dispatches={name: [{**run, "display_title": f"{stem(name)} for {HEAD}"}] for name in LIGHT_FILES},
+    )
     assert calls == []
 
 
@@ -3758,14 +3762,37 @@ def test_only_the_missing_light_check_starts_after_review(tmp_path: Path) -> Non
         "head_branch": "feature",
         "head_sha": HEAD,
     }
+    run["display_title"] = f"platform-static for {HEAD}"
     others = [
         {**run, "head_sha": OLDER},
         {**run, "head_branch": "other"},
         {**run, "head_repository": {"full_name": "other/agent"}},
         {**run, "event": "push"},
     ]
-    runs = {"platform-static.yml": others, "platform-pr-check.yml": [run]}
+    runs = {
+        "platform-static.yml": others,
+        "platform-pr-check.yml": [{**run, "display_title": f"platform-pr-check for {HEAD}"}],
+    }
     assert _dispatched(run_gate(tmp_path, comments=[review_comment()], dispatches=runs)) == ["platform-static.yml"]
+
+
+def test_a_dispatch_racing_a_new_push_cannot_suppress_the_new_head(tmp_path: Path) -> None:
+    runs = {}
+    for name in LIGHT_FILES:
+        workflow = load(WORKFLOWS / name)
+        assert workflow["run-name"] == "${{ format('" + stem(name) + " for {0}', inputs.head || github.sha) }}"
+        runs[name] = [
+            {
+                "event": "workflow_dispatch",
+                "head_repository": {"full_name": "DFXswiss/agent"},
+                "head_branch": "feature",
+                "head_sha": HEAD,
+                "display_title": f"{stem(name)} for {OLDER}",
+                "conclusion": "failure",
+            }
+        ]
+    calls = run_gate(tmp_path, comments=[review_comment()], dispatches=runs)
+    assert _dispatched(calls) == sorted(LIGHT_FILES)
 
 
 def test_unreadable_dispatch_history_does_not_repeat_the_checks(tmp_path: Path) -> None:
@@ -4668,8 +4695,8 @@ ACTIONS_RULE = (
     "`pre-entrypoint` of a container action) runs before the first step and could write `BASH_ENV` or `PATH` "
     "through `$GITHUB_ENV` and `$GITHUB_PATH` or start a container, so each light job may use only the actions it "
     "uses today, pinned by exact name and commit (`actions/checkout` in both, `actions/setup-python` in both and "
-    "`actions/setup-node` in `platform-pr-check`, which run its fast consistency tests and the release build checks "
-    "of the web client; none has a `pre` hook), and every other `uses:` - another action or ref, a local `./` "
+    "`actions/setup-node` in both for web checks; none has a `pre` hook), and every other `uses:` - another "
+    "action or ref, a local `./` "
     "action, a `docker://` image or a called workflow - is refused."
 )
 
@@ -6492,7 +6519,7 @@ def test_the_required_light_job_runs_the_release_build_checks_of_the_web_client(
     assert ".github/workflows/platform-pr-check.yml" in guard["lifecycle"]["required_workflows"]
     assert committed()["platform-pr-check.yml"]["jobs"]["check"]["timeout-minutes"] == (
         "${{ github.event_name == 'workflow_dispatch' && inputs.extended && 8 || "
-        "github.ref == 'refs/heads/staging' && 5 || github.ref == 'refs/heads/develop' && 6 || 7 }}"
+        "github.event_name == 'push' && 5 || 7 }}"
     )
     steps = _pr_check_steps()
     step = _web_check_step()
@@ -6527,7 +6554,7 @@ def test_without_the_web_check_step_the_pin_fails() -> None:
 
 # The static checks of the web client and the E2E harness before a merge (#1489). Those of web/ ran only in the heavy
 # suite platform-web, those of e2e/platform in no workflow (only the local `make platform-e2e`), so prettier findings
-# reached develop and turned release #1434 red (#1482). The required light job `check` now runs them on every run.
+# reached develop and turned release #1434 red (#1482). The required light jobs cover them on every update.
 
 WEB_STATIC_STEP = "The static checks of the web client and the E2E harness"
 WEB_STATIC_STEP_RUN = "make -j4 --output-sync=target PYTHON=python3 platform-static-web"
@@ -6566,10 +6593,28 @@ def _web_static_step(workflows: dict[str, dict[Any, Any]] | None = None) -> dict
 
 def test_the_required_light_job_runs_the_static_checks_of_the_web_client() -> None:
     """The step runs on every run of the job every pull request gets, after `npm ci --prefix web` and the pinned Python
-    install (ruff, mypy), with no condition and no `continue-on-error` that could skip or soften it."""
+    install (ruff, mypy). Push runs have a mandatory static job which takes this work."""
     steps = _pr_check_steps()
     step = _web_static_step()
-    assert step == {"name": WEB_STATIC_STEP, "run": WEB_STATIC_STEP_RUN}
+    assert step == {
+        "name": WEB_STATIC_STEP,
+        "run": 'if [ "$GITHUB_EVENT_NAME" != push ]; then\n  ' + WEB_STATIC_STEP_RUN + "\nfi\n",
+    }
+    static = committed()["platform-static.yml"]["jobs"]["static"]["steps"]
+    assert static[-2] == {"uses": SETUP_NODE_ACTION, "with": {"node-version-file": "web/.nvmrc"}}
+    assert static[-1] == {
+        "name": "Static checks for this branch",
+        "run": (
+            "targets=(platform-types platform-lint)\n"
+            'case "$GITHUB_REF" in\n'
+            "  refs/heads/develop|refs/heads/staging|refs/heads/main)\n"
+            "    npm ci --prefix web\n"
+            "    targets+=(platform-static-web)\n"
+            "    ;;\n"
+            "esac\n"
+            'make -j4 --output-sync=target PYTHON=python3 MYPY_WORKERS=2 "\x24{targets[@]}"\n'
+        ),
+    }
     index = steps.index(step)
     assert {"run": "npm ci --prefix web"} in steps[:index]
     assert {"run": 'python3 -m pip install -q -e ".[platform,platform-test]"'} in steps[:index]

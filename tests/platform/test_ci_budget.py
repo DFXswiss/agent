@@ -38,23 +38,23 @@ def automatic_minutes(name: str, job: dict[str, Any], *, event: str) -> int:
     if name in (CHECK, STATIC):
         prefix = r"\$\{\{ github.event_name == 'workflow_dispatch' && inputs.extended && (\d+) \|\| "
         if name == CHECK:
-            match = re.fullmatch(
-                prefix
-                + r"github.ref == 'refs/heads/staging' && (\d+) \|\| github.ref == 'refs/heads/develop' && (\d+) \|\| "
-                + r"(\d+) \}\}",
-                str(value),
-            )
+            match = re.fullmatch(prefix + r"github.event_name == 'push' && (\d+) \|\| (\d+) \}\}", str(value))
             assert match, value
-            extended, staging, develop, ordinary = map(int, match.groups())
+            extended, push, ordinary = map(int, match.groups())
             assert 0 < extended <= 9
-            assert min(staging, develop, ordinary) > 0
-            return {"staging": staging, "develop": develop}.get(event, ordinary)
-        match = re.fullmatch(prefix + r"(\d+) \}\}", str(value))
+            assert min(push, ordinary) > 0
+            return push if event in {"develop", "staging", "main"} else ordinary
+        match = re.fullmatch(
+            prefix
+            + r"github.ref == 'refs/heads/develop' && (\d+) \|\| github.ref == 'refs/heads/main' && (\d+) \|\| "
+            + r"(\d+) \}\}",
+            str(value),
+        )
         assert match, value
-        extended, ordinary = map(int, match.groups())
+        extended, develop, main, ordinary = map(int, match.groups())
         assert 0 < extended <= 9
-        assert ordinary > 0
-        return ordinary
+        assert min(develop, main, ordinary) > 0
+        return {"develop": develop, "main": main}.get(event, ordinary)
     if name == GATE:
         assert value == "${{ github.event_name == 'pull_request' && 1 || 3 }}"
         return 1  # Only the pull_request event belongs to this push.
@@ -84,7 +84,7 @@ def files() -> dict[str, Any]:
 def test_budget_counts_parallel_jobs_and_release_updates(files: dict[str, Any]) -> None:
     spent = {event: seconds(files, event) for event in FANOUT}
     assert all(0 < total <= LIMIT for total in spent.values()), spent
-    assert spent == {"feature": 600, "develop": 600, "staging": 600, "main": 540, "merge_group": 420}
+    assert spent == {"feature": 600, "develop": 600, "staging": 600, "main": 480, "merge_group": 420}
     # ADR-1478: the coordinator can start both before Review 1. That same gate checks the dispatch
     # history for each and only starts missing workflows. Exercise the actual script in test_ci_start_rule.
     gate = files[REVIEW]["jobs"]["dispatch"]["steps"][0]["run"]

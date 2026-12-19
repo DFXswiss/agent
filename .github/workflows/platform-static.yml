@@ -26,7 +26,7 @@
 # dispatched in the race runs the workflow file of the new tip, so the fail-closed first step holds only while that tip
 # keeps it. Changes to workflow files need a person's review.
 name: platform-static
-
+run-name: ${{ format('platform-static for {0}', inputs.head || github.sha) }}
 on:
   workflow_dispatch:
     inputs:
@@ -68,7 +68,7 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/develop/'))
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.extended && 9 || 2 }}
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.extended && 9 || github.ref == 'refs/heads/develop' && 3 || github.ref == 'refs/heads/main' && 3 || 2 }}
     steps:
       - name: The event, branch and head are the ones this job may run for
         if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event_name == 'merge_group'
@@ -116,5 +116,18 @@ jobs:
           cache-dependency-path: pyproject.toml
       # login: mypy also checks the tests of the login automation, which import playwright
       - run: python3 -m pip install -q -e ".[platform,platform-test,login]"
-      # Share the same runner and installation. Neither target consumes output from the other.
-      - run: make -j2 --output-sync=target PYTHON=python3 MYPY_WORKERS=2 platform-lint platform-types
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: web/.nvmrc
+      # Run the web and E2E static checks alongside Python on a release head, including a manual retry.
+      # On a feature PR the mandatory job check runs them, even if the gate did not select static.
+      - name: Static checks for this branch
+        run: |
+          targets=(platform-types platform-lint)
+          case "$GITHUB_REF" in
+            refs/heads/develop|refs/heads/staging|refs/heads/main)
+              npm ci --prefix web
+              targets+=(platform-static-web)
+              ;;
+          esac
+          make -j4 --output-sync=target PYTHON=python3 MYPY_WORKERS=2 "${targets[@]}"
