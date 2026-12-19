@@ -265,6 +265,7 @@
   "hub/audit/test_chain.py": 33.0,
   "hub/audit/test_checkpoint.py": 7.6,
   "hub/audit/test_cli.py": 7.2,
+  "hub/audit/test_readwait_timing.py": 0.0,
   "hub/audit/test_recorder.py": 4.1,
   "hub/audit/test_verification.py": 3.8,
   "hub/audit_api/test_completeness.py": 8.5,
