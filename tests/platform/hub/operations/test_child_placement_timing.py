@@ -40,7 +40,7 @@ from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import CAPACITY
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.quiet import quiet
-from tests.platform.hub.scheduler.test_runner_version_timing import V7, HubTime
+from tests.platform.hub.scheduler.test_runner_version_timing import _TASK_VALUES, _TASKS, V7, HubTime, _copied
 
 BOUND = 0.1
 """ADR-1191 section 1: every call within 100 ms, each single one."""
@@ -71,12 +71,17 @@ INSERT INTO hub.key_wrap SELECT (jsonb_populate_record(k, jsonb_build_object('re
 FROM hub.wg_device a, hub.key_wrap k
 WHERE k.recipient_id = %(device)s AND a.device_id NOT IN (%(device)s, %(other)s) AND a.unassigned_seq IS NULL
 """
+TASKS = 20_000
 _SESSIONS = """
-WITH d AS (SELECT array_agg(id) AS a FROM hub.device)
+WITH d AS (SELECT array_agg(id) AS a FROM hub.device),
+  t AS (SELECT array_agg(id) AS a FROM hub.task WHERE id <> %(task)s)
 INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at, ended_at)
-SELECT {v7}, %(task)s, %(org)s, %(wg)s, %(owner)s, d.a[1 + i %% cardinality(d.a)], 0, 'stopped', %(now)s, %(now)s
-FROM d, generate_series(1, %(count)s) i
+SELECT {v7}, t.a[1 + i %% cardinality(t.a)], %(org)s, %(wg)s, %(owner)s, d.a[1 + i %% cardinality(d.a)], 0,
+  'stopped', %(now)s, %(now)s
+FROM d, t, generate_series(1, %(count)s) i
 """.replace("{v7}", V7)
+"""The ended main sessions of `TASKS` other tasks spread over the devices (never the parent's task, whose own
+records a production task keeps small)."""
 
 
 def _slowest(call: Callable[[], object]) -> list[float]:
@@ -107,8 +112,9 @@ def _estate(ops: Ops, owner: psycopg.Connection[Any]) -> tuple[str, str]:
     with owner.transaction():
         owner.execute(_DEVICES, {**values, "count": DEVICES})
         owner.execute(_WRAPS, values)
+        owner.execute(_copied(owner, _TASKS, "task", _TASK_VALUES), {**values, "count": TASKS})
         owner.execute(_SESSIONS, {**values, "count": SESSIONS})
-        owner.execute("ANALYZE hub.device, hub.session, hub.wg_device, hub.key_wrap, hub.device_presence")
+        owner.execute("ANALYZE hub.device, hub.task, hub.session, hub.wg_device, hub.key_wrap, hub.device_presence")
     return task, parent
 
 
@@ -183,7 +189,16 @@ def test_the_placement_of_a_child_answers_within_100_ms_at_production_volume(
 ) -> None:
     hub = ops.hub
     task, parent = _estate(ops, owner)
-    quiet(migrated_db, "hub.principal", "hub.device", "hub.org_member", "hub.wg_device", "hub.key_wrap", "hub.session")
+    quiet(
+        migrated_db,
+        "hub.principal",
+        "hub.device",
+        "hub.org_member",
+        "hub.wg_device",
+        "hub.key_wrap",
+        "hub.task",
+        "hub.session",
+    )
     now, online = hub.clock(), hub.config.device_online_seconds
     parent_device = UUID(ops.device.id)
     figures: dict[str, list[float]] = {}
