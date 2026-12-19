@@ -34,8 +34,9 @@ that base (`POST /v1/workgroups/{wg}/merge-requests`, ADR-1660 section 2), follo
 - **Outcomes.** `merged` (with `merge_sha`), `blocked` (refused, or never asked: every blocker), `pending`, `unclear`,
   `cancelled` and `failed` (with the hub's reason as their line).
 - **Live requests.** A request of the same pull request that is still queued or running (`duplicate`) is followed
-  instead of asked again; when the list no longer shows it live, its newest ended request of the same head is
-  reported, else the outcome is `unclear`.
+  instead of asked again; when the workgroup's list does not show it live (it ended meanwhile, or another workgroup
+  holds it), the outcome is `unclear` - an ended request of the list may be an old one and is never taken as the
+  answer.
 - **The hub's rows** are read in the form `merge target` reads them (`pullstate.valid_pull`, the base and the full
   head); a row out of form is `response_invalid`.
 
@@ -186,18 +187,6 @@ def _live(account: Account, wg: str, repo: str, number: int) -> dict[str, Any] |
     return None
 
 
-def _held(account: Account, wg: str, repo: str, number: int, head: str) -> dict[str, Any] | None:
-    """After a `duplicate`: the pull request's live request, else its newest ended request of exactly `head` in the
-    workgroup's list (newest first), None without one (another workgroup holds it, or the list was cut)."""
-    live = _live(account, wg, repo, number)
-    if live is not None:
-        return live
-    for item in mergerequests.merge_list(account, wg)["requests"]:
-        if item["repo"].lower() == repo.lower() and item["number"] == number and item["head_sha"] == head:
-            return dict(item)
-    return None
-
-
 def _ask(account: Account, wg: str, ref: str, row: dict[str, Any]) -> dict[str, Any]:
     """Ask the hub for one merge of exactly the row's head into its base; the request, or the blocked result."""
     repo, number = str(row["repo"]), int(row["number"])
@@ -215,11 +204,12 @@ def _ask(account: Account, wg: str, ref: str, row: dict[str, Any]) -> dict[str, 
         if error.code != "hub_refused" or not isinstance(code, str):
             raise
         if reason == "duplicate":
-            # a live request held the pull request a moment ago: follow it, or report how it ended; never `blocked`
-            # on the refusal itself (it may have merged meanwhile), else `unclear` (`_recovered`)
-            held = _held(account, wg, repo, number, str(row["head_sha"]))
-            if held is not None:
-                return {"request": held}
+            # a live request of the organization holds the pull request: follow it when this workgroup's list shows it
+            # live; else it ended meanwhile or another workgroup holds it, and an ended request of the list may be an
+            # old one, so the outcome is `unclear` (`_recovered`), never `blocked`
+            live = _live(account, wg, repo, number)
+            if live is not None:
+                return {"request": live}
             raise
         return _blocked(ref, [_blocker(reason if isinstance(reason, str) else code)], wg_id=wg)
     found = mergerequests.request_of(answer.get("request", answer))

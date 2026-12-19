@@ -33,7 +33,8 @@ A refused request named only its first reason.
   A request that ended `cancelled` (by its requester or an admin) or `failed` (the hub could not complete the write after its attempts) is answered with that outcome and the hub's reason as its line.
 - `pr merge --all --repo <owner>/<name>` does the same for every open pull request of the repository the hub keeps.
   It reports `merged`, `blocked`, `pending` and `unclear` (a request may exist; check with `merge list`) per pull request, and the `cancelled` and `failed` ones under `ended`.
-- A `duplicate` (a live request holds the pull request) is followed; when the list no longer shows it live, its newest ended request of the same head is reported, else the outcome is `unclear`.
+- A `duplicate` (a live request of the organization holds the pull request) is followed when the workgroup's list shows it live.
+  Otherwise it ended meanwhile or another workgroup holds it, and the outcome is `unclear`; an ended request of the list may be an old one and is never taken as the answer.
 - The hub's rows are read in the form `merge target` reads them; a row out of form is `response_invalid`.
 - A pull request into `staging` or `main` is never asked (`release_pull`); a release stays `merge request --release` under a release grant.
 - A failure of one pull request is that pull request's line; the others go on.

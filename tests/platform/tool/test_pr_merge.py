@@ -334,26 +334,27 @@ def test_the_follow_reads_only_its_own_requests_until_the_wait_ends(
     assert scene.listed == 3  # at 0, 5 and 10 seconds
 
 
-def test_a_duplicate_whose_request_ended_meanwhile_reports_how_it_ended(tool: Tool, scene: Scene) -> None:
-    """The live request that held the pull request merged before the list was read: reported merged, never
-    `blocked`."""
+@pytest.mark.parametrize(
+    "ended",
+    [
+        # an old refusal of exactly this head, from before its checks turned green: never taken as the answer
+        {"state": "refused", "reason": "assessment_failed", "blockers": [{"code": "checks", "text": "x"}]},
+        # a merge of this head that may or may not be the one that held it
+        {"state": "merged", "merge_sha": MERGED},
+    ],
+)
+def test_a_duplicate_without_a_live_request_here_is_unclear_never_blocked(
+    tool: Tool, scene: Scene, ended: dict[str, Any]
+) -> None:
+    """Another workgroup's live request holds the pull request, or the one that held it ended meanwhile: the outcome
+    is unknown here, whatever ended requests of the same head the list shows."""
     scene.keep(row())
-    scene.requests.append(request(42, head_sha="d" * 40, state="refused", reason="stale_head"))  # an older head
-    ended = request(42, state="merged", merge_sha=MERGED)
-    scene.requests.append(ended)
+    scene.requests.append(request(42, **ended))
     scene.requests.append(request(9, state="running"))
     scene.refusals[42] = (409, {"error": "conflict", "detail": {"reason": "duplicate"}})
     found = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]
-    assert (found["outcome"], found["merge_sha"], found["request_id"]) == ("merged", MERGED, ended["id"])
-
-
-def test_a_duplicate_held_elsewhere_is_unclear_never_blocked(tool: Tool, scene: Scene) -> None:
-    """Another workgroup's live request holds the pull request, or the list was cut: the outcome is unknown here."""
-    scene.keep(row())
-    scene.requests.append(request(42, head_sha="d" * 40, state="refused", reason="stale_head"))  # another head
-    scene.refusals[42] = (409, {"error": "conflict", "detail": {"reason": "duplicate"}})
-    found = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]
-    assert (found["outcome"], found["blockers"]) == ("unclear", [{"code": "duplicate", "text": prmerge.UNANSWERED}])
+    assert (found["outcome"], found["merge_sha"]) == ("unclear", None)
+    assert found["blockers"] == [{"code": "duplicate", "text": prmerge.UNANSWERED}]
 
 
 @pytest.mark.parametrize("changes", [{"base": None}, {"base": "bad base!"}, {"head_sha": "short"}, {"draft": "no"}])
