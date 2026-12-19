@@ -154,15 +154,21 @@ def step(
     return Stepped(WOKEN, None if device is None else cast(UUID | None, device[0]))
 
 
+def was_delivered(connection: Connection, wake_id: UUID) -> bool:
+    """Whether the wake `wake_id` has its `delivered` row; a read that takes no lock."""
+    known = connection.execute(
+        "SELECT 1 FROM hub.task_supervision WHERE wake_id = %s AND event = 'delivered'", (wake_id,)
+    ).fetchone()
+    return known is not None
+
+
 def delivered(
     connection: Connection, task: TaskRow, wake: Row, session_id: UUID, now: datetime, *, device: UUID
 ) -> bool:
     """The wake reached the session: a `delivered` row is appended once and audited by the device; whether it changed
-    (False: it was delivered before)."""
-    known = connection.execute(
-        "SELECT 1 FROM hub.task_supervision WHERE wake_id = %s AND event = 'delivered'", (wake.id,)
-    ).fetchone()
-    if known is not None:
+    (False: it was delivered before). The caller holds the task's row, so a second report waits for the first and
+    then finds its row here."""
+    if was_delivered(connection, wake.id):
         return False
     decision = Decision(DELIVERED)
     _append(

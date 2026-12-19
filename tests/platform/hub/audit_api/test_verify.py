@@ -58,6 +58,7 @@ def test_an_intact_chain_verifies(watch: Watch) -> None:
         "swept": None,
         "proof": "full",
         "anchor": None,
+        "reads_waiting": {"waiting": 0, "more": False, "oldest_at": None},
     }
     watch.hub.flush_read_log()
     seq, digest = head(watch)

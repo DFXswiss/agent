@@ -10,6 +10,7 @@ import psycopg
 import pytest
 
 from agent_hub.backup import rebuild
+from agent_hub.backup.tables import schema_tables
 from agent_hub.config import HubConfig
 from agent_hub.platform.projections import rebuild as rebuild_platform
 from agent_hub.storage.history import KEEP_TABLES
@@ -123,6 +124,21 @@ def test_the_hub_may_lock_every_table_the_rebuild_locks(estate: Estate) -> None:
         ]
     assert refused == []
     assert "core_pull_intent" not in tables
+
+
+def test_the_rebuild_neither_locks_nor_digests_the_waiting_read_rows(estate: Estate) -> None:
+    """`hub.audit_read_wait` is no projection and requests write it while the hub runs: a rebuild leaves it alone, so a
+    read never waits for a rebuild (ADR-063 section 3 amendment of 2026-12-18), and a row chained meanwhile is no
+    difference of the rebuild."""
+    tables = rebuild_tables(estate)
+    assert "audit_read_wait" not in tables
+    assert set(schema_tables_of(estate)) >= rebuild.NOT_PROJECTED
+    assert run(estate, check=True).differences == ()
+
+
+def schema_tables_of(estate: Estate) -> list[str]:
+    with estate.hub.pool.connection() as connection:
+        return list(schema_tables(connection))
 
 
 def test_a_rebuilder_gets_the_configuration_when_it_takes_one(hub_config: HubConfig) -> None:
