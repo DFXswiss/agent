@@ -90,6 +90,7 @@ The run's row and events stay on the session's device; the VM on the target belo
 ### 8. Timing (rule E-87, ADR-1191)
 
 Every new or changed request is a few indexed statements, measured whole at production volume (hub call inventory, entry M60).
+Over the bound and not explained, recorded there: one cancel of 111.2 ms, its `COMMIT` 107.9 ms (the violation V50), one `COMMIT` of 294.9 ms of a work start of kind `run` (V23), and the caller's device state in 6 of 59 runs, at the code before and after (V1).
 The stream adds no call; what it adds to the device socket - one check per opened end in a worker thread, a frame handed to a queue, an in-memory record of each heartbeat and frame for the lease's grace - is measured as well, the heartbeat's handling before and after.
 A slow or absent receiver holds up no call of the hub (`tests/platform/hub/stream/test_run_stream.py`: every call made meanwhile within 100 ms, also with many absent receivers).
 
