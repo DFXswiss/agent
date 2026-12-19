@@ -1,7 +1,7 @@
 # ADR-695: Auto-merge per task and per pull request; people merge only the releases
 
 Status: Accepted (2026-12-11; the owner took the decisions of §9 as proposed, built as §10 says)
-Amended by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (2026-12-15, rule E-88): "the hub decides and the watching device carries the merge out" (§5, §10) becomes "the hub decides and merges itself"; the facts are read on the hub (work package P5), and the hub merges itself once it holds a write credential (P6, which waits for the owner's open decision D-1).
+Amended by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (2026-12-15, rule E-88): "the hub decides and the watching device carries the merge out" (§5, §10) becomes "the hub decides and merges itself"; the facts are read on the hub (work package P5), and the hub merges itself once it holds a write credential (P6; the owner decided D-1 for it on 2026-12-18, ADR-1660).
 The condition `criteria` is checked right before the merge call, by the pre-merge check under the merge lock (decision D-7 of ADR-1316).
 Amended by [ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md) (2026-12-17, the owner's decision): the user's hosted orchestrator sets a pull request's auto-merge for its user like the user (§1); every other session may only set `off`.
 Amended by [ADR-1471](1471-a-merge-queue-on-develop.md) (2026-12-17, section 3): a `merge_queue` rule active on the base allows no merge method, so the hub orders no direct merge there.
@@ -422,7 +422,7 @@ The release raises the runner version ([KONZEPT E-89](../KONZEPT.md#e-89): `RUNN
 Every order names the head in the clear beside its key (`head_sha` of `attempt`, `dispatch`, `ready` and `tell`), and the device compares that head instead of a key of its own: under the merge lock the attempt reads the pull request again and merges only when it is open, at exactly the ordered head, on the locked base and mergeable without a conflict (`still`).
 The device's attempt row keeps the head (`runner.auto_merge_attempt.head_sha`), so a merge call whose answer was lost is settled `merged` only by a merge of exactly that head.
 The answer that orders the attempt of a classed link names the class (`change_class`), which the device's merge comment names; a tell of a red guard names its source (`guard_source`).
-The device carries out orders this way until the hub holds a write credential of its own (decision D-1 of ADR-1316, open for the owner).
+The device carries out orders this way until the hub holds a write credential of its own (decision D-1 of ADR-1316, decided by the owner on 2026-12-18 for the merge; ADR-1660 builds the hub's merge executor, and the device's path ends where it runs).
 
 ## Addendum of 2026-12-14: Markdown-only and tests-only pull requests
 
