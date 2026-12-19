@@ -119,6 +119,15 @@ def test_a_repository_outside_the_organizations_scope_is_refused(checkpoints: Ch
     """The organization's scope decides, no list (`test_org_scope.py`): a grant is a person's permission for a name of
     the form `owner/name`; a request for a repository the organization does not keep is not found."""
     writer = checkpoints.scene.writer
+    manage(checkpoints)
+    malformed = {"person_id": writer.id, "repo": "not a name", "base": "develop"}
+    status, body = error(
+        checkpoints.scene.admin.browser.post(grants_path(checkpoints), json=malformed, extensions=NOT_CONTRACT)
+    )
+    assert (status, body["detail"]) == (400, {"pointers": ["/repo"]}), body
+    asked = {"repo": "not a name", "number": 1, "base": "develop", "head_sha": HEAD, "idempotency_key": "key-malformed"}
+    status, body = error(writer.browser.post(requests_path(checkpoints), json=asked, extensions=NOT_CONTRACT))
+    assert (status, body["detail"]) == (400, {"pointers": ["/repo"]}), body
     assert grant(checkpoints, writer.id, repo="DFXswiss/other")[0] == 200
     status, body = ask(checkpoints, writer, 1, repo="DFXswiss/other")
     assert (status, body["error"]) == (404, "not_found"), body
