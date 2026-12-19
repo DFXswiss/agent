@@ -85,6 +85,7 @@ Nor of [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) and
 - The ten operations are:
   - `pulls.read` (reader): metadata, contents, pull requests, checks, statuses, actions and issues at read, GraphQL queries without mutations.
     Issues at read serves the reconciliation's count of open issues (ADR-1137 section 3); GitHub refuses that count of a private repository without it, and the refusal nulls the whole repository of the answer.
+    The reader App of ADR-1137 held it; the first catalogue of this operation left it out, so every private core repository read `forbidden` until #1820 restored it.
   - `merge.read` (writer, protected): metadata and pull requests at read, the merge writer's reads of a pull request and of the merge queue.
   - `merge` and `merge.workflows` (writer, protected): contents and pull requests at write, and workflows at write only for a merge that changes `.github/workflows/`.
   - `status.hub`, `actions.dispatch`, `actions.runs`, `pull.comment` and `pull.lifecycle` (coordinator): exactly the writes of ADR-1661 - the status `agent/hub`, the dispatch of light workflows, cancel and re-run, a comment, and ready or draft.
