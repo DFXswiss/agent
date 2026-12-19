@@ -73,7 +73,7 @@ from agent_runner.model import access, ordered, relay, selection
 from agent_runner.operations import records as operation_records
 from agent_runner.prompts import speaker
 from agent_runner.queries import refetch
-from agent_runner.sessions import bootkey, failure, harness, profiles, records
+from agent_runner.sessions import bootkey, failure, harness, lifetime, profiles, records
 from agent_runner.sessions.desired import Desired, program_fields, vm_choice, vm_size_choice
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail, reports_restore
@@ -610,7 +610,9 @@ class Starter:
             "depth": desired.depth,
             "harness": {"context_markdown": await self._context(desired)},
             "model": {"access": choice.access, "model_id": choice.model_id, "env": dict(choice.env)},
-            "limits": harness.MAIN_LIMITS.body(),
+            # the hosted orchestrator's main session runs without a lifetime (`lifetime`, ADR-320 section 4); a child's
+            # limits replace these (`subagents.controller`)
+            "limits": await lifetime.limits(env, desired.session_id, desired.depth, session.vm_id),
             **program_fields(desired),
         }
         if prompt is not None:

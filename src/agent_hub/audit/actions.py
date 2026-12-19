@@ -231,6 +231,7 @@ AUDIT_ACTIONS = frozenset(
         "github.primary",
         "github.default",
         "github.enablement",
+        "github.installation",
         "agent.confirm",
         "agent.handover",
         "session.orchestrator",
