@@ -16,7 +16,7 @@ import json
 import re
 import struct
 import zlib
-from collections.abc import Generator, Mapping, Sequence
+from collections.abc import Generator, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -35,8 +35,9 @@ MAX_BASELINES = 100
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 MAX_BLOB_BYTES = 5 * 1024 * 1024
 """A larger baseline is not carried: no screenshot baseline is that large, and every gate reads each blob whole. Its
-blob answer (base64 with line breaks, about 1.36 times the file, in JSON) stays under the smallest answer a reader
-takes, the hub's 8 MiB (`agent_hub.pulls.github_app.MAX_BODY_BYTES`), so guard, device and hub judge alike."""
+blob answer (base64 with a line break every 60 characters, about 1.38 times the file, in JSON) stays under the
+smallest answer a reader takes, the hub's 8 MiB (`agent_hub.pulls.github_app.MAX_BODY_BYTES`), so guard, device and
+hub judge alike."""
 REGULAR = "100644"
 """The only git mode a carried baseline has, at both ends: no executable bit, no symlink, no submodule."""
 APP_LOGINS = frozenset({"dfx-agent[bot]"})
@@ -505,7 +506,7 @@ def _poster(repo: str, comment: Mapping[str, Any]) -> Generator[str, tuple[int, 
     return COVERED if allowed else STALE
 
 
-def cover(  # noqa: PLR0911
+def cover(  # noqa: PLR0911, PLR0912
     repo: str,
     reviewed: str,
     head: str,
@@ -514,8 +515,12 @@ def cover(  # noqa: PLR0911
     *,
     author_id: int,
     guard_user_id: int,
+    verdicts: MutableMapping[str, bool] | None = None,
 ) -> Generator[str, tuple[int, Any], str]:
-    """Whether the reviews of `reviewed` still cover `head`, whose compare `reviewed...head` listed `files` (complete,
+    """`verdicts`, when given, holds the PNG verdict of blobs read before (`<repo>@<blob sha>`, no content), so a
+    caller that judges the same head again reads no blob twice; the caller bounds it.
+
+    Whether the reviews of `reviewed` still cover `head`, whose compare `reviewed...head` listed `files` (complete,
     `head` a descendant of `reviewed`): `COVERED`, `STALE` or `UNAVAILABLE` (module docstring). A file list that is no
     baseline change costs no read, and the only read before the comments are judged is the head's commit time, so a
     pull request without a visual review costs one read. The poster of the deciding visual review must be trusted
@@ -555,8 +560,13 @@ def cover(  # noqa: PLR0911
     if not modes_hold(changes, trees):
         return STALE
     for sha in blob_reads(changes, trees):
-        status, data = yield f"/repos/{repo}/git/blobs/{sha}"
-        png = is_png(data, sha) if status == 200 else None
+        key = f"{repo.lower()}@{sha}"
+        png = verdicts.get(key) if verdicts is not None else None
+        if png is None:
+            status, data = yield f"/repos/{repo}/git/blobs/{sha}"
+            png = is_png(data, sha) if status == 200 else None
+            if png is not None and verdicts is not None:
+                verdicts[key] = png  # a blob SHA names its content: its verdict never changes
         if png is None:
             return UNAVAILABLE
         if not png:
