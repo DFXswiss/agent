@@ -8,13 +8,17 @@ repository outside the mandate keeps the device's way."""
 from __future__ import annotations
 
 from collections.abc import Iterator
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 from uuid import UUID
 
 import pytest
 
+from agent_hub import app
 from agent_hub.automerge import store as automerge_store
 from agent_hub.crypto.ids import uuid7
+from agent_hub.features import MERGE_CRITERIA_HUB, MERGE_EXECUTOR, Switches
+from agent_hub.mergepolicy import engine as merge_engine
 from agent_hub.merging import policy
 from agent_hub.merging import requests as merge_requests
 from tests.platform.hub.automerge.support import NUMBER
@@ -537,6 +541,20 @@ def test_a_marked_request_is_marked_once(checkpoints: Checkpoints) -> None:
     [found] = decided(checkpoints, merge_item(facts(facts_key=OTHER_FACTS)))
     assert (found["state"], found["attempt"]) == ("merging", None)
     assert desk.rows("SELECT updated_at, cancel_requested FROM hub.merge_request WHERE id = %s", ident) == before
+
+
+def test_the_hand_over_waits_for_the_workgroups_kept_constraints(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1316 D-7: with every switch on and the merge App present, the hub hands nothing to its executor while it
+    keeps no workgroup constraints (the executor would refuse every request), so the device keeps carrying auto-merge
+    out; once a check of the kept constraints is in place, it hands over."""
+    on = SimpleNamespace(features=Switches("dev", frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB})), merge_app=object())
+    assert app._merging_started(None, cast(Any, on), run_jobs=False) is False
+    assert policy.hands_over() is False
+    monkeypatch.setattr(merge_engine, "WORKGROUP_CRITERIA", lambda _connection, _request: None)
+    app._merging_started(None, cast(Any, on), run_jobs=False)
+    assert policy.hands_over() is True
+    app._merging_stopped(installed=False)
+    assert policy.hands_over() is False
 
 
 def test_a_drain_costs_no_statement_per_link(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:

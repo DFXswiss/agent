@@ -146,7 +146,12 @@ def _merging_started(context: Any, config: HubConfig, *, run_jobs: bool) -> bool
     the assessor was put in place."""
     features = config.features
     merging_policy.set_hand_over(
-        features.enabled(MERGE_EXECUTOR) and features.enabled(MERGE_CRITERIA_HUB) and config.merge_app is not None
+        features.enabled(MERGE_EXECUTOR)
+        and features.enabled(MERGE_CRITERIA_HUB)
+        and config.merge_app is not None
+        # without the workgroups' own constraints kept the executor refuses every request (ADR-1316 D-7): the device
+        # keeps carrying auto-merge out instead
+        and merge_engine.keeps_criteria()
     )
     return run_jobs and merge_engine.install(context)
 

@@ -61,6 +61,16 @@ def no_kept_criteria(connection: Any, request: Pinned) -> str | None:
     return CRITERIA
 
 
+WORKGROUP_CRITERIA: Criteria = no_kept_criteria
+"""The check `install` gives the hub's assessor: the default until the hub keeps the workgroups' own constraints."""
+
+
+def keeps_criteria() -> bool:
+    """Whether the hub checks the workgroups' own constraints (`WORKGROUP_CRITERIA` is not the default): every
+    process knows it alike, so the hub hands nothing to its executor that the default would refuse anyway."""
+    return WORKGROUP_CRITERIA is not no_kept_criteria
+
+
 def _version() -> str:
     text = json.dumps(
         {"schema": contract.SCHEMA, "engine": ENGINE, "policy": approval.SHIPPED}, sort_keys=True, separators=(",", ":")
@@ -175,7 +185,12 @@ def install(context: Any) -> bool:
     features = context.config.features
     if not features.enabled(MERGE_EXECUTOR):
         return False
-    assessor = HubAssessor(context.pool, context.clock, criteria_on_hub=features.enabled(MERGE_CRITERIA_HUB))
+    assessor = HubAssessor(
+        context.pool,
+        context.clock,
+        criteria_on_hub=features.enabled(MERGE_CRITERIA_HUB),
+        criteria=WORKGROUP_CRITERIA,
+    )
     policy.configure(assessor=assessor, writer_=policy.writer())
     return True
 
