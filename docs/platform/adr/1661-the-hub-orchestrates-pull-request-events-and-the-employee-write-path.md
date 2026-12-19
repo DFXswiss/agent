@@ -195,7 +195,7 @@ The second review of this ADR's first pull request found seven defects, and the 
 - The executor revalidates every request with its own assessor, which stays `Unassessed` (every request refused `assessment_unavailable`) until the decision engine of ADR-1658 is wired into it.
 - As built in pull request #1674: the switch `hub_pr_merge_handoff` (set in `src/agent_hub/features.json`, read only while `hub_pr_orchestration` is on) makes the job hand each merge request it has just recorded to the queue (`agent_hub.prflow.handoff`), in a savepoint of the pull request's transaction.
 - Each outcome is counted per pass: `enqueued`, `needs_person`, `unlinked` or `refused:<reason>` of the queue; a refused handoff is not tried again for the same head, and a person can always ask through the Agent.
-- Live writes of the other intents wait for the hub's own write credential (ADR-1316 D-1, the owner's decision) and for the parity of section 6.
+- Live writes of the other intents wait for the call of the agent's one GitHub App installation (`dfx-agent`, the owner's decision of 2026-12-19, step 5 below) and for the parity of section 6.
 
 ## Addendum: steps 3 and 5 as built (pull request #1674)
 
@@ -237,10 +237,10 @@ The second review of this ADR's first pull request found seven defects, and the 
 - So no reader is held by it: the guard's lifecycle, the hub's derived class of a pull request and the merge and approval gates of every runner, older ones included; no runner depends on the exclusions above, and the runner version stays as it is.
 - The CI rollup of the pull request overview stays GitHub's own (`statusCheckRollup`, which the reader compares to find changed heads), so it shows the explanation as GitHub shows it.
 - A re-run starts only the red runs of the repository's light workflows again; a heavy suite, the guard or a release workflow starts only by hand (ADR-902).
-- The hub has exactly one GitHub App credential for its writes: the merge App installation of the merge executor, `HubConfig.merge_app` of pull request #1682 (`AGENT_HUB_MERGE_APP_ID`, `AGENT_HUB_MERGE_APP_INSTALLATION_ID`, `AGENT_HUB_MERGE_APP_KEY`).
-- `GitHubWriter` carries a write out over one authenticated call (`live.Call`) built from that same installation once #1682 is on `develop`; it never holds a token, and the light workflows a dispatch starts are named with it per repository.
+- All GitHub functions of the agent run under one existing GitHub App, the DFX Agent App `dfx-agent` (the owner's decision of 2026-12-19, which supersedes a separate merge App), each with its own least-privilege operation scope; no new App or installation and no copied key.
+- `GitHubWriter` carries a write out over one authenticated call (`live.Call`) that the hub's start hands it from that App's existing installation, scoped to this step's writes (commit statuses, Ready and draft, the dispatch, re-run and cancel of the light workflows); it never holds a token, and the light workflows a dispatch starts are named with it per repository.
 - This step adds no configuration key, environment variable or secret of its own and never a second credential.
-- Until the call is built from the merge App installation the writer is `Unconfigured`: the job reads and writes nothing.
+- Until the hub's start hands it that call the writer is `Unconfigured`: the job reads and writes nothing.
 - A merge is never written by this job: a merge request goes to the single merge executor of ADR-1660 (step 4).
 - Every statement of the live job, of the assessor's facts and of the handoff's workgroup is measured within 100 ms on every call over 100,000 older intents and their runs (`tests/platform/hub/prflow/test_live_timing.py`).
 
