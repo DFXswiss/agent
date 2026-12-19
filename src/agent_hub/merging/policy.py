@@ -154,6 +154,26 @@ def writer() -> Writer:
     return _InUse.writer
 
 
+class _HandOver:
+    """Whether auto-merge hands its orders to the executor in this hub (`set_hand_over`)."""
+
+    on = False
+
+
+def hands_over() -> bool:
+    """Whether auto-merge hands an attempt it orders to the hub's merge executor instead of the device
+    (`agent_hub.automerge.store.decide`): the hub runs with `merge_executor` and `merge_criteria_hub` on, has the
+    shared provider of DFX Agent's one App (`merging.jobs.tokens_of`) and keeps the workgroups' own merge constraints
+    (`mergepolicy.engine.keeps_criteria`; without them the executor refuses every request, ADR-1316 D-7, ADR-1660
+    section 5), which every process of the hub knows alike, whether it runs the executor's job or not."""
+    return _HandOver.on
+
+
+def set_hand_over(on: bool) -> None:
+    """Set `hands_over` at the hub's start (`agent_hub.app`) and back at its stop and in tests."""
+    _HandOver.on = on
+
+
 def configure(*, assessor: Assessor | None = None, writer_: Writer | None = None) -> None:
     """Set the assessor and the writer (`None` restores the fail-closed default)."""
     _InUse.assessor = Unassessed() if assessor is None else assessor
