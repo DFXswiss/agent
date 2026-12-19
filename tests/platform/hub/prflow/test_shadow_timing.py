@@ -24,8 +24,11 @@ import pytest
 from agent_hub.crypto.ids import uuid7
 from agent_hub.prflow import store
 from agent_hub.prflow.plan import Intent, intent_key
-from tests.platform.hub.conftest import FixedClock
+from tests.platform.hub.conftest import FixedClock, HubDatabase
+from tests.platform.hub.quiet import quiet
 
+SEEDED = ("hub.core_repo", "hub.core_pull", "hub.core_pull_facts", "hub.core_pull_intent")
+"""The tables `_seed` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
 BOUND = 0.100
 CALLS = 20
 OPEN = 3_000
@@ -98,9 +101,10 @@ def _each_call(label: str, call: Callable[[], object]) -> None:
 
 @pytest.mark.timing
 def test_every_statement_of_the_shadow_job_stays_within_100_ms(
-    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
 ) -> None:
     repo = _seed(owner, clock)
+    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     now = clock()
     opened, ended = store.candidates(writer, 200, now)
     assert (len(opened), len(ended)) == (200, ENDED_NEW)
