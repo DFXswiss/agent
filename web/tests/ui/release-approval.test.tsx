@@ -218,6 +218,28 @@ describe('the release action', () => {
     inApp(made.t, made.auth.credentials, null);
     await waitFor(() => expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-count', '1'));
     expect(screen.getByTestId('release.approve.give')).toHaveTextContent('Approve with your approval key');
+    expect(screen.queryByTestId('release.approve.reason')).toBeNull();
+    // a key withdrawn from the allowlist after it approved: the hub keeps the request open at 1/2 and names why
+    const withdrawn = (reason: string) => ({
+      ...answer(requestId, [
+        { fingerprint: `SHA256:${'C'.repeat(43)}`, person_id: other },
+        { fingerprint: `SHA256:${'D'.repeat(43)}`, person_id: other },
+      ]),
+      count: 1,
+      reason,
+    });
+    for (const [reason, words] of [
+      ['key_not_allowlisted', 'does not allowlist it'],
+      ['release_unapproved', 'no longer holds two valid approvals'],
+      ['brand_new', 'reason brand_new'],
+    ]) {
+      cleanup();
+      made.hub.approvals[0] = withdrawn(reason!);
+      inApp(made.t, made.auth.credentials, null);
+      await waitFor(() => expect(screen.getByTestId('release.approve.reason')).toHaveAttribute('data-reason', reason));
+      expect(screen.getByTestId('release.approve.count')).toHaveTextContent('1/2 approvals');
+      expect(screen.getByTestId('release.approve.reason')).toHaveTextContent(words!);
+    }
   });
 
   it('says every refusal of an approval in words', async () => {

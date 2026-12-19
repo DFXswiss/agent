@@ -170,6 +170,9 @@ export interface ApprovalRequest {
   readonly count: number;
   readonly state: ApprovalState;
   readonly mergeRequest: MergeRequest | null;
+  /** Why the hub counts fewer approvals than it stored, or why the request is void (for example a key withdrawn
+   *  from the target's allowlist leaves it open at 1/2); null when the hub names none. */
+  readonly reason: string | null;
 }
 
 /** The strict form of one request; `unavailable` for any other form. */
@@ -177,10 +180,15 @@ export function approvalOf(value: unknown): ApprovalRequest {
   if (!isPlainObject(value)) return invalid();
   const { request_id: id, pull, approvals, count, state } = value;
   const merge = value.merge_request ?? null;
+  const reason = value.reason ?? null;
+  if (!(reason === null || (typeof reason === 'string' && /^[a-z_]{1,40}$/.test(reason)))) return invalid();
   if (typeof id !== 'string' || !REQUEST_ID.test(id) || !Number.isSafeInteger(pull) || (pull as number) < 1) {
     return invalid();
   }
-  if (!Array.isArray(approvals) || !Number.isSafeInteger(count) || count !== approvals.length) return invalid();
+  // the hub counts the stored approvals whose keys still count, never more than it stored
+  if (!Array.isArray(approvals) || !Number.isSafeInteger(count) || count < 0 || count > approvals.length) {
+    return invalid();
+  }
   if (!(APPROVAL_STATES as readonly unknown[]).includes(state)) return invalid();
   if (!(merge === null || isMergeRequest(merge))) return invalid();
   const list: Approval[] = approvals.map((item: unknown) => {
@@ -199,6 +207,7 @@ export function approvalOf(value: unknown): ApprovalRequest {
     count: count as number,
     state: state as ApprovalState,
     mergeRequest: merge as MergeRequest | null,
+    reason: reason as string | null,
   };
 }
 

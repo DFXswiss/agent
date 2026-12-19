@@ -18,6 +18,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CeremonyCancelled } from '../../core/account/ceremony';
 import { listTargets } from '../../core/deploy/targets';
 import { mergeErrorReason } from '../../core/merges/api';
+import { reasonKey } from '../../core/merges/model';
 import { requestErrorCode } from '../../core/requests/client';
 import { type ApprovalKey, loadApprovalKeys, releaseKeyCount, REQUIRED_KEYS } from '../../core/release/approvalKeys';
 import {
@@ -334,6 +335,15 @@ function Flow({ org, wg, number }: { readonly org: string; readonly wg: string; 
   );
 }
 
+/** The words of a reason the hub names: the approval's own, the merge executor's (`merge.reason.*`), else "another
+ *  reason" with the code. */
+function ReasonWords({ code }: { readonly code: string }) {
+  const { t } = useI18n();
+  if (REASONS.includes(code)) return <>{t(`release.approve.reason.${code}`)}</>;
+  const key = reasonKey(code);
+  return <>{key === 'merge.reason.other' ? t('release.approve.reason.other', { code }) : t(key)}</>;
+}
+
 function NoticeLine({ notice }: { readonly notice: Notice }) {
   const { t, error } = useI18n();
   if (notice.kind !== 'error') {
@@ -435,6 +445,11 @@ function Ready({
         <p className="m-0 text-sm text-gray-800" data-testid="release.approve.state">
           {t(`release.approve.state.${state}`)}
         </p>
+        {approval?.reason != null && (
+          <p className="m-0 text-sm text-amber-900" data-testid="release.approve.reason" data-reason={approval.reason}>
+            <ReasonWords code={approval.reason} />
+          </p>
+        )}
         {state === 'ordered' && (
           <p className="m-0 text-sm text-gray-800" data-testid="release.approve.merge" data-state={merge?.state ?? ''}>
             {merge === null

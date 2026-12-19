@@ -215,6 +215,13 @@ describe('approval requests', () => {
       `/v1/workgroups/${WG}/release-approvals?repo=DFXswiss%2Fagent&number=2274`,
     );
     expect(approvalOf({ ...request(), merge_request: undefined }).mergeRequest).toBeNull();
+    // a withdrawn key: open at 1/2 of two stored approvals, with the hub's reason
+    const two = request().approvals.concat({ ...request().approvals[0]!, fingerprint: `SHA256:${'B'.repeat(43)}` });
+    expect(approvalOf({ ...request(), approvals: two, count: 1, reason: 'key_not_allowlisted' })).toMatchObject({
+      count: 1,
+      reason: 'key_not_allowlisted',
+    });
+    expect(approvalOf(request()).reason).toBeNull();
     client.on(`GET /v1/workgroups/${WG}/release-approvals`, () => ({}));
     expect(await failure(() => listApprovals(context, WG, 2274))).toBe('unavailable');
   });
@@ -225,7 +232,9 @@ describe('approval requests', () => {
     ['a pull that is no number', request({ pull: '2274' })],
     ['a pull below one', request({ pull: 0 })],
     ['approvals that are no list', request({ approvals: {}, count: 0 })],
-    ['a count that is not the approvals', request({ count: 2 })],
+    ['a count above the approvals', request({ count: 2 })],
+    ['a negative count', request({ count: -1 })],
+    ['a reason out of form', request({ reason: 'Not A Code' })],
     ['another state', request({ state: 'merged' })],
     ['a merge request out of form', request({ merge_request: { id: 'x' } })],
     ['an approval that is no object', request({ approvals: [null] })],
