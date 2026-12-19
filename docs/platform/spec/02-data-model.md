@@ -634,7 +634,7 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     `reason_detail` jsonb NULL (`20261215194512_auto_merge_read_reasons`, ADR-1316 P5: what the hub knows about a reason without facts of the head - `read_throttled`, `read_failed`, `not_tied`, `not_core`, `not_read_yet` - as `auto_merge_read_detail`, at most 1,024 bytes; null with every other reason; `unread` stays allowed for a row a previous hub writes),
     `head_sha` text NULL (`20261215213012_core_pull_facts`, ADR-1316 P5: the head of the hub's own facts in the clear beside `head_key`, which the orders and notices name, CHECK 40 or 64 lower-case hex; null for a row a previous hub decided on a device's facts),
     `class_reason` text NULL (`20261216021500_auto_merge_class_reason`, ADR-1276: why the head is in no class of its repository while the row waits `not_eligible`: CHECK `unread`, `no_class` or `not_asked`), and the check of `reason` takes `not_eligible`;
-    `handed` uuid NULL (`20261219012056_auto_merge_handed`, ADR-1660 §3: the attempt the hub handed to its merge executor; the link is handed while it equals `attempt`, so the device report reads it with the state);
+    `handed` uuid NULL (`20261219035922_auto_merge_handed`, ADR-1660 §3: the attempt the hub handed to its merge executor; the link is handed while it equals `attempt`, so the device report reads it with the state);
     CHECK `attempt` exactly while `merging`, then with both keys; CHECK `restarted` only while `merging`; CHECK `auto_merge_state_method` `method IS NULL OR method IN ('merge', 'squash')` - its values only, not the state, so the previous hub code may still write a row out of `merging` that kept its method after a rollback
   - Notes: the hub's decision of auto-merge of a link (ADR-695 §10 points 4 and 6, `agent_hub.automerge.store.decide`, on `POST /v1/device/pr-watch`): the first missing condition while `waiting`, the ordered `attempt` while `merging`, `merged` after the merge, `stopped` after three refusals of one head (`refusals` counts those of `head_key`, a new head resets them);
     `head_key` and `facts_key` are the hub's own keys since ADR-1316 P5 (`hubfacts.head_key`: the repository, the number and the head SHA hashed; `hubfacts.facts_key`: the hash of the facts it decided on), before it the device's opaque keys under the workgroup key (`04-crypto.md` §4.11);
@@ -1568,6 +1568,14 @@ board).
   - Notes: anonymous UI health counters of the web clients (`POST /v1/telemetry/ui`, ADR-086 §5, KOR-35): per UTC day, client version and view type (closed list `contracts/enums/ui-views.json`); no user, org, device, address or object ID; only the version the hub serves by name, others count as `other`; kept (E-66;
     the former 90-day purge job is removed, and the trigger `ui_health_daily_kept` turns a delete into nothing); hub-wide (`08-monitoring.md` §6.1), so every org export carries all rows.
     In the split form of a backup the hub-wide file carries them once.
+    Since `20261219013056_ui_health_slot` the hub adds no row here (the previous hub code does); its rows count with those of `ui_health_slot`.
+- Table: `ui_health_slot`
+  - Columns: (`day` date,`version`,`view`,`slot` smallint 0..7) PK; `reports`, `blocks`, `blocked_ms` bigint; `max_bucket` smallint
+  - Notes: the counters of `ui_health_daily` in 8 slots per day, version and view (hub migration `20261219013056_ui_health_slot`, ADR-1191).
+    A report adds to the first slot whose transaction-scoped advisory lock (`0x75695F73`, the slot) it gets without waiting, so up to 8 reports at once never wait for another report's commit.
+    With all 8 taken a report adds to the slot of its backend's process ID and waits for the reports that hold that slot's rows until their commits.
+    The read sums the slots and the rows of `ui_health_daily`.
+    Kept like `ui_health_daily` (E-66, the trigger `ui_health_slot_kept`), hub-wide, and in every org export complete.
 
 CPU health (CPU-HEALTH, hub migration `20261210090918_cpu_health`): `metric_sample` also holds, for a workgroup VM and
 a work VM, what the runner measured inside the guest - `cpu_busy_ratio` (real, 0..1), for a work VM
@@ -1796,7 +1804,8 @@ Live and archived nonces are exported by the owner of its key (`NONCE_ROWS`): a 
 a key without any owner or of no known form (a `device.` key without 32 hex digits) gets `owner_kind` `none` and goes into no export.
 
 **`ui_health_daily`**: the purge job is gone; the trigger `ui_health_daily_kept` (BEFORE DELETE, `hub.keep_in_place()`)
-turns a delete of the previous hub code into nothing.
+turns a delete of the previous hub code into nothing; `ui_health_slot` has the same trigger (`ui_health_slot_kept`,
+`20261219013056_ui_health_slot`).
 
 **`EXEMPT`** – tables without a copy, each with its class and reason in `agent_hub.storage.history` (the classes
 `CLASSES`; the reasons for the owner are recorded under [KONZEPT, Offene Abweichungen](../KONZEPT.md#d-offen)):
@@ -1830,7 +1839,7 @@ turns a delete of the previous hub code into nothing.
   - Meaning: an update only adds
   - Tables: `usage_daily`, `usage_model_counter`, `token_usage` (ADR-896 §8), `reservation_counter`, `cost_hour` (ADR-1010), `metric_total`, `charge_daily`, `charge_person_daily` (every charge is in `charge`), `credit_account` (every booking is in `credit_entry`),
     `credit_origin` (every change is a `credit_entry` or a `charge_cover`, ADR-1104),
-    `referral_earning` (a day row only adds until it is booked; every source is in `charge_cover` or `referral_paid`, ADR-1104), `ui_health_daily`, `github_delivery_count` (`0100_github_webhooks`), `github_budget_count` (counts and holds add up,
+    `referral_earning` (a day row only adds until it is booked; every source is in `charge_cover` or `referral_paid`, ADR-1104), `ui_health_daily`, `ui_health_slot`, `github_delivery_count` (`0100_github_webhooks`), `github_budget_count` (counts and holds add up,
     the longer hold and the lower remaining win) and `github_budget_window` (sessions are only added; both `20261212160512_github_budgets`)
 - Class: `kept`
   - Meaning: the hub never deletes or overwrites the row

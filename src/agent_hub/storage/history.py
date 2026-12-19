@@ -569,7 +569,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # merge grants, merge requests and the merge freeze (ADR-1660, 20261218170000_merge_requests): a grant is
         # revoked and a request ends, never deleted; the freeze of an organization is overwritten by its next change
         "merge_grant": (Kept(WG, ("id",)),),
-        # a look at a request in the merge queue moves only `looked_at` (20261219012055_merge_request_enqueued)
+        # a look at a request in the merge queue moves only `looked_at` (20261219035921_merge_request_enqueued)
         "merge_request": (Kept(WG, ("id",), bumped=("looked_at",)),),
         "merge_freeze": (Kept(ORG, ("org_id",)),),
         # the merge managers of an organization (ADR-1660 amendment of 2026-12-18, 20261218190121_merge_managers):
@@ -824,6 +824,10 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "ui_health_daily": (
             "additive",
             "anonymous counters, an update only adds; the trigger ui_health_daily_kept refuses every delete",
+        ),
+        "ui_health_slot": (
+            "additive",
+            "anonymous counters, an update only adds; the trigger ui_health_slot_kept refuses every delete",
         ),
         "operation": (
             "kept",
