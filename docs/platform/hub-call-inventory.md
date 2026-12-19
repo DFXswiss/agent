@@ -571,6 +571,12 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - The entry stays a violation until such a run decides, as above.
 - #1632 found the cause of [V44](#v44) in this call too, on a disk whose flush takes 10 ms while other writers of the builds ran: up to 636.8 ms, every report waiting for the one lock of the builds; with its repair (a report takes the lock of its own build alone) up to 160.3 ms, the rest the audit lock and the request's own flush (figures in [V44](#v44)).
 - Since 239c301b a pass claims the builds it changes only at its end; the reproduction of [V44](#v44) under the same kind of overlapping load then had `steps` at most 80.2 ms (2,000 requests, 0 over 100 ms).
+- #1847 (ADR-1774 section 1.4) adds the report `failed` with `refused` and its `placement` (a build back to `placing`, one row and its audit row; a duplicate changes nothing) and, in every pass of `centralbuilds.loop`, the statement `REFUSALS` (`store.refusing`: the rule's newest 64 rows through `central_build_rule`, one statement for all placing builds).
+- #1847 figures, 2026-12-19 on a work VM with 2 cores, V18's volume, the seed quieted, warm, plain disk:
+  - `steps` 200 requests, median 5.40 ms, slowest 7.55 ms; `reports` 300 requests (100 `built`, 100 `refused` each sent twice), median 2.68 ms, p99 4.71 ms, slowest 6.50 ms.
+  - The pass with 10 builds placing after a refusal, 20 passes, median 10.96 ms, slowest 26.99 ms; new heads slowest 16.14 ms, steady slowest 6.33 ms.
+  - No hub statement of a request or a pass over 100 ms; the test's statement budget flagged only its own seed inserts.
+- The figures of #1847 are no run on GitHub's runners either, so the entry stays a violation as above.
 
 ### V19
 
@@ -1196,6 +1202,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 
 - Call: `POST /v1/device/central-builds/reports` with a report that moves a build from `building` to `upload` (a new row and its audit row).
 - The same cause holds in [V18](#v18), `POST /v1/device/central-builds/steps`.
+- #1847 adds the report `failed` with `refused` and its `placement` to this call: the same lock of its own build, one row and its audit row like `built`, no statement more; its figures are in [V18](#v18) (300 requests, slowest 6.50 ms on the plain disk) and it does not repair this entry.
 - Until #1632 this entry was M12 (held): 100 requests, median 10.9 ms, p99 26.3 ms, slowest 46.8 ms, 0 of 100 over 100 ms (#1419).
 - Without the wait for the replay nonce's flush M12 had median 4.27 ms and slowest 10.08 ms, on a disk whose flush takes 10 ms median 15.97 ms and slowest 24.54 ms (#1507).
 - Cells over 100 ms: warm, 1 of 100 requests at 106.83 ms, found by #1632 on 2026-12-18 on its head 788871bd.
