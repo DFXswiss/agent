@@ -8423,6 +8423,40 @@
       "read_resource": "org.board.backlog.tasks",
       "streaming": false,
       "owner": "WM-07"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/run-placements/report",
+      "name": "device-run-placements-report",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-run-placements-report.request.json",
+      "response": "api/device-run-placements-report.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1776"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/run-placements/cancel",
+      "name": "device-run-placements-cancel",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-run-placements-cancel.request.json",
+      "response": "api/device-run-placements-cancel.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1776"
     }
   ]
 }

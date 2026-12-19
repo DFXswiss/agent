@@ -1,0 +1,27 @@
+{
+  "description": "Endpoints of ADR-1776: the target's report of an attempt of a placed test run and the source's cancel of it (03-api.md section 6.1).",
+  "rights": [
+    "device"
+  ],
+  "auth": [
+    "device"
+  ],
+  "endpoints": [
+    {
+      "method": "POST",
+      "path": "/v1/device/run-placements/report",
+      "rights": [
+        "device"
+      ],
+      "section": "6.1"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/run-placements/cancel",
+      "rights": [
+        "device"
+      ],
+      "section": "6.1"
+    }
+  ]
+}

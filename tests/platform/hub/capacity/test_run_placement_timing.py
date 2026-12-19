@@ -13,7 +13,10 @@ Measured, `TRIES` calls each, at the hub (`HubTime`):
 - `run admission, placed`: a new run ticket judged in full - the operation verified, every device of the workgroup
   ranked, the bookings of all of them read at once - and placed on the least occupied device;
 - `run poll, live attempt`: the poll of a ticket whose attempt lives;
-- `run report accepted`, `run report alive`, `run report started`, `run report ended`: the target's reports;
+- `run report accepted`, `run report alive`, `run report started`, `run report ended`, `run report ended, repeated`:
+  the target's reports (each locks the ticket and then the attempt; the repeated end reads the time its result stays
+  open);
+- `run report alive, meeting a poll`: the target's report while the source's poll of the same ticket runs;
 - `run cancel`: the source's cancel of a live attempt;
 - `run admission, every target booked full`: every other device books a move that leaves it no room, so every one is
   weighed with its bookings (no cut after `starts.WEIGHED`) and the ticket waits `busy`;
@@ -29,6 +32,7 @@ with them.
 
 from __future__ import annotations
 
+import threading
 import time
 import uuid
 from collections.abc import Callable
@@ -293,14 +297,16 @@ def _measure(
             ([scene.device.id, reporter.id],),
         )
     devices = {reporter.id: reporter, scene.device.id: scene.device}
-    events: tuple[tuple[str, dict[str, str]], ...] = (
-        ("accepted", {}),
-        ("alive", {}),
-        ("started", {"token": "a" * 32}),
-        ("ended", {"outcome": "passed"}),
+    events: tuple[tuple[str, str, dict[str, str]], ...] = (
+        ("accepted", "accepted", {}),
+        ("alive", "alive", {}),
+        ("started", "started", {"token": "a" * 32}),
+        ("ended", "ended", {"outcome": "passed"}),
+        # a target that restarted reports the end again and is answered the time its result stays open
+        ("ended, repeated", "ended", {"outcome": "passed"}),
     )
-    for event, _extra in events:
-        figures[f"run report {event}"], answers[f"run report {event}"] = [], []
+    for name, _event, _extra in events:
+        figures[f"run report {name}"], answers[f"run report {name}"] = [], []
     for index in range(TRIES):
         hub.clock.advance(4)
         for device in devices.values():
@@ -308,13 +314,14 @@ def _measure(
         answer = poll(mains[4 * TRIES + index], 5000 + index)
         assert answer["state"] == "placed", answer
         target = fleet.client(devices[answer["device_id"]])
-        for event, extra in events:
+        for name, event, extra in events:
             before = len(hub_time.seconds)
             response = target.post(REPORT, json={"placement_id": answer["placement_id"], "event": event, **extra})
             assert response.status_code == 200, response.text
             assert len(hub_time.seconds) == before + 1
-            figures[f"run report {event}"].append(hub_time.seconds[-1])
-            answers[f"run report {event}"].append(str(response.json()["state"]))
+            figures[f"run report {name}"].append(hub_time.seconds[-1])
+            answers[f"run report {name}"].append(str(response.json()["state"]))
+    _meeting(desk, fleet=fleet, devices=devices, figures=figures, answers=answers, mains=mains, poll=poll)
     with hub.pool.connection() as connection, connection.transaction():
         connection.execute(_PLATFORM)
 
@@ -354,6 +361,64 @@ def _measure(
     )
     assert set(answers["run admission, ineligible"]) == {"ineligible"}, answers
     _occupancy(desk, figures=figures, answers=answers)
+
+
+def _meeting(
+    desk: Desk,
+    *,
+    fleet: Fleet,
+    devices: dict[str, Any],
+    figures: dict[str, list[float]],
+    answers: dict[str, list[str]],
+    mains: list[str],
+    poll: Callable[[str, int], dict[str, Any]],
+) -> None:
+    """`run report alive, meeting a poll`: the target's report while the source's poll of the same ticket runs. Both
+    lock the ticket's row and then the attempt's, so the report waits for the rest of the poll's transaction; measured
+    whole at the hub, by its path, `TRIES` times."""
+    hub = desk.hub
+    name = "run report alive, meeting a poll"
+    figures[name], answers[name] = [], []
+    timed: list[tuple[str, float]] = []
+    inner = hub.app.middleware_stack
+
+    async def by_path(scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] != "http":
+            await inner(scope, receive, send)
+            return
+        begun = time.perf_counter()
+
+        async def timed_send(message: Any) -> None:
+            await send(message)
+            if message["type"] == "http.response.body" and not message.get("more_body", False):
+                timed.append((str(scope["path"]), time.perf_counter() - begun))
+
+        await inner(scope, receive, timed_send)
+
+    hub.app.middleware_stack = by_path
+    try:
+        for index in range(TRIES):
+            hub.clock.advance(4)
+            for device in devices.values():
+                desk.online(device, ROOMY)
+            main, ticket = mains[5 * TRIES + index], 6000 + index
+            answer = poll(main, ticket)
+            assert answer["state"] == "placed", answer
+            target = fleet.client(devices[answer["device_id"]])
+            target.post(REPORT, json={"placement_id": answer["placement_id"], "event": "accepted"})
+            timed.clear()
+            polling = threading.Thread(target=lambda: poll(main, ticket))  # noqa: B023 - joined in this pass
+            polling.start()
+            response = target.post(REPORT, json={"placement_id": answer["placement_id"], "event": "alive"})
+            polling.join(30)
+            assert response.status_code == 200, response.text
+            figures[name].append([seconds for path, seconds in timed if path == REPORT][-1])
+            answers[name].append(str(response.json()["state"]))
+            # the attempt ends (unmeasured), so its grant leaves the device for the next pass
+            source = fleet.client(desk.scene.device)
+            source.post(CANCEL, json={"placement_id": answer["placement_id"], "reason": "operation_ended"})
+    finally:
+        hub.app.middleware_stack = inner
 
 
 def _occupancy(desk: Desk, *, figures: dict[str, list[float]], answers: dict[str, list[str]]) -> None:
