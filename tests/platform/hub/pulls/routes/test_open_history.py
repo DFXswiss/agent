@@ -87,8 +87,9 @@ def scene_of(desk: Desk) -> Any:
     assigned = seed.task(desk.scene.wg, writer)
     desk.fleet.rows("UPDATE hub.task SET assignee_id = %s WHERE id = %s RETURNING id", reader, assigned)
     hidden = seed.task(str(uuid4()), writer)
-    app = seed.repo("example-org/app", read_at=now(desk))
-    docs = seed.repo("example-org/docs", read_at=now(desk))
+    # read and reconciled once (`reconciled_at`, ADR-1490): only then does open-counts count a repository
+    app = seed.repo("example-org/app", read_at=now(desk), reconciled_at=now(desk))
+    docs = seed.repo("example-org/docs", read_at=now(desk), reconciled_at=now(desk))
     seed.pull(app, 1)
     seed.pull(app, 2, draft=True, **{"class": "draft"})
     seed.pull(app, 3)
