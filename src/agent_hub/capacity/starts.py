@@ -355,13 +355,13 @@ def _lock_owner(db: room.Connection, device: UUID, req: Request, task_id: UUID) 
     return task, session
 
 
-class _Judge(Exception):  # noqa: N818 - a signal inside `_unjudged`, never raised out of `dispatch`
-    """The ticket must be judged after all (its retry time passed since the unlocked read): `_unjudged` rolls its
+class _Judge(Exception):
+    """The ticket must be judged after all (its retry time passed and its task is not held): `_unjudged` rolls its
     savepoint back, so the request holds no row again before it takes the placement lock."""
 
 
 def _unjudged(
-    db: room.Connection, device: UUID, req: Request, now: datetime, task_id: UUID, vm_class: str | None
+    db: room.Connection, device: UUID, req: Request, now: datetime, *, task_id: UUID, vm_class: str | None
 ) -> dict[str, Any] | None:
     """The answer to a poll that grants nothing and judges nothing, without the placement lock (module docstring,
     "Without the placement lock"), or None when the ticket is to be judged: a new ticket, a refusal, or a ticket
@@ -372,29 +372,27 @@ def _unjudged(
     if req.action != "poll":
         return None
     peek = db.execute(
-        "SELECT target,closed_at,expires_at,retry_at FROM hub.work_start"
-        " WHERE session_id=%s AND ticket=%s AND caller=%s AND kind=%s",
-        key,
+        "SELECT closed_at FROM hub.work_start WHERE session_id=%s AND ticket=%s AND caller=%s AND kind=%s", key
     ).fetchone()
     if peek is None:
         return None  # a new ticket is judged at once
-    target, closed, expires, retry = peek
-    if closed is not None:
+    if peek[0] is not None:
         return {"state": "closed"}  # a closed ticket never opens again
-    if not ((target is not None and expires > now) or retry > now):
-        return None
+    # whether it is due depends on its task's release mark as well (a held ticket answers `moving` whatever its retry
+    # time, and the backstop ends it there): decided under the row locks, handed to the judged path when it is due
     try:
         with db.transaction():
-            return _unjudged_locked(db, device, req, now, task_id, vm_class, key)
+            return _unjudged_locked(db, device, req, now, task_id=task_id, vm_class=vm_class, key=key)
     except _Judge:
         return None
 
 
-def _unjudged_locked(  # noqa: PLR0911 - the branches of `dispatch` that neither grant nor judge
+def _unjudged_locked(
     db: room.Connection,
     device: UUID,
     req: Request,
     now: datetime,
+    *,
     task_id: UUID,
     vm_class: str | None,
     key: tuple[Any, ...],
@@ -444,7 +442,7 @@ def dispatch(  # noqa: PLR0911, PLR0912 - terminal, leased, waiting and ended ti
     key = (req.session_id, req.ticket, device, req.kind)
     if req.action == "close":
         return _close(db, key, now)  # only ends the caller's own ticket: no placement lock (module docstring)
-    unjudged = _unjudged(db, device, req, now, task_id, vm_class)
+    unjudged = _unjudged(db, device, req, now, task_id=task_id, vm_class=vm_class)
     if unjudged is not None:
         return unjudged
     occupancy.lock(db)  # the audit lock while the request holds no row (module docstring, "Lock order")

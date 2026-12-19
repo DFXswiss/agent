@@ -149,12 +149,15 @@ def test_a_held_poll_answers_moving_and_ends_at_the_backstop_without_the_audit_l
     scene.desk.hub.clock.advance(4)
     scene.desk.online(scene.room, ROOM)
     assert _post(scene, request(session)).json() == {"state": "moving"}
-    with ThreadPoolExecutor(max_workers=1) as worker, scene.desk.hub.pool.connection() as writer:
-        with writer.transaction():
-            writer.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
-            assert worker.submit(_post, scene, request(session)).result(timeout=3).json() == {"state": "moving"}
-            scene.desk.hub.clock.advance(int(starts.BACKSTOP.total_seconds()))
-            ended = worker.submit(_post, scene, request(session)).result(timeout=3).json()
+    with (
+        ThreadPoolExecutor(max_workers=1) as worker,
+        scene.desk.hub.pool.connection() as writer,
+        writer.transaction(),
+    ):
+        writer.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        assert worker.submit(_post, scene, request(session)).result(timeout=3).json() == {"state": "moving"}
+        scene.desk.hub.clock.advance(int(starts.BACKSTOP.total_seconds()))
+        ended = worker.submit(_post, scene, request(session)).result(timeout=3).json()
     assert ended["state"] == starts.IMPOSSIBLE
     assert ended["reason"] == starts.WAIT
     assert _post(scene, request(session)).json() == {"state": "closed"}
