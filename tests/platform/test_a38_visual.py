@@ -1149,6 +1149,28 @@ def test_an_unreadable_blob_leaves_no_verdict() -> None:
     assert f"dfxswiss/app@{SHA_A}" not in hub.VERDICTS
 
 
+@pytest.mark.parametrize("module", MODULES)
+def test_both_copies_take_a_verdict_map(module: ModuleType) -> None:
+    """Each copy of `cover` stores a readable verdict, reads no blob for a known one, and stores none for a blob that
+    does not read."""
+    answers, comments = scene()
+    verdicts: dict[str, bool] = {}
+
+    def run(found: dict[str, Any]) -> str:
+        steps = module.cover(
+            REPO, REVIEWED, HEAD, compare_files(), comments, author_id=AUTHOR, guard_user_id=GUARD, verdicts=verdicts
+        )
+        return str(guard.drive_sync(Api(found), steps))
+
+    assert run(answers) == module.COVERED
+    assert verdicts == dict.fromkeys((f"dfxswiss/app@{sha}" for sha in (SHA_A, SHA_B, SHA_C, OLD_A)), True)
+    no_blobs = {path: answer for path, answer in answers.items() if "/git/blobs/" not in path}
+    assert run(no_blobs) == module.COVERED  # every verdict known: no blob read at all
+    verdicts.clear()
+    assert run(no_blobs) == module.UNAVAILABLE
+    assert verdicts == {}
+
+
 def test_the_verdicts_stay_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(hub, "VERDICTS_MAX", 2)
     verdicts = hub.Verdicts()
