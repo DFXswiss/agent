@@ -739,6 +739,11 @@ def test_the_fields_of_a_mount_spec() -> None:
         f'FROM rust{PIN}\nRUN ["carg\\u006f", "install", "x"]\n',  # an escape of JSON
         f'FROM rust{PIN}\nRUN --mount=type=cache,target=/r ["cargo","build"]\n',
         f'FROM rust{PIN}\nRUN ["sh", "-c", "cargo build --locked && cargo b"]\n',
+        # Review 1 of #1771: BuildKit drops the leading space of `unicode.IsSpace` before it reads the JSON
+        f'FROM rust{PIN}\nRUN \u3000["cargo","build"]\n',
+        f'FROM rust{PIN}\nRUN \xa0["cargo","build"]\n',
+        f'FROM rust{PIN}\nRUN --mount=type=cache,target=/r \u2003["cargo","install","x"]\n',
+        f'FROM rust{PIN}\nRUN ["cargo","-q","build"]\n',
     ],
 )
 def test_an_unlocked_cargo_build_of_the_exec_form_is_refused(text: str) -> None:
@@ -748,6 +753,30 @@ def test_an_unlocked_cargo_build_of_the_exec_form_is_refused(text: str) -> None:
 
 def test_a_locked_cargo_build_of_the_exec_form_passes() -> None:
     external.check_dockerfile(f'FROM rust{PIN}\nRUN ["cargo", "build", "--locked", "--release"]\n'.encode())
+    external.check_dockerfile(f'FROM rust{PIN}\nRUN \u3000["cargo","build","--locked"]\n'.encode())
+    external.check_dockerfile(f'FROM rust{PIN}\nRUN \xa0["cargo","-q","build","--frozen"]\n'.encode())
     assert external.exec_words(' ["a", "b"]') == ["a", "b"]
+    assert external.exec_words('\u3000\xa0\x85["a"]') == ["a"]
     for arguments in ('["a", 1]', "[a", "echo [x]", '{"a": 1}'):
         assert external.exec_words(arguments) is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # Review 1 of #1771: cargo's global options before the subcommand
+        "cargo -q build",
+        "cargo --color never build --release",
+        "cargo -v -Z unstable-options b",
+        "cargo +nightly -q install x",
+        "/usr/local/cargo/bin/cargo --config net.retry=2 build",
+    ],
+)
+def test_a_cargo_build_after_global_options_needs_locked(command: str) -> None:
+    with pytest.raises(Refused, match=external.CARGO_UNLOCKED):
+        external.check_dockerfile(f"FROM rust{PIN}\nRUN {command}\n".encode())
+    external.check_dockerfile(f"FROM rust{PIN}\nRUN {command} --locked\n".encode())
+
+
+def test_a_cargo_command_without_a_build_passes() -> None:
+    external.check_dockerfile(f"FROM rust{PIN}\nRUN cargo fetch && cargo-build-helper x && echo build\n".encode())

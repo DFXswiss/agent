@@ -95,7 +95,10 @@ SPLIT_RE = re.compile(r"[\t\v\f\r ]+")
 HEREDOC_RE = re.compile(r"<<")
 """A heredoc of `RUN`, `COPY` or `ADD`: its lines are no instructions to BuildKit, so a recipe takes none."""
 FROM_IMAGE_RE = re.compile(r"^[a-z0-9][a-z0-9._/:-]*@sha256:[0-9a-f]{64}$")
-CARGO_RE = re.compile(r"\bcargo\s+(?:\+\S+\s+)?(?:build|install|b)\b")
+CARGO_RE = re.compile(r"(?<![\w-])cargo(?![\w-]).*?(?<![\w-])(?:build|install|b)(?![\w-])")
+"""A cargo build of one command: the word `cargo` and, anywhere after it, the word `build`, `install` or `b` - fail
+closed, so global options before the subcommand (`cargo -q build`, `cargo --color never build`, `cargo +nightly b`)
+count as well (Review 1 of #1771); such a command needs `--locked` or `--frozen` (`LOCKED_RE`)."""
 LOCKED_RE = re.compile(r"(?:^|\s)--(?:locked|frozen)(?:\s|$)")
 USER_RE = re.compile(r"([0-9]{1,10})(?::([0-9]{1,10}))?")
 """The only `User` an image may run as: a numeric uid, optionally `:` and a numeric gid, digits only. A name is never
@@ -436,7 +439,7 @@ def _check_instruction(word: str, rest: str, stages: set[str]) -> None:
     if word != "RUN":
         return
     words = exec_words(remaining)
-    for text in (rest,) if words is None else (rest, " ".join(words)):
+    for text in (rest,) if words is None else (" ".join(words),):  # the exec form: the words BuildKit runs
         if CARGO_RE.search(text) is not None:
             for command in re.split(r"&&|;|\|\|", text):
                 if CARGO_RE.search(command) is not None and LOCKED_RE.search(command) is None:
@@ -445,11 +448,14 @@ def _check_instruction(word: str, rest: str, stages: set[str]) -> None:
 
 def exec_words(arguments: str) -> list[str] | None:
     """The words of a `RUN` in the exec form, a JSON array of strings (BuildKit v0.29.0, `parseMaybeJSON`), None for
-    the shell form: `RUN ["cargo", "build"]` runs cargo as well (Review 2 of #1632, D3)."""
-    if not arguments.lstrip(GO_SPACE).startswith("["):
+    the shell form: `RUN ["cargo", "build"]` runs cargo as well (Review 2 of #1632, D3). As BuildKit's `parseJSON`,
+    the leading space of Go's `unicode.IsSpace` (`GO_SPACE`, also U+00A0 or U+3000) is dropped before the text is read
+    as JSON (Review 1 of #1771)."""
+    stripped = arguments.lstrip(GO_SPACE)
+    if not stripped.startswith("["):
         return None
     try:
-        found = json.loads(arguments)
+        found = json.loads(stripped)
     except ValueError:
         return None
     if not isinstance(found, list) or not all(isinstance(item, str) for item in found):
