@@ -1136,7 +1136,7 @@ board).
 - Table: `github_app`
   - Columns: `identity_id` PK → `credential.id` ON DELETE CASCADE, `app_id` bigint (> 0), `slug` text (`^[a-z0-9][a-z0-9-]{0,33}$`), `set_by`, `set_at`, `installation_id` bigint NULL (> 0), `account_id` bigint NULL (> 0), both or neither (`github_app_installation_pair`)
   - Notes: the public part of a company GitHub record that holds a GitHub App (ADR-681, hub migration `0080_github_app`): written with the record's `PUT` by an admin of the owning organization, removed by a version without `app` and with the record; never for a personal record or in a private organization; the private key, a JWT or a token never reach the hub.
-    `installation_id` and `account_id` are the installation of that App the organization chose and the ID of the GitHub account it is on (ADR-1759 §1, hub migration `20261219114809_github_app_installation`).
+    `installation_id` and `account_id` are the installation of that App the organization chose and the ID of the GitHub account it is on (ADR-1759 §1, hub migration `20261219114810_github_app_installation`).
     They are set by an admin of the owning organization with `PUT /v1/github-identities/{id}/installation` and cleared by a version of the record that names another App; the hub's provider of the one App acts for the organization only with exactly this installation and account
 - Table: `github_hook`
   - Columns: `id` PK, `owner` text (a GitHub login in lower case), `secret` bytea (32 bytes), `created_at`, `created_by`, `retired_at` NULL; index (`owner`, `created_at` DESC)
