@@ -190,11 +190,16 @@ class Verified:
 
 @dataclass(frozen=True)
 class Answer:
-    """A REST or GraphQL answer the client passes on: the status, the JSON and GitHub's message (`_rest_message`)."""
+    """A REST or GraphQL answer the client passes on: the status, the JSON and GitHub's message (`_rest_message`);
+    `json` false for a body that is no JSON (an empty one included), `etag` and `link` GitHub's headers of that name
+    (empty without one)."""
 
     status: int
     data: Any
     message: str | None = None
+    json: bool = True
+    etag: str = ""
+    link: str = ""
 
 
 def _repo_parts(repo: str) -> tuple[str, str]:
@@ -302,14 +307,18 @@ class DfxAppProvider:
         *,
         json: Any = None,
         params: Mapping[str, str | int] | None = None,
+        etag: str | None = None,
     ) -> tuple[int, httpx.Headers, bytes]:
         self._admitted()
+        headers = {"Authorization": authorization}
+        if etag:
+            headers["If-None-Match"] = etag
         try:
             with timing.outbound_call():
                 response = self._http.request(
                     method,
                     path,
-                    headers={"Authorization": authorization},
+                    headers=headers,
                     json=json,
                     params=dict(params or {}),
                 )
@@ -524,7 +533,12 @@ class ScopedClient:
         return f"ScopedClient(operation={self.operation.name!r}, repo={self.repo!r})"
 
     def _rest_path(self, path: str) -> str:
-        if not path.startswith("/") or "?" in path or "#" in path or ".." in path or "//" in path or "%" in path:
+        if (
+            not path.startswith("/")
+            or any(mark in path for mark in ("?", "#", "//", "%", "\\"))
+            or any(segment in (".", "..") for segment in path.split("/"))
+        ):
+            # a segment `.` or `..` is refused; `base...head` of a comparison is a name, not a step
             raise DfxAppError("path_refused")
         prefix = f"/repos/{self.repo}".lower()
         lowered = path.lower()
@@ -559,16 +573,24 @@ class ScopedClient:
             raise DfxAppError("approval_forgery")
 
     def request(
-        self, method: str, path: str, *, json: Any = None, params: Mapping[str, str | int] | None = None
+        self,
+        method: str,
+        path: str,
+        *,
+        json: Any = None,
+        params: Mapping[str, str | int] | None = None,
+        etag: str | None = None,
     ) -> Answer:
-        """One REST request below the client's repository (module docstring)."""
+        """One REST request below the client's repository (module docstring); `etag` makes a `GET` conditional
+        (`If-None-Match`; GitHub's `304` counts against no budget)."""
         method = method.upper()
         if method not in METHODS:
             raise DfxAppError("path_refused")
         rest = self._rest_path(path)
         if method != "GET":
             self._check_write(method, rest, json)
-        return self._sent(method, path, json=json, params=params)
+            etag = None
+        return self._sent(method, path, json=json, params=params, etag=etag)
 
     def graphql(self, query: str, variables: Mapping[str, Any] | None = None) -> Answer:
         """One GraphQL request, only for an operation that allows it, and a mutation only from `MUTATIONS` of its
@@ -586,14 +608,27 @@ class ScopedClient:
         return self._sent("POST", "/graphql", json={"query": query, "variables": found})
 
     def _sent(
-        self, method: str, path: str, *, json: Any = None, params: Mapping[str, str | int] | None = None
+        self,
+        method: str,
+        path: str,
+        *,
+        json: Any = None,
+        params: Mapping[str, str | int] | None = None,
+        etag: str | None = None,
     ) -> Answer:
         provider = self._provider
         token = provider._token(self._key, self.repo, self.operation.permissions)
-        status, _headers, body = provider._send(method, path, f"Bearer {token}", json=json, params=params)
+        status, headers, body = provider._send(method, path, f"Bearer {token}", json=json, params=params, etag=etag)
         del token
         if status == 401:
             provider._drop(self._key)
             raise DfxAppError("unauthorized", status)
         data = _json(body) if body.strip() else None
-        return Answer(status, data, _rest_message(body) if status >= 400 else None)
+        return Answer(
+            status,
+            data,
+            _rest_message(body) if status >= 400 else None,
+            json=data is not None or body.strip() == b"null",
+            etag=headers.get("etag") or "",
+            link=headers.get("link") or "",
+        )
