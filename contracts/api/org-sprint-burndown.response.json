@@ -1,0 +1,167 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-sprint-burndown.response.json",
+  "title": "GET /v1/orgs/{org}/sprints/{sprint}/reports/burndown response",
+  "description": "The burndown of the sprint.",
+  "type": "object",
+  "properties": {
+    "report": {
+      "description": "The burndown of the sprint over the tasks of the workgroups the caller reads; days, from and to are empty and null for a sprint without days.",
+      "type": "object",
+      "properties": {
+        "sprint_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "state": {
+          "$ref": "../common.json#/$defs/sprint_state"
+        },
+        "unit": {
+          "type": "string",
+          "enum": [
+            "points",
+            "time",
+            "tasks"
+          ],
+          "description": "the unit of the sprint's board"
+        },
+        "days": {
+          "type": "array",
+          "maxItems": 92,
+          "items": {
+            "type": "object",
+            "properties": {
+              "day": {
+                "$ref": "../common.json#/$defs/work_day"
+              },
+              "remaining": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "the estimate of the tasks of the sprint that are not done"
+              },
+              "ideal": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "the committed estimate falling evenly to nothing at the last day, null before the sprint was started"
+              }
+            },
+            "required": [
+              "day",
+              "remaining",
+              "ideal"
+            ],
+            "additionalProperties": false
+          },
+          "description": "the days of the page in order; a value is the state at the end of the day, null for a day that has not begun"
+        },
+        "figures": {
+          "type": "object",
+          "properties": {
+            "committed": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the estimate the sprint held at its start, null for a planned sprint"
+            },
+            "completed": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991,
+              "description": "the estimate of the done tasks: at the completion for a closed sprint, else now"
+            },
+            "remaining": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991,
+              "description": "the estimate of the tasks not done, now"
+            }
+          },
+          "required": [
+            "committed",
+            "completed",
+            "remaining"
+          ],
+          "additionalProperties": false
+        },
+        "from": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/work_day"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "to": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/work_day"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "next_from": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/work_day"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the first day of the next page, null at the sprint's last day"
+        },
+        "projected_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the time the projection last reached the head of the audit chain, null before"
+        }
+      },
+      "required": [
+        "sprint_id",
+        "state",
+        "unit",
+        "days",
+        "figures",
+        "from",
+        "to",
+        "next_from",
+        "projected_at"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "report"
+  ],
+  "additionalProperties": false
+}

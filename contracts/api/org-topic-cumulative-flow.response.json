@@ -1,0 +1,104 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-topic-cumulative-flow.response.json",
+  "title": "GET /v1/orgs/{org}/topics/{topic}/reports/cumulative-flow response",
+  "description": "The cumulative flow of the topic.",
+  "type": "object",
+  "properties": {
+    "report": {
+      "description": "Over the tasks of the workgroups the caller reads.",
+      "type": "object",
+      "properties": {
+        "topic_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "days": {
+          "type": "array",
+          "maxItems": 92,
+          "items": {
+            "type": "object",
+            "properties": {
+              "day": {
+                "$ref": "../common.json#/$defs/work_day"
+              },
+              "bands": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "category": {
+                          "$ref": "../common.json#/$defs/task_status"
+                        },
+                        "status_id": {
+                          "anyOf": [
+                            {
+                              "$ref": "../common.json#/$defs/uuid"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "count": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "category",
+                        "status_id",
+                        "count"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "the number of tasks per status at the end of the day, the same bands on every day of the page; null for a day that has not begun"
+              }
+            },
+            "required": [
+              "day",
+              "bands"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "from": {
+          "$ref": "../common.json#/$defs/work_day"
+        },
+        "to": {
+          "$ref": "../common.json#/$defs/work_day"
+        },
+        "projected_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the time the projection last reached the head of the audit chain, null before"
+        }
+      },
+      "required": [
+        "topic_id",
+        "days",
+        "from",
+        "to",
+        "projected_at"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "report"
+  ],
+  "additionalProperties": false
+}

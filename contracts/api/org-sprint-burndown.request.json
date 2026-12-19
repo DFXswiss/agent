@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-sprint-burndown.request.json",
+  "title": "GET /v1/orgs/{org}/sprints/{sprint}/reports/burndown request",
+  "description": "Query of GET /v1/orgs/{org}/sprints/{sprint}/reports/burndown (03-api.md section 4.6.15, ADR-906 section 7): tz, the reader's time zone; from, the first day of the page.",
+  "type": "object",
+  "properties": {
+    "tz": {
+      "type": "string",
+      "pattern": "^(UTC|(Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pacific|Etc)(/[A-Za-z0-9_+-]{1,32}){1,2})$",
+      "description": "query parameter text: the reader's time zone - UTC, or the name of a zone of a region of the zone database (Europe/Zurich, Etc/GMT+2); beyond this pattern the hub checks that the zone database lists the name (400 request_invalid /tz otherwise); the days of the report are the days of this zone, UTC without it (ADR-906 section 12, invariant 15)"
+    },
+    "from": {
+      "type": "string",
+      "pattern": "^(19[0-9]{2}|2[0-9]{3})-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$",
+      "description": "query parameter text: the first day of the page, a day of the sprint (400 request_invalid /from for another day, a malformed one and any day of a sprint without days); by default the sprint's first day"
+    }
+  },
+  "additionalProperties": false
+}
