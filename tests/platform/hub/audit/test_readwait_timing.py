@@ -26,7 +26,7 @@ from agent_hub.audit.chain import AuditRow, append_audits
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from tests.platform.hub import statement_budget
-from tests.platform.hub.audit_api.test_verify_timing import _CHAIN
+from tests.platform.hub.audit_api.test_verify_timing import _CHAIN, assert_bounded_status_plan
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
 from tests.platform.hub.quiet import quiet
 
@@ -116,6 +116,9 @@ def test_a_pass_of_the_waiting_reads_holds_the_audit_lock_below_100_ms(seeded: P
             plan = _plan(connection, query, params)
             assert "Seq Scan" not in plan, (name, plan)
             assert "audit_read_wait_open" in plan or "Index Cond: (chained_seq IS NULL)" in plan, (name, plan)
+            if name == "_STATUS":
+                # the bound holds only in `id` order through the partial index, with no sort of every waiting row
+                assert_bounded_status_plan(plan)
             figures[name] = _slowest(partial(_rows, connection, query, params))
         assert readwait.status(connection)["waiting"] == WAITING
         found = [int(row[0]) for row in connection.execute(readwait._OPEN, every).fetchall()]

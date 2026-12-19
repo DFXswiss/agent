@@ -94,6 +94,15 @@ def _chain(watch: Watch) -> int:
     return head + ROWS
 
 
+def assert_bounded_status_plan(plan: str) -> None:
+    """`readwait._STATUS` reads its at most `STATUS_LIMIT` + 1 waiting rows in `id` order through the partial index
+    `audit_read_wait_open` and stops at the limit: no sort of every waiting row, so its work does not grow with the
+    backlog (`readwait.status`)."""
+    assert "audit_read_wait_open" in plan, plan
+    assert "Sort" not in plan, plan
+    assert "Limit" in plan, plan
+
+
 def _slowest(call: Callable[[], object]) -> float:
     """The slowest of `TRIES` calls, each measured on its own (ADR-1191 section 2: every single call, no percentile)."""
     slowest = 0.0
@@ -135,6 +144,11 @@ def test_the_verification_answers_within_100_ms_at_production_length(
             for row in connection.execute("EXPLAIN SELECT seq, hash FROM hub.audit ORDER BY seq DESC LIMIT 1")
         )
     assert "Index Scan Backward using audit_pkey" in plan, plan
+    with watch.hub.pool.connection() as connection:
+        status_plan = "\n".join(
+            str(row[0]) for row in connection.execute(f"EXPLAIN {readwait._STATUS}", (readwait.STATUS_LIMIT + 1,))
+        )
+    assert_bounded_status_plan(status_plan)  # with five times the bound waiting
     signer = watch.hub.config.signer()
     path = f"/v1/orgs/{watch.mine.id}/audit/verify"
     body = _ok(watch.admin.browser.get(path))
