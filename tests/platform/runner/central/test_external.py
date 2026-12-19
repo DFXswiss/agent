@@ -790,6 +790,11 @@ def test_the_fields_of_a_mount_spec() -> None:
         f"FROM rust{PIN}\nRUN env --split-string=cargo build\n",
         f"FROM rust{PIN}\nRUN env -Scargo build\n",
         f"FROM rust{PIN}\nRUN env --split-string=cargo build --locked\n",
+        # Review 1 of #1798 at 8ffab58a: cargo glued into an option word of a wrapper
+        f"FROM rust{PIN}\nRUN env -vScargo build\n",
+        f"FROM rust{PIN}\nRUN env -Scargo\\\\_build\n",  # env -S reads `\_` as a blank
+        f"FROM rust{PIN}\nRUN su -ccargo\\ build\n",
+        f"FROM rust{PIN}\nRUN env -iScargo build\n",
     ],
 )
 def test_an_unlocked_cargo_build_of_the_exec_form_is_refused(text: str) -> None:
@@ -909,6 +914,7 @@ def test_json_nested_too_deep_is_refused_or_passes_but_never_raises(form: str, d
         '["cargo", "build", "--locked", "--release"]',
         "cargo build --locked --release | tee build.log",
         "cargo build --out=build --locked",
+        "cargo build --locked --target-dir=/x/cargo-target",  # an option word with cargo in a proven build
         'echo "$HOME" > /tmp/x && cargo build --frozen --release',  # quotes and expansions elsewhere are no matter
     ],
 )
@@ -936,6 +942,7 @@ def test_a_cargo_command_without_a_build_passes() -> None:
         "cargo test --no-run --locked --target-dir=build",
         "cargo doc --no-deps --locked --target-dir build.docs",
         "cargo fetch --locked && cargo metadata --format-version=1 --manifest-path=b.toml",
+        "apk add --virtual .cargo-deps cargo",  # cargo in a word that is no option
     ],
 )
 def test_paths_through_a_cargo_directory_are_no_cargo_build(command: str) -> None:

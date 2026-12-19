@@ -2911,7 +2911,7 @@ GitHub Actions stays off (D-2 (e)); the DEV and STG hosts of a product repositor
      A `RUN --mount` spec is read as BuildKit's CSV (`csvvalue`, quoted fields, its keys in any case), and one BuildKit could not read is refused (`build_conf_invalid`).
      A cargo build (a command with the word `cargo` and later `build`, `install` or `b`; commands end at `&&`, `||`, `;`, `|`, `&` and a newline) must prove its lock literally (#1771).
      Its command is plain words - letters, digits, blanks and `-_./=:,+@%^~`, no quote, `$`, redirection, backtick, glob or comment - of the form `[NAME=value ...] cargo [options] build|install|b ... --locked|--frozen ...`; the exec form takes the same words from its JSON array (read after Go's leading Unicode space, as BuildKit's `parseJSON` does).
-     Anything else, also a shell or another program running cargo and an expansion such as `-j $(nproc)`, is refused as `cargo_unlocked` (#1771).
+     Anything else, also a shell or another program running cargo and an expansion such as `-j $(nproc)`, is refused as `cargo_unlocked` (#1771); an option word holding `cargo` (`env -Scargo build`) names cargo run by a wrapper (#1798).
      It fetches the source at `COMMIT` anonymously and checks the checked-out commit (`agent_runner.central.external`).
    - The build VM runs `agent_runner.ci.build.external_command`: `--file recipe/Dockerfile` on the context `source`, `--platform linux/arm64`, the labels `org.opencontainers.image.source`, `.version` and `.revision` (`REPO`, `TAG`, `COMMIT`), then an SPDX SBOM with `syft` and a scan of it with `grype`, both pinned by version and SHA-256.
      Put into the OCI archive as blobs named by the index's annotations; the VM gets no credential.

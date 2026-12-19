@@ -520,9 +520,13 @@ def locked_literally(words: list[str]) -> bool:
 def cargo_build(command: str) -> bool:
     """One command is a cargo build (`CARGO_BUILD_RE`), found in linear time: the first word `cargo`, then one search
     for the subcommand after it - never a scan to the end from every `cargo` (Review 2 of #1771: a lazy `cargo.*?build`
-    took 56 s on a Dockerfile of `cargo ` words in the executor's event loop)."""
+    took 56 s on a Dockerfile of `cargo ` words in the executor's event loop). A word that starts with `-` and holds
+    `cargo` names cargo as well, no build word needed (Review 1 of #1798 at 8ffab58a: `env -vScargo build`, `su
+    -ccargo\\ build`): a wrapper may run it, and such a command never proves its lock literally (fail closed)."""
     found = CARGO_RE.search(command)
-    return found is not None and CARGO_BUILD_RE.search(command, found.end()) is not None
+    if found is not None and CARGO_BUILD_RE.search(command, found.end()) is not None:
+        return True
+    return any(word.startswith("-") and "cargo" in word for word in command.split())
 
 
 def exec_words(arguments: str) -> list[str] | None:
