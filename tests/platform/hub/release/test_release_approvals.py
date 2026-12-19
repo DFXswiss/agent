@@ -322,6 +322,10 @@ def test_an_expired_or_stale_request_is_void_and_never_counts_again(checkpoints:
     status, body = approve(checkpoints, writer, device, second, release, seq=seq, proposal_sig=signed)
     assert (status, body["detail"]) == (409, {"reason": "stale_base"})
     assert desk.rows("SELECT state, reason FROM hub.release_request") == [("void", "stale_base")]
+    listed = checkpoints.scene.reader.browser.get(
+        path(checkpoints), params={"repo": "DFXswiss/agent", "number": NUMBER}
+    )
+    assert listed.json()["requests"][0]["reason"] == "stale_base"
     facts(checkpoints)  # main back: the void request never counts again
     status, body = approve(checkpoints, writer, device, second, release, seq=seq, proposal_sig=signed)
     assert (status, body["detail"]) == (409, {"reason": "request_void"})

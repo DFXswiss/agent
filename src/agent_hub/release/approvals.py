@@ -150,23 +150,46 @@ def _views(connection: Connection, rows: list[tuple[Any, ...]]) -> list[dict[str
         return []
     found: dict[UUID, list[dict[str, Any]]] = {cast(UUID, row[0]): [] for row in rows}
     counting: dict[UUID, int] = dict.fromkeys(found, 0)
+    lapsed: dict[UUID, str | None] = dict.fromkeys(found)
     for release, fingerprint, person, at, _signature, active in connection.execute(
         _APPROVALS, (list(found),)
     ).fetchall():
         found[release].append({"fingerprint": fingerprint, "person_id": str(person), "at": format_time(at)})
-        counting[release] += int(_counts(fingerprint, active))
+        counted = _counts(fingerprint, active)
+        counting[release] += int(counted)
+        if not counted and lapsed[release] is None:
+            lapsed[release] = KEY_RETIRED if not active else KEY_NOT_ALLOWLISTED
     merges = _merge_views(connection, [row[7] for row in rows if row[7] is not None])
-    return [
-        {
-            "request_id": row[1],
-            "pull": int(row[4]),
-            "approvals": found[row[0]],
-            "count": counting[row[0]],
-            "state": row[5],
-            "merge_request": None if row[7] is None else merges.get(row[7]),
-        }
-        for row in rows
-    ]
+    views = []
+    for row in rows:
+        merge = None if row[7] is None else merges.get(row[7])
+        views.append(
+            {
+                "request_id": row[1],
+                "pull": int(row[4]),
+                "approvals": found[row[0]],
+                "count": counting[row[0]],
+                "state": row[5],
+                "reason": _reason(row, merge, lapsed[row[0]]),
+                "merge_request": merge,
+            }
+        )
+    return views
+
+
+KEY_NOT_ALLOWLISTED = "key_not_allowlisted"
+KEY_RETIRED = "key_retired"
+
+
+def _reason(row: tuple[Any, ...], merge: dict[str, Any] | None, lapsed: str | None) -> str | None:
+    """Why the request does not go on as it stands, a lower-case code, None while nothing holds it: a void request's
+    reason (`stale_head`, `expired`, ...); a refused merge request's reason (`release_unapproved`,
+    `release_untrusted`, ...); else why a stored approval no longer counts (`key_not_allowlisted`, `key_retired`)."""
+    if row[5] == "void":
+        return cast(str, row[6])
+    if merge is not None and merge["state"] in ("refused", "failed") and merge["reason"]:
+        return str(merge["reason"])
+    return lapsed
 
 
 def list_requests(connection: Connection, user: UUID, wg: UUID, *, repo: str, number: int) -> dict[str, Any]:

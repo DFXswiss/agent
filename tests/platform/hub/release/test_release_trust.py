@@ -263,6 +263,11 @@ def test_a_change_of_the_trust_after_2_of_2_refuses_right_before_the_write(
     writer, states = _run(checkpoints)
     assert writer.calls == []
     assert states == [("refused", reason)]
+    listed = checkpoints.scene.reader.browser.get(
+        f"/v1/workgroups/{checkpoints.scene.wg}/release-approvals", params={"repo": "DFXswiss/agent", "number": 1830}
+    ).json()["requests"][0]
+    assert listed["reason"] == reason  # the refused merge request's reason
+    assert listed["count"] <= len(listed["approvals"])
 
 
 def test_the_unchanged_trust_writes_exactly_the_head(checkpoints: Checkpoints) -> None:
@@ -319,6 +324,7 @@ def test_a_first_approval_that_stopped_counting_orders_nothing_and_another_key_s
     )
     assert (status, body["state"], body["count"], body["merge_request"]) == (200, "open", 1, None)
     assert len(body["approvals"]) == 2  # both stored (E-66), one counts
+    assert body["reason"] == ("key_not_allowlisted" if change == "withdrawn" else "key_retired")
     assert _merge_count(checkpoints) == 0
     retried = approve(checkpoints, writer, device, keys[1], release, seq=seq, proposal_sig=signed, signature=signature)
     assert retried == (200, body)  # the retry: the stored state, nothing ordered
@@ -326,3 +332,4 @@ def test_a_first_approval_that_stopped_counting_orders_nothing_and_another_key_s
     status, ordered = approve(checkpoints, writer, device, keys[2], release, seq=seq, proposal_sig=signed)
     assert (status, ordered["state"], ordered["count"]) == (200, "ordered", 2)
     assert _merge_count(checkpoints) == 1
+    assert ordered["reason"] == ("key_not_allowlisted" if change == "withdrawn" else "key_retired")  # still shown
