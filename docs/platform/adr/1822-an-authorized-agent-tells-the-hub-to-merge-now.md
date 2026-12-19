@@ -28,7 +28,9 @@ A refused request named only its first reason.
 - `agent-platform pr merge <pull> [--wg <wg>] [--wait <s>]` reads the pull request as the hub keeps it (ADR-1137), takes its workgroup from `--wg` or from the task the hub links to it, asks the hub for exactly its head into exactly its base (the route of ADR-1660 section 2, no second door), follows the request until it ended or `--wait` seconds passed (default 600, at most 3600, 0: do not wait), and answers `outcome` `merged` with `merge_sha`, `blocked` with `blockers`, or `pending`, plus `lines`: one line per blocker.
 - `pr merge --all --repo <owner>/<name>` does the same for every open pull request of the repository the hub keeps and reports `merged`, `blocked` and `pending` per pull request.
 - A pull request into `staging` or `main` is never asked (`release_pull`); a release stays `merge request --release` under a release grant.
-- A failure of one pull request - its task cannot be read (`task_unreadable`), or the hub did not answer its request as expected (the error's code) - is that pull request's blocker line; the others go on, and a request the follow could not read again stays `pending` with its ID.
+- A failure of one pull request is that pull request's line; the others go on.
+  A task that cannot be read is `blocked` (`task_unreadable`, nothing was asked).
+  A request the hub did not answer as expected may have reached it: the tool follows the pull request's live request from the workgroup's list, and without one answers `unclear` with the error's code and how to check (`merge list`, `merge show --follow`), never `blocked`; a request the follow could not read again stays `pending` with its ID.
 - The tool's sentences of the codes the hub explains as well are the hub's, word for word (`prmerge.LOCAL_TEXTS`, kept equal by `tests/platform/test_merge_blocker_texts.py`, since the tool cannot import the hub).
   A draft and an ended pull request are reported from the hub's row without a request.
 - A live request of the same pull request (`duplicate`) is followed instead of asked again.

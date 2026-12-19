@@ -16,9 +16,11 @@ that base (`POST /v1/workgroups/{wg}/merge-requests`, ADR-1660 section 2), follo
   A refused request names every failing rule (`blockers`, ADR-1822); the tool prints them as the hub sent them.
 - **Never a release.** `pr merge` never asks for `staging` or `main`: a pull request into a release base is reported
   as blocked (`release_pull`) without a request; a release stays `merge request --release` under a release grant.
-- **One failure, one line.** A pull request whose task cannot be read (`task_unreadable`) or whose request the hub did
-  not answer as expected (the error's code) is blocked on its own line; the other pull requests go on, and a request
-  that the follow could not read again stays `pending` with its ID.
+- **One failure, one line.** A pull request whose task cannot be read (`task_unreadable`) is blocked on its own line
+  (nothing was asked). When the hub did not answer a request as expected, the call may have reached it: the tool looks
+  for the pull request's live request in the workgroup's list and follows it; without one the outcome is `unclear`
+  with the error's code and how to check, never `blocked`. The other pull requests go on, and a request the follow
+  could not read again stays `pending` with its ID, one it read out of form is `unclear` with its ID.
 - **Reuse.** The route, the switch check (`mergerequests.command`), the request's form (`mergerequests.request_of`)
   and list (`merge_list`) are those of `merge request` and `merge show`; `pr merge` adds the one step from an order to
   the answer: it takes base, head and workgroup from the hub instead of the person, and follows several requests.
@@ -77,8 +79,12 @@ LOCAL_TEXTS = {
 }
 """One sentence per blocker the tool reports before a request exists: a fact of the hub's row, or the hub's refusal of
 the request (ADR-1660 section 2). A refused request brings its own lines (`blockers`)."""
-UNANSWERED = "The hub did not answer this request as expected; nothing was asked for it, or ask again."
-"""The text of a request whose call failed (`unanswered`, with the error's code): the other pull requests go on."""
+UNANSWERED = (
+    "The hub did not answer as expected, so whether it holds a merge request is unknown and it may still merge:"
+    " check with merge list --wg <wg_id> or merge show <request_id> --follow before asking again."
+)
+"""The text of an `unclear` outcome (with the error's code): a request may exist (the call may have reached the hub),
+so it is never reported `blocked`; the other pull requests go on."""
 
 
 def _blocker(code: str, text: str | None = None) -> dict[str, str]:
@@ -247,8 +253,27 @@ def _run(account: Account, places: _Places, items: list[tuple[str, dict[str, Any
             try:
                 results[ref] = _settled(ref, wg, request)
             except PlatformError as error:
-                results[ref] = _blocked(ref, [_blocker(_failure(error), UNANSWERED)], wg_id=wg, request_id=ident)
+                results[ref] = _unclear(ref, wg, error, request_id=ident)
     return [{**result, "lines": lines_of(result)} for result in results.values()]
+
+
+def _unclear(ref: str, wg: str, error: PlatformError, **fields: Any) -> dict[str, Any]:
+    """A pull request whose request may exist but whose state is unknown (module docstring): never `blocked`."""
+    return {**_blocked(ref, [_blocker(_failure(error), UNANSWERED)], wg_id=wg, **fields), "outcome": "unclear"}
+
+
+def _recovered(
+    account: Account, wg: str, ref: str, row: dict[str, Any], error: PlatformError
+) -> tuple[dict[str, Any], str | None]:
+    """After a call whose answer did not come as expected: the pull request's live request in the workgroup's list,
+    followed like any other, else `unclear` (the request may exist or may have ended meanwhile)."""
+    try:
+        live = _live(account, wg, str(row["repo"]), int(row["number"]))
+    except PlatformError:
+        live = None
+    if live is None:
+        return _unclear(ref, wg, error), None
+    return _settled(ref, wg, live), str(live["id"])
 
 
 def _one(account: Account, places: _Places, ref: str, row: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
@@ -269,7 +294,7 @@ def _one(account: Account, places: _Places, ref: str, row: dict[str, Any]) -> tu
             return asked, None
         settled = _settled(ref, wg, asked["request"])
     except PlatformError as error:
-        return _blocked(ref, [_blocker(_failure(error), UNANSWERED)], wg_id=wg), None
+        return _recovered(account, wg, ref, row, error)
     live = asked["request"]["state"] in mergerequests.LIVE
     return settled, str(asked["request"]["id"]) if live else None
 
@@ -326,7 +351,8 @@ def pr_merge_all(account: Account, repo: str, *, wg: str | None, wait: int | Non
     rows = sorted(_open_rows(account, org, repo), key=lambda item: int(item.get("number", 0)))
     items = [(f"{repo.lower()}#{int(item['number'])}", item) for item in rows]
     results = _run(account, _Places(account, wg), items, seconds)
-    groups = {name: [r for r in results if r["outcome"] == name] for name in ("merged", "blocked", "pending")}
+    names = ("merged", "blocked", "pending", "unclear")
+    groups = {name: [r for r in results if r["outcome"] == name] for name in names}
     others = [r for r in results if r["outcome"] not in groups]
     return {
         "repo": repo.lower(),

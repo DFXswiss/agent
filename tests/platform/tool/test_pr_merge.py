@@ -230,7 +230,9 @@ def test_one_task_is_read_once_and_an_unreadable_task_blocks_only_its_pull_reque
     assert reads == [f"/v1/tasks/{task}", f"/v1/tasks/{hidden}"]
 
 
-def test_a_request_the_hub_answers_out_of_form_blocks_only_its_pull_request(tool: Tool, scene: Scene) -> None:
+def test_a_request_the_hub_answered_out_of_form_is_found_and_followed(tool: Tool, scene: Scene) -> None:
+    """The POST reached the hub, which queued the request, but its answer was out of form: the tool finds the live
+    request in the workgroup's list and follows it - it is never reported `blocked`."""
     scene.keep(row(1))
     scene.keep(row(2))
     asked = scene.ask
@@ -240,32 +242,43 @@ def test_a_request_the_hub_answers_out_of_form_blocks_only_its_pull_request(tool
         return (status, {**made, "head_sha": "b" * 40}) if made["number"] == 1 else (status, made)
 
     scene.hub.hooks[("POST", f"/v1/workgroups/{scene.wg}/merge-requests")] = other_head
+    scene.answers[1] = [{}, {"state": "merged", "merge_sha": MERGED}]
     scene.answers[2] = [{"state": "merged", "merge_sha": MERGED}]
     found = tool.run("pr", "merge", "--all", "--repo", REPO, "--wg", scene.wg)[1]
-    [blocked] = found["blocked"]
-    assert (blocked["pull"], blocked["blockers"][0]["text"]) == ("dfxswiss/agent#1", prmerge.UNANSWERED)
-    assert blocked["blockers"][0]["code"] == "response_invalid"
-    assert [r["pull"] for r in found["merged"]] == ["dfxswiss/agent#2"]
+    assert [r["pull"] for r in found["merged"]] == ["dfxswiss/agent#1", "dfxswiss/agent#2"]
+    assert found["merged"][0]["request_id"] == scene.requests[0]["id"]
+    assert found["blocked"] == found["unclear"] == []
 
 
-def test_a_call_that_fails_on_the_way_is_a_blocker_line(
-    tool: Tool, scene: Scene, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("list_readable", [True, False])
+def test_a_call_whose_outcome_is_unknown_is_unclear_never_blocked(
+    tool: Tool, scene: Scene, monkeypatch: pytest.MonkeyPatch, list_readable: bool
 ) -> None:
     scene.keep(row())
 
     def unreachable(value: str) -> str:
         raise prmerge.PlatformError("hub_unreachable")
 
+    def unreadable(account: Any, wg: str) -> dict[str, Any]:
+        raise prmerge.PlatformError("hub_unreachable")
+
     monkeypatch.setattr(prmerge, "segment", unreachable)
+    if not list_readable:
+        monkeypatch.setattr(prmerge.mergerequests, "merge_list", unreadable)
     found = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]
+    assert (found["outcome"], found["merge_sha"]) == ("unclear", None)
     assert found["blockers"] == [{"code": "hub_unreachable", "text": prmerge.UNANSWERED}]
+    assert "merge list" in prmerge.UNANSWERED
+    assert "may still merge" in prmerge.UNANSWERED
+    assert found["lines"][0] == f"unclear: {REPO}#42"
     assert prmerge._failure(prmerge.PlatformError("hub_refused", hub_error="Not A Code")) == "unanswered"
 
 
-def test_malformed_blockers_of_a_followed_request_block_only_that_line(tool: Tool, scene: Scene) -> None:
+def test_a_followed_request_read_out_of_form_is_unclear_with_its_id(tool: Tool, scene: Scene) -> None:
     scene.keep(row())
     scene.answers[42] = [{"state": "refused", "blockers": [{"code": "Bad Code", "text": "x"}]}]
     found = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]
+    assert found["outcome"] == "unclear"
     assert found["blockers"] == [{"code": "response_invalid", "text": prmerge.UNANSWERED}]
     assert found["request_id"] == scene.requests[0]["id"]
 
@@ -374,7 +387,7 @@ def test_all_ready_pull_requests_of_a_repository(tool: Tool, scene: Scene) -> No
         ("dfxswiss/agent#3", ["draft"]),
         ("dfxswiss/agent#4", ["release_pull"]),
     ]
-    assert found["counts"] == {"merged": 1, "blocked": 3, "pending": 0, "ended": 0}
+    assert found["counts"] == {"merged": 1, "blocked": 3, "pending": 0, "unclear": 0, "ended": 0}
     # only the pull requests that are no draft and no release were asked
     assert sorted(sent["number"] for sent in scene.posted()) == [1, 2]
     assert found["lines"][0] == f"merged: dfxswiss/agent#1 -> {MERGED}"
