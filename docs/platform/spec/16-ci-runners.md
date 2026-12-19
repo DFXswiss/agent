@@ -2913,6 +2913,7 @@ GitHub Actions stays off (D-2 (e)); the DEV and STG hosts of a product repositor
      Its `--locked` counts only as a word of that command: commands end at `&&`, `||`, `;`, `|`, `&` and a newline outside quotes, and a shell comment is dropped (#1771).
      When a command runs a shell (`sh`, `bash`, `ash`, `dash`, `zsh`, `ksh`, `mksh`, by any path or after other words such as `env`) with a `c` option, every later word is checked as a script of its own and the words before the option as one text (#1771).
      A cargo build whose words cannot be read (quotes that do not close, bash's `$'...'`) is refused as unlocked (#1771).
+     Its `--locked` must stand before any redirection or expansion of the command (a word with `<`, `>`, a backtick, `$(` or `${`), or it counts for nothing (#1771).
      It fetches the source at `COMMIT` anonymously and checks the checked-out commit (`agent_runner.central.external`).
    - The build VM runs `agent_runner.ci.build.external_command`: `--file recipe/Dockerfile` on the context `source`, `--platform linux/arm64`, the labels `org.opencontainers.image.source`, `.version` and `.revision` (`REPO`, `TAG`, `COMMIT`), then an SPDX SBOM with `syft` and a scan of it with `grype`, both pinned by version and SHA-256.
      Put into the OCI archive as blobs named by the index's annotations; the VM gets no credential.

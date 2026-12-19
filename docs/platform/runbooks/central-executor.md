@@ -369,6 +369,7 @@ agent-hub platform build-rule --key-file <root key file> --hub <hub> --label <la
   `cargo_unlocked` holds for a `RUN` of the exec form (`RUN ["cargo", "build"]`, also after a leading Unicode space) and for every command with the word `cargo` and later `build`, `install` or `b`, also after global options such as `cargo -q build`.
   The `--locked` must be a word of that command: commands end at `&&`, `||`, `;`, `|`, `&` and a newline outside quotes, a comment counts for nothing, and when a command runs a shell (`sh`, `bash`, `ash`, `dash`, `zsh`, `ksh`, `mksh`, by any path or after `env` and the like) with a `c` option, every word before and after that option is checked.
   A cargo build whose words cannot be read - quotes that do not close, or bash's `$'...'` - is `cargo_unlocked` as well.
+  The `--locked` must stand before any redirection or expansion of its command (a word with `<`, `>`, a backtick, `$(` or `${`).
   The frontend is found as BuildKit v0.29.0 finds it: after a BOM and a `#!` line, a `#` or `//` syntax directive, or the `syntax` of a JSON document; a JSON document or a Dockerfile without `FROM` is `build_conf_invalid`.
   It also refuses with `source_tag_missing`, `source_tag_moved` (the tag no longer names `COMMIT` on the source remote), `source_commit_mismatch`.
 - Every step first reads the socket (section 9a) and refuses before anything else without its answer: `credential_socket_unavailable`, `credential_socket_invalid`, `credential_missing`.
