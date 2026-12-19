@@ -14,7 +14,9 @@
 --   current, with the keys of the sealed names that read sent (`names`, `<record>: <key>`, as `summary.checked` takes
 --   them: the hub matches a token file to the record of its name by them, ADR-091 section 3e) and when the job handled
 --   it (`handled_at`); the job computes the asks whose `handled_at` is missing or older than `asked_at`, and a handled
---   ask keeps no key (`names` is empty again): the keys stay only while the job needs them.
+--   ask keeps no key (`names` is empty again): the keys stay only while the job needs them. An ask whose computation
+--   failed counts its failures since its last course (`failures`, `failed_at`) and waits before the next try, longer
+--   with each failure; the asks that did not fail come first.
 --
 -- Neither table keeps a copy of what it overwrites: the course is derived again from the samples, and an ask is passing
 -- (both `EXEMPT` in `agent_hub.storage.history`). Every change is additive: the previous hub code starts on this schema
@@ -40,10 +42,12 @@ CREATE TABLE hub.subscription_course_ask (
   names      jsonb       NOT NULL CHECK (jsonb_typeof(names) = 'object'),
   asked_at   timestamptz NOT NULL,
   handled_at timestamptz,
+  failed_at  timestamptz,
+  failures   integer     NOT NULL DEFAULT 0 CHECK (failures >= 0),
   PRIMARY KEY (user_id, range_id)
 );
--- the asks the job has not handled since they were made (`course.DUE`), oldest first
-CREATE INDEX subscription_course_ask_due ON hub.subscription_course_ask (asked_at)
+-- the asks the job has not handled since they were made (`course.DUE`): the ones that did not fail first, oldest first
+CREATE INDEX subscription_course_ask_due ON hub.subscription_course_ask (failures, asked_at)
   WHERE handled_at IS NULL OR handled_at < asked_at;
 
 REVOKE ALL ON hub.subscription_course FROM PUBLIC;

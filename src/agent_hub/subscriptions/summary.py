@@ -1233,13 +1233,17 @@ def _read_order(sample: FileSample) -> tuple[int, int]:
     return (-1 if read is None else read, sample.at)
 
 
-def _file_samples(per_org: Iterable[list[dict[str, Any]]], since: int, step: int) -> dict[str, list[FileSample]]:
-    """Per label the newest sample of each step of the granted organizations, oldest first."""
+def _file_samples(
+    per_org: Iterable[list[dict[str, Any]]], since: int, step: int, pace: Callable[[], None] = lambda: None
+) -> dict[str, list[FileSample]]:
+    """Per label the newest sample of each step of the granted organizations, oldest first; `pace` is called before
+    every sample (`course_charts`)."""
     newest: dict[str, dict[int, FileSample]] = {}
     for items in per_org:
         for item in items:
             steps = newest.setdefault(item["label"], {})
             for value in item["samples"]:
+                pace()
                 later = sorted(
                     ((ms_of(parse_time(found["from"])), found["entry"]) for found in value.get("later", [])),
                     key=lambda pair: pair[0],
@@ -1625,8 +1629,8 @@ def course_of(
 ) -> Course:
     """The samples of the course, built from the database's rows: of the records (`history.record_rows`) and per
     granted organization of its token files (`history.label_rows`); `pace` as `course_charts`."""
-    per_org = (history.operator_grouped(rows, span.until) for rows in files)
-    return Course(_record_rows(records, pace), _file_samples(per_org, ms_of(span.since), span.step * 1000))
+    per_org = (history.operator_grouped(rows, span.until, pace) for rows in files)
+    return Course(_record_rows(records, pace), _file_samples(per_org, ms_of(span.since), span.step * 1000, pace))
 
 
 @dataclass(frozen=True)

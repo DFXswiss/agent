@@ -2459,6 +2459,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("names", J),
         ("asked_at", TS),
         ("handled_at", TS),
+        ("failed_at", TS),
+        ("failures", INT),
     ],
     "dfx_issuer": [("device_id", U), ("announced_at", TS)],
     "dfx_key": [
@@ -3608,7 +3610,7 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("subscription_sample", "(bucket)"),
         ("operator_sample", "(bucket)"),
         # the asks for the stored course the job has not handled (migration 20261219054002_subscription_course)
-        ("subscription_course_ask", "(asked_at) WHERE ((handled_at IS NULL) OR (handled_at < asked_at))"),
+        ("subscription_course_ask", "(failures, asked_at) WHERE ((handled_at IS NULL) OR (handled_at < asked_at))"),
         ("credential", "(owner_id, updated_at DESC, id DESC) WHERE (kind = 'mailbox'::text)"),  # KOR-74, migration 0040
         ("mailbox_use", "USING gin (wgs)"),
         # the held sends of a user, both subjects (ADR-904 decision 8, migration 20261212090949_hold_subjects)

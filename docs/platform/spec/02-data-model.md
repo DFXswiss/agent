@@ -1501,7 +1501,7 @@ board).
   - Notes: the stored course of the chart "net free" per user and range of the page (SUB-COURSE, hub migration 20261219054002_subscription_course, ADR-091 §3c as amended 2026-12-19): the window it covers, the time it was computed at (`as_of` of `GET /v1/me/subscriptions/summary`), the digest of the rows it was computed from and the chart of each variant;
     computed by the job `subscriptions.courses` from `subscription_sample` and `operator_sample` and replaced by its next computation (class `3c`, §2.10), never exported (derived)
 - Table: `subscription_course_ask`
-  - Columns: (`user_id`, `range_id`) PK, `names` jsonb (`<record>: <key>`), `asked_at`, `handled_at`; index (`asked_at`) where `handled_at` is null or older than `asked_at`
+  - Columns: (`user_id`, `range_id`) PK, `names` jsonb (`<record>: <key>`), `asked_at`, `handled_at`, `failed_at`, `failures` (≥ 0, the failures of its computation since its last course); index (`failures`, `asked_at`) where `handled_at` is null or older than `asked_at`
   - Notes: the newest ask of a read of the summary whose stored course was missing or not current, with the keys of the sealed names it sent (emptied when the job handled it), and when the job handled it (class `cursor`, §2.10; never exported)
 - Table: `dfx_issuer`
   - Columns: `device_id` PK, `announced_at`

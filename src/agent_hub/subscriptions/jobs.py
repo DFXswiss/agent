@@ -11,7 +11,8 @@
   transaction, paced by `Pace` so the requests of the hub's process keep their share of the interpreter) and the stored
   course with the ask marked handled (one short transaction). A pass takes at most
   `ASKS_PER_PASS` asks and starts none after `PASS_SECONDS`; the rest waits for the next pass. An ask whose
-  computation fails is logged and stays due for the next pass; the asks after it are computed.
+  computation fails is logged and stays due, waits before its next try (`course.failed`, longer after each failure)
+  and comes after the asks that did not fail; the asks after it are computed.
 """
 
 from __future__ import annotations
@@ -49,7 +50,7 @@ def courses(context: Any) -> int:
     """One pass (module docstring); the number of courses stored."""
     started = monotonic()
     with transaction(context.pool) as connection:
-        asks = course.due(connection, ASKS_PER_PASS)
+        asks = course.due(connection, ASKS_PER_PASS, context.clock())
         platform = platform_state(connection, context.config.platform_root_key) if asks else None
     done = 0
     for ask in asks:
@@ -58,8 +59,11 @@ def courses(context: Any) -> int:
         try:
             compute(context, ask, platform)
         except Exception:
-            # the ask stays due and is tried again by the next pass; the asks after it are not held up by it
-            LOG.exception("subscriptions.courses: the course of an ask failed; it stays due")
+            # the ask stays due, waits before its next try and comes after the asks that did not fail
+            # (`course.DUE`); the asks after it in this pass are not held up by it
+            LOG.exception("subscriptions.courses: the course of an ask failed; it stays due and waits")
+            with transaction(context.pool) as connection:
+                course.failed(connection, ask, context.clock())
             continue
         done += 1
     return done
@@ -73,10 +77,12 @@ REST_SECONDS = 0.008
 class Pace:
     """The job's computation in the hub's process leaves the interpreter to its requests now and then: after
     `WORK_SECONDS` of work it sleeps `REST_SECONDS`, so a request beside it shares the interpreter with it for at most
-    about a fifth of the time (the course of 200 subscriptions over 90 days is about a second of work). On a work VM
+    about a fifth of the time (the course of 200 subscriptions over 90 days is about a second of work). It paces the
+    reads of the records and the token files, the samples built from them and every step of the course. On a work VM
     with 4 cores, 40 requests of 200 subscriptions beside the course of 90 days of samples every 15 minutes took up to
-    91.4 ms unpaced and up to 75.6 ms paced (mean 29.2 ms), against up to 27.5 ms alone; the rest is the unpaced read
-    of the rows (`summary.rows_of`), as long as one such request."""
+    91.4 ms unpaced and up to 75.6 ms paced (mean 29.2 ms), against up to 27.5 ms alone; with 2 x 30 token files of a
+    granted organization as well up to 77.1 ms paced (mean 30.1 ms), against up to 63.8 ms alone. The rest is the
+    unpaced read of the rows (`summary.rows_of`), as long as one such request."""
 
     def __init__(self, clock: Callable[[], float] = monotonic, sleep: Callable[[float], None] = time.sleep) -> None:
         self.clock = clock
@@ -112,6 +118,7 @@ def compute(context: Any, ask: course.Ask, platform: Any) -> None:
             for label in labels:
                 with connection.transaction():
                     found += history.label_rows(connection, org, label, span)
+                pace()
             files.append(found)
     charts = summary.course_charts_of(rows, records, files, span, now, pace=pace)
     with transaction(context.pool) as connection:

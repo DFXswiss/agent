@@ -380,7 +380,7 @@ def test_a_handled_ask_keeps_no_name_and_a_removed_account_gets_no_course(keys: 
     keys.hub.clock.advance(300)
     _summary(writer, **query)
     with keys.hub.pool.connection() as connection, connection.transaction():
-        [ask] = course.due(connection, 10)
+        [ask] = course.due(connection, 10, keys.hub.clock())
         span = course.window(ask.range, keys.hub.clock())
         charts = {False: course.empty(ask.range, keys.hub.clock()), True: course.empty(ask.range, keys.hub.clock())}
         connection.execute("UPDATE hub.subscription_course_ask SET asked_at = asked_at + interval '1 second'")
@@ -389,7 +389,7 @@ def test_a_handled_ask_keeps_no_name_and_a_removed_account_gets_no_course(keys: 
     # the reader's ask is removed while the job computes its course: nothing is stored
     _summary(reader, range="24h")
     with keys.hub.pool.connection() as connection, connection.transaction():
-        [ask] = [found for found in course.due(connection, 10) if str(found.user) == reader.id]
+        [ask] = [found for found in course.due(connection, 10, keys.hub.clock()) if str(found.user) == reader.id]
         connection.execute("DELETE FROM hub.subscription_course_ask WHERE user_id = %s", (reader.id,))
         course.store(connection, ask, span, computed_at=keys.hub.clock(), rows_digest="0" * 64, charts=charts)
     assert keys.rows("SELECT count(*) FROM hub.subscription_course WHERE user_id = %s", reader.id) == [(0,)]
@@ -398,16 +398,19 @@ def test_a_handled_ask_keeps_no_name_and_a_removed_account_gets_no_course(keys: 
 def test_an_ask_whose_course_fails_stays_due_and_holds_up_no_other(
     keys: Keys, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A computation that fails is logged; its ask stays due for the next pass, and the asks after it are computed in
-    the same pass."""
+    """A computation that fails is logged and the asks after it are computed in the same pass. Its ask stays due but
+    waits `RETRY_SECONDS` before the next try, twice as long after each further failure, and comes after every ask that
+    did not fail; its course forgets the failures."""
     meter = keys.bill.meter
-    writer, reader = meter.scene.writer, meter.scene.reader
+    writer, reader, stranger = meter.scene.writer, meter.scene.reader, meter.scene.stranger
     _summary(writer, range="7d")
     keys.hub.clock.advance(1)
     _summary(reader, range="7d")
     real = jobs.compute
+    tried: list[str] = []
 
     def failing(context: Any, ask: course.Ask, platform: Any) -> None:
+        tried.append(str(ask.user))
         if str(ask.user) == writer.id:
             raise RuntimeError("the database went away")
         real(context, ask, platform)
@@ -416,8 +419,27 @@ def test_an_ask_whose_course_fails_stays_due_and_holds_up_no_other(
     assert jobs.courses(keys.hub) == 1
     assert "the course of an ask failed" in caplog.text
     assert keys.rows("SELECT user_id::text FROM hub.subscription_course") == [(reader.id,)]
+    assert keys.rows("SELECT failures FROM hub.subscription_course_ask WHERE user_id = %s", writer.id) == [(1,)]
+    # within its wait the failed ask is not tried; a newer ask that did not fail is
+    keys.hub.clock.advance(course.RETRY_SECONDS - 1)
+    _summary(stranger, range="7d")
+    tried.clear()
+    assert jobs.courses(keys.hub) == 1
+    assert tried == [stranger.id]
+    # after its wait it is tried again, after the asks that did not fail; the next wait is twice as long
+    keys.hub.clock.advance(1)
+    _summary(reader, range="5h")
+    tried.clear()
+    assert jobs.courses(keys.hub) == 1
+    assert tried == [reader.id, writer.id]
+    keys.hub.clock.advance(2 * course.RETRY_SECONDS - 1)
+    assert jobs.courses(keys.hub) == 0
+    keys.hub.clock.advance(1)
     monkeypatch.undo()
     assert jobs.courses(keys.hub) == 1
+    assert keys.rows("SELECT failures, failed_at FROM hub.subscription_course_ask WHERE user_id = %s", writer.id) == [
+        (0, None)
+    ]
     assert _summary(writer, range="7d").json()["course"]["current"] is True
 
 

@@ -21,9 +21,11 @@ within 100 ms; longer work leaves the request path and its status is shown throu
   current: its window is the one that holds now and its digest that of the rows of this read. A read whose course is
   missing or not current asks the job for it (`ASK`, the keys of the names it sent with it), unless an ask with the
   same keys still waits; so a page that is read again while nothing changed writes nothing.
-- `due(connection, limit)`, `store(connection, ...)`: the asks the job has not handled since they were made (oldest
-  first) and the stored course with the ask marked handled at the time it was computed (an ask made after that time
-  stays due); a handled ask keeps no key of a name, and an ask removed meanwhile (the account's removal) stores
+- `due(connection, limit, now)`, `store(connection, ...)`, `failed(connection, ask, at)`: the asks the job has not
+  handled since they were made (the ones that did not fail first, oldest first; one that failed waits `RETRY_SECONDS`,
+  twice as long after each further failure, at most `RETRY_MAX_SECONDS`), the stored course with the ask marked handled
+  at the time it was computed (an ask made after that time stays due; its failures are forgotten), and a failure of
+  its computation; a handled ask keeps no key of a name, and an ask removed meanwhile (the account's removal) stores
   nothing.
 - `empty(range, now)`: the chart an older client gets for its span while no course is stored: the steps of the window
   without a line (its tool refused an answer without a course).
@@ -206,11 +208,23 @@ ASK = (
     " asked_at = EXCLUDED.asked_at"
 )
 """A read asks the job for the course of its range with the keys of the names it sent."""
+RETRY_SECONDS = 60
+"""The wait of an ask after its first failure; it doubles with every further failure up to `RETRY_MAX_SECONDS`."""
+RETRY_MAX_SECONDS = 3600
 DUE = (
     "SELECT a.user_id, a.range_id, a.names FROM hub.subscription_course_ask a"
-    " WHERE a.handled_at IS NULL OR a.handled_at < a.asked_at ORDER BY a.asked_at LIMIT %(limit)s"
+    " WHERE (a.handled_at IS NULL OR a.handled_at < a.asked_at)"
+    " AND (a.failed_at IS NULL OR a.failed_at <= %(now)s"
+    " - make_interval(secs => least(%(retry)s * power(2, a.failures - 1), %(retry_max)s)))"
+    " ORDER BY a.failures, a.asked_at LIMIT %(limit)s"
 )
-"""The asks not handled since they were made, oldest first, from the partial index `subscription_course_ask_due`."""
+"""The asks not handled since they were made, from the partial index `subscription_course_ask_due`: the ones that did
+not fail first, oldest first; one that failed only once its wait since the failure has passed."""
+FAILED = (
+    "UPDATE hub.subscription_course_ask SET failed_at = %(at)s, failures = failures + 1"
+    " WHERE user_id = %(user)s AND range_id = %(range)s"
+)
+"""The computation of the ask failed at `at`: it waits longer before the next try (`DUE`)."""
 STORE = (
     "INSERT INTO hub.subscription_course (user_id, range_id, since, until, step, computed_at, rows_digest, general,"
     " fable) SELECT a.user_id, a.range_id, %(since)s, %(until)s, %(step)s, %(at)s, %(digest)s, %(general)s, %(fable)s"
@@ -222,7 +236,7 @@ STORE = (
 """The course the job computed replaces the stored one of the user and range - only while the ask is there: an account
 removed while the job computed its course (`agent_hub.auth.jobs.USER_ROWS`, which removes the asks too) gets no row."""
 HANDLED = (
-    "UPDATE hub.subscription_course_ask SET handled_at = %(at)s,"
+    "UPDATE hub.subscription_course_ask SET handled_at = %(at)s, failed_at = NULL, failures = 0,"
     " names = CASE WHEN asked_at <= %(at)s THEN '{}'::jsonb ELSE names END"
     " WHERE user_id = %(user)s AND range_id = %(range)s"
 )
@@ -260,12 +274,18 @@ class Ask:
     names: dict[str, str]
 
 
-def due(connection: Connection, limit: int) -> list[Ask]:
-    """The asks the job has not handled since they were made, oldest first, at most `limit`."""
+def due(connection: Connection, limit: int, now: datetime) -> list[Ask]:
+    """The asks the job has not handled since they were made at `now` (`DUE`), at most `limit`."""
+    params = {"limit": limit, "now": now, "retry": RETRY_SECONDS, "retry_max": RETRY_MAX_SECONDS}
     return [
         Ask(UUID(str(user)), RANGES[str(range_id)], {str(key): str(value) for key, value in dict(names).items()})
-        for user, range_id, names in connection.execute(DUE, {"limit": limit})
+        for user, range_id, names in connection.execute(DUE, params)
     ]
+
+
+def failed(connection: Connection, ask: Ask, at: datetime) -> None:
+    """The computation of `ask` failed at `at` (`FAILED`)."""
+    connection.execute(FAILED, {"user": ask.user, "range": ask.range.id, "at": at})
 
 
 def store(

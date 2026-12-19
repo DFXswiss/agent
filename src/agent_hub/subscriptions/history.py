@@ -60,6 +60,7 @@ sample stored before holds `usable` there. Its figure is 0 % free under both sta
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -394,10 +395,14 @@ def label_rows(connection: Connection, org: UUID, label: str, query: Query) -> l
     return [row for statement in (OPERATOR_BEFORE, OPERATOR_SAMPLES) for row in connection.execute(statement, params)]
 
 
-def operator_grouped(rows: list[tuple[Any, ...]], until: datetime) -> list[dict[str, Any]]:
-    """The samples of `label_rows` per label (module docstring): `[{label, samples: [{at, entry, later?}]}]`."""
+def operator_grouped(
+    rows: list[tuple[Any, ...]], until: datetime, pace: Callable[[], None] = lambda: None
+) -> list[dict[str, Any]]:
+    """The samples of `label_rows` per label (module docstring): `[{label, samples: [{at, entry, later?}]}]`; `pace` is
+    called before every row (the job's `agent_hub.subscriptions.jobs.Pace`)."""
     found: dict[str, list[dict[str, Any]]] = {}
     for label, at, entry in rows:
+        pace()
         # `file_sample`: today's entry from the snapshot entry, or an older stored entry lifted by `fable_floor`
         found.setdefault(str(label), []).append(file_sample(at, entry, until))
     return [{"label": label, "samples": found[label]} for label in sorted(found)]
