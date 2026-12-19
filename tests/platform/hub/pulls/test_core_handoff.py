@@ -21,7 +21,7 @@ from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.pulls.handoff import Read
 from agent_hub.pulls.queue import DirtyQueue, Key
 from agent_hub.webhooks import store
-from tests.platform.hub.conftest import FIXED_NOW
+from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
 
 ORG = "01a274bd-0000-7000-8000-0000000000aa"
 CORE = CoreRepo("Invented-Org/Core", None, ("develop", "staging", "main"), ())
@@ -434,6 +434,36 @@ def test_the_rollup_counts_only_the_newest_run_of_a_name(writer: Connection) -> 
     stored_check(writer, repo, ("Nightly", "build", "failure", 6))
     stored_check(writer, repo, ("CI", "build", "success", 7))
     assert handoff.head_ci(writer, repo, HEAD) == ("failure", {"success": 3, "failure": 1})
+
+
+def test_a_check_that_leaves_the_rollup_reads_and_locks_no_pull_request(
+    writer: Connection, migrated_db: HubDatabase
+) -> None:
+    """V50 of the hub call inventory (ADR-1191): the checks of one CI run arrive at once and mostly leave the rollup as
+    it is; such a check computes the rollup again but reads and locks none of the pull requests of its head, so the
+    deliveries behind it under the delivery lock wait for no read of every pull request of that head."""
+    repo = listed(writer)
+    opened(writer, 12, seq=1)
+    opened(writer, 13, seq=2)
+    green = CheckRun(1, "test", HEAD, "completed", "success")
+    assert hand(writer, "check_run", gh.check_run(double(), green, "completed", 1100), 3) == [
+        Read(Key.pull(repo, 12), "check", throttled=True),
+        Read(Key.pull(repo, 13), "check", throttled=True),
+    ]
+    assert [row(writer, number, "ci")["ci"] for number in (12, 13)] == ["success", "success"]
+    written = writer.execute("SELECT count(*) FROM hub.core_pull_change").fetchone()
+    with migrated_db.connect(migrated_db.writer_role, autocommit=True) as other, writer.transaction():
+        again = handoff.hand_off(
+            writer, "check_run", gh.check_run(double(), green, "completed", 1200), 4, FIXED_NOW + timedelta(seconds=9)
+        )
+        assert again == []
+        assert checks(writer) == [(HEAD, "check_run", "", "test", "completed", "success", 1)]
+        # no pull request row of the head is locked by the hand-off still open in `writer`
+        free = other.execute(
+            "SELECT number FROM hub.core_pull WHERE repo_id = %s ORDER BY number FOR UPDATE NOWAIT", (repo,)
+        ).fetchall()
+        assert [item[0] for item in free] == [12, 13]
+    assert writer.execute("SELECT count(*) FROM hub.core_pull_change").fetchone() == written
 
 
 def test_a_rerun_of_a_run_the_reader_named_a_workflow_for_turns_the_ci_green(writer: Connection) -> None:
