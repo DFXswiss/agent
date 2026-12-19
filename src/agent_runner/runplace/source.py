@@ -97,6 +97,8 @@ class Source:
     clock: Callable[[], float] = time.monotonic
     connect: stream.Connect = stream.websocket_connect
     queue_seconds: float = 900.0
+    poll: float = QUEUE_POLL
+    follow_poll: float = FOLLOW_POLL
     placed: Callable[[str, str], Awaitable[None]] | None = None
     """Called with the run ID and the attempt once the hub placed it (the run's row keeps it for a restart)."""
 
@@ -139,7 +141,7 @@ class Source:
                         retry_after=60,
                         message=f"No device could take the test run in time ({answer.get('reason')}).",
                     )
-                await self.sleep(QUEUE_POLL)
+                await self.sleep(self.poll)
                 continue
             raise OperationFailed("upstream_error", retryable=True, message="The run's start was closed.")
 
@@ -168,7 +170,7 @@ class Source:
                 tries[placement] = tries.get(placement, 0) + 1
                 if await self._transfer(order, exported, placement, target):
                     transferred.add(placement)
-            await self.sleep(QUEUE_POLL)
+            await self.sleep(self.poll)
             return None
         if state == "ended":
             return await self._result(order, placement, target)
@@ -177,7 +179,7 @@ class Source:
             return _ended("error", "vm_lost")
         if state == "cancelled":
             return _ended("cancelled", str(answer.get("reason") or "cancelled"))
-        await self.sleep(FOLLOW_POLL if state == "running" else QUEUE_POLL)
+        await self.sleep(self.follow_poll if state == "running" else self.poll)
         return None
 
     async def _ask(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -187,11 +189,11 @@ class Source:
             try:
                 answer = await self.post(WORK_START, {**body, "action": "poll"})
             except HubTransportError:
-                await self.sleep(QUEUE_POLL)
+                await self.sleep(self.poll)
                 continue
             except HubRefusal as refused:
                 if refused.status == 429 or refused.status >= 500:
-                    await self.sleep(QUEUE_POLL)
+                    await self.sleep(self.poll)
                     continue
                 raise OperationFailed(
                     "workvm_unavailable", retryable=True, retry_after=60, message="Central VM admission unavailable."
@@ -304,7 +306,7 @@ class Source:
                 await socket.send(stream.TAKEN)
         except stream.StreamBroken as broken:
             self.log(f"runner.runplace result_broken placement_id={placement} cause={broken}")
-            await self.sleep(QUEUE_POLL)
+            await self.sleep(self.poll)
             return None
         return dict(result)
 

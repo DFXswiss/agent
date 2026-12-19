@@ -73,6 +73,9 @@ class Target:
     vault_context: Any = None
     connect: stream.Connect = stream.websocket_connect
     clock: Callable[[], float] = time.monotonic
+    report_seconds: float = REPORT_SECONDS
+    pause: float = 1.0
+    """Seconds between two looks of a waiting step (a broken stream joined again, the cancel watch)."""
     tasks: dict[str, asyncio.Task[None]] = field(default_factory=dict)
     stops: dict[str, str] = field(default_factory=dict)
 
@@ -198,7 +201,7 @@ class Target:
 
     async def _alive(self, placement: str) -> None:
         while True:
-            await asyncio.sleep(REPORT_SECONDS)
+            await asyncio.sleep(self.report_seconds)
             answer = await self._report(placement, "alive")
             if answer.get("state") in ("cancelled", "lost", "ended", "refused", "gone"):
                 self.stops[placement] = str(answer.get("state"))
@@ -232,7 +235,7 @@ class Target:
                     return opened
             except stream.StreamBroken as broken:
                 self.log(f"runner.runplace receive_broken placement_id={placement} cause={broken}")
-                await asyncio.sleep(1.0)
+                await asyncio.sleep(self.pause)
         return None
 
     async def _parts(
@@ -298,7 +301,7 @@ class Target:
             org_id=holder.org_id,
             result=asyncio.get_running_loop().create_future(),
         )
-        watch = asyncio.ensure_future(_watch(self.stops, placement, active))
+        watch = asyncio.ensure_future(_watch(self.stops, placement, active, self.pause))
         outcome = Outcome(spool=Spool(exported.parent / "output", runs.spool_keep))
         vault = list(opened["vault"]) if isinstance(opened["vault"], list) else []
         try:
@@ -329,16 +332,16 @@ class Target:
                     if kind == stream.TAKEN:
                         return
             except stream.StreamBroken:
-                await asyncio.sleep(2.0)
+                await asyncio.sleep(self.pause)
 
 
-async def _watch(stops: dict[str, str], placement: str, active: Any) -> None:
+async def _watch(stops: dict[str, str], placement: str, active: Any, pause: float) -> None:
     """Cancel the run's job once its attempt was withdrawn or ended (`Target.stops`); the job stops within a poll."""
     while active.cancel is None:
         if placement in stops:
             active.cancel = "cancelled"
             return
-        await asyncio.sleep(1.0)
+        await asyncio.sleep(pause)
 
 
 def _reason(code: str) -> str:
