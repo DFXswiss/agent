@@ -78,7 +78,11 @@ class Registry:
     states: dict[str, str] = field(default_factory=dict)
     """The state of a tag other than the channel tag (a version tag); absent: `found`."""
 
+    looked: list[tuple[str, str]] = field(default_factory=list)
+    """The registry reads `state` and `labels` with the reference they read."""
+
     def state(self, image: str, sha: str, tag: str) -> str:
+        self.looked.append(("state", tag))
         if self.failure is not None:
             raise self.failure
         return self.states.get(tag, self.found)
@@ -96,6 +100,7 @@ class Registry:
     """The labels of the image of the commit tag (`labels`)."""
 
     def labels(self, image: str, tag: str) -> dict[str, str] | None:
+        self.looked.append(("labels", tag))
         return self.built
 
 
@@ -353,11 +358,13 @@ def with_rule(rule: Mapping[str, Any], label: str = "api-beta", version: int = 1
 
 
 def test_a_rule_without_the_optional_fields_reads_nothing_more(tmp_path: Path) -> None:
-    """ADR-865 section 7: judge and publish of a rule without `paths` or a version file make exactly the calls of
-    before - no comparison of changed files, no file read, no tag but the commit and channel tags."""
+    """ADR-865 section 7: judge and publish of a rule without the optional fields write exactly the tags of before
+    and make no comparison of changed files and no file read; judge reads one more thing, the labels of the commit's
+    image, so an image of an older rule version with a context is built again."""
     reads, registry = Reads(), Registry(found=publish.RETAG)
     found = steps(tmp_path, reads, registry)
     assert run(found, order("judge")) == ("retagged", None)
+    assert registry.looked == [("state", "beta"), ("labels", HEAD)]  # the commit tag's image, not the channel's
     size, sha = _image(tmp_path)
     assert run(found, order("publish", state="publish", size=size, sha256=sha)) == ("published", None)
     assert registry.calls == [("retag", HEAD, "beta"), ("publish", HEAD, "beta", True)]

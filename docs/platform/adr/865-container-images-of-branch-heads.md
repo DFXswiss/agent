@@ -292,7 +292,8 @@ Decision: a build rule (`agent_hub.central.buildrule`, 04-crypto.md §4.15i) may
 - Without such a commit, with any other comparison, or with a list GitHub may have cut (300 files), the head is built as without the filter, so the filter never hides a change.
 - Every path of these fields is relative: segments of letters, digits, `.`, `_` and `-`, none of them `.` or `..` or starting with `-`, no empty segment, at most 16 segments and 255 characters (`buildrule.path_fits`).
 - An absolute path or one that leaves the repository is refused `build_rule_invalid` by the operator CLI, the hub and the executor, and the device's command checks the context and the Dockerfile path once more.
-- A rule without the optional fields is judged, built and published exactly as before, and its device order and build command are unchanged.
+- A rule without the optional fields is built and published exactly as before, and its device order and build command are unchanged.
+- Its `judge` reads one thing more: the labels of the image of the commit tag, so an image an older rule version built from another context is built again; a registry error in that read is `unreachable`, like every registry read.
 
 Consequences:
 

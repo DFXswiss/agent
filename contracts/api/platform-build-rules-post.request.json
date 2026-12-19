@@ -84,7 +84,7 @@
         },
         "paths": {
           "type": "array",
-          "description": "optional: a head is left unbuilt only when it provably changed no file at or below these repository paths since the commit the channel tag names and that image carries the rule's build-input labels; every other head is built",
+          "description": "optional: a head is left unbuilt only when it provably changed no file at or below these repository paths since the commit the channel tag names and that image carries the rule's build-input labels; every other head is judged as without the filter",
           "minItems": 1,
           "maxItems": 32,
           "uniqueItems": true,
