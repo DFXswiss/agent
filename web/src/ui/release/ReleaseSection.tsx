@@ -42,10 +42,12 @@ import type { DeepLinkHit } from '../../core/pulls/deeplink';
 import type { PullRef } from '../../core/pulls/address';
 import { mergeRequestsOn } from '../../core/work/features';
 import { CARD_SECTION, CARD_TITLE } from '../calm/Card';
+import { OverviewList } from '../calm/Overview';
 import { StateLabel } from '../calm/StateLabel';
 import { TimeLabel } from '../calm/TimeLabel';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
+import type { RowProps } from '../lists/WindowedList';
 import { PersonName } from '../merges/parts';
 import { BUTTON as KIT_BUTTON, PRIMARY as KIT_PRIMARY } from '../screens/members/ActionDialog';
 import { useAppEnv } from '../shell/context';
@@ -90,14 +92,33 @@ export function ReleaseSections({ pull, hits }: { readonly pull: PullRef; readon
     for (const hit of hits) seen.set(`${hit.org} ${hit.link.wg}`, { org: hit.org, wg: hit.link.wg });
     return [...seen.values()];
   }, [hits]);
+  const { t } = useI18n();
   if (!on || pull.repo.toLowerCase() !== RELEASE_REPOSITORY.toLowerCase()) return null;
   return (
-    <>
-      {places.map(({ org, wg }) => (
-        <ReleaseSection key={`${org} ${wg}`} org={org} wg={wg} repo={pull.repo} number={pull.number} />
-      ))}
-    </>
+    <OverviewList
+      items={places.map((place): Place => ({ ...place, repo: pull.repo, number: pull.number }))}
+      getKey={placeKey}
+      Row={PlaceRow}
+      label={t('release.title')}
+      limit={places.length}
+      framed={false}
+      testId="release.places"
+    />
   );
+}
+
+/** One workgroup that links the release pull request. */
+interface Place {
+  readonly org: string;
+  readonly wg: string;
+  readonly repo: string;
+  readonly number: number;
+}
+
+const placeKey = (item: Place): string => `${item.org} ${item.wg}`;
+
+function PlaceRow({ item }: RowProps<Place>) {
+  return <ReleaseSection {...item} />;
 }
 
 /** Whether the hub's reader names an open release pull request `staging` -> `main`; false until known and on failure. */
@@ -380,6 +401,42 @@ function NoticeLine({ notice }: { readonly notice: Notice }) {
   );
 }
 
+/** One line of the release text: its field and value. */
+type Line = Proposal['request']['lines'][number];
+
+const lineKey = ([field]: Line): string => field;
+
+function LineRow({ item: [field, value] }: RowProps<Line>) {
+  return (
+    <div
+      className="flex min-w-0 flex-wrap items-baseline gap-x-4 font-mono text-xs"
+      data-testid="release.approve.line"
+      data-field={field}
+    >
+      <span className="text-gray-600">{field}</span>
+      <span className="min-w-0 [overflow-wrap:anywhere]">{value}</span>
+    </div>
+  );
+}
+
+/** One approval the hub stored, with the organization its person belongs to. */
+type Given = ApprovalRequest['approvals'][number] & { readonly org: string };
+
+const approvalKey = (item: Given): string => item.fingerprint;
+
+function ApprovalRow({ item }: RowProps<Given>) {
+  const { t } = useI18n();
+  return (
+    <div className="flex min-w-0 flex-wrap gap-x-2 text-xs text-gray-700" data-testid="release.approve.approval">
+      <PersonName org={item.org} id={item.personId} testId="release.approve.approval.person" />
+      <span className="font-mono [overflow-wrap:anywhere]">
+        {t('release.approve.signed', { fingerprint: item.fingerprint })}
+      </span>
+      <TimeLabel at={Date.parse(item.at)} testId="release.approve.approval.at" />
+    </div>
+  );
+}
+
 function Ready({
   org,
   view,
@@ -404,22 +461,22 @@ function Ready({
   const unused = unusedKeys(keys, approval);
   const mine = (approval?.approvals ?? []).some((item) => item.personId === app.userId);
   const merge = approval?.mergeRequest ?? null;
+  // the approvals the hub stored for this request (at most the hub's bound): one row each of the shared list
+  const given = (approval?.approvals ?? []).map((item): Given => ({ ...item, org }));
   return (
     <>
       <div className="flex min-w-0 flex-col gap-2">
         <span className={TERM}>{t('release.approve.text')}</span>
-        <dl
-          className="m-0 grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-4 gap-y-1 font-mono text-xs"
-          data-testid="release.approve.text"
-          data-request={request.requestId}
-        >
-          {request.lines.map(([field, value]) => (
-            <div key={field} className="contents" data-testid="release.approve.line" data-field={field}>
-              <dt className="text-gray-600">{field}</dt>
-              <dd className="m-0 min-w-0 [overflow-wrap:anywhere]">{value}</dd>
-            </div>
-          ))}
-        </dl>
+        <div className="min-w-0" data-testid="release.approve.text" data-request={request.requestId}>
+          <OverviewList
+            items={request.lines}
+            getKey={lineKey}
+            Row={LineRow}
+            label={t('release.approve.text')}
+            limit={request.lines.length}
+            testId="release.approve.lines"
+          />
+        </div>
         <a
           className={LINK}
           href={`https://github.com/${RELEASE_REPOSITORY}/compare/${request.base}...${request.head}`}
@@ -457,22 +514,16 @@ function Ready({
               : t('release.approve.merge', { state: t(`merge.state.${merge.state}`) })}
           </p>
         )}
-        {(approval?.approvals ?? []).length > 0 && (
-          <ul className="m-0 flex min-w-0 list-none flex-col gap-1 p-0 text-xs text-gray-700">
-            {approval!.approvals.map((item) => (
-              <li
-                key={item.fingerprint}
-                className="flex min-w-0 flex-wrap gap-x-2"
-                data-testid="release.approve.approval"
-              >
-                <PersonName org={org} id={item.personId} testId="release.approve.approval.person" />
-                <span className="font-mono [overflow-wrap:anywhere]">
-                  {t('release.approve.signed', { fingerprint: item.fingerprint })}
-                </span>
-                <TimeLabel at={Date.parse(item.at)} testId="release.approve.approval.at" />
-              </li>
-            ))}
-          </ul>
+        {given.length > 0 && (
+          <OverviewList
+            items={given}
+            getKey={approvalKey}
+            Row={ApprovalRow}
+            label={t('release.approve.approvals')}
+            limit={given.length}
+            framed={false}
+            testId="release.approve.approvals"
+          />
         )}
       </div>
       {kept !== null && state === 'open' && (

@@ -9,11 +9,12 @@
 // output at the device before anything is stored; "Store the deploy target" seals the record under the workgroup key
 // and stores it, then the card shows the reader's line to install. The hub never sees the label, the repository, the
 // target string or the reader's private key. Every read and write goes through the Agent API.
-import { type FormEvent, useCallback, useEffect, useId, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useId, useMemo, useState } from 'react';
 import {
   changeAsk,
   type DeployTarget,
   listTargets,
+  MAX_ASK,
   type PreparedTarget,
   prepareTarget,
   readerLine,
@@ -25,12 +26,17 @@ import {
 import { requestErrorCode } from '../../core/requests/client';
 import { CARD_FORM, CARD_SECTION, CARD_TITLE, FORM_FIELD, FORM_LABEL } from '../calm/Card';
 import { Info, InfoRow } from '../calm/Info';
+import { OverviewList } from '../calm/Overview';
 import { StateLabel } from '../calm/StateLabel';
 import { TimeLabel } from '../calm/TimeLabel';
 import { useI18n } from '../i18n';
+import { Picker } from '../lists/Picker';
+import type { RowProps } from '../lists/WindowedList';
 import { ConfirmDanger } from '../merges/ConfirmDanger';
 import { PersonName } from '../merges/parts';
+import { knownPersonName } from '../names/names';
 import { BUTTON as KIT_BUTTON, PRIMARY as KIT_PRIMARY } from '../screens/members/ActionDialog';
+import { useDirectory } from '../screens/tasks/hooks';
 import { useAppEnv } from '../shell/context';
 import '../../core/i18n/lazy/release';
 
@@ -101,6 +107,103 @@ function ReaderLine({ target }: { readonly target: Pick<DeployTarget, 'readerKem
   );
 }
 
+/** One member of the searchable choice of the people to ask (ADR-086: the members grow with the organization). */
+interface MemberChoice {
+  readonly id: string;
+  readonly name: string;
+  readonly chosen: boolean;
+  readonly toggle: (id: string, on: boolean) => void;
+  readonly testId: string;
+}
+
+const memberKey = (item: MemberChoice): string => item.id;
+const memberText = (item: MemberChoice): string => item.name;
+
+function MemberRow({ item }: RowProps<MemberChoice>) {
+  return (
+    <label className="flex min-h-11 items-center gap-2 text-sm">
+      <input
+        type="checkbox"
+        className="h-5 w-5"
+        checked={item.chosen}
+        onChange={(event) => item.toggle(item.id, event.target.checked)}
+        data-testid={item.testId}
+        data-person={item.id}
+      />
+      <span data-testid={`${item.testId}.name`}>{item.name}</span>
+    </label>
+  );
+}
+
+/** The choice of the people to ask among `members`: the shared searchable picker of checkboxes. A person without a
+ *  known name is told apart by the ID beside the words, and the search finds the ID as well. Enter in the search field
+ *  narrows the list and never submits the form. */
+function MemberPicker({
+  org,
+  members,
+  chosen,
+  onToggle,
+  disabled,
+  testId,
+}: {
+  readonly org: string;
+  readonly members: readonly string[];
+  readonly chosen: readonly string[];
+  readonly onToggle: (id: string, on: boolean) => void;
+  readonly disabled: boolean;
+  readonly testId: string;
+}) {
+  const { t } = useI18n();
+  const directory = useDirectory(org, true);
+  const items = useMemo(
+    () =>
+      members.map(
+        (id): MemberChoice => ({
+          id,
+          name:
+            knownPersonName(t, directory, id) ?? `${t('names.person.unknown')} · ${t('names.id.value', { id })}`,
+          chosen: chosen.includes(id),
+          toggle: onToggle,
+          testId,
+        }),
+      ),
+    [members, t, directory, chosen, onToggle, testId],
+  );
+  return (
+    <fieldset
+      className="flex min-w-0 flex-col gap-1"
+      disabled={disabled}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' && event.target instanceof HTMLInputElement && event.target.type === 'search') {
+          event.preventDefault();
+        }
+      }}
+    >
+      <legend className={TERM}>{t('release.targets.field.ask')}</legend>
+      <Picker
+        items={items}
+        getKey={memberKey}
+        text={memberText}
+        Row={MemberRow}
+        testId={`${testId}.picker`}
+        label={t('release.targets.ask.search')}
+      />
+    </fieldset>
+  );
+}
+
+/** One person to ask of a target. */
+interface AskPerson {
+  readonly org: string;
+  readonly id: string;
+}
+
+const askKey = (item: AskPerson): string => item.id;
+
+function AskRow({ item }: RowProps<AskPerson>) {
+  return <PersonName org={item.org} id={item.id} testId="release.targets.person" />;
+}
+
 /** The people to ask of a target, changed at the version the page read (`changeAsk`). */
 function AskChange({
   org,
@@ -118,6 +221,12 @@ function AskChange({
   const [chosen, setChosen] = useState<readonly string[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
+  // the picker is shown only while a choice is open (`chosen` is set)
+  const toggle = useCallback(
+    (person: string, on: boolean) =>
+      setChosen((value) => (on ? [...value!, person] : value!.filter((item) => item !== person))),
+    [],
+  );
   const save = async (ask: readonly string[]) => {
     setBusy(true);
     setFailed(null);
@@ -151,24 +260,14 @@ function AskChange({
       }}
       data-testid="release.targets.ask.form"
     >
-      <fieldset className="flex min-w-0 flex-col gap-1" disabled={busy}>
-        <legend className={TERM}>{t('release.targets.field.ask')}</legend>
-        {members.map((person) => (
-          <label key={person} className="flex min-h-11 items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              className="h-5 w-5"
-              checked={chosen.includes(person)}
-              onChange={(event) =>
-                setChosen(event.target.checked ? [...chosen, person] : chosen.filter((item) => item !== person))
-              }
-              data-testid="release.targets.ask.person"
-              data-person={person}
-            />
-            <PersonName org={org} id={person} testId="release.targets.ask.person.name" />
-          </label>
-        ))}
-      </fieldset>
+      <MemberPicker
+        org={org}
+        members={members}
+        chosen={chosen}
+        onToggle={toggle}
+        disabled={busy}
+        testId="release.targets.ask.person"
+      />
       <button type="submit" className={PRIMARY} disabled={busy} data-testid="release.targets.ask.save">
         {t('release.targets.ask.save')}
       </button>
@@ -216,9 +315,10 @@ function TargetItem({
       setBusy(false);
     }
   };
+  const asked = useMemo(() => target.ask.map((id): AskPerson => ({ org, id })), [org, target.ask]);
   return (
-    <li
-      className="flex min-w-0 flex-col gap-3 border-t border-gray-200 pt-4"
+    <div
+      className="flex min-w-0 flex-col gap-3 py-2"
       data-testid="release.targets.item"
       data-target={target.id}
       data-retired={target.retiredAt === null ? 'false' : 'true'}
@@ -265,13 +365,15 @@ function TargetItem({
         {target.ask.length === 0 ? (
           <span>{t('release.targets.ask.none')}</span>
         ) : (
-          <ul className="flex min-w-0 flex-wrap gap-x-3">
-            {target.ask.map((person) => (
-              <li key={person}>
-                <PersonName org={org} id={person} testId="release.targets.person" />
-              </li>
-            ))}
-          </ul>
+          <OverviewList
+            items={asked}
+            getKey={askKey}
+            Row={AskRow}
+            label={t('release.targets.ask')}
+            limit={MAX_ASK}
+            framed={false}
+            testId="release.targets.ask.list"
+          />
         )}
       </div>
       {writer && target.retiredAt === null && members.length > 0 && (
@@ -287,8 +389,23 @@ function TargetItem({
           {t('release.targets.retire.failed')}
         </p>
       )}
-    </li>
+    </div>
   );
+}
+
+/** One target of the list with what its row needs. */
+interface TargetEntry {
+  readonly org: string;
+  readonly target: DeployTarget;
+  readonly writer: boolean;
+  readonly members: readonly string[];
+  readonly onRetired: (target: DeployTarget) => void;
+}
+
+const targetKey = (item: TargetEntry): string => item.target.id;
+
+function TargetRow({ item }: RowProps<TargetEntry>) {
+  return <TargetItem {...item} />;
 }
 
 const EMPTY = { label: '', repository: '', target: '', deviceSig: '', deviceKem: '' };
@@ -314,6 +431,11 @@ function CreateForm({
   const [failed, setFailed] = useState<string | null>(null);
   const set = (name: keyof typeof EMPTY) => (event: { target: { value: string } }) =>
     setFields((value) => ({ ...value, [name]: event.target.value }));
+  const toggle = useCallback(
+    (person: string, on: boolean) =>
+      setAsk((value) => (on ? [...value, person] : value.filter((item) => item !== person))),
+    [],
+  );
 
   const check = async (event: FormEvent) => {
     event.preventDefault();
@@ -370,26 +492,14 @@ function CreateForm({
         {field('deviceSig', true)}
         {field('deviceKem', true)}
         {members.length > 0 && (
-          <fieldset className="flex min-w-0 flex-col gap-1" disabled={prepared !== null}>
-            <legend className={TERM}>{t('release.targets.field.ask')}</legend>
-            {members.map((person) => (
-              <label key={person} className="flex min-h-11 items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  className="h-5 w-5"
-                  checked={ask.includes(person)}
-                  onChange={(event) =>
-                    setAsk((value) =>
-                      event.target.checked ? [...value, person] : value.filter((item) => item !== person),
-                    )
-                  }
-                  data-testid="release.targets.field.ask"
-                  data-person={person}
-                />
-                <PersonName org={org} id={person} testId="release.targets.field.ask.name" />
-              </label>
-            ))}
-          </fieldset>
+          <MemberPicker
+            org={org}
+            members={members}
+            chosen={ask}
+            onToggle={toggle}
+            disabled={prepared !== null}
+            testId="release.targets.field.ask"
+          />
         )}
         {prepared === null && (
           <button type="submit" className={BUTTON} data-testid="release.targets.check">
@@ -469,6 +579,14 @@ function Section({ org, wg, writer, members }: SectionProps) {
           },
     );
   }, []);
+  // every target of the workgroup the read followed (at most `MAX_PAGES` pages): one row each of the shared list
+  const entries = useMemo(
+    () =>
+      load.kind !== 'ready'
+        ? []
+        : load.targets.map((target): TargetEntry => ({ org, target, writer, members, onRetired: replace })),
+    [load, org, writer, members, replace],
+  );
   return (
     <section className={CARD_SECTION} aria-labelledby={id} data-testid="release.targets" data-status={load.kind}>
       <InfoRow
@@ -509,18 +627,14 @@ function Section({ org, wg, writer, members }: SectionProps) {
         </p>
       )}
       {load.kind === 'ready' && load.targets.length > 0 && (
-        <ul className="m-0 flex min-w-0 list-none flex-col gap-4 p-0" data-testid="release.targets.list">
-          {load.targets.map((target) => (
-            <TargetItem
-              key={target.id}
-              org={org}
-              target={target}
-              writer={writer}
-              members={members}
-              onRetired={replace}
-            />
-          ))}
-        </ul>
+        <OverviewList
+          items={entries}
+          getKey={targetKey}
+          Row={TargetRow}
+          label={t('release.targets.title')}
+          limit={entries.length}
+          testId="release.targets.list"
+        />
       )}
       {created !== null && (
         <div role="status" className="flex min-w-0 flex-col gap-2" data-testid="release.targets.created_notice">

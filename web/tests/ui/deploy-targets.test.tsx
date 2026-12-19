@@ -1,11 +1,12 @@
 // The deploy targets of a workgroup in its settings in jsdom (ADR-849 section 4, `ui/release/DeployTargetsSection.tsx`)
 // against the simulated routes (the hub serves them without a switch): a writer checks a draft, compares the three
 // fingerprints before anything is stored, stores the target and sees the reader line to install; every target with its
-// fingerprints, reader line and people to ask; a retirement behind the confirmation; every failure in words; a reader of
-// the workgroup gets no control.
+// fingerprints, reader line and people to ask; the people to ask in the shared searchable picker; a retirement behind
+// the confirmation; every failure in words; a reader of the workgroup gets no control.
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { b64uEncode } from '../../src/core/encoding/b64u';
+import { uuid7 } from '../../src/core/encoding/ids';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
 import { I18nProvider } from '../../src/ui/i18n';
@@ -190,6 +191,28 @@ describe('the deploy targets section', () => {
     });
     fireEvent.click(screen.getByTestId('release.targets.ask.save'));
     await waitFor(() => expect(screen.getByTestId('release.targets.ask.failed')).toHaveTextContent('were not changed'));
+  });
+
+  it('chooses the people to ask in the shared searchable picker, where Enter in the search never submits', async () => {
+    const { t } = await setup();
+    const others = Array.from({ length: 21 }, (_, n) => uuid7(Date.UTC(2026, 11, 1) + n));
+    show(t, true, [t.me.id, ...others]);
+    await waitFor(() => expect(screen.getByTestId('release.targets.empty')).toBeVisible());
+    // more members than the picker shows: a search field and the note how many there are
+    expect(screen.getAllByTestId('release.targets.field.ask')).toHaveLength(20);
+    expect(screen.getByTestId('release.targets.field.ask.picker.more')).toBeVisible();
+    const search = screen.getByTestId('release.targets.field.ask.picker.search');
+    fireEvent.change(search, { target: { value: others[20]! } });
+    const [last] = screen.getAllByTestId('release.targets.field.ask');
+    expect(last).toHaveAttribute('data-person', others[20]);
+    expect(screen.getByTestId('release.targets.field.ask.name')).toHaveTextContent(others[20]!);
+    // Enter in the search narrows the list only; another key and Enter elsewhere are the browser's
+    expect(fireEvent.keyDown(search, { key: 'Enter' })).toBe(false);
+    expect(fireEvent.keyDown(search, { key: 'a' })).toBe(true);
+    expect(fireEvent.keyDown(last!, { key: 'Enter' })).toBe(true);
+    expect(screen.queryByTestId('release.targets.prepared')).toBeNull();
+    fireEvent.click(last!);
+    expect(last).toBeChecked();
   });
 
   it('lists a target whose record does not open and offers a reader no control', async () => {
