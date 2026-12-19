@@ -48,15 +48,29 @@ def get(connection: Connection, user: UUID, org: UUID) -> dict[str, Any]:
     return {**_view(row), "can_manage": managers.is_manager(connection, org, user)}
 
 
+def _same(row: tuple[Any, ...] | None, frozen_: bool) -> bool:
+    """The organization's freeze `row` (None: never set, so not frozen) has the state `frozen_` already."""
+    return (row is None and not frozen_) or (row is not None and bool(row[0]) == frozen_)
+
+
 def put(
     connection: Connection, user: UUID, org: UUID, *, frozen_: bool, now: datetime, session: bool = False
 ) -> dict[str, Any]:
     """`PUT /v1/orgs/{org}/merge-freeze` (an active member who is a live merge manager, `managers.require`; never a
-    session); the same state again changes nothing."""
+    session); the same state again changes nothing.
+
+    The same state is answered from a read without a row lock: the lock made the repetition a write transaction with a
+    durable commit of its own that changed nothing (ADR-1191 section 4). Only a change is locked and read again, so a
+    state another request set between the two reads stays as it is."""
     managers.require(connection, user, org, session=session)
-    row = connection.execute(f"SELECT {_COLUMNS} FROM hub.merge_freeze WHERE org_id = %s FOR UPDATE", (org,)).fetchone()
-    if (row is None and not frozen_) or (row is not None and bool(row[0]) == frozen_):
+    read = f"SELECT {_COLUMNS} FROM hub.merge_freeze WHERE org_id = %s"
+    row = connection.execute(read, (org,)).fetchone()
+    if _same(row, frozen_):
         unchanged()
+        return _view(row)
+    row = connection.execute(f"{read} FOR UPDATE", (org,)).fetchone()
+    if _same(row, frozen_):
+        unchanged()  # set between the read and the lock
         return _view(row)
     written = connection.execute(
         "INSERT INTO hub.merge_freeze (org_id, frozen, set_by, set_at) VALUES (%s, %s, %s, %s)"

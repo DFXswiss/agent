@@ -7,8 +7,12 @@
   the same prompt and the guest takes it once.
 - `outcome`: `delivered` sets the job's `delivered_at` once (`agent_hub.coordinator.store.delivered`); `held` and
   `refused` change nothing - the job stays listed. A job that is not the task's current job of a session the device
-  runs is `404 not_found`. The mode's row is waited for at most `LOCK_WAIT_MS` (ADR-1191); a held row answers `503`
-  with `Retry-After` and the device reports again.
+  runs is `404 not_found`. A repeated `delivered` of a job whose `delivered_at` the read already finds set is answered
+  from that read, unchanged, without locking the mode's row: the lock made the repetition a write transaction with a
+  durable commit of its own that changed nothing (ADR-1191 section 4; `delivered_at` is only ever set once, so a set
+  one stays set). Otherwise the mode's row is waited for at most `LOCK_WAIT_MS` (ADR-1191); a held row answers `503`
+  with `Retry-After` and the device reports again, and `store.delivered` decides under the lock, also for a report
+  that raced another one past the read.
 """
 
 from __future__ import annotations
@@ -39,6 +43,8 @@ _LISTED = (
     " AND jsonb_typeof(tm.driver_state -> 'order' -> 'delivered_at') = 'null'"
     " ORDER BY tm.driver_state -> 'order' ->> 'at', tm.task_id LIMIT %s"
 )
+_DELIVERED = "coalesce(jsonb_typeof(tm.driver_state -> 'order' -> 'delivered_at'), 'null') <> 'null'"
+"""Whether the job's `delivered_at` is set already (`outcome`)."""
 
 
 def listed(connection: Any, device: UUID, limit: int) -> list[dict[str, Any]]:
@@ -70,7 +76,7 @@ def outcome(
     if covers != [key]:
         raise HubError("request_invalid", detail={"pointers": ["/covers"]})
     row = connection.execute(
-        f"SELECT tm.task_id FROM hub.task_mode tm JOIN hub.task t ON t.id = tm.task_id {_NEWEST}"
+        f"SELECT tm.task_id, {_DELIVERED} FROM hub.task_mode tm JOIN hub.task t ON t.id = tm.task_id {_NEWEST}"
         " WHERE tm.mode = %s AND tm.state = 'on' AND t.state <> 'closed' AND s.id = %s AND s.device_id = %s"
         " AND tm.driver_state -> 'order' ->> 'id' = %s",
         (store.MODE, session, device, str(key)),
@@ -80,6 +86,9 @@ def outcome(
     if outcome != "delivered":
         unchanged()
         return {"state": "open"}
+    if row[1]:
+        unchanged()  # a repeated report, answered from the read without a row lock (module docstring)
+        return {"state": "delivered"}
     connection.execute(f"SET LOCAL lock_timeout = '{LOCK_WAIT_MS}ms'")
     try:
         changed = store.delivered(connection, row[0], key, session, now, device=device)

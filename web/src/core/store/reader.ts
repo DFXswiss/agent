@@ -12,6 +12,8 @@
 // Writes are batched (HOT-05): settled entries are written to the store at most once per frame (`FRAME_MS`), so a burst
 // of thousands of events costs a few store updates (and timeline builds) instead of one per event. `ingest` and
 // `retry` write their last batch before they return; the live channel passes `defer` and leaves it to the frame timer.
+// The reader hands the main thread back once a frame while it reads many events in a row (KOR-35), and a direct read
+// (`ingest` without `defer`, `retry`) still writes once, when it ends.
 // The live channel also passes `skipUnshown` (ADR-086 section 1): an event of a bulk kind whose (unchecked) header
 // names a task and session no mounted view shows (`focus.ts`) is neither decrypted nor stored – the channel's cursor
 // moves on – and the registry notes it, so that the view that opens the task later reads its newest page.
@@ -21,8 +23,8 @@ import { CryptoError } from '../crypto/errors';
 import { openEvent } from '../crypto/event';
 import { refusalCode } from '../log/entries';
 import { checkEvent } from '../log/events';
-import { excludedFor } from '../log/platform';
-import { epochKey } from '../log/state';
+import { excludedFor, type PlatformState } from '../log/platform';
+import { epochKey, type OrgState } from '../log/state';
 import { checkLh } from '../jobs/log-verify';
 import { authorsOf } from '../support/names';
 import type { JobRunner } from '../jobs';
@@ -30,6 +32,7 @@ import type { StoredEvent, Timers } from '../net/sse';
 import { noteSkipped, skips } from './focus';
 import { type EventEntry, findEvents, putEvents } from './slices/events';
 import { orgEntry } from './slices/orgs';
+import { memoize } from './selectors';
 import type { Store } from './store';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -49,6 +52,29 @@ function headerOf(event: unknown): { org: unknown; scopeId: unknown; id: unknown
     lh: Number.isSafeInteger(header.lh) ? (header.lh as number) : null,
   };
 }
+
+/** The key of "no verified platform log" in `excludedByPlatform`. */
+const NO_PLATFORM = {};
+/** Per platform state (or `NO_PLATFORM`) the excluded devices per org state. */
+const excludedByPlatform = memoize((platform: object) =>
+  memoize((state: OrgState): readonly string[] =>
+    Object.freeze(excludedFor(platform === NO_PLATFORM ? null : (platform as PlatformState), state)),
+  ),
+);
+
+/**
+ * The excluded platform devices of an org (`excludedFor`), once per platform state and org state - both are immutable
+ * snapshots - instead of once per event: each answer walks every principal of the org, and a tab that pulls ten pages
+ * of events read them ten thousand times (KOR-35, the tab "Consumption" of the volume task). A refusal is not kept.
+ */
+export function excludedOnce(platform: PlatformState | null, state: OrgState): readonly string[] {
+  return excludedByPlatform(platform ?? NO_PLATFORM)(state);
+}
+
+/** Whether an org has a platform device, once per org state (see `excludedOnce`). */
+export const withPlatformDevice: (state: OrgState) => boolean = memoize((state: OrgState) =>
+  [...state.principals.values()].some((principal) => principal.platformSeq !== null),
+);
 
 const unverifiable = (entry: EventEntry, code: string): EventEntry => ({
   ...entry,
@@ -98,6 +124,9 @@ export class EventReader {
   #bufferGeneration = 0;
   #timer: unknown = null;
   #lastFlush = Number.NEGATIVE_INFINITY;
+  /** Reads begun so far; `#readNumber` holds the number of the read that gave each settled entry (`#held`). */
+  #reads = 0;
+  readonly #readNumber = new WeakMap<EventEntry, number>();
 
   constructor(store: Store, runner: Pick<JobRunner, 'trigger'>, clock: ReaderClock = SYSTEM_CLOCK) {
     this.#store = store;
@@ -151,13 +180,64 @@ export class EventReader {
       header: null,
       body: null,
     }));
-    if (options.defer === true) this.#queue(entries, true);
-    else {
-      this.flush();
-      putEvents(this.#store, scopeId, entries);
+    if (options.defer === true) {
+      this.#queue(entries, true);
+      await this.#settleAll(entries, (next) => {
+        if (this.#latest(next)) this.#queue([next], false);
+      });
+      return;
     }
-    for (const entry of entries) await this.#settle(entry);
-    if (options.defer !== true) this.flush();
+    this.flush();
+    putEvents(this.#store, scopeId, entries);
+    await this.#held(entries);
+  }
+
+  /**
+   * Reads `entries` as a direct read (an `ingest` without `defer`, a `retry`) and writes them when it ends: they wait
+   * in a buffer of the read's own, so the slices of `#settleAll` do not turn the one write of a pulled page into one
+   * per frame (each write runs every view's selectors again). The live channel's entries keep their frame timer
+   * meanwhile (HOT-05). A result is written only while it is the latest (`#latest`), an entry evicted meanwhile stays
+   * evicted (`flush`), and a sign-out during the read drops what it read.
+   */
+  async #held(entries: readonly EventEntry[]): Promise<void> {
+    const generation = this.#store.generation;
+    const read: EventEntry[] = [];
+    await this.#settleAll(entries, (next) => read.push(next));
+    if (this.#store.generation === generation) {
+      const current = read.filter((next) => this.#latest(next));
+      if (current.length > 0) this.#queue(current, false);
+    }
+    this.flush();
+  }
+
+  /**
+   * Whether no read that began later than the one that gave `next` has a result of the same position, in the store or
+   * in the buffer (`#readNumber`): of two reads of one event - a pull and a `retry` after new keys, the live channel
+   * and either of them - the later one's result stays, whichever ends first.
+   */
+  #latest(next: EventEntry): boolean {
+    const number = (entry: EventEntry | undefined) => (entry === undefined ? 0 : (this.#readNumber.get(entry) ?? 0));
+    const buffered = this.#bufferGeneration === this.#store.generation ? this.#buffer : null;
+    const stored = this.#store.getState().events[next.scopeId]?.entries.get(next.scopeSeq);
+    return Math.max(number(stored), number(buffered?.get(next.scopeId)?.get(next.scopeSeq)?.entry)) < number(next);
+  }
+
+  /**
+   * Reads `entries` in order and hands each settled one to `done`, handing the main thread back once a frame
+   * (`FRAME_MS`) has passed: the checks of an event settle on microtasks, so a pulled page of a thousand events was
+   * read in one task of half a second and more on a phone, during which no input, frame or timer ran (KOR-35: the tab
+   * "Consumption" pulls ten such pages after it is shown). Between two slices the timers, input and rendering of the
+   * page run; the work and its order stay.
+   */
+  async #settleAll(entries: readonly EventEntry[], done: (next: EventEntry) => void): Promise<void> {
+    let slice = this.#clock.now();
+    for (const entry of entries) {
+      if (this.#clock.now() - slice >= FRAME_MS) {
+        await new Promise<void>((resolve) => this.#clock.setTimeout(resolve, 0));
+        slice = this.#clock.now();
+      }
+      await this.#settle(entry, done);
+    }
   }
 
   /** Reads the pending and locked entries of an org again. */
@@ -168,8 +248,7 @@ export class EventReader {
       this.#store.getState().events,
       (entry) => (entry.status === 'pending' || entry.status === 'locked') && entry.org === org,
     ).sort((a, b) => a.scopeSeq - b.scopeSeq);
-    for (const entry of open) await this.#settle(entry);
-    this.flush();
+    await this.#held(open);
   }
 
   /** Writes the buffered entries now (one store update per scope). */
@@ -205,11 +284,14 @@ export class EventReader {
     this.#timer = this.#clock.setTimeout(() => this.flush(), wait);
   }
 
-  async #settle(entry: EventEntry): Promise<void> {
+  async #settle(entry: EventEntry, done: (next: EventEntry) => void): Promise<void> {
     const generation = this.#store.generation;
+    this.#reads += 1;
+    const number = this.#reads;
     const next = this.#unique(await this.read(entry));
     if (next.status === 'pending' || this.#store.generation !== generation) return;
-    this.#queue([next], false);
+    this.#readNumber.set(next, number);
+    done(next);
   }
 
   /** A second position of an already read event ID is `event_conflict` (the hub repeated or moved it). */
@@ -237,7 +319,7 @@ export class EventReader {
       found.log !== null &&
       this.#store.getState().orgs.platform === null &&
       !this.#platformMissing.has(entry.org) &&
-      [...found.log.state.principals.values()].some((principal) => principal.platformSeq !== null);
+      withPlatformDevice(found.log.state);
     if (found.blocked === null && (found.log === null || lh > found.log.head.seq || platformUnread)) {
       const refreshed = await this.#runner.trigger('lh', entry.org);
       // a successful run that found no platform log: later events of the org need no run of their own
@@ -254,7 +336,7 @@ export class EventReader {
       const platform = this.#store.getState().orgs.platform?.state ?? null;
       // events of DFX support persons are checked against the support authors of the platform log (ADR-096)
       const checked = await checkEvent(entry.event, found.log, {
-        excluded: excludedFor(platform, found.log.state),
+        excluded: excludedOnce(platform, found.log.state),
         support: authorsOf(platform),
       });
       const { header } = checked;

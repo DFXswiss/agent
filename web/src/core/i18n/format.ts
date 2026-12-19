@@ -86,6 +86,12 @@ export function formatEventTime(epochMs: number, { locale, timeZone, now }: Time
   return date === day.format(now) ? time.format(epochMs) : `${date} ${time.format(epochMs)}`;
 }
 
+/** The local date of a time, as `formatEventTime` compares it with today: its text changes with `now` only when this
+ * date of `now` does. */
+export function eventDay(epochMs: number, { locale, timeZone }: Omit<TimeOptions, 'now'>): string {
+  return timeFormat(locale, timeZone).day.format(epochMs);
+}
+
 const clockFormats = new Map<string, { time: Intl.DateTimeFormat; day: Intl.DateTimeFormat }>();
 
 /**
