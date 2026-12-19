@@ -148,7 +148,6 @@
   "accounts.unit.permanent.other": "dauerhaft",
   "accounts.unit.sessions.one": "Sitzung",
   "accounts.unit.sessions.other": "Sitzungen",
-  "accounts.details": "Zugänge",
   "accounts.row": "{name}: {permanent}, {passkeys} und {agents}; {sessions}",
   "accounts.row.disabled": "{name}: Konto gesperrt",
   "accounts.disabled": "Dieses Konto ist gesperrt: Keiner seiner Zugänge zählt.",
@@ -175,5 +174,8 @@
   "accounts.recounting": "· wird neu gezählt…",
   "accounts.figure.accounts": "Konten",
   "accounts.roles": "{admins} · {members}",
-  "accounts.more": "Aufteilung, entfernte Zugänge und Geräte"
+  "accounts.more": "Aufteilung, entfernte Zugänge und Geräte",
+  "accounts.show": "Zugänge anzeigen",
+  "accounts.dialog.title": "Zugänge von {name}",
+  "accounts.dialog.close": "Schliessen"
 }

@@ -72,7 +72,7 @@ describe('the accounts and access of the members', () => {
       'a passkey with a count that is no count',
       { ...basic, members: [{ ...basic.members[0], passkeys: [{ ...basic.members[0]!.passkeys[0], sessions: -1 }] }] },
     ],
-    ['passkeys that are no list',{ ...basic, members: [{ ...basic.members[0], passkeys: {} }] }],
+    ['passkeys that are no list', { ...basic, members: [{ ...basic.members[0], passkeys: {} }] }],
     ['agent pairings that are no list', { ...basic, members: [{ ...basic.members[0], agents: null }] }],
     [
       'a passkey with a time that is no text',

@@ -14,10 +14,11 @@
 //   client decides no state of its own: whether the totals are current is the hub's `counting`.
 // - `accessColumns`: the hub's figures of each person as columns of the member table (passkeys, agent pairings,
 //   permanent, sessions); a member the hub did not send (a cut list) shows "–", a disabled account says so.
-// - `AccessDetail`: the disclosure of a row (`Disclosure`, keyboard and screen reader): registration where the hub
-//   gives it, membership since, each numbered passkey and agent pairing with its kind and times, the valid browser
-//   sessions per passkey in a nested disclosure with the hub's count of the unlisted ones, the inactive items. The
-//   workgroups stay in the row's own column (one presentation, E-61). Times are relative with the exact time on request
+// - `AccessDialog`: a person's details in a read-only dialog (the shared sheet, keyboard and screen reader), opened
+//   from the row's menu so a row stays as light as the page's element budget needs (KOR-35): the figures in a
+//   sentence, registration where the hub gives it, membership since, each numbered passkey and agent pairing with its
+//   kind and times, the valid browser sessions per passkey in a disclosure with the hub's count of the unlisted ones,
+//   the inactive items. The workgroups stay in the row's own column (one presentation, E-61). Times are relative with the exact time on request
 //   (C7), a validity as the time until it ends; a time the hub withheld reads "private" with its reason, never a zero.
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -42,6 +43,7 @@ import { TimeLabel } from '../../calm/TimeLabel';
 import type { Column } from '../../calm/ResponsiveTable';
 import { type Figure, Overview } from '../../calm/Overview';
 import { ReadState } from '../../calm/ReadState';
+import { Dialog } from './Dialog';
 
 /** How often a visible page reads the access again, and how soon while the hub's job counts the totals. */
 export const REFRESH_MS = 60_000;
@@ -303,12 +305,14 @@ function CountCell({
       </span>
     );
   const value = info.counts[field];
+  // as few elements as a row can have: up to 100 rows stand on the page (KOR-35, ADR-086 section 1)
+  const mark = value === 0 ? null : field === 'passkeys' ? 'passkey' : field === 'agents' ? 'agent' : null;
   return (
-    <span className="inline-flex items-center gap-1" data-testid={`members.item.${field}`}>
-      {field === 'passkeys' && value > 0 && <AccessMark kind="passkey" />}
-      {field === 'agents' && value > 0 && <AccessMark kind="agent" />}
-      <span className={field === 'permanent' ? 'font-semibold' : undefined}>{formatNumber(value, locale)}</span>
-      <span className="md:hidden">{plural(unit, value)}</span>
+    <span className={field === 'permanent' ? 'font-semibold' : undefined} data-testid={`members.item.${field}`}>
+      {mark !== null && <AccessMark kind={mark} />}
+      {mark !== null && ' '}
+      {formatNumber(value, locale)}
+      <span className="font-normal md:hidden"> {plural(unit, value)}</span>
     </span>
   );
 }
@@ -531,12 +535,7 @@ function DetailBody({ info, now }: { readonly info: MemberAccessInfo; readonly n
               </ul>
             </>
           )}
-          <Sessions
-            passkeys={info.passkeys}
-            total={counts.sessions}
-            unlisted={info.sessionsUnlisted}
-            now={now}
-          />
+          <Sessions passkeys={info.passkeys} total={counts.sessions} unlisted={info.sessionsUnlisted} now={now} />
           <p className={QUIET} data-testid="members.accounts.detail.inactive">
             {inactiveParts.length === 0
               ? t('members.accounts.inactive.none')
@@ -551,21 +550,23 @@ function DetailBody({ info, now }: { readonly info: MemberAccessInfo; readonly n
   );
 }
 
-/** The disclosure of a member's access in its row (inline: the toggle beside the name, the detail on its own line). */
-export function AccessDetail({
+/** A member's access in a read-only dialog, opened from its row's menu ("Show access"): the row itself holds only the
+ *  hub's figures, so the page keeps its element budget (KOR-35); the dialog says the figures in a sentence first. */
+export function AccessDialog({
   info,
   name,
   now,
+  onClose,
 }: {
-  readonly info: MemberAccessInfo | undefined;
+  readonly info: MemberAccessInfo;
   readonly name: string;
   readonly now: number;
+  readonly onClose: () => void;
 }) {
   const { t } = useI18n();
   const plural = useCountText();
-  if (info === undefined) return null;
   const counts = info.counts;
-  const label =
+  const summary =
     counts === null
       ? t('members.accounts.row.disabled', { name })
       : t('members.accounts.row', {
@@ -575,20 +576,17 @@ export function AccessDetail({
           agents: plural('members.accounts.agents', counts.agents),
           sessions: plural('members.accounts.valid-sessions', counts.sessions),
         });
-  // above the link of the name, which covers its whole row (`ROW_HIT`): the toggle and the details stay reachable
   return (
-    <div className="relative z-10 min-w-0 basis-full" data-testid="members.item.keys">
-      <Disclosure
-        summary={
-          <span className="text-sm font-normal text-gray-700">
-            {t('members.accounts.details')}
-            <span className="sr-only">: {label}</span>
-          </span>
-        }
-        testId="members.item.access-detail"
-      >
-        <DetailBody info={info} now={now} />
-      </Disclosure>
-    </div>
+    <Dialog
+      title={t('members.accounts.dialog.title', { name })}
+      testId="members.accounts.dialog"
+      dismiss={t('members.accounts.dialog.close')}
+      onClose={onClose}
+    >
+      <p className="text-sm" data-testid="members.accounts.dialog.summary">
+        {summary}
+      </p>
+      <DetailBody info={info} now={now} />
+    </Dialog>
   );
 }

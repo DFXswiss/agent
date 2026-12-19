@@ -136,6 +136,18 @@ async function overview(): Promise<HTMLElement> {
   return screen.findByTestId('members.accounts.overview');
 }
 
+/** Opens a person's access from the row's menu: the dialog. */
+function openAccess(member: HTMLElement): HTMLElement {
+  fireEvent.click(within(member).getByTestId('members.item.menu.more'));
+  fireEvent.click(within(member).getByTestId('members.item.access-open'));
+  return screen.getByTestId('members.accounts.dialog');
+}
+
+/** Closes the open dialog with its one button. */
+function closeAccess(): void {
+  fireEvent.click(screen.getByTestId('members.accounts.dialog.dismiss'));
+}
+
 describe('accounts and access', () => {
   it('opens with five figures and keeps the split, the inactive items and the devices closed until asked for', async () => {
     const w = await accessWorld();
@@ -160,7 +172,10 @@ describe('accounts and access', () => {
     );
     const agents = within(figures).getByTestId('members.accounts.overview.figure.agents');
     expect(agents).toHaveTextContent('Agent pairings2');
-    expect(within(agents).getByTestId('members.accounts.mark.agent')).toHaveClass('rounded-sm', 'bg-theme-access-agent');
+    expect(within(agents).getByTestId('members.accounts.mark.agent')).toHaveClass(
+      'rounded-sm',
+      'bg-theme-access-agent',
+    );
     expect(within(figures).getByTestId('members.accounts.overview.figure.sessions')).toHaveTextContent(
       'Browser sessions8',
     );
@@ -185,8 +200,18 @@ describe('accounts and access', () => {
   });
 
   it.each([
-    ['one passkey beside many pairings keeps its segment', { permanent: 101, passkeys: 1, agents: 100, sessions: 0 }, 1, 23],
-    ['one pairing beside many passkeys keeps its segment', { permanent: 101, passkeys: 100, agents: 1, sessions: 0 }, 23, 1],
+    [
+      'one passkey beside many pairings keeps its segment',
+      { permanent: 101, passkeys: 1, agents: 100, sessions: 0 },
+      1,
+      23,
+    ],
+    [
+      'one pairing beside many passkeys keeps its segment',
+      { permanent: 101, passkeys: 100, agents: 1, sessions: 0 },
+      23,
+      1,
+    ],
     ['no access draws no bar', { permanent: 0, passkeys: 0, agents: 0, sessions: 0 }, 0, 0],
   ])('draws the split bar: %s', async (_name, access, passkey, agent) => {
     const w = await accessWorld();
@@ -211,22 +236,23 @@ describe('accounts and access', () => {
     mount(w, at, `/o/${w.org}/members`);
     await screen.findAllByTestId('members.item.permanent');
     const bob = row(w, 'bob');
-    expect(within(bob).getByTestId('members.item.passkeys')).toHaveTextContent('2passkeys');
-    expect(within(bob).getByTestId('members.item.agents')).toHaveTextContent('1agent pairing');
-    expect(within(bob).getByTestId('members.item.permanent')).toHaveTextContent('3permanent');
-    expect(within(bob).getByTestId('members.item.sessions')).toHaveTextContent('7sessions');
+    expect(within(bob).getByTestId('members.item.passkeys')).toHaveTextContent('2 passkeys');
+    expect(within(bob).getByTestId('members.item.agents')).toHaveTextContent('1 agent pairing');
+    expect(within(bob).getByTestId('members.item.permanent')).toHaveTextContent('3 permanent');
+    expect(within(bob).getByTestId('members.item.sessions')).toHaveTextContent('7 sessions');
     expect(within(row(w, 'cy')).getByTestId('members.item.permanent')).toHaveTextContent('Disabled');
     // the existing row actions stay
     expect(within(bob).getByTestId('members.item.menu.more')).toBeInTheDocument();
-    // the details of another member: numbered passkeys without times, its sessions in a nested disclosure
-    const toggle = within(bob).getByTestId('members.item.access-detail.toggle');
-    expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    expect(toggle).toHaveTextContent(
-      'Access: Bob: 3 permanent accesses, 2 passkeys and 1 agent pairing; 7 valid browser sessions',
+    // the details of another member in a dialog from the row's menu: numbered passkeys without times, its sessions in
+    // a disclosure; the row itself holds only the figures (KOR-35)
+    expect(within(bob).queryByTestId('members.accounts.detail.body')).toBeNull();
+    const dialog = openAccess(bob);
+    expect(dialog).toHaveAttribute('role', 'dialog');
+    expect(within(dialog).getByText('Access of Bob')).toBeInTheDocument();
+    expect(within(dialog).getByTestId('members.accounts.dialog.summary')).toHaveTextContent(
+      'Bob: 3 permanent accesses, 2 passkeys and 1 agent pairing; 7 valid browser sessions',
     );
-    fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    const body = within(bob).getByTestId('members.accounts.detail.body');
+    const body = within(dialog).getByTestId('members.accounts.detail.body');
     expect(within(body).getByTestId('members.accounts.detail.registered')).toHaveTextContent(
       'Registration date visible only to the person',
     );
@@ -254,9 +280,10 @@ describe('accounts and access', () => {
     expect(within(body).getByTestId('members.accounts.detail.inactive')).toHaveTextContent(
       '2 inactive or revoked agent pairings',
     );
+    closeAccess();
+    expect(screen.queryByTestId('members.accounts.dialog')).toBeNull();
     // the own account: every time, the kind of the pairing
-    fireEvent.click(within(row(w, 'ada')).getByTestId('members.item.access-detail.toggle'));
-    const own = within(row(w, 'ada')).getByTestId('members.accounts.detail.body');
+    const own = within(openAccess(row(w, 'ada'))).getByTestId('members.accounts.detail.body');
     expect(within(own).getByTestId('members.accounts.detail.agent')).toHaveTextContent('Agent pairing 1');
     expect(within(own).getByTestId('members.accounts.detail.agent')).toHaveTextContent('Paired remotely');
     expect(within(own).queryByText('Private')).toBeNull();
@@ -265,9 +292,11 @@ describe('accounts and access', () => {
     fireEvent.click(within(used).getByTestId('members.accounts.detail.agent.used.toggle'));
     expect(within(used).getByTestId('members.accounts.detail.agent.used.exact')).toBeInTheDocument();
     expect(within(own).getByTestId('members.accounts.detail.inactive')).toHaveTextContent('1 removed passkey');
+    closeAccess();
     // a disabled account says so and lists nothing; without a time of joining, no such line
-    fireEvent.click(within(row(w, 'cy')).getByTestId('members.item.access-detail.toggle'));
-    const disabled = within(row(w, 'cy')).getByTestId('members.accounts.detail.body');
+    const cyDialog = openAccess(row(w, 'cy'));
+    expect(within(cyDialog).getByTestId('members.accounts.dialog.summary')).toHaveTextContent('account disabled');
+    const disabled = within(cyDialog).getByTestId('members.accounts.detail.body');
     expect(within(disabled).getByTestId('members.accounts.detail.disabled')).toBeInTheDocument();
     expect(within(disabled).queryByTestId('members.accounts.detail.joined')).toBeNull();
   });
@@ -280,9 +309,8 @@ describe('accounts and access', () => {
     fireEvent.click(within(await overview()).getByTestId('members.accounts.overview.remainder.toggle'));
     expect(within(summary).getByTestId('members.accounts.inactive')).toHaveTextContent('No removed or revoked access');
     const cy = row(w, 'cy');
-    expect(within(cy).getByTestId('members.item.permanent')).toHaveTextContent('0permanent');
-    fireEvent.click(within(cy).getByTestId('members.item.access-detail.toggle'));
-    const body = within(cy).getByTestId('members.accounts.detail.body');
+    expect(within(cy).getByTestId('members.item.permanent')).toHaveTextContent('0 permanent');
+    const body = within(openAccess(cy)).getByTestId('members.accounts.detail.body');
     expect(within(body).getByTestId('members.accounts.detail.none')).toHaveTextContent('No active access');
     expect(within(body).getByText('No valid browser session')).toBeInTheDocument();
     expect(within(body).getByTestId('members.accounts.detail.inactive')).toHaveTextContent(
@@ -304,13 +332,12 @@ describe('accounts and access', () => {
     expect(order()).toEqual([w.others.bob.id, w.others.ada.id, w.others.cy.id]);
   });
 
-  it("shows the own sessions with the time until each ends", async () => {
+  it('shows the own sessions with the time until each ends', async () => {
     const w = await accessWorld();
     w.client.on(ROUTE(w), () => answer(w));
     mount(w, at, `/o/${w.org}/members`);
     await screen.findAllByTestId('members.item.permanent');
-    const ada = row(w, 'ada');
-    fireEvent.click(within(ada).getByTestId('members.item.access-detail.toggle'));
+    const ada = openAccess(row(w, 'ada'));
     fireEvent.click(within(ada).getByTestId('members.accounts.detail.sessions.toggle'));
     const until = within(ada).getByTestId('members.accounts.detail.session.until');
     expect(within(until).getByTestId('members.accounts.detail.session.until.toggle')).toBeInTheDocument();
@@ -324,7 +351,8 @@ describe('accounts and access', () => {
     await screen.findAllByTestId('members.item.permanent');
     const cy = row(w, 'cy');
     expect(within(cy).getByTestId('members.item.permanent')).toHaveTextContent('–');
-    expect(within(cy).queryByTestId('members.item.access-detail.toggle')).toBeNull();
+    fireEvent.click(within(cy).getByTestId('members.item.menu.more'));
+    expect(within(cy).queryByTestId('members.item.access-open')).toBeNull();
   });
 
   it('says so when the list of members was cut', async () => {
@@ -345,9 +373,7 @@ describe('accounts and access', () => {
     expect(within(summary).getByTestId('members.accounts.overview.figure.accounts')).toHaveTextContent(
       'Konten32 Admins · 1 Mitglied',
     );
-    expect(within(summary).getByTestId('members.accounts.overview.figure.agents')).toHaveTextContent(
-      'Agentenzugänge2',
-    );
+    expect(within(summary).getByTestId('members.accounts.overview.figure.agents')).toHaveTextContent('Agentenzugänge2');
     fireEvent.click(within(summary).getByTestId('members.accounts.overview.remainder.toggle'));
     expect(within(summary).getByTestId('members.accounts.devices')).toHaveTextContent(
       '2 Plattformgeräte · 1 Organisationsgerät',
@@ -423,7 +449,8 @@ describe('accounts and access', () => {
     await screen.findAllByTestId('members.item');
     expect(screen.queryByTestId('members.accounts')).toBeNull();
     expect(screen.queryByTestId('members.item.permanent')).toBeNull();
-    expect(screen.queryByTestId('members.item.access-detail.toggle')).toBeNull();
+    fireEvent.click(within(row(w, 'ada')).getByTestId('members.item.menu.more'));
+    expect(screen.queryByTestId('members.item.access-open')).toBeNull();
     expect(w.client.of(ROUTE(w))).toHaveLength(0);
   });
 

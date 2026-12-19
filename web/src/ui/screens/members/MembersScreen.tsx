@@ -59,7 +59,7 @@ import { Card } from '../../calm/Card';
 import { CLOCK_MS } from '../../calm/TimeLabel';
 import { useNow } from '../../countdown/useNow';
 import type { AccessOverview } from '../../../core/org/access';
-import { AccessDetail, AccessSummary, accessColumns, useAccess } from './AccessParts';
+import { AccessDialog, AccessSummary, accessColumns, useAccess } from './AccessParts';
 import { Page, PageHead } from '../../calm/Page';
 import { type Column, ResponsiveTable, ROW_HIT } from '../../calm/ResponsiveTable';
 import { RowMenu, type RowMenuItem } from '../../calm/RowMenu';
@@ -74,7 +74,8 @@ export type Open =
   | { readonly kind: 'grant'; readonly member: MemberRow }
   | { readonly kind: 'name'; readonly member: MemberRow }
   | { readonly kind: 'leave' }
-  | { readonly kind: 'add' };
+  | { readonly kind: 'add' }
+  | { readonly kind: 'access'; readonly member: MemberRow };
 
 /** A member's name as text: the own name, "<name> (provisional)", or "Name not known yet" (never an ID). */
 export function memberName(
@@ -178,8 +179,6 @@ export interface MemberTableProps {
   readonly tools?: ReactNode;
   /** The hub's accounts and access of the members (an admin's, ADR-1811); absent or null: no such columns. */
   readonly access?: AccessOverview | null;
-  /** The clock of the access details' times. */
-  readonly now?: number;
 }
 
 const memberKey = (row: MemberRow) => row.id;
@@ -189,7 +188,7 @@ const clipboardWrite = (text: string) => navigator.clipboard.writeText(text);
 /** The members as the design's card table: sortable heads, the role as a word, the actions in the row menu. */
 export function MemberList(props: MemberTableProps) {
   const { rows, admin, directory, onOpen, messagesOrg = null, people = null, onWrite, tasksOf } = props;
-  const { access = null, now = 0 } = props;
+  const { access = null } = props;
   const { t, locale } = useI18n();
   const columns = useMemo((): readonly Column<MemberRow>[] => {
     const wgName = (wg: string) => directory.workgroups.get(wg) ?? t('members.wg.unnamed');
@@ -232,7 +231,7 @@ export function MemberList(props: MemberTableProps) {
                 ? null
                 : givenBy(t, directory, row.id);
           return (
-            <div className="inline-flex min-w-0 flex-wrap items-baseline gap-x-2">
+            <span className="inline-flex min-w-0 flex-wrap items-baseline gap-x-2">
               {tasksOf === undefined ? (
                 <span
                   data-testid="members.item.name"
@@ -253,10 +252,7 @@ export function MemberList(props: MemberTableProps) {
                 </Link>
               )}
               {row.isMe && <span className="text-sm font-normal text-gray-600">{t('members.me')}</span>}
-              {access !== null && (
-                <AccessDetail info={access.members.get(row.id)} name={memberName(t, row)} now={now} />
-              )}
-            </div>
+            </span>
           );
         },
       },
@@ -376,6 +372,15 @@ export function MemberList(props: MemberTableProps) {
               testId: 'members.item.grant',
             });
           }
+          // the person's accounts and access (ADR-1811), for an admin, when the hub sent the person
+          if (access?.members.has(row.id) === true) {
+            items.push({
+              id: 'access',
+              label: t('members.accounts.show'),
+              onSelect: () => onOpen({ kind: 'access', member: row }),
+              testId: 'members.item.access-open',
+            });
+          }
           items.push({
             id: 'copy-id',
             label: t('calm.copy-id'),
@@ -408,7 +413,7 @@ export function MemberList(props: MemberTableProps) {
       },
     );
     return list;
-  }, [t, locale, directory, admin, messagesOrg, people, onOpen, onWrite, tasksOf, access, now]);
+  }, [t, locale, directory, admin, messagesOrg, people, onOpen, onWrite, tasksOf, access]);
   const sorted = useTableSort(columns, rows, { locale });
   const window = useRowWindow(sorted.rows, MEMBER_MAX_ROWS);
   return (
@@ -531,7 +536,6 @@ export function MembersScreen() {
         rows={rows}
         admin={admin}
         access={admin ? access.value : null}
-        now={now}
         directory={directory}
         onOpen={setOpen}
         messagesOrg={messages ? org : null}
@@ -600,6 +604,14 @@ export function MembersScreen() {
       )}
       {open?.kind === 'grant' && (
         <GrantDialog org={org} member={open.member} state={state} directory={directory} onClose={close} />
+      )}
+      {open?.kind === 'access' && access.value?.members.get(open.member.id) !== undefined && (
+        <AccessDialog
+          info={access.value.members.get(open.member.id)!}
+          name={memberName(t, open.member)}
+          now={now}
+          onClose={close}
+        />
       )}
       {open?.kind === 'leave' && (
         <ActionDialog

@@ -148,7 +148,6 @@
   "accounts.unit.permanent.other": "permanent",
   "accounts.unit.sessions.one": "session",
   "accounts.unit.sessions.other": "sessions",
-  "accounts.details": "Access",
   "accounts.row": "{name}: {permanent}, {passkeys} and {agents}; {sessions}",
   "accounts.row.disabled": "{name}: account disabled",
   "accounts.disabled": "This account is disabled: none of its access counts.",
@@ -175,5 +174,8 @@
   "accounts.recounting": "· counting again…",
   "accounts.figure.accounts": "Accounts",
   "accounts.roles": "{admins} · {members}",
-  "accounts.more": "Split, removed access and devices"
+  "accounts.more": "Split, removed access and devices",
+  "accounts.show": "Show access",
+  "accounts.dialog.title": "Access of {name}",
+  "accounts.dialog.close": "Close"
 }

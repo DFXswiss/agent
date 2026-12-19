@@ -56,7 +56,9 @@ The client shows a restricted detail as restricted, never as a zero or an empty 
 
 ### 4. The web client and the agent tool
 
-The members page keeps its one list (E-61): for an admin, a section "Konten und Zugänge" ("Accounts and access") sits above the member card with the summary, and the member table gains the hub's columns of passkeys, agent pairings, permanent access and sessions, each row expanding to the person's details.
+The members page keeps its one list (E-61): for an admin, a section "Konten und Zugänge" ("Accounts and access") sits above the member card with the summary, and the member table gains the hub's columns of passkeys, agent pairings, permanent access and sessions.
+The row menu's "Show access" opens the person's details in a read-only dialog; an expanding row would put the details' controls into each of the up to 100 rows and cross the page budget of 6,000 elements (KOR-35: 8,218 measured with them).
+The summary opens with five figures (C14); the split, the inactive items, the devices and the privacy note stay closed until asked for (C6).
 The names are the verified names of the client; the client computes no figure: the totals, each member's counts and the number of sessions it does not list are the hub's.
 The section reads on entry, when the membership log changes, after a reconnect, when the page becomes visible again and every 60 seconds while it is visible, every 5 seconds while the hub counts the totals, and it shows the time of the count.
 Times are relative, with the exact local time on request; a validity reads as the time until it ends.
