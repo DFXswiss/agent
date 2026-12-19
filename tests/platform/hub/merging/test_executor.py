@@ -829,6 +829,13 @@ def test_the_job_wires_the_shared_provider_once_and_stays_fail_closed_without_it
     assert jobs.tokens_of(bare) is None
     assert jobs.wire(bare) is False
     assert isinstance(policy.writer(), policy.Unconfigured)
+    # another object under the name (for example a dict of OAuth tokens) is no provider: no writer
+    for other in ({"dfxswiss/agent": "t"}, SimpleNamespace(token=lambda repo, permissions: "t"), "t"):
+        assert jobs.tokens_of(SimpleNamespace(github_tokens=other)) is None
+    # also on a hub with the organization's installation (ADR-1778), whose record does not make it the token source
+    installed = SimpleNamespace(config=installation.config(features), github_tokens={"dfxswiss/agent": "t"})
+    assert jobs.wire(installed) is False
+    assert isinstance(policy.writer(), policy.Unconfigured)
     tokens = SimpleNamespace(token=lambda repo, permissions: "t", drop=lambda repo, permissions, token: None)
     # the provider without the organization's installation on this hub wires nothing either (ADR-1778)
     uninstalled = SimpleNamespace(pool=hub.pool, clock=hub.clock, config=installation.config(features, org=None))

@@ -9,7 +9,7 @@ repository outside the scope is refused `not_found`. Its token source is exactly
 never by what an App reports about itself:
 
 1. the shared credential provider of the one App of DFX Agent, when the hub's start put it in place
-   (`context.github_tokens`, a `policy.TokenSource`, task #2218); then nothing else is used;
+   (`context.github_tokens`, a `policy.TokenSource`); then nothing else is used;
 2. else the organization's own installation (`github_access.InstallationTokens`), only when the operator's
    provisioning record of that installation says `writer=yes` (ADR-1778 section 3, the owner's decision of
    2026-12-19 that DEV and STG work on their own organizations' installations).
@@ -43,8 +43,12 @@ class _Wired:
 
 
 def tokens_of(context: Any) -> policy.TokenSource | None:
-    """The hub's shared credential provider (module docstring), None while the hub's start has none."""
-    return cast(policy.TokenSource | None, getattr(context, "github_tokens", None))
+    """The hub's shared credential provider (module docstring), None while the hub's start has none or the context's
+    `github_tokens` is anything but a provider (a `token` and a `drop` to call), so the writer stays fail-closed."""
+    tokens = getattr(context, "github_tokens", None)
+    if not (callable(getattr(tokens, "token", None)) and callable(getattr(tokens, "drop", None))):
+        return None
+    return cast(policy.TokenSource, tokens)
 
 
 def wire(context: Any) -> bool:
