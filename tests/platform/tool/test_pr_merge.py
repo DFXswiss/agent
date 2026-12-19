@@ -11,7 +11,8 @@ from typing import Any
 
 import pytest
 
-from agent_platform import prmerge, relay
+from agent_platform import mergerequests, prmerge, relay
+from agent_platform.errors import PlatformError
 from agent_runner.crypto.ids import uuid7
 
 from .conftest import Tool
@@ -257,21 +258,21 @@ def test_a_call_whose_outcome_is_unknown_is_unclear_never_blocked(
     scene.keep(row())
 
     def unreachable(value: str) -> str:
-        raise prmerge.PlatformError("hub_unreachable")
+        raise PlatformError("hub_unreachable")
 
     def unreadable(account: Any, wg: str) -> dict[str, Any]:
-        raise prmerge.PlatformError("hub_unreachable")
+        raise PlatformError("hub_unreachable")
 
     monkeypatch.setattr(prmerge, "segment", unreachable)
     if not list_readable:
-        monkeypatch.setattr(prmerge.mergerequests, "merge_list", unreadable)
+        monkeypatch.setattr(mergerequests, "merge_list", unreadable)
     found = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]
     assert (found["outcome"], found["merge_sha"]) == ("unclear", None)
     assert found["blockers"] == [{"code": "hub_unreachable", "text": prmerge.UNANSWERED}]
     assert "merge list" in prmerge.UNANSWERED
     assert "may still merge" in prmerge.UNANSWERED
     assert found["lines"][0] == f"unclear: {REPO}#42"
-    assert prmerge._failure(prmerge.PlatformError("hub_refused", hub_error="Not A Code")) == "unanswered"
+    assert prmerge._failure(PlatformError("hub_refused", hub_error="Not A Code")) == "unanswered"
 
 
 def test_a_followed_request_read_out_of_form_is_unclear_with_its_id(tool: Tool, scene: Scene) -> None:
@@ -313,9 +314,9 @@ def test_a_follow_that_cannot_read_leaves_the_request_pending(
     scene.keep(row())
 
     def unreadable(account: Any, wg: str) -> dict[str, Any]:
-        raise prmerge.PlatformError("hub_unreachable")
+        raise PlatformError("hub_unreachable")
 
-    monkeypatch.setattr(prmerge.mergerequests, "merge_list", unreadable)
+    monkeypatch.setattr(mergerequests, "merge_list", unreadable)
     found = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]
     assert (found["outcome"], found["request_id"]) == ("pending", scene.requests[0]["id"])
 
