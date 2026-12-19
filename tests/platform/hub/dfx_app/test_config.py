@@ -22,7 +22,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_hub.config import ConfigError, load_config
-from agent_hub.dfx_app import boundary, jobs, shared
+from agent_hub.dfx_app import boundary, jobs, shared, socket_key
 from agent_hub.dfx_app import identity as identity_file
 from agent_hub.dfx_app.provider import DfxAppCredentials, DfxAppError, DfxAppProvider
 from tests.platform.hub.conftest import hub_environ
@@ -368,6 +368,39 @@ def test_a_failed_delivery_leaves_every_use_refused_with_its_reason_and_is_tried
     assert raised.value.code == "delivery_unavailable"
     assert jobs.verify(SimpleNamespace(config=loaded, pool=None)) == 0
     assert caplog.text.count("dfx_app.delivery refused") == 2
+
+
+def test_a_trickled_delivery_times_out_in_the_job_and_the_next_pass_takes_the_key(
+    key: rsa.RSAPrivateKey, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The socket read runs only in the job `dfx_app.verify`: a service that trickles its answer ends that pass with
+    `delivery_timeout` at the answer's one deadline, and the next pass takes the key without a restart."""
+    caplog.set_level(logging.INFO)
+    github = GitHub()
+    original = shared.build
+
+    def build(config: Any, pool: Any, **_options: Any) -> DfxAppProvider | None:
+        return original(
+            config,
+            pool,
+            fetch=lambda path: socket_key.fetch(path, timeout=0.3),
+            binding=Bindings(),
+            transport=httpx.MockTransport(github.handler),
+            clock=lambda: github.clock[0],
+        )
+
+    monkeypatch.setattr(shared, "build", build)
+    answer = f"AGENT_HUB_DFX_APP_KEY={b64(key)}\n".encode()
+    with serve(answer, trickle=0.02) as path:
+        loaded = load_config(_environ(socket=str(path)))
+        assert jobs.verify(SimpleNamespace(config=loaded, pool=None)) == 0
+    assert "dfx_app.delivery refused code=delivery_timeout" in caplog.text
+    assert shared.current() is None
+    with serve(answer) as path:
+        loaded = load_config(_environ(socket=str(path)))
+        assert jobs.verify(SimpleNamespace(config=loaded, pool=None)) == 1
+    assert shared.current() is not None
+    assert b64(key)[60:120] not in caplog.text
 
 
 def test_without_a_provider_every_role_is_refused_not_configured() -> None:
