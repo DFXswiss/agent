@@ -54,8 +54,8 @@ function time(value: unknown): number | null {
 }
 
 function point(value: unknown): HistoryPoint {
-  if (!Array.isArray(value) || value.length !== 3) invalid();
-  const [at, open, state] = value as unknown[];
+  if (!isRecord(value)) invalid();
+  const { at, open, state } = value;
   const when = time(at);
   if (when === null || !STATES.includes(state as PointState)) invalid();
   // a count only on a complete slot, and a complete slot always with one

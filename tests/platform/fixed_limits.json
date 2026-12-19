@@ -4799,7 +4799,6 @@
    "/properties/repos/maxItems": "setting"
   },
   "contracts/api/pulls-open-history.response.json": {
-   "/properties/points/items/maxItems": "integer",
    "/properties/points/maxItems": "page"
   },
   "contracts/audit/org.pull_overview.json": {

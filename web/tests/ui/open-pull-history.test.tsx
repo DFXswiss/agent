@@ -36,7 +36,7 @@ function answer(points: readonly (readonly [number, number | null, string])[], e
     person: null,
     first_at: points.length === 0 ? null : slot(points[0]![0]),
     latest_at: points.length === 0 ? null : slot(points.at(-1)![0]),
-    points: points.map(([index, open, state]) => [slot(index), open, state]),
+    points: points.map(([index, open, state]) => ({ at: slot(index), open, state })),
     ...extra,
   };
 }
@@ -225,10 +225,11 @@ describe('the core read of the history', () => {
       'complete',
     ]);
     for (const wrong of [
-      { ...SERIES, points: [[slot(0), -1, 'complete']] },
-      { ...SERIES, points: [[slot(0), 0, 'missing']] },
-      { ...SERIES, points: [[slot(0), null, 'complete']] },
-      { ...SERIES, points: [[slot(0), 1, 'interpolated']] },
+      { ...SERIES, points: [{ at: slot(0), open: -1, state: 'complete' }] },
+      { ...SERIES, points: [{ at: slot(0), open: 0, state: 'missing' }] },
+      { ...SERIES, points: [{ at: slot(0), open: null, state: 'complete' }] },
+      { ...SERIES, points: [{ at: slot(0), open: 1, state: 'interpolated' }] },
+      { ...SERIES, points: [[slot(0), 1, 'complete']] },
       { ...SERIES, days: 90 },
     ]) {
       const other = await taskWorld();

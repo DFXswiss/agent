@@ -130,7 +130,7 @@ def persons(desk: Desk) -> list[tuple[Any, ...]]:
 
 
 def values(answer: Json) -> list[tuple[Any, str]]:
-    return [(value, kind) for _, value, kind in answer["points"]]
+    return [(point["open"], point["state"]) for point in answer["points"]]
 
 
 def test_no_snapshot_is_an_honest_empty_history(desk: Desk) -> None:
@@ -167,7 +167,7 @@ def test_one_snapshot_per_slot_equals_the_pages_total_and_counts_nothing_twice(d
     )
     assert sum(count for _, _, count in persons(desk)) + 1 == page["total"]
     answer = get(desk, "?days=1")
-    assert answer["first_at"] == answer["points"][0][0]
+    assert answer["first_at"] == answer["points"][0]["at"]
     assert values(answer) == [(4, "complete")]
     assert answer["latest_at"] is not None
 
@@ -192,10 +192,10 @@ def test_open_close_and_reopen_move_the_stock_and_a_gap_stays_a_gap(desk: Desk) 
     answer = get(desk, "?days=1")
     assert values(answer) == [(4, "complete"), (3, "complete"), (5, "complete"), (None, "missing"), (5, "complete")]
     # the slots follow each other without a hole
-    times = [datetime.fromisoformat(at.replace("Z", "+00:00")) for at, _, _ in answer["points"]]
+    times = [datetime.fromisoformat(point["at"].replace("Z", "+00:00")) for point in answer["points"]]
     assert all(b - a == timedelta(seconds=SLOT) for a, b in itertools.pairwise(times))
     # the newest complete snapshot is the page's total at the same database state
-    assert answer["points"][-1][1] == counts(desk)["total"]
+    assert answer["points"][-1]["open"] == counts(desk)["total"]
 
 
 def test_a_missing_count_is_no_point_and_is_written_partial_only_at_the_end_of_its_slot(desk: Desk) -> None:
@@ -266,7 +266,7 @@ def test_a_persons_line_is_theirs_at_each_time_and_only_of_the_workgroups_the_re
     assert line(scene.reader) == [2, 1]
     assert line(scene.writer, actor=desk.scene.writer) == [1, 2]
     # a person without any pull request: a real zero on a complete slot, never a missing one
-    assert line(str(uuid4())) == [0, 0]
+    assert line(scene.seed.id()) == [0, 0]
     # everyone: the total, also the pull requests of a workgroup the reader does not read and those without a task
     assert [value for value, _ in values(get(desk, "?days=1"))] == [5, 5]
     # the answer names the person it is for
@@ -315,7 +315,7 @@ def test_the_window_is_bounded_and_starts_at_the_first_snapshot(desk: Desk) -> N
     assert values(answers[1]) == [(None, "missing")] * 48
     # a window that reaches back past the first snapshot starts there
     for days in (7, 30):
-        assert answers[days]["points"][0][1:] == [4, "complete"]
+        assert values(answers[days])[0] == (4, "complete")
         assert len(answers[days]["points"]) == 2 * 48 + 1
     # the longest window holds at most 1,440 points
     assert len(history.points(*history._window(30, later), {}, {}, False)) == 1440

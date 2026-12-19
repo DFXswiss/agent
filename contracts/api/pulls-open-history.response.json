@@ -2,32 +2,32 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/pulls-open-history.response.json",
   "title": "GET /v1/orgs/{org}/pulls/open-history response",
-  "description": "ADR-1516 section 8: how many pull requests were open at each slot of slot_seconds, from the hub's own snapshots of the counts of GET /v1/orgs/{org}/pulls/open-counts, taken from the activation on (no rebuilt history). first_at is the first slot of the organization's history and latest_at the hub's time of its newest snapshot, both null without one. points holds one [slot, open, state] per slot from the later of the window's start and first_at up to the newest slot, oldest first: state complete with the count (the total, or with person the sum of that person's rows in the workgroups the caller reads, 0 without one), partial (a count of the setting was missing) or missing (no snapshot), both with open null. Empty without a snapshot.",
+  "description": "ADR-1516 section 8: how many pull requests were open at each slot of slot_seconds, from the hub's own snapshots of the counts of GET /v1/orgs/{org}/pulls/open-counts, taken from the activation on (no rebuilt history). first_at is the first slot of the organization's history and latest_at the hub's time of its newest snapshot, both null without one. points holds one {at, open, state} per slot from the later of the window's start and first_at up to the newest slot, oldest first: state complete with the count (the total, or with person the sum of that person's rows in the workgroups the caller reads, 0 without one), partial (a count of the setting was missing) or missing (no snapshot), both with open null. Empty without a snapshot.",
   "type": "object",
   "properties": {
     "slot_seconds": { "type": "integer", "const": 1800 },
     "days": { "type": "integer", "enum": [1, 7, 30] },
     "person": {
-      "anyOf": [{ "type": "string", "format": "uuid" }, { "type": "null" }]
+      "anyOf": [{ "$ref": "../common.json#/$defs/uuid" }, { "type": "null" }]
     },
     "first_at": {
-      "anyOf": [{ "type": "string", "format": "date-time" }, { "type": "null" }]
+      "anyOf": [{ "$ref": "../common.json#/$defs/time" }, { "type": "null" }]
     },
     "latest_at": {
-      "anyOf": [{ "type": "string", "format": "date-time" }, { "type": "null" }]
+      "anyOf": [{ "$ref": "../common.json#/$defs/time" }, { "type": "null" }]
     },
     "points": {
       "type": "array",
       "maxItems": 1440,
       "items": {
-        "type": "array",
-        "prefixItems": [
-          { "type": "string", "format": "date-time" },
-          { "anyOf": [{ "type": "integer", "minimum": 0 }, { "type": "null" }] },
-          { "type": "string", "enum": ["complete", "partial", "missing"] }
-        ],
-        "minItems": 3,
-        "maxItems": 3
+        "type": "object",
+        "properties": {
+          "at": { "$ref": "../common.json#/$defs/time" },
+          "open": { "anyOf": [{ "type": "integer", "minimum": 0 }, { "type": "null" }] },
+          "state": { "type": "string", "enum": ["complete", "partial", "missing"] }
+        },
+        "required": ["at", "open", "state"],
+        "additionalProperties": false
       }
     }
   },

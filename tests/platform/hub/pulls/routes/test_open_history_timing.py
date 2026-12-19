@@ -113,10 +113,10 @@ def test_the_history_and_every_statement_of_its_job_stay_within_100_ms(
     base = f"/v1/orgs/{org}/pulls/open-history?days=30"
     everyone = reader.get(base).json()["points"]
     assert len(everyone) == slots
-    assert {kind for _, _, kind in everyone} == {"complete"}
+    assert {point["state"] for point in everyone} == {"complete"}
     mine = reader.get(f"{base}&person={person}").json()["points"]
     assert len(mine) == slots
-    assert {value for _, value, _ in mine} == {1125}
+    assert {point["open"] for point in mine} == {1125}
     durations = {
         "history, everyone": measure(lambda: reader.get(base)),
         "history, one person": measure(lambda: reader.get(f"{base}&person={person}")),

@@ -245,18 +245,19 @@ def points(
     found: dict[datetime, tuple[bool, int | None]],
     mine: dict[datetime, int],
     by_person: bool,
-) -> list[list[Any]]:
-    """One point `[slot, open, state]` per slot from `begin` to `newest` (module docstring)."""
-    answer: list[list[Any]] = []
+) -> list[dict[str, Any]]:
+    """One point `{at, open, state}` per slot from `begin` to `newest` (module docstring)."""
+    answer: list[dict[str, Any]] = []
     slot = begin
     while slot <= newest:
         row = found.get(slot)
+        at = format_time(slot)
         if row is None:
-            answer.append([format_time(slot), None, "missing"])
+            answer.append({"at": at, "open": None, "state": "missing"})
         elif not row[0]:
-            answer.append([format_time(slot), None, "partial"])
+            answer.append({"at": at, "open": None, "state": "partial"})
         else:
-            answer.append([format_time(slot), mine.get(slot, 0) if by_person else row[1], "complete"])
+            answer.append({"at": at, "open": mine.get(slot, 0) if by_person else row[1], "state": "complete"})
         slot += timedelta(seconds=SLOT_SECONDS)
     return answer
 

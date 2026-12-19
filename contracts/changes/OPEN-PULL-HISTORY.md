@@ -7,7 +7,7 @@ Additive contract change (ADR-027 section 3); the web client comes with the hub.
 ## API
 
 - Contract: `api/pulls-open-history.request.json`, `api/pulls-open-history.response.json`
-  - Added: `GET /v1/orgs/{org}/pulls/open-history?days=&person=` (read resource `org.pull_open_history`): `{slot_seconds, days, person, first_at, latest_at, points}`, each point `[slot, open, state]` with `state` `complete`, `partial` or `missing` and `open` null unless complete.
+  - Added: `GET /v1/orgs/{org}/pulls/open-history?days=&person=` (read resource `org.pull_open_history`): `{slot_seconds, days, person, first_at, latest_at, points}`, each point `{at, open, state}` with `state` `complete`, `partial` or `missing` and `open` null unless complete.
 - Contract: `audit/read.org.pull_open_history.json`, `enums/audit-actions.json`
   - Added: the audit action `read.org.pull_open_history`.
 

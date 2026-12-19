@@ -10,7 +10,7 @@
       "enum": ["1", "7", "30"]
     },
     "person": {
-      "anyOf": [{ "type": "string", "format": "uuid" }, { "type": "string", "const": "mine" }]
+      "anyOf": [{ "$ref": "../common.json#/$defs/uuid" }, { "type": "string", "const": "mine" }]
     }
   },
   "required": [],
