@@ -3549,8 +3549,11 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: measure-decide
-  - Where: `src/agent_runner/central/buildrun.py` `configured`, `builds_step` (setting `CENTRAL_BUILDS`)
+  - Where: `src/agent_runner/central/buildrun.py` `configured`, `builds_step`, `serve` (`CENTRAL_BUILDS`); `central/archive.py`, `central/external.py`, `central/credsocket.py`
   - Decides: the image builds' steps run only in a central executor whose setting `CENTRAL_BUILDS` is on and whose archive channel is set up (ADR-538 section 4c point 9); it carries out each step the hub orders once per attempt and reports it - what, when and which head come from the hub.
+    The archive channel of the builds (`src/agent_runner/central/archive.py`, `TIMEOUT_S`, settings `ARCHIVE_LISTEN`, `ARCHIVE_TLS`) serves only the placements of the executor's own orders, and the checks of an external rule (`src/agent_runner/central/external.py`, `GIT_TIMEOUT_S`) are fixed format checks of the signed rule.
+    An external rule's credentials come only from the secrets socket of the executor's own device (`src/agent_runner/central/credsocket.py`, `TIMEOUT_S`, setting `BUILD_CREDENTIALS_SOCKET`); a socket that is unset or fails refuses the step, nothing is chosen.
+    The time limits bound one request or one git call, never a choice of the device.
     No runner device runs it; a runner device only builds what the hub placed on it (`src/agent_runner/ci/central_build.py`).
   - Package: -
 - ID: RV-04
@@ -4908,6 +4911,8 @@ covers that.
   - Items: SE-61
 - Module: `src/agent_runner/central/__init__.py`
   - Items: none - docstring only
+- Module: `src/agent_runner/central/archive.py`
+  - Items: MQ-55
 - Module: `src/agent_runner/central/buildrun.py`
   - Items: MQ-55
 - Module: `src/agent_runner/central/builds.py`
@@ -4916,6 +4921,10 @@ covers that.
   - Items: none - the inputs other pull requests build (the rule's verification, the records, the archive channel); nothing is chosen
 - Module: `src/agent_runner/central/channel.py`
   - Items: none - a central executor reports its setting `ARCHIVE_URL` to the hub (ADR-538 section 4b point 3) while the hub's level and the root's certificate allow it; nothing is chosen
+- Module: `src/agent_runner/central/credsocket.py`
+  - Items: MQ-55
+- Module: `src/agent_runner/central/external.py`
+  - Items: MQ-55
 - Module: `src/agent_runner/central/handover.py`
   - Items: none - crypto: the sealed formats of an operation handed to a central executor and the runner's signature over the boot key (ADR-538 step P4; 04-crypto.md sections 4.15f and 4.15g); seal, open, sign and verify only, nothing is chosen
 - Module: `src/agent_runner/central/minted.py`
@@ -4987,6 +4996,8 @@ covers that.
   - Items: MQ-14
 - Module: `src/agent_runner/ci/publish.py`
   - Items: none - checks the format of an image archive and pushes it by the registry protocol (format, transport)
+- Module: `src/agent_runner/ci/signing.py`
+  - Items: none - signs an image's digest and verifies the signature read back in the simple signing form of `cosign` (format, crypto); the central executor calls it on the hub's order, nothing is chosen
 - Module: `src/agent_runner/ci/repos.py`
   - Items: ED-02, MQ-01, MQ-02
 - Module: `src/agent_runner/ci/setup.py`

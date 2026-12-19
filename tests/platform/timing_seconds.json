@@ -13,6 +13,7 @@
   "hub/capacity/test_work_start_timing.py": 58.0,
   "hub/central/test_build_rules_timing.py": 112.9,
   "hub/centralbuilds/test_device_state_timing.py": 31.9,
+  "hub/centralbuilds/test_loop_timing.py": 14.4,
   "hub/centralbuilds/test_routes_timing.py": 28.7,
   "hub/contexts/test_merge_obligations_timing.py": 137.9,
   "hub/contexts/test_pr_links_timing.py": 8.0,

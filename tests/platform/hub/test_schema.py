@@ -2821,6 +2821,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("sha256", T),
         ("at", TS),
         ("n", BI),
+        ("digest", T),  # 20261218133619_central_build_external
+        ("tag", T),
     ],
     "central_build_read": [
         ("id", BI),
