@@ -2334,6 +2334,9 @@
   "src/agent_hub/automerge/rules/guard_copy.py": {
    "MAX_FILES": "external"
   },
+  "src/agent_hub/automerge/rules/guard_reviews.py": {
+   "VERDICTS_MAX": "size"
+  },
   "src/agent_hub/automerge/rules/visual_copy.py": {
    "MAX_BASELINES": "answer",
    "MAX_BLOB_BYTES": "size",

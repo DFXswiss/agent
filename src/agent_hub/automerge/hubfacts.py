@@ -7,7 +7,10 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
 
 - **Read** (`AppRead`, `rules.read.GitHubRead`): REST `GET`s of the reader's App client (`GitHubApp.rest`), each a
   conditional request with the ETag of its last answer - a `304` costs no budget -, a paged list read page by page
-  (`per_page` 100), a file of a branch decoded from base64.
+  (`per_page` 100), a file of a branch decoded from base64. The one exception is a git blob (`BLOBS`, the baselines
+  of the visual carry, ADR-1525): read without its ETag, so no content stays in the cache (E-67), and so each read
+  costs budget; the carry therefore keeps the PNG verdict of each blob SHA (`guard_reviews.VERDICTS`, no content) and
+  reads a blob once, not on every build.
 - **Build** (`build`): the facts of the pull request's current head in the words of the facts contract, step by step
   as `read_facts` read them, with the same failing value of each fact that does not read; a failure of the codes of
   `rules.read.HOLDING` is raised, never a failing value. Not built: `criteria`, which the device's attempt checks under
