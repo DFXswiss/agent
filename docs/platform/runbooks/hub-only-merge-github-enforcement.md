@@ -49,15 +49,17 @@ A read GitHub refuses (401, 403 or 404) is recorded as `unreadable`, never as "n
 The owner decided on 2026-12-19 that every GitHub function of the Agent runs under one existing GitHub App: no new App, no new installation, no copy of a key, and no change of an installation or a permission.
 That App is "DFX Agent", ID 6080269, slug `dfx-agent`, owned by the organization DFXswiss ([ADR-871](../adr/871-agent-dfx-swiss-the-only-approval-authority.md) section 1).
 Its public App record (`GET /apps/dfx-agent`) already grants the repository permissions every write of hub-only merging needs: Contents, Pull requests, Actions, Commit statuses, Checks, Workflows and Issues "Read and write", Metadata "Read-only".
-So no permission is added for the hub's merges or for the pull request writes of [ADR-1661](../adr/1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md) (cancelling, re-running and dispatching runs, the status `agent/hub`).
+So no permission is added for the hub's merges or for the pull request writes of [ADR-1661](../adr/1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md) (cancelling, re-running and dispatching runs, Ready and the draft hold, the status `agent/hub`).
 
-Least privilege stays per operation, not per App: every installation token is narrowed to the permissions of the one use it is made for ([ADR-681](../adr/681-github-app-company-identity.md) section 2, `agent_runner.github.app.WANTED`).
-A merge asks for Contents write and Pull requests read (`github.merge`), a re-run or a dispatch for Actions write, and a read for read permissions only.
-No operation type asks for Commit statuses write yet; the status `agent/hub` of ADR-1661 gets one with the shared credential provider.
+Least privilege stays per operation, not per App.
+Today `agent_runner.github.app.WANTED` narrows the token of each operation type of the platform to the permissions of its endpoints ([ADR-681](../adr/681-github-app-company-identity.md) section 2); the CI controller's token is the exception ADR-871 section 1 names, not narrowed.
+There a merge asks for Contents write and Pull requests read (`github.merge`), a re-run or a dispatch for Actions write, and a read for read permissions only.
+The hub's writers narrow nothing yet; they get their sets with #1682 and the shared credential provider: Contents write and Pull requests read for a merge, Commit statuses write for the status `agent/hub`, Pull requests and Contents write for Ready and the draft hold, and Actions write for a cancel, a re-run or a dispatch.
 
 ### One key per host
 
-Only the hub holds and uses the App's signing key for the hub's path; every host that signs for the App holds a private key of its own.
+From the hub on, every new key of the App is made for one host: only the hub holds and uses its key for the hub's path.
+The key of the company record and the CI controller's copy on its pool devices stay shared as ADR-871 section 1 describes until their own follow-up rotates the key and moves the copy.
 A GitHub App can hold several active private keys, each generated on the App's settings page and revoked there on its own, so a host gets a new key instead of a copy of another host's key.
 
 - No existing key is copied, exported or repurposed: neither the key of the organization's company record (ADR-871 section 1), nor the copy the CI controller keeps on its pool devices, nor the key of the hub's read-only reader App of [ADR-1137](../adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md), nor any other key bound to a device.
@@ -75,11 +77,18 @@ Preconditions, checked before step 1: the shared credential provider of the sing
 4. A reviewed one-line change for `prd` switches `merge_requests` and `merge_executor` on in `src/agent_hub/features.json`, then a release and a restart; the credential provider is to log the App ID 6080269 and the key's fingerprint at the start, never the key, and the operator compares the fingerprint with the one recorded in step 1.
 5. An admin of the organization appoints at least one merge manager (`POST /v1/orgs/{org}/merge-managers`), who sets the merge grants, the release grants included, and sets none for the internal repository.
    The executor refuses every request with `merge_criteria` until the owner decides ADR-1316 D-7 for the hub's merges and, where the hub's own conditions are to stand for them, the switch `merge_criteria_hub` is on for `prd` in the same way.
-6. Rollback: the merge freeze of ADR-1660 stops every merge at once, the switch `merge_executor` off stops the executor with the next release, and revoking only the hub's key on the App's page stops the hub's writes without touching the other hosts' keys or the installation.
+6. Rollback: the merge freeze of ADR-1660 stops every merge at once, the switch `merge_executor` off stops the executor with the next release, and revoking only the hub's key on the App's page stops the hub's writes within the hour the last token it minted lives, without touching the other hosts' keys or the installation.
 
 Until the preconditions hold, the merge executor's writer stays fail-closed and the hub merges nothing.
 
 ## Coordination
 
 The shared credential provider, the token scoping, the migration contract and the retirement of separate App requirements belong to the single-App work; the hub's merge writer belongs to #1682; this runbook owns only what GitHub keeps and the operator steps above.
-Statements that still assume a separate merge App or a separate reader App are superseded by the decision of 2026-12-19 and change in the pull requests of their own parts: ADR-1660 section 7, the merge App writer and `hub-operation.md` section 2.2 of #1682, and the hub's read-only reader App of ADR-1137.
+Statements that still assume a separate merge App or a separate reader App are superseded by the decision of 2026-12-19 and change in the pull requests of their own parts:
+
+- ADR-1660 section 7, the merge App writer and `hub-operation.md` section 2.2 of #1682;
+- ADR-1661 section on the write credential (the merge App of #1682 as the hub's one write credential) and the module docstring of `agent_hub.prflow.live`;
+- the recommendation of ADR-1316 D-1 (a second App only the hub holds, its key in the hub's environment);
+- the hub's read-only reader App of ADR-1137.
+
+ADR-1316, ADR-871, ADR-1137, ADR-1660, ADR-1661 and `hub-operation.md` section 2.1 carry a dated note of the decision meanwhile.
