@@ -191,3 +191,38 @@ standard library, so the golden gives that process - and nothing else - pyca `cr
   fails when `platform`, `agent-orch` or `nobody` can read or enter the directory.
 - A wheel moved to a new version in `versions.json` moves for both uses; keep `GUEST_WHEELS` the complete set of
   `cryptography` with its dependencies (checked by `tests/platform/images/test_provisioning.py`).
+
+## Node.js runtimes
+
+The work image (work, test and CI VMs) carries more than one Node.js runtime.
+The default runtime (`versions.json` `node`) stays the one on `PATH` (`/usr/local/bin/node`); its callers do not change.
+Every further runtime is pinned in `versions.json` by version, URL and SHA-256 (today `node24`), installed by `workvm/provision.sh` after the digest check into `/opt/node-v<version>` and never put on `PATH`.
+Its directory keeps the checked digest in `.workvm-tarball.sha256`, so a consumer that pins the same version and digest can compare both before it skips its own download.
+A job chooses a runtime explicitly with `workvm-node`:
+
+- `workvm-node dir 24` prints the directory of the newest runtime of that major; `24.24` and `24.24.0` select more narrowly, `default` names the default.
+- `workvm-node exec 24 -- npm ci` runs a command with that runtime first on `PATH`.
+- `workvm-node list` names every runtime with its version.
+- A spec the image does not carry ends with exit 3, and a spec that is no version (`lts/*`, a range, a path) ends with exit 2; the caller then takes its own verified download, as an image without `workvm-node` does.
+- Only a directory owned by root that nobody else may write counts, and only when its node answers with the version of the directory's name.
+- The places and the owner it trusts are constants of the script, never read from the environment.
+- A node that is a link, an npm that resolves outside its runtime and a node that fails, hangs or answers no version make that runtime unusable; the others stay listed and selectable.
+- `exec` runs npm on the chosen runtime, because npm starts with `env node`.
+
+The pins are part of the work image's source tag (`agent_runner.workvm.image.SOURCE_PINS`), so a changed pin builds a new image, and the smoke test runs `workvm-node selftest`.
+The consumer in this repository is the Node.js step of `scripts/agent_ci_check.py` for `web/.nvmrc`.
+A consumer elsewhere that pins the same version and tarball digest compares them with `.workvm-tarball.sha256` before it uses the runtime.
+
+## CI toolchains
+
+The work image carries the toolchains the CI of this repository installed in every run before, so a job only checks and uses them; every job is still its own VM from the image, and nothing of one job reaches another.
+
+- PostgreSQL (`versions.json` `postgresql`, today 16) with contrib from Ubuntu's archive, without any cluster and with its service disabled: no server runs in an idle VM, and a job creates its own fresh cluster (`PG_CLUSTER_SCRIPT` of `scripts/agent_ci_check.py`).
+- Rust (`versions.json` `rust`) from `rustup-init` after its SHA-256 check (`rustup_init_url`, `rustup_init_sha256`).
+- rustup checks each toolchain component against the SHA-256 in the release manifest it fetches over TLS from static.rust-lang.org; it checks no signature of that manifest (removed in rustup 1.26.0), so unlike Node.js and the Python wheels the toolchain's components are not pinned by a hash of this repository.
+- The toolchain lies in `/opt/rust/toolchain`, root's and read-only; a job puts its `bin` on `PATH`, keeps its own `CARGO_HOME` and builds the OPAQUE binding from its checked-out sources as before.
+- Python: `workvm/python-ci.txt` is a lock of the CI's extras of `pyproject.toml` and of the build backend (`workvm/python-ci-build.in`) with SHA-256 hashes; the build checks every download against the lock, builds the one source distribution (pyaes) offline with the locked setuptools and keeps the wheels in `/opt/workvm-python/wheels`.
+- A job installs from these wheels into its own virtual environment without the network and falls back to the index when the head needs other versions.
+- `scripts/agent_ci_check.py` uses each toolchain only when it is complete, root's and writable by nobody else: PostgreSQL only with its server binaries, the cluster tools and a server of the pinned major; Rust only when `rustc` and `cargo` name the head's pin; otherwise, as on an older image, it installs as before.
+- The pins and `python-ci.txt` are part of the source tag, and the smoke test checks the toolchains (`image.TOOLCHAINS_CHECK`).
+- Regenerate the lock with pip-tools on the image's Python: `pip-compile --generate-hashes --allow-unsafe --strip-extras --extra test,platform,platform-test,login -o images/workvm/python-ci.txt pyproject.toml images/workvm/python-ci-build.in`.

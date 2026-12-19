@@ -188,6 +188,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " decision (E-66); read by its key, one work VM and session at a time, and by the rollup pass through the"
             " index ci_vm_recorded: the rows recorded since its last pass",
         ),
+        "test_vm": (
+            "entity",
+            "one row per test VM and session whose samples named the purpose test_run or ci (20261219183000_test_vm),"
+            " kept by decision (E-66); written once by the metrics handler, read by its key (the fleet, the rollup)"
+            " and by the rollup pass through the index test_vm_recorded",
+        ),
         "subscription_sample": (
             "retention",
             "one reading per subscription and 5-minute bucket, 90 days, the newest of each record whatever its age"
@@ -660,9 +666,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "audit_read_wait": (
             "record",
-            "one per first read of a read-log key stored while the audit lock was held, appended to the chain later;"
-            " never deleted, chained_seq set once (ADR-063 section 3 amendment of 2026-12-18,"
-            " 20261218173012_audit_read_wait)",
+            "one per first read of a read-log key stored while the audit lock was held, and one per audit.repeat row"
+            " of the read log it could not append at once, appended to the chain later; never deleted, chained_seq set"
+            " once (ADR-063 section 3 amendments of 2026-12-18 and 2026-12-19, 20261218173012_audit_read_wait,"
+            " 20261219160000_audit_read_wait_repeat)",
         ),
         "audit_checkpoint": ("record", "the signed checkpoints of the audit chain"),
         "audit_anchor": ("record", "the signed anchor of the audit chain (ADR-063 addendum 2026-12-15; one row)"),

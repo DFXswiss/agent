@@ -378,8 +378,24 @@ def daemon_path(config: Config, ctx: Any) -> str:
     return found if found is not None else str(ctx.host.env.get("PATH", ""))
 
 
+def container_ready(image: str) -> str | None:
+    """`login.container.ready` of the image on this host: None, or the reason it refuses (`login_container`)."""
+    import asyncio  # noqa: PLC0415 - only the central executor's Linux host asks
+    import tempfile  # noqa: PLC0415
+
+    from agent_runner.login import container  # noqa: PLC0415
+    from agent_runner.login.sandbox import SandboxError  # noqa: PLC0415
+
+    with tempfile.TemporaryDirectory() as empty:
+        try:
+            asyncio.run(container.ready(container.Docker(Path(empty)).call, image))
+        except SandboxError as refused:
+            return refused.reason
+    return None
+
+
 def cmd_doctor(args: argparse.Namespace, ctx: Any) -> int:
-    system = checks.check_os(ctx.host.platform)
+    system = checks.check_os(ctx.host.platform, ctx.host.env)
     if system.result == checks.FAIL:
         # the configuration refuses other systems (`unsupported_os`): nothing else can be checked
         return _report(ctx, [system])
@@ -389,7 +405,11 @@ def cmd_doctor(args: argparse.Namespace, ctx: Any) -> int:
     options = default_options()
     limactl = options.limactl or functools.partial(lima.run_limactl, env=dict(ctx.host.env))
     identity = ctx.identity(config)
-    found: list[checks.Check] = [system, checks.check_lima(limactl), checks.check_vz(limactl)]
+    if config.container_host:
+        # the central executor's Linux host runs no VM: no Lima, golden or work VM check, the login container instead
+        found: list[checks.Check] = [system, checks.check_login_container(config, options.container or container_ready)]
+    else:
+        found = [system, checks.check_lima(limactl), checks.check_vz(limactl)]
     auth = "unknown"
     try:
         with store_cli.existing_store(config, ctx) as dsn:
@@ -399,13 +419,15 @@ def cmd_doctor(args: argparse.Namespace, ctx: Any) -> int:
     except RunnerError:
         facts = checks.StoreFacts()
     read = checks.StateRead() if identity is None else checks.read_state(identity, options)
+    found += [checks.check_store(facts, auth), checks.check_store_connections(facts)]
+    if not config.container_host:
+        found += [
+            checks.check_golden(facts),
+            checks.check_guest_stand(facts),
+            checks.check_golden_disk(facts),
+            checks.check_landlock(facts, config.home / "golden"),
+        ]
     found += [
-        checks.check_store(facts, auth),
-        checks.check_store_connections(facts),
-        checks.check_golden(facts),
-        checks.check_guest_stand(facts),
-        checks.check_golden_disk(facts),
-        checks.check_landlock(facts, config.home / "golden"),
         checks.check_login_cli(config, daemon_path(config, ctx), options.login_timeout),
         checks.check_program_login_cli(config, daemon_path(config, ctx), options.login_timeout),
         checks.check_hardware_only(
@@ -423,6 +445,9 @@ def cmd_doctor(args: argparse.Namespace, ctx: Any) -> int:
         checks.check_operator_github(config),
         checks.check_test_mode(config.test_mode),
     ]
+    if config.container_host:
+        found += [checks.check_open_files(facts), *checks.check_sync(facts)]
+        return _report(ctx, found)
     slots = workvm_slots(config)
     boundary = options.boundary or read_boundary
     found += [

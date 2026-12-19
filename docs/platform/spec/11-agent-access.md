@@ -888,9 +888,11 @@ commands and options as `agent-platform <group> --help` lists them):
     that the hub marks `undelivered` for the reason `not_taken` or `session_paused`,
     or that has waited more than two minutes while its device is online and its session does not hold its prompts on purpose -
     a follow-up behind a running turn (`session_working`), an offline device (`device_offline`),
-    a session that holds its prompts on purpose (its `state_reason` `model_quota_exhausted`, `credit_exhausted` or `budget_exceeded`,
-    or a model-quota wait the task's attention record names with the reason `quota_wait` or `quota_choice` and the session as `ref_id` - the hub's `wait_until`, which the session rows do not carry -,
-    which the hub marks `session_held` after five minutes and never hands to a next attempt) and the other reasons are no finding -, else `task_running`
+    a session that holds its prompts on purpose (its `state_reason` `credit_exhausted` or `budget_exceeded`,
+    a wait or hold the task's attention record names with the reason `quota_wait`, `quota_choice`, `urgency_hold` or `credit_empty` and the session as `ref_id` - the hub's `wait_until`, which the session rows do not carry -,
+    or the task's `urgency_hold` naming the session,
+    which the hub marks `session_held` after five minutes and never hands to a next attempt) and the other reasons are no finding -, else `task_running`;
+    the reason `model_quota_exhausted` alone holds nothing: it stays on a `suspended` session after the hub lifted its wait (2026-12-19)
 - Command: `models [--org]`, `task model --task --model <model_id|default>`, `task create|start --model`, `window new --model` (ADR-641)
   - Effect: the task's model: `models` prints the hub's one list (`GET /v1/orgs/{org}/models`; without `--org` the only organization, else `org_ambiguous`): the default of the settings, every model of the list with label, `model_id`, its `provider_family` as the hub names it (null when the hub names none or a malformed one;
     ADR-1027 §4), `retires`, context window, output limit, list prices and per access (`subscription`, `operator`, `api_key`, `platform`) whether it offers the model now and why not (`not_offered`, `no_access`, `quota_used_up` with `until`, `not_preferred` when the access preference does not use that access, `dfx_setting` when the fallback settings bar that DFX access, each also as a sentence;
@@ -1541,23 +1543,17 @@ The page shows the orchestrator's state as the hub computes it (ADR-320 §1a:
 The task's profile `orchestrator` is never changed or cleared (`PUT /v1/tasks/{task}/agent-profile` → `403
 forbidden`, reason `orchestrator`), and no other task gets it by a change (the same refusal); the task's own snapshot
 decides, not the user's row of `hub.hosted_orchestrator`.
-By the owner's decision of 2026-12-01 the orchestrator only captures tasks and
-manages other sessions (ADR-320 §3); since the owner's decision of 2026-12-10 it may look up code and web pages itself,
-read only (ADR-912): its profile allows only the GitHub reads, `github.checkout`, `browser.open` and `browser.close`,
-without the right `browser.input`; the guest offers it `Read`, `Grep` and `Glob` in its workspace, web search where
-its model access has it, of the untyped platform tools only `get_context`, `list_tasks`, `get_task`,
-`get_task_messages`, `get_notifications`, `request_operation`, `get_operation` and `list_operations`, and by its types
-the browser tools that open and read a page; it offers no file tool that writes, no `AskUserQuestion`, no browser tool
-that acts in a page, no work VM tool and no `dfx_debug`, and its hook refuses every withheld tool; its agent tool runs only `task
-create|start|prompt|queue|show|follow|wait|list|overview|close` and `session show|stop|interrupt`; the hub admits its
-agent's writes only on `POST /v1/tasks`, `POST /v1/tasks/{task}/prompts`, `POST /v1/tasks/{task}/prompts/{event}/withdraw`,
-`POST /v1/tasks/{task}/close`, `POST /v1/sessions/{session}/control`, `PUT` and `DELETE /v1/tasks/{task}/modes/{mode}`
-and, for a picture or file it passes on (ADR-908), `PUT /v1/workgroups/{wg}/attachments/{object}/chunks/{index}` and
-`POST /v1/workgroups/{wg}/attachments/{object}/commit`, and the runner's relay the same; the profile
-is sent with every start of the agent, also a resume.
-The harness block "Hosted orchestrator" names the fixed
-instructions.
-This paragraph still describes the limit of ADR-320 section 3, which [ADR-1528](../adr/1528-the-hosted-orchestrator-may-do-what-its-user-may.md) replaced; the target is full parity with the user's locally connected agents ([E-91](../KONZEPT.md#e-91)), and every difference left is a gap of [ADR-1750](../adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) section 4 (G3, G4).
+The orchestrator acts for its user with its user's rights through its agent tool ([ADR-1528](../adr/1528-the-hosted-orchestrator-may-do-what-its-user-may.md), [E-91](../KONZEPT.md#e-91), [ADR-1750](../adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md)): the hub admits its agent on every route its user's locally connected agents are admitted to.
+The one exception is `agents.scope.ORCHESTRATOR_EXCEPTIONS`, the steps of the account's security and the person's approvals that are gap G1 of ADR-1750 until one requirement holds for both sides.
+Its agent tool runs every command of its user but the commands of that gap and those that act on the computer the tool runs on (`agent_platform.relay.SESSION_REFUSED`, `LOCAL_OPTIONS`), which ADR-1750 section 2 leaves out of scope.
+An option that reads or writes a file takes only a file the MCP call carries (`files`) or returns (`outputs`), never a path, because the tool reads the agent's keys (ADR-1750 gap G2).
+The merge requests, grants, managers and the freeze it has like its user; the hub refuses them only to an agent acting as a session (ADR-1660, ADR-1433).
+Its own sandbox stays limited by its profile: since the owner's decision of 2026-12-10 it may look up code and web pages itself, read only (ADR-912), with the GitHub reads, `github.checkout`, `browser.open` and `browser.close`, without the right `browser.input`.
+The guest offers it `Read`, `Grep` and `Glob` in its workspace, web search where its model access has it, of the untyped platform tools only `get_context`, `list_tasks`, `get_task`, `get_task_messages`, `get_notifications`, `request_operation`, `get_operation` and `list_operations`, and by its types the browser tools that open and read a page.
+It offers no file tool that writes, no `AskUserQuestion`, no browser tool that acts in a page, no work VM tool and no `dfx_debug`, and its hook refuses every withheld tool; the profile is sent with every start of the agent, also a resume.
+The operation types its profile refuses are a session's own work that no local agent has as a platform action, or reach both sides through the same agent tool command (ADR-1750 section 5, gap G3).
+`tests/platform/hub/agents/test_local_hosted_parity.py` fails on every new difference between the two sides (gap G6).
+The harness block "Hosted orchestrator" names the fixed instructions.
 
 **Telegram** (ADR-706).
 The conversation of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator`
@@ -1568,7 +1564,7 @@ text of a linked account's private chat goes to the guest (`POST /v1/sessions/{i
 agent tool signs it with the orchestrator's agent key as a `prompt` of the orchestrator's own task with `channel:
 "telegram"` (`agent-platform telegram-prompt --session`: it checks with `GET /v1/me/orchestrator` that the hub names the
 task as `orchestrator`, this session its newest main session and the phase `running`, `connecting` or `paused`
-(`orchestrator_starting` while the main session starts or waits, else `not_orchestrator`; nothing sent), and sends through the relay with `POST /v1/tasks/{task}/prompts`, already one of the writes above).
+(`orchestrator_starting` while the main session starts or waits, else `not_orchestrator`; nothing sent), and sends through the relay with `POST /v1/tasks/{task}/prompts`, a route the hub admits for every agent of its user).
 The
 runner mirrors every assistant text of the session to the linked chats.
 None of the lists above changes: the command is

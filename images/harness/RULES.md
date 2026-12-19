@@ -169,6 +169,14 @@ starting services and containers are allowed there without asking.
    (`standard`, `large`, `xlarge`) is refused at once with `vm_size_invalid`.
    The result's `resources` says which size you got and why.
    An invalid declaration is refused with its file and line: fix it.
+   While the platform's one-core rule for work VMs is on, the context of your session says so in a line `Work VM
+   size: ...`: then every work VM - `workvm_exec`, `workvm_browse`, `workvm.request`, a subagent's own VM and the
+   platform browser - has exactly 1 core, and only that size is offered.
+   A larger `cpus` or resource declaration is then refused (`params_invalid` of `workvm_exec` and `workvm_browse`,
+   `vm_size_invalid` of `workvm.request`): name no size and lower or remove the declaration; `test.run` keeps its sizes
+   for tests that need more cores.
+   A larger work VM from before the rule starts no new job: collect its jobs and files with `workvm_output` and
+   `workvm_sync` direction `from_vm`, then release it with `workvm.release`; the next call gets a 1-core work VM.
    Request a VM
    explicitly with `mcp__platform__request_operation` type `workvm.request` only with `scope` `session` when you are
    a subagent that needs its own VM, or with `command` for the script it is for.
