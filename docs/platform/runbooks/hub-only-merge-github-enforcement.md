@@ -64,7 +64,9 @@ The owner's rule of 2026-12-19: DEV and STG are development environments and hav
 No hub, runner, executor, VM or job of DEV or STG reads, syncs, fetches, clones, builds, checks, approves or writes a DFX repository, not even read-only.
 The App "DFX Agent" (6080269) and every other real DFX credential exist only in production; DEV and STG never receive one of its keys, a token minted from it, an installation of it or any other real DFX credential, and nothing is shared across environments.
 DEV and STG test against isolated synthetic fixtures only.
-So "the hub" below is always the production hub, and every step of this runbook is a step of production.
+The rule restricts real access and real credentials, not features (the owner's correction of 2026-12-19): every feature that is on in DEV or STG stays on there and runs its behavior against those fixtures, and no feature is switched off in DEV or STG because of this rule.
+A fixture must make real access impossible also under a wrong configuration: no real DFX repository, data, credential or live GitHub call can be reached from DEV or STG.
+So "the hub" below is always the production hub, and every step of this runbook that names the App or a real repository is a step of production.
 
 ### One key per host
 
@@ -102,6 +104,6 @@ Statements that still assume a separate merge App, a separate reader App or a se
 - the hub's read-only reader App of ADR-1137;
 - the image builds' own App of ADR-538 section 4c, `central-executor.md`, `spec/04-crypto.md` section 4.15e and `spec/16-ci-runners.md` section 18.8;
 - the reader App in `spec/00-overview.md` and, as the owner's own rule E-83, in `KONZEPT.md` and `spec/01-requirements.md`, which stay with the owner;
-- the approval gate with this App on the central executor of DEV in ADR-871 (section 6, section 8 steps 3 and 5, the addendum of 2026-12-11), superseded by the rule of section "Production only" (ADR-871 carries the note; the policy's environment switch changes in a one-line pull request of its own).
+- the approval gate with this App on the central executor of DEV in ADR-871 (section 6, section 8 steps 3 and 5, the addendum of 2026-12-11), superseded by the rule of section "Production only": in DEV the gate keeps running, against isolated synthetic fixtures instead of the App and real repositories (ADR-871 carries the note; the fixture wiring belongs to the single-App work).
 
 ADR-1316, ADR-871, ADR-1137, ADR-538, ADR-1660, ADR-1661, `hub-operation.md` section 2.1, `central-executor.md`, `spec/04-crypto.md`, `spec/16-ci-runners.md` and `spec/00-overview.md` carry a dated note of the decision meanwhile.

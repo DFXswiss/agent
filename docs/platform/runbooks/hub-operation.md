@@ -89,7 +89,8 @@ An operator registers for a new environment:
 - What: GitHub
   - Per environment: a GitHub App and an OAuth App of its own for the device flow (client IDs and app slug in the runner's settings `AGENT_RUNNER_GITHUB_CLIENT_ID`, `AGENT_RUNNER_GITHUB_OAUTH_CLIENT_ID`, `AGENT_RUNNER_GITHUB_APP_SLUG`;
     the device flow has no callback address), and a CI app under its own name (`agent-ci setup --name`) with `task_url` of the CI configuration set to the environment's origin
-  - Since the owner's rule of 2026-12-19 ([hub-only-merge-github-enforcement.md](hub-only-merge-github-enforcement.md#production-only)) no App of DEV or STG is installed on a DFX repository or holds any real access to one, not even read-only; the App "DFX Agent" and every real DFX credential exist only in production, and DEV and STG test against isolated synthetic fixtures only.
+  - Since the owner's rule of 2026-12-19 ([hub-only-merge-github-enforcement.md](hub-only-merge-github-enforcement.md#production-only)) no App of DEV or STG is installed on a DFX repository or holds any real access to one, not even read-only; the App "DFX Agent" and every real DFX credential exist only in production.
+    DEV and STG test against isolated synthetic fixtures only, with their features on as before.
 - What: model access
   - Per environment: model provider keys, management key and operator subscriptions of its own; never those of production
 - What: runner devices
@@ -106,6 +107,7 @@ The hub reads the pull requests of the core repositories of `docs/a38.md` itself
 Since the owner's decision of 2026-12-19 no new App is created for it: an operator sets up no further reader App, the existing reader runs as it is, and the single-App work replaces it by "DFX Agent" ([hub-only-merge-github-enforcement.md](hub-only-merge-github-enforcement.md)).
 Only production runs the reader: one App installation is one rate limit bucket.
 STG and DEV leave the variables unset; since 2026-12-19 they get no reader App of their own and no real access to a DFX repository at all.
+The reader's behavior is tested there against isolated synthetic fixtures rather than switched off; until such a fixture source exists for the reader, its answers in DEV and STG say `reader: "not_configured"`, a gap of the single-App work, not a decision to keep the feature off.
 The variables below exist from the release that carries the App client of ADR-1137 on; a hub before it refuses every unknown `AGENT_HUB_*` name, so set them only once the environment's branch contains that release.
 Without them the reader does not run and every answer of the pull request routes says `reader: "not_configured"`.
 A partial or malformed set of the three App variables refuses the hub's start; the message names the variable and never its value.
