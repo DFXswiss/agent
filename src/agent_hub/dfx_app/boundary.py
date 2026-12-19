@@ -15,12 +15,12 @@ once the isolation is verified, coordinated with the feature switches.
 - `production(origin)`: the hub counts as the production hub only when its public origin is exactly
   `PRODUCTION_ORIGIN` and the environment the hub derives from it (`features.environment_of`) is `prd`. Both must hold:
   `environment_of` names every host it does not know `prd`, so an unknown or mistyped host never counts here.
-- `ignored(environ, origin)`: the names of the settings of real credentials (`REAL_ACCESS`: the one App's settings and
-  the reader App's `AGENT_HUB_GITHUB_APP_*`) set on another hub. The hub's start (`agent_hub.config.load_config`) never
-  reads or parses them there - so no key is read and there is no fallback to the reader App - and names them once
-  (`start_line`), never a value.
-- The provider refuses to exist outside the production hub as well (`provider.DfxAppProvider`, `environment_refused`),
-  a second guard for a provider built without the start's check.
+- `ignored(environ, origin)`: the names of the settings of real credentials (`REAL_ACCESS`: the one App's settings, its
+  secrets socket and the reader App's `AGENT_HUB_GITHUB_APP_*`) set on another hub. The hub's start
+  (`agent_hub.config.load_config`) never reads or parses them there - so no key or socket is read and there is no
+  fallback to the reader App - and names them once (`start_line`), never a value.
+- The socket is not read outside the production hub (`shared.build`, `environment_refused`), and the provider refuses
+  to exist there as well (`provider.DfxAppProvider`), second guards for a build without the start's check.
 """
 
 from __future__ import annotations
@@ -31,6 +31,7 @@ from agent_hub import features
 from agent_hub.config import (
     DFX_APP_INSTALLATION_ID,
     DFX_APP_KEY,
+    DFX_APP_KEY_SOCKET,
     GITHUB_APP_ID,
     GITHUB_APP_INSTALLATION_ID,
     GITHUB_APP_KEY,
@@ -41,6 +42,7 @@ PRODUCTION_ORIGIN = "https://agent.dfx.swiss"
 REAL_ACCESS = (
     DFX_APP_INSTALLATION_ID,
     DFX_APP_KEY,
+    DFX_APP_KEY_SOCKET,
     GITHUB_APP_ID,
     GITHUB_APP_INSTALLATION_ID,
     GITHUB_APP_KEY,
