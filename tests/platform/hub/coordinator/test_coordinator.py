@@ -488,9 +488,12 @@ def test_a_report_that_raced_the_first_past_the_read_is_decided_under_the_lock(
         racing = threading.Thread(target=lambda: answers.append(_post(ops, job["id"], session)))
         racing.start()
         deadline = time.monotonic() + 10
+        # a backend the first report's transaction blocks: this report alone (the server's other databases have lock
+        # waits of their own, and a row lock's wait names no database)
+        blocked = "SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE %s = ANY(pg_catalog.pg_blocking_pids(pid))"
         with ops.hub.pool.connection() as probe:
             probe.autocommit = True
-            while probe.execute("SELECT count(*) FROM pg_locks WHERE NOT granted").fetchone() == (0,):
+            while probe.execute(blocked, (first.info.backend_pid,)).fetchone() == (0,):
                 assert racing.is_alive()  # the report waits for the first's lock, it does not end before
                 assert time.monotonic() < deadline
                 time.sleep(0.001)
