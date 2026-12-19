@@ -977,12 +977,21 @@ def test_no_suite_is_started_without_any_counted_run(tmp_path: Path, event: str)
         runs[workflow] = []
     runs.pop(SUITES, None)
     for pulls in (None, []):
-        run = run_release_gate(tmp_path / str(pulls), runs=runs, jobs=jobs, event=event, ref="refs/heads/main",
-                               **({} if pulls is None else {"pulls": pulls}))
+        run = run_release_gate(
+            tmp_path / str(pulls),
+            runs=runs,
+            jobs=jobs,
+            event=event,
+            ref="refs/heads/main",
+            **({} if pulls is None else {"pulls": pulls}),
+        )
         assert run.dispatches == []
         assert not [call for call in run.calls if any("/dispatches" in arg for arg in call)]
-        assert not [call for call in run.calls if "-X" in call and "POST" in call and
-                    not any("/statuses/" in arg for arg in call)]
+        assert not [
+            call
+            for call in run.calls
+            if "-X" in call and "POST" in call and not any("/statuses/" in arg for arg in call)
+        ]
 
 
 def test_the_gate_holds_no_right_to_start_a_workflow() -> None:
@@ -1017,7 +1026,12 @@ def test_the_gate_follows_every_judged_workflow_and_keeps_its_schedule() -> None
     data = yaml.safe_load(GATE.read_text(encoding="utf-8"))
     on = data.get("on", data.get(True))
     assert on["workflow_run"]["workflows"] == [
-        "platform-static", "platform-pr-check", "test", "platform-runner", "platform-web", "platform-web-e2e",
+        "platform-static",
+        "platform-pr-check",
+        "test",
+        "platform-runner",
+        "platform-web",
+        "platform-web-e2e",
         "release suites",
     ]
     assert on["workflow_run"]["types"] == ["requested", "in_progress", "completed"]
@@ -1841,10 +1855,8 @@ def test_the_recorders_come_from_the_repository_variable(tmp_path: Path, value: 
 def test_no_file_on_any_branch_is_read_for_the_recorders(tmp_path: Path) -> None:
     run = run_release_gate(tmp_path, recorders=None)
     assert not [call for call in run.calls if any("contents/" in arg or "recorders" in arg for arg in call)]
-    # the one file read is whether the staging head holds the release suites' workflow (its body is never used)
-    script = committed_script()
-    assert script.count("contents/") == 1
-    assert 'api(f"repos/{repo}/contents/{SUITES_PATH}?ref={head}")' in script
+    # no file is read at all (the former read of the release suites' file went with the gate's start of the suites)
+    assert committed_script().count("contents/") == 0
     assert step_env()["RECORDERS"] == "${{ vars.A38_RELEASE_RECORDERS }}"
 
 
@@ -2009,7 +2021,6 @@ def test_the_gate_covers_every_heavy_suite_and_names_it_as_its_workflow() -> Non
         assert f"report {name}" in {job.get("name") for job in suites["jobs"].values()}
     assert suites["name"] == "release suites"
     assert script_constant("SUITES") == SUITES
-    assert script_constant("SUITES_PATH") == f".github/workflows/{SUITES}"
 
 
 def test_the_gate_covers_every_light_workflow() -> None:

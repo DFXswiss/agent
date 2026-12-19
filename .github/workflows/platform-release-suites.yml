@@ -4,7 +4,7 @@
 # staging), and each heavy suite (test, platform-runner with platform-guest-linux, platform-web, platform-web-e2e) runs
 # inside it as a called workflow on exactly that staging head. No push, pull request, comment, schedule or other
 # workflow starts it: its suites spend far more than the 600 runner-seconds a push may spend
-# (docs/ci-runner-budget.md), so they are no default CI. They stay mandatory: the release gate
+# (CONTRIBUTING.md, "Default CI budget"), so they are no default CI. They stay mandatory: the release gate
 # (platform-release-gate.yml) requires a green run of every suite at exactly the head of the release pull request and
 # stays `pending` ("not started - start the release suites by hand on staging") until a person started them; it never
 # starts them itself. A run a person dispatched starts `workflow_run` events, so the gate judges it as it runs and ends.

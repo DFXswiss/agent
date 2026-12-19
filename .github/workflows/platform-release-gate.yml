@@ -50,13 +50,14 @@
 #
 # It starts nothing (ADR-1065 sections 8 and 9 as amended 2026-12-19 for the default CI budget of CONTRIBUTING.md,
 # superseding only the automatic start of the owner's words of 2026-12-16): the heavy suites spend far more than the
-# 600 runner-seconds a push may spend (docs/ci-runner-budget.md), so a person starts them by hand on the staging head
-# through platform-release-suites.yml (`release suites`), which calls each heavy suite as a reusable workflow on exactly
-# that commit, or through a suite's own workflow. The gate requires exactly the same green evidence as before: a suite
-# without a counted run at the head stays `pending` ("not started - start the release suites by hand on staging"), so
-# the merge into main stays held (fail closed); it never dispatches a suite, not as a fallback and not on a schedule,
-# and holds no `actions: write`. A newer staging head needs its own runs: the newer run of the release suites replaces
-# the older in its group `release suites-refs/heads/staging`, and each called or own run of a suite replaces the older
+# 600 runner-seconds a push may spend (CONTRIBUTING.md, "Default CI budget"), so a person starts them by hand on the
+# staging head through platform-release-suites.yml (`release suites`), which calls each heavy suite as a reusable
+# workflow on exactly that commit, or through a suite's own workflow. The gate requires exactly the same green
+# evidence as before: a suite without a counted run at the head stays `pending` ("not started - start the release
+# suites by hand on staging"), so the merge into main stays held (fail closed); it never dispatches a suite, not as a
+# fallback and not on a schedule, and holds no `actions: write`. A newer staging head needs its own runs: the newer
+# run of the release suites replaces the older in its group `release suites-refs/heads/staging`, and each called or
+# own run of a suite replaces the older
 # run of that suite in its group `<suite>-refs/heads/staging`. It reads the release pull request, the workflow runs of
 # the head and their jobs, the statuses of the head and the comments through the API, checks out nothing and runs no
 # code of the pull request. No two suites share a group, so none cancels another.

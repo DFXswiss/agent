@@ -252,7 +252,7 @@ The user's order of 2026-12-19: every push to `develop`, `staging` and `main`, w
 and every automatic follow-up, stays at or under the default CI budget of `CONTRIBUTING.md` (600 runner-seconds),
 staging without exception; work beyond it is started explicitly and stays mandatory on the right head.
 
-Measured (first attempts, the method of `docs/ci-runner-budget.md`): the push of staging head 4eb845f started the
+Measured (first attempts, the sum of each assigned job's runner time): the push of staging head 4eb845f started the
 release suites run 50482897830, which alone spent 25,376 runner-seconds; the light checks' `workflow_run` events of the
 same push started gate runs that waited for each other for about 20 minutes each.
 

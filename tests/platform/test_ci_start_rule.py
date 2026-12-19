@@ -13,10 +13,10 @@ dispatched job whose `inputs.head != github.sha` fails closed in its first step,
 cancels everything of the older one at once without a runner (`ci-cancel.yml`, one run per push: each of its jobs
 enters the group of one light workflow or heavy suite of the branch and only calls `ci-cancel-nothing.yml`, whose job
 is skipped by `if: false`; a heavy suite a person started by hand on develop, staging or main runs to its end, except
-on staging, where the release gate's run on a newer head replaces it). A heavy suite starts only by hand, except that
-on the newest staging head the push to staging runs each one through the release suites (`RELEASE_SUITES_FILE`,
-ADR-1065 section 9) and the release gate starts each one that has no run there (`RELEASE_GATE_STARTS`, section 8);
-the deploy workflows keep their serialization.
+on staging, where a person's run on a newer head replaces it). A heavy suite starts only by hand, also on the newest
+staging head: a person starts the release suites there (`RELEASE_SUITES_FILE`, ADR-1065 sections 9 and 11), and no
+push and no gate starts one (`RELEASE_GATE_STARTS` is empty since the amendment of 2026-12-19, section 11, the default
+CI budget); the deploy workflows keep their serialization.
 
 The allowlists below are explicit: a new workflow or job has to be named in one of them before it may start on an
 automatic trigger, and what a light, control, gate or deploy job may run is pinned (a control workflow's triggers and
@@ -89,10 +89,10 @@ RELEASE_GATE_FILE = "platform-release-gate.yml"
 of the head through the API and posts the one commit status `release gate`, which main's ruleset requires, with every
 item in its run's job summary (a former `release gate / <item>` status already on a head is kept up to date)."""
 RELEASE_SUITES_FILE = "platform-release-suites.yml"
-"""ADR-1065 section 9, addendum of 2026-12-17: the heavy suites of the newest staging head as called workflows of one
-push run of staging, so every job of every suite shows in the Checks of the release pull request staging -> main (a run
-the workflow token dispatched shows in no pull request's Checks and starts no `workflow_run` event). Its triggers are a
-push to staging and a dispatch; its jobs are exactly one call per heavy suite, skipped on any other branch, and one
+"""ADR-1065 sections 9 and 11: the heavy suites of the newest staging head as called workflows of one run a person
+starts by hand on staging, so every job of every suite shows in the Checks of the release pull request staging -> main.
+Its one trigger is a dispatch (no push since the default CI budget, section 11); its jobs are exactly one call per
+heavy suite, skipped on any other branch, and one
 `report <suite>` job per suite that only dispatches the release gate on main once the suite ended
 (`RELEASE_SUITES_JOBS`). The file is pinned whole (`CONTROL_FILE_PINS`)."""
 RELEASE_SUITES_CONDITION = "github.ref == 'refs/heads/staging'"
@@ -148,7 +148,7 @@ GUARD_REMOVED = ("a38-guard.yml", "a38-pr-event.yml")
 CONTROL_PINS = {
     "auto-release-pr.yaml": "44a69b62c919a7bbe5e2ef67a953429cfe6d420218d121133ebb4bcdcd0c95b0",
     "platform-release-source.yml": "7d54c94d67f83b0db0dcc455dc34aed395ed471d12366631497a88e8229b9d5e",
-    RELEASE_GATE_FILE: "0b607301339fc61400c2a2f98f22ec83949a0b8cc4f462f91157179a77fe9b11",
+    RELEASE_GATE_FILE: "de3b7793a7b048f8ae2945cb18e8207bfcaa03c57eb7839a5cd5d061f3092979",
 }
 """SHA-256 of the triggers and the jobs of each control workflow (`pin`): a new trigger, a new step, command, action,
 runner or job fails until the owner's rule covers it and the pin is updated here."""
@@ -168,8 +168,8 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel.yml": "775fd4649c5485c18b246a6fcd922fbfb889ab6b4a087912b9ff5dc26fc36c15",
     f"{WF}ci-cancel-nothing.yml": "c70bc1f7bea3c3df4c007714784e0a458710f66187e114c771ed6b984004e776",
     f"{WF}platform-release-source.yml": "05db067163d90303f127c307c6b838dc55beefcf0310860509868cee17d89286",
-    f"{WF}{RELEASE_GATE_FILE}": "34b3d0c8e42d5b9de3bce44388bd544257e8cec76dca6088da476f76e0a1f9a3",
-    f"{WF}{RELEASE_SUITES_FILE}": "18e8331f18d1bebf4c92a5d96de6060d9cbc0a9f5d98f4a795959698b3da30b6",
+    f"{WF}{RELEASE_GATE_FILE}": "dcd839364d5a2d1c06778df1f1a8557c7856996ebbb404d43947e98db3a18031",
+    f"{WF}{RELEASE_SUITES_FILE}": "630c16142b7d06fbc4899e53cef4c569f39e275501b16119c595904af559efc4",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
 }
@@ -323,11 +323,15 @@ RELEASE_GATE_CONDITION = (
     "contains(github.event.changes.body.from, '<!-- A38-RELEASE-RECORD:v1 '))) || "
     "(github.event_name == 'workflow_run' && "
     "github.event.workflow_run.head_repository.full_name == github.repository && "
-    "github.event.workflow_run.head_branch == 'staging')"
+    "github.event.workflow_run.head_branch == 'staging' && "
+    "!(github.event.workflow_run.event == 'push' && github.event.workflow_run.run_attempt == 1 && "
+    "(github.event.workflow_run.name == 'platform-static' || github.event.workflow_run.name == 'platform-pr-check')))"
 )
 """The exact job condition of the release gate: the schedule, a person's dispatch on main, the release pull request
 staging -> main of this repository, a comment on a pull request whose body holds the release-record marker or held it
-before the edit, or a requested, running or completed run of a light workflow or heavy suite on staging. Any other
+before the edit, or a requested, running or completed run of a light workflow or heavy suite on staging - except the
+first attempt of a light check's push run, which belongs to the staging push (default CI budget, ADR-1065 section 11);
+a re-run or a dispatched light run is judged, so no stale success stands. Any other
 pull request into main gets a skipped job, which posts no status; a skipped job counts as passed for a required
 workflow, so this job holds nothing for such a pull request by itself: the required workflow `release source branch`
 (`platform-release-source.yml`, `REFUSAL`), which runs on every pull request into main and fails for any head other
@@ -392,14 +396,12 @@ TOOLS = re.compile(r"(?:^|[\s;&|(`])(?:npm|npx|node|pip3?|pytest|make|docker|pyt
 """What a control step may not call: a build, a test or a container."""
 STARTS = re.compile(r"gh\s+workflow\s+run|/dispatches\b|gh\s+run\s+rerun|/rerun\b")
 """A step that starts another workflow run."""
-RELEASE_GATE_STARTS = frozenset({f"{RELEASE_GATE_FILE}/gate"})
-"""The one control job that starts workflow runs of the heavy suites (the `report <suite>` jobs of the release
-suites, `RELEASE_SUITES_FILE`, dispatch only the release gate itself): the release gate dispatches each heavy suite
-that has no counted run
-at the newest staging head, once per head (owner's words of 2026-12-16, overriding ADR-863 and ADR-902 for that head:
-"das scheint mir ein fehler zu sein" on suites that wait for a person to start them). Its script is pinned by
-`CONTROL_PINS` and `CONTROL_FILE_PINS`, and `tests/platform/test_release_gate.py` runs it and proves that it dispatches
-only on staging and only what is missing."""
+RELEASE_GATE_STARTS: frozenset[str] = frozenset()
+"""The control jobs that may start workflow runs of the heavy suites: none. Until 2026-12-19 the release gate
+dispatched each heavy suite without a counted run at the newest staging head (ADR-1065 section 8); the default CI
+budget (section 11) ended that, so a step of the gate that starts a run is a breach like in any other control job.
+The `report <suite>` jobs of the release suites dispatch only the release gate itself, inside a run a person started.
+`tests/platform/test_release_gate.py` runs the gate's script and proves that it dispatches nothing."""
 HEAVY_COMMAND = re.compile(
     r"\bpytest\b|python3?\s+-m\s+pytest|agent_ci_check\.py\s+(?:platform|legacy|web)\b|test:e2e|playwright\s+test"
     r"|\bmake\b[^\n]*\bplatform-(?:test|ci|e2e|web(?!-check\b))\S*"
@@ -575,7 +577,8 @@ TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
         # gate started normally within about 15 minutes, off the full hour (ADR-1065 section 8)
         "schedule": {"cron": ["7,22,37,52 * * * *"]},
     },
-    RELEASE_SUITES_FILE: {"push": {"branches": ["staging"]}, "workflow_dispatch": {}},
+    # by hand only (default CI budget, ADR-1065 section 11)
+    RELEASE_SUITES_FILE: {"workflow_dispatch": {}},
     "platform-runner.yml": HEAVY_TRIGGER_SET,
     "platform-static.yml": LIGHT_TRIGGER_SET,
     "platform-web-e2e.yml": HEAVY_TRIGGER_SET,
@@ -1811,7 +1814,7 @@ def test_every_allowlisted_workflow_exists() -> None:
 
 
 def test_the_heavy_suites_start_only_by_hand() -> None:
-    """By hand, or called by the release suites; the release suites start only on a push to staging (or by hand)."""
+    """By hand, or called by the release suites, which start only by hand as well (ADR-1065 section 11)."""
     for name in sorted(HEAVY_SUITES):
         assert set(triggers(load(WORKFLOWS / name))) == MANUAL, name
     assert set(triggers(load(WORKFLOWS / "platform-guest-linux.yml"))) == MANUAL
@@ -1822,7 +1825,8 @@ def test_the_heavy_suites_start_only_by_hand() -> None:
         if _workflow_file(str(job.get("uses") or "")) in HEAVY_SUITES
     }
     assert set(callers) == {RELEASE_SUITES_FILE}, callers
-    assert TRIGGER_SETS[RELEASE_SUITES_FILE] == {"push": {"branches": ["staging"]}, "workflow_dispatch": {}}
+    assert TRIGGER_SETS[RELEASE_SUITES_FILE] == {"workflow_dispatch": {}}
+    assert set(triggers(load(WORKFLOWS / RELEASE_SUITES_FILE))) == {"workflow_dispatch"}
 
 
 def test_the_release_suites_call_every_heavy_suite_once_on_staging_only() -> None:
@@ -2199,9 +2203,15 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         "trigger set changed",
     ),
     (
+        "D-release-suites-pushed-to-staging",
+        RELEASE_SUITES_FILE,
+        lambda d: d[True].update({"push": {"branches": ["staging"]}}),
+        "trigger set changed",
+    ),
+    (
         "D-release-suites-on-develop",
         RELEASE_SUITES_FILE,
-        lambda d: d[True]["push"].update({"branches": ["staging", "develop"]}),
+        lambda d: d[True].update({"push": {"branches": ["develop"]}}),
         "trigger set changed",
     ),
     (
