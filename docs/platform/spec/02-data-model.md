@@ -1569,7 +1569,9 @@ board).
     Since `20261219013056_ui_health_slot` the hub adds no row here (the previous hub code does); its rows count with those of `ui_health_slot`.
 - Table: `ui_health_slot`
   - Columns: (`day` date,`version`,`view`,`slot` smallint 0..7) PK; `reports`, `blocks`, `blocked_ms` bigint; `max_bucket` smallint
-  - Notes: the counters of `ui_health_daily` in 8 slots per day, version and view (hub migration `20261219013056_ui_health_slot`, ADR-1191): a report adds to the first slot whose transaction-scoped advisory lock (`0x75695F73`, the slot) it gets without waiting, or with all taken to the slot of its backend's process ID, so reports at once never wait for another report's commit; the read sums the slots and the rows of `ui_health_daily`.
+  - Notes: the counters of `ui_health_daily` in 8 slots per day, version and view (hub migration `20261219013056_ui_health_slot`, ADR-1191).
+    A report adds to the first slot whose transaction-scoped advisory lock (`0x75695F73`, the slot) it gets without waiting, or with all taken to the slot of its backend's process ID, so reports at once never wait for another report's commit.
+    The read sums the slots and the rows of `ui_health_daily`.
     Kept like `ui_health_daily` (E-66, the trigger `ui_health_slot_kept`), hub-wide, and in every org export complete.
 
 CPU health (CPU-HEALTH, hub migration `20261210090918_cpu_health`): `metric_sample` also holds, for a workgroup VM and
