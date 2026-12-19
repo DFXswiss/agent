@@ -9,6 +9,7 @@ import io
 import json
 import subprocess
 import tarfile
+import time
 from collections.abc import Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -684,3 +685,250 @@ def test_the_default_escape_and_a_comment_like_it_pass() -> None:
 def test_an_index_is_no_image_of_a_from_even_after_a_stage() -> None:
     with pytest.raises(Refused, match=external.FROM_UNPINNED):
         external.check_dockerfile(f"FROM rust{PIN}\nFROM 0\n".encode())  # `0` names the first stage
+
+
+# -- Review 2 of #1632 at c5e13e30 ------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # D1: BuildKit v0.29.0 reads each of these as a mount `from=alpine:latest` (`csvvalue.Fields`)
+        f"FROM rust{PIN}\nRUN --mount='type=bind,\"from=alpine:latest\",target=/x' true\n",
+        f'FROM rust{PIN}\nRUN --mount=type=bind,\\"from=alpine:latest\\",target=/x true\n',
+        f'FROM rust{PIN}\nRUN --mount=\'"type=bind","from=alpine","target=/x"\' true\n',
+        f'FROM rust{PIN}\nRUN --mount=\'type=bind,"from=a""b",target=/x\' true\n',  # `""`: `from=a"b`
+        # BuildKit lower-cases the key of a mount field
+        f"FROM rust{PIN}\nRUN --mount=type=bind,FROM=alpine:latest,target=/x true\n",
+        f"FROM rust{PIN}\nRUN --mount=type=bind,From=alpine:latest,target=/x true\n",
+    ],
+)
+def test_a_mount_is_read_as_buildkits_csv_and_its_key_in_any_case(text: str) -> None:
+    with pytest.raises(Refused, match=external.FROM_UNPINNED):
+        external.check_dockerfile(text.encode())
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        'type=bind,from="alpine",target=/x',  # a `"` inside an unquoted field: BuildKit's bare quote
+        '"from=alpine"x,target=/x',  # text after a closing `"`
+        '"from=alpine,target=/x',  # a quote that never closes
+        ' "from=alpine",target=/x',  # a quote after a blank (no leading space is trimmed)
+    ],
+)
+def test_a_mount_spec_buildkit_cannot_read_is_no_recipe(spec: str) -> None:
+    with pytest.raises(Refused, match=external.CONF_INVALID):
+        external.check_dockerfile(f"FROM rust{PIN}\nRUN --mount='{spec}' true\n".encode())
+
+
+def test_the_fields_of_a_mount_spec() -> None:
+    assert external.mount_fields('a,"b,c","""",d') == ["a", "b,c", '"', "d"]
+    assert external.mount_fields("a,") == ["a", ""]
+    assert external.mount_fields('"",x') == ["", "x"]
+    assert external.mount_fields("") == [""]
+    pinned = f"FROM rust{PIN}\nRUN --mount='type=bind,\"from=busybox{PIN}\",target=/x' true\n"
+    external.check_dockerfile(pinned.encode())
+    external.check_dockerfile(f'FROM rust{PIN}\nRUN --mount=\'"type=cache","target=/a,b"\' true\n'.encode())
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # D3: the exec form runs cargo as well
+        f'FROM rust{PIN}\nRUN ["cargo", "build", "--release"]\n',
+        f'FROM rust{PIN}\nRUN ["carg\\u006f", "install", "x"]\n',  # an escape of JSON
+        f'FROM rust{PIN}\nRUN --mount=type=cache,target=/r ["cargo","build"]\n',
+        f'FROM rust{PIN}\nRUN ["sh", "-c", "cargo build --locked && cargo b"]\n',
+        # Review 1 of #1771: BuildKit drops the leading space of `unicode.IsSpace` before it reads the JSON
+        f'FROM rust{PIN}\nRUN \u3000["cargo","build"]\n',
+        f'FROM rust{PIN}\nRUN \xa0["cargo","build"]\n',
+        f'FROM rust{PIN}\nRUN --mount=type=cache,target=/r \u2003["cargo","install","x"]\n',
+        f'FROM rust{PIN}\nRUN ["cargo","-q","build"]\n',
+        # Review 1 of #1771 at 9d5963cf: a `--locked` outside the command that builds
+        f'FROM rust{PIN}\nRUN ["sh","-c","cargo build","--locked"]\n',  # an argument of the shell, not of cargo
+        f'FROM rust{PIN}\nRUN ["/bin/bash","-ec","cargo build","--locked"]\n',
+        f'FROM rust{PIN}\nRUN sh -c "cargo build" --locked\n',
+        f"FROM rust{PIN}\nRUN cargo build # --locked\n",
+        f"FROM rust{PIN}\nRUN cargo build | tee --locked\n",
+        f"FROM rust{PIN}\nRUN cargo build & echo --locked\n",
+        # Review 1 of #1771 at 838ba3ea: `-c` takes no argument, and a shell may come after other words
+        f"FROM rust{PIN}\nRUN sh -c -- 'cargo build'\n",
+        f"FROM rust{PIN}\nRUN sh -c -e 'cargo build'\n",
+        f"FROM rust{PIN}\nRUN bash -c -x 'cargo build'\n",
+        f"FROM rust{PIN}\nRUN sh -c -o pipefail 'cargo build'\n",
+        f'FROM rust{PIN}\nRUN ["sh","-c","--","cargo build"]\n',
+        f"FROM rust{PIN}\nRUN env sh -c 'cargo build' --locked\n",
+        f"FROM rust{PIN}\nRUN zsh -c 'cargo build' --locked\n",
+        f"FROM rust{PIN}\nRUN 'sh' -c 'cargo build' --locked\n",
+        f"FROM rust{PIN}\nRUN sh -c 'echo; cargo build' --locked\n",  # a separator inside the script's quotes
+        f'FROM rust{PIN}\nRUN cargo build "x --locked y"\n',  # one argument, not the flag
+        f'FROM rust{PIN}\nRUN ["cargo","build","x --locked"]\n',
+        # Review 1 of #1771 at 69a90092: a word taken for a shell or a `c` option that is none hides nothing
+        f"FROM rust{PIN}\nRUN X=/a/sh cargo build -pcore\n",
+        f"FROM rust{PIN}\nRUN SHELL=/bin/sh cargo +nightly build -Zbuild-std=core,alloc\n",
+        f'FROM rust{PIN}\nRUN ["env","X=/a/sh","cargo","build","-pcore"]\n',
+        f"FROM rust{PIN}\nRUN /tools/sh cargo build -pcore\n",  # between a word taken for a shell and its option
+        f'FROM rust{PIN}\nRUN ["/tools/sh","cargo","build","-pcore"]\n',
+        f'FROM rust{PIN}\nRUN cargo build --target-dir "a --locked\n',  # quotes that do not close
+        # ... and bash's `$'...'` reads `\'` as a quote, so these words cannot be read and their `--locked` is no proof
+        f"FROM rust{PIN}\n" + r"RUN cargo build --target-dir $'a\' --locked '" + "\n",
+        f"FROM rust{PIN}\n" + r"""RUN bash -c "cargo build --target-dir \$'a\\' --locked '" """ + "\n",
+        f"FROM rust{PIN}\n" + r"""RUN ["bash","-c","cargo build --target-dir $'a\\' --locked '"]""" + "\n",
+        f"FROM rust{PIN}\n" + r"RUN cargo build $'a\' --locked 'b'" + "\n",  # quotes that close for POSIX
+        # Review 1 of #1771 at f6e61b63: a `--locked` the shell takes as a file name or expands away
+        f"FROM rust{PIN}\nRUN cargo build > --locked\n",
+        f"FROM rust{PIN}\nRUN cargo build 2> --locked\n",
+        f"FROM rust{PIN}\nRUN cargo build ${{UNSET+ --locked }}\n",
+        f"FROM rust{PIN}\nRUN cargo build $(true --locked )\n",
+        f"FROM rust{PIN}\nRUN cargo build `true --locked `\n",
+        f"FROM rust{PIN}\nRUN sh -c 'cargo build > --locked'\n",
+        # the literal contract: an expansion in a cargo build's command cannot prove the lock, wherever it stands
+        f"FROM rust{PIN}\nRUN cargo build --locked --release -j $(nproc)\n",
+        f"FROM rust{PIN}\nRUN cargo build --locked -j $JOBS\n",
+    ],
+)
+def test_an_unlocked_cargo_build_of_the_exec_form_is_refused(text: str) -> None:
+    with pytest.raises(Refused, match=external.CARGO_UNLOCKED):
+        external.check_dockerfile(text.encode())
+
+
+def test_a_locked_cargo_build_of_the_exec_form_passes() -> None:
+    external.check_dockerfile(f'FROM rust{PIN}\nRUN ["cargo", "build", "--locked", "--release"]\n'.encode())
+    assert external.locked_literally(["CARGO_HOME=/c", "/usr/local/cargo/bin/cargo", "-q", "build", "--locked"])
+    assert external.locked_literally(["cargo", "+nightly", "install", "--frozen", "x"])
+    assert not external.locked_literally(["cargo", "--locked", "build"])  # before the subcommand
+    assert not external.locked_literally(["env", "cargo", "build", "--locked"])  # another program runs cargo
+    assert not external.locked_literally(["X=/a/sh", "cargo", "fetch", "--locked"])  # no build
+    assert not external.locked_literally([])
+    external.check_dockerfile(f'FROM rust{PIN}\nRUN \u3000["cargo","build","--locked"]\n'.encode())
+    external.check_dockerfile(f'FROM rust{PIN}\nRUN \xa0["cargo","-q","build","--frozen"]\n'.encode())
+    assert external.exec_words(' ["a", "b"]') == ["a", "b"]
+    assert external.exec_words('\u3000\xa0\x85["a"]') == ["a"]
+    for arguments in ('["a", 1]', "[a", "echo [x]", '{"a": 1}'):
+        assert external.exec_words(arguments) is None
+
+
+@pytest.mark.parametrize(
+    ("command", "locked"),
+    [
+        # Review 1 of #1771: cargo's global options before the subcommand
+        ("cargo -q build", None),
+        ("cargo --color never build --release", None),
+        ("cargo -v -Z unstable-options b", None),
+        ("cargo +nightly -q install x", None),
+        ("/usr/local/cargo/bin/cargo --config net.retry=2 build", None),
+        # Review 1 of #1771 at 9d5963cf: a `--locked` of another command, of the shell or in a comment
+        ('sh -c "cargo build" --locked', "cargo build --locked"),
+        ("cargo build # --locked", "cargo build --locked"),
+        ("cargo build | tee --locked", "cargo build --locked | tee log"),
+        ("cargo -q b & wait --locked", "cargo -q b --locked & wait"),
+    ],
+)
+def test_a_cargo_build_after_global_options_needs_locked(command: str, locked: str | None) -> None:
+    with pytest.raises(Refused, match=external.CARGO_UNLOCKED):
+        external.check_dockerfile(f"FROM rust{PIN}\nRUN {command}\n".encode())
+    external.check_dockerfile(f"FROM rust{PIN}\nRUN {locked or command + ' --locked'}\n".encode())
+
+
+@pytest.mark.parametrize("form", ["shell", "exec", "locked"])
+def test_a_dockerfile_of_cargo_words_at_its_bound_is_checked_in_linear_time(form: str) -> None:
+    """Review 2 of #1771: the check runs in the executor's event loop, so a Dockerfile of `cargo ` words at the full
+    `DOCKERFILE_BYTES` must not take quadratic time (on 4 cores the lazy `cargo.*?build` of 1d9930ea took
+    76.4 s on the shell form and 43.4 s on the exec form, `cargo_build` 0.011 and 0.008 s: the bound leaves a margin of
+    about 90 times). One literal command of locked builds at the same size is read in linear time as well."""
+    head = f"FROM rust{PIN}\nRUN "
+    room = external.DOCKERFILE_BYTES - len(head) - 1
+    if form == "shell":
+        text = head + "cargo " * (room // 6) + "\n"
+    elif form == "exec":
+        text = head + "[" + ",".join(['"cargo"'] * ((room - 2) // 8)) + "]\n"
+    else:
+        text = head + "cargo build --locked " * (room // 21) + "\n"
+    raw = text.encode()
+    assert external.DOCKERFILE_BYTES - 32 <= len(raw) <= external.DOCKERFILE_BYTES
+    start = time.perf_counter()
+    external.check_dockerfile(raw)  # no build after any `cargo`, or a locked one
+    assert time.perf_counter() - start < 1.0
+
+
+@pytest.mark.parametrize("space", [" ", "\t"])
+@pytest.mark.parametrize("prefix", ["#", "//"])
+def test_a_directive_line_at_the_bound_is_read_in_linear_time(prefix: str, space: str) -> None:
+    """Review 1 of #1771 at 9d5963cf: the directive pattern with `fullmatch` backtracked quadratically over the inner
+    space of a value (one line `#a=x`, then spaces, then `y`: about 275 s at `DOCKERFILE_BYTES`, read up to ten times
+    per check in the executor's event loop). `directive` reads it in linear time."""
+    head = f"{prefix}a=x"
+    raw = (head + space * (external.DOCKERFILE_BYTES - len(head) - 1) + "y").encode()
+    assert len(raw) == external.DOCKERFILE_BYTES
+    start = time.perf_counter()
+    with pytest.raises(Refused):  # no known directive and no `FROM`
+        external.check_dockerfile(raw)
+    assert time.perf_counter() - start < 1.0
+
+
+def test_a_directive_is_read_as_the_whole_pattern_reads_it() -> None:
+    assert external.directive("syntax = a b \t") == ("syntax", "a b")
+    assert external.directive("a=  \t") == ("a", "\t")  # a value of space only: its last character
+    assert external.directive("a=") is None
+    assert external.directive("a = x\ny") is None  # `.` takes no newline
+    assert external.directive("a= \n") == ("a", " ")
+    assert external.directive("=x") is None
+    assert external.directive("1a=x") is None
+
+
+@pytest.mark.parametrize("depth", [20_000, 100_000])
+@pytest.mark.parametrize("form", ["run", "document"])
+def test_json_nested_too_deep_is_refused_or_passes_but_never_raises(form: str, depth: int) -> None:
+    """Review 1 of #1771 at c05e7e14: brackets nested deeper than the JSON parser goes raised `RecursionError` out of
+    `check_dockerfile`, which no step catches, so the executor's whole reconcile run stopped. As a `RUN` it is the shell
+    form and passes (no cargo build); as the whole document it is no JSON document and has no `FROM`."""
+    text = f"FROM rust{PIN}\nRUN " + "[" * depth + "\n" if form == "run" else "[" * depth
+    assert external.exec_words("[" * depth) is None
+    if form == "run":
+        external.check_dockerfile(text.encode())
+    else:
+        with pytest.raises(Refused, match=external.CONF_INVALID):
+            external.check_dockerfile(text.encode())
+
+
+@pytest.mark.parametrize(
+    "run",
+    [
+        "cargo build --locked --release && strip target/release/server",
+        "--mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/src/target \\\n"
+        "    cargo build --locked --release -p server && cp target/release/server /out/",
+        "set -eux; \\\n    apt-get update; \\\n    cargo build --locked --release; \\\n"
+        "    cp target/release/server /out/",
+        "cargo install --locked --root /usr/local server",
+        "CARGO_HOME=/c cargo build --locked",
+        '["cargo", "build", "--locked", "--release"]',
+        "cargo build --locked --release | tee build.log",
+        'echo "$HOME" > /tmp/x && cargo build --frozen --release',  # quotes and expansions elsewhere are no matter
+    ],
+)
+def test_honest_recipes_pass(run: str) -> None:
+    """Locked cargo builds as recipes write them pass every check of the cargo rule."""
+    external.check_dockerfile(f"FROM rust{PIN}\nRUN {run}\n".encode())
+
+
+def test_a_cargo_command_without_a_build_passes() -> None:
+    external.check_dockerfile(f"FROM rust{PIN}\nRUN cargo fetch && cargo-build-helper x && echo build\n".encode())
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # Review 1 of #1771 at 8af9a164: a directory `cargo` and a path part `build` or `b` are no cargo build
+        "du -sh /usr/local/cargo/registry target/release/build",
+        "rm -rf /usr/local/cargo/registry/cache /usr/local/cargo/git/db target/release/build",
+        "rm -rf $CARGO_HOME/registry ~/.cargo/git target/debug/build",
+        "cp -r /usr/local/cargo/bin /out/b",
+        "cp -r ~/.cargo/registry build",  # a directory `cargo`, then a plain word `build`
+        "cargo fetch --manifest-path /src/build/Cargo.toml",  # the program cargo, then a path part `build`
+    ],
+)
+def test_paths_through_a_cargo_directory_are_no_cargo_build(command: str) -> None:
+    external.check_dockerfile(f"FROM rust{PIN}\nRUN {command}\n".encode())
+    with pytest.raises(Refused, match=external.CARGO_UNLOCKED):  # the program cargo by its path still is one
+        external.check_dockerfile(f"FROM rust{PIN}\nRUN /usr/local/cargo/bin/cargo build\n".encode())

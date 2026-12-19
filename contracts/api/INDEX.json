@@ -4541,6 +4541,25 @@
     },
     {
       "method": "PUT",
+      "path": "/v1/github-identities/{id}/installation",
+      "name": "github-installation-put",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/github-installation-put.request.json",
+      "response": "api/github-installation-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1759"
+    },
+    {
+      "method": "PUT",
       "path": "/v1/github-defaults/{scope}/{scope_id}",
       "name": "github-default-put",
       "section": "4.8",

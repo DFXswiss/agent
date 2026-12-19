@@ -163,27 +163,27 @@
     {
       "workflow": ".github/workflows/platform-release-gate.yml",
       "job": "gate",
-      "reason": "Release gate of stage 3 (ADR-1065): on the release pull request into main, a record comment, a run of a judged workflow on staging, a dispatch on main or its schedule, it starts each heavy suite missing at the newest staging head (section 8), reads the release pull request, its runs and records through the API and posts the one status release gate with every item in its job summary (ADR-1065 section 10); checks out nothing, tests nothing of the change."
+      "reason": "Release gate of stage 3 (ADR-1065): on the release pull request into main, a record comment, a run of a judged workflow on staging, a dispatch on main or its schedule, it starts no suite (section 11), reads the release pull request, its runs and records through the API and posts the one status release gate with every item in its job summary (ADR-1065 section 10); checks out nothing, tests nothing of the change."
     },
     {
       "workflow": ".github/workflows/platform-release-suites.yml",
       "job": "test",
-      "reason": "Calls test.yml on a push to staging (ADR-1065 section 9), so the heavy suite of the newest staging head runs as jobs that show in the release pull request's Checks; runs on no runner itself and adds no test beyond test.yml."
+      "reason": "Calls test.yml when a person starts the release suites on staging (ADR-1065 sections 9 and 11), so the heavy suite of the newest staging head runs as jobs that show in the release pull request's Checks; runs on no runner itself and adds no test beyond test.yml."
     },
     {
       "workflow": ".github/workflows/platform-release-suites.yml",
       "job": "platform-runner",
-      "reason": "Calls platform-runner.yml on a push to staging (ADR-1065 section 9), so the heavy suite of the newest staging head runs as jobs that show in the release pull request's Checks; runs on no runner itself and adds no test beyond platform-runner.yml."
+      "reason": "Calls platform-runner.yml when a person starts the release suites on staging (ADR-1065 sections 9 and 11), so the heavy suite of the newest staging head runs as jobs that show in the release pull request's Checks; runs on no runner itself and adds no test beyond platform-runner.yml."
     },
     {
       "workflow": ".github/workflows/platform-release-suites.yml",
       "job": "platform-web",
-      "reason": "Calls platform-web.yml on a push to staging (ADR-1065 section 9), so the heavy suite of the newest staging head runs as jobs that show in the release pull request's Checks; runs on no runner itself and adds no test beyond platform-web.yml."
+      "reason": "Calls platform-web.yml when a person starts the release suites on staging (ADR-1065 sections 9 and 11), so the heavy suite of the newest staging head runs as jobs that show in the release pull request's Checks; runs on no runner itself and adds no test beyond platform-web.yml."
     },
     {
       "workflow": ".github/workflows/platform-release-suites.yml",
       "job": "platform-web-e2e",
-      "reason": "Calls platform-web-e2e.yml on a push to staging (ADR-1065 section 9), so the heavy suite of the newest staging head runs as jobs that show in the release pull request's Checks; runs on no runner itself and adds no test beyond platform-web-e2e.yml."
+      "reason": "Calls platform-web-e2e.yml when a person starts the release suites on staging (ADR-1065 sections 9 and 11), so the heavy suite of the newest staging head runs as jobs that show in the release pull request's Checks; runs on no runner itself and adds no test beyond platform-web-e2e.yml."
     },
     {
       "workflow": ".github/workflows/platform-release-suites.yml",

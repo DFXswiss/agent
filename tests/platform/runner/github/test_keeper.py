@@ -1299,11 +1299,14 @@ def test_the_notice_texts_and_ids() -> None:
     assert "github.merge_base, resolve, github.commit with merge: true, github.push." in text
     assert text.endswith("never wait for develop to stop moving.")
     assert "and 3 more" in text
-    # no notice ever tells a session to wait for the base, or to merge it without a reason (ADR-497)
+    # no notice ever tells a session to wait for the base (ADR-497), and none restricts when the session may merge its
+    # base into its own branch (the owner's correction of 2026-12-19, ADR-497 amendment)
     for outcome in keeper.TEXTS:
         notice = keeper.notice_text(keeper.Row(outcome, "d" * 40, ["a"], stamp, False), found, pull)
         assert "never wait for" in notice
         assert "nothing is needed from you" not in notice
+        assert "without a conflict." not in notice
+        assert "merge it again" not in notice
     stale = keeper.notice_text(keeper.Row(keeper.STALE, "d" * 40, [], stamp, False), found, pull)
     assert "github.checkout with ref feature" in stale
     assert "dddddddddddd" in stale

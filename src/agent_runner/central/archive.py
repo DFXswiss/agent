@@ -484,14 +484,38 @@ def handler_class(channel: Channel) -> type[BaseHTTPRequestHandler]:
     return Handler
 
 
+def _tls_server(
+    address: tuple[str, int], handler: type[BaseHTTPRequestHandler], limit: int, tls: ssl.SSLContext
+) -> Any:
+    """The relay's bounded threading server behind `tls`, whose TLS handshake runs in each connection's own thread with
+    `TIMEOUT_S` (Review 2 of #1632, D2): `accept()` of the serving thread only takes the TCP connection
+    (`do_handshake_on_connect=False`), so a client that connects and sends nothing holds one slot of `limit` for at most
+    `TIMEOUT_S` and never the next client. A connection over the limit is closed without an answer: a TLS answer would
+    need its handshake in the serving thread."""
+    from agent_runner.relay.server import BoundedServer  # noqa: PLC0415 - the relay's bounded threading server
+
+    class TlsServer(BoundedServer):
+        def busy(self, request: Any) -> None:
+            del request  # closed by `shutdown_request` without a handshake
+
+        def finish_request(self, request: Any, client_address: Any) -> None:
+            request.settimeout(TIMEOUT_S)
+            try:
+                request.do_handshake()
+            except OSError:  # a timeout, a TLS error or a client gone: the connection ends, its slot is free
+                return
+            super().finish_request(request, client_address)
+
+    server = TlsServer(address, handler, limit)
+    server.socket = tls.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
+    return server
+
+
 class Server:
     """The channel's listening socket behind its own TLS front, in a thread of its own (`start`, `stop`)."""
 
     def __init__(self, channel: Channel, host: str, port: int, tls: ssl.SSLContext, *, limit: int = 64) -> None:
-        from agent_runner.relay.server import BoundedServer  # noqa: PLC0415 - the relay's bounded threading server
-
-        self.http = BoundedServer((host, port), handler_class(channel), limit)
-        self.http.socket = tls.wrap_socket(self.http.socket, server_side=True)
+        self.http = _tls_server((host, port), handler_class(channel), limit, tls)
         self._thread = threading.Thread(target=self.http.serve_forever, name="agent-archive", daemon=True)
 
     @property

@@ -5,6 +5,7 @@ Extends [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) (m
 It weakens no condition of [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md), [ADR-1276](1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md), [ADR-1298](1298-no-ready-before-review-1-and-review-2.md) or [ADR-1065](1065-a38-test-and-review-protocol.md).
 Follows [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (rule E-88: coordination runs on the hub only) and carries out its decision D-1 (section 7); this decision builds no GitHub write credential of its own.
 Amended on 2026-12-19 by the owner's decision on D-1 ([hub-only-merge-github-enforcement.md](../runbooks/hub-only-merge-github-enforcement.md)): the executor writes with the one existing App "DFX Agent" (6080269) through the hub's shared credential provider, and the separate merge App of 2026-12-18 is not created.
+[ADR-1759](1759-one-github-app-for-dfx-agent.md) carries it out: the executor's writer merges through the role `writer` of the hub's shared credential provider of that App.
 Every route answers within 100 ms at the hub ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)); the executor's external work runs outside every request.
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-88](../KONZEPT.md#e-88)
@@ -202,11 +203,11 @@ The owner's order (ADR-1316 D-7): the hub keeps every existing merge constraint 
 It amends section 5; every other section stays as it is.
 
 - The constraints - the merge criteria (`passed_verdicts`, `verdict_profile`, `checks_green`, `github_approvals`), `separate_duties` and `protected_branches` - live in the workgroup's `settings.workgroup` events, sealed with the workgroup key, which the hub never gets.
-  A holder of that key publishes them in the clear, with the `scope_seq` and ID of the settings event they mirror (`hub.wg_merge_constraints`, migration `20261219082644_wg_merge_constraints`, one row per workgroup, its old values in `hub.row_history`):
+  A holder of that key publishes them in the clear, with the `scope_seq` and ID of the settings event they mirror (`hub.wg_merge_constraints`, migration `20261219132049_wg_merge_constraints`, one row per workgroup, its old values in `hub.row_history`):
   - a person with `wg:write`, never a session: `PUT /v1/workgroups/{wg}/merge-constraints`, sent through the Agent API by the web client and `agent-platform wg settings` right after every save (a workgroup without any settings event publishes `scope_seq` 0, the defaults);
   - never a device: a device coordinates nothing ([E-88](../KONZEPT.md#e-88), ADR-1316; [E-78](../KONZEPT.md#e-78): runner devices get no new functions), so neither a runner step nor a device route publishes them.
   A workgroup no person published has no kept row: the hub never hands its merges over, and they keep the device's way (fail-safe).
-- The hub keeps a publication only when it names exactly the newest `settings.workgroup` event of the workgroup scope it holds (`409 conflict` `settings_stale` otherwise; index `event_wg_settings`, migration `20261219082645_event_wg_settings`).
+- The hub keeps a publication only when it names exactly the newest `settings.workgroup` event of the workgroup scope it holds (`409 conflict` `settings_stale` otherwise; index `event_wg_settings`, migration `20261219132050_event_wg_settings`).
 - The clear copy is bound to the sealed settings by their author, the `author_kind` and `author_id` the hub verified with the settings event:
   - a person sets the row of an event only when that person wrote the event; another person's publication only confirms a kept row, and without one it is `409 conflict` `not_settings_author`;
   - the same constraints again change nothing; other constraints for the same event, from anyone, dispute the row (`disputed_at`) and are answered `409 conflict` `constraints_mismatch`.
@@ -231,4 +232,4 @@ It amends section 5; every other section stays as it is.
   `facts_unread`, `merge_criteria` and every other failed assessment stay `assessment_failed`, counted as unclear.
 - What a person decides: a workgroup whose criteria ask for passed verdicts stays refused (`merge_verdicts_unread`) until the hub keeps verdict records of its own or the workgroup drops the criterion.
 - The owner's decision (2026-12-19, fail closed): a workgroup with `separate_duties` on stays refused on the hub (`separate_duties_unread`) until the hub keeps who made and pushed each head's commits and merges as an identity that made none of them, or the workgroup drops the rule; its devices carry its auto-merge out.
-- Every route and statement holds 100 ms (ADR-1191, hub-call inventory M59, `tests/platform/hub/merging/test_merge_constraints_timing.py`).
+- Every route and statement holds 100 ms (ADR-1191, hub-call inventory M60, `tests/platform/hub/merging/test_merge_constraints_timing.py`).

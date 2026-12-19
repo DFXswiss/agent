@@ -86,7 +86,7 @@ JOBS = {
     ],
 }
 """The jobs a green run of each workflow has (names as the jobs API gives them)."""
-NOT_STARTED_TEXT = "not started - the release gate starts it on the next event"
+NOT_STARTED_TEXT = "not started - start the release suites by hand on staging"
 
 FAKE_GH = r"""
 import json, os, signal, sys
@@ -949,80 +949,142 @@ def test_no_run_of_the_gate_shares_a_concurrency_group() -> None:
 # --- the suites -----------------------------------------------------------------------------------------------------
 
 
+MANUAL_START = "not started - start the release suites by hand on staging"
+EVENTS_OF_THE_GATE = ["pull_request", "issue_comment", "workflow_run", "schedule", "workflow_dispatch"]
+
+
+@pytest.mark.parametrize("event", EVENTS_OF_THE_GATE)
 @pytest.mark.parametrize("workflow", sorted(HEAVY))
-def test_a_missing_suite_of_the_staging_head_is_started_and_then_shows_running(tmp_path: Path, workflow: str) -> None:
-    """Owner's words of 2026-12-16 ("das scheint mir ein fehler zu sein" on suites that wait for a person): the gate
-    starts a heavy suite that has no counted run at the newest staging head, once, and then shows it running."""
+def test_a_missing_suite_is_never_started_and_holds_the_gate_pending(tmp_path: Path, workflow: str, event: str) -> None:
+    """Default CI budget (ADR-1065 sections 8 and 9 as amended 2026-12-19): the gate starts no heavy suite, on no event
+    and not as a fallback; a suite without a counted run at the release head stays pending, so the merge stays held."""
     runs, jobs = green_runs()
     runs[workflow] = []
-    run = run_release_gate(tmp_path, runs=runs, jobs=jobs)
-    assert run.dispatches == [workflow]
-    assert run.final(SUITE_CONTEXTS[workflow]) == "pending"
-    assert run.description(SUITE_CONTEXTS[workflow]) == "running (attempt 1)"
-
-
-def test_the_gate_waits_until_the_started_run_shows(tmp_path: Path) -> None:
-    runs, jobs = green_runs()
-    runs["test.yml"] = []
-    run = run_release_gate(tmp_path, runs=runs, jobs=jobs, appear_after=3, appear_wait="30")
-    assert run.dispatches == ["test.yml"]
-    assert run.description(SUITE_CONTEXTS["test.yml"]) == "running (attempt 1)"
-    assert sum(1 for call in run.calls if any("/actions/workflows/test.yml/runs?" in arg for arg in call)) >= 4
-
-
-def test_a_staging_head_that_moved_after_the_start_is_left_to_the_next_run(tmp_path: Path) -> None:
-    runs, jobs = green_runs()
-    runs["test.yml"] = []
-    run = run_release_gate(
-        tmp_path, runs=runs, jobs=jobs, dispatch_appears=False, staging_after_dispatch=OTHER, appear_wait="30"
-    )
-    assert run.dispatches == ["test.yml"]
-    assert "staging moved after the start of test.yml; the next run judges" in run.output
-
-
-@pytest.mark.parametrize("staging", ["", "main", HEAD.upper()])
-def test_a_staging_head_that_is_no_commit_fails_closed(tmp_path: Path, staging: str) -> None:
-    run = run_release_gate(tmp_path, staging=staging, expect="red")
+    run = run_release_gate(tmp_path, runs=runs, jobs=jobs, event=event, ref="refs/heads/main")
     assert run.dispatches == []
+    context = SUITE_CONTEXTS[workflow]
+    assert run.final(context) == "pending"
+    assert run.description(context) == MANUAL_START
     assert run.final() == "pending"
 
 
-@pytest.mark.parametrize("event", ["pull_request", "issue_comment", "workflow_run"])
-def test_a_suite_with_a_counted_run_is_never_started_again(tmp_path: Path, event: str) -> None:
+@pytest.mark.parametrize("event", EVENTS_OF_THE_GATE)
+def test_no_suite_is_started_without_any_counted_run(tmp_path: Path, event: str) -> None:
+    """Neither the release suites nor a suite's own workflow is dispatched, also when no suite has any run and also
+    without an open release pull request; no dispatch request is sent at all."""
     runs, jobs = green_runs()
-    runs["test.yml"][0].update({"conclusion": "failure"})
-    run = run_release_gate(tmp_path, runs=runs, jobs=jobs, event=event)
-    assert run.dispatches == []
-
-
-def test_the_suites_start_without_an_open_release_pull_request(tmp_path: Path) -> None:
-    runs, _jobs = green_runs()
     for workflow in HEAVY:
         runs[workflow] = []
-    run = run_release_gate(tmp_path, pulls=[], runs=runs, event="workflow_run")
-    assert run.dispatches == list(HEAVY)
-    assert run.statuses == []
+    runs.pop(SUITES, None)
+    for pulls in (None, []):
+        run = run_release_gate(
+            tmp_path / str(pulls),
+            runs=runs,
+            jobs=jobs,
+            event=event,
+            ref="refs/heads/main",
+            **({} if pulls is None else {"pulls": pulls}),
+        )
+        assert run.dispatches == []
+        assert not [call for call in run.calls if any("/dispatches" in arg for arg in call)]
+        assert not [
+            call
+            for call in run.calls
+            if "-X" in call and "POST" in call and not any("/statuses/" in arg for arg in call)
+        ]
 
 
-def test_a_started_suite_that_does_not_show_fails_closed(tmp_path: Path) -> None:
+def test_the_gate_holds_no_right_to_start_a_workflow() -> None:
+    """The gate reads runs (`actions: read`) and can dispatch nothing, so no fallback can start a heavy suite."""
+    data = yaml.safe_load(GATE.read_text(encoding="utf-8"))
+    assert data["permissions"]["actions"] == "read"
+    assert "/dispatches" not in GATE.read_text(encoding="utf-8")
+
+
+LIGHT_PUSH_SKIP = (
+    "!(github.event.workflow_run.event == 'push' && github.event.workflow_run.run_attempt == 1 && "
+    "(github.event.workflow_run.name == 'platform-static' || github.event.workflow_run.name == 'platform-pr-check'))"
+)
+
+
+def _gate_job_runs(event: dict[str, Any]) -> bool:
+    """Evaluate the workflow_run part of the gate job's condition for one `workflow_run` payload (the only part this
+    rule changes): staging of this repository, and not the first attempt of a light check's push run."""
+    condition = " ".join(yaml.safe_load(GATE.read_text(encoding="utf-8"))["jobs"]["gate"]["if"].split())
+    assert LIGHT_PUSH_SKIP in condition
+    run = event
+    return (
+        run["head_repository"] == REPO
+        and run["head_branch"] == "staging"
+        and not (run["event"] == "push" and run["run_attempt"] == 1 and run["name"] in LIGHT.values())
+    )
+
+
+def test_the_gate_follows_every_judged_workflow_and_keeps_its_schedule() -> None:
+    """Release freshness: every judged workflow and the release suites stay `workflow_run` triggers with all three
+    types, and the schedule stays four times an hour (the fallback for a dropped event)."""
+    data = yaml.safe_load(GATE.read_text(encoding="utf-8"))
+    on = data.get("on", data.get(True))
+    assert on["workflow_run"]["workflows"] == [
+        "platform-static",
+        "platform-pr-check",
+        "test",
+        "platform-runner",
+        "platform-web",
+        "platform-web-e2e",
+        "release suites",
+    ]
+    assert on["workflow_run"]["types"] == ["requested", "in_progress", "completed"]
+    assert on["schedule"] == [{"cron": "7,22,37,52 * * * *"}]
+
+
+@pytest.mark.parametrize(
+    ("name", "event", "attempt", "runs"),
+    [
+        # the staging push's own light runs: no gate run (default CI budget)
+        ("platform-static", "push", 1, False),
+        ("platform-pr-check", "push", 1, False),
+        # a re-run or a person's dispatch of a light check: judged at once, so no stale success stands
+        ("platform-static", "push", 2, True),
+        ("platform-pr-check", "push", 3, True),
+        ("platform-static", "workflow_dispatch", 1, True),
+        ("platform-pr-check", "workflow_dispatch", 1, True),
+        # every heavy run and the release suites: judged on every attempt
+        ("test", "workflow_dispatch", 1, True),
+        ("platform-web-e2e", "workflow_dispatch", 2, True),
+        ("release suites", "workflow_dispatch", 1, True),
+    ],
+)
+def test_only_the_first_attempt_of_a_light_push_run_starts_no_gate_run(
+    name: str, event: str, attempt: int, runs: bool
+) -> None:
+    payload = {"head_repository": REPO, "head_branch": "staging", "event": event, "run_attempt": attempt, "name": name}
+    assert _gate_job_runs(payload) is runs
+
+
+def test_a_rerun_of_a_light_check_on_a_passed_head_holds_the_gate_pending(tmp_path: Path) -> None:
+    """No stale success: a head that passed shows `pending` as soon as a re-run of a light check is requested, and
+    `failure` once it failed; the re-run's events start a judging run (above)."""
     runs, jobs = green_runs()
-    runs["test.yml"] = []
-    run = run_release_gate(tmp_path, runs=runs, jobs=jobs, dispatch_appears=False, expect="red")
-    assert run.dispatches == ["test.yml"]
+    runs["platform-static.yml"][0].update({"status": "in_progress", "conclusion": None, "run_attempt": 2})
+    run = run_release_gate(tmp_path / "running", runs=runs, jobs=jobs, event="workflow_run")
     assert run.final() == "pending"
-    assert run.description() == "could not judge this head; it is judged again on the next event"
+    runs["platform-static.yml"][0].update({"status": "completed", "conclusion": "failure"})
+    run = run_release_gate(tmp_path / "failed", runs=runs, jobs=jobs, event="workflow_run")
+    assert run.final() == "failure"
 
 
 @pytest.mark.parametrize("workflow", sorted(HEAVY))
 def test_a_suite_that_is_not_started_is_pending_never_failure(tmp_path: Path, workflow: str) -> None:
-    """The release head is not the staging head (staging moved on): the suite is started on the newer head and stays
-    not started on the release head."""
+    """The release head is not the staging head (staging moved on): the suite stays not started on the release head
+    until a person starts it there."""
     runs, jobs = green_runs()
     runs[workflow] = []
     run = run_release_gate(tmp_path, runs=runs, jobs=jobs, staging=OTHER)
+    assert run.dispatches == []
     context = SUITE_CONTEXTS[workflow]
     assert run.final(context) == "pending"
-    assert run.description(context) == "not started - the release gate starts it on the next event"
+    assert run.description(context) == MANUAL_START
     assert run.link(context) == f"https://github.com/DFXswiss/agent/actions/workflows/{workflow}"
     assert run.final() == "pending"
     assert run.description() == f"7 of 8 passed; waiting for: {HEAVY[workflow]}"
@@ -1427,66 +1489,37 @@ def test_a_newer_staging_head_judges_only_its_own_release_suites_run(tmp_path: P
     assert jobs_reads(run) == 0
 
 
-def test_the_gate_waits_for_the_push_run_of_the_release_suites_and_starts_nothing(tmp_path: Path) -> None:
-    """No duplicate heavy run: the push to staging starts the release suites by itself; the gate that judges right
-    after the push waits for that run instead of dispatching anything."""
+def test_a_manually_started_release_suites_run_that_shows_later_decides_without_any_start(tmp_path: Path) -> None:
+    """A person starts the release suites by hand; until that run shows, the gate only judges pending and starts
+    nothing, and once it shows and passed, the head passes."""
     runs, jobs = with_suites()
-    pushed = {SUITES: [{**runs.pop(SUITES)[0], "after": 2}]}
-    run = run_release_gate(tmp_path, runs=runs, jobs=jobs, suites_file=[HEAD], pushed=pushed, appear_wait="30")
-    assert run.dispatches == []
-    assert run.final() == "success"
+    before_runs = {name: list(value) for name, value in runs.items() if name != SUITES}
+    before = run_release_gate(tmp_path / "before", runs=before_runs, jobs=jobs)
+    assert before.dispatches == []
+    assert before.final() == "pending"
+    after = run_release_gate(tmp_path / "after", runs=runs, jobs=jobs)
+    assert after.dispatches == []
+    assert after.final() == "success"
 
 
-def test_a_head_with_the_release_suites_without_their_run_starts_them_once(tmp_path: Path) -> None:
-    """A push GitHub started no workflow for: after the wait the gate dispatches the release suites alone - never the
-    suites one by one - and then shows them queued."""
+def test_a_head_without_any_suite_run_starts_nothing_and_stays_pending(tmp_path: Path) -> None:
+    """The former fallback (dispatch the release suites, or each missing suite one by one) is gone: no dispatch, every
+    suite shows the manual start, the merge stays held, and the gate reads neither a workflow file nor the branch."""
     runs, jobs = green_runs()
     for workflow in HEAVY:
         runs[workflow] = []
     run = run_release_gate(tmp_path, runs=runs, jobs=jobs, suites_file=[HEAD])
-    assert run.dispatches == [SUITES]
+    assert run.dispatches == []
     for workflow in HEAVY:
-        assert run.description(SUITE_CONTEXTS[workflow]) == "queued (attempt 1)"
+        assert run.description(SUITE_CONTEXTS[workflow]) == NOT_STARTED_TEXT
     assert run.final() == "pending"
+    assert not [call for call in run.calls if any("/contents/" in arg or "/branches/" in arg for arg in call)]
 
 
-def test_a_head_with_the_release_suites_and_own_runs_of_every_suite_starts_nothing(tmp_path: Path) -> None:
+def test_a_head_with_own_runs_of_every_suite_passes_without_the_release_suites(tmp_path: Path) -> None:
     run = run_release_gate(tmp_path, suites_file=[HEAD])
     assert run.dispatches == []
     assert run.final() == "success"
-
-
-def test_a_head_without_the_release_suites_starts_each_missing_suite_as_before(tmp_path: Path) -> None:
-    """The rollout: a staging head from before the release suites gets each missing suite's own run, as before."""
-    runs, jobs = green_runs()
-    runs["test.yml"] = []
-    run = run_release_gate(tmp_path, runs=runs, jobs=jobs, suites_file=[OTHER])
-    assert run.dispatches == ["test.yml"]
-
-
-def test_a_started_release_suites_run_on_a_moved_staging_is_left_to_the_next_run(tmp_path: Path) -> None:
-    runs, jobs = green_runs()
-    for workflow in HEAVY:
-        runs[workflow] = []
-    run = run_release_gate(
-        tmp_path,
-        runs=runs,
-        jobs=jobs,
-        suites_file=[HEAD],
-        dispatch_appears=False,
-        staging_after_dispatch=OTHER,
-        appear_wait="30",
-    )
-    assert run.dispatches == [SUITES]
-    assert f"staging moved after the start of {SUITES}; the next run judges" in run.output
-
-
-def test_a_failed_read_of_the_release_suites_file_fails_closed(tmp_path: Path) -> None:
-    runs, jobs = green_runs()
-    runs["test.yml"] = []
-    run = run_release_gate(tmp_path, runs=runs, jobs=jobs, fail=["/contents/"], expect="red")
-    assert run.dispatches == []
-    assert run.final() == "pending"
 
 
 # --- the overall status ---------------------------------------------------------------------------------------------
@@ -1822,10 +1855,8 @@ def test_the_recorders_come_from_the_repository_variable(tmp_path: Path, value: 
 def test_no_file_on_any_branch_is_read_for_the_recorders(tmp_path: Path) -> None:
     run = run_release_gate(tmp_path, recorders=None)
     assert not [call for call in run.calls if any("contents/" in arg or "recorders" in arg for arg in call)]
-    # the one file read is whether the staging head holds the release suites' workflow (its body is never used)
-    script = committed_script()
-    assert script.count("contents/") == 1
-    assert 'api(f"repos/{repo}/contents/{SUITES_PATH}?ref={head}")' in script
+    # no file is read at all (the former read of the release suites' file went with the gate's start of the suites)
+    assert committed_script().count("contents/") == 0
     assert step_env()["RECORDERS"] == "${{ vars.A38_RELEASE_RECORDERS }}"
 
 
@@ -1990,7 +2021,6 @@ def test_the_gate_covers_every_heavy_suite_and_names_it_as_its_workflow() -> Non
         assert f"report {name}" in {job.get("name") for job in suites["jobs"].values()}
     assert suites["name"] == "release suites"
     assert script_constant("SUITES") == SUITES
-    assert script_constant("SUITES_PATH") == f".github/workflows/{SUITES}"
 
 
 def test_the_gate_covers_every_light_workflow() -> None:
@@ -2074,16 +2104,15 @@ def test_the_gate_starts_only_the_heavy_suites_on_staging_and_checks_out_nothing
     script = committed_script()
     for forbidden in ("workflow run", "rerun", "checkout", "${{", "/cancel"):
         assert forbidden not in script, forbidden
-    # the only Actions write is the dispatch of a heavy suite on staging (`actions: write` exists for it)
+    # no Actions write: the gate starts no suite (default CI budget, ADR-1065 sections 8 and 9 as amended 2026-12-19)
     assert data["permissions"] == {
-        "actions": "write",
+        "actions": "read",
         "contents": "read",
         "issues": "read",
         "pull-requests": "read",
         "statuses": "write",
     }
-    assert script.count("/dispatches") == 1
-    assert 'f"repos/{repo}/actions/workflows/{workflow}/dispatches", "-f", f"ref={BRANCH}"' in script
+    assert "/dispatches" not in script
     assert script_constant("BRANCH") == "staging"
     assert step_env()["RUN_ID"] == "${{ github.run_id }}"
     assert "START_HINT" not in step_env()
@@ -2180,6 +2209,7 @@ MUTATIONS = (
     ("drop-light", '"platform-pr-check.yml": "platform-pr-check"}', "}"),
     ("drop-cloudflare", ', "cloudflare-security-review": "Cloudflare security review"}', "}"),
     ("not-started-fails", '"pending", NOT_STARTED', '"failure", NOT_STARTED'),
+    ("not-started-passes", '"pending", NOT_STARTED', '"success", NOT_STARTED'),
     ("running-fails", '"pending", f"running (attempt', '"failure", f"running (attempt'),
     ("running-passes", '"pending", f"running (attempt', '"success", f"running (attempt'),
     (
@@ -2221,10 +2251,6 @@ MUTATIONS = (
         'this run posted nothing more.")\n        return',
         'this run posted nothing more.")\n        raise',
     ),
-    ("no-start", "    start_suites(repo)\n    except Superseded:", "    pass\n    except Superseded:"),
-    ("start-twice", "if counted_runs(repo, workflow, head):\n            continue", "if False:\n            continue"),
-    ("no-appear-wait", "while not shows():", "while False:"),
-    ("start-despite-own-runs", " or all(counted_runs(repo, workflow, head) for workflow in HEAVY):", ":"),
     ("post-always", "if have is not None and", "if False and"),
     ("link-not-compared", 'else have[2] == wanted["url"]', "else True"),
     ("own-run-link-compared", "if own else", "if False else"),
@@ -2324,12 +2350,6 @@ MUTATIONS = (
         "called-links-the-run",
         'return item(name, context, "failure", text, job.get("html_url") or url, failed=',
         'return item(name, context, "failure", text, url, failed=',
-    ),
-    ("start-suites-one-by-one", "if has_suites_file(repo, head):", "if False:"),
-    (
-        "no-wait-for-the-push-run",
-        "deadline = appear_deadline()\n        while not release_runs(repo, head):",
-        "deadline = time.monotonic()\n        while not release_runs(repo, head):",
     ),
 )
 
@@ -2454,34 +2474,6 @@ def broken_order_wait_sets_pending(tmp_path: Path, script: str) -> bool:
 def passed_over_runs_are_not_read(tmp_path: Path, script: str) -> bool:
     run = _gate(tmp_path, script, gate_runs=[gate_run(5000, status="completed", conclusion="skipped")])
     return not [call for call in run.calls if any("/actions/runs/5000" in arg for arg in call)]
-
-
-@scenario
-def missing_suite_is_started(tmp_path: Path, script: str) -> bool:
-    runs, jobs = green_runs()
-    runs["test.yml"] = []
-    return _gate(tmp_path, script, runs=runs, jobs=jobs).dispatches == ["test.yml"]
-
-
-@scenario
-def counted_suite_is_not_started(tmp_path: Path, script: str) -> bool:
-    runs, jobs = green_runs()
-    runs["test.yml"] = []
-    return _gate(tmp_path, script).dispatches == [] and _gate(
-        tmp_path / "one", script, runs=runs, jobs=jobs
-    ).dispatches == ["test.yml"]
-
-
-@scenario
-def own_runs_of_every_suite_start_nothing(tmp_path: Path, script: str) -> bool:
-    return _gate(tmp_path, script, suites_file=[HEAD]).dispatches == []
-
-
-@scenario
-def started_suite_must_show(tmp_path: Path, script: str) -> bool:
-    runs, jobs = green_runs()
-    runs["test.yml"] = []
-    return _gate(tmp_path, script, runs=runs, jobs=jobs, dispatch_appears=False, expect="red").final() == "pending"
 
 
 @scenario
@@ -2791,22 +2783,6 @@ def called_suite_without_jobs_fails(tmp_path: Path, script: str) -> bool:
 
 
 @scenario
-def release_suites_start_once(tmp_path: Path, script: str) -> bool:
-    runs, jobs = green_runs()
-    for workflow in HEAVY:
-        runs[workflow] = []
-    return _gate(tmp_path, script, runs=runs, jobs=jobs, suites_file=[HEAD]).dispatches == [SUITES]
-
-
-@scenario
-def push_run_is_waited_for(tmp_path: Path, script: str) -> bool:
-    runs, jobs = with_suites()
-    pushed = {SUITES: [{**runs.pop(SUITES)[0], "after": 2}]}
-    run = _gate(tmp_path, script, runs=runs, jobs=jobs, suites_file=[HEAD], pushed=pushed, appear_wait="30")
-    return run.dispatches == []
-
-
-@scenario
 def jobs_read_30_per_page(tmp_path: Path, script: str) -> bool:
     run = _gate(tmp_path, script)
     return run.final() == "success" and all(arg.endswith("&per_page=30") for arg in _job_reads(run))
@@ -2857,12 +2833,11 @@ MUTATION_SCENARIO = {
     "called-no-job-check": "called_job_not_passed_fails",
     "called-no-jobs-allowed": "called_suite_without_jobs_fails",
     "called-links-the-run": "called_job_not_passed_links_its_log",
-    "start-suites-one-by-one": "release_suites_start_once",
-    "no-wait-for-the-push-run": "push_run_is_waited_for",
     "drop-e2e": "e2e_failed",
     "drop-light": "pr_check_failed",
     "drop-cloudflare": "cloudflare_missing",
     "not-started-fails": "not_started_is_pending",
+    "not-started-passes": "not_started_is_pending",
     "running-fails": "running_is_pending",
     "running-passes": "running_is_pending",
     "failed-is-pending": "cancelled_newest_is_failure",
@@ -2876,10 +2851,6 @@ MUTATION_SCENARIO = {
     "passed-over-runs-read": "passed_over_runs_are_not_read",
     "skipped-newer-supersedes": "skipped_newer_supersedes_nothing",
     "superseded-red": "superseded_ends_green",
-    "no-start": "missing_suite_is_started",
-    "start-twice": "counted_suite_is_not_started",
-    "no-appear-wait": "started_suite_must_show",
-    "start-despite-own-runs": "own_runs_of_every_suite_start_nothing",
     "post-always": "unchanged_is_not_posted",
     "link-not-compared": "running_link_follows_the_newer_run",
     "own-run-link-compared": "another_evaluation_posts_nothing_unchanged",

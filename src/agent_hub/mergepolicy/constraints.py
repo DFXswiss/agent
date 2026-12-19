@@ -59,7 +59,7 @@ organization, the check by the request's workgroup and organization, the facts b
 repository, `hub.core_repo` of that organization); no repository list, tenant name or host decides anything here.
 
 Every statement reads by a key or an index (`hub.event` through `event_wg_settings`, migration
-`20261219082645_event_wg_settings`) and holds 100 ms (ADR-1191, hub-call inventory M59).
+`20261219132050_event_wg_settings`) and holds 100 ms (ADR-1191, hub-call inventory M60).
 """
 
 from __future__ import annotations

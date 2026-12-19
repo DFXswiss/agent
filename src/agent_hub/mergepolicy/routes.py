@@ -7,7 +7,7 @@
 No device publishes them (KONZEPT E-88, ADR-1316: a device coordinates nothing): a workgroup no person published keeps
 the device's way.
 
-Every route reads and writes the hub's own tables only, by a key or an index (ADR-1191, hub-call inventory M59).
+Every route reads and writes the hub's own tables only, by a key or an index (ADR-1191, hub-call inventory M60).
 """
 
 from __future__ import annotations

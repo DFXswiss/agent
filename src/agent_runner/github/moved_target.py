@@ -122,10 +122,9 @@ QUOTE_MAX = 300
 ANSWER = (
     "Your last turn ended with the target branch of your pull request as the reason to wait, pause or leave work for"
     ' later: "{quote}". That is never a reason. The rule: a moved target branch is never a reason to wait, to pause, to'
-    " defer tests or reviews or to leave work unfinished; merge the target into your branch only when GitHub reports a"
-    " conflict for your pull request, when the platform names a migration number your branch must change, or when the"
-    ' owner orders it; "final state" always means the state of your own change. GitHub reports no conflict for'
-    " {pulls}, so nothing is to be done about the target branch. Continue now with the next open step of your task on"
+    ' defer tests or reviews or to leave work unfinished; "final state" always means the state of your own change.'
+    " GitHub reports no conflict for {pulls}, so the target branch holds up nothing. Continue now with the next open"
+    " step of your task on"
     " the current head (tests, reviews, reports, whatever your task and the repository's rules still require), and"
     " finish it."
 )

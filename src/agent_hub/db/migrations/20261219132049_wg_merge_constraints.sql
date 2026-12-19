@@ -1,4 +1,4 @@
--- 20261219082644_wg_merge_constraints: the hub keeps every workgroup's merge constraints in the clear, published by holders of the workgroup key (ADR-1316 D-7)
+-- 20261219132049_wg_merge_constraints: the hub keeps every workgroup's merge constraints in the clear, published by holders of the workgroup key (ADR-1316 D-7)
 -- requires: 20261219035921_merge_request_enqueued
 --
 -- The merge constraints of a workgroup - its merge criteria, separate duties and protected branches - live in the

@@ -27,19 +27,29 @@ REQUEST = Pinned(
 class Tokens:
     """A fake of the shared credential provider: a new token per ask, every ask and drop recorded with its scope."""
 
-    def __init__(self, refuse: str | None = None) -> None:
+    def __init__(self, refuse: str | None = None, *, ready: bool = True) -> None:
         self.refuse = refuse
+        self.is_ready = ready
         self.asked: list[tuple[str, dict[str, str]]] = []
         self.dropped: list[tuple[str, dict[str, str], str]] = []
+        self.orgs: list[str] = []
 
-    def token(self, repo: str, permissions: Mapping[str, str]) -> str:
+    def ready(self) -> bool:
+        return self.is_ready
+
+    def organizations(self) -> frozenset[str]:
+        return frozenset({"o"}) if self.is_ready else frozenset()
+
+    def token(self, repo: str, permissions: Mapping[str, str], *, org: str) -> str:
         self.asked.append((repo, dict(permissions)))
+        self.orgs.append(org)
         if self.refuse is not None:
             raise TokenUnavailable(self.refuse)
         return f"t{len(self.asked)}"
 
-    def drop(self, repo: str, permissions: Mapping[str, str], token: str) -> None:
+    def drop(self, repo: str, permissions: Mapping[str, str], token: str, *, org: str) -> None:
         self.dropped.append((repo, dict(permissions), token))
+        self.orgs.append(org)
 
 
 class GitHub:
@@ -81,9 +91,15 @@ def test_a_merge_sends_exactly_the_pinned_head_with_a_token_of_the_repository_an
     assert json.loads(put.content) == {"sha": HEAD, "merge_method": "squash"}
     # exactly the request's repository and the merge's permissions, asked before the write and for it
     assert tokens.asked == [("dfxswiss/agent", dict(WRITE))] * 2
+    assert tokens.orgs == ["o", "o"]  # always for the organization that asked (the request's)
     assert dict(WRITE) == {"contents": "write", "metadata": "read", "pull_requests": "write"}
     assert repr(writer(github)) == "AppWriter(shared provider)"  # never a token
     assert writer(github).available() is True
+    # a provider that cannot give a token yet makes the writer unavailable, read from memory: nothing is sent
+    assert writer(github, Tokens(ready=False)).available() is False
+    assert writer(github).organizations() == frozenset({"o"})
+    assert writer(github, Tokens(ready=False)).organizations() == frozenset()
+    assert len(github.seen) == 1
 
 
 def test_every_read_asks_only_the_read_and_every_mutation_the_write() -> None:

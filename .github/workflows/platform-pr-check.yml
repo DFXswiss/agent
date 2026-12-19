@@ -13,8 +13,7 @@
 # always, so a pull request that crosses the budget cannot be
 # merged and two that fit alone cannot leave develop red until a release build refuses it. The
 # heavy suites (test.yml, platform-runner.yml, platform-web.yml, platform-web-e2e.yml) run only on an explicit manual
-# start, except on the newest staging head, where the push to staging runs them through the release suites
-# (ADR-1065 section 9) or the release gate starts them (ADR-1065 section 8).
+# start, also on the newest staging head, where a person starts them through the release suites (ADR-1065 section 11).
 #
 # No CI before Review 1 (ADR-902, CONTRIBUTING.md): an ordinary pull request never starts it by an event of its own.
 # The gate ci-after-review-1.yml dispatches it for every pull request once a Review 1 comment names its current head (a

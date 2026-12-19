@@ -47,7 +47,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1738: `POST /v1/workgroups/{wg}/merge-orders` and its `.../{order}/end` are the violation [V22](#v22) as well, until then held in M35 and M36.
 - The reasons: a new order took 123.6 and 110.0 ms on GitHub's runners on develop 23f7b0cd, the end of an order up to 270.4 ms on a work VM with a delayed disk; `GET /v1/workgroups/{wg}/merge-orders` holds as [M34](#m34).
 - Since #1754: the new route `GET /v1/orgs/{org}/pr-intents` (ADR-1661, behind `hub_pr_orchestration`) holds as [M57](#m57); the counts above leave it out.
-- Since #1751: the two routes of the merge constraints the hub keeps (`GET` and `PUT /v1/workgroups/{wg}/merge-constraints`; no device route, KONZEPT E-88), the statements of the executor's check and auto-merge's read of the workgroups it hands over hold as [M59](#m59).
+- Since #1751: the two routes of the merge constraints the hub keeps (`GET` and `PUT /v1/workgroups/{wg}/merge-constraints`; no device route, KONZEPT E-88), the statements of the executor's check and auto-merge's read of the workgroups it hands over hold as [M60](#m60).
 - Since #1741: the repetition of `POST /v1/workgroups/{wg}/merge-orders/{order}/end` (the end of an ended order), which took up to 274.1 ms on a work VM with a delayed disk before, is answered from a read; the end of an open order keeps a durable commit whose flush is over the bound there, so the route stays in [V22](#v22).
 - Since #1687: the three merge-manager routes `/v1/orgs/{org}/merge-managers` hold as [M52](#m52); `GET /v1/orgs/{org}/audit` with the filter `target` is measured there too and is since #1745 the violation [V49](#v49) (statements over 100 ms before #1709, which repairs it); the route without the filter is not measured.
 - Since #1447: `GET /v1/workgroups/{wg}/tasks` is the violation [V16](#v16), until then the held entry M7, because its read of a task's children had requests over 100 ms.
@@ -513,7 +513,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Before the one read of the executor's requests and of the live requests (at 111ebb6): develop 126.6 and 127.1, off 124.8 and 125.0, on 130.1 and 130.6, frozen 124.1 and 123.3.
 - An earlier round without the freeze rules measured the freeze at about 11 ms above develop's report, because the frozen links were decided again at every report; they now stay as they are while the freeze holds.
 - With the hand-over on, 35 reports each after 5 warm ones: a report that hands an attempt over 34.7, 11.7, 8.9; one that stops and marks a running handed request 11.0, 9.4, 7.1; one whose pull request is busy and waits its one lock timeout of 20 ms 38.7, 38.2, 36.6.
-- Since #1751 the report decides the hand-over per workgroup (ADR-1316 D-7, `constraints.JUDGED`, one statement per report for every workgroup of its links, [M59](#m59)) and stops a handed attempt whose workgroup is no longer judged with the same read.
+- Since #1751 the report decides the hand-over per workgroup (ADR-1316 D-7, `constraints.JUDGED`, one statement per report for every workgroup of its links, [M60](#m60)) and stops a handed attempt whose workgroup is no longer judged with the same read.
 - Measured by #1751 on develop a804f71 and at its head (bca54e6 with the ADR text of the next commit, the same code), one 4-core work VM (aarch64), PostgreSQL 16 in Docker, slowest / p99 / median in ms of 200 reports after 20 warm ones.
 - The 50-candidate report of `tests/platform/hub/automerge/test_read_reasons_candidates_timing.py` itself (the hand-over off, its repository outside the mandate): develop 216.9 / 193.0 / 141.5, head 213.2 / 186.8 / 141.6.
 - The same report with the hand-over on, its pull requests renamed into the mandate and 25 of them with finished kept facts (22 handed, 3 stopped by unclear refusals of the queue on both sides).
@@ -1653,6 +1653,14 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 
 ### M59
 
+- Calls: `PUT /v1/github-identities/{id}/installation` (ADR-1759 section 1, the organization's choice of the installation of its record's App) and `PUT /v1/github-identities/{id}` with the same App, whose upsert of `hub.github_app` #1759 changed (`records._store_app` keeps the choice of the same App).
+- Volume: 50,000 company records of other organizations, each holding the App with a chosen installation.
+- `PUT .../installation`, 200 calls after 20 warm ones, slowest / p99 / median in ms: a changed choice with its audit row 4.3 / 3.5 / 2.5, the same choice again 3.9 / 3.2 / 2.1; every statement of it at most 4.0 ms (the hub's own figures under the route).
+- `PUT /v1/github-identities/{id}` with the same App, 50 new versions: base (develop's upsert) 7.0 / 7.2 / 5.1, head 6.5 / 6.7 / 5.0; the upsert at most 0.2 ms in both.
+- Measured: 2026-12-19 by #1759 at the hub, from the request handed to the application to the last byte, in `tests/platform/hub/github/test_installation_timing.py` on a work VM with 1 core and PostgreSQL 16.
+
+### M60
+
 - Calls: the two routes of the merge constraints (ADR-1316 D-7, ADR-1660 amendment of 2026-12-19; no device route, KONZEPT E-88), 200 requests each after 20 warm ones, slowest / p99 / median in ms; 0 of 1,400 over 100 ms.
 - The figures are the run at head b0a0538 (the fix of Review 2 of #1751, the device route removed; the next head changes only this text and a contract description).
 - `GET /v1/workgroups/{wg}/merge-constraints`: 1.6 / 1.6 / 1.5.
@@ -1667,7 +1675,8 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - `POST /v1/device/pr-watch`, which runs `JUDGED`, stays the violation [V17](#v17) (its 50-candidate report over 100 ms on develop as well); the report before and after #1751 is measured there and is not slower (no median more than 1.7 ms above develop's of the same case).
 - The p99 lies at or below the slowest: until this measurement the statements were executed 50 times, and the exclusive percentile of `figures` over 50 values lies beyond the slowest one (the earlier `KEPT` 0.6 / 0.8 and `FACTS` 0.9 / 1.1).
 - Volume: 300,000 events of the measured workgroup's scope after its settings events, 20,000 settings events and kept constraints of other workgroups, 20,000 merge requests and 20,000 check runs (60 of the measured head).
-- Measured: 2026-12-19 by #1751 at the hub, from the request handed to the application to the last byte, in `tests/platform/hub/merging/test_merge_constraints_timing.py` on a work VM with 4 cores (aarch64) and PostgreSQL 16 in Docker; CI has not reported a figure of them; #1751 named it M56, which #1745 had given to the task counters first, then M58, which #1768 gave to [M58](#m58); the ID is M59.
+- Measured: 2026-12-19 by #1751 at the hub, from the request handed to the application to the last byte, in `tests/platform/hub/merging/test_merge_constraints_timing.py` on a work VM with 4 cores (aarch64) and PostgreSQL 16 in Docker; CI has not reported a figure of them.
+- #1751 named it M56, which #1745 had given to the task counters first, then M58, which #1768 gave to [M58](#m58), then M59, which #1759 took on develop first; the ID is M60.
 
 ## Partly measured
 
@@ -2080,7 +2089,8 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | PUT | `/v1/github-defaults/{scope}/{scope_id}` | browser | plain | not measured |
 | DELETE | `/v1/github-identities/{id}` | browser | plain | not measured |
 | GET | `/v1/github-identities/{id}` | browser | plain | not measured |
-| PUT | `/v1/github-identities/{id}` | browser | plain | open, section 5 |
+| PUT | `/v1/github-identities/{id}` | browser | plain | open, section 5; holds [M59](#m59) |
+| PUT | `/v1/github-identities/{id}/installation` | browser | plain | holds [M59](#m59) |
 | PUT | `/v1/github-identities/{id}/primary` | browser | plain | not measured |
 | PUT | `/v1/github-identities/{id}/workgroups` | browser | plain | not measured |
 | POST | `/v1/github/webhooks` | anon | plain | not measured |
@@ -2381,8 +2391,8 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/workgroups/{wg}/mac-booking` | browser | plain | not measured |
 | POST | `/v1/workgroups/{wg}/mac-booking/end` | browser | plain | not measured |
 | PUT | `/v1/workgroups/{wg}/mac-booking/holder` | browser | plain | not measured |
-| GET | `/v1/workgroups/{wg}/merge-constraints` | browser | plain | holds [M59](#m59) |
-| PUT | `/v1/workgroups/{wg}/merge-constraints` | browser | plain | holds [M59](#m59) |
+| GET | `/v1/workgroups/{wg}/merge-constraints` | browser | plain | holds [M60](#m60) |
+| PUT | `/v1/workgroups/{wg}/merge-constraints` | browser | plain | holds [M60](#m60) |
 | GET | `/v1/workgroups/{wg}/merge-grants` | browser | plain | holds [M49](#m49) |
 | POST | `/v1/workgroups/{wg}/merge-grants` | browser | plain | holds [M49](#m49) |
 | POST | `/v1/workgroups/{wg}/merge-grants/{grant}/revoke` | browser | plain | violation [V22](#v22) |
