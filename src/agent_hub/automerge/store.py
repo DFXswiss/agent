@@ -102,7 +102,10 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
   constraints the executor cannot pass (ADR-1316 D-7, `mergepolicy.constraints.judged`: none kept for the newest
   settings event, disputed ones, passed verdicts or separate duties asked for), decided per link and read once per
   report for every workgroup of its links (`_judged`, `Prefetched.judged`): the executor would refuse every request of
-  it, so such a link is never handed over and the device carries it out.
+  it, so such a link is never handed over and the device carries it out. A link handed over before its workgroup
+  stopped being judged (a new settings event not yet published, a dispute, passed verdicts or separate duties) is
+  stopped like one whose hand-over ended (`_stopped`): `outdated`, nothing counted against the head, and the device
+  gets the order again.
 - **Settled** (`settled`, `POST /v1/device/auto-merge-attempts`): the device keeps a task's attempt rows until the hub
   no longer awaits them (the wipe's gate `auto_merge`, `agent_runner.taskwipe.wipe`). A row is marked reported when the
   answer of the report that carried its outcome took it, or when the hub answers that no link is `merging` with its
@@ -1112,15 +1115,22 @@ def _key_of(attempt: UUID) -> str:
 
 
 def _executed(
-    connection: Connection, link: Link, state: State, *, gone: bool, known: Executed | None
+    connection: Connection,
+    link: Link,
+    state: State,
+    *,
+    gone: bool,
+    known: Executed | None,
+    unjudged: bool = False,
 ) -> Outcome | None:
     """The outcome of an attempt the hub's executor carries out (module docstring, "Executed by the hub"), None while
     its request waits or runs: `merged`; `outdated` after a stop that refuses nothing about the head (`STOPPED_BY_HUB`),
     or counted against the head after its attempts ran out or for another stop of the hub's side (`UNCLEAR`);
     `refused` (`rights_denied`, the code a device names for a rule the head broke) for a refusal of exactly the head
     (`HEAD_REFUSALS`) and a person's cancel. A cancel while the attempt's ground went (`gone`, `_gone`) is the hub's own
-    stop (`_stopped`) and `outdated` like it. `known`: the report's read of the request (`Prefetched.executed_of`), used
-    when it names this attempt."""
+    stop (`_stopped`) and `outdated` like it, and so is the executor's `assessment_failed` while the link's workgroup is
+    no longer judged (`unjudged`, `_judged`): the executor refused the workgroup's own constraints, not the head.
+    `known`: the report's read of the request (`Prefetched.executed_of`), used when it names this attempt."""
     attempt = cast(UUID, state.attempt)
     if known is not None and known[0] == attempt:
         row: Sequence[Any] | None = known[1:3]
@@ -1131,7 +1141,7 @@ def _executed(
     ended, reason = str(row[0]), row[1]
     if ended == MERGED:
         return Outcome(attempt, MERGED, None)
-    if reason in STOPPED_BY_HUB or (ended == "cancelled" and gone):
+    if reason in STOPPED_BY_HUB or (ended == "cancelled" and gone) or (unjudged and reason == "assessment_failed"):
         return Outcome(attempt, "outdated", None)
     if ended == "cancelled" or reason in HEAD_REFUSALS:
         return Outcome(attempt, "refused", "rights_denied")
@@ -1335,13 +1345,14 @@ def _stopped(
 ) -> Outcome | None:
     """Stop a handed attempt whose ground went (module docstring, "Executed by the hub"): the hand-over is off (the
     executor stopped, the shared provider is gone, D-7 is off), the link is no candidate any more (a person's `off`, a
-    closed task, the workgroup's switch), a person's setting restarted it, or the hub's fresh facts of the link are
+    closed task, the workgroup's switch), a person's setting restarted it, the hub's fresh facts of the link are
     other ones than those the attempt was ordered on (an approval dismissed, a named check red, the quiet time not
-    over). The outcome `outdated` when the request ended now; None while the executor still has to let it go, and
-    `decide` then keeps the attempt for its outcome only (`State.restarted`), so the executor's end of it never counts
-    against the head. Only the executor lets a written request go (one counted or in a merge queue): while it does not
-    run (switched off, without the shared provider) such a link stays `merging`, which is why the runbook
-    `auto-merge.md` drains them first.
+    over), or the link's workgroup is no longer judged (`_judged`: no current or a disputed kept row, passed verdicts
+    or separate duties; read in `decide` with the report's one read). The outcome `outdated` when the request ended
+    now; None while the executor still has to let it go, and `decide` then keeps the attempt for its outcome only
+    (`State.restarted`), so the executor's end of it never counts against the head. Only the executor lets a written
+    request go (one counted or in a merge queue): while it does not run (switched off, without the shared provider)
+    such a link stays `merging`, which is why the runbook `auto-merge.md` drains them first.
     `known`: the report's read of the request (`Prefetched.executed_of`); a request it read as marked already costs no
     statement, and one it read as running is only marked (ADR-1191: a drain adds no statements per report)."""
     if not gone:
@@ -1419,8 +1430,12 @@ def decide(
         # when its ground went (`_stopped`)
         found = hubfacts.kept(connection, key, now) if prefetched is None else prefetched.kept.get(key)
         gone = _gone(link, before, None if found is None else hubfacts.facts_of(found, link.conditions))
+        # the workgroup's own constraints are no longer ones the executor can pass (ADR-1316 D-7, `_judged`): a ground
+        # that went as well, read once per report with the hand-over's read (`Prefetched.judged`)
+        unjudged = not gone and not _judged(connection, link, Prefetched({}, {}) if prefetched is None else prefetched)
+        gone = gone or unjudged
         executed = None if prefetched is None else prefetched.executed_of(connection).get(key)
-        reported = _executed(connection, link, before, gone=gone, known=executed)
+        reported = _executed(connection, link, before, gone=gone, known=executed, unjudged=unjudged)
         if reported is None:
             reported = _stopped(connection, link, before, gone, now, known=executed)
             if reported is None and gone and not before.restarted:

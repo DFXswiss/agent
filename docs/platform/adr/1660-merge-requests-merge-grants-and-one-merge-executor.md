@@ -79,6 +79,8 @@ What existed before this decision:
   A report reads its organization's freeze and the live requests on its pull requests at most once each; a link of a held pull request is taken back without a try and uses no turn, so held pull requests never starve a report's later links, and every try counts, a refused one as well.
   While the freeze holds, a link whose order the hub took back is not decided again as long as its head stays, and nothing is tried; a new head is decided.
   A report with a handed link reads the executor's requests of all its handed attempts in one statement, not one per link, also while the hand-over is off and its requests are drained; a report without one reads nothing for them, and a request it read as marked already costs no stop statement.
+  A handed attempt is stopped (`automerge.store._stopped`) when its ground went: the hand-over is off, the link is no candidate any more, a person's setting restarted it, the hub's facts of the link moved, or (amendment of 2026-12-19, section 5) its workgroup is no longer judged - no current or a disputed kept row, passed verdicts or separate duties (`_judged`, the report's one read).
+  Such a stop ends `outdated` and counts nothing against the head, also when the executor refused the request `assessment_failed` on the workgroup's constraints first; the device gets the order again.
   The executor merges such an attempt with the hub's one merge writer of section 7; auto-merge has no writer, token or variable of its own.
   Every process of the hub knows from its configuration whether it hands over (`merging.policy.hands_over`), whether or not it runs the executor's job.
 

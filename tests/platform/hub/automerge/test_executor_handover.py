@@ -698,6 +698,47 @@ def test_a_workgroup_the_executor_cannot_judge_keeps_the_devices_way(
     assert [entry.judged for entry in seen] == [{str(desk.wg): False}]
 
 
+@pytest.mark.parametrize("change", [{"disputed": True}, {"verdicts": 1}, {"separate": True}])
+def test_a_handed_attempt_is_stopped_when_its_workgroup_is_no_longer_judged(
+    checkpoints: Checkpoints, change: dict[str, Any]
+) -> None:
+    """ADR-1316 D-7: the workgroup's kept constraints change after the hand-over (a dispute, passed verdicts, separate
+    duties): the next report stops the queued request (`outdated`), counts nothing against the head and gives the
+    device the order."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    decided(checkpoints, merge_item(facts()))
+    ident = request_of(checkpoints)[0]
+    desk = checkpoints.outbox.desk
+    kept(checkpoints, **change)
+    [found] = decided(checkpoints, merge_item(facts()))
+    assert found["attempt"] is not None  # decided again on the same report, now for the device
+    assert desk.rows("SELECT state FROM hub.merge_request WHERE id = %s", ident) == [("cancelled",)]
+    assert len(desk.rows("SELECT 1 FROM hub.merge_request")) == 1  # nothing handed over again
+    assert desk.rows("SELECT refusals FROM hub.auto_merge_state") == [(0,)]
+    assert "refused" not in [name for name, _reason, _code in events(checkpoints)]
+    assert assignment(checkpoints)["attempt"] is not None
+
+
+def test_an_assessment_failure_of_an_unjudged_workgroup_counts_nothing(checkpoints: Checkpoints) -> None:
+    """The executor refused the handed request on the workgroup's own constraints (`assessment_failed`) before the
+    report saw the change: the end is the hub's own stop, never a refusal counted against the head."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    decided(checkpoints, merge_item(facts()))
+    ident = request_of(checkpoints)[0]
+    desk = checkpoints.outbox.desk
+    kept(checkpoints, verdicts=1)
+    desk.execute(
+        "UPDATE hub.merge_request SET state = 'refused', reason = 'assessment_failed', ended_at = now() WHERE id = %s",
+        ident,
+    )
+    [found] = decided(checkpoints, merge_item(facts()))
+    assert found["attempt"] is not None  # the device's way
+    assert desk.rows("SELECT refusals FROM hub.auto_merge_state") == [(0,)]
+    assert "refused" not in [name for name, _reason, _code in events(checkpoints)]
+
+
 def test_the_hand_over_is_decided_per_workgroup_in_one_read(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
 ) -> None:
