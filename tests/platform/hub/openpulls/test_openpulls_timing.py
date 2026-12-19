@@ -29,7 +29,7 @@ ORDERS_SEEDED = ("core_repo", "core_pull", "core_pull_task", "core_pull_order")
 """The tables of schema `hub` `_orders` fills beside those of `_seed` (`SEEDED`), quieted with them."""
 
 
-def _orders(ops: Ops) -> None:
+def _orders(ops: Ops, owner: psycopg.Connection[Any]) -> None:
     """`ORDERS` tasks, each with its open pull request in one listed repository and an idle main session on the
     measured device, swept once (each gets its notice), and `ENDED_ORDERS` undelivered orders of sessions that ended."""
     now = _now(ops)
@@ -64,7 +64,8 @@ def _orders(ops: Ops) -> None:
         )
         _session(ops, session, "idle", now)
     assert _sweep(ops, now + LATER) == {"notice": ORDERS}
-    ops.desk.execute(
+    # the bulk seed on the owner's connection, outside the hub's measured pool (no call of the hub writes this volume)
+    owner.execute(
         "INSERT INTO hub.core_pull_order (id, org_id, repo_id, number, head_sha, task_id, kind, session_id, ordered_at)"
         " SELECT (substr(md5('o' || n), 1, 12) || '7' || substr(md5('o' || n), 14, 3) || '8'"
         " || substr(md5('o' || n), 18, 15))::uuid, %s, %s, n, lpad(to_hex(n), 40, '0'),"
@@ -72,9 +73,7 @@ def _orders(ops: Ops) -> None:
         " || substr(md5('t' || n), 18, 15))::uuid, 'notice',"
         " (substr(md5('s' || n), 1, 12) || '7' || substr(md5('s' || n), 14, 3) || '8'"
         " || substr(md5('s' || n), 18, 15))::uuid, now() FROM generate_series(1000, 1000 + %s - 1) AS n",
-        ops.desk.org,
-        repo,
-        ENDED_ORDERS,
+        (ops.desk.org, repo, ENDED_ORDERS),
     )
 
 
@@ -83,7 +82,7 @@ def test_the_open_pull_notices_stay_below_100_ms(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _seed(ops, owner, monkeypatch)
-    _orders(ops)
+    _orders(ops, owner)
     owner.execute("ANALYZE hub.core_pull_order")
     # the seed's checkpoints and autovacuum before the first timed call (`tests/platform/hub/quiet.py`, CONTRIBUTING)
     quiet(migrated_db, *(f"hub.{table}" for table in (*SEEDED, *ORDERS_SEEDED)))

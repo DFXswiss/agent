@@ -28,6 +28,7 @@ import { useNow } from '../../countdown/useNow';
 import { useI18n } from '../../i18n';
 import type { RowAttributes } from '../../lists/WindowedList';
 import { RowMenu, type RowMenuItem } from '../../calm/RowMenu';
+import { RunnerBelow } from './RunnerBelow';
 import { StateLabel } from '../../calm/StateLabel';
 import { TimeSentence } from '../../calm/TimeSentence';
 import type { Tone } from '../../calm/tone';
@@ -193,27 +194,6 @@ function NotMeasured() {
   );
 }
 
-/** KONZEPT E-89: the badge of a device whose runner is below the minimum version, with the running and the expected
- *  version as the hub judged them (`runner_version`; the client judges nothing); none otherwise. */
-function RunnerBelow({ hub }: { readonly hub: HubDevice }) {
-  const { t } = useI18n();
-  const below = runnerBelow(hub);
-  if (below === null) return null;
-  return (
-    <StateLabel
-      label={
-        below.running === null
-          ? t('device-card.runner-below.unknown', { expected: String(below.expected) })
-          : t('device-card.runner-below', { running: String(below.running), expected: String(below.expected) })
-      }
-      tone="bad"
-      wrap
-      testId="devices.item.runner-below"
-      data={{ 'data-running': String(below.running ?? ''), 'data-expected': String(below.expected) }}
-    />
-  );
-}
-
 /** Whether the card shows a warning beside the name: the hub cannot reach the device, its synchronisation stopped, its
  *  capacity is low, it is decertified or its runner is below the minimum version (the badges of the card; the client
  *  judges nothing of its own). It opens the measured values by themselves. Host signals only (08-monitoring.md section
@@ -281,7 +261,8 @@ export function DeviceCard({ card }: { readonly card: CardRow }) {
           {row.decertified && (
             <StateLabel label={t('devices.decertified')} tone="bad" testId="devices.item.decertified" />
           )}
-          {hub !== null && <RunnerBelow hub={hub} />}
+          {/* KONZEPT E-89: the one badge of the device lists, also on the platform overview (`RunnerBelow.tsx`) */}
+          {hub !== null && <RunnerBelow version={hub.runner_version} testId="devices.item.runner-below" />}
         </div>
         {items.length > 0 && <RowMenu name={name} items={items} testId="devices.item.menu" />}
       </div>

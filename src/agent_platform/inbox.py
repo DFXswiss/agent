@@ -365,9 +365,10 @@ def runner_usage(account: Account, org: str, range_id: str) -> dict[str, Any]:
     }
 
 
-HOUR_KINDS = ("session", "workvm", "ci")
+HOUR_KINDS = ("session", "workvm", "ci", "test_run")
 """The kinds of `GET /v1/monitoring/runner-hours` in the order of its lines (`KINDS` of the web's
-`core/monitoring/runner-hours.ts`)."""
+`core/monitoring/runner-hours.ts`): the test VMs of CI checks (`ci`) and of `test.run` (`test_run`, ADR-1836) apart
+from the ordinary work VMs (`workvm`)."""
 
 
 def _is_text(value: object) -> bool:

@@ -1502,7 +1502,7 @@ def keys_of(environ: Mapping[str, str], agent_id: str) -> dict[str, str]:
 
 
 def execute(argv: Sequence[str], environ: Mapping[str, str], stdin: TextIO) -> dict[str, Any]:
-    if environ.get(relay.RELAY_ENV) and relay.refused_in_session(argv):
+    if environ.get(relay.RELAY_ENV) and relay.refused_in_session(argv, environ.get(relay.STAGE_ENV) or None):
         raise PlatformError("not_in_session")
     parser = build_parser()
     try:
