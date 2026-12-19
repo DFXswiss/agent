@@ -373,6 +373,8 @@ def test_check_links_reports_every_kind(tmp_path: Path) -> None:
         "# Index\n",
         "utf-8",
     )
+    assert link_problems(docs / "README.md", "spec/a.md#part-two", tmp_path) == []
+    assert link_problems(docs / "README.md", "spec/a.md#nope", tmp_path) == ["spec/a.md#nope: no heading #nope"]
     assert check_links(tmp_path) == [
         "docs/platform/README.md: #top: no heading #top",
         "docs/platform/README.md: spec/b.md: no such file",

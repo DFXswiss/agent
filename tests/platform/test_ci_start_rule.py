@@ -3257,6 +3257,12 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     ),
     # E) serialized workflows keep their group and cancel no run in progress
     (
+        "E-release-group",
+        "auto-release-pr.yaml",
+        lambda d: d["concurrency"].update({"group": "one-group-for-both-branches"}),
+        "serialized workflow's group changed",
+    ),
+    (
         "E-release-cancels",
         "auto-release-pr.yaml",
         lambda d: d["concurrency"].update({"cancel-in-progress": True}),
