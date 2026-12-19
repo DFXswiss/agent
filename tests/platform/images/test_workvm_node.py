@@ -82,7 +82,7 @@ def opt(tmp_path: Path) -> Path:
     return opt
 
 
-def isolated(opt: Path, owner: int | None = None) -> Path:
+def isolated(opt: Path, owner: int | None = None, inject: str = "") -> Path:
     """A copy of the selector whose constants name the fixture and the test account; the deployed file is never
     run with places of the test, and nothing of the environment changes what it trusts."""
     text = SELECTOR.read_text(encoding="utf-8")
@@ -99,16 +99,20 @@ def isolated(opt: Path, owner: int | None = None) -> Path:
     ):
         assert text.count(f"\n{line}\n") == 1
         text = text.replace(f"\n{line}\n", f"\n{value}\n")
+    if inject:  # a broken `resolve` for the selftest's last check: the line runs first in resolve
+        anchor = "  local spec=$1 version dir best='' best_dir=''\n"
+        assert text.count(anchor) == 1
+        text = text.replace(anchor, anchor + inject + "\n")
     copy = opt.parent / "workvm-node"
     copy.write_text(text, encoding="utf-8")
     return copy
 
 
 def selector(
-    opt: Path, *args: str, owner: int | None = None, env: dict[str, str] | None = None
+    opt: Path, *args: str, owner: int | None = None, env: dict[str, str] | None = None, inject: str = ""
 ) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        ["bash", str(isolated(opt, owner)), *args],
+        ["bash", str(isolated(opt, owner, inject)), *args],
         env={"PATH": "/usr/bin:/bin", **(env or {})},
         capture_output=True,
         text=True,
@@ -283,9 +287,25 @@ def image_opt(tmp_path: Path) -> Path:
     return opt
 
 
-def selftest(opt: Path, *, on_path: bool = True) -> subprocess.CompletedProcess[str]:
+def selftest(opt: Path, *, on_path: bool = True, inject: str = "") -> subprocess.CompletedProcess[str]:
     path = f"{opt.parent / 'localbin'}:/usr/bin:/bin" if on_path else "/usr/bin:/bin"
-    return selector(opt, "selftest", env={"PATH": path})
+    return selector(opt, "selftest", env={"PATH": path}, inject=inject)
+
+
+def test_the_selftest_fails_when_resolve_accepts_a_refused_spec(image_opt: Path) -> None:
+    """Review 1 of agent#1873: the selftest's last check guards `resolve`; a copy whose resolve accepts `lts/*`
+    passes every other check and fails exactly there."""
+    done = selftest(image_opt, inject='  [ "$spec" = "lts/*" ] && { echo "$DEFAULT_DIR"; return; }')
+    assert done.returncode == 1, (done.stdout, done.stderr)
+    assert "accepted 'lts/*'" in done.stderr
+
+
+def test_the_selftest_fails_without_a_usable_default_runtime(image_opt: Path) -> None:
+    (image_opt.parent / "default" / "bin" / "node").unlink()
+    done = selftest(image_opt)
+    assert done.returncode == 3
+    assert "the image has no usable default runtime" in done.stderr
+    assert "selftest passed" not in done.stdout
 
 
 def test_the_selftest_passes_on_the_image_as_provision_leaves_it(image_opt: Path) -> None:

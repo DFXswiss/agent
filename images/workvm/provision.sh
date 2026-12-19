@@ -164,29 +164,35 @@ done
 # SHA-256 of the release manifest it fetches over TLS, without a signature of that manifest (images/README.md, "CI
 # toolchains"). Root's and read-only for everyone else; a job puts the toolchain's bin on PATH and keeps
 # its own CARGO_HOME, so the build of the checked-out sources and its downloaded crates stay with the job.
+# BEGIN rust (tests/platform/images/test_workvm_toolchains.py runs this block with its constants replaced)
+RUST_ROOT=/opt/rust
 log "Rust $(version rust)"
 rust_version=$(version rust)
 fetch "$(version rustup_init_url)" "$(version rustup_init_sha256)" rustup-init
 chmod 0755 "$CACHE/rustup-init"
-rm -rf /opt/rust
-RUSTUP_HOME=/opt/rust/rustup CARGO_HOME=/opt/rust/cargo "$CACHE/rustup-init" -y -q --no-modify-path \
+rm -rf "$RUST_ROOT"
+RUSTUP_HOME=$RUST_ROOT/rustup CARGO_HOME=$RUST_ROOT/cargo "$CACHE/rustup-init" -y -q --no-modify-path \
   --profile minimal --default-toolchain "$rust_version"
-toolchain=$(find /opt/rust/rustup/toolchains -maxdepth 1 -name "$rust_version-*" -type d | head -n 1)
+toolchain=$(find "$RUST_ROOT/rustup/toolchains" -maxdepth 1 -name "$rust_version-*" -type d | head -n 1)
 [ -n "$toolchain" ] || die "rustup installed no toolchain $rust_version"
-ln -sfn "$toolchain" /opt/rust/toolchain
-rm -rf /opt/rust/rustup/downloads /opt/rust/rustup/tmp /opt/rust/cargo/registry
-chmod -R go-w /opt/rust
-[ "$(/opt/rust/toolchain/bin/rustc --version | cut -d' ' -f2)" = "$rust_version" ] || die "rustc is not $rust_version"
-[ "$(/opt/rust/toolchain/bin/cargo --version | cut -d' ' -f2)" = "$rust_version" ] || die "cargo is not $rust_version"
+ln -sfn "$toolchain" "$RUST_ROOT/toolchain"
+rm -rf "$RUST_ROOT/rustup/downloads" "$RUST_ROOT/rustup/tmp" "$RUST_ROOT/cargo/registry"
+chmod -R go-w "$RUST_ROOT"
+for tool in rustc cargo; do
+  [ "$("$RUST_ROOT/toolchain/bin/$tool" --version | cut -d' ' -f2)" = "$rust_version" ] || die "$tool is not $rust_version"
+done
+# END rust
 
 # Python: the wheels of the CI's extras and of the build backend, each checked against the SHA-256 of
 # images/workvm/python-ci.txt (a lock of pyproject.toml with hashes); a source distribution is built into a wheel here
 # once. A job installs from them into its own virtual environment without the network, and falls back to the index
 # when the head needs other versions.
-log "Python CI wheels"
+# BEGIN python (tests/platform/images/test_workvm_toolchains.py runs this block with its constants replaced)
+PY_ROOT=/opt/workvm-python
 pyvenv=/tmp/workvm-python-venv
 pydl=/tmp/workvm-python-download
-rm -rf /opt/workvm-python "$pyvenv" "$pydl"
+log "Python CI wheels"
+rm -rf "$PY_ROOT" "$pyvenv" "$pydl"
 python3 -m venv "$pyvenv"
 install -d -m 0755 "$pydl"
 # The build backend first, from its own entries of the lock with their hashes: the download below prepares the
@@ -205,15 +211,16 @@ rm "$pydl/build.txt"
 # Every pin, wheel or source distribution, checked against its hash; no build dependency comes from the index.
 "$pyvenv/bin/pip" download -q --require-hashes --no-deps --no-build-isolation -r "$IMAGES/workvm/python-ci.txt" \
   -d "$pydl"
-install -d -m 0755 /opt/workvm-python/wheels
-find "$pydl" -maxdepth 1 -name '*.whl' -exec mv -t /opt/workvm-python/wheels {} +
+install -d -m 0755 "$PY_ROOT/wheels"
+find "$pydl" -maxdepth 1 -name '*.whl' -exec mv -t "$PY_ROOT/wheels" {} +
 # A source distribution is built into a wheel offline with that locked build backend.
 find "$pydl" -maxdepth 1 \( -name '*.tar.gz' -o -name '*.zip' \) -print0 |
-  xargs -0 -r "$pyvenv/bin/pip" wheel -q --no-index --no-deps --no-build-isolation -w /opt/workvm-python/wheels
+  xargs -0 -r "$pyvenv/bin/pip" wheel -q --no-index --no-deps --no-build-isolation -w "$PY_ROOT/wheels"
 [ -z "$(find "$pydl" -maxdepth 1 -type f ! -name '*.tar.gz' ! -name '*.zip')" ] || die "unexpected Python download"
 rm -rf "$pyvenv" "$pydl"
-cp "$IMAGES/workvm/python-ci.txt" /opt/workvm-python/python-ci.txt
-chmod -R go-w /opt/workvm-python
+cp "$IMAGES/workvm/python-ci.txt" "$PY_ROOT/python-ci.txt"
+chmod -R go-w "$PY_ROOT"
+# END python
 
 log "Node"
 node_version=$(version node)
