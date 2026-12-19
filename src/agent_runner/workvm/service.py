@@ -865,8 +865,8 @@ def workvms_for(context: Any) -> WorkVms | None:
     if found is not None:
         return found
     config = context.config
-    if getattr(context, ABSENT_ATTRIBUTE, False):
-        return None
+    if getattr(context, ABSENT_ATTRIBUTE, False) or getattr(config, "container_host", False):
+        return None  # the central executor's Linux host has no work, login or CI VM (ADR-538 sections 1 and 2)
     count = accounts.slot_count(physical_memory_mib(), config.memory_reserve_mib)
     slots = accounts.slot_accounts(config.vm_prefix, count, config.workvm_ssh_port_base)
     if not config.workvm_slots_self:

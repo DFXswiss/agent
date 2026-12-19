@@ -281,6 +281,7 @@ A requirement is done only when all listed tests pass in the hermetic suite (and
   - Ref: [§3 b4](../KONZEPT.md#k-3-b4)
   - Requirement: Initially only macOS is supported.
   - Decision / interpretation: Runner refuses non-darwin hosts at start (`unsupported_os`); guest is Linux inside Lima.
+    The one exception: the central executor's own Linux aarch64 host with `LOGIN_SANDBOX=container`, where the runner runs no VM (ADR-538 §2).
   - Comp: RUN
   - Spec: 05
   - Tests: E2E-04 (enrollment on the macOS runner device), U-RUN-config (non-darwin refused, R-P exception: a non-macOS host is not available in the E2E topologies), `agent-runner doctor` assertion in E2E-04

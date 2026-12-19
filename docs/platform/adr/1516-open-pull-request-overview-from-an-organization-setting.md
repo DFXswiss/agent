@@ -66,7 +66,9 @@ The owner's decision of 2026-12-18 on release #1560 (finding B2) replaces the pa
 
 - `GET /v1/orgs/{org}/pulls/open-counts` (`org:member`) answers, per repository of the organization's setting in its order, the number of rows of `hub.core_pull` in the state `open` of that organization's listed repository of that name.
 - That number holds drafts, every author, every base, pull requests with or without a task and the ones a person ignores: it is GitHub's count of open pull requests.
-- It is null - a dash on the page, never a zero - while the organization lists no such repository, its read never ran, its newest read failed, or its newest read is older than 600 seconds (twice the reconciliation interval while GitHub's bucket runs low).
+- It is null - a dash on the page, never a zero - while the organization lists no such repository, its read never ran, its newest read failed, no reconciliation of it ever completed (`reconciled_at`, ADR-1490), or its newest read is older than 600 seconds (twice the reconciliation interval while GitHub's bucket runs low).
+- So a repository read for the first time, or first read after a read error before any reconciliation of it completed (a private repository refused `forbidden` from its first read), shows a dash until its first reconciliation wrote every open pull request, never the zero or the part written so far.
+- A repository that completed a reconciliation before its read error keeps that mark (`reconciled_at` only moves forward), so after the error it counts its stored open pull requests again from the first page on, as a repository between two reconciliations does.
 - The same answer holds the two figures of the page's summary (section 4): `total`, the sum of the counts that are not null, null while no repository has one, and `uncounted`, the number of repositories whose count is null.
 - The hub computes both from the rows of the same statement; the page computes nothing (E-58).
 - The answer is one indexed statement; its time is observed in `agent_hub_pulls_read_seconds` under the route `open_counts`.

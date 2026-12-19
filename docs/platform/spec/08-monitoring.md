@@ -1052,20 +1052,21 @@ read in the audit, `read.platform.fleet`):
   the hub's capacity figures, the newest device sample (CPU in cores against the CPUs and its share `cpu_share`,
   memory used / present and disk with their shares, network with its rates, uptime), `stale`, and its listed VMs per
   group (`group_counts`);
-- per device the work it carries now (`active`): the occupying sessions of its active agent VMs and its active VMs, where a VM is active only with a fresh sample, neither set aside nor stopping or stopped, and an occupying session (agent VM) or the state `running` (work VM);
+- per device the work it carries now (`active`): the occupying sessions of its active agent VMs and its active VMs, where a VM is active only with a fresh sample, neither set aside nor stopping or stopped, and an occupying session (agent VM) or the state `running` (work or CI VM);
   a pool, stopped, set-aside or stale VM is inventory only, and the `summary` counts the same over the whole platform (`active_vms`, `active_sessions`) beside the paused devices (`paused`);
 - per device every VM: workgroup VMs (`agent`) and reserve VMs (`pool`) from the `vm` rows the device reports, with
   their size; work VMs (`work`, KOR-29) from their samples within 15 min, which a runner sends for every work VM that
   is not deleted (a stopped one with its sizes only, so stopped work VMs are listed; an ended session is kept in an
   org's overview only by a starting or running work VM) and which carry the vCPUs (`cpus`); VMs set aside after a
-  failed restart (`runner.vm_broken`, HOT-34) are those whose newest sample has the state `broken`; `ci` is reserved
-  for the CI VMs of `16-ci-runners.md`.
+  failed restart (`runner.vm_broken`, HOT-34) are those whose newest sample has the state `broken`; CI VMs (`ci`,
+  `16-ci-runners.md` section 17) are the work VMs the hub knows as CI VMs (`hub.ci_vm`, or a `runtime` item of
+  `vm_kind` `ci` that arrived before the next rollup pass recorded it), never listed or counted as `work` as well.
   Each VM carries its newest sample, its org and workgroup, its occupying
   sessions or, for a work VM, its session, the share of its RAM its host footprint takes (`memory_share`, null above
   100 %, §1), and its `group` (`broken`, `stopped` for a stopping or stopped VM, else its kind);
 - the orgs these name, with `private` and the founder of a private org;
-- `summary`: the devices, those online, the VMs and the VMs with a fresh memory alarm of the whole platform, counted
-  before any cap.
+- `summary`: the devices, those online, the VMs, the VMs per group (`groups`, adding up to the VMs) and the VMs with a
+  fresh memory alarm of the whole platform, counted before any cap.
   The count of VMs with a memory alarm is a figure about VMs; it is no figure, state or warning of any device, and the device list does not show it (§1.2).
 
 The values of a device in this overview are those of its physical host only (§1.2); a VM's guest values and lifecycle events stay with the VM.

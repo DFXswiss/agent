@@ -1270,6 +1270,22 @@ Grants and the freeze are set by a merge manager of the organization, a dedicate
 A session never asks for a merge, never grants one, never freezes merges and never appoints a merge manager: the hub refuses those writes to an agent acting as a session (`mode_needs_instruction`).
 Your user's hosted orchestrator is no session there: it has these commands with your user's rights, like your user's local agents (ADR-1750).
 
+**Merge now** (ADR-1822): `pr merge` tells the hub to merge a pull request now, in one step.
+It reads the pull request as the hub keeps it, asks for exactly that head and base and waits for the hub (`--wait`, default 600 s).
+It answers `merged` with the merge commit, or `blocked` with one line per blocker (`lines`), or `pending` while the request still waits.
+It answers `unclear` when the hub did not answer as expected (a request may exist and still merge: check with `merge list` or `merge show --follow` before asking again).
+A request that ended `cancelled` (by its requester or an admin) or `failed` (the hub could not complete the write) is answered with that outcome and the hub's reason; `--all` lists them under `ended`.
+The hub checks every condition at the current head itself - not a draft, Review 1 and Review 2 of the head without defects, the required checks green, no conflict, no protected path, the repository's and the workgroup's merge rules - and merges nothing while one fails.
+It never merges into `staging` or `main`: such a pull request is reported `release_pull` and never asked.
+A failure of one pull request is its own line and the others go on: `task_unreadable` is blocked; a request the hub did not answer as expected is followed when the hub lists it, else `unclear` (it may exist and still merge: check `merge list` before asking again), never blocked.
+You need write rights in the workgroup and a merge grant of the repository and base (`merge grant-set`, by a merge manager); without them the hub refuses (`no_grant`, `forbidden`) and nothing is queued.
+When your user orders "merge every pull request that is ready", run `pr merge --all --repo <owner>/<name>` for each repository they name and pass on its `lines`.
+
+```
+agent-platform pr merge <owner>/<name>#<n>                          # merge now: the merge commit, or one line per blocker; --wg <wg_id> (default: the workgroup of its task), --wait S (0-3600)
+agent-platform pr merge --all --repo <owner>/<name>                 # every open pull request of the repository that is no draft and no release: merged, blocked, pending, unclear, ended
+```
+
 ```
 agent-platform merge target <owner>/<name>#<n> --wg <wg_id>          # base, head, state, draft as the hub keeps them: what you confirm
 agent-platform merge request <owner>/<name>#<n> --wg <wg_id> --base develop --head <sha>   # the full head sha; --release for staging or main; --key <key> repeats a request
@@ -2611,7 +2627,9 @@ decision of 2026-12-17: "grundsätzlich musst du alles können was ich kann").
 Every command of this guide runs there, and the hub audits each of your requests as made by your agent for your user.
 Do it yourself instead of telling your user to click: set a task's urgency, status, assignee, topic, title, labels and
 fields with `task edit`, find the task of a pull request with `pr show` and `pr list`, switch a working mode such as
-`auto_merge` on with `task mode on`, set a pull request's auto-merge with `pr auto-merge`, ignore a repository with
+`auto_merge` on with `task mode on`, set a pull request's auto-merge with `pr auto-merge`, tell the hub to merge a
+pull request now on your user's order with `pr merge` (every ready one of a repository with `pr merge --all --repo`;
+the hub merges, never you), ignore a repository with
 `repo ignore add`, read members and workgroups with `member list` and `wg list`.
 Switching a working mode on, a pull request's auto-merge, a merge order and auto-fix are your user's only in the
 hosted orchestrator; a main orchestrator made from a session is a session there (`mode_needs_instruction`, use the
@@ -2746,7 +2764,15 @@ the path your prompt lists, with `--attach` (repeatable, at most 10 files per pr
 first prompt, stored and encrypted with the task, and its session finds them in its own workspace.
 `--attach` also
 passes a file on to a task you prompt, and `<task_id>:` before the path names another task whose prompt carries it.
-You cannot attach a file of your VM: `--file` is refused here.
+A file that is no attachment of your prompts goes with the call instead of a path (ADR-1750 gap G2): the MCP tool `run` takes `files`, plain names to their content in standard base64, and an option that reads a file (`--file`, `--private-key`) names such a name.
+An option that writes a file (`--output`, `--out`) names a plain file name, and the result returns what the command wrote as `outputs`, its paths to their content in base64 (at most 8 MiB in one result).
+Inside a session these options take nothing else: a path is refused (`not_in_session`), because the tool reads the agent's keys; a local MCP client may use the same form with `collect: true`.
+
+```json
+{"args": ["task", "prompt", "--task", "<task_id>", "--text", "See the report", "--file", "report.pdf"], "files": {"report.pdf": "<base64>"}}
+{"args": ["task", "attachment", "--task", "<task_id>", "--object", "<object_id>", "--output", "report.pdf"], "collect": true}
+{"args": ["test", "log", "<run_id>", "--session", "<session_id>", "--output", "run.log"], "collect": true}
+```
 
 ```sh
 agent-platform task create --wg <wg_id> --text "Fix what the screenshots show" \

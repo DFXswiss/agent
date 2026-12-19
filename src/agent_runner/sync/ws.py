@@ -295,7 +295,9 @@ def features(context: Any) -> tuple[str, ...]:
     if getattr(config, "operator_github_token_file", None) is not None:
         found.append(OPERATOR_GITHUB)
     home = getattr(config, "home", None)
-    if home is not None and _ci_area(home):
+    # the central executor's Linux host runs no CI VM, so it never announces CI checks or the device's part of an image
+    # build, whatever lies in its home (ADR-538 sections 1 and 4c)
+    if home is not None and not getattr(config, "container_host", False) and _ci_area(home):
         found.append(CI_CHECKS)
         # ADR-538 section 4c point 3: the device carries out the central image builds the hub places on it (its CI
         # VMs and the device's end of the archive channel, D-538-6); the hub places one only for a rule the root
