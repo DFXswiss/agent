@@ -421,6 +421,11 @@ RULES: tuple[TableRule, ...] = (
     TableRule("merge_freeze", "org_id = %(org)s"),
     # the merge managers of the organization (ADR-1660, owner decision of 2026-12-18)
     TableRule("merge_manager", "org_id = %(org)s"),
+    # the release gate of ADR-1821 (20261219170459_release_approvals): requests, their approvals (append-only) and
+    # the facts of the release pull request
+    TableRule("release_request", "wg_id = ANY(%(wgs)s)"),
+    TableRule("release_approval", "wg_id = ANY(%(wgs)s)", append_only=True),
+    TableRule("release_fact", "org_id = %(org)s"),
     # the merge constraints the hub keeps of each workgroup (ADR-1316 D-7)
     TableRule("wg_merge_constraints", "wg_id = ANY(%(wgs)s)"),
     TableRule("log_query", WG_ROWS),

@@ -1,0 +1,12 @@
+"""The release gate of DFXswiss/agent (ADR-1821): two approvals with distinct approval keys on the release pull request
+`staging` -> `main` are the single merge order.
+
+- `text`: the strict parser of the release text `dfx-agent-release-v1` and its request ID.
+- `targets`: the seam to the sealed mailbox of ADR-849 (the device signing key of a deploy target and the metadata of
+  its proposal entries), fail-closed until the mailbox is wired.
+- `facts`: the hub's facts of the release pull request (GitHub's computed merge and the head of `main`), read in the
+  background by the job `release.facts` and compared inside a request.
+- `gate`: the verification of an approval and the merge executor's check right before its write.
+- `approvals`, `routes`, `models`, `jobs`: the routes `/v1/workgroups/{wg}/release-approvals` (feature
+  `merge_requests`) and the job (feature `merge_requests`, with the shared credential provider of DFX Agent's App).
+"""

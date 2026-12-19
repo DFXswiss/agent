@@ -2926,12 +2926,22 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                     ],
                 }
             ],
-            "origin": [{"type": "string", "enum": ["api", "auto_merge", "merge_order", "coordinator"]}],
+            "origin": [{"type": "string", "enum": ["api", "auto_merge", "merge_order", "coordinator", "release"]}],
             "state": [{"type": "string", "enum": ["queued", "running", "merged", "refused", "cancelled", "failed"]}],
             "reason": [{"type": "string", "pattern": "^[a-z_]{1,40}$"}, {"type": "null"}],
             "attempts": [{"type": "integer", "minimum": 0, "maximum": 10}],
         },
         "required": ["event", "origin", "state", "reason", "attempts"],
+    },
+    "pr.release_approval": {
+        "properties": {
+            "event": [{"type": "string", "enum": ["approved", "ordered", "void"]}],
+            "pull": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "state": [{"type": "string", "enum": ["open", "ordered", "void"]}],
+            "reason": [{"type": "string", "pattern": "^[a-z_]{1,40}$"}, {"type": "null"}],
+            "count": [{"type": "integer", "minimum": 0, "maximum": 16}],
+        },
+        "required": ["event", "pull", "state", "reason", "count"],
     },
     "pr.outcome": {
         "properties": {
@@ -3370,6 +3380,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.workgroup.merge_grants": {"properties": {}, "required": []},
     "read.workgroup.merge_orders": {"properties": {}, "required": []},
     "read.workgroup.merge_requests": {"properties": {}, "required": []},
+    "read.workgroup.release_approvals": {"properties": {}, "required": []},
     "read.workgroup.placement": {"properties": {}, "required": []},
     "read.workgroup.pr_involvement": {"properties": {}, "required": []},
     "read.workgroup.pr_link": {"properties": {}, "required": []},

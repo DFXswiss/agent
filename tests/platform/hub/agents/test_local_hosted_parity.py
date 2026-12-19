@@ -139,6 +139,7 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
     "automerge/routes.py": (3, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
     "autofix/routes.py": (1, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
     "merging/routes.py": (7, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
+    "release/routes.py": (1, "a session rule (E-72): a session never approves a release (ADR-1821)"),
 }
 """Every file of `src/agent_hub` that branches on the connection origin, with its number of such calls and the reason
 the branch is no parity defect. A session rule tells an agent acting as a session (an orchestrator made from a

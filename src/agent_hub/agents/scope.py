@@ -55,6 +55,11 @@ EXCEPTIONS: Mapping[tuple[str, str], str] = {
     ("POST", "/v1/passkeys/register/finish"): "finishes the create() ceremony of a new passkey (authenticator)",
     ("POST", "/v1/me/recovery/begin"): "starts a WebAuthn get() ceremony for a passkey assertion (authenticator); "
     "an agent replaces the recovery code with its signed request instead",
+    (
+        "POST",
+        "/v1/workgroups/{wg}/release-approvals",
+    ): "gives a release approval of DFXswiss/agent (ADR-1821): a WebAuthn "
+    "get() of the person's approval passkey in the browser; no agent, local or hosted, signs or approves",
 }
 
 

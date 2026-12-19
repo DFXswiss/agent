@@ -18,6 +18,7 @@ from agent_hub.features import MERGE_EXECUTOR
 from agent_hub.jobs import Job
 from agent_hub.merging import executor, policy
 from agent_hub.merging.github_writer import AppWriter
+from agent_hub.release import gate as release_gate
 
 LOG = logging.getLogger("agent_hub.merging")
 INTERVAL_SECONDS = 10.0
@@ -56,6 +57,8 @@ def execute(context: Any) -> int:
         return 0
     if not _Wired.done:
         wire(context)
+        if getattr(context.config, "public", None) is not None:  # without it every release is refused (ADR-1821)
+            release_gate.relying(context.config)  # the release gate re-verifies approvals with it
         _Wired.done = True
     moved = executor.run_pass(context.pool, context.clock)
     if moved:

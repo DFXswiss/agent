@@ -1,0 +1,314 @@
+"""Release approvals of DFXswiss/agent (ADR-1821 sections 3 to 6): two approvals with distinct approval keys on the
+release pull request `staging` -> `main` are the single merge order.
+
+`POST /v1/workgroups/{wg}/release-approvals` (`wg:write`, a person in the browser, never a session:
+`403 mode_needs_instruction`) takes `{target, seq, text, proposal_sig, credential_id, signature}`: the release text the
+device of deploy target `target` proposed as entry `seq` of its sealed mailbox (ADR-849), the device's signature over it
+that the browser read from the reader's box, and one approval - a WebAuthn assertion of one of the caller's approval
+passkeys over exactly that text, wrapped as an SSHSIG. The hub checks, in this order, and stores nothing on a refusal:
+
+1. the text parses strictly (`text.parse`, `400 request_invalid`);
+2. the caller holds a live release grant of `dfxswiss/agent` into `main` in this workgroup (`403 forbidden`,
+   `no_grant`; a grant of `develop` or `staging` covers nothing here);
+3. a request of this text in this workgroup is not void (`409 conflict`, `request_void`);
+4. the mailbox holds proposal entry `seq` of `target` in this workgroup (`proposal_unknown`) whose `meta.request` is
+   the text's SHA-256 and whose `meta.not_after` is the text's, and `proposal_sig` is the device's Ed25519 SSHSIG over
+   the text in the namespace `dfx-deploy-proposal` (`proposal_mismatch`) - read through `targets`;
+5. the text has not expired (`expired`) and the organization's merges are not frozen (`frozen`);
+6. the hub's own facts of the pull request (`facts.check`): open from `staging` into `main` (`not_open`), the text's
+   head (`stale_head`), facts read within `facts.MAX_AGE` (`facts_missing`), `main` at the text's base (`stale_base`),
+   GitHub's merge with exactly the text's parents and tree (`stale_tree`);
+7. the request is still open, not ordered (`request_ordered`);
+8. `credential_id` is an active approval passkey of the caller (`400 credential_invalid`), and `signature` verifies
+   over exactly the text with its point, the platform's RP ID and exact origin, UP, UV, no AT/ED, no crossOrigin
+   (`401 signature_invalid`, `gate.verify_approval`);
+9. no approval of the request has the key's fingerprint (`key_used`); the same signature again is a repetition and
+   answers the request unchanged.
+
+A request whose facts moved (`not_open`, `stale_*`) or that expired becomes `void` in its own commit before the
+refusal, keeps its approvals (E-66) and never counts again; the next proposal is a new text with a new nonce. The
+second approval with a distinct fingerprint creates, in the same transaction, the one merge request of ADR-1660 for
+exactly the text's pull request, base `main` and head (`merging.requests`, origin `release`, the approving person
+and grant, linked as `merge_request_id`), and the request is `ordered`. Every write is one `pr.release_approval` audit
+row with no text, signature or key.
+
+`GET /v1/workgroups/{wg}/release-approvals?repo=&number=` (`wg:read`): the newest `SHOWN` requests of that pull request
+in the workgroup, newest first. Every route reads the hub's own tables only (ADR-1191).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, cast
+from uuid import UUID
+
+import psycopg
+
+from agent_core.signing import b64url_decode, b64url_encode
+from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.recorder import unchanged
+from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.errors import CryptoError
+from agent_hub.crypto.ids import uuid7
+from agent_hub.deploy import sshsig
+from agent_hub.errors import HubError
+from agent_hub.merging import freeze, grants, requests
+from agent_hub.orgs import rights
+from agent_hub.release import facts, gate, targets
+from agent_hub.release.text import BRANCH, REPO, Release, parse
+
+Connection = psycopg.Connection[Any]
+AUDIT = "pr.release_approval"
+READ_AUDIT = "read.workgroup.release_approvals"
+SHOWN = 20
+"""The newest requests of one pull request `GET` answers."""
+VOIDING = frozenset({"not_open", "stale_head", "stale_base", "stale_tree", "expired"})
+"""The refusals that void an open request: its facts moved or it expired (ADR-1821 section 6)."""
+_COLUMNS = "id, request_id, org_id, wg_id, number, state, reason, merge_request_id, created_at"
+_BY_TEXT = f"SELECT {_COLUMNS} FROM hub.release_request WHERE wg_id = %s AND request_id = %s FOR UPDATE"
+"""The request of a text in a workgroup, locked (a module constant, so the row-lock scan sees the table it locks)."""
+_APPROVALS = (
+    "SELECT release_id, fingerprint, person_id, at, signature FROM hub.release_approval WHERE release_id = ANY(%s)"
+    " ORDER BY at, id"
+)
+_LIST = (
+    f"SELECT {_COLUMNS} FROM hub.release_request WHERE wg_id = %s AND number = %s"
+    " ORDER BY created_at DESC, id DESC LIMIT %s"
+)
+_PASSKEY = (
+    "SELECT public_key FROM hub.approval_passkey WHERE credential_id = %s AND user_id = %s AND retired_at IS NULL"
+)
+
+
+@dataclass(frozen=True)
+class Approval:
+    """The body of `POST .../release-approvals` (`models.ApprovalBody`), checked further here."""
+
+    target: UUID
+    seq: int
+    text: str
+    proposal_sig: str
+    credential_id: str
+    signature: str
+
+
+def _audit(connection: Connection, row: tuple[Any, ...], event: str, *, user: UUID, now: datetime, count: int) -> None:
+    """One `pr.release_approval` row: the event, the pull request, the state, the reason and the count; never the
+    text, a signature or a key (02-data-model.md section 2.9)."""
+    append_audit(
+        connection,
+        AuditRow(
+            at=now,
+            actor_kind="user",
+            actor_id=user,
+            action=AUDIT,
+            result="ok",
+            org_id=cast(UUID, row[2]),
+            wg_id=cast(UUID, row[3]),
+            target_kind="release_request",
+            target_id=str(row[0]),
+            detail={"event": event, "pull": int(row[4]), "state": row[5], "reason": row[6], "count": count},
+        ),
+    )
+
+
+def _merge_views(connection: Connection, ids: list[UUID]) -> dict[UUID, dict[str, Any]]:
+    if not ids:
+        return {}
+    rows = connection.execute(f"SELECT {requests.COLUMNS} FROM hub.merge_request WHERE id = ANY(%s)", (ids,)).fetchall()
+    return {cast(UUID, row[0]): requests.view(row) for row in rows}
+
+
+def _views(connection: Connection, rows: list[tuple[Any, ...]]) -> list[dict[str, Any]]:
+    """The answer form of requests (`api/objects.json#/$defs/release_request`), with their approvals and merge
+    requests (two more indexed statements for any number of requests)."""
+    if not rows:
+        return []
+    found: dict[UUID, list[dict[str, Any]]] = {cast(UUID, row[0]): [] for row in rows}
+    for release, fingerprint, person, at, _signature in connection.execute(_APPROVALS, (list(found),)).fetchall():
+        found[release].append({"fingerprint": fingerprint, "person_id": str(person), "at": format_time(at)})
+    merges = _merge_views(connection, [row[7] for row in rows if row[7] is not None])
+    return [
+        {
+            "request_id": row[1],
+            "pull": int(row[4]),
+            "approvals": found[row[0]],
+            "count": len(found[row[0]]),
+            "state": row[5],
+            "merge_request": None if row[7] is None else merges.get(row[7]),
+        }
+        for row in rows
+    ]
+
+
+def list_requests(connection: Connection, user: UUID, wg: UUID, *, repo: str, number: int) -> dict[str, Any]:
+    """`GET /v1/workgroups/{wg}/release-approvals?repo=&number=` (module docstring)."""
+    rights.require(connection, user, rights.WG_READ, wg_id=wg)
+    if repo.lower() != REPO:
+        raise HubError("request_invalid", detail={"pointers": ["/repo"]})
+    rows = connection.execute(_LIST, (wg, number, SHOWN)).fetchall()
+    return {"requests": _views(connection, rows)}
+
+
+def _void(connection: Connection, row: tuple[Any, ...], reason: str, *, user: UUID, now: datetime) -> None:
+    """Void the open request `row` (module docstring); it keeps its approvals."""
+    done = connection.execute(
+        f"UPDATE hub.release_request SET state = 'void', reason = %s, updated_at = %s WHERE id = %s"
+        f" AND state = 'open' RETURNING {_COLUMNS}",
+        (reason, now, row[0]),
+    ).fetchone()
+    if done is not None:
+        count = len(connection.execute(_APPROVALS, ([row[0]],)).fetchall())
+        _audit(connection, done, "void", user=user, now=now, count=count)
+
+
+def _proposal(connection: Connection, wg: UUID, body: Approval, release: Release) -> None:
+    """Step 4 of the module docstring."""
+    meta = targets.proposal_meta(connection, wg, body.target, body.seq)
+    key = targets.device_signing_key(connection, wg, body.target)
+    if meta is None or key is None:
+        raise HubError("conflict", detail={"reason": "proposal_unknown"})
+    if meta.request != release.request_id or meta.not_after != release.not_after:
+        raise HubError("conflict", detail={"reason": "proposal_mismatch"})
+    failed = False
+    try:
+        blob = sshsig.blob_of_armored(body.proposal_sig)
+        sshsig.verify_ed25519(blob, release.text.encode("ascii"), key, sshsig.NS_PROPOSAL)
+    except CryptoError:
+        failed = True
+    if failed:
+        raise HubError("conflict", detail={"reason": "proposal_mismatch"})
+
+
+def _point(connection: Connection, user: UUID, credential: str) -> bytes:
+    """Step 8: the point of the caller's active approval passkey `credential` (unpadded base64url)."""
+    raw = b64url_decode(credential)
+    if raw is None or b64url_encode(raw) != credential:
+        raise HubError("credential_invalid")
+    row = connection.execute(_PASSKEY, (raw, user)).fetchone()
+    if row is None:
+        raise HubError("credential_invalid")
+    return bytes(row[0])
+
+
+def _insert_request(
+    connection: Connection, *, org: UUID, wg: UUID, body: Approval, release: Release, user: UUID, now: datetime
+) -> tuple[Any, ...]:
+    row = connection.execute(
+        "INSERT INTO hub.release_request (id, request_id, org_id, wg_id, number, base, head, tree, target, seq, text,"
+        " proposal_sig, issued, not_after, state, created_by, created_at, updated_at) VALUES (%s, %s, %s, %s, %s, %s,"
+        f" %s, %s, %s, %s, %s, %s, %s, %s, 'open', %s, %s, %s) RETURNING {_COLUMNS}",
+        (
+            UUID(uuid7(int(now.timestamp() * 1000))),
+            release.request_id,
+            org,
+            wg,
+            release.pull,
+            release.base,
+            release.head,
+            release.tree,
+            body.target,
+            body.seq,
+            release.text,
+            body.proposal_sig,
+            release.issued,
+            release.not_after,
+            user,
+            now,
+            now,
+        ),
+    ).fetchone()
+    return cast(tuple[Any, ...], row)
+
+
+def _order(
+    connection: Connection, row: tuple[Any, ...], release: Release, *, grant: UUID, user: UUID, now: datetime
+) -> tuple[Any, ...]:
+    """The second approval's merge order (module docstring), in the caller's transaction."""
+    merge = requests.insert_release(
+        connection,
+        org=cast(UUID, row[2]),
+        wg=cast(UUID, row[3]),
+        repo=REPO,
+        number=release.pull,
+        base=BRANCH,
+        head=release.head,
+        actor=user,
+        grant=grant,
+        key=f"release-{release.request_id[:48]}",
+        now=now,
+    )
+    done = connection.execute(
+        "UPDATE hub.release_request SET state = 'ordered', merge_request_id = %s, updated_at = %s WHERE id = %s"
+        f" RETURNING {_COLUMNS}",
+        (merge[0], now, row[0]),
+    ).fetchone()
+    return cast(tuple[Any, ...], done)
+
+
+def approve(
+    connection: Connection,
+    user: UUID,
+    wg: UUID,
+    body: Approval,
+    *,
+    now: datetime,
+    rp: gate.Relying,
+    session: bool = False,
+) -> tuple[dict[str, Any] | None, HubError | None]:
+    """`POST /v1/workgroups/{wg}/release-approvals` (module docstring): the answer, or the refusal to raise after the
+    caller committed (a void request is kept void)."""
+    rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
+    if session:
+        raise HubError("mode_needs_instruction")
+    release = parse(body.text)
+    org = cast(UUID, rights.wg_org(connection, wg))
+    grant = grants.covering(connection, wg, person=user, repo=REPO, base=BRANCH, now=now)
+    if grant is None:
+        raise HubError("forbidden", detail={"reason": "no_grant"})
+    requests.lock_pull(connection, org, REPO, release.pull)
+    row = connection.execute(_BY_TEXT, (wg, release.request_id)).fetchone()
+    if row is not None and row[5] == "void":
+        raise HubError("conflict", detail={"reason": "request_void"})
+    _proposal(connection, wg, body, release)
+    moved = "expired" if now >= release.not_after else facts.check(connection, org, release, now)
+    if moved is not None:
+        if row is not None and moved in VOIDING:
+            _void(connection, row, moved, user=user, now=now)
+        return None, HubError("conflict", detail={"reason": moved})
+    if freeze.frozen(connection, org):
+        raise HubError("conflict", detail={"reason": "frozen"})
+    point = _point(connection, user, body.credential_id)
+    fingerprint = gate.verify_approval(body.signature, release.text, point, rp)
+    given = [] if row is None else connection.execute(_APPROVALS, ([row[0]],)).fetchall()
+    if any(item[1] == fingerprint for item in given):
+        if any(item[1] == fingerprint and item[4] == body.signature for item in given):
+            unchanged()  # the same approval again: a repetition
+            return _views(connection, [cast(tuple[Any, ...], row)])[0], None
+        raise HubError("conflict", detail={"reason": "key_used"})
+    if row is not None and row[5] != "open":
+        raise HubError("conflict", detail={"reason": "request_ordered"})
+    if row is None:
+        row = _insert_request(connection, org=org, wg=wg, body=body, release=release, user=user, now=now)
+    connection.execute(
+        "INSERT INTO hub.release_approval (id, release_id, org_id, wg_id, person_id, credential_id, fingerprint,"
+        " signature, at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        (
+            UUID(uuid7(int(now.timestamp() * 1000))),
+            row[0],
+            org,
+            wg,
+            user,
+            b64url_decode(body.credential_id),
+            fingerprint,
+            body.signature,
+            now,
+        ),
+    )
+    count = len(given) + 1
+    _audit(connection, row, "approved", user=user, now=now, count=count)
+    if len({item[1] for item in given} | {fingerprint}) >= gate.REQUIRED:
+        row = _order(connection, row, release, grant=grant, user=user, now=now)
+        _audit(connection, row, "ordered", user=user, now=now, count=count)
+    return _views(connection, [row])[0], None

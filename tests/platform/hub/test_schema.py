@@ -1245,6 +1245,54 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("set_by", U),
         ("set_at", TS),
     ],
+    # the release gate of ADR-1821 (migration 20261219170459_release_approvals): release texts, their approvals and
+    # the facts of the release pull request
+    "release_request": [
+        ("id", U),
+        ("request_id", T),
+        ("org_id", U),
+        ("wg_id", U),
+        ("number", INT),
+        ("base", T),
+        ("head", T),
+        ("tree", T),
+        ("target", U),
+        ("seq", BI),
+        ("text", T),
+        ("proposal_sig", T),
+        ("issued", TS),
+        ("not_after", TS),
+        ("state", T),
+        ("reason", T),
+        ("merge_request_id", U),
+        ("created_by", U),
+        ("created_at", TS),
+        ("updated_at", TS),
+    ],
+    "release_approval": [
+        ("id", U),
+        ("release_id", U),
+        ("org_id", U),
+        ("wg_id", U),
+        ("person_id", U),
+        ("credential_id", B),
+        ("fingerprint", T),
+        ("signature", T),
+        ("at", TS),
+    ],
+    "release_fact": [
+        ("org_id", U),
+        ("number", INT),
+        ("head_sha", T),
+        ("main_sha", T),
+        ("merge_sha", T),
+        ("parent_base", T),
+        ("parent_head", T),
+        ("tree", T),
+        ("read_at", TS),
+        ("read_error", T),
+        ("error_at", TS),
+    ],
     # the model access decisions a request or a device push leaves for just after its answer (ADR-1191 section 4,
     # migration 20261218193348_access_pending)
     "access_pending": [
@@ -3124,9 +3172,14 @@ APPEND_ONLY = (
     # the placeholders of removed event contents (owner's decision of 2026-12-15, migration
     # 20261215135002_event_contents_cleanup)
     "event_removed",
+    # a verified approval of a release of DFXswiss/agent stays as it was given (ADR-1821, migration
+    # 20261219170459_release_approvals)
+    "release_approval",
 )
 
 PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
+    # the facts of one release pull request of an organization (ADR-1821, migration 20261219170459_release_approvals)
+    "release_fact": ("org_id", "number"),
     "identity_bundle": ("user_id", "slot"),
     # one open decision per occasion, subject and trigger (migration 20261218193348_access_pending)
     "access_pending": ("occasion", "subject", "trigger"),
@@ -4170,6 +4223,8 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "merge_freeze",  # overwritten, never deleted (E-66, migration 20261218170000_merge_requests)
             "access_pending",  # opened and closed again, never deleted (migration 20261218193348_access_pending)
             "merge_manager",  # ended, never deleted (E-66, migration 20261218190121_merge_managers)
+            "release_request",  # ordered or void, never deleted (E-66, migration 20261219170459_release_approvals)
+            "release_fact",  # overwritten, never deleted (E-66, migration 20261219170459_release_approvals)
             "wg_merge_constraints",  # overwritten, never deleted (E-66, migration 20261219132049_wg_merge_constraints)
             "core_pull_facts",  # never deleted (E-66, migration 20261215213012_core_pull_facts)
             "pr_fix_setting",
