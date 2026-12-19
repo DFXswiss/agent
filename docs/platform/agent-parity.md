@@ -458,6 +458,14 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: settings/passkeys
   - Command: `passkey remove --id`
   - State: done
+- Action: release-keys-list
+  - Screen: screens/pulls (the card "Production release" of a person with a live release grant of DFXswiss/agent into main, ADR-1821)
+  - Command: `api GET /v1/me/approval-passkeys` (the registered approval keys with their public points; the fingerprints and lines are computed from them)
+  - State: done
+- Action: release-keys-add
+  - Screen: screens/pulls (the two key steps in the card "Production release", ADR-1821 section 2)
+  - Command: (none: an approval key needs the person's authenticator and gesture, ADR-849 section 5, ADR-1528 section 3)
+  - State: n/a
 - Action: passkey-forget-browser
   - Screen: settings/recovery (the card "Sign-in and recovery" below "Passkeys")
   - Command: (forgets the unlock key this browser keeps without passkey PRF; an agent keeps no such key)
@@ -1460,6 +1468,12 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: vault-confirm
 - Route: `POST /v1/me/recovery/begin`
   - Actions: recovery-new
+- Route: `GET /v1/me/approval-passkeys`
+  - Actions: release-keys-list
+- Route: `POST /v1/me/approval-passkeys/register/begin`
+  - Actions: release-keys-add
+- Route: `POST /v1/me/approval-passkeys/register/finish`
+  - Actions: release-keys-add
 - Route: `DELETE /v1/me/registration`
   - Actions: register
 - Route: `PUT /v1/me/settings`
