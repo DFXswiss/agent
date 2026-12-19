@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/workgroup.merge_constraints.json",
+  "title": "audit detail workgroup.merge_constraints",
+  "description": "detail of audit rows with action workgroup.merge_constraints: a person with wg:write (actor_kind user; never a device, KONZEPT E-88) published the merge constraints of the settings.workgroup event scope_seq and the hub keeps them now (result ok), or disputed the kept ones of the same event (result rejected, disputed true) (ADR-1316 D-7); the workgroup is target_id (target_kind workgroup). The protected-branch patterns only by their number (protected_count): no branch name in an audit row. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "scope_seq": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "passed_verdicts": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2147483647
+    },
+    "verdict_profile": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,39}$"
+    },
+    "checks_green": {
+      "type": "boolean"
+    },
+    "github_approvals": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2147483647
+    },
+    "separate_duties": {
+      "type": "boolean"
+    },
+    "protected_count": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100
+    },
+    "disputed": {
+      "type": "boolean",
+      "description": "true on a row with result rejected: the publication named other constraints for the same settings event than the hub kept, so the hub keeps neither and refuses the workgroup's merges until the next settings event is published (the detail names the refused publication's constraints)"
+    }
+  },
+  "required": [
+    "scope_seq",
+    "passed_verdicts",
+    "verdict_profile",
+    "checks_green",
+    "github_approvals",
+    "separate_duties",
+    "protected_count"
+  ],
+  "additionalProperties": false
+}
