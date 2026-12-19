@@ -86,11 +86,12 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /**
- * The raw browser coverage in `dir` as the merged gate (monocart) reads it: its `coverage-*.json` files, each
- * `{ id, type, data: [...] }`, and the `source-*.json` files they name. Monocart skips a file it cannot parse and a
- * directory without coverage files without a word, so such an output would add nothing to the merged gate unseen:
- * it is valid only with at least one coverage file, every coverage file with coverage data and every source file
- * readable.
+ * The raw browser coverage in `dir` as the merged gate (monocart-coverage-reports) reads it: its `coverage-*.json`
+ * files, each `{ id, type, data }` (`data` the list of a page's scripts, empty for a page whose scripts the entry filter
+ * drops, such as the probe page), and the `source-*.json` files they name. Monocart passes over a directory without
+ * coverage files, an empty file and a file without data without a word, so such an output adds nothing to the merged
+ * gate unseen; a file it cannot parse stops the gate with a JSON error. The output is valid only when every coverage
+ * file is such an object, every source file readable, and at least one coverage file holds coverage data.
  */
 export function coverageState(dir: string): CoverageState {
   if (!existsSync(dir)) return { kind: 'absent' };
@@ -98,14 +99,19 @@ export function coverageState(dir: string): CoverageState {
     .filter((name) => name.endsWith('.json') && (name.startsWith('coverage-') || name.startsWith('source-')))
     .sort();
   if (!files.some((name) => name.startsWith('coverage-'))) return { kind: 'invalid', reason: 'no coverage file' };
+  let data = false;
   for (const name of files) {
     const json = parsed(readFileSync(join(dir, name), 'utf8'));
-    const readable = name.startsWith('coverage-')
-      ? isRecord(json) && typeof json.type === 'string' && Array.isArray(json.data) && json.data.length > 0
-      : isRecord(json) && typeof json.id === 'string';
-    if (!readable) return { kind: 'invalid', reason: `${name} holds no coverage data the gate can read` };
+    const unreadable: CoverageState = { kind: 'invalid', reason: `${name} is no coverage output the gate can read` };
+    if (!isRecord(json)) return unreadable;
+    if (name.startsWith('source-')) {
+      if (typeof json.id !== 'string') return unreadable;
+      continue;
+    }
+    if (typeof json.type !== 'string' || !(Array.isArray(json.data) || isRecord(json.data))) return unreadable;
+    if (Object.keys(json.data).length > 0) data = true;
   }
-  return { kind: 'valid' };
+  return data ? { kind: 'valid' } : { kind: 'invalid', reason: 'no coverage data' };
 }
 
 /**

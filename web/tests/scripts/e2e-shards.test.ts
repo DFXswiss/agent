@@ -408,32 +408,48 @@ describe('the browser coverage of a shard', () => {
   const coverage = JSON.stringify({ id: 'c1', type: 'v8', data: [{ url: 'http://x/a.js', functions: [] }] });
   const source = JSON.stringify({ id: 's1', url: 'http://x/a.js', source: '' });
 
+  /** What monocart writes for a page whose scripts the entry filter drops (the probe page of `styles.spec.ts`). */
+  const emptyPage = JSON.stringify({ id: 'c0', type: 'v8', data: [] });
+
   it('is valid only with coverage data the merged gate can read', () => {
     expect(coverageState(raw({ 'coverage-c1.json': coverage, 'source-s1.json': source }))).toEqual({ kind: 'valid' });
+    // a page without scripts of the app beside real coverage is part of a valid output
+    expect(coverageState(raw({ 'coverage-c0.json': emptyPage, 'coverage-c1.json': coverage }))).toEqual({
+      kind: 'valid',
+    });
     // absent
     expect(coverageState(raw(null))).toEqual({ kind: 'absent' });
-    // empty: a directory without a coverage file (also with only other files)
+    // empty: a directory without a coverage file (also with only other files), or without any coverage data
     expect(coverageState(raw({}))).toEqual({ kind: 'invalid', reason: 'no coverage file' });
     expect(coverageState(raw({ 'notes.txt': 'x', 'source-s1.json': source }))).toEqual({
       kind: 'invalid',
       reason: 'no coverage file',
     });
-    // malformed: no JSON, no coverage data, an empty data list, an unreadable source beside valid coverage
+    expect(coverageState(raw({ 'coverage-c0.json': emptyPage }))).toEqual({
+      kind: 'invalid',
+      reason: 'no coverage data',
+    });
+    // malformed: no JSON (also an empty file, which the gate skips), no data, data of no kind, no object; also beside
+    // valid coverage, and an unreadable source
     for (const [name, text] of [
-      ['coverage-c1.json', '{"type": "v8", "data": ['],
-      ['coverage-c1.json', JSON.stringify({ id: 'c1', type: 'v8' })],
-      ['coverage-c1.json', JSON.stringify({ id: 'c1', type: 'v8', data: [] })],
-      ['coverage-c1.json', '[]'],
+      ['coverage-c2.json', '{"type": "v8", "data": ['],
+      ['coverage-c2.json', ''],
+      ['coverage-c2.json', JSON.stringify({ id: 'c2', type: 'v8' })],
+      ['coverage-c2.json', JSON.stringify({ id: 'c2', type: 'v8', data: 'x' })],
+      ['coverage-c2.json', JSON.stringify({ id: 'c2', data: [{ url: 'u' }] })],
+      ['coverage-c2.json', '[]'],
+      ['source-s1.json', '{'],
+      ['source-s1.json', JSON.stringify({ url: 'http://x/a.js' })],
     ] as const) {
-      expect(coverageState(raw({ [name]: text }))).toEqual({
+      expect(coverageState(raw({ 'coverage-c1.json': coverage, [name]: text }))).toEqual({
         kind: 'invalid',
-        reason: `${name} holds no coverage data the gate can read`,
+        reason: `${name} is no coverage output the gate can read`,
       });
     }
-    expect(coverageState(raw({ 'coverage-c1.json': coverage, 'source-s1.json': '{' }))).toEqual({
-      kind: 'invalid',
-      reason: 'source-s1.json holds no coverage data the gate can read',
-    });
+    // istanbul data (an object of files) counts as coverage data as monocart reads it
+    expect(
+      coverageState(raw({ 'coverage-c3.json': JSON.stringify({ id: 'c3', type: 'istanbul', data: { a: {} } }) })),
+    ).toEqual({ kind: 'valid' });
   });
 });
 
@@ -533,7 +549,11 @@ describe('the job merge (merge.ts)', () => {
     /** A volume shard whose volume directory holds these files instead of its valid seed. */
     seedFiles?: [string, Record<string, string>];
   }
-  const RAW_COVERAGE = { 'coverage-c1.json': JSON.stringify({ id: 'c1', type: 'v8', data: [{ url: 'u' }] }) };
+  // as a shard leaves it: a page with scripts of the app, and one whose scripts the entry filter dropped
+  const RAW_COVERAGE = {
+    'coverage-c0.json': JSON.stringify({ id: 'c0', type: 'v8', data: [] }),
+    'coverage-c1.json': JSON.stringify({ id: 'c1', type: 'v8', data: [{ url: 'u' }] }),
+  };
   const SEED = { 'seed-volume.json': JSON.stringify({ counts: { tasks: 3000 } }) };
   const write = (dir: string, files: Record<string, string>) => {
     mkdirSync(dir, { recursive: true });

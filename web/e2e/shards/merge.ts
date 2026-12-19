@@ -7,7 +7,7 @@
 // 3. the volume files of every shard merge (`mergeVolume`): a volume shard without a valid seed file fails, and so does
 //    a `seed-*.json` that is no seed;
 // 4. every shard but the time to interactive and the volume shards (`WITHOUT_COVERAGE`) left browser coverage the
-//    merged gate can read (`coverageState`: at least one coverage file, every file readable);
+//    merged gate can read (`coverageState`: every file readable, at least one coverage file with coverage data);
 // 5. the gates of a whole run pass over the merged data - the volume gate, the calm-page guard and the merged coverage
 //    gate over Vitest's data and the browser data of every shard: the same function (`fixtures/gates.ts`) the global
 //    teardown runs after a run of the whole suite;
@@ -89,7 +89,8 @@ export async function mergeShards(root: string, inputs: MergeInputs = {}): Promi
     `test inventory: all ${expected.length} tests of the whole suite ran, each in exactly one of ${known.length} shards`,
   );
   fail(mergeVolume(dirs, runDir(webDir)), 'volume files');
-  // a directory alone proves no coverage: monocart skips what it cannot read, so the gate gets only valid outputs
+  // a directory alone proves no coverage: monocart passes over one without coverage data, so the gate gets only valid
+  // outputs
   const coverage = new Map(known.map((name) => [name, coverageState(join(dirs[name]!, COVERAGE_OUT))]));
   fail(
     coverageProblems(known, (name) => coverage.get(name)!),
