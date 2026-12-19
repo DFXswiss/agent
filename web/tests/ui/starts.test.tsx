@@ -514,6 +514,48 @@ describe('who started whom', () => {
     ]);
   });
 
+  it('says how many tasks or subagents a row started only when the read is complete (rule E-58)', async () => {
+    const { t, hub } = await setup();
+    const started = () => screen.queryAllByTestId('starts.started');
+    const counts = () =>
+      opened().map((row) => [
+        row.dataset.key,
+        row.querySelector('[data-testid="starts.started"]')?.textContent ?? null,
+      ]);
+    // a complete read: the creator's card says how many tasks it started, a session how many subagents
+    mount(t);
+    await waitFor(() => expect(opened()).toHaveLength(9));
+    expect(counts()).toEqual([
+      [`user:${t.me.id}`, 'started 1 task'],
+      [sid(1), '2 subagents'],
+      [sid(2), '1 subagent'],
+      [sid(3), '1 subagent'],
+      [sid(4), null],
+      [sid(5), null],
+      [`agent:${AGENT}`, 'started 1 task'],
+      [sid(30), '1 subagent'],
+      [sid(20), null],
+    ]);
+    // the hub left tasks out: the children of a row may be missing, so no row names a figure
+    hub.more = 12;
+    fireEvent.click(screen.getByTestId('starts.reload'));
+    await waitFor(() => expect(screen.getByTestId('starts.more')).toBeTruthy());
+    expect(opened()).toHaveLength(9);
+    expect(started()).toEqual([]);
+    // the hub cut the sessions: the same
+    hub.more = 0;
+    hub.cut = true;
+    fireEvent.click(screen.getByTestId('starts.reload'));
+    await waitFor(() => expect(screen.queryByTestId('starts.more')).toBeNull());
+    expect(screen.getByTestId('starts.cut')).toBeTruthy();
+    expect(started()).toEqual([]);
+    // complete again: the figures are back
+    hub.cut = false;
+    fireEvent.click(screen.getByTestId('starts.reload'));
+    await waitFor(() => expect(screen.queryByTestId('starts.cut')).toBeNull());
+    expect(counts()[1]).toEqual([sid(1), '2 subagents']);
+  });
+
   it('names the limits of a cut answer and an empty one', async () => {
     const { t, hub } = await setup();
     hub.more = 12;

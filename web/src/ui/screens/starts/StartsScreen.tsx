@@ -123,6 +123,9 @@ interface Item {
   /** Whether what the row started is shown (a row without children: true). */
   readonly open: boolean;
   readonly onToggle: (key: string) => void;
+  /** The hub cut the read (`more` tasks or `sessionsCut`): a row's children may be missing, so no row says how many it
+   *  started (rule E-58: never a figure of the client that undercounts). */
+  readonly cut: boolean;
 }
 
 const key = (item: Item): string => item.row.node.key;
@@ -140,7 +143,8 @@ export const sameItem = (a: Item, b: Item): boolean =>
   a.first === b.first &&
   a.last === b.last &&
   a.open === b.open &&
-  a.onToggle === b.onToggle;
+  a.onToggle === b.onToggle &&
+  a.cut === b.cut;
 
 /** The model in words (the design's plain word, never a coloured badge). */
 export function ModelBadge({ model }: { readonly model: string | null }) {
@@ -273,7 +277,7 @@ function Node({ item }: { readonly item: Item }) {
               item.label
             )}
           </b>
-          <Started count={node.children.length} tasks />
+          {!item.cut && <Started count={node.children.length} tasks />}
         </span>
         {session !== null && <Meta session={session} started={0} />}
         {level}
@@ -321,7 +325,7 @@ function Node({ item }: { readonly item: Item }) {
       </span>
       <Meta
         session={session}
-        started={node.children.length}
+        started={item.cut ? 0 : node.children.length}
         state={task === null ? undefined : <WorkStateLabel task={task.task.task_id} testId="starts.state" />}
       />
       {level}
@@ -480,6 +484,8 @@ export function StartsScreen() {
   const items = useMemo(() => {
     if (starts === null) return [];
     const listed = new Set(starts.tasks.map((item) => item.task.task_id));
+    // a cut read lists only part of the tree: no row counts what it started then (rule E-58)
+    const cut = starts.more > 0 || starts.sessionsCut;
     return shown.map((row, index): Item => {
       const node = row.node;
       const main = node.kind === 'session' ? node.task : null;
@@ -507,6 +513,7 @@ export function StartsScreen() {
         last: index === shown.length - 1 || shown[index + 1]!.depth === 0,
         open: isOpen(row),
         onToggle,
+        cut,
       };
     });
   }, [starts, shown, isOpen, onToggle, info, org, t, directory, pinning.task, onPin, labelOf]);
