@@ -36,15 +36,18 @@ import functools
 import time
 from collections.abc import Callable
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
 
+from agent_hub.contexts import jobs
 from agent_hub.http import timing
 from agent_hub.tasks import completion
 from tests.platform.hub.autofix.test_autofix_timing import Timer
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints
+from tests.platform.hub.contexts.test_pr_watch_outcomes import context_of
 from tests.platform.hub.quiet import quiet
 
 BOUND_MS = 100.0
@@ -432,16 +435,41 @@ COMPLETING_PAGES = 4
 """Measured pages per number of tasks, with and without `reviews`."""
 
 
+def completing(tasks: set[str]) -> dict[str, dict[str, str]]:
+    """The answer's `task` of each task of a page the rule books (`completion.complete_all`, ADR-1191 section 4): the
+    first `CLOSE_IN_REQUEST` by task ID close in the request, the others are `open` with `waiting` `completing` and the
+    job `contexts.pulls_done` closes them."""
+    ordered = sorted(tasks, key=UUID)
+    return {
+        task: {"task_id": task, "state": "completed"}
+        if index < completion.CLOSE_IN_REQUEST
+        else {"task_id": task, "state": "open", "waiting": completion.COMPLETING}
+        for index, task in enumerate(ordered)
+    }
+
+
+def closed_by_the_job(checkpoints: Checkpoints, tasks: set[str]) -> None:
+    """Every task the pages left `completing` is closed by the job `contexts.pulls_done`, outside the measurement."""
+    context = context_of(checkpoints)
+    while jobs.pulls_done(context):
+        pass
+    rows = checkpoints.outbox.desk.rows("SELECT id, state FROM hub.task WHERE id = ANY(%s::uuid[])", sorted(tasks))
+    found = {str(row[0]): row[1] for row in rows}
+    assert found == dict.fromkeys(tasks, "closed")
+
+
 @pytest.mark.timing
 def test_a_page_whose_tasks_complete_answers_within_100_ms(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A page of `MAX_ITEMS` merged items whose every task the system books as completed (HOT-53): the reviews clean
-    at the merged head (`reviews` ok and clean, no obligation) or an older runner without `reviews`. Each task is
-    closed and its idle session stopped (a stop hint to its device), with every row, frame, signal and audit row of a
-    close - for 5, 25 and 50 tasks per page, in a workgroup of production's volume (`VOLUME`) and with each task's own
-    history (`OWN`). One page of 50 tasks is sent first as the warm-up and not measured; every other page is measured
-    once, and every one of them must hold the bound. The bound holds the client's time of each page (module
+    at the merged head (`reviews` ok and clean, no obligation) or an older runner without `reviews`. The first
+    `CLOSE_IN_REQUEST` tasks by ID are closed and their idle sessions stopped (a stop hint to their device), with every
+    row, frame, signal and audit row of a close, the others answer `completing` and the job `contexts.pulls_done` closes
+    them after the measured pages (`completing`, `closed_by_the_job`) - for 5, 25 and 50 tasks per page, in a
+    workgroup of production's volume (`VOLUME`) and with each task's own history (`OWN`). One page of 50 tasks is
+    sent first as the warm-up and not measured; every other page is measured once, and every one of them must hold the
+    bound. The bound holds the client's time of each page (module
     docstring); the time of each page as ADR-1191 section 2 measures it - a timer around the hub app's whole stack
     (`Timer` of `tests/platform/hub/autofix/test_autofix_timing.py`), within the client's - is printed beside it, the
     figures of violation V9 of `docs/platform/hub-call-inventory.md`, with the longest statement of the measured pages
@@ -486,8 +514,8 @@ def test_a_page_whose_tasks_complete_answers_within_100_ms(
             lambda: client.post("/v1/device/pr-outcomes", json=body(page, reviews), extensions=NOT_CONTRACT)
         )
         assert response.status_code == 200, response.text
-        states = {item["task"]["task_id"]: item["task"]["state"] for item in response.json()["items"]}
-        assert states == dict.fromkeys({task for _session, _tag, task in page}, "completed")
+        states = {item["task"]["task_id"]: item["task"] for item in response.json()["items"]}
+        assert states == completing({task for _session, _tag, task in page})
         return took
 
     post(pages[0], True)  # the warm-up, not measured; it also builds the app's stack, which the timer wraps
@@ -516,6 +544,7 @@ def test_a_page_whose_tasks_complete_answers_within_100_ms(
     slow = {case: times for case, times in found.items() if max(times) > BOUND_MS}
     assert not slow, f"pages over {BOUND_MS} ms (tasks per page, reviews): {slow}"
     assert longest.largest * 1000 <= BOUND_MS, f"a statement over {BOUND_MS} ms: {longest}"
+    closed_by_the_job(checkpoints, {task for page in pages for _session, _tag, task in page})
 
 
 WATCHED = """
@@ -582,8 +611,8 @@ def test_a_page_that_brings_githubs_time_of_watched_merges_answers_within_100_ms
         }
         response, took = timed(lambda: client.post("/v1/device/pr-outcomes", json=body, extensions=NOT_CONTRACT))
         assert response.status_code == 200, response.text
-        states = {item["task"]["task_id"]: item["task"]["state"] for item in response.json()["items"]}
-        assert states == dict.fromkeys({task for _session, _tag, task in page}, "completed")
+        states = {item["task"]["task_id"]: item["task"] for item in response.json()["items"]}
+        assert states == completing({task for _session, _tag, task in page})
         return took
 
     post(pages[0])  # the warm-up, not measured

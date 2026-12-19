@@ -61,6 +61,16 @@ Then it is closed like `POST /v1/tasks/{task}/close` - every live session stops,
 ended (the newest GitHub time) - the web client opens its sealed body to name it. A prompt
 afterwards reopens it as every closed task (`agent_hub.tasks.service.add_prompt`).
 
+**Closes beyond the request's share** (ADR-1191 section 4, accept and return; violation V9 of
+`docs/platform/hub-call-inventory.md`): a report closes at most `CLOSE_IN_REQUEST` of the tasks the rule books, the
+first by task ID. Every other one is answered `open` with `waiting` `completing`: its outcomes, obligations, facts and
+audit rows are stored and committed with the report like every other item, and the job `contexts.pulls_done` closes
+it from those rows within its next pass (`pulls_ended` names exactly the tasks the rule books, and `complete_if_done`
+decides again under the task's lock), with the same rows, frames, stops and `task.close` audit row. A device's next
+report of such a task answers `closed`; whatever changes in between (a prompt, a reopen) decides as it would before a
+report. The close of a task is most of a completing page's writes, so a page of `MAX_ITEMS` items of 50 tasks no longer
+writes 50 closes in one request.
+
 **The agent's own report** (`agent_done`, stage 2; ADR-387 section 3): a main session books its own task as done with
 the operation `task.complete {result}` - one sentence of result, sealed in `operation.params` like every parameter.
 The hub books it at the end of that turn, when the task becomes `idle` (`agent_hub.sessions.taskstate.refresh_task`),
@@ -95,14 +105,14 @@ own state of that pull request are one.
 The answer is `{items: [{epoch, tag, found, task?, obligation?, read_reviews?}], core_repos?}` in the order asked;
 `task` (only for `found`) is `{task_id, state}` with `state` `completed` (booked by this request), `closed` (already
 closed) or `open` with `waiting` (the rule's step that did not hold: `pulls_open`, `obligation`, `reviews`, `agent` or
-`reopened`); `obligation` (only for a link that has one) is `{id, state, instruct, session_id?}`
-(`obligations.answer`: `session_id` names the session the device hands the instruction to); `read_reviews` (only for
-a merged item that carried `reviews`) asks the device to read the link's review facts for its next report
-(`obligations.facts_rank`, at most `obligations.FACTS_PER_ANSWER` per answer, the links never read first, then the
-re-reads); `core_repos` (only when there are some) lists the core repositories of every organization of the device
-and of the found items, whose pull requests the device names with `pull`; each answer names the whole list, also for a
-page of a report without an item of an organization. The device asks again for a task that stays open: the evaluation
-repeats at no cost of GitHub.
+`reopened`; or `completing`: the rule holds and the job closes it, "Closes beyond the request's share"); `obligation`
+(only for a link that has one) is `{id, state, instruct, session_id?}` (`obligations.answer`: `session_id` names
+the session the device hands the instruction to); `read_reviews` (only for a merged item that carried `reviews`)
+asks the device to read the link's review facts for its next report (`obligations.facts_rank`, at most
+`obligations.FACTS_PER_ANSWER` per answer, the links never read first, then the re-reads); `core_repos` (only when
+there are some) lists the core repositories of every organization of the device and of the found items, whose pull
+requests the device names with `pull`; each answer names the whole list, also for a page of a report without an item
+of an organization. The device asks again for a task that stays open: the evaluation repeats at no cost of GitHub.
 """
 
 from __future__ import annotations
@@ -171,6 +181,13 @@ REPORTED = ("accepted", "executing", "succeeded")
 IDLE = "idle"
 PULLS_OPEN, AGENT, REOPENED = "pulls_open", "agent", "reopened"
 """The steps of the rule that did not hold (`waiting`); `obligations.holds` names `obligation` and `reviews`."""
+COMPLETING = "completing"
+"""`waiting` of a task the rule books but whose close a report leaves to the job `contexts.pulls_done` (module
+docstring, "Closes beyond the request's share")."""
+CLOSE_IN_REQUEST = 5
+"""The tasks one report closes itself at most (`complete_all`, `close_at_most`; ADR-1191 section 4): the close of a
+task - its row, its sessions' stops, their transitions, frames, signals and audit rows - is most of a completing page's
+writes, so a page of 50 tasks closes the first five by task ID and leaves the others to the job."""
 
 
 @dataclass(frozen=True)
@@ -471,6 +488,7 @@ def complete_all(
     *,
     held: Mapping[UUID, str | None] | None = None,
     locked: Mapping[UUID, TaskRow] | None = None,
+    close_at_most: int | None = None,
 ) -> dict[UUID, Verdict]:
     """Apply the rule to each task and book those for which it holds as completed (module docstring), by task; `held`
     is what of a merge keeps each task of a report open (`obligations.holds_all`), read once for all of them. The work
@@ -479,7 +497,9 @@ def complete_all(
     (`attention_store.refresh_all`), their pull requests, whether an agent works on them and when they were reopened
     read in one query each, sent together (`_before_close`), and the close of every task the rule books
     (`_close_all`). `locked`: the rows of every task of `task_ids`, which the caller locked in this transaction and
-    has not changed since (`_report`): they are not locked and read a second time."""
+    has not changed since (`_report`): they are not locked and read a second time. `close_at_most`: how many of the
+    tasks the rule books are closed here, the first by task ID (`CLOSE_IN_REQUEST` for a report); each other one is
+    `open` with `waiting` `completing`, and the job `contexts.pulls_done` closes it (None: every one is closed here)."""
     ids = sorted(set(task_ids))
     # every task of a link exists (foreign key)
     tasks = lock_tasks(connection, ids) if locked is None else {task_id: locked[task_id] for task_id in ids}
@@ -504,6 +524,8 @@ def complete_all(
             verdicts[task_id] = Verdict(OPEN, AGENT)
         elif when is not None and max(row[4] for row in pulls[task_id]) <= when:
             verdicts[task_id] = Verdict(OPEN, REOPENED)
+        elif close_at_most is not None and len(closing) >= close_at_most:
+            verdicts[task_id] = Verdict(OPEN, COMPLETING)
         else:
             closing.append((tasks[task_id], pulls[task_id]))
             verdicts[task_id] = Verdict(COMPLETED)
@@ -708,7 +730,7 @@ def _report(
     current = {obligation.id: obligation for each in settled.values() for obligation in each}
     kept.obligations.update({key: current.get(owed.id, owed) for key, owed in kept.obligations.items()})
     held = obligations.holds_all(connection, settled)
-    verdicts = complete_all(connection, tasks, now, effects, held=held, locked=locked)
+    verdicts = complete_all(connection, tasks, now, effects, held=held, locked=locked, close_at_most=CLOSE_IN_REQUEST)
     # new link counts and maybe the "no PR" mark (PR-LINKS), the rows read once; a completed task was framed
     mark_frames(connection, effects, [task_id for task_id in sorted(moved) if verdicts[task_id].state != COMPLETED])
     if not any(verdict.state == COMPLETED for verdict in verdicts.values()):

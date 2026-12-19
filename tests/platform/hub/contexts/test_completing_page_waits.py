@@ -24,19 +24,26 @@ import pytest
 from psycopg_pool import ConnectionPool
 
 from agent_hub.attention import store as attention_store
+from agent_hub.contexts import jobs
 from agent_hub.http import timing
 from agent_hub.sessions import taskstate
 from agent_hub.tasks import completion, obligations
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints
+from tests.platform.hub.contexts.test_merge_obligations_timing import completing
 from tests.platform.hub.contexts.test_pr_links import post as link
-from tests.platform.hub.contexts.test_pr_outcomes import idle
+from tests.platform.hub.contexts.test_pr_outcomes import idle, task_row
+from tests.platform.hub.contexts.test_pr_watch_outcomes import context_of
+from tests.platform.hub.contexts.test_pulls_done import closed_by_system
+from tests.platform.hub.tasks.support import audit_rows
 
 TARGET = "/v1/device/pr-outcomes"
 MERGED_AT = "2026-11-30T09:15:00.000Z"
 WAITS = 21
 """The waits of a completing page (two items per task), counted on this change's head: before it a page waited 28 times
 (the lock and each read under it, the attention derivation's reads one by one, a second lock of the tasks, the main
-sessions and the core repositories one after the other)."""
+sessions and the core repositories one after the other). A page whose rule books more than `CLOSE_IN_REQUEST` tasks
+waits once more: the `task` frames of the tasks it leaves `completing` are read together
+(`contexts.store.mark_frames`)."""
 
 
 class Waits:
@@ -92,17 +99,44 @@ def completing_page(checkpoints: Checkpoints, tasks: int, first: int) -> tuple[l
     return items, ids
 
 
-@pytest.mark.parametrize("tasks", [3, 12])
+@pytest.mark.parametrize("tasks", [3, 5, 12, 20])
 def test_a_completing_page_waits_a_fixed_number_of_times(checkpoints: Checkpoints, waits: Waits, tasks: int) -> None:
     items, ids = completing_page(checkpoints, tasks, first=0)
     checkpoints.outbox.hub.clock.advance(1)
     response = checkpoints.client().post(TARGET, json={"items": items}, extensions=NOT_CONTRACT)
     assert response.status_code == 200, response.text
-    assert {item["task"]["task_id"]: item["task"]["state"] for item in response.json()["items"]} == dict.fromkeys(
-        ids, "completed"
+    assert {item["task"]["task_id"]: item["task"] for item in response.json()["items"]} == completing(set(ids))
+    # the same number for 3 and 5 tasks, and one more for 12 and 20 (the frames of the tasks left `completing`): no
+    # wait per task, and none more than the count of this change
+    assert waits.count == WAITS + (tasks > completion.CLOSE_IN_REQUEST), waits.count
+
+
+def test_the_tasks_beyond_the_requests_share_close_by_the_job_and_answer_closed(checkpoints: Checkpoints) -> None:
+    """ADR-1191 section 4 (accept and return): a page whose rule books more than `CLOSE_IN_REQUEST` tasks closes the
+    first of them by task ID and answers the others `open` with `waiting` `completing`, their outcomes stored; the job
+    `contexts.pulls_done` closes those from the stored rows, each `completed` by the system with its `task.close`
+    audit row, and the device's next report of the same page answers them `closed`."""
+    tasks = completion.CLOSE_IN_REQUEST + 2
+    items, ids = completing_page(checkpoints, tasks, first=200)
+    checkpoints.outbox.hub.clock.advance(1)
+    client = checkpoints.client()
+    response = client.post(TARGET, json={"items": items})
+    assert response.status_code == 200, response.text
+    first = {item["task"]["task_id"]: item["task"] for item in response.json()["items"]}
+    assert first == completing(set(ids))
+    deferred = [task for task, found in first.items() if found["state"] == "open"]
+    assert len(deferred) == 2
+    assert all(task_row(checkpoints, task)["state"] != "closed" for task in deferred)
+    assert jobs.pulls_done(context_of(checkpoints)) == 2
+    assert all(closed_by_system(checkpoints, task) for task in ids)
+    found = audit_rows(checkpoints.outbox.desk, "task.close")
+    closes = {str(row[2]): (row[0], row[3]["by"], row[3]["reason"]) for row in found}
+    assert {task: closes[task] for task in ids} == dict.fromkeys(ids, ("hub", "system", completion.REASON))
+    again = client.post(TARGET, json={"items": items})
+    assert again.status_code == 200, again.text
+    assert {item["task"]["task_id"]: item["task"]["state"] for item in again.json()["items"]} == dict.fromkeys(
+        ids, "closed"
     )
-    # the same number for 3 and for 12 tasks: no wait per task, and none more than the count of this change
-    assert waits.count == WAITS, waits.count
 
 
 def test_the_reads_sent_together_answer_what_they_answered_alone(
