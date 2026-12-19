@@ -318,7 +318,8 @@ def test_switched_off_nothing_new_is_answered_and_the_rule_is_not_asked(
     def asked(*_args: Any, **_kwargs: Any) -> None:
         raise AssertionError("the rule is asked while its switch is off")
 
-    for name in ("open_hold", "held_sessions", "task_hold", "summary_holds", "open_counts", "totals"):
+    names = ("open_hold", "held_sessions", "held_sessions_sent", "task_hold", "summary_holds", "open_counts", "totals")
+    for name in names:
         monkeypatch.setattr(urgency, name, asked)
     monkeypatch.setattr(rule, "org_figures", asked)
     monkeypatch.setattr(rule, "kept_figure", asked)

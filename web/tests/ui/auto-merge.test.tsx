@@ -51,6 +51,18 @@ function details(row: HTMLElement = screen.getByTestId('pulls.item')) {
   fireEvent.click(within(row).getByTestId('pulls.details.toggle'));
 }
 
+/** Opens the dialog of every listed row of a list (the design): the auto-merge and auto-fix lines stand there. */
+function openAll(): void {
+  for (const toggle of screen.queryAllByTestId('pulls.details.toggle')) {
+    const item = toggle.closest('[data-testid="pulls.item"]');
+    if (item !== null && item.querySelector('[role="dialog"]') === null) fireEvent.click(toggle);
+  }
+}
+const opened = () => {
+  openAll();
+  return screen;
+};
+
 async function tab(t: TaskWorld, links: unknown[], wg = t.wg) {
   base(t, wg);
   t.client.on(`GET /v1/workgroups/${wg}/pr-links`, () => ({ items: links, next_cursor: null }));
@@ -63,69 +75,73 @@ describe('the auto-merge of a linked pull request', () => {
     const t = await taskWorld();
     const row = await sealedRow(t, { task: TASK, ref: REF });
     await tab(t, [{ ...row, auto_merge: { ...MERGE, refusals: 2 } }]);
-    const line = screen.getByTestId('pulls.auto-merge');
+    const line = opened().getByTestId('pulls.auto-merge');
     expect(line).toHaveTextContent('Auto-merge: waiting – the checks are not green');
-    expect(screen.getByTestId('pulls.auto-merge.state')).toHaveAttribute('data-state', 'waiting');
+    expect(opened().getByTestId('pulls.auto-merge.state')).toHaveAttribute('data-state', 'waiting');
     // the state with its reason is a sentence: it wraps instead of making a phone's page scroll sideways (C12)
-    expect(screen.getByTestId('pulls.auto-merge.state')).not.toHaveClass('whitespace-nowrap');
-    expect(screen.getByTestId('pulls.auto-merge.state')).toHaveClass('min-w-0', 'max-w-full');
+    expect(opened().getByTestId('pulls.auto-merge.state')).not.toHaveClass('whitespace-nowrap');
+    expect(opened().getByTestId('pulls.auto-merge.state')).toHaveClass('min-w-0', 'max-w-full');
     // a phone's row says the state alone, the whole sentence stands in its "Details" (calm pages C2, C6)
-    expect(screen.getByTestId('pulls.auto-merge.state').parentElement).toHaveClass('max-sm:hidden');
-    expect(screen.getByTestId('pulls.auto-merge.state.short')).toHaveTextContent(/^Auto-merge: waiting$/);
-    expect(screen.getByTestId('pulls.auto-merge.state.short').parentElement).toHaveClass('sm:hidden');
-    expect(screen.getByTestId('pulls.auto-merge.refusals')).toHaveTextContent('Refused attempts on this head: 2');
-    // the settings are closed until asked for, in the row's details
-    expect(screen.queryByTestId('pulls.auto-merge.form')).toBeNull();
-    expect(screen.queryByTestId('pulls.auto-merge.reason')).toBeNull();
+    expect(opened().getByTestId('pulls.auto-merge.state').parentElement).toHaveClass('max-sm:hidden');
+    expect(opened().getByTestId('pulls.auto-merge.state.short')).toHaveTextContent(/^Auto-merge: waiting$/);
+    expect(opened().getByTestId('pulls.auto-merge.state.short').parentElement).toHaveClass('sm:hidden');
+    expect(opened().getByTestId('pulls.auto-merge.refusals')).toHaveTextContent('Refused attempts on this head: 2');
+    // the settings stand in the row's dialog with the line
     details();
-    expect(screen.getByTestId('pulls.auto-merge.reason')).toHaveTextContent(
+    expect(opened().getByTestId('pulls.auto-merge.reason')).toHaveTextContent(
       /^Auto-merge: waiting – the checks are not green$/,
     );
-    expect(screen.getByTestId('pulls.auto-merge.reason')).toHaveClass('sm:hidden');
-    // "Details" stands right after the task, so a phone's row puts both on one line
-    const second = screen.getByTestId('pulls.details.toggle').closest('.col-start-1')!;
+    expect(opened().getByTestId('pulls.auto-merge.reason')).toHaveClass('sm:hidden');
+    // "Details" stands with the pull request, before the responsible person of the column "Author"
+    const second = screen.getByTestId('pulls.details.toggle').closest('[data-testid="pulls.item"]')!;
     const order = [...second.querySelectorAll('[data-testid]')].map((node) => (node as HTMLElement).dataset.testid);
     expect(order.indexOf('pulls.details.toggle')).toBeLessThan(order.indexOf('pulls.person'));
-    expect(screen.queryByTestId('pulls.auto-merge.form')).toBeNull();
-    fireEvent.click(screen.getByTestId('pulls.auto-merge.settings.toggle'));
-    const form = await screen.findByTestId('pulls.auto-merge.form');
+    expect(opened().queryByTestId('pulls.auto-merge.form')).toBeNull();
+    fireEvent.click(opened().getByTestId('pulls.auto-merge.settings.toggle'));
+    const form = await waitFor(() => opened().getByTestId('pulls.auto-merge.form'));
     expect(form).toHaveTextContent('never into staging or main');
-    expect(within(form).getByTestId('pulls.auto-merge.setting')).toHaveValue('on');
+    expect(within((openAll(), form)).getByTestId('pulls.auto-merge.setting')).toHaveValue('on');
     const route = `PUT /v1/workgroups/${t.wg}/pr-links/1/${row.tag}/auto-merge`;
     t.client.on(route, (body) => {
       const sent = body as { setting: string; conditions: unknown };
       return { ...MERGE, setting: sent.setting, conditions: sent.conditions, effective: false, state: null };
     });
-    fireEvent.change(within(form).getByTestId('pulls.auto-merge.approvals'), { target: { value: '11' } });
-    fireEvent.click(within(form).getByTestId('pulls.auto-merge.save'));
-    expect(await screen.findByTestId('pulls.auto-merge.invalid.approvals')).toHaveTextContent('0 to 10');
+    fireEvent.change(within((openAll(), form)).getByTestId('pulls.auto-merge.approvals'), { target: { value: '11' } });
+    fireEvent.click(within((openAll(), form)).getByTestId('pulls.auto-merge.save'));
+    expect(await waitFor(() => opened().getByTestId('pulls.auto-merge.invalid.approvals'))).toHaveTextContent(
+      '0 to 10',
+    );
     expect(t.client.of(route)).toHaveLength(0);
-    fireEvent.change(within(form).getByTestId('pulls.auto-merge.approvals'), { target: { value: '1' } });
-    fireEvent.change(within(form).getByTestId('pulls.auto-merge.checks'), { target: { value: 'x'.repeat(201) } });
-    fireEvent.click(within(form).getByTestId('pulls.auto-merge.save'));
-    expect(await screen.findByTestId('pulls.auto-merge.invalid.checks')).toBeVisible();
-    fireEvent.change(within(form).getByTestId('pulls.auto-merge.checks'), { target: { value: 'lint\nunit' } });
-    fireEvent.change(within(form).getByTestId('pulls.auto-merge.quiet'), { target: { value: '1441' } });
-    fireEvent.click(within(form).getByTestId('pulls.auto-merge.save'));
-    expect(await screen.findByTestId('pulls.auto-merge.invalid.quietMinutes')).toBeVisible();
-    fireEvent.change(within(form).getByTestId('pulls.auto-merge.quiet'), { target: { value: '30' } });
-    fireEvent.change(within(form).getByTestId('pulls.auto-merge.setting'), { target: { value: 'off' } });
-    fireEvent.click(within(form).getByTestId('pulls.auto-merge.save'));
-    expect(await screen.findByTestId('pulls.auto-merge.saved')).toBeVisible();
+    fireEvent.change(within((openAll(), form)).getByTestId('pulls.auto-merge.approvals'), { target: { value: '1' } });
+    fireEvent.change(within((openAll(), form)).getByTestId('pulls.auto-merge.checks'), {
+      target: { value: 'x'.repeat(201) },
+    });
+    fireEvent.click(within((openAll(), form)).getByTestId('pulls.auto-merge.save'));
+    expect(await waitFor(() => opened().getByTestId('pulls.auto-merge.invalid.checks'))).toBeVisible();
+    fireEvent.change(within((openAll(), form)).getByTestId('pulls.auto-merge.checks'), {
+      target: { value: 'lint\nunit' },
+    });
+    fireEvent.change(within((openAll(), form)).getByTestId('pulls.auto-merge.quiet'), { target: { value: '1441' } });
+    fireEvent.click(within((openAll(), form)).getByTestId('pulls.auto-merge.save'));
+    expect(await waitFor(() => opened().getByTestId('pulls.auto-merge.invalid.quietMinutes'))).toBeVisible();
+    fireEvent.change(within((openAll(), form)).getByTestId('pulls.auto-merge.quiet'), { target: { value: '30' } });
+    fireEvent.change(within((openAll(), form)).getByTestId('pulls.auto-merge.setting'), { target: { value: 'off' } });
+    fireEvent.click(within((openAll(), form)).getByTestId('pulls.auto-merge.save'));
+    expect(await waitFor(() => opened().getByTestId('pulls.auto-merge.saved'))).toBeVisible();
     expect(t.client.of(route)[0]!.body).toEqual({
       setting: 'off',
       conditions: { github_approvals: 1, checks: ['lint', 'unit'], quiet_minutes: 30 },
     });
     // the line follows the hub's answer
     await waitFor(() =>
-      expect(screen.getByTestId('pulls.auto-merge')).toHaveTextContent('Auto-merge: off – the checks are not green'),
+      expect(opened().getByTestId('pulls.auto-merge')).toHaveTextContent('Auto-merge: off – the checks are not green'),
     );
     // a refusal is shown in words
     t.client.on(route, () => {
       throw new HubError('forbidden', 403);
     });
-    fireEvent.click(within(form).getByTestId('pulls.auto-merge.save'));
-    const failed = await screen.findByTestId('pulls.auto-merge.failed');
+    fireEvent.click(within((openAll(), form)).getByTestId('pulls.auto-merge.save'));
+    const failed = await waitFor(() => opened().getByTestId('pulls.auto-merge.failed'));
     expect(failed).toHaveAttribute('data-code', 'forbidden');
     expect(failed.textContent).not.toContain('forbidden');
   });
@@ -141,16 +157,16 @@ describe('the auto-merge of a linked pull request', () => {
       { ...plain, auto_merge: inherit },
     ]);
     const [first, second] = screen.getAllByTestId('pulls.item');
-    expect(within(first!).getByTestId('pulls.auto-merge')).toHaveTextContent('Auto-merge: on');
-    expect(within(second!).queryByTestId('pulls.auto-merge')).toBeNull();
+    expect(within((openAll(), first!)).getByTestId('pulls.auto-merge')).toHaveTextContent('Auto-merge: on');
+    expect(within((openAll(), second!)).queryByTestId('pulls.auto-merge')).toBeNull();
     details(first);
     details(second);
-    fireEvent.click(within(first!).getByTestId('pulls.auto-merge.settings.toggle'));
-    expect(within(first!).getByTestId('pulls.auto-merge.approvals')).toHaveValue('2');
-    expect(within(first!).getByTestId('pulls.auto-merge.checks')).toHaveValue('lint');
-    expect(within(first!).getByTestId('pulls.auto-merge.quiet')).toHaveValue('15');
-    fireEvent.click(within(second!).getByTestId('pulls.auto-merge.settings.toggle'));
-    expect(within(second!).getByTestId('pulls.auto-merge.setting')).toHaveValue('inherit');
+    fireEvent.click(within((openAll(), first!)).getByTestId('pulls.auto-merge.settings.toggle'));
+    expect(within((openAll(), first!)).getByTestId('pulls.auto-merge.approvals')).toHaveValue('2');
+    expect(within((openAll(), first!)).getByTestId('pulls.auto-merge.checks')).toHaveValue('lint');
+    expect(within((openAll(), first!)).getByTestId('pulls.auto-merge.quiet')).toHaveValue('15');
+    fireEvent.click(within((openAll(), second!)).getByTestId('pulls.auto-merge.settings.toggle'));
+    expect(within((openAll(), second!)).getByTestId('pulls.auto-merge.setting')).toHaveValue('inherit');
   });
 
   it('shows the state tones and offers no settings for an ended link, an older hub or a reader', async () => {
@@ -160,16 +176,18 @@ describe('the auto-merge of a linked pull request', () => {
     const merged = { ...MERGE, state: 'merged', reason: null };
     await tab(t, [{ ...ended, auto_merge: merged }, older]);
     const [first, second] = screen.getAllByTestId('pulls.item');
-    expect(within(first!).getByTestId('pulls.auto-merge.state')).toHaveAttribute('data-tone', 'good');
-    expect(within(first!).getByTestId('pulls.auto-merge')).toHaveTextContent('Auto-merge: merged automatically');
+    expect(within((openAll(), first!)).getByTestId('pulls.auto-merge.state')).toHaveAttribute('data-tone', 'good');
+    expect(within((openAll(), first!)).getByTestId('pulls.auto-merge')).toHaveTextContent(
+      'Auto-merge: merged automatically',
+    );
     details(first);
     details(second);
-    expect(within(first!).queryByTestId('pulls.auto-merge.settings')).toBeNull();
-    expect(within(second!).queryByTestId('pulls.auto-merge')).toBeNull();
+    expect(within((openAll(), first!)).queryByTestId('pulls.auto-merge.settings')).toBeNull();
+    expect(within((openAll(), second!)).queryByTestId('pulls.auto-merge')).toBeNull();
     // a hub before ADR-695 names no setting: the form starts as the task, without conditions
-    fireEvent.click(within(second!).getByTestId('pulls.auto-merge.settings.toggle'));
-    expect(within(second!).getByTestId('pulls.auto-merge.setting')).toHaveValue('inherit');
-    expect(within(second!).getByTestId('pulls.auto-merge.approvals')).toHaveValue('');
+    fireEvent.click(within((openAll(), second!)).getByTestId('pulls.auto-merge.settings.toggle'));
+    expect(within((openAll(), second!)).getByTestId('pulls.auto-merge.setting')).toHaveValue('inherit');
+    expect(within((openAll(), second!)).getByTestId('pulls.auto-merge.approvals')).toHaveValue('');
   });
 
   it('shows a reader the line without a control', async () => {
@@ -180,11 +198,11 @@ describe('the auto-merge of a linked pull request', () => {
     act(() => setLog(t.store, t.org, t.world.log!));
     const row = await sealedRow(t, { task: TASK, ref: REF, linkedBy: t.ada.id, wg: one });
     await tab(t, [{ ...row, auto_merge: { ...MERGE, state: 'stopped', reason: 'stopped', refusals: 3 } }], one);
-    expect(screen.getByTestId('pulls.auto-merge.state')).toHaveAttribute('data-tone', 'bad');
-    expect(screen.getByTestId('pulls.auto-merge')).toHaveTextContent('stopped after three refused merges');
+    expect(opened().getByTestId('pulls.auto-merge.state')).toHaveAttribute('data-tone', 'bad');
+    expect(opened().getByTestId('pulls.auto-merge')).toHaveTextContent('stopped after three refused merges');
     details();
     expect(screen.getByTestId('pulls.details.panel')).not.toBeEmptyDOMElement();
-    expect(screen.queryByTestId('pulls.auto-merge.settings')).toBeNull();
+    expect(opened().queryByTestId('pulls.auto-merge.settings')).toBeNull();
   });
 
   it('says why a head is in no class (ADR-1276), and the rule itself when the hub names no reason', async () => {
@@ -197,7 +215,7 @@ describe('the auto-merge of a linked pull request', () => {
       { ...bare, auto_merge: { ...MERGE, reason: 'not_eligible' } },
       { ...switched, auto_merge: { ...MERGE, reason: 'not_eligible', class_reason: 'switch_on' } },
     ]);
-    const [first, second, third] = screen.getAllByTestId('pulls.auto-merge');
+    const [first, second, third] = opened().getAllByTestId('pulls.auto-merge');
     expect(first).toHaveTextContent(
       'Auto-merge: waiting – not eligible: the change is neither tests only nor a declared bug fix or feature behind a switch',
     );
@@ -232,8 +250,10 @@ describe('the auto-merge of a linked pull request', () => {
       { ...older, auto_merge: { ...MERGE, reason: 'read_failed', detail: { source: 'device' } } },
     ]);
     const [first, second, third, fourth, fifth] = screen.getAllByTestId('pulls.item');
-    expect(within(first!).getByTestId('pulls.auto-merge')).toHaveTextContent("held by GitHub's rate limit");
-    const text = within(first!).getByTestId('pulls.auto-merge.detail');
+    expect(within((openAll(), first!)).getByTestId('pulls.auto-merge')).toHaveTextContent(
+      "held by GitHub's rate limit",
+    );
+    const text = within((openAll(), first!)).getByTestId('pulls.auto-merge.detail');
     expect(text).toHaveTextContent(
       /^until .+ · the hub's read · GitHub: rate limit reached, HTTP 403, "API rate limit.+", 0 points left$/,
     );
@@ -241,20 +261,22 @@ describe('the auto-merge of a linked pull request', () => {
     expect(text.textContent).not.toContain('rate_limited');
     expect(text).toHaveAttribute('title', 'rate_limited');
     expect(text).toHaveAttribute('data-code', 'rate_limited');
-    expect(within(second!).getByTestId('pulls.auto-merge.detail')).toHaveTextContent('read within 60 seconds');
-    expect(within(second!).getByTestId('pulls.auto-merge.detail')).not.toHaveAttribute('title');
+    expect(within((openAll(), second!)).getByTestId('pulls.auto-merge.detail')).toHaveTextContent(
+      'read within 60 seconds',
+    );
+    expect(within((openAll(), second!)).getByTestId('pulls.auto-merge.detail')).not.toHaveAttribute('title');
     // a detail that names nothing shows nothing beside the reason
-    expect(within(third!).getByTestId('pulls.auto-merge')).toHaveTextContent(
+    expect(within((openAll(), third!)).getByTestId('pulls.auto-merge')).toHaveTextContent(
       'the hub cannot tie this link to a pull request it reads',
     );
-    expect(within(third!).queryByTestId('pulls.auto-merge.detail')).toBeNull();
+    expect(within((openAll(), third!)).queryByTestId('pulls.auto-merge.detail')).toBeNull();
     // a code the catalog does not know is another error, never shown raw
-    const other = within(fourth!).getByTestId('pulls.auto-merge.detail');
+    const other = within((openAll(), fourth!)).getByTestId('pulls.auto-merge.detail');
     expect(other).toHaveTextContent("the hub's read · GitHub: another error");
     expect(other.textContent).not.toContain('new_code');
     expect(other).toHaveAttribute('title', 'new_code');
     // the device's read that a runner before ADR-1316 P5 reported without a cause says so
-    expect(within(fifth!).getByTestId('pulls.auto-merge.detail')).toHaveTextContent(
+    expect(within((openAll(), fifth!)).getByTestId('pulls.auto-merge.detail')).toHaveTextContent(
       "the device's read · no cause named",
     );
   });
@@ -302,7 +324,8 @@ describe('the workgroup’s auto-merge switch', () => {
     settingsPage(t);
     const state = await screen.findByTestId('wg-settings.auto-merge.state');
     expect(state).toHaveTextContent('Auto-merge is off');
-    expect(screen.getByTestId('wg-settings.auto-merge')).toHaveTextContent('never merges into staging or main');
+    // a card without a sentence under its heading (the design)
+    expect(screen.getByTestId('wg-settings.auto-merge')).not.toHaveTextContent('never merges into staging or main');
     fireEvent.click(screen.getByTestId('wg-settings.auto-merge.toggle'));
     await waitFor(() => expect(screen.getByTestId('wg-settings.auto-merge.state')).toHaveTextContent('is on since'));
     expect(screen.getByTestId('wg-settings.auto-merge.state')).not.toHaveTextContent('2026-12-11T10:00:00.000Z');

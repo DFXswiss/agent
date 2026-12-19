@@ -9,6 +9,7 @@ import { useI18n } from '../../i18n';
 import { Board } from '../../whiteboard/Board';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { Unlocking } from '../../unlock/Unlocking';
+import { PAGE, PageHead } from '../../calm/Page';
 
 export function WhiteboardScreen() {
   const { org, wg } = useParams() as { readonly org: string; readonly wg?: string };
@@ -41,17 +42,20 @@ export function WhiteboardScreen() {
     ...workgroups.map((id) => ({ id, to: boardPath(wgBoard(org, id)), label: wgName(id) })),
   ];
   return (
-    <main className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4" data-testid="whiteboard.screen">
-      <h1 className="text-xl font-semibold" data-testid="whiteboard.title">
-        {title}
-      </h1>
-      <nav aria-label={t('whiteboard.levels')} className="flex gap-1 overflow-x-auto" data-testid="whiteboard.levels">
+    <main className={PAGE} data-testid="whiteboard.screen">
+      <PageHead title={title} testId="whiteboard.title" />
+      {/* the levels in the look of the design's segmented control (links: each level has its own address) */}
+      <nav
+        aria-label={t('whiteboard.levels')}
+        className="inline-flex w-max max-w-full self-start overflow-x-auto rounded bg-gray-100 p-0.5"
+        data-testid="whiteboard.levels"
+      >
         {levels.map((level) => (
           <NavLink
             key={level.id}
             to={level.to}
             end
-            className="flex min-h-11 shrink-0 items-center rounded px-3 aria-[current=page]:bg-blue-100 aria-[current=page]:font-medium"
+            className="inline-flex min-h-11 shrink-0 items-center justify-center whitespace-nowrap rounded-[6px] px-4 text-sm font-medium text-gray-600 hover:text-gray-900 aria-[current=page]:bg-white aria-[current=page]:text-gray-900 aria-[current=page]:shadow-sm md:min-h-9"
             data-testid="whiteboard.level"
             data-level={level.id}
           >
@@ -59,11 +63,12 @@ export function WhiteboardScreen() {
           </NavLink>
         ))}
       </nav>
+      {/* the board as the design's card "Entries" */}
       {wg === undefined ? (
-        <Board location={location} />
+        <Board location={location} card />
       ) : (
         <Unlocking org={org} wg={wg}>
-          <Board location={location} />
+          <Board location={location} card />
         </Unlocking>
       )}
     </main>

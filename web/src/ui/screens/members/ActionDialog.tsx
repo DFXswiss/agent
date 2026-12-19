@@ -6,12 +6,41 @@
 import '../../../core/i18n/lazy/members';
 import { type ReactNode, useState } from 'react';
 import { actionErrorCode, BATCH_ATTEMPTS, type SubmitProgress } from '../../../core/org/batch';
+import { FORM_LABEL } from '../../calm/Card';
 import { useI18n } from '../../i18n';
+import { DialogActions } from '../../responsive/Sheet';
 import { Dialog } from './Dialog';
 
 export const BUTTON = 'min-h-11 rounded border border-gray-300 px-4';
 export const PRIMARY = 'min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-50';
 export const DANGER = 'min-h-11 rounded bg-red-800 px-4 text-white disabled:opacity-50';
+/** A field of a dialog's form (the design's field: radius 10, at most 560 px wide). */
+export const FIELD = 'min-h-11 w-full min-w-0 max-w-[560px] rounded-[10px] border border-gray-300 px-3 text-sm';
+/** The label of a field, above it: the design's field label (12 px, the secondary text colour), as `FORM_LABEL`. */
+export const LABEL = FORM_LABEL;
+/** A square icon button of a page head ("+"): 44 px below `md`, 40 px from `md`. */
+export const ICON_BUTTON =
+  'inline-flex h-11 w-11 shrink-0 items-center justify-center rounded border border-gray-300 text-gray-900 ' +
+  'hover:bg-gray-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 md:h-10 md:w-10';
+
+/** The "+" of a page head's action that adds a thing. */
+export function PlusIcon() {
+  return (
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d="M5 12h14M12 5v14" />
+    </svg>
+  );
+}
 
 /** What the progress view shows: the number of the current attempt. */
 export interface ProgressView {
@@ -88,14 +117,17 @@ export function ActionDialog(props: ActionDialogProps) {
       {code !== null && errorText !== undefined && (
         <div
           role="alert"
-          className="flex min-w-0 flex-wrap items-center gap-x-3 text-red-800"
+          className="flex min-w-0 flex-wrap items-center gap-x-4 text-red-800"
           data-testid={`${testId}.error`}
           data-code={code}
         >
           {errorText(code)}
         </div>
       )}
-      <div className="flex flex-wrap gap-3">
+      <DialogActions>
+        <button type="button" className={BUTTON} disabled={busy} onClick={onClose} data-testid={`${testId}.cancel`}>
+          {t('members.cancel')}
+        </button>
         <button
           type="button"
           className={danger ? DANGER : PRIMARY}
@@ -105,10 +137,7 @@ export function ActionDialog(props: ActionDialogProps) {
         >
           {confirmLabel}
         </button>
-        <button type="button" className={BUTTON} disabled={busy} onClick={onClose} data-testid={`${testId}.cancel`}>
-          {t('members.cancel')}
-        </button>
-      </div>
+      </DialogActions>
     </Dialog>
   );
 }

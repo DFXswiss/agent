@@ -35,6 +35,7 @@ from tests.platform.hub.agents.support import (
 )
 from tests.platform.hub.auth.authenticator import FakeBrowser, seed_invite
 from tests.platform.hub.conftest import FixedClock, HubDatabase, HubHarness, hub_environ, start_hub
+from tests.platform.hub.lock_waits import until_waiting
 
 
 def test_the_purge_job_is_registered_and_deletes_unclaimed_pairings_after_an_hour(hub: HubHarness) -> None:
@@ -183,7 +184,7 @@ def test_concurrent_pairings_with_the_same_keys_are_one_conflict(hub: HubHarness
 
         thread = threading.Thread(target=second)
         thread.start()
-        thread.join(0.5)
+        until_waiting(hub.pool, what="the second pairing")  # not a fixed sleep (`lock_waits`)
         assert results == []  # waiting for the lock
     thread.join(10)
     assert results == ["id_conflict"]

@@ -135,7 +135,7 @@ def test_a_reopened_pull_request_gets_new_ci_attempts_on_the_same_head() -> None
     assert ask[0].key == intent_key(REPO, 7, HEAD, "ask", "ci_lostcycle1")
     closed_again = plan(view(state="closed", cycle=1), verdict, FULL, Done(keys=keys), now=NOW, budget=10)
     assert [intent.kind for intent in closed_again.intents] == ["ci_cancel"]
-    assert closed_again.intents[0].key == intent_key(REPO, 7, HEAD, "ci_cancel", "cycle1")
+    assert closed_again.intents[0].key == intent_key(REPO, 7, HEAD, "ci_cancel", "cycle1pull_closed")
 
 
 def test_a_fork_gets_no_ci() -> None:
@@ -248,6 +248,73 @@ def test_a_moved_head_cancels_the_runs_of_the_head_it_left() -> None:
 def test_a_closed_pull_request_cancels_and_plans_nothing_else() -> None:
     assert kinds(view(state="closed"), assessment()) == ["ci_cancel"]
     assert kinds(view(state="merged", previous_head=OLD), assessment()) == ["ci_cancel", "ci_cancel"]
+
+
+SHA_C = "c" * 40
+
+
+def moved(current: View, head: str, *, seconds: int, state: str = "open") -> View:
+    """`current` after a pull request event `seconds` after `NOW` with `head` and `state`."""
+    fields = {
+        "delivery": f"move-{seconds}",
+        "kind": "pull_request",
+        "repo": REPO,
+        "number": 7,
+        "at": NOW + timedelta(seconds=seconds),
+        "head_sha": head,
+        "state": state,
+        "draft": True,
+        "base": "develop",
+        "head_ref": "feature",
+        "fork": False,
+        "labels": [],
+    }
+    return fold(current, parse(fields, now=NOW + timedelta(seconds=seconds))).view
+
+
+def cancels(path: list[View]) -> list[tuple[str, str]]:
+    """The `ci_cancel` intents (head, reason) planned along `path`, each pass recording what the one before planned."""
+    keys: frozenset[str] = frozenset()
+    found: list[tuple[str, str]] = []
+    for current in path:
+        verdict = assessment(head_sha=current.head_sha, review1="missing")
+        result = plan(current, verdict, FULL, Done(keys=keys), now=NOW, budget=10)
+        keys |= {intent.key for intent in result.intents}
+        found += [(intent.head_sha, intent.detail["reason"]) for intent in result.intents if intent.kind == "ci_cancel"]
+    return found
+
+
+def test_a_head_the_branch_returns_to_and_leaves_again_is_cancelled_again() -> None:
+    """A, B, A, C: the second departure from A is a new cancel; the first keeps the key it always had."""
+    b = moved(view(), OLD, seconds=1)
+    back = moved(b, HEAD, seconds=2)
+    c = moved(back, SHA_C, seconds=3)
+    assert c.left == (HEAD, OLD, HEAD)
+    assert cancels([b, back, c, c]) == [(HEAD, "head_moved"), (OLD, "head_moved"), (HEAD, "head_moved")]
+    first = plan(b, assessment(head_sha=OLD), FULL, Done(), now=NOW, budget=10).intents[0]
+    assert first.key == intent_key(REPO, 7, HEAD, "ci_cancel")
+    again = plan(c, assessment(head_sha=SHA_C), FULL, Done(), now=NOW, budget=10).intents[0]
+    assert again.key == intent_key(REPO, 7, HEAD, "ci_cancel", "return1")
+
+
+def test_a_head_the_branch_returns_to_is_cancelled_when_the_pull_request_closes() -> None:
+    """A, B, A, closed: the close cancels A although A's departure was cancelled before."""
+    b = moved(view(), OLD, seconds=1)
+    back = moved(b, HEAD, seconds=2)
+    closed = moved(back, HEAD, seconds=3, state="closed")
+    assert cancels([b, back, closed, closed]) == [
+        (HEAD, "head_moved"),
+        (OLD, "head_moved"),
+        (HEAD, "pull_closed"),
+    ]
+    last = plan(closed, assessment(), FULL, Done(), now=NOW, budget=10).intents
+    assert [intent.key for intent in last] == [
+        intent_key(REPO, 7, OLD, "ci_cancel"),
+        intent_key(REPO, 7, HEAD, "ci_cancel", "pull_closedreturn1"),
+    ]
+    assert plan(view(state="merged"), assessment(), FULL, Done(), now=NOW, budget=10).intents[0].key == intent_key(
+        REPO, 7, HEAD, "ci_cancel", "pull_merged"
+    )
 
 
 def test_the_runs_of_a_chain_branch_are_never_cancelled() -> None:

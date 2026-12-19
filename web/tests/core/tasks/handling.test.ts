@@ -30,6 +30,7 @@ import type { TaskRow } from '../../../src/core/store/slices/tasks';
 import { prepareTask } from '../../../src/core/tasks/send';
 import { cellValue, DEFAULT_CONFIG, matchesColumns } from '../../../src/core/tasks/table';
 import { routeFeature, TASK_HANDLING_ROUTE } from '../../../src/core/work/features';
+import { STATE_COLUMN } from '../../../src/core/tasks/workStates';
 import { taskRow, taskWorld } from './world';
 
 const SETTINGS = {
@@ -117,6 +118,16 @@ describe("the overview's column and filter", () => {
       titles: { status: 'State' },
     });
     expect(viewColumns(DEFAULT_CONFIG)).toEqual({ columns: DEFAULT_CONFIG.columns, widths: {}, titles: {} });
+  });
+
+  it("keeps the column of the task state out of a saved view, as the page's own column (no view_column)", () => {
+    const config = {
+      ...DEFAULT_CONFIG,
+      columns: ['title', STATE_COLUMN, 'status'],
+      widths: { [STATE_COLUMN]: 180, title: 200 },
+      titles: { [STATE_COLUMN]: 'Now' },
+    };
+    expect(viewColumns(config)).toEqual({ columns: ['title', 'status'], widths: { title: 200 }, titles: {} });
   });
 });
 

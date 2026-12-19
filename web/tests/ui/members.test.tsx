@@ -3,14 +3,18 @@
 // simulated hub). The Playwright specs run the same screens against the real hub; these tests cover the states that
 // are slow or impossible to produce there (refusals, retries, empty and unnamed rows, inherited access).
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { inviteSecrets, openPackage, parseCode } from '../../src/core/crypto/invite';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
+import type { MemberRow } from '../../src/core/org/members';
+import { EMPTY_DIRECTORY } from '../../src/core/tasks/directory';
+import type { PeopleCounts } from '../../src/core/tasks/people';
 import { ActionDialog, advance, NO_PROGRESS, Progress } from '../../src/ui/screens/members/ActionDialog';
 import { Dialog } from '../../src/ui/screens/members/Dialog';
 import { expiryLabel } from '../../src/ui/screens/members/InviteSection';
-import { MembersScreen } from '../../src/ui/screens/members/MembersScreen';
+import { MemberList, MembersScreen } from '../../src/ui/screens/members/MembersScreen';
 import { I18nProvider } from '../../src/ui/i18n';
 import { idOf } from '../core/log/world';
 import { orgWorld } from '../core/org/world';
@@ -33,6 +37,12 @@ async function membersWorld(as: 'ada' | 'bob' = 'ada') {
   return { w, one };
 }
 
+/** Chooses the action `id` of a row's menu (`members.item.menu`). */
+function rowAction(row: HTMLElement, id: string): void {
+  fireEvent.click(within(row).getByTestId('members.item.menu.more'));
+  fireEvent.click(within(row).getByTestId(id));
+}
+
 const at = (path: string) => [
   { path: '/o/:org/members', element: <MembersScreen /> },
   { path, element: <p /> },
@@ -46,19 +56,58 @@ describe('member screen', () => {
     mount(w, at('/x'), `/o/${w.org}/members`);
     const items = await screen.findAllByTestId('members.item');
     expect(items.map((item) => item.getAttribute('data-member'))).toEqual([ada.id, cy.id, bob.id]);
-    // no name known: a sentence with what happens next, never an ID (ADR-073); the ID on request
+    // no name known: a sentence, never an ID (ADR-073); the ID on request, copied from the row menu
     expect(within(items[1]!).getByTestId('members.item.name')).toHaveTextContent('Name not known yet');
     expect(within(items[1]!).getByTestId('members.item.name')).toHaveAttribute('data-source', 'none');
-    expect(within(items[1]!).getByTestId('members.item.unnamed')).toHaveTextContent('as soon as the person opens');
-    expect(within(items[1]!).getByTestId('members.item.id')).toHaveTextContent(cy.id);
-    expect(within(items[2]!).getByTestId('members.item.access')).toHaveTextContent('StandardWrite');
-    expect(within(items[2]!).getByTestId('members.item.access')).toHaveTextContent('WorkgroupRead');
+    expect(within(items[1]!).queryByText(cy.id)).toBeNull();
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    rowAction(items[1]!, 'members.item.id');
+    expect(writeText).toHaveBeenCalledWith(cy.id);
+    // the name opens the person's tasks (the task list filtered by the person)
+    expect(within(items[2]!).getByTestId('members.item.name')).toHaveAttribute(
+      'href',
+      `/o/${w.org}/tasks/all?assignee=${bob.id}`,
+    );
+    // the role is a plain word, the access a quiet line
+    expect(within(items[0]!).getByTestId('members.item.role')).toHaveTextContent('Admin');
+    expect(within(items[2]!).getByTestId('members.item.access')).toHaveTextContent('Standard Write');
+    expect(within(items[2]!).getByTestId('members.item.access')).toHaveTextContent('Workgroup Read');
+    fireEvent.click(within(items[0]!).getByTestId('members.item.menu.more'));
     expect(within(items[0]!).queryByTestId('members.item.remove')).toBeNull();
     // cy is an admin: workgroup one is read as admin, with nothing to ungrant (ADR-058)
-    expect(within(items[1]!).getByTestId('members.item.access')).toHaveTextContent('Workgroupreads as admin');
+    expect(within(items[1]!).getByTestId('members.item.access')).toHaveTextContent('Workgroup reads as admin');
+    fireEvent.click(within(items[1]!).getByTestId('members.item.menu.more'));
     expect(within(items[1]!).queryByTestId('members.item.ungrant')).toBeNull();
+    expect(within(items[1]!).getByTestId('members.item.remove')).toBeInTheDocument();
     expect(screen.getByTestId('members.leave')).toBeInTheDocument();
+    // the hub's counts by person are no column while the hub has work management off
+    expect(screen.queryByTestId('members.item.open')).toBeNull();
     expect(one).toBeTruthy();
+  });
+
+  it('lays out a member row on a phone as the prototype: the menu top right beside the name, the role below', async () => {
+    const { w } = await membersWorld();
+    mount(w, at('/x'), `/o/${w.org}/members`);
+    const [row] = await screen.findAllByTestId('members.item');
+    const cell = (column: string) => row!.querySelector<HTMLElement>(`td[data-column="${column}"]`)!;
+    // the row wraps its cells into two lines below `md`
+    expect(row!.className).toMatch(/\bflex-wrap\b/);
+    // first line: the name takes the rest beside the 44 px menu, never the whole line; the menu at its end
+    expect(cell('name').className).toContain('order-1');
+    expect(cell('name').className).toContain('basis-[calc(100%-44px-8px)]');
+    expect(cell('name').className).not.toMatch(/\bbasis-full\b/);
+    expect(cell('menu').className).toContain('order-2');
+    expect(cell('menu').className).toContain('ml-auto');
+    // no cell keeps the browser's 1 px of a td below `md`, which made the menu too wide to stay beside the name
+    for (const column of ['name', 'role', 'menu']) {
+      expect(cell(column).className, column).toMatch(/(^|\s)p-0(\s|$)/);
+      expect(cell(column).className, column).toContain('md:px-4');
+    }
+    // second line: the role first
+    expect(cell('role').className).toContain('order-3');
+    expect(cell('role').className).toContain('mr-auto');
+    expect(within(cell('menu')).getByTestId('members.item.menu.more')).toHaveClass('h-11', 'w-11');
   });
 
   it('says loading before the log and not found for a non-member', async () => {
@@ -78,21 +127,21 @@ describe('member screen', () => {
     mount(w, at('/x'), `/o/${w.org}/members`);
     const row = () => screen.getAllByTestId('members.item').find((item) => item.dataset.member === bob.id)!;
     // ungranting a member: it loses the workgroup (the dialog says so); cancelled here
-    fireEvent.click(within(row()).getByTestId('members.item.ungrant'));
+    rowAction(row(), 'members.item.ungrant');
     expect(screen.getByTestId('members.ungrant')).toHaveTextContent('they cannot read new content');
     fireEvent.click(screen.getByTestId('members.ungrant.cancel'));
     // role
-    fireEvent.click(within(row()).getByTestId('members.item.role-change'));
+    rowAction(row(), 'members.item.role-change');
     fireEvent.click(screen.getByTestId('members.role.confirm'));
     await waitFor(() => expect(screen.queryByTestId('members.role')).toBeNull());
     expect(w.world.state.isAdmin(bob.id)).toBe(true);
     // cancel leaves things as they are
-    fireEvent.click(within(row()).getByTestId('members.item.role-change'));
+    rowAction(row(), 'members.item.role-change');
     fireEvent.click(screen.getByTestId('members.role.cancel'));
     expect(screen.queryByTestId('members.role')).toBeNull();
     // grant: cy has no access to workgroup one
     const cyRow = () => screen.getAllByTestId('members.item').find((item) => item.dataset.member === cy.id)!;
-    fireEvent.click(within(cyRow()).getByTestId('members.item.grant'));
+    rowAction(cyRow(), 'members.item.grant');
     fireEvent.change(screen.getByTestId('members.grant.wg'), { target: { value: one } });
     fireEvent.change(screen.getByTestId('members.grant.access'), { target: { value: 'write' } });
     fireEvent.click(screen.getByTestId('members.grant.history'));
@@ -100,7 +149,7 @@ describe('member screen', () => {
     await waitFor(() => expect(screen.queryByTestId('members.grant')).toBeNull());
     expect(w.world.state.wgAccess(cy.id, one)).toBe('write');
     // ungrant bob's explicit access to workgroup one: as an admin now, bob keeps reading it as admin
-    fireEvent.click(within(row()).getByTestId('members.item.ungrant'));
+    rowAction(row(), 'members.item.ungrant');
     expect(screen.getByTestId('members.ungrant')).toHaveTextContent('Workgroup');
     expect(screen.getByTestId('members.ungrant')).toHaveTextContent('stays an admin and keeps reading');
     fireEvent.click(screen.getByTestId('members.ungrant.confirm'));
@@ -109,7 +158,7 @@ describe('member screen', () => {
     expect(w.world.state.inherited(bob.id, one)).toBe(true);
     // demoting an admin: one honest sentence, "Saving …", and the rotation is built automatically
     const epoch = w.world.state.epoch('wg', one);
-    fireEvent.click(within(row()).getByTestId('members.item.role-change'));
+    rowAction(row(), 'members.item.role-change');
     expect(screen.getByTestId('members.role.demote')).toHaveTextContent('Content the person has already read');
     fireEvent.click(screen.getByTestId('members.role.confirm'));
     expect(screen.getByTestId('members.role.progress.save')).toHaveTextContent('Saving …');
@@ -117,7 +166,7 @@ describe('member screen', () => {
     expect(w.world.state.isAdmin(bob.id)).toBe(false);
     expect(w.world.state.epoch('wg', one)).toBe(epoch + 1);
     // remove
-    fireEvent.click(within(row()).getByTestId('members.item.remove'));
+    rowAction(row(), 'members.item.remove');
     fireEvent.click(screen.getByTestId('members.remove.confirm'));
     await waitFor(() => expect(screen.queryByTestId('members.remove')).toBeNull());
     expect(w.world.state.member(bob.id)).toBeNull();
@@ -150,7 +199,7 @@ describe('member screen', () => {
     await w.sync();
     mount(w, at('/x'), `/o/${w.org}/members`);
     const row = screen.getAllByTestId('members.item').find((item) => item.dataset.member === bob.id)!;
-    fireEvent.click(within(row).getByTestId('members.item.grant'));
+    rowAction(row, 'members.item.grant');
     expect(screen.getByTestId('members.grant.none')).toBeInTheDocument();
     expect(screen.getByTestId('members.grant.confirm')).toBeDisabled();
   });
@@ -224,6 +273,7 @@ describe('invitations', () => {
     expect(await screen.findByTestId('members.invite.error')).toHaveAttribute('data-code', 'forbidden');
     fireEvent.click(screen.getByTestId('members.invite.cancel'));
     expect(screen.queryByTestId('members.invite.form')).toBeNull();
+    expect(screen.queryByTestId('members.add')).toBeNull();
     // create and revoke
     w.client.on(route, original);
     w.client.routes.delete(`GET /v1/orgs/${w.org}/invites`);
@@ -237,6 +287,7 @@ describe('invitations', () => {
     w.client.on(`POST /v1/orgs/${w.org}/invites/${id}/revoke`, () => {
       throw new HubError('rate_limited', 429);
     });
+    fireEvent.click(screen.getByTestId('members.invites.menu.more'));
     fireEvent.click(screen.getByTestId('members.invites.revoke'));
     expect(await screen.findByTestId('members.invites.error')).toHaveAttribute('data-code', 'rate_limited');
     w.client.on(`POST /v1/orgs/${w.org}/invites/${id}/revoke`, async (body) => {
@@ -250,6 +301,7 @@ describe('invitations', () => {
       Object.assign(w.hub.invites.get(id)!, { state: 'revoked', status: 'revoked' });
       return { seq: result.head.seq };
     });
+    fireEvent.click(screen.getByTestId('members.invites.menu.more'));
     fireEvent.click(screen.getByTestId('members.invites.revoke'));
     expect(await screen.findByTestId('members.invites.empty')).toBeInTheDocument();
   });
@@ -263,9 +315,14 @@ describe('invitations', () => {
     w.hub.listAccepted(w.me.id);
     mount(w, at('/x'), `/o/${w.org}/members`);
     const accepted = await screen.findAllByTestId('members.invites.accepted');
-    expect(accepted.map((item) => item.textContent)).toEqual([
-      'Accepted – the invited person is a member',
-      'Accepted – Bob is a member',
+    // as the prototype words them: the member who joined in the title (where the page knows it), the status one word
+    expect(accepted.map((item) => within(item).getByTestId('members.invites.for').textContent)).toEqual([
+      'Invitation without a name',
+      'Invitation for Bob',
+    ]);
+    expect(accepted.map((item) => within(item).getByTestId('members.invites.status').textContent)).toEqual([
+      'Accepted',
+      'Accepted',
     ]);
     // only accepted ones: "no open invitations"
     expect(screen.getByTestId('members.invites.empty')).toBeInTheDocument();
@@ -362,5 +419,73 @@ describe('dialog and progress', () => {
     expect(screen.getByTestId('a.cancel')).toBeDisabled();
     await act(async () => release());
     expect(done).toHaveBeenCalled();
+  });
+});
+
+describe("the hub's counts per member", () => {
+  const row = (id: string, i: number): MemberRow => ({
+    id,
+    name: `Member ${i}`,
+    role: 'member',
+    access: [],
+    isMe: false,
+    lastAdmin: false,
+    joinedSeq: i + 1,
+    nameSource: { source: 'own', by: null },
+  });
+  const rows = ['u1', 'u2'].map(row);
+  const showList = (people: PeopleCounts, locale: 'en' | 'de' = 'en') =>
+    render(
+      <I18nProvider value={createI18n(locale)}>
+        <MemoryRouter>
+          <MemberList rows={rows} admin={false} directory={EMPTY_DIRECTORY} onOpen={vi.fn()} people={people} />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+  const cells = (id: string) => screen.getAllByTestId(id).map((cell) => cell.textContent);
+  const states = { merge: 0, waiting: 2, working: 0, noagent: 0, done: 0 };
+
+  it('shows "–" for a member the hub did not name when it cut its people, and says so', () => {
+    showList({
+      order: ['u2'],
+      counts: new Map([['u2', { open: 3, active: 1, byWorkState: states }]]),
+      complete: false,
+      workStates: true,
+    });
+    expect(cells('members.item.open')).toEqual(['– open', '3 open']);
+    expect(cells('members.item.waiting')).toEqual(['– waiting', '2 waiting']);
+    expect(cells('members.item.running')).toEqual(['– running', '1 running']);
+    expect(screen.getByTestId('tasks.group.person.incomplete')).toHaveTextContent('The figures name the 1 people');
+    // a figure that is not known sorts below every number, also below a 0
+    fireEvent.click(screen.getAllByTestId('members.list.sort').find((button) => button.dataset.column === 'open')!);
+    expect(cells('members.item.open')).toEqual(['3 open', '– open']);
+  });
+
+  it('shows 0 for a member the hub did not name when its people are complete, and no note', () => {
+    showList({ order: ['u2'], counts: new Map([['u2', { open: 3, active: 1 }]]), complete: true });
+    expect(cells('members.item.open')).toEqual(['0 open', '3 open']);
+    expect(screen.queryByTestId('tasks.group.person.incomplete')).toBeNull();
+  });
+
+  it('keeps the column "Waiting" when nobody has an open task, from the form of the answer', () => {
+    showList({ order: [], counts: new Map(), complete: true, workStates: true });
+    expect(cells('members.item.waiting')).toEqual(['0 waiting', '0 waiting']);
+  });
+
+  it("writes the figures in the reader's locale", () => {
+    const people: PeopleCounts = {
+      order: ['u1'],
+      counts: new Map([['u1', { open: 1234, active: 1001, byWorkState: { ...states, waiting: 1200 } }]]),
+      complete: true,
+      workStates: true,
+    };
+    const { unmount } = showList(people);
+    expect(cells('members.item.open')[0]).toBe('1,234 open');
+    expect(cells('members.item.waiting')[0]).toBe('1,200 waiting');
+    expect(cells('members.item.running')[0]).toBe('1,001 running');
+    unmount();
+    showList(people, 'de');
+    expect(cells('members.item.open')[0]).toMatch(/^1\.234 /);
+    expect(cells('members.item.running')[0]).toMatch(/^1\.001 /);
   });
 });

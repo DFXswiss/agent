@@ -19,6 +19,12 @@ import type { ListId } from '../../core/lists/ids';
 import { useI18n } from '../i18n';
 import { type RowAttributes, type RowProps, WindowedList } from '../lists/WindowedList';
 import { type CustomFilters, FilterBar, type FilterBarProps, type FilterDef } from './FilterBar';
+import { PAGE, PAGE_TITLE } from './Page';
+
+/** The way back of a sub-page: the design's quiet button (a line, radius 8, 44 px on a phone). */
+const BACK =
+  'inline-flex min-h-11 shrink-0 items-center rounded-lg border border-gray-300 bg-white px-4 text-sm font-medium ' +
+  'text-gray-900 hover:bg-gray-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 md:min-h-10';
 import { useQueryParam, useUrlFilters } from './useQuery';
 
 /** An order to choose from; the first one is the default and leaves the address as it is. */
@@ -119,6 +125,9 @@ export interface FullListPageProps<T> extends ShellProps {
   readonly hasMore?: boolean;
   readonly loading?: boolean;
   readonly onLoadMore?: () => void;
+  /** The head of the columns of a list whose rows lay their cells out as a table (the design's card table): the rows
+   *  and this head stand in one card, the head on its surface with a line below it. Absent: the plain list. */
+  readonly tableHead?: ReactNode;
 }
 
 const NO_FILTERS: readonly FilterDef[] = [];
@@ -164,26 +173,20 @@ export function FullListPage<T = never>(props: FullListPageProps<T> | FullListBo
   };
   return (
     // the marker tells the calm-page guard that this is a full-list sub-page, which may be long (`e2e/volume/calm.ts`)
-    <main
-      className="mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4 p-4"
-      data-calm-page="full-list"
-      data-testid={testId}
-    >
-      <header className="flex flex-col gap-1">
-        <Link
-          className="inline-flex min-h-11 items-center gap-1 self-start text-sm text-blue-800 underline"
-          to={back.to}
-          data-testid={`${testId}.back`}
-        >
-          <span aria-hidden="true">←</span>
-          {back.label}
-        </Link>
-        <h1 className="text-2xl font-semibold" data-testid={`${testId}.title`}>
+    <main className={PAGE} data-calm-page="full-list" data-testid={testId}>
+      {/* the design's head of a sub-page (`PageHead`'s look): the heading at the left, the way back to the page it
+          belongs to as a quiet button named by that page at the right, wrapping below the heading where the row is
+          too narrow */}
+      <header className="flex min-w-0 flex-wrap items-center gap-4 md:-mb-2">
+        <h1 className={`${PAGE_TITLE} mr-auto`} data-testid={`${testId}.title`}>
           {title}
         </h1>
+        <Link className={BACK} to={back.to} data-testid={`${testId}.back`}>
+          {back.label}
+        </Link>
       </header>
       {props.intro !== undefined && (
-        <div className="flex min-w-0 flex-col gap-3" data-testid={`${testId}.intro`}>
+        <div className="flex min-w-0 flex-col gap-4" data-testid={`${testId}.intro`}>
           {props.intro}
         </div>
       )}
@@ -278,43 +281,60 @@ function Listed<T>(
         )}
         <SortSelect sorts={sorts} testId={testId} />
       </div>
-      <WindowedList<T>
-        listId={props.listId}
-        items={shown}
-        getKey={props.getKey}
-        Row={props.Row}
-        {...(props.same !== undefined && { same: props.same })}
-        {...(props.rowAttributes !== undefined && { rowAttributes: props.rowAttributes })}
-        newest="start"
-        page={props.page ?? 25}
-        maxRows={props.maxRows ?? 200}
-        testId={`${testId}.rows`}
-        className="flex flex-col divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white"
-        // a row whose action menu is open (`ActionGroup`) must paint beyond its own box: the list's rows skip layout
-        // and paint off screen (`content-visibility: auto`), which would cut the menu at the row's edge
-        rowClassName="min-w-0 px-3 py-2 [&:has([role=menu])]:[content-visibility:visible]"
-        {...(props.hasMore !== undefined && { hasMore: props.hasMore })}
-        {...(props.loading !== undefined && { loading: props.loading })}
-        {...(props.onLoadMore !== undefined && { onLoadMore: props.onLoadMore })}
-        empty={
-          partial ? (
-            // no loaded item is shown while the hub has a further page: the page says nothing about the whole list
-            // (neither "no entry matches" nor the caller's "no item at all"); the windowed list keeps its "Load more"
-            // below this text, so the next page stays reachable
-            items.length > 0 && (
-              <p className="text-sm text-gray-600" data-testid={`${testId}.none-loaded`}>
-                {t('calm.list.none.loaded')}
+      <TableFrame head={props.tableHead}>
+        <WindowedList<T>
+          listId={props.listId}
+          items={shown}
+          getKey={props.getKey}
+          Row={props.Row}
+          {...(props.same !== undefined && { same: props.same })}
+          {...(props.rowAttributes !== undefined && { rowAttributes: props.rowAttributes })}
+          newest="start"
+          page={props.page ?? 25}
+          maxRows={props.maxRows ?? 200}
+          testId={`${testId}.rows`}
+          className={
+            props.tableHead === undefined
+              ? 'flex flex-col divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white'
+              : 'flex flex-col divide-y divide-gray-200'
+          }
+          // a row whose action menu is open (`ActionGroup`) must paint beyond its own box: the list's rows skip layout
+          // and paint off screen (`content-visibility: auto`), which would cut the menu at the row's edge
+          rowClassName="min-w-0 px-4 py-2 [&:has([role=dialog])]:[content-visibility:visible] [&:has([role=menu])]:[content-visibility:visible]"
+          {...(props.hasMore !== undefined && { hasMore: props.hasMore })}
+          {...(props.loading !== undefined && { loading: props.loading })}
+          {...(props.onLoadMore !== undefined && { onLoadMore: props.onLoadMore })}
+          empty={
+            partial ? (
+              // no loaded item is shown while the hub has a further page: the page says nothing about the whole list
+              // (neither "no entry matches" nor the caller's "no item at all"); the windowed list keeps its "Load more"
+              // below this text, so the next page stays reachable
+              items.length > 0 && (
+                <p className="text-sm text-gray-600" data-testid={`${testId}.none-loaded`}>
+                  {t('calm.list.none.loaded')}
+                </p>
+              )
+            ) : items.length === 0 ? (
+              props.empty
+            ) : (
+              <p className="text-sm text-gray-600" data-testid={`${testId}.none`}>
+                {t('calm.list.none')}
               </p>
             )
-          ) : items.length === 0 ? (
-            props.empty
-          ) : (
-            <p className="text-sm text-gray-600" data-testid={`${testId}.none`}>
-              {t('calm.list.none')}
-            </p>
-          )
-        }
-      />
+          }
+        />
+      </TableFrame>
     </>
+  );
+}
+
+/** The card around a list with a head of columns (`tableHead`); without a head the list is its own frame. */
+function TableFrame({ head, children }: { readonly head: ReactNode; readonly children: ReactNode }) {
+  if (head === undefined) return <>{children}</>;
+  return (
+    <div className="min-w-0 rounded-lg border border-gray-200 bg-white" data-testid="calm.list.table">
+      {head}
+      {children}
+    </div>
   );
 }

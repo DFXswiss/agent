@@ -26,7 +26,7 @@ from typing import Any, cast
 from agent_core.signing import b64url_decode, b64url_encode
 from agent_hub.agents.notify import account_change
 from agent_hub.audit.chain import AuditRow, append_audit
-from agent_hub.auth.ceremonies import create_ceremony, creation_options, credential_reference
+from agent_hub.auth.ceremonies import creation_options, credential_reference, insert_ceremony
 from agent_hub.auth.keys import Principal
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
@@ -54,7 +54,9 @@ def active_passkeys(connection: Any, user_id: uuid.UUID, *, lock: bool = False) 
 
 def begin_add(context: HubContext, principal: Principal, assertion: RecoveryAssertion | None) -> dict[str, Any]:
     """`register/begin {add: true, assertion}` of a signed-in user: the ceremony opens only after the assertion of an
-    active passkey of the caller verified (`403 forbidden` without one)."""
+    active passkey of the caller verified (`403 forbidden` without one). The consumed proof ceremony stays a commit of
+    its own (one attempt per challenge, also when the assertion fails); the passkey's counter, the audit row and the new
+    ceremony share one, so the request waits for two flushes of the write-ahead log, not three (ADR-1191 section 4)."""
     user_id = _user(principal)
     if assertion is None:
         raise HubError("forbidden")
@@ -79,7 +81,7 @@ def begin_add(context: HubContext, principal: Principal, assertion: RecoveryAsse
                 detail={"step": "passkey_add"},
             ),
         )
-    ceremony = create_ceremony(context.pool, kind="add_passkey", now=now, user_id=user_id)
+        ceremony = insert_ceremony(connection, kind="add_passkey", now=now, user_id=user_id)
     return {
         "ceremony_id": str(ceremony.id),
         "user_id": str(user_id),

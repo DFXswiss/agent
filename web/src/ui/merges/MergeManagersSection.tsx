@@ -5,24 +5,29 @@
 // Every reader sees who manages merges and whether the reader does (the hub's `can_manage`); the form and the end of
 // a manager are shown to an admin of the organization (the signed organization log), and the hub decides again and
 // refuses everyone else. A right is ended, never deleted (rule E-66), so ended managers stay listed with their end.
+//
+// The look is the DFX Work design's, as the grants of the same card: a row under a line with its name and the number
+// of managers, the managers as the kit's card table (person, since, the state as ring and word, End in the row's menu
+// behind its confirmation) and the design's form below it.
 import { useCallback, useEffect, useId, useState } from 'react';
 import { endManager, listManagers, type ManagerList, setManager } from '../../core/merges/api';
 import type { MergeManager } from '../../core/merges/model';
 import { requestErrorCode } from '../../core/requests/client';
+import { CARD_FORM } from '../calm/Card';
 import { Disclosure } from '../calm/Disclosure';
-import { OVERVIEW_LIMIT, OverviewList } from '../calm/Overview';
+import { Info } from '../calm/Info';
+import { OVERVIEW_LIMIT } from '../calm/Overview';
+import { type Column, ResponsiveTable } from '../calm/ResponsiveTable';
+import { StateLabel } from '../calm/StateLabel';
 import { TimeLabel } from '../calm/TimeLabel';
-import type { RowProps } from '../lists/WindowedList';
 import { useI18n } from '../i18n';
 import { knownPersonName } from '../names/names';
+import { PRIMARY } from '../screens/members/ActionDialog';
 import { useDirectory } from '../screens/tasks/hooks';
 import { useAppEnv } from '../shell/context';
 import { ConfirmDanger } from './ConfirmDanger';
 import { type ChangeFailure, ChangeFailed, changeFailure, PersonName, PersonPicker } from './parts';
 import '../../core/i18n/lazy/merge';
-
-const BUTTON =
-  'min-h-11 self-start rounded border border-gray-400 px-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 disabled:opacity-60';
 
 type Load<T> =
   | { readonly kind: 'loading' }
@@ -39,8 +44,9 @@ interface ManagerItem {
 
 const managerKey = (item: ManagerItem): string => item.manager.id;
 
-function ManagerRow({ item }: RowProps<ManagerItem>) {
-  const { org, manager, admin, busy, onEnd } = item;
+/** End in the row's menu, named with the person, behind the confirmation that says what ends. */
+function ManagerMenu({ item }: { readonly item: ManagerItem }) {
+  const { org, manager, busy, onEnd } = item;
   const { t } = useI18n();
   const directory = useDirectory(org, true);
   // the menu and the question name the person; one without a known name by the words and the ID, so two such
@@ -48,67 +54,109 @@ function ManagerRow({ item }: RowProps<ManagerItem>) {
   const person =
     knownPersonName(t, directory, manager.person_id) ??
     `${t('names.person.unknown')} · ${t('names.id.value', { id: manager.person_id })}`;
-  const ended = manager.ended_at !== null;
   return (
-    <div
-      className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-sm"
-      data-testid="merge.managers.row"
-      data-manager={manager.id}
-      data-ended={ended}
-    >
-      <span className={ended ? 'text-gray-600 line-through' : ''}>
-        <PersonName org={org} id={manager.person_id} testId="merge.managers.person.name" />
-      </span>
-      {!ended && (
-        <span className="text-gray-700">
-          {t('merge.managers.since')} <TimeLabel at={Date.parse(manager.set_at)} testId="merge.managers.since" />
-        </span>
-      )}
-      {ended && (
-        <span className="font-medium text-gray-800" data-testid="merge.managers.ended.line">
-          {t('merge.managers.ended')} <TimeLabel at={Date.parse(manager.ended_at!)} testId="merge.managers.ended" />
-        </span>
-      )}
-      {admin && !ended && (
-        <ConfirmDanger
-          label={t('merge.managers.end')}
-          menuLabel={`${t('merge.managers.end')}: ${person}`}
-          question={t('merge.managers.end.question', { person })}
-          busy={busy}
-          onConfirm={() => onEnd(manager.id)}
-          testId="merge.managers.end"
-        />
-      )}
-    </div>
+    <ConfirmDanger
+      label={t('merge.managers.end')}
+      name={person}
+      row
+      question={t('merge.managers.end.question', { person })}
+      busy={busy}
+      onConfirm={() => onEnd(manager.id)}
+      testId="merge.managers.end"
+    />
   );
 }
 
-/** The first ten managers, the rest in place on request (calm pages C3). */
-function ManagerRows({ items }: { readonly items: readonly ManagerItem[] }) {
+/** The columns of the managers table (the kit's card table). */
+function useManagerColumns(): readonly Column<ManagerItem>[] {
   const { t } = useI18n();
+  return [
+    {
+      id: 'person',
+      header: t('merge.managers.person'),
+      kind: 'title',
+      cell: ({ org, manager }) => (
+        <span className={manager.ended_at === null ? 'text-gray-900' : 'text-gray-500 line-through'}>
+          <PersonName org={org} id={manager.person_id} testId="merge.managers.person.name" />
+        </span>
+      ),
+    },
+    {
+      id: 'since',
+      header: t('merge.managers.col.since'),
+      kind: 'time',
+      cell: ({ manager }) =>
+        manager.ended_at === null ? (
+          <span className="inline-flex items-center gap-1">
+            {/* the header names the column from `md`; on a phone the word stands before the time */}
+            <span className="md:sr-only">{t('merge.managers.since')}</span>
+            <TimeLabel at={Date.parse(manager.set_at)} testId="merge.managers.since" />
+          </span>
+        ) : null,
+    },
+    {
+      id: 'state',
+      header: t('merge.managers.col.state'),
+      kind: 'status',
+      cell: ({ manager }) =>
+        manager.ended_at !== null ? (
+          <span className="inline-flex flex-wrap items-center gap-x-2" data-testid="merge.managers.ended.line">
+            <StateLabel label={t('merge.managers.ended')} ring="cancel" code="ended" testId="merge.managers.state" />
+            <TimeLabel at={Date.parse(manager.ended_at)} testId="merge.managers.ended" />
+          </span>
+        ) : (
+          <StateLabel label={t('merge.managers.active')} ring="ok" code="active" testId="merge.managers.state" />
+        ),
+    },
+    {
+      id: 'menu',
+      header: t('merge.managers.actions'),
+      kind: 'menu',
+      cell: (item) => (item.admin && item.manager.ended_at === null ? <ManagerMenu item={item} /> : null),
+    },
+  ];
+}
+
+const managerRow = (item: ManagerItem) => ({
+  'data-testid': 'merge.managers.row',
+  'data-manager': item.manager.id,
+  'data-ended': String(item.manager.ended_at !== null),
+});
+
+/** The first ten managers in the card table, the rest in place on request (calm pages C3). */
+function ManagerTable({ items }: { readonly items: readonly ManagerItem[] }) {
+  const { t } = useI18n();
+  const columns = useManagerColumns();
   const rest = items.slice(OVERVIEW_LIMIT);
   return (
-    <div className="flex flex-col gap-2">
-      <OverviewList
-        items={items}
-        getKey={managerKey}
-        Row={ManagerRow}
-        label={t('merge.managers.title')}
-        testId="merge.managers.list"
-      />
+    <>
+      {/* the table reaches the card's edges, as the grants above it */}
+      <div className="-mx-4 border-y border-gray-200">
+        <ResponsiveTable<ManagerItem>
+          label={t('merge.managers.title')}
+          columns={columns}
+          rows={items}
+          getKey={managerKey}
+          rowAttributes={managerRow}
+          testId="merge.managers.list"
+        />
+      </div>
       {rest.length > 0 && (
         <Disclosure summary={t('merge.managers.all', { count: String(items.length) })} testId="merge.managers.all">
-          <OverviewList
-            items={rest}
-            getKey={managerKey}
-            Row={ManagerRow}
-            label={t('merge.managers.title')}
-            limit={rest.length}
-            testId="merge.managers.rest"
-          />
+          <div className="-mx-4 border-y border-gray-200">
+            <ResponsiveTable<ManagerItem>
+              label={t('merge.managers.title')}
+              columns={columns}
+              rows={rest}
+              limit={rest.length}
+              getKey={managerKey}
+              rowAttributes={managerRow}
+              testId="merge.managers.rest"
+            />
+          </div>
         </Disclosure>
       )}
-    </div>
+    </>
   );
 }
 
@@ -128,14 +176,14 @@ function ManagerForm({
   const [person, setPerson] = useState(candidates[0]!);
   return (
     <form
-      className="flex flex-col gap-2"
+      className={CARD_FORM}
+      aria-label={t('merge.managers.add')}
       data-testid="merge.managers.form"
       onSubmit={(event) => {
         event.preventDefault();
         onSet(person);
       }}
     >
-      <h4 className="text-sm font-semibold">{t('merge.managers.add')}</h4>
       <PersonPicker
         org={org}
         candidates={candidates}
@@ -145,7 +193,7 @@ function ManagerForm({
         search={t('merge.managers.person.search')}
         testId="merge.managers.person"
       />
-      <button type="submit" className={BUTTON} disabled={busy} data-testid="merge.managers.save">
+      <button type="submit" className={`${PRIMARY} self-start`} disabled={busy} data-testid="merge.managers.save">
         {t('merge.managers.save')}
       </button>
     </form>
@@ -197,14 +245,32 @@ export function MergeManagersSection({
             !managers.value.managers.some((item) => item.ended_at === null && item.person_id === candidate),
         )
       : [];
+  const count = managers.kind === 'ready' && managers.value.managers.length > 0 ? managers.value.managers.length : null;
   return (
-    <section className="flex flex-col gap-3" aria-labelledby={headingId} data-testid="merge.managers">
-      <h3 id={headingId} className="text-base font-semibold">
-        {t('merge.managers.title')}
-      </h3>
-      <p className="text-sm text-gray-800">{t('merge.managers.intro')}</p>
+    <section
+      className="flex min-w-0 flex-col gap-4 border-t border-gray-200 pt-4"
+      aria-labelledby={headingId}
+      data-testid="merge.managers"
+    >
+      {/* a row of the card under a line: its name, the number of managers and whether the reader is one */}
+      <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
+        <h3 id={headingId} className="m-0 text-sm font-semibold text-gray-900">
+          {t('merge.managers.title')}
+        </h3>
+        <Info topic={t('merge.managers.title')} testId="merge.managers.info">
+          {t('merge.managers.intro')}
+        </Info>
+        {count !== null && (
+          <span className="font-mono text-xs text-gray-500" data-testid="merge.managers.count">
+            {count}
+          </span>
+        )}
+        {managers.kind === 'ready' && managers.value.canManage && (
+          <StateLabel label={t('merge.managers.you')} ring="ok" wrap testId="merge.managers.you" />
+        )}
+      </div>
       {managers.kind === 'loading' && (
-        <p role="status" className="text-sm text-gray-700">
+        <p role="status" className="text-sm text-gray-600">
           {t('merge.managers.loading')}
         </p>
       )}
@@ -215,11 +281,11 @@ export function MergeManagersSection({
       )}
       {managers.kind === 'ready' &&
         (managers.value.managers.length === 0 ? (
-          <p className="text-sm text-gray-800" data-testid="merge.managers.none">
+          <p className="text-sm text-gray-600" data-testid="merge.managers.none">
             {t('merge.managers.none')}
           </p>
         ) : (
-          <ManagerRows
+          <ManagerTable
             items={managers.value.managers.map((manager) => ({
               org,
               manager,
@@ -230,13 +296,9 @@ export function MergeManagersSection({
           />
         ))}
       {managers.kind === 'ready' && managers.value.cut && (
-        <p className="text-xs text-gray-700">{t('merge.managers.cut')}</p>
+        <p className="text-xs text-gray-500">{t('merge.managers.cut')}</p>
       )}
-      {managers.kind === 'ready' && managers.value.canManage && (
-        <p className="text-sm text-gray-800" data-testid="merge.managers.you">
-          {t('merge.managers.you')}
-        </p>
-      )}
+      {failed !== null && <ChangeFailed failure={failed} testId="merge.managers.action_failed" />}
       {admin ? (
         free.length > 0 && (
           <ManagerForm
@@ -248,11 +310,11 @@ export function MergeManagersSection({
           />
         )
       ) : (
-        <p className="text-sm text-gray-700" data-testid="merge.managers.read_only">
+        // the read-only note, one quiet line
+        <p className="text-xs text-gray-500" data-testid="merge.managers.read_only">
           {t('merge.managers.read_only')}
         </p>
       )}
-      {failed !== null && <ChangeFailed failure={failed} testId="merge.managers.action_failed" />}
     </section>
   );
 }

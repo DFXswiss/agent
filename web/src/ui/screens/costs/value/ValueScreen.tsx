@@ -12,6 +12,7 @@
 import '../../../../core/i18n/lazy/value';
 import { Link, useParams } from 'react-router-dom';
 import { Disclosure } from '../../../calm/Disclosure';
+import { Info, InfoRow } from '../../../calm/Info';
 import { Overview, OverviewList } from '../../../calm/Overview';
 import { useI18n } from '../../../i18n';
 import { costsPath, LINK, MODELS_SHOWN, PeriodBar, ReadState, usePersonName } from '../parts';
@@ -38,9 +39,10 @@ import { useValueRead, useValueView, valuePath, viewSearch } from './useValue';
 /** The rows of each list on the overview (as the costs overview: five keep the page within its height, C2). */
 export const OVERVIEW_ROWS = 5;
 
-/** The frame of the costs pages (`MAIN`) with the gap of the phone at 12 px, from `md` 16 px, and the wide page from
- *  `lg` (written out: two gap classes on one element would leave the order of the stylesheet to decide). */
-export const PHONE_MAIN = 'mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-3 p-4 md:gap-4 lg:max-w-7xl';
+/** The page container (`PAGE` of `calm/Page.tsx`: the whole content column, the same inset) with the gap of the phone
+ *  at 12 px instead of 16 px (written out: two gap classes on one element would leave the order of the stylesheet to
+ *  decide). */
+export const PHONE_MAIN = 'flex w-full min-w-0 flex-col gap-3 p-4 md:gap-6 md:p-6 md:pb-8 lg:px-8';
 
 export function ValueScreen() {
   const { org } = useParams() as { org: string };
@@ -59,13 +61,21 @@ export function ValueScreen() {
     <main className={PHONE_MAIN} data-testid="value.page">
       <div className="flex min-w-0 flex-col gap-3 md:gap-4 lg:flex-row lg:items-end lg:justify-between">
         <header className="flex min-w-0 flex-col gap-1">
-          <h1 className="text-2xl font-semibold" data-testid="value.title">
-            {t('value.title')}
-          </h1>
-          <p className="text-sm text-gray-700">{t('value.intro')}</p>
+          <InfoRow
+            info={
+              <Info topic={t('value.title')} testId="value.info">
+                {t('value.intro')}
+              </Info>
+            }
+          >
+            <h1 className="text-[26px] leading-8 font-bold tracking-tight" data-testid="value.title">
+              {t('value.title')}
+            </h1>
+          </InfoRow>
           <NotCharged />
         </header>
-        <PeriodBar state={period} bucket={answer?.bucket ?? null} refused={read.refused} />
+        {/* the course of this page is closed until asked for: Hour or Day stands beside the period */}
+        <PeriodBar state={period} bucket={answer?.bucket ?? null} refused={read.refused} withBucket />
       </div>
       <ViewSwitch view={view} setView={setView} />
       <ReadState read={read} asked={period.query !== null} area="value" />

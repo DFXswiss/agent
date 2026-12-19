@@ -21,7 +21,7 @@ function Toast({ notice }: { readonly notice: CredentialRotationNotice }) {
   }, [app, notice.id]);
   return (
     <li
-      className="flex max-w-full items-center gap-3 rounded bg-gray-900 px-4 py-2 text-white shadow"
+      className="flex max-w-full items-center gap-4 rounded bg-gray-900 px-4 py-2 text-white shadow"
       data-testid="credential-rotation.item"
     >
       <span data-status={result.status}>

@@ -86,14 +86,22 @@ export function menuItems(visible: readonly NavEntry[], categories: readonly Nav
   return ordered(items);
 }
 
-/** The category whose page `pathname` is, with its visible pages, or null (a top-level page, or none). */
+/** Whether `pathname` is a page that belongs to `category` without being one of its tabs (`NavCategory.also`). */
+export function inCategory(category: NavCategory, pathname: string): boolean {
+  return (category.also ?? []).some((path) => matchPath({ path, end: true }, pathname) !== null);
+}
+
+/** The category whose page `pathname` is, with its visible pages, or null (a top-level page, or none); a page that
+ *  belongs to a category without being its tab (`NavCategory.also`) has that category, with no page current. */
 export function currentCategory(
   visible: readonly NavEntry[],
   pathname: string,
   categories: readonly NavCategory[] = CATEGORIES,
 ): { readonly category: NavCategory; readonly pages: readonly NavEntry[] } | null {
   const page = visible.find((entry) => entry.category !== undefined && isCurrent(entry, pathname));
-  const category = categories.find((item) => item.id === page?.category);
+  const category =
+    categories.find((item) => item.id === page?.category) ??
+    (page === undefined ? categories.find((item) => inCategory(item, pathname)) : undefined);
   if (category === undefined) return null;
   return { category, pages: visible.filter((entry) => entry.category === category.id) };
 }

@@ -26,6 +26,7 @@ import pytest
 
 from agent_hub.boards import view
 from agent_hub.workflows import jobs, store
+from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import Desk
 from tests.platform.hub.workflows.support import (
@@ -355,7 +356,7 @@ def test_a_step_of_the_job_waits_for_a_change_of_the_configuration(desk: Desk, o
         connection.execute("UPDATE hub.workflow_status SET move_to = %s WHERE id = %s", (c, a))
         worker = threading.Thread(target=lambda: moved.append(jobs.moves(_context(desk))))
         worker.start()
-        worker.join(timeout=1.0)
+        until_waiting(desk.hub.pool, what="the step")  # not a fixed sleep (`lock_waits`)
         assert worker.is_alive()  # the step waits for the change
     worker.join(timeout=10.0)
     assert not worker.is_alive()
@@ -377,7 +378,7 @@ def test_a_step_moves_nothing_where_the_change_it_waited_for_left_nothing_to_do(
         connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (store.CONFIG_LOCK, desk.org))
         worker = threading.Thread(target=lambda: moved.append(jobs.moves(_context(desk))))
         worker.start()
-        worker.join(timeout=1.0)
+        until_waiting(desk.hub.pool, what="the step")  # not a fixed sleep (`lock_waits`)
         assert worker.is_alive()
         connection.execute(
             "UPDATE hub.workflow_status SET archived_at = NULL, archived_by = NULL, move_to = NULL WHERE id = %s", (a,)

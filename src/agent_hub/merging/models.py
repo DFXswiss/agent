@@ -1,5 +1,5 @@
-"""The request bodies of merge grants, merge requests and the merge freeze (ADR-1660), strict like their contracts: an
-unknown field or value is `400 request_invalid`."""
+"""The request bodies of merge grants, merge requests, merge managers and the merge freeze (ADR-1660), strict like
+their contracts: an unknown field or value is `400 request_invalid`."""
 
 from __future__ import annotations
 
@@ -34,6 +34,13 @@ class MergeRequestBody(BaseModel):
     base: Branch
     head_sha: Sha
     idempotency_key: Key
+
+
+class ManagerRequest(BaseModel):
+    """Body of `POST /v1/orgs/{org}/merge-managers` (owner decision of 2026-12-18)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    person_id: Uuid7
 
 
 class FreezeRequest(BaseModel):

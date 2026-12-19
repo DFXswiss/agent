@@ -59,7 +59,9 @@ function shell(path: string, options: { signedIn?: boolean; locale?: Locale } = 
     { initialEntries: [path] },
   );
   render(
-    <AppEnvProvider value={{ app: appStandIn({ store }), credentials: {} as never, origin: 'https://hub.example' }}>
+    <AppEnvProvider
+      value={{ app: appStandIn({ store, userId: null }), credentials: {} as never, origin: 'https://hub.example' }}
+    >
       <I18nProvider value={createI18n(options.locale ?? 'en')}>
         <RouterProvider router={router} />
       </I18nProvider>
@@ -74,28 +76,28 @@ describe('the category "AI subscriptions"', () => {
       {
         id: 'subscriptions',
         to: '/subscriptions',
-        labelKey: 'shell.page.subscriptions',
+        labelKey: 'shell.tab.subscriptions',
         category: 'ai',
         hidden: signedOut,
       },
       {
         id: 'subscriptions-usage',
         to: '/subscriptions/usage',
-        labelKey: 'shell.page.usage',
+        labelKey: 'shell.tab.usage',
         category: 'ai',
         hidden: signedOut,
       },
       {
         id: 'subscriptions-manage',
         to: '/subscriptions/manage',
-        labelKey: 'shell.page.manage',
+        labelKey: 'shell.tab.manage',
         category: 'ai',
         hidden: signedOut,
       },
       {
         id: 'subscriptions-access',
         to: '/subscriptions/access',
-        labelKey: 'shell.page.access',
+        labelKey: 'shell.tab.access',
         category: 'ai',
         hidden: signedOut,
       },
@@ -159,11 +161,11 @@ describe('the category "AI subscriptions"', () => {
         .getAllByRole('link')
         .map((link) => [link.textContent, link.getAttribute('href')]),
     ).toEqual([
-      // one name for the page: its navigation entry says what its heading says (ADR-796)
-      ['My subscriptions', '/subscriptions'],
-      ['Who used how much', '/subscriptions/usage'],
-      ['Manage subscriptions', '/subscriptions/manage'],
-      ['Model access', '/subscriptions/access'],
+      // the tabs in the prototype's words; each page keeps its heading
+      ['Overview', '/subscriptions'],
+      ['Usage', '/subscriptions/usage'],
+      ['Manage', '/subscriptions/manage'],
+      ['Access', '/subscriptions/access'],
     ]);
     expect(within(sub).getByTestId('shell.subnav.subscriptions-usage')).toHaveAttribute('aria-current', 'page');
     expect(within(sub).getByTestId('shell.subnav.subscriptions')).not.toHaveAttribute('aria-current');
@@ -201,7 +203,9 @@ describe('the category "AI subscriptions"', () => {
       initialEntries: ['/x'],
     });
     render(
-      <AppEnvProvider value={{ app: appStandIn({ store }), credentials: {} as never, origin: 'https://hub.example' }}>
+      <AppEnvProvider
+        value={{ app: appStandIn({ store, userId: null }), credentials: {} as never, origin: 'https://hub.example' }}
+      >
         <I18nProvider value={createI18n('en')}>
           <RouterProvider router={router} />
         </I18nProvider>
@@ -227,7 +231,9 @@ describe('the category "AI subscriptions"', () => {
     ];
     const router = createMemoryRouter([{ path: '/x', element: <Nav entries={list} /> }], { initialEntries: ['/x'] });
     render(
-      <AppEnvProvider value={{ app: appStandIn({ store }), credentials: {} as never, origin: 'https://hub.example' }}>
+      <AppEnvProvider
+        value={{ app: appStandIn({ store, userId: null }), credentials: {} as never, origin: 'https://hub.example' }}
+      >
         <I18nProvider value={createI18n('en')}>
           <RouterProvider router={router} />
         </I18nProvider>
@@ -253,7 +259,9 @@ describe('the category "AI subscriptions"', () => {
     ];
     const router = createMemoryRouter([{ path: '/x', element: <Nav entries={list} /> }], { initialEntries: ['/x'] });
     render(
-      <AppEnvProvider value={{ app: appStandIn({ store }), credentials: {} as never, origin: 'https://hub.example' }}>
+      <AppEnvProvider
+        value={{ app: appStandIn({ store, userId: null }), credentials: {} as never, origin: 'https://hub.example' }}
+      >
         <I18nProvider value={createI18n('en')}>
           <RouterProvider router={router} />
         </I18nProvider>
@@ -285,7 +293,7 @@ describe('the category "AI subscriptions"', () => {
   it('shows the German label "KI-Abos"', () => {
     shell('/subscriptions', { locale: 'de' });
     expect(screen.getByTestId('shell.nav.ai')).toHaveTextContent('KI-Abos');
-    expect(screen.getByTestId('shell.subnav.subscriptions')).toHaveTextContent('Meine Abos');
+    expect(screen.getByTestId('shell.subnav.subscriptions')).toHaveTextContent('Übersicht');
     fireEvent.click(screen.getByTestId('shell.bottom.more'));
     expect(screen.getByTestId('shell.more.ai')).toHaveTextContent('KI-Abos');
   });

@@ -82,5 +82,7 @@
   "text.monitor.wake_cap": "The monitor of task “{task}” was paused: too many wake-ups within one hour",
   "text.monitor.cost_cap": "The monitor of task “{task}” was paused: the daily cost cap is reached",
   "text.monitor.recovered": "The monitor of task “{task}” runs again",
-  "text.monitor.unknown": "The monitor of task “{task}” reports"
+  "text.monitor.unknown": "The monitor of task “{task}” reports",
+  "col.text": "Notification",
+  "col.when": "When"
 }

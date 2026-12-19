@@ -30,6 +30,7 @@ from tests.platform.hub.agents.support import (
 )
 from tests.platform.hub.auth.authenticator import FakeBrowser, Session, seed_invite
 from tests.platform.hub.conftest import HubHarness, uuid7
+from tests.platform.hub.lock_waits import until_waiting
 
 NO_CONTRACT = {"contract": False}
 
@@ -407,7 +408,7 @@ def test_concurrent_confirmations_of_one_user_leave_both_orchestrators(
         waiting = threading.Thread(target=other)
         waiting.start()
         assert holding.wait(5)
-        waiting.join(0.5)
+        until_waiting(hub.pool, what="the second confirmation")  # not a fixed sleep (`lock_waits`)
         assert waiting.is_alive()  # blocked on the user's lock until the first transaction commits
     waiting.join(10)
     assert not waiting.is_alive()

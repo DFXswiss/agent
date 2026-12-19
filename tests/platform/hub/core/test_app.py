@@ -20,6 +20,7 @@ from starlette.websockets import WebSocketDisconnect
 from agent_core.signing import b64url_encode, format_time, request_text, sha256_hex
 from agent_hub.app import collect_routes, create_app
 from agent_hub.config import HubConfig
+from agent_hub.db.pool import GENERAL_POOL_MAX, HubPool
 from agent_hub.features import MERGE_EXECUTOR, Switches
 from agent_hub.http.context import CurrentPrincipal
 from agent_hub.http.routing import HubRouter
@@ -102,11 +103,17 @@ def test_lifespan_opens_and_closes_its_own_pool(hub_config: HubConfig, clock: Fi
     with TestClient(app, base_url=hub_config.public.origin) as client:
         assert client.get("/v1/health").status_code == 200
         pool = app.state.hub.pool
+        # ADR-1191: the served hub lends every borrower but the device calls a pool of its own (`db.pool.HubPool`)
+        general = pool.general
+        assert isinstance(general, HubPool)
+        assert general.max_size == GENERAL_POOL_MAX
+        assert not general.closed
         deadline = time.monotonic() + 30
         while not ran and time.monotonic() < deadline:
             time.sleep(0.01)
     assert ran == ["ran"]
     assert pool.closed
+    assert general.closed
 
 
 @pytest.mark.parametrize("on", [True, False])

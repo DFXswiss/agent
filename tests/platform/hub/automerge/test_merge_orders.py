@@ -34,6 +34,8 @@ from tests.platform.hub.automerge.test_decision import (
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
 from tests.platform.hub.contexts.test_pr_watch import scene
 from tests.platform.hub.kept import history
+from tests.platform.hub.merging.test_merge_requests import _beside_a_change as beside_a_change
+from tests.platform.hub.merging.test_merge_requests import _while_held as while_held
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import audit_rows
 
@@ -246,6 +248,46 @@ def test_only_an_admin_sets_and_ends_an_order_and_never_a_session(checkpoints: C
     )
     desk.execute("UPDATE hub.wg SET archived_seq = 1 WHERE id = %s", scene_.wg)
     assert order(checkpoints, person_id=person, repo="invented-org/archived")[0] == 403
+
+
+def test_the_end_of_an_ended_order_takes_no_row_lock(checkpoints: Checkpoints) -> None:
+    """ADR-1191 section 4 (violation V22): the end of an ended order took its row `FOR UPDATE` before it found nothing
+    to change - a write transaction with a durable commit of a row lock alone. It is answered from a read: it answers
+    while another transaction holds the row, and writes no audit row of its own."""
+    scene_, desk = checkpoints.scene, checkpoints.outbox.desk
+    status, made = order(checkpoints, person_id=scene_.writer.id, repo=REPO)
+    assert status == 200, made
+    status, ended = end(checkpoints, made["id"])
+    assert status == 200, ended
+    [(audits,)] = desk.rows("SELECT count(*) FROM hub.audit")
+    repeated = while_held(
+        checkpoints,
+        "SELECT 1 FROM hub.auto_merge_order WHERE id = %s FOR UPDATE",
+        (made["id"],),
+        lambda: end(checkpoints, made["id"]),
+    )
+    assert repeated == (200, ended)
+    # the guard's rows of unchanged repeats (`agent_hub.http.writelog`, windowed) alone, no end of an order
+    added = desk.rows("SELECT action FROM hub.audit ORDER BY seq OFFSET %s", audits)
+    assert {row[0] for row in added} <= {"request.write"}, added
+    assert len(audit_rows(desk, orders.AUDIT_END)) == 1
+
+
+def test_an_order_ended_between_the_read_and_the_lock_stays_as_it_was_ended(checkpoints: Checkpoints) -> None:
+    """ADR-1191 section 4: an order to end is locked and read again; one another transaction ended between the two
+    reads is waited for and kept as that transaction ended it - the request answers it unchanged and audits nothing."""
+    scene_, desk = checkpoints.scene, checkpoints.outbox.desk
+    status, made = order(checkpoints, person_id=scene_.writer.id, repo=REPO)
+    assert status == 200, made
+    now = checkpoints.outbox.hub.clock()
+    status, answer = beside_a_change(
+        checkpoints,
+        "UPDATE hub.auto_merge_order SET ended_by = %s, ended_at = %s WHERE id = %s",
+        (scene_.writer.id, now, made["id"]),
+        lambda: end(checkpoints, made["id"]),
+    )
+    assert (status, answer["ended_by"]) == (200, scene_.writer.id)  # the other transaction's end, kept
+    assert audit_rows(desk, orders.AUDIT_END) == []
 
 
 def test_the_list_is_bounded_every_open_order_and_the_newest_ended_ones(checkpoints: Checkpoints) -> None:

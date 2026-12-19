@@ -40,5 +40,7 @@
   "history.older": "{count} older versions – show",
   "history.newer": "{count} newer versions – show",
   "history.newest": "Jump to the newest version",
-  "diff.none": "No lines changed."
+  "diff.none": "No lines changed.",
+  "entries": "Entries",
+  "item.actions": "Entry"
 }

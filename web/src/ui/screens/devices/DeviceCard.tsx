@@ -15,19 +15,22 @@
 // (`cardNeedsAttention`, host signals only: 08-monitoring.md section 1.2); the measured values name their source (the
 // host, measured by its runner) and the macOS memory pressure and the host's swap as not measured (`NotMeasured`, no
 // runner reports them); the name, the states and warnings, the workgroups, the drill-downs and the controls stay in
-// sight. The admin's controls stand on the card; controls the user's verified rights do not allow are not rendered.
+// sight. In the DFX Work design the presence is the ring with its word (online, limited, offline), the kind a quiet
+// word, the workgroups one quiet line, and the admin's controls the card's row menu at its top right; controls the
+// user's verified rights do not allow are not rendered.
 import '../../../core/i18n/lazy/devices';
 import '../../../core/i18n/lazy/device-card';
 import { deviceSection } from '../../../core/calm/collapse';
-import { formatEventTime, localTimeZone } from '../../../core/i18n';
 import { type MonitoredDevice, netRates } from '../../../core/monitoring/overview';
 import { capacityDetails, type DeviceRow, type HubDevice, runnerBelow } from '../../../core/org/devices';
 import { Disclosure } from '../../calm/Disclosure';
 import { useNow } from '../../countdown/useNow';
 import { useI18n } from '../../i18n';
 import type { RowAttributes } from '../../lists/WindowedList';
-import { Chips } from '../members/Chips';
-import { BUTTON } from '../members/ActionDialog';
+import { RowMenu, type RowMenuItem } from '../../calm/RowMenu';
+import { StateLabel } from '../../calm/StateLabel';
+import { TimeSentence } from '../../calm/TimeSentence';
+import type { Tone } from '../../calm/tone';
 import { Age, Toggle } from '../monitoring/parts';
 import { Charts, Reachable, useTree } from '../monitoring/rows';
 import { vmsKey } from '../monitoring/tree';
@@ -36,6 +39,7 @@ import { Bar, CapacityBars, CapacityLow } from './Capacity';
 import { deviceName } from './parts';
 
 export type Open =
+  | { readonly kind: 'add' }
   | { readonly kind: 'assign' }
   | { readonly kind: 'to-wg'; readonly row: DeviceRow }
   | { readonly kind: 'rename'; readonly row: DeviceRow }
@@ -52,6 +56,9 @@ export interface CardContext {
   readonly toOrg: boolean;
   readonly names: ReadonlyMap<string, string>;
   readonly onOpen: (open: Open) => void;
+  /** The card is the device's detail (the dialog the device table opens, titled by the device's name): no name line of
+   *  its own; its actions are the same menu as the table's row. */
+  readonly detail?: boolean;
 }
 
 /** The card of a device as a row of the page's windowed list (its VMs follow it while it is open). */
@@ -78,7 +85,7 @@ function CapacityDetails({ hub, diskBar }: { readonly hub: HubDevice; readonly d
   const details = capacityDetails(hub, diskBar);
   if (details.length === 0) return null;
   return (
-    <ul className="flex flex-wrap gap-x-3 text-sm text-gray-700" data-testid="devices.item.details">
+    <ul className="flex flex-wrap gap-x-4 text-sm text-gray-700" data-testid="devices.item.details">
       {details.map(([field, value]) => {
         const text =
           (field === 'sessions_per_vm' || field === 'vms_max') && value === 0
@@ -156,7 +163,7 @@ function Facts({ card, pool }: { readonly card: CardRow; readonly pool: number }
   if (uptime !== null) items.push(['uptime', t('device-card.uptime', { value: units.duration(uptime) }), true]);
   items.push(['pool', t('device-card.pool', { count: pool }), false]);
   return (
-    <ul className="flex flex-wrap gap-x-3 text-sm text-gray-700 tabular-nums" data-testid="devices.item.facts">
+    <ul className="flex flex-wrap gap-x-4 text-sm text-gray-700 tabular-nums" data-testid="devices.item.facts">
       {items.map(([field, text, sampled]) => (
         <li
           key={field}
@@ -175,7 +182,7 @@ function Facts({ card, pool }: { readonly card: CardRow; readonly pool: number }
 function NotMeasured() {
   const { t } = useI18n();
   return (
-    <ul className="flex flex-wrap gap-x-3 text-sm text-gray-600" data-testid="devices.item.not-measured">
+    <ul className="flex flex-wrap gap-x-4 text-sm text-gray-600" data-testid="devices.item.not-measured">
       <li data-testid="devices.item.pressure" data-measured="false">
         {t('device-card.host.pressure')}
       </li>
@@ -193,16 +200,17 @@ function RunnerBelow({ hub }: { readonly hub: HubDevice }) {
   const below = runnerBelow(hub);
   if (below === null) return null;
   return (
-    <span
-      className="rounded bg-red-100 px-2 text-sm text-red-900"
-      data-testid="devices.item.runner-below"
-      data-running={below.running ?? ''}
-      data-expected={below.expected}
-    >
-      {below.running === null
-        ? t('device-card.runner-below.unknown', { expected: String(below.expected) })
-        : t('device-card.runner-below', { running: String(below.running), expected: String(below.expected) })}
-    </span>
+    <StateLabel
+      label={
+        below.running === null
+          ? t('device-card.runner-below.unknown', { expected: String(below.expected) })
+          : t('device-card.runner-below', { running: String(below.running), expected: String(below.expected) })
+      }
+      tone="bad"
+      wrap
+      testId="devices.item.runner-below"
+      data={{ 'data-running': String(below.running ?? ''), 'data-expected': String(below.expected) }}
+    />
   );
 }
 
@@ -225,8 +233,8 @@ export function cardNeedsAttention(card: CardRow): boolean {
 /** The card of one device (module comment). */
 export function DeviceCard({ card }: { readonly card: CardRow }) {
   const { row, context, monitored } = card;
-  const { admin, toOrg, names, onOpen } = context;
-  const { t, locale } = useI18n();
+  const { names } = context;
+  const { t } = useI18n();
   const { flip } = useTree();
   const now = useNow(false);
   const name = deviceName(t, row);
@@ -235,48 +243,62 @@ export function DeviceCard({ card }: { readonly card: CardRow }) {
   const state = monitored?.latest?.state ?? null;
   // the capacity the measured values show: the hub's device list, else the overview's; none without either
   const capacity = hub?.capacity ?? monitored?.capacity ?? null;
+  const presence = devicePresence(hub);
+  const items = deviceActions(t, row, context);
+  const wgs = row.explicit.map(wgName);
   return (
     <>
-      <div className="flex flex-wrap items-center gap-2">
-        <h2 className="font-medium" data-testid="devices.item.name">
-          {name}
-        </h2>
-        <span className="rounded bg-gray-100 px-2 text-sm" data-testid="devices.item.kind">
-          {t(`devices.kind.${row.kind}`)}
-        </span>
-        <span className="text-sm" data-testid="devices.item.online" data-online={String(hub?.online ?? false)}>
-          {hub === null ? t('devices.presence.unknown') : hub.online ? t('devices.online') : t('devices.offline')}
-        </span>
-        {monitored !== null && (
-          <Reachable sample={monitored} prefix="devices.item" onlyUnreachable stale={card.stale} />
-        )}
-        {state === 'sync_fatal' && (
-          // a value of the sample: greyed with it while it is stale
-          <span
-            className={`rounded px-2 text-sm ${card.stale ? 'bg-gray-100 text-gray-600' : 'bg-red-100 text-red-900'}`}
-            data-testid="devices.item.state"
-            data-state={state}
-          >
-            {t('device-card.sync-fatal')}
+      <div className="flex min-w-0 items-start gap-2">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1">
+          {context.detail !== true && (
+            <h2 className="min-w-0 font-semibold [overflow-wrap:anywhere]" data-testid="devices.item.name">
+              {name}
+            </h2>
+          )}
+          <StateLabel
+            label={t(`devices.presence.${presence}`)}
+            tone={PRESENCE_TONE[presence]}
+            code={presence}
+            testId="devices.item.online"
+            data={{ 'data-online': String(hub?.online ?? false) }}
+          />
+          <span className="text-sm text-gray-600" data-testid="devices.item.kind">
+            {t(`devices.kind.${row.kind}`)}
           </span>
-        )}
-        {hub !== null && <CapacityLow hub={hub} />}
-        {row.decertified && (
-          <span className="rounded bg-red-100 px-2 text-sm text-red-900" data-testid="devices.item.decertified">
-            {t('devices.decertified')}
-          </span>
-        )}
-        {hub !== null && <RunnerBelow hub={hub} />}
+          {monitored !== null && (
+            <Reachable sample={monitored} prefix="devices.item" onlyUnreachable stale={card.stale} />
+          )}
+          {state === 'sync_fatal' && (
+            // a value of the sample: its ring greyed with it while it is stale
+            <StateLabel
+              label={t('device-card.sync-fatal')}
+              tone={card.stale ? 'neutral' : 'bad'}
+              code={state}
+              testId="devices.item.state"
+            />
+          )}
+          {hub !== null && <CapacityLow hub={hub} />}
+          {row.decertified && (
+            <StateLabel label={t('devices.decertified')} tone="bad" testId="devices.item.decertified" />
+          )}
+          {hub !== null && <RunnerBelow hub={hub} />}
+        </div>
+        {items.length > 0 && <RowMenu name={name} items={items} testId="devices.item.menu" />}
       </div>
       {(hub !== null || monitored !== null) && (
-        <div className="flex flex-wrap items-center gap-3 text-sm text-gray-700">
+        <div className="flex flex-wrap items-center gap-4 text-sm text-gray-700">
           {hub !== null && (
             <span data-testid="devices.item.last-seen">
-              {hub.last_seen_at === null
-                ? t('devices.never-seen')
-                : t('devices.last-seen', {
-                    time: formatEventTime(Date.parse(hub.last_seen_at), { locale, timeZone: localTimeZone(), now }),
-                  })}
+              {hub.last_seen_at === null ? (
+                t('devices.never-seen')
+              ) : (
+                <TimeSentence
+                  text={(time) => t('devices.last-seen', { time })}
+                  at={Date.parse(hub.last_seen_at)}
+                  now={now}
+                  testId="devices.item.last-seen.time"
+                />
+              )}
             </span>
           )}
           {hub !== null && (
@@ -307,39 +329,13 @@ export function DeviceCard({ card }: { readonly card: CardRow }) {
           </div>
         </Disclosure>
       )}
-      <Chips
-        items={row.explicit}
-        wgOf={sameWg}
-        testId="devices.item.wgs"
-        label={t('devices.workgroups')}
-        more="devices.wgs.more"
-        {...(row.workgroups.length === 0 && {
-          empty: <li className="text-gray-600">{t('devices.no-workgroups')}</li>,
-        })}
-        {...(row.org && {
-          lead: (
-            <li className="rounded border border-gray-200 px-2 font-medium" data-testid="devices.item.org">
-              {t('devices.whole-org')}
-            </li>
-          ),
-        })}
-        render={(wg) => (
-          <>
-            <span>{wgName(wg)}</span>
-            {admin && (
-              <button
-                type="button"
-                className="min-h-11 min-w-11 underline"
-                onClick={() => onOpen({ kind: 'unassign', row, wg })}
-                aria-label={t('devices.unassign.label', { name, wg: wgName(wg) })}
-                data-testid="devices.item.unassign"
-              >
-                ×
-              </button>
-            )}
-          </>
-        )}
-      />
+      <p className="min-w-0 text-sm text-gray-600 [overflow-wrap:anywhere]" data-testid="devices.item.wgs">
+        <span className="sr-only">{`${t('devices.workgroups')}: `}</span>
+        {row.org && <span data-testid="devices.item.org">{t('devices.whole-org')}</span>}
+        {row.org && wgs.length > 0 && ', '}
+        {wgs.length > 0 && <span data-testid="devices.item.wg-names">{wgs.join(', ')}</span>}
+        {!row.org && wgs.length === 0 && t('devices.no-workgroups')}
+      </p>
       {card.count !== null && (
         <div className="flex flex-wrap gap-2">
           <Toggle open={card.open} onToggle={() => flip(vmsKey(row.id))} testId="devices.item.vms-toggle">
@@ -348,68 +344,92 @@ export function DeviceCard({ card }: { readonly card: CardRow }) {
           <Charts kind="device" id={row.id} open={card.charts} />
         </div>
       )}
-      {admin && (
-        <div className="flex flex-wrap gap-2">
-          {row.kind === 'org' && !row.org && (
-            <button
-              type="button"
-              className={BUTTON}
-              onClick={() => onOpen({ kind: 'to-wg', row })}
-              data-testid="devices.item.to-wg"
-            >
-              {t('devices.to-wg.open')}
-            </button>
-          )}
-          {!row.org && toOrg && !row.decertified && (
-            <button
-              type="button"
-              className={BUTTON}
-              onClick={() => onOpen({ kind: 'assign-org', row })}
-              data-testid="devices.item.assign-org"
-            >
-              {t('devices.assign-org.open')}
-            </button>
-          )}
-          {/* a device that joined by itself would join again (ADR-471): "Unpair" keeps it out */}
-          {row.org && !row.selfJoined && (
-            <button
-              type="button"
-              className={BUTTON}
-              onClick={() => onOpen({ kind: 'unassign-org', row })}
-              data-testid="devices.unassign-org"
-            >
-              {t('devices.unassign-org.open')}
-            </button>
-          )}
-          <button
-            type="button"
-            className={BUTTON}
-            onClick={() => onOpen({ kind: 'rename', row })}
-            data-testid="devices.item.rename"
-          >
-            {t('devices.rename.open')}
-          </button>
-          <button
-            type="button"
-            className={BUTTON}
-            onClick={() => onOpen({ kind: 'unpair', row })}
-            data-testid="devices.item.unpair"
-          >
-            {t('devices.unpair.open')}
-          </button>
-        </div>
-      )}
     </>
   );
 }
 
-const sameWg = (wg: string) => wg;
+type T = (key: string, params?: Record<string, string>) => string;
+
+/** The admin's actions on a device (its row menu): assign to a workgroup or the organization, rename, and the
+ *  destructive ones - remove from the organization or a workgroup, unpair. None for a member who is no admin. */
+export function deviceActions(t: T, row: DeviceRow, context: CardContext): RowMenuItem[] {
+  const { admin, toOrg, names, onOpen } = context;
+  const wgName = (wg: string) => names.get(wg) ?? t('devices.wg.unnamed');
+  const items: RowMenuItem[] = [];
+  if (admin) {
+    if (row.kind === 'org' && !row.org)
+      items.push({
+        id: 'to-wg',
+        label: t('devices.to-wg.open'),
+        onSelect: () => onOpen({ kind: 'to-wg', row }),
+        testId: 'devices.item.to-wg',
+      });
+    if (!row.org && toOrg && !row.decertified)
+      items.push({
+        id: 'assign-org',
+        label: t('devices.assign-org.open'),
+        onSelect: () => onOpen({ kind: 'assign-org', row }),
+        testId: 'devices.item.assign-org',
+      });
+    items.push({
+      id: 'rename',
+      label: t('devices.rename.open'),
+      onSelect: () => onOpen({ kind: 'rename', row }),
+      testId: 'devices.item.rename',
+    });
+    // a device that joined by itself would join again (ADR-471): "Unpair" keeps it out
+    if (row.org && !row.selfJoined)
+      items.push({
+        id: 'unassign-org',
+        label: t('devices.unassign-org.open'),
+        onSelect: () => onOpen({ kind: 'unassign-org', row }),
+        danger: true,
+        testId: 'devices.unassign-org',
+      });
+    for (const wg of row.explicit)
+      items.push({
+        id: `unassign-${wg}`,
+        label: t('devices.unassign.item', { wg: wgName(wg) }),
+        onSelect: () => onOpen({ kind: 'unassign', row, wg }),
+        danger: true,
+        testId: 'devices.item.unassign',
+      });
+    items.push({
+      id: 'unpair',
+      label: t('devices.unpair.open'),
+      onSelect: () => onOpen({ kind: 'unpair', row }),
+      danger: true,
+      testId: 'devices.item.unpair',
+    });
+  }
+  return items;
+}
+
+/** The presence of a device in the design's words (README of the prototype, `deviceRing`): online, limited (online
+ *  while the hub finds its capacity low), offline, or unknown before the hub's list is read. */
+export type Presence = 'online' | 'limited' | 'offline' | 'unknown';
+
+export function devicePresence(hub: HubDevice | null): Presence {
+  if (hub === null) return 'unknown';
+  if (!hub.online) return 'offline';
+  // the hub decides: limited only while it marks the capacity low (`capacity_low`), no threshold of the client's own
+  return hub.capacity_low ? 'limited' : 'online';
+}
+
+/** The ring of each presence: ok, wait, bad (the design's device rings), idle while unknown. */
+export const PRESENCE_TONE: Readonly<Record<Presence, Tone>> = {
+  online: 'good',
+  limited: 'warn',
+  offline: 'bad',
+  unknown: 'neutral',
+};
 
 /** The `<li>` of a card. */
 export const cardAttributes = (card: CardRow): RowAttributes => ({
-  className: 'flex flex-col gap-2 border-b border-gray-200 py-3',
+  className: 'flex flex-col gap-2 border-b border-gray-200 p-4 last:border-b-0',
   'data-testid': 'devices.item',
   'data-device': card.row.id,
   'data-assigned-org': String(card.row.org),
   'data-stale': String(card.stale),
+  'data-detail': String(card.context.detail === true),
 });

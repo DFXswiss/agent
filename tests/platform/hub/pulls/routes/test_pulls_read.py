@@ -587,9 +587,9 @@ def test_the_claim_triggers_name_the_working_roles(desk: Desk) -> None:
         for source in sources
         for found in re.findall(r"role (?:IN \(|= ANY \(ARRAY\[)([^)\]]*)", source)
     ]
-    # `core_pull_claimed_now`; the trigger's link branch (the task's lock), its close branch (locks and claims); the
-    # trigger's condition
-    assert sorted(lists) == sorted([WORKING_ROLES[1:]] * 4 + [WORKING_ROLES]), lists
+    # `core_pull_claimed_now`; the trigger's link branch (the task's lock), its close branch (whether the task has a
+    # working row, its locks and its claims, `20261219004512_task_close_triggers`); the trigger's condition
+    assert sorted(lists) == sorted([WORKING_ROLES[1:]] * 5 + [WORKING_ROLES]), lists
     assert WORKING_ROLES[0] == "created"
 
 

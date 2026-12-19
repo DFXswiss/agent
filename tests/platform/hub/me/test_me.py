@@ -28,7 +28,7 @@ NO_CONTRACT = {"contract": False}
 
 DEFAULT_FALLBACK = {"own_to_dfx": False, "operator_to_platform": True}
 DEFAULT_THEME = {"theme": "system"}
-"""The theme of a person who chose nothing, as a hub with work management switched on answers it (WM-04)."""
+"""The theme of a person who chose nothing, as the hub answers it with work management on or off (WM-04)."""
 WORK = {
     "work_notifications": {
         "assigned": True,
@@ -554,28 +554,25 @@ def test_a_row_written_by_the_previous_release_has_the_default_theme(
 
 
 @switched_off
-def test_switched_off_the_theme_is_refused_and_the_settings_are_as_before(
-    browser: FakeBrowser, client: SignedClient
-) -> None:
-    """ADR-906 section 12, invariants 10 and 11: while work management is off the field is refused like a field the
-    hub does not take, the settings and their audit row are those of before, and the stored value stays valid and
-    untouched."""
-    refused = client.put("/v1/me/settings", json={**PLAIN, "theme": "dark"})
-    assert (refused.status_code, refused.json()) == (
-        400,
-        {"error": "request_invalid", "detail": {"pointers": ["/theme"]}},
-    )
-    assert rows(browser.hub, "SELECT count(*) FROM hub.audit WHERE action = 'settings.put'") == [(0,)]
-    # a value stored while the switch was on (or by another environment's release) stays as it is
-    with browser.hub.pool.connection() as connection:
-        connection.execute("UPDATE hub.user_settings SET theme = 'dark'")
-    stored = {**PLAIN, "locale": "de", "fallback": DEFAULT_FALLBACK}
-    assert client.put("/v1/me/settings", json={**PLAIN, "locale": "de"}).json() == stored
+def test_switched_off_the_theme_is_still_read_and_stored(browser: FakeBrowser, client: SignedClient) -> None:
+    """Owner decision of 2026-12-18: the theme is no field of work management's switch - while `work_management` is
+    off, `GET /v1/me` answers the stored theme and `PUT /v1/me/settings` stores and audits it, as while it is on. The
+    other fields of work management stay behind the switch (`work_notifications` is neither answered nor taken)."""
+    assert client.get("/v1/me").json()["settings"] == {**PLAIN, "fallback": DEFAULT_FALLBACK, **DEFAULT_THEME}
+    stored = {**PLAIN, "fallback": DEFAULT_FALLBACK, "theme": "dark"}
+    assert client.put("/v1/me/settings", json={**PLAIN, "theme": "dark"}).json() == stored
     assert client.get("/v1/me").json()["settings"] == stored
-    assert rows(browser.hub, "SELECT detail FROM hub.audit WHERE action = 'settings.put'") == [
-        ({**PLAIN, "locale": "de", **DEFAULT_FALLBACK},)
-    ]
     assert rows(browser.hub, "SELECT theme FROM hub.user_settings") == [("dark",)]
+    # a body without the theme keeps it
+    kept = client.put("/v1/me/settings", json={**PLAIN, "locale": "de"}).json()
+    assert kept == {**stored, "locale": "de"}
+    assert rows(browser.hub, "SELECT detail FROM hub.audit WHERE action = 'settings.put' ORDER BY seq") == [
+        ({**PLAIN, **DEFAULT_FALLBACK, "theme": "dark"},),
+        ({**PLAIN, "locale": "de", **DEFAULT_FALLBACK, "theme": "dark"},),
+    ]
+    # the rest of work management stays behind the switch
+    refused = client.put("/v1/me/settings", json={**PLAIN, **WORK}, extensions=NO_CONTRACT)
+    assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid")
 
 
 # --- the model of the subagents (ADR-1032) ----------------------------------------------------------------------------

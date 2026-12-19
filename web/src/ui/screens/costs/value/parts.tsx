@@ -182,7 +182,7 @@ export function ValueCourse({ answer, view }: { readonly answer: ValueAnswer; re
   });
   const title = t(`value.course.${view}`, { per: t(`costs.bucket.per.${answer.bucket}`) });
   return (
-    <section className="flex min-w-0 flex-col gap-3" data-testid="value.course" data-bucket={answer.bucket}>
+    <section className="flex min-w-0 flex-col gap-4" data-testid="value.course" data-bucket={answer.bucket}>
       <Chart
         id={`value-${view}`}
         title={title}
@@ -254,7 +254,7 @@ function Share({ item, name }: { readonly item: ViewItem<ValuePerson | ValueMode
 export function TaskRow({ item }: RowProps<TaskItem>) {
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-4" data-testid="value.task.row">
-      <span className="flex min-w-0 flex-wrap items-center gap-x-3">
+      <span className="flex min-w-0 flex-wrap items-center gap-x-4">
         <TaskName task={item.row} org={item.org} />
         <span className="min-w-0 text-sm">
           <NameWithId name={item.responsible} id={item.row.responsibleId} testId="value.task.person" />
@@ -433,7 +433,7 @@ export function Assumptions({
   return (
     <ul
       aria-label={label}
-      className="flex min-w-0 list-disc flex-col gap-1 pl-5 text-sm text-gray-700"
+      className="flex min-w-0 list-disc flex-col gap-1 pl-6 text-sm text-gray-700"
       data-calm-list=""
       data-testid={testId}
     >

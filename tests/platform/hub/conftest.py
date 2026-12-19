@@ -17,6 +17,7 @@ import os
 import re
 import secrets
 import threading
+import time
 import uuid
 import warnings
 from collections import Counter
@@ -61,8 +62,9 @@ from agent_hub.features import Switches
 from agent_hub.http.writelog import UNAUDITED
 from agent_hub.models import access
 from agent_hub.registry import KEY_RESOLVERS, merge_mappings
+from tests.platform.conftest import hard_limit
 from tests.platform.contracts.harness import CONTRACTS, Contracts
-from tests.platform.hub import io_figures
+from tests.platform.hub import io_figures, statement_budget
 from tests.platform.hub.contract_checks import held
 
 with warnings.catch_warnings():
@@ -180,6 +182,23 @@ def waits_at_the_release(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 _IO_STARTED = pytest.StashKey["io_figures.Snapshot | None"]()
+_IO_DEADLINE = pytest.StashKey[float]()
+IO_TEARDOWN_SECONDS = io_figures.POLL_SECONDS + io_figures.SNAPSHOT_SECONDS + 10.0
+"""What the flush wait of a timing test's io figures leaves of its hard limit: the longest the wait runs past its end
+(one poll, `io_figures.SNAPSHOT_SECONDS`) and 10 s for the test's teardown."""
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_protocol(item: pytest.Item) -> Generator[None, None, None]:
+    """A test marked `timing` keeps when its hard limit (pytest-timeout, `hard_limit` of `tests/platform/conftest.py`)
+    ends, less `IO_TEARDOWN_SECONDS`: the flush wait of its io figures starts no new reading after it, so the wait never
+    lets the signal fire inside `pytest_runtest_makereport`, where it would end the run without the test's report (a
+    call that fails in the last `IO_TEARDOWN_SECONDS` still takes its one reading, of at most
+    `io_figures.SNAPSHOT_SECONDS`, as before this wait)."""
+    limit = hard_limit(item)
+    if limit > 0 and item.get_closest_marker("timing") is not None:
+        item.stash[_IO_DEADLINE] = time.monotonic() + limit - IO_TEARDOWN_SECONDS
+    yield
 
 
 @pytest.fixture(autouse=True)
@@ -194,13 +213,18 @@ def io_figures_of_a_timing_test(request: pytest.FixtureRequest) -> None:
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo[None]) -> Generator[None, Any, None]:
     """The report of a timing test's call carries the section `io figures` (pytest prints it with a failure), so a
-    slow call can be matched with a slow flush of the machine's disk."""
+    slow call can be matched with a slow flush of the machine's disk; for a failed call its end waits until the server's
+    backends flushed their counters (`io_figures.report`), within the time left before its hard limit
+    (`pytest_runtest_protocol` above)."""
     outcome = yield
     if call.when != "call" or _IO_STARTED not in item.stash:
         return
-    found = io_figures.report(item.stash[_IO_STARTED])
+    result = outcome.get_result()
+    deadline = item.stash.get(_IO_DEADLINE, None)
+    within = None if deadline is None else deadline - time.monotonic()
+    found = io_figures.report(item.stash[_IO_STARTED], failed=result.failed, within=within)
     if found is not None:
-        outcome.get_result().sections.append(("io figures", found))
+        result.sections.append(("io figures", found))
 
 
 @pytest.fixture(autouse=True)
@@ -213,6 +237,18 @@ def every_write_audited() -> Iterator[None]:
     added = unaudited_since(before)
     if added:
         pytest.fail(f"successful writes left no audit row of their own (ADR-063 section 1): {sorted(added)}")
+
+
+@pytest.fixture
+def slow_statements(request: pytest.FixtureRequest) -> statement_budget.SlowStatements:
+    """The collector of the running test (`statement_budget.Plugin`, registered by `tests/platform/conftest.py` for
+    every platform test: a hub statement over 100 ms in a test fails it), for a test of the timing machinery that
+    makes a statement slow on purpose and takes exactly that record (`SlowStatements.take`); refused in every other
+    test file (`statement_budget.TAKERS`)."""
+    item: pytest.Item = request.node
+    if not statement_budget.taker(item):
+        pytest.fail("slow_statements is only for the tests of the timing machinery (statement_budget.TAKERS)")
+    return item.stash[statement_budget.COLLECTOR]
 
 
 @pytest.fixture

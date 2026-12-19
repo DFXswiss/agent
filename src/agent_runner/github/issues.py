@@ -15,8 +15,17 @@
   gets a `note` as well (ask for a smaller `per_page`), since `next_page` goes on after them.
 - `github.get_issue`: `GET /repos/{r}/issues/{n}` and one page of `GET /repos/{r}/issues/{n}/comments` (oldest
   first; default 100 per page); `pull_request` tells that the number is a pull request, `comments_total` is GitHub's
-  comment count. The result stays within 200 KiB of body JSON: the newest comments of the page, then the body, then the
-  title are cut (`pulls.fit`).
+  comment count. The result stays within what a session reads in one answer (`pulls.RESULT_BUDGET`, 48 KiB of body
+  JSON): the body is cut first, to a part of at least one character that `body_next_offset` continues (not
+  `truncated`), then the newest comments of the page are left out (`truncated`) - the last one is cut instead, so a
+  page of one comment always shows it -, then the title (`pulls.fit`). On a page of several whose comments were left
+  out or cut the `note` (`comment_note`) names the first such comment and the page's last one by their number in the
+  issue, which is the `comments_page` of a page of one. A page of one comment (`comments_per_page` 1) answers
+  `comment_offset` and `comment_next_offset`: its text starts at `comment_offset` and a cut one goes on there (not
+  `truncated`), so a comment longer than an answer is read whole. A guest without `guest_features.READABLE` gets the
+  former order (comments before the body, the body cut with `truncated`) and no `comment_offset` (`pulls.readable`).
+  `body_offset` starts the body at that character; above 0 the answer continues the body only and reads no comments
+  (one GitHub request, `comments` empty, `comments_next_page` null).
 - `github.create_issue`: `POST /repos/{r}/issues {title, body?, labels?}` -> `{number, url, id}` (duplicates are held
   off by the dedupe tag of the registration: repo, sha256 of title and body).
 - `github.update_issue`: `GET /repos/{r}/issues/{n}` first - a number that belongs to a pull request takes `state`
@@ -42,7 +51,7 @@ from typing import Any
 
 from agent_runner.github import ops, pages
 from agent_runner.github.client import GitHubClient, GitHubError
-from agent_runner.github.pulls import MAX_TEXT, MAX_TITLE, comment_entry, cut, fit
+from agent_runner.github.pulls import MAX_TEXT, MAX_TITLE, comment_entry, cut, fit, follow, readable, window
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 
 STATES = frozenset({"open", "closed"})
@@ -57,6 +66,17 @@ FIT_NOTE = (
     "The page was too large for one result and its last issues were left out; ask for this page again with a "
     "smaller per_page to see them."
 )
+COMMENTS_NOTE = (
+    "The comments of this page were too large for one answer: from its comment {first} of the issue on they were cut "
+    "or left out. Read comments {first} to {last} one by one with comments_per_page 1 and comments_page {first} to "
+    "{last}; a long comment goes on with comment_offset."
+)
+"""The `note` of a page of `github.get_issue` whose comments were left out or cut (`comment_note`): GitHub numbers the
+pages by `comments_per_page`, so with a page of one the page number is the comment's number in the issue; the formal
+checks admit every such page (`pages.MAX_COMMENT_DEPTH`)."""
+WIDEST_PAGE = pages.MAX_COMMENT_DEPTH
+"""The highest comment number a page can name: `get_issue` fits the answer with the note at its widest before it names
+the real numbers, so the real note always fits."""
 SCAN_NOTE = (
     "Only the first {rows} entries of the list (issues and pull requests together) were read. To reach issues "
     "beyond them, filter by labels or state, or turn the order around with direction."
@@ -220,26 +240,77 @@ async def get_issue(ctx: OperationContext, client: GitHubClient) -> dict[str, An
     if isinstance(text, str):
         body, cut_body = cut(text, MAX_TEXT)
         truncated = truncated or cut_body
-    query = {"per_page": int(params.get("comments_per_page", 100)), "page": int(params.get("comments_page", 1))}
-    answer = await client.request("GET", f"/repos/{repo}/issues/{number}/comments", params=query)
+    offset = int(params.get("body_offset", 0))
+    per_page = int(params.get("comments_per_page", 100))
     comments: list[dict[str, Any]] = []
-    for item in pages.rows(answer):
-        made = comment_entry(item)
-        if made is None:
-            truncated = True
-            continue
-        comments.append(made[0])
-        truncated = truncated or made[1]
+    positions: list[int] = []  # the place of each kept comment on GitHub's page, malformed entries counted too
+    rows = 0
+    next_page: int | None = None
+    current = await readable(ctx)
+    # the last page an answer may name: by depth for a guest with `READABLE`, the former 1000 for an older one, whose
+    # contract refuses a `comments_next_page` above it
+    highest = pages.MAX_COMMENT_DEPTH // per_page if current else pages.MAX_PAGE
+    if offset == 0:  # a continuation of the body reads no comments (module docstring)
+        query = {"per_page": per_page, "page": int(params.get("comments_page", 1))}
+        answer = await client.request("GET", f"/repos/{repo}/issues/{number}/comments", params=query)
+        found = pages.rows(answer)
+        rows = len(found)
+        for position, item in enumerate(found):
+            made = comment_entry(item)
+            if made is None:
+                truncated = True
+                continue
+            comments.append(made[0])
+            positions.append(position)
+            truncated = truncated or made[1]
+        next_page = pages.next_page(answer.headers, highest)
     result.update(
-        body=body,
+        body=window(body, offset),
         pull_request="pull_request" in issue,
         comments_total=_count(issue.get("comments")),
         comments=comments,
-        comments_next_page=pages.next_page(answer.headers),
+        comments_next_page=next_page,
         truncated=truncated,
+        body_offset=offset,
+        body_next_offset=MAX_TEXT,  # its widest value while `fit` measures (`follow` sets it)
     )
-    fit(result, ("comments", "body", "title"))
-    return result
+    single = current and offset == 0 and per_page == 1
+    whole = comments[0]["body"] if single and comments else None
+    if single:  # a page of one comment: its text from `comment_offset` on, continued by `comment_next_offset`
+        start = int(params.get("comment_offset", 0))
+        if whole is not None:
+            comments[0] = {**comments[0], "body": whole[start:]}
+        result.update(comment_offset=start, comment_next_offset=MAX_TEXT)
+    keys = ("body", "comments", "title") if current else ("comments", "body", "title")
+    continued = "body" if current else None
+    listed = [comment["body"] for comment in comments]
+    fit(result, keys, continued, single)
+    # a left-out comment, or the kept last one cut on a page of several: pages of one read them (`comment_offset`)
+    page = int(params.get("comments_page", 1))
+    if per_page != 1 and comment_note(comments, listed, positions, rows, page=page, per_page=per_page) is not None:
+        result["note"] = COMMENTS_NOTE.format(first=WIDEST_PAGE, last=WIDEST_PAGE)
+        fit(result, keys, continued, single)  # room for the note at its widest
+        result["note"] = comment_note(comments, listed, positions, rows, page=page, per_page=per_page)
+    if single:
+        end = result["comment_offset"] + (len(comments[0]["body"]) if comments else 0)
+        result["comment_next_offset"] = end if whole is not None and end < len(whole) else None
+    return follow(result, body)
+
+
+def comment_note(
+    kept: list[dict[str, Any]], listed: list[str], positions: list[int], rows: int, *, page: int, per_page: int
+) -> str | None:
+    """`COMMENTS_NOTE` with the numbers of the first comment of page `page` that was cut or left out and of the
+    page's last entry, or None when the page is whole. `kept` are the comments the answer holds, `listed` the texts of
+    the comments the page had, `positions` their places among the `rows` entries of GitHub's page: an entry that is
+    no comment of the contract (`comment_entry`, for example one whose author is gone) still takes its place, so the
+    numbers are GitHub's."""
+    cut_last = bool(kept) and kept[-1]["body"] != listed[len(kept) - 1]
+    if len(kept) == len(listed) and not cut_last:
+        return None
+    first_index = len(kept) - 1 if cut_last else len(kept)
+    before = (page - 1) * per_page
+    return COMMENTS_NOTE.format(first=before + positions[first_index] + 1, last=before + rows)
 
 
 async def create_issue(ctx: OperationContext, client: GitHubClient) -> dict[str, Any]:

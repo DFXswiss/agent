@@ -231,6 +231,15 @@ def _notices(ops: Ops, device: Any = None) -> list[dict[str, Any]]:
     return [item for item in answer.json()["notices"] if item["kind"] == "supervision"]
 
 
+WAITS_FOR_HOLDER = (
+    "SELECT count(*) FROM pg_locks w JOIN pg_locks h ON h.pid = %s AND h.granted AND h.locktype = 'advisory'"
+    " AND (w.database, w.classid, w.objid, w.objsubid) = (h.database, h.classid, h.objid, h.objsubid)"
+    " WHERE NOT w.granted"
+)
+"""The waits for an advisory lock the backend of the parameter holds: of this test's own lock only, never one of
+another test's database on the same server."""
+
+
 def _post(ops: Ops, key: str, session: str, *, outcome: str = "delivered", covers: list[str] | None = None) -> Any:
     body = {"kind": "supervision", "outcome": outcome, "session_id": session, "covers": covers or [key]}
     return ops.fleet.client(ops.device).post(f"/v1/device/notices/{key}", json=body)
@@ -467,8 +476,9 @@ def test_a_held_audit_lock_answers_the_delivery_busy_and_writes_nothing(ops: Ops
     """Review 2 finding 8 of #1490: the audit row of `store.delivered` waits for the global audit lock as well; while
     another transaction holds it, the report answers `503` with `Retry-After` and writes nothing, as for a held task
     row, and the device's next report is taken. The pipeline's own `request.refused` row of the `503` waits for the
-    audit lock in a transaction of its own (`agent_hub.http.writelog.settle`), so the holder lets it go after the
-    route's 50 ms have long passed: a route that still waited would then write and answer `200`."""
+    audit lock in a transaction of its own (`agent_hub.http.writelog.settle`), so the holder lets it go once a wait
+    for its lock has outlasted the route's 50 ms (60 ms): a route that still waited would then write and answer
+    `200`."""
     scene = _incident(ops)
     notice = _woken(ops, scene)
     audits = len(audit_rows(ops.desk, "task.supervision"))
@@ -477,7 +487,20 @@ def test_a_held_audit_lock_answers_the_delivery_busy_and_writes_nothing(ops: Ops
         holder.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
         report = threading.Thread(target=lambda: answers.append(_post(ops, notice["id"], scene.session)))
         report.start()
-        time.sleep(1)  # twenty times the route's lock timeout
+        # held until a wait for the audit lock has lasted longer than the route's lock timeout (50 ms): only the
+        # pipeline's `request.refused` row waits that long, so the route has answered busy by then. A fixed sleep of
+        # one second made that wait a hub statement over the budget (`tests/platform/hub/statement_budget.py`).
+        deadline = time.monotonic() + 10
+        with ops.hub.pool.connection() as probe:
+            while (
+                probe.execute(
+                    WAITS_FOR_HOLDER + " AND w.waitstart < clock_timestamp() - interval '60 milliseconds'",
+                    (holder.info.backend_pid,),
+                ).fetchone()
+                or (0,)
+            )[0] == 0:
+                assert time.monotonic() < deadline, "no wait for the audit lock outlasted the route's lock timeout"
+                time.sleep(0.002)
     report.join(timeout=30)
     [busy] = answers
     assert (busy.status_code, busy.headers.get("retry-after")) == (503, "1")

@@ -30,6 +30,7 @@ import {
 } from './fields';
 import { selectMeta, STATUSES, taskAssignee, taskStatus, taskTopic, taskUrgency, URGENCIES } from './tickets';
 import { HANDLING_COLUMN, taskHandling } from './handling';
+import { selectWorkState, STATE_COLUMN } from './workStates';
 
 export const BUILTIN_COLUMNS = [
   'number',
@@ -106,6 +107,10 @@ export function cellValue(state: StoreState, row: TaskRow, column: string): Cell
     // saved view (`handling.ts`)
     case HANDLING_COLUMN:
       return taskHandling(row);
+    // the task state of the DFX Work design (the hub's `work_state` of the task's attention record): a column of the
+    // page, never one of a saved view (`workStates.ts`)
+    case STATE_COLUMN:
+      return selectWorkState(row.task_id)(state);
     default:
       return row.last_activity_at;
   }
