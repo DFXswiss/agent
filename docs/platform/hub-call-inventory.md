@@ -1466,13 +1466,16 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 
 - Call: six device reads under the mixed device load of #1863: `GET /v1/device/platform-key`, `GET /v1/device/subscriptions`, `GET /v1/device/tasks/{task}`, `GET /v1/device/workgroups/{wg}/audit`, `GET /v1/device/workgroups/{wg}/operations` and `GET /v1/device/workgroups/{wg}/tasks` (until then not measured), measured with [V54](#v54) and [V55](#v55).
 - Measured: 2026-12-19 by #1863 at the hub (its own `hub.request` lines) on a work VM with 4 cores, 8 GiB and PostgreSQL 16.
-- Load: the served hub (`scripts/hub_test_server.py`) on the volume data set of KOR-35 (`scripts/hub_test_volume.py`); eight threads of signed device reads of the volume device across nine routes for 600 s, with live session events at 50 per second.
+- Load: the served hub (`scripts/hub_test_server.py`) on the volume data set of KOR-35 (`scripts/hub_test_volume.py`); eight threads of signed device reads of the volume device of eleven paths (below) for 600 s, with live session events at 50 per second.
+- The load asked eleven paths: nine routes, the six of this entry, [V1](#v1), [V54](#v54) and [V55](#v55), and two paths that match no device route.
+- Those two are `GET /v1/device/pr-links` without its parameters and a `GET` of `/v1/device/github-budgets` (a `POST` route); the web build's catch-all `GET /{rest:path}` answered them with 404 ([M40](#m40)).
+- So `GET /v1/device/pr-links/{wg}/{epoch}/{tag}` and `POST /v1/device/github-budgets` were not measured.
 - Counted from the 250th `GET /v1/device/state` on, since the first calls meet the cold database of the restored data set.
 - Runs: base a5bcdce (run 12, an in-process memory probe that walks every object every 30 s) and #1863's code (run 13 with the probe, run 14 without it, the slowest single requests named per run).
 - Cells over 100 ms, `GET /v1/device/tasks/{task}`: median 66 / 66 / 76 ms, p99 139 / 142 / 163 ms, slowest 218.2 / 183.8 / 205.0 ms, over 100 ms 11.9 % / 13.1 % / 23.9 % of 4,090 / 3,621 / 3,585 requests; its statements up to 138.0 ms.
 - `GET /v1/device/platform-key`: slowest 124.5 / 131.2 / 130.3 ms, over 100 ms 0.2 % / 0.2 % / 0.6 %.
 - `GET /v1/device/workgroups/{wg}/audit`: slowest 122.0 / 124.3 / 153.0 ms; `.../operations` 112.8 / 121.4 / 154.4 ms; `.../tasks` 118.8 / 134.9 / 148.7 ms; each 0.1 % to 0.4 % over 100 ms.
-- `GET /v1/device/subscriptions`: slowest 78.7 / 94.6 / 93.1 ms; over 100 ms once, 105.4 ms, in a further run of #1863's code with the probe (run 11).
+- `GET /v1/device/subscriptions`, every request answered 404 (the volume device holds no subscription): slowest 78.7 / 94.6 / 93.1 ms; over 100 ms once, 105.4 ms, in a further run of #1863's code with the probe (run 11).
 - Cause: not measured per request; the reads share the eight device threads with `GET /v1/device/state` ([V1](#v1)), whose calls take 0.75 to 1.65 s each, and `GET /v1/device/tasks/{task}` has statements over 100 ms of its own.
 - No call outside `/v1/device/` went over 100 ms in these runs (slowest 84.2 and 91.5 ms in runs 13 and 14).
 - #1863 changes none of these calls; its release of freed memory (`health.memory_release`) left their figures within the spread of the base runs (base run 4 of the same load: 29.1 % of `GET /v1/device/tasks/{task}` over 100 ms).
@@ -1482,7 +1485,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 
 - Call: `GET /v1/device/workgroups/{wg}/metrics` of a work VM's `cpu_ratio` over 6 hours, step 60 s, from the raw samples: 20 warm requests, median 7.9 ms, slowest 9.6 ms (before #1415: median 10.3 ms, slowest 12.4 ms).
 - Until #1863 this entry was M21 (held); a request of the call over 100 ms measured on a work VM makes it a violation (owner order of 2026-12-19).
-- Cells over 100 ms: under the mixed device load of [V53](#v53) the slowest single requests were 132.7 / 116.1 / 150.5 ms (runs 12 / 13 / 14), over 100 ms 0.2 % / 0.0 % / 0.1 %, median 17 / 17 / 22 ms.
+- Cells over 100 ms: under the mixed device load of [V53](#v53), every request answered 400 (the load named none of the query's parameters), so these are the route's refusals, not reads of metrics: slowest 132.7 / 116.1 / 150.5 ms (runs 12 / 13 / 14), 7 of 4,071 / 2 of 4,469 / 5 of 3,756 over 100 ms, median 17 / 17 / 22 ms.
 - Measured: 2026-12-19 by #1863, the load and runs of [V53](#v53).
 - Volume and source: as M32 (since #1734 [V34](#v34)), measured by #1415 on a work VM with 2 cores and PostgreSQL 16, the hub's own time from `Server-Timing`.
 - Repair: none yet.
@@ -1605,6 +1608,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - 200 warm requests per path after 20 not counted, two runs: the route 1.1 and 1.0 ms slowest, the sub-page 1.3 and 1.3 ms, the catch-all's 200 0.9 and 1.0 ms, its 404 0.8 and 0.9 ms; medians 0.5 to 0.6 ms; 0 of 1,600 over 100 ms.
 - Each request reads `index.html` of the build and, on the catch-all, matches one regular expression; no statement.
 - Measured: 2026-12-17 by #1527 at the hub, from the request handed to the application to the last byte (ADR-1191 section 2), in `test_the_pages_of_the_deep_link_answer_within_100_ms` of `tests/platform/hub/core/test_static_headers.py` on a work VM with 4 cores.
+- Under the mixed device load of [V53](#v53) (2026-12-19, #1863), the 404 of the catch-all for two device paths without a route: 8,290 / 8,991 / 7,343 requests (runs 12 / 13 / 14), median 8.1 / 8.1 / 10.0 ms, p99 40.3 / 43.0 / 48.1 ms, slowest 76.8 / 84.2 / 91.5 ms, 0 over 100 ms.
 
 ### M42
 
