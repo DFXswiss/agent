@@ -400,7 +400,7 @@ def test_the_path_filter_builds_when_the_tagged_image_has_other_inputs(
 ) -> None:
     """A new rule version that changes only the context is built even when the head changed nothing under the paths:
     the image the channel tag names was built from other inputs."""
-    changes = {(OLDER, HEAD): ("ahead", ["README.md"])}
+    changes: dict[tuple[str, str], tuple[str, list[str]] | None] = {(OLDER, HEAD): ("ahead", ["README.md"])}
     registry = Registry(tagged=OLDER, built=built)
     found = steps(tmp_path, Reads(changes=changes), registry)
     assert run(found, order("judge", rule=with_rule(PATHS_RULE))) == ("build", None)
