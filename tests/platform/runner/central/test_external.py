@@ -9,6 +9,7 @@ import io
 import json
 import subprocess
 import tarfile
+import time
 from collections.abc import Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -776,6 +777,25 @@ def test_a_cargo_build_after_global_options_needs_locked(command: str) -> None:
     with pytest.raises(Refused, match=external.CARGO_UNLOCKED):
         external.check_dockerfile(f"FROM rust{PIN}\nRUN {command}\n".encode())
     external.check_dockerfile(f"FROM rust{PIN}\nRUN {command} --locked\n".encode())
+
+
+@pytest.mark.parametrize("form", ["shell", "exec"])
+def test_a_dockerfile_of_cargo_words_at_its_bound_is_checked_in_linear_time(form: str) -> None:
+    """Review 2 of #1771: the check runs in the executor's event loop, so a Dockerfile of `cargo ` words at the full
+    `DOCKERFILE_BYTES` must not take quadratic time (on a work VM with 4 cores the lazy `cargo.*?build` of 1d9930ea took
+    76.4 s on the shell form and 43.4 s on the exec form, `cargo_build` 0.011 and 0.008 s: the bound leaves a margin of
+    about 90 times)."""
+    head = f"FROM rust{PIN}\nRUN "
+    room = external.DOCKERFILE_BYTES - len(head) - 1
+    if form == "shell":
+        text = head + "cargo " * (room // 6) + "\n"
+    else:
+        text = head + "[" + ",".join(['"cargo"'] * ((room - 2) // 8)) + "]\n"
+    raw = text.encode()
+    assert external.DOCKERFILE_BYTES - 8 <= len(raw) <= external.DOCKERFILE_BYTES
+    start = time.perf_counter()
+    external.check_dockerfile(raw)  # no build after any `cargo`: nothing to lock
+    assert time.perf_counter() - start < 1.0
 
 
 def test_a_cargo_command_without_a_build_passes() -> None:
