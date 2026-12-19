@@ -16,7 +16,7 @@
 # it updated under the same rules, so it never stands stale; GitHub deletes no status.
 #
 # The states of an item, in the summary and with the deciding run (or comment) as its link: a heavy suite without
-# a counted run is `pending` ("not started - the release gate starts it on the next event"), its newest counted run
+# a counted run is `pending` ("not started - start the release suites by hand on staging"), its newest counted run
 # queued, waiting or in progress is `pending` ("running (attempt N)"; for a suite the release suites call:
 # "queued (attempt N)" or "running (attempt N): D of J jobs done, F not passed"), a newest run that succeeded with
 # every job of its latest attempt succeeded is `success`, anything else (failure, cancelled, timed out, skipped, a job
@@ -48,38 +48,32 @@
 # the newest staging commit, which the owner refused ("auf dem neusten commit, da verlange ich grüne ci"). The status
 # stays forgeable by a workflow a branch adds, as above.
 #
-# It starts the heavy suites (owner's words of 2026-12-16, overriding ADR-863 and ADR-902 for the newest staging head:
-# "das scheint mir ein fehler zu sein" on suites that wait for a person). A staging head that holds
-# platform-release-suites.yml (`release suites`) gets them from the push run of that workflow, which calls each heavy
-# suite as a reusable workflow on exactly the pushed commit: a push run of the head commit shows in the Checks of the
-# release pull request, so every job of every suite is seen there natively - queued, running, its duration, its result
-# (cancelled included) and its log - and a push by a person starts `workflow_run` events, so the gate judges at once.
-# A run the workflow token dispatched shows in no pull request's Checks and starts no such event (DFXswiss/agent#1434,
-# head fa7047f: seven statuses stood pending after the suites had ended). Every judging run reads the head of staging;
-# with that workflow it waits up to APPEAR_SECONDS for its run at the head and dispatches it (`POST .../dispatches`,
-# ref staging) only when none shows, so no suite starts twice for one head. A head without that workflow (from before
-# it) gets each heavy suite without a counted run dispatched on its own, as before. After each dispatch it waits until
-# that run shows at the head, so the next judging run sees it. A newer staging head gets its own runs: the newer run of
-# the release suites replaces the older in its group `release suites-refs/heads/staging`, and each called or own run of
-# a suite replaces the older run of that suite in its group `<suite>-refs/heads/staging`. It reads the release pull
-# request, the workflow runs of the head and their jobs, the statuses of the head, the comments and whether the head
-# holds the release suites' file through the API, checks out nothing and runs no code of the pull request. No two
-# suites share a group, so none cancels another.
+# It starts nothing (ADR-1065 sections 8 and 9 as amended 2026-12-19 for the default CI budget of CONTRIBUTING.md,
+# superseding only the automatic start of the owner's words of 2026-12-16): the heavy suites spend far more than the
+# 600 runner-seconds a push may spend (docs/ci-runner-budget.md), so a person starts them by hand on the staging head
+# through platform-release-suites.yml (`release suites`), which calls each heavy suite as a reusable workflow on exactly
+# that commit, or through a suite's own workflow. The gate requires exactly the same green evidence as before: a suite
+# without a counted run at the head stays `pending` ("not started - start the release suites by hand on staging"), so
+# the merge into main stays held (fail closed); it never dispatches a suite, not as a fallback and not on a schedule,
+# and holds no `actions: write`. A newer staging head needs its own runs: the newer run of the release suites replaces
+# the older in its group `release suites-refs/heads/staging`, and each called or own run of a suite replaces the older
+# run of that suite in its group `<suite>-refs/heads/staging`. It reads the release pull request, the workflow runs of
+# the head and their jobs, the statuses of the head and the comments through the API, checks out nothing and runs no
+# code of the pull request. No two suites share a group, so none cancels another.
 #
 # When it judges: (a) the release pull request staging -> main of this repository is opened, reopened, synchronized,
 # edited or marked ready; (b) a comment on a pull request is created, edited or deleted whose body holds the record
 # marker, or held it before the edit (`changes.body.from`, so editing the marker out of a record judges again); (c) a
-# run of one of the seven workflows (the six it judges and the release suites) on staging of this repository is
-# requested, in progress or completed, also a run that names no pull request (a manual run), so a suite shows `running`
-# while it runs; (d) a dispatch on main - by a person (Actions -> release gate -> Run workflow, branch main), or by the
-# job `report <suite>` of the release suites right after that suite ended, only when the file of main names the
-# release suites, so its status follows at once; (e) the
-# schedule, four times an hour off the full hour on the
-# default branch, because GitHub does not promise a `workflow_run` event for a run that the workflow token dispatched,
-# so a suite the gate started is normally judged within about 15 minutes after it ended; GitHub may delay or drop a
-# scheduled run (the status then stays pending), and a dispatch of the gate on main judges at once. Every other event
-# gives a skipped job. Every judging
-# run starts the missing heavy suites of the staging head, looks up the open release pull requests staging -> main of
+# run of one of the five heavy workflows (the four heavy suites and the release suites) on staging of this repository
+# is requested or completed - only a manual start runs them, so these runs are follow-ups of that start, never of a
+# push; the light checks of a staging push start no gate run of their own (default CI budget): the release pull
+# request's own event, the suites' events and reports, a record and the schedule judge them; (d) a dispatch on main -
+# by a person (Actions -> release gate -> Run workflow, branch main), or by the job `report <suite>` of a manually
+# started run of the release suites right after that suite ended, only when the file of main names the release suites,
+# so its status follows at once; (e) the schedule, once an hour off the full hour on the default branch, as the
+# fallback for an event GitHub delayed or dropped (the status then stays pending until the next event); a dispatch of
+# the gate on main judges at once. Every other event gives a skipped job. Every judging
+# run looks up the open release pull requests staging -> main of
 # this repository through the API, judges each, posts the statuses that changed and ends green; with none it posts
 # nothing. (b), (c) and (e) run the workflow file of the default branch, (a) the one of the pull request's merge commit
 # (with the ruleset: the one of main), (d) the one of main; a dispatch on any other branch is skipped, and its script
@@ -155,15 +149,17 @@ on:
     types: [opened, reopened, synchronize, edited, ready_for_review]
   issue_comment:
     types: [created, edited, deleted]
+  # only the heavy workflows, which only a manual start runs: a light check of a staging push starts no gate run
   workflow_run:
-    workflows: [platform-static, platform-pr-check, test, platform-runner, platform-web, platform-web-e2e, release suites]
-    types: [requested, in_progress, completed]
+    workflows: [test, platform-runner, platform-web, platform-web-e2e, release suites]
+    types: [requested, completed]
   workflow_dispatch:
   schedule:
-    - cron: "7,22,37,52 * * * *"
+    - cron: "7 * * * *"
 
 permissions:
-  actions: write
+  # reads the runs and their jobs; it dispatches nothing
+  actions: read
   contents: read
   issues: read
   pull-requests: read
@@ -240,7 +236,7 @@ jobs:
           NOT_FOUND = re.compile(r"\(HTTP 404\)")
           LIMIT = 140
           RERUN = "start a new run by hand"
-          NOT_STARTED = "not started - the release gate starts it on the next event"
+          NOT_STARTED = "not started - start the release suites by hand on staging"
           SELF = "platform-release-gate.yml"
           JOB = "release gate run"
           BRANCH = "staging"
@@ -248,10 +244,8 @@ jobs:
           # jobs show in the Checks of the release pull request; a suite's jobs are `<suite> / ...`, and the job
           # `report <suite>` starts only after the suite ended
           SUITES = "platform-release-suites.yml"
-          SUITES_PATH = ".github/workflows/platform-release-suites.yml"
           BEGUN = ("in_progress", "completed")
           POLL_SECONDS = 15
-          APPEAR_SECONDS = 120
           PASSED_OVER = ("skipped", "cancelled")
           LIGHT_KIND = "light check"
           RECORD_KIND = "review record"
@@ -534,66 +528,6 @@ jobs:
                   check_superseded(repo)
 
 
-          def has_suites_file(repo, head):
-              """Whether the staging head holds the release suites' workflow (a head from before it has none: its
-              suites are started one by one, as before)."""
-              try:
-                  api(f"repos/{repo}/contents/{SUITES_PATH}?ref={head}")
-              except subprocess.CalledProcessError as error:
-                  if not NOT_FOUND.search(error.stderr or ""):
-                      raise
-                  return False
-              return True
-
-
-          def appear_deadline():
-              return time.monotonic() + int(os.environ.get("APPEAR_SECONDS", str(APPEAR_SECONDS)))
-
-
-          def start(repo, workflow, head, shows):
-              """Dispatch `workflow` on staging and wait until its run shows at the head (`shows`), so the next judging
-              run sees it; False when staging moved meanwhile (the next judging run starts the newer head's runs)."""
-              check_superseded(repo)
-              print(f"release gate: starting {workflow} on {BRANCH} {head}")
-              gh("api", "-X", "POST", f"repos/{repo}/actions/workflows/{workflow}/dispatches", "-f", f"ref={BRANCH}")
-              deadline = appear_deadline()
-              while not shows():
-                  if api(f"repos/{repo}/branches/{BRANCH}")["commit"]["sha"] != head:
-                      print(f"release gate: {BRANCH} moved after the start of {workflow}; the next run judges")
-                      return False
-                  if time.monotonic() >= deadline:
-                      raise RuntimeError(f"the started run of {workflow} does not show at {head}")
-                  time.sleep(poll_seconds())
-              return True
-
-
-          def start_suites(repo):
-              """Start every heavy suite that has no counted run at the newest staging head (owner's words of
-              2026-12-16), once per head. A head with the release suites' workflow gets them from the push run of that
-              workflow, which shows every job in the release pull request's Checks: the gate waits for that run and
-              dispatches the workflow only when no run of it shows in time (a push GitHub started no workflow for). A
-              head without it gets each missing suite's own workflow, as before."""
-              head = api(f"repos/{repo}/branches/{BRANCH}")["commit"]["sha"]
-              if not SHA.fullmatch(head or ""):
-                  raise RuntimeError(f"the head of {BRANCH} is no commit")
-              if release_runs(repo, head) or all(counted_runs(repo, workflow, head) for workflow in HEAVY):
-                  return
-              if has_suites_file(repo, head):
-                  deadline = appear_deadline()
-                  while not release_runs(repo, head):
-                      if time.monotonic() >= deadline:
-                          start(repo, SUITES, head, lambda: release_runs(repo, head))
-                          return
-                      time.sleep(poll_seconds())
-                      check_superseded(repo)
-                  return
-              for workflow in HEAVY:
-                  if counted_runs(repo, workflow, head):
-                      continue
-                  if not start(repo, workflow, head, lambda: counted_runs(repo, workflow, head)):
-                      return
-
-
           def jobs_of(repo, run, cache):
               """The jobs of the latest attempt of a run, read once per run and evaluation."""
               key = (run["id"], run.get("run_attempt"))
@@ -860,14 +794,13 @@ jobs:
 
 
           def judge_all(repo):
-              """One judging run: keep the order of the runs, start the missing suites, judge every open release pull
-              request."""
+              """One judging run: keep the order of the runs and judge every open release pull request; it starts no
+              suite (a suite without a counted run stays pending until a person starts it)."""
               pulls = None
               try:
                   check_superseded(repo)
                   wait_for_older(repo)
                   pulls = release_pulls(repo)
-                  start_suites(repo)
               except Superseded:
                   raise
               except Exception:
