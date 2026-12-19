@@ -104,3 +104,26 @@ A device that did not announce it runs a runner older than this change, which ne
 Facts that a device names are judged as before, whatever the device announced, and `review_duplicate` stays.
 The order of the release is then free: a hub with this addendum before the runners refuses no comment of an older runner.
 The runner also gives every error object of an operation a message: a message outside the contract is made conforming (every character outside printable ASCII becomes `?`, a text longer than 1024 characters is cut with `...`), and a missing one names the code, so no refusal is answered with a bare code.
+
+## Addendum 2026-12-19: a Review 2 of another model is no repetition
+
+DFXswiss/agent#1839 and #1841: [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 3 counts a Review 2 whose pass lanes do not name the base's `review2_model` as missing.
+A head that already held a Review 2 of another model with the same result then had the owed Review 2 of the policy model refused with `review_duplicate` for good, so its merge obligation could never close (at least #1439, DFXswiss/app#2279, #1569, #1639, #1550 and #1553).
+
+So the result of a Review 2 also names its model: the `model_number` every pass lane (`result` `pass`) of its machine block names alike, else unknown.
+A Review 1 names no model; its result stays its `defects` alone.
+A new Review 2 is no repetition of a posted Review 2 of the same head with the same `defects` and `blocks_merge` only when both models are known and differ; an unknown model on either side keeps it a repetition (fail closed), and the same model with the same result is refused as before.
+The live claim follows the same rule: `hub.review_claim` keeps the model of a Review 2 (null for Review 1 and when unknown), the unique index `review_claim_live` includes it, and the hub refuses a claim of the same result next to a live row of an unknown model, or of an unknown model next to a live row of any model, under an advisory lock of the pull request, head and kind.
+
+The runner reads the models and names them (`model` in `review_once` and in each posted review) only to a hub with `limits.api` 7; towards an older hub it sends exactly what it sent before, and its message of the refusal follows the rule of the hub it was sent to.
+A hub of `limits.api` 7 takes a registration without `model` as before (unknown model: a repetition), so hub and runners may be released in either order.
+The hub migration `20261219191839_review_claim_model` adds the column and re-creates the index; existing rows keep a null model.
+
+A succeeded operation's claim is never released, and no row written before this migration names a model.
+A null model alone would therefore keep refusing the owed Review 2 on every head whose Review 2 of another model was posted before this release, and on every head whose Review 2 an older runner registers while the hub is already new.
+So the migration also adds `model_read` (not null, default false): true when the registration named the key `model`, so that a null model means the lanes named none alike; false for every existing row and for a registration without the key, whose model was never recorded.
+A live row with `model_read` true keeps the rule above (null holds every model, a known model holds the same model).
+A live row with `model_read` false holds every model while its operation is not `succeeded` (a race of two registrations), and always holds a review of an unknown model; it no longer holds a Review 2 of a known model once its operation succeeded at least fifteen minutes ago (`agent_hub.operations.reviews.SETTLED`).
+Its comment is on GitHub then: the registering runner reads it with its model among the posted reviews, which decide as above, fail closed.
+The fifteen minutes cover a registration whose runner read the comments just before that comment was posted and sends it late: a runner sends the body built from its pre-check facts for up to 600 seconds (`agent_runner.operations.pipeline.EXPIRY_S`, also after retries and a restart), and a test keeps `SETTLED` above that bound.
+The previous hub code names the old index's columns in its `ON CONFLICT`, which no index matches any more: on this schema it would answer every registration of a review comment with an error, so the hub is not rolled back past this release.

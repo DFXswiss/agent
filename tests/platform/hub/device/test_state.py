@@ -41,8 +41,9 @@ EMPTY_SECTIONS: dict[str, Any] = {
     "limits": {
         # ADR-983: the hub takes `label_ci` in a registration (2); ADR-1145: and `review_once` (3); ADR-1259:
         # `dispatch_pull` (4); ADR-695 addendum of 2026-12-14: it names the release branches and takes
-        # `merge_release` (5); ADR-538 section 4b point 1: the hand-over of a registration (6)
-        "api": 6,
+        # `merge_release` (5); ADR-538 section 4b point 1: the hand-over of a registration (6); ADR-1145 as amended
+        # 2026-12-19: the model of a Review 2 in `review_once` (7)
+        "api": 7,
         "subagent_max_depth": 5,
         "subagent_max_running": 0,  # no number running at once (ADR-075 addendum 2)
         "subagent_max_total": 0,
@@ -119,7 +120,7 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
     finally:
         app_state.hub = original
     assert answer["limits"] == {
-        "api": 6,
+        "api": 7,
         "subagent_max_depth": 0,
         "subagent_max_running": 0,
         "subagent_max_total": 100,
