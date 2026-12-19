@@ -146,7 +146,7 @@ A webhook missed in step 2 is refused (`401 signature_invalid`, counted per reas
 ### 2.2 The merge executor's writer (ADR-1660 section 7)
 
 The merge executor merges with the one existing GitHub App of DFX Agent (`dfx-agent`, App 6080269; the owner's decision of 2026-12-19, superseding a separate merge App of ADR-1316 D-1), through the hub's shared credential provider (`merging.policy.TokenSource`).
-It asks for a short-lived token per repository of the mandate and per operation (`READ`, `WRITE` of `merging.github_writer`), never installation-wide.
+It asks for a short-lived token per repository the hub keeps for the organization, listed and coordinated (ADR-1660 section 1), and per operation (`READ`, `WRITE` of `merging.github_writer`), never installation-wide.
 There is no App, installation or variable of its own for merging, and the merge writer holds no key: the provider holds the hub's key of App 6080269; no App is created and no key is copied for it.
 Without the shared provider the executor's writer stays fail-closed: it claims nothing, and every merge request waits (the assessor, ADR-1688, is put in place by the switch alone).
 

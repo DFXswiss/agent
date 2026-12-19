@@ -845,16 +845,21 @@ class Kept:
     """The core repository's full name, read with the facts (`kept_many`); empty where a caller builds `Kept` itself."""
     base: str = ""
     """The pull request's base branch, read with the facts (`kept_many`), likewise."""
+    in_scope: bool = False
+    """Whether the repository is in its organization's scope for the hub's merges: kept by the hub for the organization,
+    listed and coordinated (the same scope `merging.requests` admits; the reader of ADR-1137 keeps the set), read with
+    the facts (`kept_many`); False where a caller builds `Kept` itself."""
 
 
 _KEPT_MANY = (
     "SELECT w.wg, w.epoch, w.tag, k.repo_id, k.number, k.pull_head, k.built_head, k.facts, k.checks_read, k.failure,"
     " k.built_at, k.source_read_at, k.changed_at, k.reader, k.read_error, k.read_failure, k.checks, k.repo_name,"
-    " k.base"
+    " k.base, k.in_scope"
     " FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[]) w(wg, epoch, tag)"
     " JOIN LATERAL (SELECT ct.repo_id, ct.number, p.head_sha AS pull_head, f.head_sha AS built_head, f.facts,"
     " f.checks_read, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error,"
     " r.read_failure AS read_failure, r.full_name AS repo_name, p.base,"
+    " (r.unlisted_at IS NULL AND r.coordinated) AS in_scope,"
     # the check runs and statuses of the head and of the merge commit (E-67: `hub.core_check`, the unique key)
     " (SELECT COALESCE(jsonb_agg(jsonb_build_array(c.kind, c.name, c.status, c.conclusion)), '[]'::jsonb)"
     " FROM hub.core_check c WHERE c.repo_id = ct.repo_id AND c.kind IN ('check_run', 'status')"
@@ -916,6 +921,7 @@ def kept_many(
             checks,
             str(row[17]),
             str(row[18]),
+            bool(row[19]),
         )
     return found
 

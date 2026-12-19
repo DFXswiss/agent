@@ -6,7 +6,7 @@ The Triage migration, the update-only rulesets, the bypass clean-up and the outa
 
 The owner's mandate: the hub alone coordinates and carries out every normal merge, releases included, in `agent`, `app`, `front-api`, `wallet-api`, `packages`, `docs` and the private API repository.
 The internal repository stays outside hub-only merges: it works with direct pushes to `main` and has no CI (the orchestrator's decision of 2026-12-18 within the owner's order of that day, recorded here).
-`agent_hub.merging.MERGE_REPOS` and the tables of ADR-1660 still accept that repository until a code change of the merge executor removes it; until then no merge manager sets a grant for it and no merge order names it, so the hub merges nothing there.
+The organization's own scope decides what the hub may merge (ADR-1660 section 1): while it keeps that repository, no merge manager sets a grant for it and no merge order names it, so the hub merges nothing there.
 This public text names the private repositories only by their role.
 It builds on [ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) (D-1, the hub's write credential) and [ADR-1433](../adr/1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) (merging is the hub's work).
 It also builds on [ADR-1660](../adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) (the merge executor) and [ADR-1688](../adr/1688-the-merge-executor-decides-with-the-merge-assessment.md) (the release gate as a fact of the hub).

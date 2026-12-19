@@ -3328,8 +3328,8 @@ PLAINTEXT_ALLOWED = {
     # case, which the hub matches against the core pull requests it reads in the clear (ADR-1137 section 8) - a name,
     # never a file or a text of the repository
     ("auto_merge_order", "repo"),
-    # the repository of a merge grant and of a merge request (ADR-1660, migration 20261218170000_merge_requests): one
-    # of the eight repositories of the owner's mandate in lower case (a CHECK of the table) - a name, never content
+    # the repository of a merge grant and of a merge request (ADR-1660, migrations 20261218170000_merge_requests and
+    # 20261219110644_merge_repo_scope): `owner/name` in lower case (a CHECK of the form) - a name, never content
     ("merge_grant", "repo"),
     ("merge_request", "repo"),
     # the address of a central executor's archive channel, routing metadata the executor reports from its setting

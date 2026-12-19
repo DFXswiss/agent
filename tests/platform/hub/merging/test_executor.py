@@ -723,7 +723,9 @@ def test_the_automatic_door_refuses_what_a_person_would_be_refused(checkpoints: 
         return caught.value.code, caught.value.detail
 
     assert refused(base="main") == ("request_invalid", {"pointers": ["/base"]})
-    assert refused(repo="dfxswiss/other") == ("request_invalid", {"pointers": ["/repo"]})
+    # a repository the organization does not keep is refused like an unknown pull request (its scope decides)
+    assert refused(repo="dfxswiss/other", key="auto-key-other-repo")[0] == "not_found"
+    assert refused(repo="not a name", key="auto-key-bad-name") == ("request_invalid", {"pointers": ["/repo"]})
     assert refused(head_sha="d" * 40)[1] == {"reason": "idempotency_mismatch"}
     assert refused(key="auto-key-other")[1] == {"reason": "duplicate"}
     assert refused(wg=uuid7(), key="auto-key-elsewhere")[0] == "not_found"
