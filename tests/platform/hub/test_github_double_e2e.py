@@ -173,6 +173,12 @@ def test_an_installation_that_may_write_wires_no_writer_without_the_record_s_dec
         context = _context(pool, "prd", double.url, writer=False)
         assert jobs.wire(context) is False
         assert isinstance(policy.writer(), policy.Unconfigured)
+        # the shared provider is the configured path but no provider (develop's `tokens_of`): the record's
+        # `writer=yes` does not put the organization's installation in its place - nothing is wired
+        broken = _context(pool, "prd", double.url, writer=True)
+        broken.github_tokens = {"synthetic-org/alpha": "t"}
+        assert jobs.wire(broken) is False
+        assert isinstance(policy.writer(), policy.Unconfigured)
         provider = SimpleNamespace(token=lambda repo, permissions: "t", drop=lambda repo, permissions, token: None)
         shared = _context(pool, "prd", double.url, writer=True)
         shared.github_tokens = provider

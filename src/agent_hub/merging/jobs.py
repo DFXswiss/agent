@@ -61,6 +61,10 @@ def wire(context: Any) -> bool:
     tokens = tokens_of(context)
     source = "the shared provider"
     if tokens is None:
+        if getattr(context, "github_tokens", None) is not None:
+            # the shared provider is the configured path but no provider (`tokens_of`): fail closed, never the
+            # organization's installation in its place (ADR-1778 section 5)
+            return False
         if not installation.writer:  # the record does not make this installation the executor's token source
             return False
         tokens, source = github_access.InstallationTokens(installation, scope), "the organization's installation"
