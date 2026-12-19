@@ -1045,6 +1045,7 @@
   "images/test_workvm_job_ssh.py": 0.5,
   "images/test_workvm_job_vault.py": 0.5,
   "images/test_workvm_priority.py": 0.1,
+  "images/test_workvm_sizing.py": 0.0,
   "images/test_workvm_vnc.py": 2.2,
   "migrations/test_export_rules.py": 0.5,
   "migrations/test_order.py": 6.1,

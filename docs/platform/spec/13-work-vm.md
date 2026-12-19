@@ -552,12 +552,19 @@ The runner runs every command over Lima's SSH (vsock) as `sudo /usr/local/sbin/w
   timelines folded) or `{"error": "not_found"}` for a job without one; the runner reads it once after the job ended,
   before the VM goes (`agent_runner.workvm.jobmemory`, §10).
 - `crypt SIZE_GIB` (the task's 64-byte volume key on stdin; helper version 4, ADR-776 section 4) opens the task volume:
-  a file under `/var/lib/workvm-task` of at most `SIZE_GIB` and at most the free space less a reserve (4 GiB or a fifth
-  of it, whichever is more; below 1 GiB refused), its blocks preallocated, as a plain dm-crypt device (aes-xts-plain64,
+  a file under `/var/lib/workvm-task` of at most `SIZE_GIB` and at most the free space less a reserve of 1.5 GiB (below
+  1 GiB refused), its blocks preallocated, as a plain dm-crypt device (aes-xts-plain64,
   no header; the key read as a key file, so the device key is the 64 bytes themselves), ext4 made on its first
   opening, and `/workspace`, `/tmp`, `/var/tmp`, `/root`, `/home`, the container runtime's directories, `/var/lib/workvm`
   (the jobs, `workvm-browse` screenshots) and `/var/lib/workvm-browser` (the platform browser's state) bind-mounted onto
   it; docker, containerd and the platform browser stop while their directories move.
+  What the task installs - `/usr`, `/opt`, `/srv`, `/var/cache`, `/var/lib/apt`, `/var/lib/dpkg` - is overlaid with its
+  upper layer on the volume (the image's tree below, nothing copied), so the task's installs and its files share one
+  encrypted pool; beside the volume grow only the journal (capped at 256 MiB by the image), the other logs, `/etc` and
+  other services' data under `/var/lib`, which the reserve holds.
+  Before, the reserve was 4 GiB or a fifth of the free
+  space and the installs landed beside the volume: on a 15 GiB disk (one vCPU) that left 4 GiB for them, while a
+  one-core work VM measured on 2026-12-19 had installed 6.4 GiB there (`tests/platform/images/test_workvm_sizing.py`).
   The whole opening holds a lock; a
   first opening is made under `volume.new` and each directory's copy under `<dir>.partial`, renamed only once
   complete, so an interrupted one is made again.
