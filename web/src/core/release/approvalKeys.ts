@@ -74,6 +74,8 @@ export interface ApprovalKey {
   readonly fingerprint: string;
   /** `<principal> namespaces="dfx-deploy-prd" sk-ecdsa-sha2-nistp256@openssh.com <blob>`. */
   readonly line: string;
+  /** The 65-byte uncompressed P-256 point (what an approval's signature is wrapped with). */
+  readonly point: Uint8Array;
 }
 
 /** The person's approval keys and the RP ID they belong to. */
@@ -111,6 +113,7 @@ export async function approvalKeysOf(json: unknown): Promise<ApprovalKeys> {
       createdAt: parseTime(key.created_at),
       fingerprint: await fingerprint(skKeyBlob(point, rpId)),
       line: allowedSignersLine(point, rpId),
+      point,
     });
   }
   return { rpId, keys };

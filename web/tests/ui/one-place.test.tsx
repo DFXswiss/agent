@@ -90,9 +90,12 @@ const VIEWS: Readonly<Record<string, string>> = {
   MergeGrantsSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
   MergeManagersSection: 'src/ui/merges/MergeGrantsSection.tsx',
   // ADR-1821: the first use of the one-step production release of DFXswiss/agent - the card on the workgroup's pull
-  // request page, and the person's two approval keys with their operator details, in that card's dialog only
+  // request page (the person's two approval keys are `SHARED`), and the one release action of a release pull request,
+  // on that pull request's page only
   ReleaseCard: 'src/ui/screens/pulls/PullsScreen.tsx',
-  ApprovalKeys: 'src/ui/release/ReleaseCard.tsx',
+  ReleaseSections: 'src/ui/screens/github-pull/PullDeepLinkScreen.tsx',
+  // ADR-849 section 4: the deploy targets of a workgroup, in its settings only
+  DeployTargetsSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
   // ADR-695: the auto-merge switch and merge account of a workgroup, and the auto-merge of one linked pull request
   // (its line and settings, a part of the one row of a link)
   AutoMergeSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
@@ -304,6 +307,15 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'task at a glance shows the waiting decision (TASK-GLANCE) - the same component and the same record, the ' +
       'next step at the two places where a person decides it',
   },
+  // ADR-1821 section 2: the person's two approval keys, set up inline where the release is approved
+  ApprovalKeys: {
+    modules: ['src/ui/release/ReleaseCard.tsx', 'src/ui/release/ReleaseSection.tsx'],
+    reason:
+      "the two key steps of the one-step release (no page to manage keys, the owner's order): in the dialog of the " +
+      "card on the workgroup's pull request page while no release pull request is open, and inline in the release " +
+      'action of the release pull request while the person has fewer than two registered keys - one component, the ' +
+      'same read of `GET /v1/me/approval-passkeys`, never both on one page',
+  },
   // the building blocks of calm pages (ADR-796, `ui/calm`): each shows what its caller gives it
   Overview: { modules: [], reason: 'the summary figures and the first rows of a landing page (ADR-796)' },
   OverviewList: { modules: [], reason: 'the at most ten rows of a list on a landing page (ADR-796)' },
@@ -484,9 +496,10 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
 };
 
 /** The names of view components the generic scan looks at: overviews, lists, figures and forms by their names, the
- *  fields of how a task is handled (ADR-1012), and the answer form of an attention record (`Actions`, TASK-GLANCE). */
+ *  fields of how a task is handled (ADR-1012), the answer form of an attention record (`Actions`, TASK-GLANCE) and the
+ *  key steps of the one-step release (`ApprovalKeys`, ADR-1821). */
 const VIEW_NAME =
-  /(View|List|Table|Overview|Chart|Card|Section|Group|Board|Timeline|Manager|Usage|Tab|Handling|HandlingChoice|HandlingSelect)$|^Actions$/;
+  /(View|List|Table|Overview|Chart|Card|Section|Group|Board|Timeline|Manager|Usage|Tab|Handling|HandlingChoice|HandlingSelect)$|^Actions$|^ApprovalKeys$/;
 
 /** The one places a link may lead to from elsewhere, and the modules that may link there. */
 const LINKS: Readonly<Record<string, readonly string[]>> = {

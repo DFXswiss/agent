@@ -70,6 +70,13 @@ export const MERGE_REQUESTS = 'merge_requests';
 /** Whether this hub has merge requests switched on. */
 export const mergeRequestsOn = (state: StoreState): boolean => featureOn(state.config.config, MERGE_REQUESTS);
 
+/** The deploy targets of a workgroup (ADR-849 section 4): the section "Deploy targets" of a workgroup's settings, hidden
+ *  while the hub has the switch off; no route is behind it. */
+export const DEPLOY_TARGETS = 'deploy_targets';
+
+/** Whether this hub has the deploy targets switched on. */
+export const deployTargetsOn = (state: StoreState): boolean => featureOn(state.config.config, DEPLOY_TARGETS);
+
 /** Milestones (ADR-1049 section 10): a switch of its own, not part of work management. */
 export const MILESTONES = 'milestones';
 

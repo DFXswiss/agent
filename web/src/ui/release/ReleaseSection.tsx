@@ -1,0 +1,410 @@
+// The one release action on the page of the release pull request of DFXswiss/agent (ADR-1821 section 4, on ADR-849's
+// mailbox; `core/release/releaseApproval.ts`). Shown once per workgroup that links the pull request, only while the hub
+// serves merge requests, only for an open pull request `staging` -> `main` of DFXswiss/agent, and only to a person with
+// a live release grant of `dfxswiss/agent` into `main` in that workgroup (`useReleaseGrant`, `opensReleaseFlow`).
+//
+// - Fewer than two registered approval keys: the two key steps inline (`ApprovalKeys`), nothing else; no other page.
+// - Then the workgroup's deploy target `agent-core/agent-hub`, the newest proposal its device signed for exactly this
+//   pull request (opened with the reader key, the device's signature checked, the text parsed strictly as
+//   `dfx-agent-release-v1` and within its time), every line of it, the compare `base...head`, and 0/2, 1/2 or 2/2 as the
+//   hub counted it (`GET release-approvals`).
+// - One button per approval: the gesture of one registered approval key that has not approved this request, over
+//   exactly the shown text; the signature goes to the device's mailbox and to the hub, which verifies it again. The
+//   second valid approval with a distinct key is the merge order: the card then says that the hub merges now, with the
+//   merge request's state. There is no second round for a request, the page never signs by itself, and a sign-in is
+//   never an approval. A key is "registered", never "ready", since nobody here confirms that it is allowlisted; and the
+//   page never says that two devices or two people are needed - two distinct keys are.
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { CeremonyCancelled } from '../../core/account/ceremony';
+import { listTargets } from '../../core/deploy/targets';
+import { mergeErrorReason } from '../../core/merges/api';
+import { requestErrorCode } from '../../core/requests/client';
+import { type ApprovalKey, loadApprovalKeys, releaseKeyCount, REQUIRED_KEYS } from '../../core/release/approvalKeys';
+import {
+  type ApprovalRequest,
+  approve,
+  findProposal,
+  isReleasePull,
+  listApprovals,
+  loadReleasePull,
+  type Proposal,
+  releaseTarget,
+  unusedKeys,
+} from '../../core/release/releaseApproval';
+import { RELEASE_REPOSITORY } from '../../core/release/releaseText';
+import type { DeepLinkHit } from '../../core/pulls/deeplink';
+import type { PullRef } from '../../core/pulls/address';
+import { mergeRequestsOn } from '../../core/work/features';
+import { CARD_SECTION, CARD_TITLE } from '../calm/Card';
+import { StateLabel } from '../calm/StateLabel';
+import { TimeLabel } from '../calm/TimeLabel';
+import { useStore } from '../hooks/useStore';
+import { useI18n } from '../i18n';
+import { PersonName } from '../merges/parts';
+import { BUTTON as KIT_BUTTON, PRIMARY as KIT_PRIMARY } from '../screens/members/ActionDialog';
+import { useAppEnv } from '../shell/context';
+import { ApprovalKeys } from './ApprovalKeys';
+import { useReleaseGrant } from './ReleaseCard';
+import '../../core/i18n/lazy/merge';
+import '../../core/i18n/lazy/release';
+
+const BUTTON = `${KIT_BUTTON} self-start disabled:opacity-50`;
+const PRIMARY = `${KIT_PRIMARY} self-start disabled:opacity-50`;
+const TERM = 'text-xs font-medium text-gray-600';
+const LINK =
+  'self-start text-sm text-blue-800 underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700';
+/** The reasons of the hub's refusals of an approval that have words of their own. */
+const REASONS = [
+  'no_grant',
+  'proposal_unknown',
+  'proposal_mismatch',
+  'expired',
+  'stale_head',
+  'stale_base',
+  'stale_tree',
+  'key_used',
+  'request_void',
+  'not_open',
+];
+
+/** The release action once per workgroup that links the pull request (module comment). */
+export function ReleaseSections({ pull, hits }: { readonly pull: PullRef; readonly hits: readonly DeepLinkHit[] }) {
+  const { app } = useAppEnv();
+  const on = useStore(mergeRequestsOn, app.store);
+  const places = useMemo(() => {
+    const seen = new Map<string, { readonly org: string; readonly wg: string }>();
+    for (const hit of hits) seen.set(`${hit.org} ${hit.link.wg}`, { org: hit.org, wg: hit.link.wg });
+    return [...seen.values()];
+  }, [hits]);
+  if (!on || pull.repo.toLowerCase() !== RELEASE_REPOSITORY.toLowerCase()) return null;
+  return (
+    <>
+      {places.map(({ org, wg }) => (
+        <ReleaseSection key={`${org} ${wg}`} org={org} wg={wg} repo={pull.repo} number={pull.number} />
+      ))}
+    </>
+  );
+}
+
+/** Whether the hub's reader names an open release pull request `staging` -> `main`; false until known and on failure. */
+function useReleasePull(org: string, repo: string, number: number, on: boolean): boolean {
+  const { app } = useAppEnv();
+  const [found, setFound] = useState(false);
+  useEffect(() => {
+    if (!on) return undefined;
+    let live = true;
+    loadReleasePull(app.tasks, org, repo, number).then(
+      (pull) => live && setFound(isReleasePull(pull)),
+      () => live && setFound(false),
+    );
+    return () => {
+      live = false;
+    };
+  }, [app, org, repo, number, on]);
+  return on && found;
+}
+
+function ReleaseSection({
+  org,
+  wg,
+  repo,
+  number,
+}: {
+  readonly org: string;
+  readonly wg: string;
+  readonly repo: string;
+  readonly number: number;
+}) {
+  const { t } = useI18n();
+  const held = useReleaseGrant(wg, true);
+  const release = useReleasePull(org, repo, number, held);
+  if (!release) return null;
+  return (
+    <section
+      className={CARD_SECTION}
+      aria-label={t('release.approve.title')}
+      data-testid="release.approve"
+      data-wg={wg}
+    >
+      <h2 className={CARD_TITLE}>{t('release.approve.title')}</h2>
+      <p className="m-0 text-sm font-medium text-amber-900" data-testid="release.approve.warning">
+        {t('release.approve.warning')}
+      </p>
+      <Flow org={org} wg={wg} number={number} />
+    </section>
+  );
+}
+
+type View =
+  | { readonly kind: 'loading' }
+  | { readonly kind: 'failed'; readonly code: string }
+  | { readonly kind: 'keys' }
+  | { readonly kind: 'no_target' }
+  | { readonly kind: 'none'; readonly cut: boolean }
+  | { readonly kind: 'refused'; readonly reason: string }
+  | {
+      readonly kind: 'ready';
+      readonly keys: readonly ApprovalKey[];
+      readonly rpId: string;
+      readonly proposal: Proposal;
+      readonly approval: ApprovalRequest | null;
+    };
+
+type Notice =
+  | { readonly kind: 'done' | 'cancelled' }
+  | { readonly kind: 'error'; readonly code: string; readonly reason: string | null };
+
+function Flow({ org, wg, number }: { readonly org: string; readonly wg: string; readonly number: number }) {
+  const { app, credentials, origin } = useAppEnv();
+  const { t } = useI18n();
+  const [view, setView] = useState<View>({ kind: 'loading' });
+  const [attempt, setAttempt] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const reread = useCallback(() => {
+    setView({ kind: 'loading' });
+    setAttempt((value) => value + 1);
+  }, []);
+  useEffect(() => {
+    let live = true;
+    const read = async (): Promise<View> => {
+      const request = (method: string, target: string, options?: { body: unknown }) =>
+        app.tasks.client.request(method, target, options);
+      const keys = await loadApprovalKeys(request);
+      if (releaseKeyCount(keys.keys) < REQUIRED_KEYS) return { kind: 'keys' };
+      const target = releaseTarget(await listTargets(app.tasks, org, wg));
+      if (target === null) return { kind: 'no_target' };
+      const finding = await findProposal(app.tasks, target, number);
+      if (finding.kind === 'none') return { kind: 'none', cut: finding.cut };
+      if (finding.kind === 'refused') return { kind: 'refused', reason: finding.reason };
+      const { proposal } = finding;
+      const approvals = await listApprovals(app.tasks, wg, number);
+      const approval = approvals.find((item) => item.requestId === proposal.request.requestId) ?? null;
+      return { kind: 'ready', keys: keys.keys, rpId: keys.rpId, proposal, approval };
+    };
+    read().then(
+      (next) => live && setView(next),
+      (caught: unknown) => live && setView({ kind: 'failed', code: requestErrorCode(caught) }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [app, org, wg, number, attempt]);
+  // the key steps report their count after every read: two registered keys open the approval
+  const counted = useCallback(
+    (count: number) => {
+      if (count >= REQUIRED_KEYS) reread();
+    },
+    [reread],
+  );
+
+  const give = async (ready: Extract<View, { kind: 'ready' }>, key: ApprovalKey) => {
+    setBusy(true);
+    setNotice(null);
+    try {
+      const approval = await approve(app.tasks, credentials, {
+        wg,
+        proposal: ready.proposal,
+        key,
+        rpId: ready.rpId,
+        origin,
+      });
+      setView({ ...ready, approval });
+      setNotice({ kind: 'done' });
+    } catch (caught) {
+      if (caught instanceof CeremonyCancelled) setNotice({ kind: 'cancelled' });
+      else setNotice({ kind: 'error', code: requestErrorCode(caught), reason: mergeErrorReason(caught) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="flex min-w-0 flex-col gap-4" data-testid="release.approve.flow" data-view={view.kind}>
+      {view.kind === 'loading' && (
+        <p role="status" className="m-0 text-sm text-gray-600" data-testid="release.approve.loading">
+          {t('release.approve.loading')}
+        </p>
+      )}
+      {view.kind === 'failed' && (
+        <div role="alert" className="flex flex-col gap-2" data-testid="release.approve.failed" data-code={view.code}>
+          <p className="m-0 text-sm text-red-800">{t('release.approve.failed')}</p>
+          <button type="button" className={BUTTON} onClick={reread} data-testid="release.approve.retry">
+            {t('release.approve.retry')}
+          </button>
+        </div>
+      )}
+      {view.kind === 'keys' && (
+        <>
+          <p className="m-0 text-sm text-gray-800">{t('release.approve.keys')}</p>
+          <ApprovalKeys onCount={counted} />
+        </>
+      )}
+      {view.kind === 'no_target' && (
+        <p className="m-0 text-sm text-gray-700" data-testid="release.approve.no_target">
+          {t('release.approve.no_target')}
+        </p>
+      )}
+      {view.kind === 'none' && (
+        <p className="m-0 text-sm text-gray-700" data-testid="release.approve.none" data-cut={String(view.cut)}>
+          {t(view.cut ? 'release.approve.cut' : 'release.approve.none')}
+        </p>
+      )}
+      {view.kind === 'refused' && (
+        <p className="m-0 text-sm text-red-800" data-testid="release.approve.refused" data-reason={view.reason}>
+          {t('release.approve.refused')}
+        </p>
+      )}
+      {view.kind === 'ready' && <Ready org={org} view={view} busy={busy} onApprove={(key) => void give(view, key)} />}
+      {notice !== null && <NoticeLine notice={notice} />}
+      {view.kind !== 'loading' && view.kind !== 'failed' && view.kind !== 'keys' && (
+        <button type="button" className={BUTTON} onClick={reread} disabled={busy} data-testid="release.approve.reload">
+          {t('release.approve.reload')}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function NoticeLine({ notice }: { readonly notice: Notice }) {
+  const { t, error } = useI18n();
+  if (notice.kind !== 'error') {
+    return (
+      <p
+        role="status"
+        className="m-0 text-sm text-gray-800"
+        data-testid="release.approve.notice"
+        data-kind={notice.kind}
+      >
+        {t(`release.approve.${notice.kind}`)}
+      </p>
+    );
+  }
+  const { reason, code } = notice;
+  const words =
+    reason !== null
+      ? REASONS.includes(reason)
+        ? t(`release.approve.reason.${reason}`)
+        : t('release.approve.reason.other', { code: reason })
+      : error(code).title;
+  return (
+    <div
+      role="alert"
+      className="flex flex-col gap-1 text-sm text-red-800"
+      data-testid="release.approve.notice"
+      data-kind="error"
+      data-code={code}
+      data-reason={reason ?? ''}
+    >
+      <p className="m-0">{t('release.approve.error')}</p>
+      <p className="m-0">{words}</p>
+    </div>
+  );
+}
+
+function Ready({
+  org,
+  view,
+  busy,
+  onApprove,
+}: {
+  readonly org: string;
+  readonly view: Extract<View, { kind: 'ready' }>;
+  readonly busy: boolean;
+  readonly onApprove: (key: ApprovalKey) => void;
+}) {
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  const { proposal, approval, keys } = view;
+  const { request } = proposal;
+  const count = approval?.count ?? 0;
+  const state = approval?.state ?? 'open';
+  const unused = unusedKeys(keys, approval);
+  const mine = (approval?.approvals ?? []).some((item) => item.personId === app.userId);
+  const merge = approval?.mergeRequest ?? null;
+  return (
+    <>
+      <div className="flex min-w-0 flex-col gap-2">
+        <span className={TERM}>{t('release.approve.text')}</span>
+        <dl
+          className="m-0 grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-4 gap-y-1 font-mono text-xs"
+          data-testid="release.approve.text"
+          data-request={request.requestId}
+        >
+          {request.lines.map(([field, value]) => (
+            <div key={field} className="contents" data-testid="release.approve.line" data-field={field}>
+              <dt className="text-gray-600">{field}</dt>
+              <dd className="m-0 min-w-0 [overflow-wrap:anywhere]">{value}</dd>
+            </div>
+          ))}
+        </dl>
+        <a
+          className={LINK}
+          href={`https://github.com/${RELEASE_REPOSITORY}/compare/${request.base}...${request.head}`}
+          target="_blank"
+          rel="noopener noreferrer"
+          data-testid="release.approve.compare"
+        >
+          {t('release.approve.compare')}
+        </a>
+      </div>
+      <div
+        className="flex min-w-0 flex-col gap-2"
+        data-testid="release.approve.count"
+        data-count={count}
+        data-state={state}
+      >
+        <StateLabel
+          label={t('release.approve.count', { count: String(count) })}
+          ring={state === 'ordered' ? 'done' : state === 'void' ? 'cancel' : 'wait'}
+          code={state}
+          wrap
+        />
+        <p className="m-0 text-sm text-gray-800" data-testid="release.approve.state">
+          {t(`release.approve.state.${state}`)}
+        </p>
+        {state === 'ordered' && (
+          <p className="m-0 text-sm text-gray-800" data-testid="release.approve.merge" data-state={merge?.state ?? ''}>
+            {merge === null
+              ? t('release.approve.merge.waiting')
+              : t('release.approve.merge', { state: t(`merge.state.${merge.state}`) })}
+          </p>
+        )}
+        {(approval?.approvals ?? []).length > 0 && (
+          <ul className="m-0 flex min-w-0 list-none flex-col gap-1 p-0 text-xs text-gray-700">
+            {approval!.approvals.map((item) => (
+              <li
+                key={item.fingerprint}
+                className="flex min-w-0 flex-wrap gap-x-2"
+                data-testid="release.approve.approval"
+              >
+                <PersonName org={org} id={item.personId} testId="release.approve.approval.person" />
+                <span className="font-mono [overflow-wrap:anywhere]">
+                  {t('release.approve.signed', { fingerprint: item.fingerprint })}
+                </span>
+                <TimeLabel at={Date.parse(item.at)} testId="release.approve.approval.at" />
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      {state === 'open' && count < REQUIRED_KEYS && unused.length > 0 && (
+        <button
+          type="button"
+          className={PRIMARY}
+          disabled={busy}
+          onClick={() => onApprove(unused[0]!)}
+          data-testid="release.approve.give"
+          data-credential={unused[0]!.credentialId}
+        >
+          {busy ? t('release.approve.working') : t(mine ? 'release.approve.second' : 'release.approve.first')}
+        </button>
+      )}
+      {state === 'open' && count < REQUIRED_KEYS && unused.length === 0 && (
+        <p className="m-0 text-sm text-gray-700" data-testid="release.approve.used">
+          {t('release.approve.used')}
+        </p>
+      )}
+    </>
+  );
+}
