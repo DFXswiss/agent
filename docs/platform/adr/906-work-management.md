@@ -1949,7 +1949,7 @@ What it settled beyond the decision above:
   A trigger therefore adds nothing to the write it rides on.
   A step reads at most 20 events among the next 5000 audit rows, of organizations with an enabled rule; without one
   it moves the cursor to the newest row.
-- **Once.** Every run is its own transaction: its record, the changes of its actions and their audit rows commit
+- **Once:** every run is its own transaction: its record, the changes of its actions and their audit rows commit
   together, and the record is unique per rule, task and event (`automation_run_once`), so a pass after a crash acts
   on no run twice.
   A status change is one event per task and request time (a close writes `task.close` and `task.fields`).
@@ -1958,7 +1958,7 @@ What it settled beyond the decision above:
 - **The actor of a trigger** is the audit row's actor of kind `user` without an agent; a rule's change is the hub's,
   and its audit rows `task.fields`, `task.close` and `task.watch` name `rule_id` and `run_id`.
   Its notifications leave nobody out.
-- **Loop protection.** A run caused by a rule's change is in the chain of that run one step deeper; deeper than 5 is
+- **Loop protection:** a run caused by a rule's change is in the chain of that run one step deeper; deeper than 5 is
   `depth`, a rule that ran on the task in the chain already is `loop`, a rule that ran 100 times within an hour is
   `throttled`, each recorded without acting.
 - **The record of every run** (`hub.automation_run`): `done`, `unchanged`, `not_matched`, `skipped` (a status the

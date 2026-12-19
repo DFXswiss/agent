@@ -218,7 +218,7 @@ def _deep(levels: int) -> str:
         '{"topic_id": null, "trigger": {"kind": "task_created"}, "condition": {}, "actions":'
         ' [{"kind": "field", "field": "points", "value": ' + "9" * 5000 + '}], "enabled": true}',
         # odd unicode: a direction mark before an ID, a lone surrogate, a combining mark
-        json.dumps(spec("task_created", {"kind": "assign", "to": "‮" + new_id()})),
+        json.dumps(spec("task_created", {"kind": "assign", "to": "\u202e" + new_id()})),
         '{"topic_id": null, "trigger": {"kind": "task\\udcff"}, "condition": {}, "actions": [], "enabled": true}',
         json.dumps(spec("task_created", {"kind": "status", "status": "todó"})),
         "[]",
