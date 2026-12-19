@@ -2,8 +2,8 @@
 KOR-35): while it seeds, `Seeder.store` gives `append_events` the verified log of the seed's own last batch as
 `logs`, the way the orgs area gives the log after its batch. That skips loading the org row and its log in each
 transaction and nothing else: every call with `logs` is run first without them in a savepoint, and both runs leave
-every table of the hub schema the same and return the same events (or the same refusal). After the seed, no store
-gets `logs`."""
+every table of the hub schema the same and return the same events (or the same refusal). After the seed no store
+gets `logs`, and live load never does."""
 
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ from agent_hub.config import HubConfig, load_config
 from agent_hub.errors import HubError
 from agent_hub.features import Switches
 from agent_hub.orgs import logs
+from agent_hub.stream.publish import MemoryPublisher, set_publisher
 from tests.platform.hub.conftest import TEST_PUBLIC_URL, FixedClock, HubDatabase, HubHarness, hub_environ
 from tests.platform.hub.test_volume_cache import script
 
@@ -168,7 +169,7 @@ def test_the_seed_stores_with_the_known_log_exactly_what_it_stores_without(
     assert shadow.events >= SMALL["tasks"] + 2 * (SMALL["chat_per_kind"] + SMALL["small_per_kind"])
     assert shadow.without_logs == 0
     assert (seeder.seeding, seeder.known_log) == (False, None)
-    # after the seed: no log is given (a joined browser user appends its own `accept`), also not for live load
+    # after the seed: no log is given (a joined browser user appends its own `accept`)
     assert seeder.org is not None
     task, session = seeder.live[0]
     body = {"message_id": "after", "role": "assistant", "turn": 1, "text": "After the seed"}
@@ -178,7 +179,7 @@ def test_the_seed_stores_with_the_known_log_exactly_what_it_stores_without(
     assert seeder.known_log is None
 
 
-def test_the_known_log_still_refuses_an_event_the_hub_refuses(
+def test_the_known_log_still_refuses_an_event_the_hub_refuses_and_live_load_never_takes_it(
     director_module: ModuleType, volume: ModuleType, hub: HubHarness, shadow: Shadow
 ) -> None:
     director = director_module.Director(TEST_PUBLIC_URL, hub.pool)
@@ -200,3 +201,24 @@ def test_the_known_log_still_refuses_an_event_the_hub_refuses(
     with pytest.raises(HubError):  # the same refusal as without the log (`Shadow`)
         seeder.store(stranger, [sealed])
     assert shadow.with_logs == calls + 1
+    # live load never takes the known log, even while it is set: stored without it and announced
+    assert seeder.device is not None
+    task, session = seeder.live[0]
+    body = {"message_id": "live", "role": "assistant", "turn": 1, "text": "Live output"}
+    frames = MemoryPublisher()
+    previous = set_publisher(frames)
+    try:
+        stored = seeder.store(
+            seeder.device, [org.seal(seeder.device, "session.output", body, task=task, session=session)], live=True
+        )
+    finally:
+        set_publisher(previous)
+    assert (shadow.with_logs, shadow.without_logs) == (calls + 1, 1)
+    assert [item.replayed for item in stored] == [False]
+    with hub.pool.connection() as connection:
+        found = connection.execute("SELECT scope_seq FROM hub.event WHERE id = %s", (stored[0].id,)).fetchone()
+    assert found == (stored[0].scope_seq,)
+    announced = [item for item in frames.items() if item.audience.kind == "org"]
+    assert [(item.data["scope_id"], item.data["scope_seq"]) for item in announced] == [
+        (stored[0].scope_id, stored[0].scope_seq)
+    ]
