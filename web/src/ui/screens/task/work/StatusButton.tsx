@@ -175,7 +175,7 @@ function ResolutionStep({
             <button
               ref={retry}
               type="button"
-              className="min-h-11 rounded border border-theme-border px-3"
+              className="min-h-11 rounded border border-theme-border px-4"
               onClick={() => {
                 // the button goes while the resolutions are read again: the focus waits on the step's group
                 group.current?.focus();
@@ -214,7 +214,7 @@ function ResolutionStep({
       <div className="flex flex-wrap gap-2">
         <button
           type="submit"
-          className="min-h-11 rounded bg-blue-700 px-3 text-sm text-white disabled:opacity-50"
+          className="min-h-11 rounded bg-blue-700 px-4 text-sm text-white disabled:opacity-50"
           disabled={chosen === null}
           data-testid="task.status.resolution.move"
         >
@@ -222,7 +222,7 @@ function ResolutionStep({
         </button>
         <button
           type="button"
-          className="min-h-11 rounded border border-theme-border px-3 text-sm"
+          className="min-h-11 rounded border border-theme-border px-4 text-sm"
           onClick={onCancel}
           data-testid="task.status.resolution.cancel"
         >
@@ -357,7 +357,7 @@ export function StatusButton({
         key: 'loading',
         busy: true,
         content: (
-          <li role="menuitem" aria-disabled="true" tabIndex={-1} className="px-3 py-2 text-sm text-theme-text-muted">
+          <li role="menuitem" aria-disabled="true" tabIndex={-1} className="px-4 py-2 text-sm text-theme-text-muted">
             {t('work.page.status.loading')}
           </li>
         ),
@@ -368,14 +368,14 @@ export function StatusButton({
         key: 'error',
         busy: false,
         content: (
-          <li role="none" className="flex flex-col gap-1 px-3 py-2 text-sm text-theme-danger-text">
+          <li role="none" className="flex flex-col gap-1 px-4 py-2 text-sm text-theme-danger-text">
             <span data-testid={`${testId}.load-failed`} data-code={view.code}>
               {t('work.page.status.load-failed', { reason: error(view.code).title })}
             </span>
             <button
               type="button"
               role="menuitem"
-              className="min-h-11 rounded border border-theme-border px-3 text-left text-theme-text"
+              className="min-h-11 rounded border border-theme-border px-4 text-left text-theme-text"
               onClick={() => setRound((value) => value + 1)}
               data-testid={`${testId}.retry`}
             >
@@ -390,7 +390,7 @@ export function StatusButton({
       key: 'none',
       busy: false,
       content: (
-        <li role="menuitem" aria-disabled="true" tabIndex={-1} className="px-3 py-2 text-sm text-theme-text-muted">
+        <li role="menuitem" aria-disabled="true" tabIndex={-1} className="px-4 py-2 text-sm text-theme-text-muted">
           {t('work.page.status.none')}
         </li>
       ),
@@ -399,7 +399,7 @@ export function StatusButton({
   const lozenge = <Lozenge status={label} testId={`${testId}.lozenge`} spoken={!writer} />;
   return (
     <div className="flex min-w-0 flex-col gap-2" data-testid={testId}>
-      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
         {writer ? (
           <MoveMenu
             drag={drag}

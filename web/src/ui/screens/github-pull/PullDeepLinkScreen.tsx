@@ -19,6 +19,11 @@
 //   the shared frame of the error pages (`ErrorLayout`) with its way into the app (`APP_START`, as "not available"
 //   has it); nothing is read.
 //
+// In the DFX Work design: the page head with "Open on GitHub" as its tool, the links as the card table of the pull
+// request lists (`PullRow` with `table` under `PullHead`: state and checks as rings, every action in the row's menu,
+// the details in the row's dialog), each with its organization and workgroup above it, and one card per organization
+// that names who is responsible.
+//
 // Nothing is kept across loads: every visit, reload and "Try again" reads anew.
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import type { StoreState } from '../../../core/store/store';
@@ -34,22 +39,27 @@ import {
   deepLinkRef,
   findPull,
 } from '../../../core/pulls/deeplink';
+import { CARD, CARD_SECTION, CARD_TITLE } from '../../calm/Card';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { Overview, OverviewList } from '../../calm/Overview';
+import { Page, PageHead } from '../../calm/Page';
+import { mergeRequestsOn } from '../../../core/work/features';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import { MergeRequestSection } from '../../merges/MergeRequestSection';
 import type { RowProps } from '../../lists/WindowedList';
-import { PullRow } from '../../pulls/PullRow';
+import { PullHead, PullRow } from '../../pulls/PullRow';
 import { ResponsibleAnswer } from '../../pulls/Responsible';
 import { useAppEnv } from '../../shell/context';
 import { ERROR_LINK, ErrorLayout } from '../errors/ErrorLayout';
 import { APP_START } from '../login/StartRedirect';
+import { BUTTON as KIT_BUTTON } from '../members/ActionDialog';
 import { useDirectory } from '../tasks/hooks';
 import '../../../core/i18n/lazy/pulls';
 
 const LINK =
-  'inline-flex min-h-11 items-center text-blue-800 underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700';
-const BUTTON = 'min-h-11 self-start rounded border border-gray-300 px-4';
+  'relative z-[1] inline-flex min-h-11 items-center text-blue-800 underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700';
+const BUTTON = `${KIT_BUTTON} self-start`;
 
 /** The state of the read; a failure is no state of its own: `findPull` names every organization it could not search in
  *  `unchecked` and never rejects. */
@@ -120,7 +130,7 @@ function OrgName({ org }: { readonly org: string }) {
   const { t } = useI18n();
   const directory = useDirectory(org, true);
   return (
-    <h2 className="text-base font-semibold [overflow-wrap:anywhere]" data-testid="deeplink.org" data-org={org}>
+    <h2 className={`${CARD_TITLE} [overflow-wrap:anywhere]`} data-testid="deeplink.org" data-org={org}>
       {directory.orgName ?? t('pulls.deeplink.org.unnamed')}
     </h2>
   );
@@ -138,7 +148,7 @@ function Hit({ item }: RowProps<DeepLinkHit>) {
       data-task={link.taskId}
     >
       <Place org={item.org} wg={link.wg} />
-      <PullRow org={item.org} link={link} writer={item.writer} showTask />
+      <PullRow org={item.org} link={link} writer={item.writer} showTask table />
     </div>
   );
 }
@@ -187,6 +197,26 @@ function Notes({ found, onRetry }: { readonly found: DeepLinkFound; readonly onR
   );
 }
 
+/** "Merge through the hub" once per organization and workgroup that links the pull request (ADR-1660: a request names
+ *  the workgroup of the task the pull request is linked to), only while the hub has the switch `merge_requests` on. */
+export function MergeSections({ pull, hits }: { readonly pull: PullRef; readonly hits: readonly DeepLinkHit[] }) {
+  const { app } = useAppEnv();
+  const on = useStore(mergeRequestsOn, app.store);
+  const places = useMemo(() => {
+    const seen = new Map<string, { readonly org: string; readonly wg: string }>();
+    for (const hit of hits) seen.set(`${hit.org} ${hit.link.wg}`, { org: hit.org, wg: hit.link.wg });
+    return [...seen.values()];
+  }, [hits]);
+  if (!on) return null;
+  return (
+    <>
+      {places.map(({ org, wg }) => (
+        <MergeRequestSection key={`${org} ${wg}`} org={org} wg={wg} repo={pull.repo} number={pull.number} />
+      ))}
+    </>
+  );
+}
+
 function Found({
   pull,
   found,
@@ -196,7 +226,7 @@ function Found({
   readonly found: DeepLinkFound;
   readonly onRetry: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { hits, tasks } = found;
   return (
     <>
@@ -206,21 +236,30 @@ function Found({
         </p>
       )}
       {hits.length > 0 && (
-        <section className="flex flex-col gap-2" aria-label={t('pulls.deeplink.links')} data-testid="deeplink.links">
-          <h2 className="text-base font-semibold">{t('pulls.deeplink.links')}</h2>
-          <Overview total={hits.length} allTo={`${deepLinkPath(pull)}/all`} testId="deeplink.overview">
-            <OverviewList
-              items={hits}
-              getKey={hitKey}
-              Row={Hit}
-              label={t('pulls.deeplink.links')}
-              testId="deeplink.list"
-            />
-          </Overview>
+        // the design's card table of the links (the columns of the pull request lists, `PullHead`)
+        <section className={CARD} aria-label={t('pulls.deeplink.links')} data-testid="deeplink.links">
+          <div className="flex min-h-10 min-w-0 flex-wrap items-center gap-2 px-4 pt-4 pb-2">
+            <h2 className={CARD_TITLE}>{t('pulls.deeplink.links')}</h2>
+            <span className="font-mono text-xs text-gray-500">{formatNumber(hits.length, locale)}</span>
+          </div>
+          <div className="border-t border-gray-200 [&>section>div]:px-4 [&>section>div]:pb-2">
+            <PullHead />
+            <Overview total={hits.length} allTo={`${deepLinkPath(pull)}/all`} testId="deeplink.overview">
+              <OverviewList
+                items={hits}
+                getKey={hitKey}
+                Row={Hit}
+                label={t('pulls.deeplink.links')}
+                framed={false}
+                testId="deeplink.list"
+              />
+            </Overview>
+          </div>
         </section>
       )}
+      <MergeSections pull={pull} hits={hits} />
       {tasks.map(({ org, responsible }) => (
-        <section key={org} className="flex flex-col gap-1" data-testid="deeplink.tasks" data-org={org}>
+        <section key={org} className={CARD_SECTION} data-testid="deeplink.tasks" data-org={org}>
           <OrgName org={org} />
           {/* every other task that took part is named here, whatever its workgroup; what did not verify is counted
               once below for the whole page */}
@@ -243,27 +282,29 @@ function Landing({
   readonly retry: () => void;
 }) {
   const { t } = useI18n();
+  // the design's page: the head with "Open on GitHub" as its tool, the cards of what was found
   return (
-    <main
-      className="mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-3 p-4"
-      data-testid="deeplink.screen"
-      data-pull={pullLabel(pull)}
-      data-status={status.kind}
+    <Page
+      head={
+        <PageHead
+          title={t('pulls.deeplink.title', { name: pullLabel(pull) })}
+          testId="deeplink"
+          tools={
+            <a
+              className={KIT_BUTTON}
+              href={pullUrl(pull)}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="deeplink.github"
+            >
+              {t('pulls.deeplink.github')}
+            </a>
+          }
+        />
+      }
+      testId="deeplink.screen"
+      data={{ 'data-pull': pullLabel(pull), 'data-status': status.kind }}
     >
-      <div className="flex min-w-0 flex-col gap-1">
-        <h1 className="text-xl font-semibold [overflow-wrap:anywhere]" data-testid="deeplink.title">
-          {t('pulls.deeplink.title', { name: pullLabel(pull) })}
-        </h1>
-        <a
-          className={`${LINK} self-start text-sm`}
-          href={pullUrl(pull)}
-          target="_blank"
-          rel="noopener noreferrer"
-          data-testid="deeplink.github"
-        >
-          {t('pulls.deeplink.github')}
-        </a>
-      </div>
       {status.kind === 'loading' ? (
         <p role="status" className="text-sm text-gray-700" data-testid="deeplink.loading">
           {t('pulls.deeplink.loading')}
@@ -271,7 +312,7 @@ function Landing({
       ) : (
         <Found pull={pull} found={status.found} onRetry={retry} />
       )}
-    </main>
+    </Page>
   );
 }
 
@@ -336,6 +377,7 @@ function AllLinks({ pull, status }: { readonly pull: PullRef; readonly status: S
       items={hits}
       getKey={hitKey}
       Row={Hit}
+      tableHead={<PullHead />}
       text={text}
       searchLabel={t('pulls.deeplink.all.search')}
       searchPlaceholder={t('pulls.deeplink.all.search')}

@@ -449,12 +449,14 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 suffix="history_sprint",
             ),
             # the start and the due date (ADR-906 section 5): overwritten by the fields route, a cleared date included;
-            # every overwrite is kept (20261216091853_work_dates)
+            # every overwrite is kept (20261216091853_work_dates); the trigger fires only for an update that changed
+            # one of them (20261219004512_task_close_triggers, ADR-1191)
             Kept(
                 (("task", "id"),),
                 ("id",),
                 watched=("start_date", "due_date"),
                 events="UPDATE",
+                changed=True,
                 suffix="history_dates",
             ),
         ),
@@ -566,12 +568,25 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "auto_merge_state": (Kept(WG, ("wg_id", "epoch", "tag")),),
         # the merge orders of a person (ADR-1433, 20261216200512_auto_merge_orders): ended, never deleted
         "auto_merge_order": (Kept(WG, ("id",)),),
+        # merge grants, merge requests and the merge freeze (ADR-1660, 20261218170000_merge_requests): a grant is
+        # revoked and a request ends, never deleted; the freeze of an organization is overwritten by its next change
+        "merge_grant": (Kept(WG, ("id",)),),
+        "merge_request": (Kept(WG, ("id",)),),
+        "merge_freeze": (Kept(ORG, ("org_id",)),),
+        # the merge managers of an organization (ADR-1660 amendment of 2026-12-18, 20261218190121_merge_managers):
+        # ended, never deleted
+        "merge_manager": (Kept(ORG, ("id",)),),
         # auto-fix of conflicts (ADR-1088, 20261214082911_pr_auto_fix): the setting of a pull request, overwritten by
         # a person's next change, and the hub's orders, which end by their state (autofix/store.py)
         "pr_fix_setting": (Kept(ORG, ("pull_id",)),),
         "pr_fix": (Kept(ORG, ("id",), bumped=("checked_at",)),),
         # the orders of the guard of open pull requests (ADR-1517, 20261217203000_core_pull_orders): delivered once
         "core_pull_order": (Kept(ORG, ("id",)),),
+        # the intents of the shadow of the hub's pull request orchestration (ADR-1661, 20261218175158_pr_flow_intent):
+        # the writer only inserts; a change of the owner is kept
+        "core_pull_intent": (Kept(ORG, ("id",)),),
+        # the runs of the recorded GitHub writes (ADR-1661 step 5, 20261218193540_core_pull_intent_run): inserted once
+        "core_pull_intent_run": (Kept(ORG, ("id",)),),
         "pr_involvement": (Kept(WG, ("id",)),),
         # the pull requests of the core repositories (ADR-1137 section 4, 20261214110324_core_pulls): the sync job and
         # the reader overwrite the current rows; a re-read that changes nothing but its time and source keeps nothing;
@@ -812,6 +827,10 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "ui_health_daily": (
             "additive",
             "anonymous counters, an update only adds; the trigger ui_health_daily_kept refuses every delete",
+        ),
+        "ui_health_slot": (
+            "additive",
+            "anonymous counters, an update only adds; the trigger ui_health_slot_kept refuses every delete",
         ),
         "operation": (
             "kept",

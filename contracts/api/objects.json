@@ -138,7 +138,7 @@
         },
         "theme": {
           "$ref": "#/$defs/theme",
-          "description": "WM-04 (ADR-906 section 10): sent only while the feature work_management is on; absent from an older hub and while the feature is off (the web client then keeps its one look)"
+          "description": "WM-04 (ADR-906 section 10): always sent by a hub of the owner decision of 2026-12-18, whether the feature work_management is on or off; absent from an older hub (the web client then keeps its one look)"
         },
         "subagent_model_id": {
           "anyOf": [
@@ -1317,6 +1317,24 @@
             }
           ],
           "description": "contracts/changes/ATTENTION-STATE.md: the situation of the open task the record counts in (HOT-53, agent_hub.attention.derive.situation_of); null for a closed task"
+        },
+        "work_state": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "merge",
+                "waiting",
+                "working",
+                "noagent",
+                "done"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "contracts/changes/DFX-WORK-STATES.md: the task state of the design DFX Work the record lies in (agent_hub.attention.derive.work_state_of): merge (the situation merge), waiting and working (the rest of their overview), noagent (the overview no_agent), done (a closed task); null for a category the hub does not know; absent from an older hub"
         },
         "next_action": {
           "anyOf": [
@@ -6847,6 +6865,39 @@
           ],
           "additionalProperties": false
         },
+        "by_work_state": {
+          "type": "object",
+          "description": "contracts/changes/DFX-WORK-STATES.md: the tasks per task state of the design DFX Work (agent_hub.attention.derive.work_state_of; every task with an attention record in exactly one), matching every filter but the overview and the situation: merge (the situation merge), waiting and working (the rest of their overview), noagent (the overview no_agent) and done (the closed tasks); absent from an older hub",
+          "properties": {
+            "merge": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "waiting": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "working": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "noagent": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "done": {
+              "$ref": "../common.json#/$defs/count"
+            }
+          },
+          "required": [
+            "merge",
+            "waiting",
+            "working",
+            "noagent",
+            "done"
+          ],
+          "additionalProperties": false
+        },
+        "done_today": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "contracts/changes/DFX-WORK-STATES.md: the part of by_work_state.done closed at or after the start of the reader's day in the request's tz (UTC without one), \"Finished today\"; absent from an older hub"
+        },
         "total": {
           "$ref": "../common.json#/$defs/count"
         },
@@ -6935,6 +6986,35 @@
               },
               "active": {
                 "$ref": "../common.json#/$defs/count"
+              },
+              "by_work_state": {
+                "type": "object",
+                "description": "contracts/changes/DFX-WORK-STATES.md: the person's tasks that open counts, per task state of the design DFX Work, with the mapping of by_work_state of the counters (agent_hub.attention.derive.work_state_of); a task without an attention record yet counts in none, so the five add up to open at most; absent from an older hub",
+                "properties": {
+                  "merge": {
+                    "$ref": "../common.json#/$defs/count"
+                  },
+                  "waiting": {
+                    "$ref": "../common.json#/$defs/count"
+                  },
+                  "working": {
+                    "$ref": "../common.json#/$defs/count"
+                  },
+                  "noagent": {
+                    "$ref": "../common.json#/$defs/count"
+                  },
+                  "done": {
+                    "$ref": "../common.json#/$defs/count"
+                  }
+                },
+                "required": [
+                  "merge",
+                  "waiting",
+                  "working",
+                  "noagent",
+                  "done"
+                ],
+                "additionalProperties": false
               }
             },
             "required": [
@@ -11018,6 +11098,345 @@
         "estimate",
         "tasks",
         "days"
+      ],
+      "additionalProperties": false
+    },
+    "merge_grant": {
+      "type": "object",
+      "description": "ADR-1660: a merge grant of a workgroup - person_id may request merges of pull requests of repo into exactly base until until (null: no end); release is true exactly for a release base (staging, main); set and revoked by a live merge manager of the organization (owner decision of 2026-12-18; before it by an admin), never by a session; a revoked grant stays (revoked_by, revoked_at), and it stays valid when its setter stops being a manager",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "person_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "repo": {
+          "type": "string",
+          "enum": [
+            "dfxswiss/agent",
+            "dfxswiss/app",
+            "dfxswiss/backend",
+            "dfxswiss/front-api",
+            "dfxswiss/wallet-api",
+            "dfxswiss/packages",
+            "dfxswiss/docs",
+            "dfxswiss/intern"
+          ]
+        },
+        "base": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._/-]{1,255}$"
+        },
+        "release": {
+          "type": "boolean"
+        },
+        "until": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "set_by": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "set_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "revoked_by": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "revoked_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "person_id",
+        "repo",
+        "base",
+        "release",
+        "until",
+        "set_by",
+        "set_at",
+        "revoked_by",
+        "revoked_at"
+      ],
+      "additionalProperties": false
+    },
+    "merge_request": {
+      "type": "object",
+      "description": "ADR-1660: one pinned merge of pull request number of repo into base at exactly head_sha, by a person (actor_kind user, origin api, with the covering grant_id) or by the hub's automatic paths (actor_kind hub); state queued, running, then merged (merge_sha), refused, cancelled or failed with reason; policy_version is the trusted policy version the request was pinned to (null while the hub knows none)",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "repo": {
+          "type": "string",
+          "enum": [
+            "dfxswiss/agent",
+            "dfxswiss/app",
+            "dfxswiss/backend",
+            "dfxswiss/front-api",
+            "dfxswiss/wallet-api",
+            "dfxswiss/packages",
+            "dfxswiss/docs",
+            "dfxswiss/intern"
+          ]
+        },
+        "number": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "base": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._/-]{1,255}$"
+        },
+        "head_sha": {
+          "type": "string",
+          "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+        },
+        "actor_kind": {
+          "type": "string",
+          "enum": [
+            "user",
+            "hub"
+          ]
+        },
+        "actor_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "origin": {
+          "type": "string",
+          "enum": [
+            "api",
+            "auto_merge",
+            "merge_order",
+            "coordinator"
+          ]
+        },
+        "grant_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "order_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "policy_version": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "idempotency_key": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{8,64}$"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "queued",
+            "running",
+            "merged",
+            "refused",
+            "cancelled",
+            "failed"
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-z_]{1,40}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cancel_requested": {
+          "type": "boolean"
+        },
+        "attempts": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "merge_sha": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "updated_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "ended_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "repo",
+        "number",
+        "base",
+        "head_sha",
+        "actor_kind",
+        "actor_id",
+        "origin",
+        "grant_id",
+        "order_id",
+        "policy_version",
+        "idempotency_key",
+        "state",
+        "reason",
+        "cancel_requested",
+        "attempts",
+        "merge_sha",
+        "created_at",
+        "updated_at",
+        "ended_at"
+      ],
+      "additionalProperties": false
+    },
+    "merge_freeze": {
+      "type": "object",
+      "description": "ADR-1660 section 6: the merge freeze of an organization; never set: frozen false and the rest null",
+      "properties": {
+        "frozen": {
+          "type": "boolean"
+        },
+        "set_by": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "set_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "frozen",
+        "set_by",
+        "set_at"
+      ],
+      "additionalProperties": false
+    },
+    "merge_manager": {
+      "type": "object",
+      "description": "ADR-1660, owner decision of 2026-12-18: a merge manager of an organization - person_id may set and revoke merge grants and freeze and thaw the organization's merges while the row is live (ended_at null) and the person is an active member; appointed and ended by an admin of the organization, never by a session; an ended manager stays (ended_by, ended_at), and ending one ends no grant the manager set",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "person_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "set_by": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "set_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "ended_by": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ended_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "person_id",
+        "set_by",
+        "set_at",
+        "ended_by",
+        "ended_at"
       ],
       "additionalProperties": false
     }

@@ -90,10 +90,12 @@ describe('security page', () => {
     const bytes = encode(await manifest());
     await renderApp('/security', { hub: hubWithManifest({ bytes }) });
     const hash = await sha256Hex(bytes);
-    await waitFor(() => expect(screen.getByTestId('security.build-hash').textContent).toBe(groupHex(hash)));
+    await waitFor(() =>
+      expect(screen.getByTestId('security.build-hash').getAttribute('data-value')).toBe(groupHex(hash)),
+    );
     expect(screen.getByTestId('security.version').textContent).toBe('0.1.0');
-    expect(screen.getByTestId('security.commit').textContent).toBe(COMMIT);
-    expect(screen.getByTestId('security.root-key').textContent).toBe(
+    expect(screen.getByTestId('security.commit').getAttribute('data-value')).toBe(COMMIT);
+    expect(screen.getByTestId('security.root-key').getAttribute('data-value')).toBe(
       groupHex(await rootKeyFingerprint(CONFIG.platform_root_key)),
     );
     expect(screen.getByTestId('security.hub-key').textContent).toBe(CONFIG.hub_key.id);
@@ -102,7 +104,7 @@ describe('security page', () => {
       expect(screen.getByTestId(`security.${part}`)).toBeTruthy();
     }
     // community messages are named as not confidential (14-community.md section 6)
-    expect(screen.getByTestId('security.community')).toHaveTextContent('not confidential');
+    expect(screen.getByTestId('security.community')).toHaveTextContent('Do not share anything confidential');
     // the page's texts are added lazily with it (area `security`)
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Security');
     // the page is reached by its address; the frame around it has no footer and so no footer link to it
@@ -119,8 +121,10 @@ describe('security page', () => {
 
   it('says so when the manifest is missing', async () => {
     const view = await renderApp('/security', { hub: hubWithManifest({ status: 404 }), languages: ['de'] });
-    await waitFor(() => expect(screen.getByTestId('security.build-hash').textContent).toMatch(/^Nicht verfügbar/));
-    expect(screen.getByTestId('security.commit').textContent).toMatch(/^Nicht verfügbar/);
+    await waitFor(() =>
+      expect(screen.getByTestId('security.build-hash').getAttribute('data-value')).toMatch(/^Nicht verfügbar/),
+    );
+    expect(screen.getByTestId('security.commit').getAttribute('data-value')).toMatch(/^Nicht verfügbar/);
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Sicherheit');
     view.view.unmount();
   });

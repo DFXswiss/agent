@@ -40,7 +40,7 @@ describe('settings', () => {
   it('shows the pages of the category "Account" with their sub-navigation (ADR-642)', async () => {
     const harness = await settingsPage();
     expect(screen.getByTestId('settings.page')).toHaveAttribute('data-page', 'account');
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Account and security');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Account');
     expect(screen.getByTestId('settings.passkeys')).toBeVisible();
     expect(screen.queryByTestId('settings.language')).toBeNull();
     const sub = screen.getByTestId('shell.subnav');
@@ -49,6 +49,8 @@ describe('settings', () => {
       '/settings',
       '/settings/preferences',
       '/settings/connections',
+      // the agent vault, a tab of its own (the DFX Work design)
+      '/settings/connections/vault',
     ]);
     expect(screen.getByTestId('shell.subnav.settings')).toHaveAttribute('aria-current', 'page');
     fireEvent.click(screen.getByTestId('shell.subnav.settings-connections'));
@@ -89,10 +91,9 @@ describe('settings', () => {
     }
     // the anchor names the section's heading on its new page
     await act(async () => harness.router.navigate('/settings#language'));
-    expect(await screen.findByRole('heading', { level: 2, name: 'Language' })).toHaveAttribute(
-      'id',
-      'settings-language',
-    );
+    // the language is a part of the card "Interface" (the DFX Work design); the anchor names that part
+    expect(await screen.findByRole('heading', { level: 2, name: 'Interface' })).toBeInTheDocument();
+    expect(document.getElementById('settings-language')).toBe(screen.getByTestId('settings.language'));
   });
 
   it('leads the former address of the credit to the page of the active organization', () => {

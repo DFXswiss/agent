@@ -14,6 +14,7 @@ Red on the old state (each test names the cause it reproduces):
 from __future__ import annotations
 
 import threading
+import time
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -28,7 +29,9 @@ from agent_hub.crypto import context
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.notifications import signals as notification_signals
+from agent_hub.sessions.effects import Effects
 from agent_hub.stream import publish
+from tests.platform.hub import statement_budget
 from tests.platform.hub.autofix.support import without_auto_fix
 from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints, error
 from tests.platform.hub.contexts.test_pr_links import OTHER, TAG, sealed
@@ -271,8 +274,18 @@ def test_the_hub_reasons_without_any_session_or_body(checkpoints: Checkpoints) -
     assert set(hub_watch.DEVICE_REASONS).isdisjoint(hub_watch.HUB_REASONS)
 
 
+@pytest.fixture
+def online_scene(checkpoints: Checkpoints) -> tuple[str, str]:
+    """The device connected and a task with a working session and its device link, seeded before the test's call as
+    marked fixture setup (`tests/platform/hub/statement_budget.py`): a slow seed statement of the test's own is
+    reported with the test; one of the link's request, which the hub owns, still fails."""
+    with statement_budget.fixture_setup("online_scene"):
+        online(checkpoints)
+        return scene(checkpoints)
+
+
 def test_the_job_audits_each_untold_link_once_per_reason(
-    checkpoints: Checkpoints, caplog: pytest.LogCaptureFixture
+    checkpoints: Checkpoints, online_scene: tuple[str, str], caplog: pytest.LogCaptureFixture
 ) -> None:
     """The bound also holds where no device reports any more: the job `contexts.pr_watch_untold` audits a link past
     the bound on its task (`pr.conflict {epoch, event: untold, reason}`, actor the hub) once per reason since the time
@@ -282,8 +295,7 @@ def test_the_job_audits_each_untold_link_once_per_reason(
     job = jobs.JOBS[1]
     assert (job.name, job.interval_seconds, job.run) == ("contexts.pr_watch_untold", 60.0, jobs.pr_watch_untold)
     context = SimpleNamespace(pool=hub.pool, clock=hub.clock, config=SimpleNamespace(device_online_seconds=120))
-    online(checkpoints)
-    task, session = scene(checkpoints)
+    task, session = online_scene
     assert report(checkpoints, item(reason="waiting"))[0] == 200
     online(checkpoints)
     assert jobs.pr_watch_untold(context) == 0  # within the bound
@@ -312,6 +324,45 @@ def test_the_job_audits_each_untold_link_once_per_reason(
     assert report(checkpoints, item(key=NEWEST, reason="waiting"))[0] == 200
     later(checkpoints, hub_watch.BOUND_S)
     assert jobs.pr_watch_untold(context) == 1
+
+
+def test_a_link_the_scan_finds_audited_is_neither_locked_nor_audited_again(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1191 section 4 (develop 82805c81: 403 durable commits of row locks in every pass after the first over 401
+    links): the scan leaves out a link whose reason is audited already, so the pass neither re-reads nor locks it; a
+    link another pass audits between the scan and the link's own transaction is found audited under the audit lock and
+    audited once all the same."""
+    desk, hub = checkpoints.outbox.desk, checkpoints.outbox.hub
+    context = SimpleNamespace(pool=hub.pool, clock=hub.clock, config=SimpleNamespace(device_online_seconds=120))
+    online(checkpoints)
+    _task, _session = scene(checkpoints)
+    assert report(checkpoints, item(reason="waiting"))[0] == 200
+    online(checkpoints)
+    later(checkpoints, hub_watch.BOUND_S)
+    scan, reread = hub_watch.untold_scan, hub_watch._reread
+    reread_links: list[Any] = []
+
+    def counted(connection: Any, scanned: Any, **options: Any) -> Any:
+        reread_links.extend(scanned)
+        return reread(connection, scanned, **options)
+
+    def scan_then_other_pass(connection: Any, **options: Any) -> Any:
+        links_, tasks = scan(connection, **options)
+        for link in links_:  # another pass audits the link right after this scan, before its own transaction
+            with hub.pool.connection() as other, other.transaction():
+                assert hub_watch.untold_link(other, link, effects=Effects(), **options) is not None
+        return links_, tasks
+
+    monkeypatch.setattr(hub_watch, "_reread", counted)
+    monkeypatch.setattr(hub_watch, "untold_scan", scan_then_other_pass)
+    assert jobs.pr_watch_untold(context) == 0  # the other pass audited it: found under the lock, not audited twice
+    assert len(reread_links) == 2  # the other pass's re-read and this pass's
+    monkeypatch.setattr(hub_watch, "untold_scan", scan)
+    assert jobs.pr_watch_untold(context) == 0
+    assert len(reread_links) == 2  # the next pass found it audited in its scan: no re-read, no lock
+    rows = [row for row in audit_rows(desk, "pr.conflict") if row[3]["event"] == "untold"]
+    assert [row[3] for row in rows] == [{"epoch": 1, "event": "untold", "reason": "waiting"}]
 
 
 def test_an_untold_link_is_the_tasks_attention_and_its_owner_is_notified(checkpoints: Checkpoints) -> None:
@@ -670,6 +721,79 @@ def test_the_job_never_waits_for_a_row_a_report_holds(
     assert jobs.pr_watch_untold(context) == 0  # each once per reason
 
 
+WAITS_S = 10
+"""How long `_waits` looks for a report's wait for a lock before it says the report does not wait."""
+
+
+def _waits(checkpoints: Checkpoints, reporting: threading.Thread) -> bool:
+    """Whether the report `reporting` runs waits for a lock (a lock of the database not granted), looked for every
+    millisecond while it runs; False once it ended without one."""
+    deadline = time.monotonic() + WAITS_S
+    with checkpoints.outbox.hub.pool.connection() as probe:
+        probe.autocommit = True
+        while reporting.is_alive() and time.monotonic() < deadline:
+            if probe.execute("SELECT count(*) FROM pg_locks WHERE NOT granted").fetchone() != (0,):
+                return True
+            time.sleep(0.001)
+    return False
+
+
+def test_a_report_waits_for_one_link_of_the_pass_not_for_the_whole_pass(
+    checkpoints: Checkpoints, published: publish.MemoryPublisher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1191 (#1656: a report's `FOR KEY SHARE` of `POST /v1/device/pr-watch` waited 2,994.9 ms for the pass): the
+    pass held the rows of all its links from the re-read to its one commit, so a report of its first link waited for
+    the audits of all the others. Each link is now a transaction of its own (`watch.untold_link`): the report of the
+    first link, started while the pass holds that link, has ended - after the pass's frame of that link - before the
+    pass takes the second link."""
+    context = SimpleNamespace(pool=checkpoints.outbox.hub.pool, clock=checkpoints.outbox.hub.clock)
+    context.config = SimpleNamespace(device_online_seconds=120)
+    online(checkpoints)
+    task, session = scene(checkpoints)
+    assert device_link(checkpoints, session, tag=OTHER, sealed=sealed(task, f"device:{session}", tag=OTHER))[0] == 200
+    assert report(checkpoints, item(reason="keeper"), item(tag=OTHER, reason="keeper"))[0] == 200
+    later(checkpoints, hub_watch.BOUND_S)
+    first, second = sorted((TAG, OTHER))
+    published.clear()
+    reread, lock = hub_watch._reread, hub_watch._lock_audit
+    reports: list[threading.Thread] = []
+    answers: list[tuple[int, Any]] = []
+    ended: list[bool] = []
+    waited: list[str] = []
+
+    def lock_after_the_report(connection: Any) -> None:
+        for reporting in reports:  # the report of the link before ends without the pass's next transaction
+            reporting.join(WAITS_S)
+        ended.append(all(not reporting.is_alive() for reporting in reports))
+        lock(connection)
+
+    def reread_then_report(connection: Any, scanned: Any, **options: Any) -> Any:
+        [(_wg, _epoch, tag)] = scanned
+        found = reread(connection, scanned, **options)
+        if tag == first:  # the device reports the link the pass holds now (`clean`: no audit lock)
+            reporting = threading.Thread(target=lambda: answers.append(report(checkpoints, item("clean", tag=first))))
+            reporting.start()
+            reports.append(reporting)
+            if _waits(checkpoints, reporting):
+                waited.append(tag)
+        return found
+
+    monkeypatch.setattr(hub_watch, "_lock_audit", lock_after_the_report)
+    monkeypatch.setattr(hub_watch, "_reread", reread_then_report)
+    assert jobs.pr_watch_untold(context) == 2
+    for reporting in reports:
+        reporting.join()
+    assert waited == [first]  # the report waited for the link the pass held ...
+    assert ended == [True, True]  # ... and ended before the pass took the next link
+    assert [status for status, _body in answers] == [200]
+    shown = [
+        (dict(entry.data)["tag"], dict(entry.data)["untold"] is None)
+        for entry in published.items()
+        if entry.frame == hub_watch.FRAME
+    ]
+    assert shown == [(first, False), (first, True), (second, False)]  # the report's frame follows the pass's
+
+
 def test_a_first_report_after_the_jobs_reread_waits_for_its_commit(
     checkpoints: Checkpoints, published: publish.MemoryPublisher, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -692,11 +816,11 @@ def test_a_first_report_after_the_jobs_reread_waits_for_its_commit(
 
     def reread_then_report(connection: Any, scanned: Any, **options: Any) -> Any:
         found = reread(connection, scanned, **options)
-        # the device's first report of the link (`clean`: no conflict item, no audit lock) after the re-read
+        # the device's first report of the link (`clean`: no conflict item, no audit lock) after the re-read; the job
+        # goes on as soon as the report waits for its lock (ADR-1191: the test holds the lock no longer than that)
         first = threading.Thread(target=lambda: answers.append(report(checkpoints, item("clean"))))
         first.start()
-        first.join(timeout=3)
-        waiting.append(first.is_alive())  # it waits for the job's commit
+        waiting.append(_waits(checkpoints, first))  # it waits for the commit of the link's transaction
         started.append(first)
         return found
 

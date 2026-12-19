@@ -33,10 +33,16 @@ test('shows the session tree and the detail of a subagent', async ({ page, baseU
     '2',
   ]);
   const childNode = page.locator(`[data-testid="sessions.node"][data-session="${child}"]`);
-  await expect(childNode.getByTestId('session.model').first()).toHaveText('Model claude-sonnet');
-  // the device has no `device.profile` label here: a sentence, never an ID (KOR-05, B-23, ADR-073)
-  await expect(childNode.getByTestId('session.device').first()).toHaveText('On Device without a name (reachable)');
+  await expect(childNode.getByTestId('sessions.model')).toHaveText('claude-sonnet');
   await expect(childNode.getByTestId('session.state').first()).toHaveAttribute('data-state', 'working');
+  // the row's sheet ("Details" of its menu): the model and the device in words
+  await childNode.getByTestId('sessions.menu.more').click();
+  await childNode.getByTestId('sessions.details').click();
+  const sheet = page.getByTestId('sessions.sheet');
+  await expect(sheet.getByTestId('session.model')).toHaveText('Model claude-sonnet');
+  // the device has no `device.profile` label here: a sentence, never an ID (KOR-05, B-23, ADR-073)
+  await expect(sheet.getByTestId('session.device')).toHaveText('On Device without a name (reachable)');
+  await page.getByTestId('sessions.sheet.dismiss').click();
   await childNode.getByTestId('sessions.link').first().click();
   await expect(page).toHaveURL(new RegExp(`/o/${user.org}/s/${child}$`));
   await expect(page.getByTestId('session.title')).toContainText('Subagent 1');
@@ -55,7 +61,7 @@ test('shows the session tree and the detail of a subagent', async ({ page, baseU
   await expect(page).toHaveURL(new RegExp(`/o/${user.org}/t/${task}$`));
 });
 
-test('every session that runs has its button "tmux starten" with its own link (E-56, 2026-12-04)', async ({
+test('every session that runs has "Start tmux" in its row menu with its own link (E-56, 2026-12-04)', async ({
   page,
   baseURL,
 }) => {
@@ -67,18 +73,33 @@ test('every session that runs has its button "tmux starten" with its own link (E
   const ended = await childSession(main.session_id, { state: 'stopped' });
   await page.getByTestId('task.tabs.sessions').click();
   await expect(page.getByTestId('sessions.node')).toHaveCount(3);
-  const button = (session: string) =>
-    page.locator(`[data-testid="sessions.node"][data-session="${session}"]`).getByTestId('sessions.tmux');
+  const node = (session: string) => page.locator(`[data-testid="sessions.node"][data-session="${session}"]`);
+  const entry = async (session: string) => {
+    await node(session).getByTestId('sessions.menu.more').click();
+    return node(session).getByTestId('sessions.tmux');
+  };
   for (const session of [main.session_id, child]) {
-    await expect(button(session)).toHaveText('Start tmux');
-    await expect(button(session)).toHaveAttribute('href', `dfx-agent://open?task=${task}&session=${session}`);
+    await expect(await entry(session)).toHaveText('Start tmux');
+    await page.keyboard.press('Escape');
   }
-  await expect(button(ended)).toHaveCount(0); // an ended subagent has no pane any more
-  // no handler took the link (none is installed in this browser): the row names the install command
+  await expect(await entry(ended)).toHaveCount(0); // an ended subagent has no pane any more
+  await page.keyboard.press('Escape');
+  // the entry follows the session's own link; no handler takes it (none is installed in this browser): the row names
+  // the install command
   await page.evaluate(() => {
-    document.addEventListener('click', (event) => event.preventDefault(), { once: true });
+    (window as unknown as { followed: string[] }).followed = [];
+    document.addEventListener('click', (event) => {
+      const target = event.target;
+      if (target instanceof HTMLAnchorElement && target.href.startsWith('dfx-agent:')) {
+        (window as unknown as { followed: string[] }).followed.push(target.getAttribute('href')!);
+        event.preventDefault();
+      }
+    });
   });
-  await button(child).click();
+  await (await entry(child)).click();
+  expect(await page.evaluate(() => (window as unknown as { followed: string[] }).followed)).toEqual([
+    `dfx-agent://open?task=${task}&session=${child}`,
+  ]);
   await expect(
     page.locator(`[data-testid="sessions.node"][data-session="${child}"]`).getByTestId('sessions.tmux.missing'),
   ).toHaveText('No terminal opened? Run this once in Terminal on your Mac: agent-platform window install');

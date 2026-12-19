@@ -1,8 +1,9 @@
 """Executors `github.get_pull_request` and `github.create_pull_request` (05-runner.md section 12.1, 03-api.md
 section 9).
 
-`get_pull_request` answers brief unless `brief` is false (`_brief`); a brief answer is read with one GraphQL query
-(`pullquery.brief`, on the `graphql` budget), with the REST reads below as the fallback, and is the same either way.
+`get_pull_request` answers brief unless `brief` is false or `body_offset` is given (`_brief`); a brief answer is read
+with one GraphQL query (`pullquery.brief`, on the `graphql` budget), with the REST reads below as the fallback, and is
+the same either way.
 The full answer: `GET /repos/{r}/pulls/{n}`,
 `GET /repos/{r}/pulls/{n}/files` and `GET /repos/{r}/issues/{n}/comments` (both paginated). Patches are included
 while their total stays within 1 MiB **and** the whole result within `RESULT_BUDGET` bytes of body JSON (the bound of
@@ -10,7 +11,11 @@ the session's answer; the `operation.result` event carries only the stored form 
 `operations.contentfree.result`, owner decision of 2026-12-12); every patch left out sets `truncated`.
 Titles, bodies and comments are cut to the contract's lengths (also `truncated`); file and comment entries that do not
 fit the contract are left out (`truncated`). Before patches are added the rest is fitted into the budget as well
-(`fit`: newest comments, then the body, then the last files, then the title).
+(`fit`: the body down to one character, then the newest comments - the last one cut instead of left out -, then the
+last files, then the title). The budget is what a session reads in one answer (`RESULT_BUDGET`), so a long body is
+not lost but continued: the answer starts the body at `body_offset` and names `body_next_offset` for the next one
+(`window`, `follow`); an answer with `body_offset` above 0 continues the body only and reads the pull request once,
+without files, comments, patches or a second read for `mergeable`.
 
 `mergeable` and `mergeable_state` (KOR-48, ADR-084 section 2) are passed on as GitHub answers them (`mergeability`;
 `mergeable` true, false or null, `mergeable_state` GitHub's word, e.g. `clean`, `dirty`, `draft`, `unknown`). GitHub
@@ -49,14 +54,20 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from agent_runner.crypto.encoding import body_json
-from agent_runner.github import merge, ops, pullbatch, pullquery
+from agent_runner.github import app, merge, ops, pullbatch, pullquery
 from agent_runner.github.client import GitHubClient, GitHubError, ReadyRefused, TextRefused
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.operations.rules import branch_valid
 from agent_runner.orgs.db import session
 
 PATCH_LIMIT = 1024 * 1024
-RESULT_BUDGET = 200 * 1024
+RESULT_BUDGET = 48 * 1024
+"""Bytes of body JSON of a full answer of `github.get_pull_request` and of `github.get_issue`: what a session reads in
+one tool answer. Its agent takes a tool answer of at most about 25,000 tokens into the conversation and puts a longer
+one into a file outside the session's workspace, which the session may not read; on 2026-12-18 a session that needed a
+pull request's text therefore read it unauthenticated from its work VM and waited half an hour for GitHub's limit of
+an address (task 01a27edc). 48 KiB stays below that bound also for text of about two characters per token; a long body
+continues with `body_offset` (`window`, `follow`), so nothing a session needs is out of its reach."""
 MAX_TITLE = 1024
 MAX_TEXT = 262144
 MAX_FILES = 3000
@@ -169,16 +180,25 @@ def mergeability(pull: dict[str, Any]) -> dict[str, Any]:
 
 async def get_pull_request(ctx: OperationContext, client: GitHubClient) -> dict[str, Any]:
     repo, number = str(ctx.params["repo"]), int(ctx.params["number"])
-    if ctx.params.get("brief") is not False:
+    if app.brief_read(ctx.params):
         queried = await pullquery.brief(client, repo, number, REREAD_DELAYS)  # one GraphQL query, REST the fallback
         pull, state = queried if queried is not None else (await read_pull(client, repo, number), None)
         result, cut_title, _cut_body = _header(pull)
         result.update(mergeability(pull))
         return await _brief(client, repo, result, cut_title, state)
-    pull = await read_pull(client, repo, number)
+    offset = int(ctx.params.get("body_offset", 0))
+    # a continuation of the body reads the pull request once: no files, comments or patches, no wait for `mergeable`
+    pull = await read_pull(client, repo, number, settled=offset == 0)
     result, cut_title, cut_body = _header(pull)
     result.update(mergeability(pull))
     truncated = cut_title or cut_body
+    text = result["body"]
+    # `body_next_offset` holds its widest value while `fit` measures (`follow` sets it)
+    result.update(body=window(text, offset), body_offset=offset, body_next_offset=MAX_TEXT)
+    if offset > 0:
+        result.update(files=[], comments=[], truncated=truncated)
+        fit(result, ("body", "title"), continued="body")
+        return follow(result, text)
     files: list[tuple[dict[str, Any], str | None]] = []
     for item in await client.items(f"/repos/{repo}/pulls/{number}/files"):
         found = _file(item)
@@ -197,7 +217,11 @@ async def get_pull_request(ctx: OperationContext, client: GitHubClient) -> dict[
     result["files"] = [entry for entry, _patch in files]
     result["comments"] = comments
     result["truncated"] = truncated
-    used = fit(result)
+    if await readable(ctx):
+        fit(result, PULL_KEYS, continued="body")
+    else:
+        fit(result, OLDER_PULL_KEYS)
+    used = len(body_json(follow(result, text)))
     total = 0
     for entry, patch in files[: len(result["files"])]:
         if patch is None:
@@ -212,21 +236,111 @@ async def get_pull_request(ctx: OperationContext, client: GitHubClient) -> dict[
     return result
 
 
-def fit(result: dict[str, Any], keys: tuple[str, ...] = ("comments", "body", "files", "title")) -> int:
-    """Shrink a result without patches to `RESULT_BUDGET` bytes of body JSON - by default the newest comments first,
-    then the body, then the last files, then the title (`github.get_issue` passes its own `keys`); each step sets
-    `truncated` - and return its size."""
+PULL_KEYS = ("body", "comments", "files", "title")
+"""The order `fit` cuts a full answer of `github.get_pull_request` in: the body first, as it is continued."""
+OLDER_PULL_KEYS = ("comments", "body", "files", "title")
+"""The former order, for a guest without `guest_features.READABLE`: it cannot continue the body, so comments give way
+first and the body keeps the most of it that fits the answer (at least one character, `truncated`)."""
+
+
+def fit(
+    result: dict[str, Any],
+    keys: tuple[str, ...] = PULL_KEYS,
+    continued: str | None = None,
+    comment_continued: bool = False,
+) -> int:
+    """Shrink a result without patches to `RESULT_BUDGET` bytes of body JSON in the order of `keys` - by default the
+    body first, then the newest comments, then the last files, then the title (`github.get_issue` passes its own
+    `keys`) - and return its size. Each cut is exact and done once per key: a text keeps its longest prefix that fits
+    (`_prefix`), a list its longest head that fits (`_head`), both found by binary search on the bytes of JSON, so a
+    large answer costs a few measurements per key, not one per entry. Every cut sets `truncated`, except the cut of
+    the text `continued` (the body of a full answer, which `follow` continues) and, with `comment_continued`, of the
+    comment of a page of one (which `comment_next_offset` continues). The body keeps at least one character in every
+    order, so `body_next_offset` always names a later character; of `comments` the last one is never left out but cut,
+    to at least one character."""
     used = len(body_json(result))
     for key in keys:
-        while used > RESULT_BUDGET and result[key]:
-            value = result[key]
-            if isinstance(value, list):
-                value.pop()
-            else:
-                result[key] = value[: max(len(value) - (used - RESULT_BUDGET), len(value) // 2)]
-            result["truncated"] = True
-            used = len(body_json(result))
+        value = result[key]
+        if used <= RESULT_BUDGET:
+            break
+        if isinstance(value, list):
+            minimum = 1 if key == "comments" else 0
+            if len(value) > minimum:
+                del value[_head(result, key, minimum) :]  # `_head` keeps fewer than all: the whole list is too large
+                result["truncated"] = True
+                used = len(body_json(result))
+            if key == "comments" and value and used > RESULT_BUDGET and len(value[0]["body"]) > 1:
+                value[0] = {**value[0], "body": _prefix(value[0]["body"], used - RESULT_BUDGET, 1)}
+                if not comment_continued:
+                    result["truncated"] = True
+                used = len(body_json(result))
+        elif isinstance(value, str):
+            floor = 1 if key == "body" else 0
+            if len(value) > floor:
+                result[key] = _prefix(value, used - RESULT_BUDGET, floor)
+                if key != continued:
+                    result["truncated"] = True
+                used = len(body_json(result))
     return used
+
+
+def _head(result: dict[str, Any], key: str, minimum: int) -> int:
+    """The most leading entries of the list `result[key]`, at least `minimum`, with which `result` stays within
+    `RESULT_BUDGET` bytes of JSON (a binary search; `result[key]` is the same list afterwards)."""
+    value = result[key]
+    low, high = minimum, len(value) - 1
+    try:
+        while low < high:
+            middle = (low + high + 1) // 2
+            result[key] = value[:middle]
+            if len(body_json(result)) <= RESULT_BUDGET:
+                low = middle
+            else:
+                high = middle - 1
+    finally:
+        result[key] = value
+    return low
+
+
+def _prefix(text: str, excess: int, floor: int) -> str:
+    """The longest prefix of `text`, at least `floor` characters, whose JSON is at least `excess` bytes shorter than
+    the JSON of `text` (a binary search: a character takes one to six bytes of JSON)."""
+    allowed = len(body_json(text)) - excess
+    low, high = min(floor, len(text)), len(text) - 1
+    while low < high:
+        middle = (low + high + 1) // 2
+        if len(body_json(text[:middle])) <= allowed:
+            low = middle
+        else:
+            high = middle - 1
+    return text[: max(low, min(floor, len(text)))]
+
+
+async def readable(ctx: OperationContext) -> bool:
+    """The guest of the operation's VM knows the continued body (`guest_features.READABLE`); without a store (a direct
+    call of the executor) or without a VM yet it counts as current, as `current_guest` does."""
+    from agent_runner.subagents import guest_features  # noqa: PLC0415 - the gates import the operations
+
+    db = getattr(ctx.env, "db", None)
+    if db is None:
+        return True
+    return await guest_features.current_guest(db, getattr(ctx.operation, "vm_id", None), guest_features.READABLE)
+
+
+def window(text: str | None, offset: int) -> str | None:
+    """The body from the character `offset` on (empty beyond its end); `fit` then cuts it to the budget."""
+    return None if text is None else text[offset:]
+
+
+def follow(result: dict[str, Any], text: str | None) -> dict[str, Any]:
+    """Name in `result` where its body continues: `body_next_offset`, the character after the part the answer holds,
+    or null when the answer reaches the end of `text` (or there is no body). It names only a character after
+    `body_offset`: `fit` keeps at least one character of a body that goes on."""
+    part = result["body"]
+    start = result["body_offset"]
+    end = start + len(part) if isinstance(part, str) else 0
+    result["body_next_offset"] = end if text is not None and start < end < len(text) else None
+    return result
 
 
 def _created(data: object, existing: bool) -> dict[str, Any]:
@@ -345,12 +459,12 @@ async def create_pull_request(ctx: OperationContext, client: GitHubClient) -> di
 async def _brief(
     client: GitHubClient, repo: str, result: dict[str, Any], cut_title: bool, state: str | None = None
 ) -> dict[str, Any]:
-    """`brief` true or absent (HOT-52; the default since 2026-12-09): the header without body, files and comments,
-    and the state of the head's checks - `state` when the query of `pullquery.brief` named it, else read with REST (a
-    request per hundred check runs and one for the statuses, as `github.get_checks`) - small enough to read for any
-    pull request. `truncated` names only a cut title (there is no body). When GitHub refuses the reads of the checks
-    for good (no access to checks, an answer that
-    cannot be read) the answer goes without `checks` - their state is unknown - instead of losing the head and
+    """`brief` true, or absent without `body_offset` (`app.brief_read`; HOT-52, the default since 2026-12-09): the
+    header without body, files and comments, and the state of the head's checks - `state` when the query of
+    `pullquery.brief` named it, else read with REST (a request per hundred check runs and one for the statuses, as
+    `github.get_checks`) - small enough to read for any pull request. `truncated` names only a cut title (there is no
+    body). When GitHub refuses the reads of the checks for good (no access to checks, an answer that cannot be read)
+    the answer goes without `checks` - their state is unknown - instead of losing the head and
     `mergeable` the agent asked for; a rate limit or a failure a retry may mend fails the read as any other, so the
     operation waits for GitHub, and so does a refused token or an SSO requirement, whose answer names the person's
     next step."""

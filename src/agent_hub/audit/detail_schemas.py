@@ -344,6 +344,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 }
             ],
             "reason": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}, {"type": "null"}],
+            # the image an external rule published (ADR-538 section 4c, amendment of #1632): its signed digest and its
+            # immutable revision tag, which a consumer pins
+            "digest": [{"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}],
+            "tag": [{"type": "string", "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$"}],
         },
         "required": ["build_id", "label", "state", "reason"],
     },
@@ -2368,6 +2372,23 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["prices", "assignments"],
     },
+    "org.merge_freeze": {"properties": {"frozen": [{"type": "boolean"}]}, "required": ["frozen"]},
+    "org.merge_manager": {
+        "properties": {
+            "person_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ]
+        },
+        "required": ["person_id"],
+    },
+    "org.merge_manager_end": {
+        "properties": {
+            "person_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ]
+        },
+        "required": ["person_id"],
+    },
     "org.pull_overview": {
         "properties": {
             "before_count": [{"type": "integer", "minimum": 0, "maximum": 50}],
@@ -2879,6 +2900,31 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["epoch", "replaced"],
     },
+    "pr.merge_request": {
+        "properties": {
+            "event": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "queued",
+                        "cancel",
+                        "claimed",
+                        "requeued",
+                        "lease_expired",
+                        "merged",
+                        "refused",
+                        "cancelled",
+                        "failed",
+                    ],
+                }
+            ],
+            "origin": [{"type": "string", "enum": ["api", "auto_merge", "merge_order", "coordinator"]}],
+            "state": [{"type": "string", "enum": ["queued", "running", "merged", "refused", "cancelled", "failed"]}],
+            "reason": [{"type": "string", "pattern": "^[a-z_]{1,40}$"}, {"type": "null"}],
+            "attempts": [{"type": "integer", "minimum": 0, "maximum": 10}],
+        },
+        "required": ["event", "origin", "state", "reason", "attempts"],
+    },
     "pr.outcome": {
         "properties": {
             "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
@@ -3017,6 +3063,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.log": {"properties": {}, "required": []},
     "read.org.main_agents": {"properties": {}, "required": []},
     "read.org.market_prices": {"properties": {}, "required": []},
+    "read.org.merge_freeze": {"properties": {}, "required": []},
+    "read.org.merge_managers": {"properties": {}, "required": []},
     "read.org.models": {"properties": {}, "required": []},
     "read.org.people.agents": {"properties": {}, "required": []},
     "read.org.pull": {"properties": {}, "required": []},
@@ -3309,7 +3357,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.workgroup": {"properties": {}, "required": []},
     "read.workgroup.logs": {"properties": {}, "required": []},
     "read.workgroup.mac_booking": {"properties": {}, "required": []},
+    "read.workgroup.merge_grants": {"properties": {}, "required": []},
     "read.workgroup.merge_orders": {"properties": {}, "required": []},
+    "read.workgroup.merge_requests": {"properties": {}, "required": []},
     "read.workgroup.placement": {"properties": {}, "required": []},
     "read.workgroup.pr_involvement": {"properties": {}, "required": []},
     "read.workgroup.pr_link": {"properties": {}, "required": []},
@@ -3895,8 +3945,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "notify_status": [{"type": "boolean"}],
             "notify_changed": [{"type": "boolean"}],
             "notify_mentioned": [{"type": "boolean"}],
-            "notify_sprint": [{"type": "boolean"}],
             "notify_due": [{"type": "boolean"}],
+            "notify_sprint": [{"type": "boolean"}],
         },
         "required": ["model_access", "model_id", "locale"],
     },
@@ -3921,6 +3971,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["board_id", "to_sprint_id"],
     },
+    "sprint.pad": {"properties": {}, "required": []},
     "sprint.put": {
         "properties": {
             "board_id": [
@@ -3961,7 +4012,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["board_id"],
     },
-    "sprint.pad": {"properties": {}, "required": []},
     "support.name": {"properties": {}, "required": []},
     "support.people": {
         "properties": {"change": [{"type": "string", "enum": ["joined", "left"]}]},
@@ -4149,14 +4199,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ],
             "estimate_seconds": [{"type": "integer", "minimum": 0, "maximum": 999999999}, {"type": "null"}],
             "remaining_seconds": [{"type": "integer", "minimum": 0, "maximum": 999999999}, {"type": "null"}],
-            "sprint_id": [
-                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
-                {"type": "null"},
-            ],
-            "points": [{"type": "integer", "minimum": 0, "maximum": 999}, {"type": "null"}],
-            "by": [
-                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
-            ],
             "start_date": [
                 {"type": "string", "pattern": "^(19[0-9]{2}|2[0-9]{3})-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"},
                 {"type": "null"},
@@ -4164,6 +4206,14 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "due_date": [
                 {"type": "string", "pattern": "^(19[0-9]{2}|2[0-9]{3})-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"},
                 {"type": "null"},
+            ],
+            "sprint_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+            "points": [{"type": "integer", "minimum": 0, "maximum": 999}, {"type": "null"}],
+            "by": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
             ],
         },
         "required": [],
@@ -4744,6 +4794,44 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ],
         },
         "required": ["enabled", "identity_id"],
+    },
+    "workgroup.merge_grant": {
+        "properties": {
+            "person_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "release": [{"type": "boolean"}],
+            "until": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                },
+                {"type": "null"},
+            ],
+        },
+        "required": ["person_id", "release", "until"],
+    },
+    "workgroup.merge_grant_revoke": {
+        "properties": {
+            "person_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "release": [{"type": "boolean"}],
+            "until": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                },
+                {"type": "null"},
+            ],
+        },
+        "required": ["person_id", "release", "until"],
     },
     "workgroup.merge_order": {
         "properties": {

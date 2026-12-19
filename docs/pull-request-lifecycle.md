@@ -81,6 +81,10 @@ On a draft, a person sets the label `ci` first, then the Review 1 comment is pos
 If the label comes after the comment, GitHub starts nothing by itself: the platform starts the gate once per pull request and head - when it adds `ci` itself, and through its CI controller when it finds `ci` on a draft whose current head has a Review 1 comment the A38 guard counts, whoever set the label (ADR-1145).
 The Review 1 comment is never posted again for this: the platform refuses a second review comment of the same kind for the same head with the same result (`review_duplicate`, ADR-1145).
 The CI controller polls, so for the checks of `.agent/ci.json` either order works.
+A repository without the gate (its A38 guard and `ci-after-review-1.yml` retired, hub-only merge) names its light workflows in its trusted default branch's `.github/pr-guard.json` as `lifecycle.light_workflows` ([ADR-902](platform/adr/902-no-ci-before-review-1.md), addendum of 2026-12-18).
+The CI controller then dispatches them itself under the gate's rule: the defect-free Review 1 comment of the current head that the A38 guard counts, no draft or a draft with `ci`, a pull request of the repository itself into `develop` from a branch that is not `develop`, `staging` or `main`, once per pull request and head.
+It dispatches only a workflow whose file at the head declares the input `head`, with exactly the inputs it declares among `pr`, `head` and `base`.
+A repository without that key keeps its gate.
 Before a defect-free Review 1 comment names the current head, only a person sets the label `ci`: the platform refuses every operation of an agent, task, subagent or bot that would add `ci` (any case, with surrounding whitespace) to a pull request before then, and to an issue at all (`label_forbidden`, ADR-983); removing `ci` is always allowed.
 The one exception is the platform's own Review 1: when it posts a defect-free Review 1 comment the A38 guard counts on a draft without `ci`, it sets `ci` right before the comment, so the gate finds the label (ADR-1145).
 So an agent sets `ci` on a draft only after that comment, and the platform then dispatches the gate for the head (ADR-1145).

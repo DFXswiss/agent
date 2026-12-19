@@ -3,7 +3,8 @@
 // time zone is read once per page load.
 import '../../../core/i18n/lazy/monitoring';
 import { useMemo } from 'react';
-import { formatEventTime, formatMoney, formatNumber, type I18n, localTimeZone } from '../../../core/i18n';
+import { logTime } from '../../../core/calm/time';
+import { formatMoney, formatNumber, type I18n, localTimeZone } from '../../../core/i18n';
 import type { Locale } from '../../../core/i18n/locale';
 import {
   formatBytes,
@@ -71,7 +72,9 @@ function makeUnits(t: I18n['t'], locale: Locale): Units {
     duration: formatDuration,
     money: (usd) => formatMoney(usd, locale),
     number: (value) => formatNumber(value, locale),
-    time: (epochMs) => formatEventTime(epochMs, { locale, timeZone, now: Date.now() }),
+    // the words of `TimeLabel`'s log time (no milliseconds on a page, 06-web.md section 12.4): a chart's tooltip and
+    // data table are text, where the label itself cannot stand
+    time: (epochMs) => logTime(epochMs, { locale, timeZone, now: Date.now() }),
     tick: (seconds, spanSeconds) => tickFormat(locale, timeZone, spanSeconds > 86_400).format(seconds * 1000),
   };
   const byUnit = {

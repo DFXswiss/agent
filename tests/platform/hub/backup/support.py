@@ -542,6 +542,19 @@ class Estate:
                 (new_id(), org, core_repo, "1" * 40, self.task, self.session, now, now, new_id()),
             ),
             (
+                # an intent the shadow of the hub's pull request orchestration recorded for it (ADR-1661)
+                "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail,"
+                " recorded_at) VALUES (%s, %s, %s, 7, %s, 'status', %s, 'shadow', '{\"explanation\": \"waiting\"}',"
+                " %s)",
+                (new_id(), org, core_repo, "b" * 40, "e" * 64, now),
+            ),
+            (
+                # the run the live job of the orchestration recorded for that intent (ADR-1661 step 5)
+                "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at)"
+                " VALUES (%s, %s, %s, 'stale', %s)",
+                (new_id(), org, "e" * 64, now),
+            ),
+            (
                 # the stage the merged pull request reached and the pull request that reverted it (TASK-GLANCE)
                 "INSERT INTO hub.core_pull_stage (id, org_id, repo_id, number, branch, state, via, reached_at,"
                 " carrier_sha, checked_at) VALUES (%s, %s, %s, 7, 'staging', 'reached', 'ancestor', %s, %s, %s)",
@@ -831,6 +844,32 @@ class Estate:
                 "INSERT INTO hub.auto_merge_order (id, org_id, wg_id, person_id, repo, base, until, set_by, set_at,"
                 " ended_by, ended_at) VALUES (%s, %s, %s, %s, 'acme/app', 'develop', %s, %s, %s, %s, %s)",
                 (new_id(), org, wg, writer.id, now + timedelta(days=1), writer.id, now, writer.id, now),
+            ),
+            (
+                # a revoked merge grant, every column filled (ADR-1660, migration 20261218170000_merge_requests)
+                "INSERT INTO hub.merge_grant (id, org_id, wg_id, person_id, repo, base, release, until, set_by, set_at,"
+                " revoked_by, revoked_at) VALUES (%s, %s, %s, %s, 'dfxswiss/agent', 'develop', false, %s, %s, %s, %s,"
+                " %s)",
+                (new_id(), org, wg, writer.id, now + timedelta(days=1), writer.id, now, writer.id, now),
+            ),
+            (
+                # a merged merge request of a person (ADR-1660)
+                "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id,"
+                " origin, grant_id, policy_version, idempotency_key, state, attempts, merge_sha, created_at,"
+                " updated_at, ended_at) VALUES (%s, %s, %s, 'dfxswiss/agent', 7, 'develop', %s, 'user', %s, 'api',"
+                " %s, 'policy-v1', 'backup-key-1', 'merged', 0, %s, %s, %s, %s)",
+                (new_id(), org, wg, "a" * 40, writer.id, new_id(), "c" * 40, now, now, now),
+            ),
+            (
+                # the merge freeze of the organization (ADR-1660 section 6)
+                "INSERT INTO hub.merge_freeze (org_id, frozen, set_by, set_at) VALUES (%s, true, %s, %s)",
+                (org, writer.id, now),
+            ),
+            (
+                # an ended merge manager, every column filled (ADR-1660 amendment of 2026-12-18)
+                "INSERT INTO hub.merge_manager (id, org_id, person_id, set_by, set_at, ended_by, ended_at)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                (new_id(), org, writer.id, writer.id, now, writer.id, now),
             ),
             (
                 # the organization's role models and preselected handling (ADR-1012 section 4)
@@ -1653,6 +1692,11 @@ class Estate:
             (
                 "INSERT INTO hub.ui_health_daily (day, version, view, reports, blocks, blocked_ms, max_bucket)"
                 " VALUES (%s, '0.1.0', 'home', 1, 1, 300, 1)",
+                (date(2026, 11, 21),),
+            ),
+            (
+                "INSERT INTO hub.ui_health_slot (day, version, view, slot, reports, blocks, blocked_ms, max_bucket)"
+                " VALUES (%s, '0.1.0', 'home', 2, 1, 1, 300, 1)",
                 (date(2026, 11, 21),),
             ),
             # a checkpoint, an attachment, a receipt and the monitoring rows the retention took (moved to archives)

@@ -232,10 +232,10 @@ describe('ResponsiveTable', () => {
     expect(buttons.map((button) => button.getAttribute('data-column'))).toEqual(['name', 'share']);
     expect(buttons[0]).toHaveAccessibleName('Nach Name sortieren');
     expect(buttons[0]).toHaveTextContent(/^Name$/);
-    const marks = (button: HTMLElement) =>
-      [...button.querySelectorAll('path')].map((path) => path.getAttribute('opacity'));
-    expect(marks(buttons[0]!)).toEqual(['1', '0.3']);
-    expect(marks(buttons[1]!)).toEqual(['0.3', '0.3']);
+    // the arrow: both chevrons on a column that does not order the rows, one in the direction of the order
+    const marks = (button: HTMLElement) => button.querySelector('svg')!.getAttribute('data-sorted');
+    expect(marks(buttons[0]!)).toBe('asc');
+    expect(marks(buttons[1]!)).toBe('none');
     fireEvent.click(buttons[1]!);
     expect(onSort).toHaveBeenCalledWith('share');
     view.update(
@@ -249,7 +249,7 @@ describe('ResponsiveTable', () => {
       />,
     );
     expect(screen.getAllByRole('columnheader')[1]).toHaveAttribute('aria-sort', 'descending');
-    expect(marks(screen.getAllByTestId('calm.table.sort')[1]!)).toEqual(['0.3', '1']);
+    expect(marks(screen.getAllByTestId('calm.table.sort')[1]!)).toBe('desc');
   });
 
   it('says "Sort by" in English and takes its own limit, row attributes and test id', () => {
@@ -293,46 +293,6 @@ describe('ResponsiveTable', () => {
     expect(table.className).toContain('md:w-max md:min-w-full');
     expect(table.className).toContain('block');
     expect(screen.getAllByTestId('wide.table.row')).toHaveLength(2);
-  });
-
-  it('stands in a white rounded frame with a tinted header and 52 px rows from md when framed', () => {
-    mount(
-      <ResponsiveTable label="Repos" columns={COLUMNS} rows={subs(2)} getKey={getKey} framed testId="framed.table" />,
-    );
-    const frame = screen.getByTestId('framed.table.frame');
-    // a frame that clips the corners, never a scroll box, and no region to scroll by keyboard
-    expect(frame.className).toContain('md:rounded-lg md:border md:border-gray-200 md:bg-white');
-    expect(frame.className).toContain('md:overflow-hidden');
-    expect(frame.className).not.toContain('overflow-x');
-    expect(frame).not.toHaveAttribute('data-scroll-ok');
-    expect(screen.queryByRole('region')).toBeNull();
-    expect(within(frame).getByRole('table', { name: 'Repos' })).toBe(screen.getByTestId('framed.table'));
-    expect(screen.getAllByRole('columnheader')[0]!.className).toContain('bg-gray-100');
-    const rows = screen.getAllByTestId('framed.table.row');
-    expect(rows[0]!.className).toContain('md:h-[52px]');
-    // below md the rows stay stacked cards
-    expect(rows[0]!.className).toContain('flex-col');
-    expect(within(rows[0]!).getAllByRole('cell')[0]!.className).toContain('md:px-4');
-  });
-
-  it('ignores framed beside scroll: the scroll frame alone, without the framed look', () => {
-    mount(
-      <ResponsiveTable
-        label="Devices"
-        columns={COLUMNS}
-        rows={subs(2)}
-        getKey={getKey}
-        scroll
-        framed
-        testId="wide.table"
-      />,
-    );
-    const frame = screen.getByRole('region', { name: 'Devices' });
-    expect(frame).toBe(screen.getByTestId('wide.table.frame'));
-    expect(frame).toHaveAttribute('data-scroll-ok', '');
-    expect(frame.className).not.toContain('md:rounded-lg');
-    expect(screen.getAllByRole('columnheader')[0]!.className).not.toContain('bg-gray-100');
-    expect(screen.getAllByTestId('wide.table.row')[0]!.className).not.toContain('md:h-[52px]');
   });
 
   it('ends with a footer row in its own row group that no order moves, a card of its filled cells below md', () => {

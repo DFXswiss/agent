@@ -173,7 +173,7 @@ describe('the sessions of every person', () => {
     expect(within(row(S1)).getByTestId('subusage.session.tokens')).toHaveTextContent(
       'Input 6K · Output 0 · Cache read 0 · Cache write 0 · Tokens in total 6K · requests 4',
     );
-    expect(row(S1)).toHaveTextContent('last used 10 min. ago');
+    expect(row(S1)).toHaveTextContent('last used 10 min ago');
     expect(within(row(S1)).getByTestId('subusage.session.first')).toHaveAttribute('data-variant', 'exact');
     expect(within(row(S2)).getByTestId('subusage.session.task.text')).toHaveTextContent('a task you do not read');
     expect(within(row(S3)).getByTestId('subusage.session.task.text')).toHaveTextContent('task no longer known');

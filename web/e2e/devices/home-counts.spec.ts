@@ -1,16 +1,16 @@
-// The one overview of all tasks at the top of the start page (06-web.md section 4.0, `core/attention/tiles.ts`) against
-// the real hub and the device double, on the desktop and on the phones (`MOBILE_DEVICE_SPECS`): right after the sign-in
-// it is the first thing of the page and the only set of tiles on it; one tile per situation (HOT-53: "Waiting for an
-// answer", "Stuck", "Result ready", "Running", …) counts every open task exactly once (the hub reads them from the
-// attention records) and they add up to the open tasks; "Finished today" (the tasks closed today) stands beside them.
-// As a calm page (ADR-796) the summary shows six situations as figures and the others behind "More situations"; the
-// link to the subscriptions is in its head, "New task" (the composer) right below it; a tile shows exactly its tasks in
-// the list below; the tiles and the list follow the live channel without a reload. What the page says is checked as
-// text only, never with a screenshot (E-46).
+// The one overview of all tasks (06-web.md section 4.0, `core/attention/tiles.ts`) at the sub-page of the situations
+// (`/o/:org/situation`), which Home links once ("Situations"), against the real hub and the device double, on the
+// desktop and on the phones (`MOBILE_DEVICE_SPECS`): Home itself shows the five task states of the organization card as
+// its summary and no situation; one tile per situation (HOT-53: "Waiting for an answer", "Stuck", "Result ready",
+// "Running", …) counts every open task exactly once (the hub reads them from the attention records) and they add up to
+// the organization's open tasks; "Finished today" (the tasks closed today) stands beside them. Every situation stands
+// with its number, name and hint in "More situations", open on the sub-page; a tile shows exactly its tasks in the list
+// below; the tiles and the list follow the live channel without a reload. What the page says is checked as text only,
+// never with a screenshot (E-46).
 import { expect, type Page } from '@playwright/test';
 import { test } from '../fixtures/test.ts';
 import { mainSession, walk } from '../helpers/director.ts';
-import { openDetail, openMoreTiles, showTile } from '../helpers/home.ts';
+import { openDetail, openMoreTiles, openSituations, showTile } from '../helpers/home.ts';
 import { layoutProblems } from '../helpers/layout-checks.ts';
 import { navigateInApp } from '../helpers/onboard.ts';
 import { operation } from '../helpers/operations.ts';
@@ -27,13 +27,16 @@ async function working(task: string): Promise<string> {
 
 const tile = (page: Page, name: string) => page.getByTestId(`overview.count.${name}`);
 
-/** The summary figure of a situation: its name above its number (the six situations that need a person). */
-const figure = (page: Page, name: string) => page.getByTestId(`overview.open.figure.${name}`);
+/** The line of a situation in "More situations": its number, its name and its hint. */
+const line = (page: Page, name: string) =>
+  page
+    .getByTestId('overview.more.panel')
+    .getByRole('listitem')
+    .filter({ has: tile(page, name) });
 
 /**
- * The numbers of the tiles that hold tasks here (the others are 0) and "Finished today"; and their open sum. Six
- * situations are figures of the summary, the others ("Paused", "No agent started", "Running", "Finished today") stand
- * behind "More situations", which the step opens.
+ * The numbers of the tiles that hold tasks here (the others are 0) and "Finished today". Every situation stands in
+ * "More situations", which the step opens when it is closed.
  */
 async function counts(
   page: Page,
@@ -47,8 +50,6 @@ async function counts(
   for (const name of ['person', 'merge', 'decision', 'paused', 'todo'])
     await expect(tile(page, name)).toHaveAttribute('data-count', '0');
   await expect(tile(page, 'done')).toHaveAttribute('data-count', String(today), wait);
-  const open = numbers.answer + numbers.stuck + numbers.result + numbers.working;
-  await expect(page.getByTestId('overview.total')).toHaveAttribute('data-count', String(open));
 }
 
 const titles = (page: Page, list: string) =>
@@ -68,7 +69,7 @@ const sections = (page: Page) =>
     .getByTestId('home.screen')
     .evaluate((node) => [...node.children].map((child) => child.getAttribute('data-testid') ?? ''));
 
-test('the start page shows one overview of all tasks, each counted once, a tile lists its tasks and follows them live', async ({
+test('the situations show one overview of all tasks, each counted once, a tile lists its tasks and follows them live', async ({
   page,
   baseURL,
 }) => {
@@ -91,30 +92,30 @@ test('the start page shows one overview of all tasks, each counted once, a tile 
   await api.request('POST', `/v1/tasks/${done}/close`, {});
   const running = await working(await task('Run the nightly build'));
 
-  // after the sign-in: the overview is the first thing of the start page and the only set of tiles
+  // after the sign-in: Home, whose summary is the organization card with its task states; no situation stands there
   await page.goto('/app');
   await page.getByTestId('login.submit').click();
   await expect(page).toHaveURL(new RegExp(`/o/${user.org}$`));
-  await expect(page.getByTestId('overview')).toBeVisible();
-  await counts(page, { answer: 1, stuck: 1, result: 1, working: 1 }, 1);
-  await expect(page.getByTestId('attention.counters')).toHaveCount(0);
-  // the summary holds exactly the six situations that need a person, the four others stand behind "More situations"
-  await expect(page.getByTestId('overview.open.figures').locator('button[data-count]')).toHaveCount(6);
-  await expect(page.getByTestId('overview.more.panel').locator('button[data-count]')).toHaveCount(4);
-  // the summary with the link to the subscriptions in its head, then "New task" (closed: the organization has
-  // tasks), then what waits for an answer, shown first
-  await expect(tile(page, 'answer')).toHaveAttribute('aria-pressed', 'true');
-  await expect(titles(page, 'situation:answer')).toHaveText([ASK]);
+  await expect(page.getByTestId('home.screen')).toBeVisible();
+  await expect(page.getByTestId('home.org-card.tiles').getByRole('button')).toHaveCount(5);
+  // the organization's open tasks, the sum the situations split
+  await expect(page.getByTestId('home.org-card.open')).toHaveAttribute('data-count', '4', { timeout: 20_000 });
+  await expect(page.getByTestId('overview')).toHaveCount(0);
+  await expect(page.getByTestId('attention.item')).toHaveCount(0);
   const order = (await sections(page)).filter((id) =>
-    ['overview', 'home.new', 'attention.group.situation:answer', 'attention.compose', 'home.subscriptions'].includes(
-      id,
-    ),
+    ['home.head', 'home.new', 'home.org-card', 'home.availability', 'home.card.waiting', 'home.links'].includes(id),
   );
-  expect(order).toEqual(['overview', 'home.new', 'attention.group.situation:answer']);
-  await expect(page.getByTestId('overview').getByTestId('home.subscriptions')).toBeVisible();
+  expect(order).toEqual([
+    'home.head',
+    'home.new',
+    'home.org-card',
+    'home.availability',
+    'home.card.waiting',
+    'home.links',
+  ]);
+  // "New task with agent" (closed: the organization has tasks) opens the composer in place, below the head
   await expect(page.getByTestId('home.new')).toHaveAttribute('data-open', 'false');
   await expect(page.getByTestId('attention.compose')).toHaveCount(0);
-  // "New task" opens the composer in place, between the summary and the list
   await page.getByTestId('home.new.toggle').click();
   await expect(page.getByTestId('home.new').getByTestId('attention.compose')).toBeVisible();
   await expect(page.getByTestId('composer.prompt')).toBeVisible();
@@ -122,34 +123,41 @@ test('the start page shows one overview of all tasks, each counted once, a tile 
   await expect(page.getByTestId('attention.compose')).toHaveCount(0);
   await expect(page).toHaveURL(new RegExp(`/o/${user.org}$`));
   expect(await layoutProblems(page)).toEqual([]);
-  // what the page says at this point, as text (no screenshot, E-46): a figure of the summary its name and its number
-  // (the number's accessible name says both), the hint of the shown situation below the heading of its list, and a
-  // situation behind "More situations" its number, its name and its hint in one line
-  await expect(figure(page, 'answer')).toContainText('Waiting for an answer');
+
+  // the situations: one set of tiles, every situation and "Finished today" in "More situations", open here; what waits
+  // for an answer is shown first
+  await openSituations(page);
+  await expect(page).toHaveURL(new RegExp(`/o/${user.org}/situation$`));
+  await counts(page, { answer: 1, stuck: 1, result: 1, working: 1 }, 1);
+  await expect(page.getByTestId('attention.counters')).toHaveCount(0);
+  await expect(page.getByTestId('overview.more.panel').locator('button[data-count]')).toHaveCount(10);
+  await expect(tile(page, 'answer')).toHaveAttribute('aria-pressed', 'true');
+  await expect(titles(page, 'situation:answer')).toHaveText([ASK]);
+  expect(await layoutProblems(page)).toEqual([]);
+  // what the page says at this point, as text (no screenshot, E-46): a situation its number, its name and its hint in
+  // one line (the number's accessible name says both), and the hint of the shown situation above its list
+  await expect(line(page, 'answer')).toContainText('Waiting for an answer');
   await expect(tile(page, 'answer')).toHaveAttribute('aria-label', 'Waiting for an answer: 1');
-  await expect(page.getByTestId('attention.group.scope')).toHaveText('A question or an approval of the agent');
-  await expect(figure(page, 'stuck')).toContainText('Stuck');
+  await expect(page.getByTestId('home.situation.hint')).toHaveText('A question or an approval of the agent');
+  await expect(line(page, 'stuck')).toContainText('Stuck');
   await expect(tile(page, 'stuck')).toHaveAttribute('aria-label', 'Stuck: 1');
-  await expect(figure(page, 'result')).toContainText('Result ready');
-  const more = page.getByTestId('overview.more.panel').getByRole('listitem');
-  await expect(more.filter({ has: tile(page, 'working') })).toContainText('Running');
-  await expect(more.filter({ has: tile(page, 'working') })).toContainText('An agent is starting or working');
-  await expect(more.filter({ has: tile(page, 'done') })).toContainText('Finished today');
-  await expect(more.filter({ has: tile(page, 'done') })).toContainText('Since midnight – not among the open ones');
-  await expect(page.getByTestId('overview.total')).toContainText('4 open – across all your organizations');
+  await expect(line(page, 'result')).toContainText('Result ready');
+  await expect(line(page, 'working')).toContainText('Running');
+  await expect(line(page, 'working')).toContainText('An agent is starting or working');
+  await expect(line(page, 'done')).toContainText('Finished today');
+  await expect(line(page, 'done')).toContainText('Since midnight – not among the open ones');
 
   // a tile shows exactly its tasks
   await showTile(page, 'stuck');
-  await expect(page).toHaveURL(/\?show=stuck$/);
+  await expect(page).toHaveURL(new RegExp(`/o/${user.org}/situation\\?show=stuck$`));
   await expect(titles(page, 'situation:stuck')).toHaveText([CRASH]);
-  await expect(page.getByTestId('attention.group.scope')).toHaveText('Failed – somebody has to give it a push');
+  await expect(page.getByTestId('home.situation.hint')).toHaveText('Failed – somebody has to give it a push');
   await expect(page.getByTestId('attention.group.situation:answer')).toHaveCount(0);
   expect(await layoutProblems(page)).toEqual([]);
   await showTile(page, 'result');
   await expect(titles(page, 'situation:result')).toHaveText([REST]);
   await showTile(page, 'working');
   await expect(titles(page, 'situation:working')).toHaveText([NIGHTLY]);
-  // a situation behind "More situations" is shown: that control stays open
   await expect(page.getByTestId('overview.more')).toHaveAttribute('data-open', 'true');
   await showTile(page, 'done');
   await expect(titles(page, 'closed')).toHaveText([CLOSE]);
@@ -161,16 +169,12 @@ test('the start page shows one overview of all tasks, each counted once, a tile 
   await expect(titles(page, 'situation:working')).toHaveCount(0);
   await showTile(page, 'result');
   await expect(titles(page, 'situation:result')).toHaveText([NIGHTLY, REST]);
-  // two entries: nothing more to show, so no link to the sub-page of the situation
-  await expect(page.getByTestId('attention.overview.show-all')).toHaveCount(0);
+  // two entries: the hub has no further page
   await expect(page.getByTestId('attention.list.load-more')).toHaveCount(0);
 
-  // the sub-page of a situation (`/o/:org/situation?show=…`): the same tasks with a search over their titles and the
-  // order by title, and the way back to the start page with the situation shown
-  await navigateInApp(page, `/o/${user.org}/situation?show=result`);
+  // the list of a situation: a search over the titles and the order by title, and the way back to Home
   const all = page.getByTestId('home.situation');
   await expect(all.getByTestId('home.situation.title')).toHaveText('Result ready');
-  await expect(titles(page, 'situation:result')).toHaveText([NIGHTLY, REST]);
   await all.getByTestId('calm.filter.search').fill('nightly');
   await expect(titles(page, 'situation:result')).toHaveText([NIGHTLY]);
   await all.getByTestId('calm.filter.search').fill('no such title');
@@ -180,12 +184,17 @@ test('the start page shows one overview of all tasks, each counted once, a tile 
   await expect(page).toHaveURL(/[?&]sort=title(&|$)/);
   await expect(titles(page, 'situation:result')).toHaveText([REST, NIGHTLY]);
   expect(await layoutProblems(page)).toEqual([]);
-  await all.getByTestId('home.situation.back').click();
-  await expect(page).toHaveURL(new RegExp(`/o/${user.org}\\?show=result$`));
+  // an address of the situation view of before leads to the sub-page of its situation
+  await navigateInApp(page, `/o/${user.org}?show=result`);
+  await expect(page).toHaveURL(new RegExp(`/o/${user.org}/situation\\?show=result$`));
   await expect(tile(page, 'result')).toHaveAttribute('aria-pressed', 'true');
-  // back to the first tile: the address names none
-  await showTile(page, 'answer');
+  await all.getByTestId('home.situation.back').click();
   await expect(page).toHaveURL(new RegExp(`/o/${user.org}$`));
+  await expect(page.getByTestId('home.screen')).toBeVisible();
+  // the situations open on the first tile: the address names none
+  await openSituations(page);
+  await expect(page).toHaveURL(new RegExp(`/o/${user.org}/situation$`));
+  await expect(tile(page, 'answer')).toHaveAttribute('aria-pressed', 'true');
   await expect(titles(page, 'situation:answer')).toHaveText([ASK]);
 });
 
@@ -206,7 +215,7 @@ async function oneState(page: Page, list: string, title: string, state: string, 
     await expect(entry.getByTestId(other)).toHaveCount(0);
 }
 
-test('every card of the start page shows exactly one state in plain words, "Agent is working" only while one works', async ({
+test('every card of the situations shows exactly one state in plain words, "Agent is working" only while one works', async ({
   page,
   baseURL,
 }) => {
@@ -227,10 +236,11 @@ test('every card of the start page shows exactly one state in plain words, "Agen
   await page.goto('/app');
   await page.getByTestId('login.submit').click();
   await expect(page).toHaveURL(new RegExp(`/o/${user.org}$`));
+  await openSituations(page);
   await counts(page, { answer: 1, stuck: 1, result: 1, working: 1 }, 0);
-  // one organization: the tile and its list count the same, nothing to explain – below the heading of the list stands
-  // only what the situation means, without a split over organizations
-  await expect(page.getByTestId('attention.group.scope')).toHaveText('A question or an approval of the agent');
+  // one organization: the tile and its list count the same, nothing to explain – above the list stands only what the
+  // situation means, without a split over organizations
+  await expect(page.getByTestId('home.situation.hint')).toHaveText('A question or an approval of the agent');
   await expect(page.getByTestId('overview.elsewhere')).toHaveCount(0);
   await oneState(page, 'situation:answer', 'Ask about the release', 'question', 'Question for you');
 

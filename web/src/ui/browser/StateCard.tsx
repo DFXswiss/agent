@@ -60,7 +60,7 @@ export default function StateCard({ item }: ChatItemProps) {
   const closed = state.state === 'closed';
   return (
     <div
-      className="flex flex-col gap-2 rounded border border-gray-200 p-3 text-sm"
+      className="flex flex-col gap-2 rounded-lg border border-gray-200 p-4 text-sm"
       data-testid="chat.browser.state"
       data-state={state.state}
       data-browser={state.browser_id}
@@ -83,7 +83,7 @@ export default function StateCard({ item }: ChatItemProps) {
           {state.url}
         </p>
       )}
-      <p className="flex flex-wrap gap-x-3 text-gray-700">
+      <p className="flex flex-wrap gap-x-4 text-gray-700">
         <span data-testid="chat.browser.state.actions">{t('browser.card.actions', { count: state.actions })}</span>
         {state.ready_ms !== null && (
           <span data-testid="chat.browser.state.ready">

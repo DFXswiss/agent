@@ -1,0 +1,266 @@
+# ADR-1661: The hub orchestrates pull request events, and employees write through the Agent
+
+Status: Proposed (2026-12-18).
+Builds on [ADR-1316](1316-hub-work-runs-only-on-the-hub.md), [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md), [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) and [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md).
+It weakens no condition of [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md), [ADR-1276](1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md), [ADR-1298](1298-no-ready-before-review-1-and-review-2.md) or [ADR-1065](1065-a38-test-and-review-protocol.md).
+Nor of [ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md) and [ADR-1471](1471-a-merge-queue-on-develop.md), the merge queue of `develop`.
+
+- [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-60](../KONZEPT.md#e-60), [E-66](../KONZEPT.md#e-66)
+- Deviates from DESIGN.md: no
+- Summary: Part 3 of the hub-only merge.
+  The hub takes GitHub's events and its own reconciliation as background work and plans every side effect of the pull request process as an idempotent intent: review orders, CI dispatch and its recovery, cancellation, Ready, draft holds, release routing, an explaining status and the merge request it hands to the single merge executor.
+  In a migrated repository no GitHub comment, label or bot record carries command authority; evidence still counts only after validation, and holds only restrict.
+  A Triage employee publishes a signed draft and updates a feature branch through the Agent, without a write token and never on a protected ref.
+  Everything ships off and unreachable until the shadow comparison shows parity.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+The owner's mandate of 2026-12-18 for the hub-only merge, quoted from the task's order; the list of repositories is replaced by the reference to the core repositories of `src/agent_hub/pulls/core_repos.json`, which names two of them by alias only:
+
+> DFX Hub alone coordinates and executes all normal PR merges, including releases, across [the core repositories].
+> Employees use Agent with scoped internal authority, or explicit policy permits unattended merge.
+> GitHub humans Triage only except narrowly designated outage administrators.
+> No GitHub commands, direct employee writes, session merges or independent automation.
+> Preserve every guard safety property and existing stricter release/security rules.
+
+The work is split into six tasks of the same owner, each with its own pull request:
+
+- Part 1, the decision engine: the policy assessment of one head, its parity with the A38 guard and the shadow comparison.
+- Part 2, internal authorization and the single merge executor: rights, grants, requests and the one installation that writes protected refs.
+- Part 3, this ADR: the event and coordination adapters between GitHub and the hub, and the employee write path.
+- Part 4, the Agent UI and CLI.
+- Part 5, GitHub enforcement and the move of people to Triage.
+- Part 6, the migration of the consumers and the retirement of the guard.
+
+What exists already and stays the base of this part:
+
+- The webhook route stores every delivery once, checks its signature and refuses a replayed delivery ID (`agent_hub.webhooks.routes`).
+- The reader of ADR-1137 keeps every pull request of the core repositories and reconciles them every 60 or 300 seconds (`agent_hub.pulls.reader`).
+- Auto-merge builds the facts of a head (`agent_hub.automerge.hubfacts`), and the coordinator of ADR-1417 sequences reviews, fixes and checks for a task in its working mode.
+- The core repositories and their branches are listed in `src/agent_hub/pulls/core_repos.json`; two of them by alias only, so no private name enters this public repository.
+
+## Decision
+
+### 1. Ownership
+
+- This part owns the package `agent_hub.prflow`: the trigger inventory, the event fold, the release chain, the planner and the policy of the employee write path.
+- It consumes the assessment of exactly one head from part 1 (`plan.Assessment`) and hands merge requests to the executor of part 2 (`plan.Intent` of kind `merge_request`).
+- It owns neither the assessment nor the merge: the planner never decides whether a head is good, and it never merges.
+- The contracts it consumes are named in its code as dataclasses, so the other parts can implement against them now and the names can be aligned before any switch.
+
+### 2. The GitHub triggers and their authority
+
+`agent_hub.prflow.triggers.TRIGGERS` lists every kind of GitHub input that starts, permits or holds something today, each with the places that act on it and whether it acts today (`acts_today`).
+
+- Comment commands: `/agent-ci run <head> [<check> ...]` of the CI controller, and every other slash command.
+- Labels: `ci` (the CI gate of ADR-902 and ADR-1145) and `waits-for:<login>` (ADR-1517).
+- Evidence markers: `A38-REVIEW:v1`, `DFX-LOCAL-CI:v1`, `A38-RELEASE-RECORD:v1`, `A38-VISUAL-REVIEW:v1`.
+- Bot records of the guard: `PR-GUARD:A38:v1`, `PR-GUARD:LIFECYCLE:v1`, `PR-GUARD:CI-AUTH:v1`, and the reporting records `PR-GUARD:APPROVAL:v1`, `PR-GUARD:CI-CANCEL:v1`, `PR-GUARD:CI-MANUAL:v1` and `PR-GUARD:CI-RESULT:v1` (section 8).
+- Commit markers: `[skip ci]` and its variants, and the trailer `skip-checks: true`.
+- Events: a person's Ready click, a GitHub approval, `issue_comment`, `workflow_dispatch`, `workflow_run`, `pull_request`, `schedule` and the guard's schedule (section 8).
+- The repositories that install the guard run its workflow on `issue_comment`, `workflow_run`, `workflow_dispatch` and a schedule (`docs/a38-guard.md`, section "Statuses and events"); the same entries cover them.
+
+In a migrated repository the rule is: a GitHub input may restrict, never grant (`triggers.authority`).
+
+- A command, the label `ci`, a bot record, a skip marker, a Ready click and a GitHub approval carry no authority: the hub decides from its own facts, and an employee asks through the Agent.
+- An evidence marker counts only as evidence, which part 1 validates (poster, head, parser) before it counts; it never starts anything by itself.
+- A hold any person can set keeps being honoured, since a restriction cannot widen what is allowed.
+- An event only tells the hub to read again; the reconciliation covers a lost one.
+- A comment longer than GitHub's limit is read from its first part only and never acts.
+
+Until a repository is migrated, nothing changes: the switch of the migration is part 5's, and part 6 retires the guard.
+`tests/platform/hub/prflow/test_triggers.py` fails on a workflow of this repository that a comment, a review, a label, `pull_request_target`, `repository_dispatch`, `workflow_run` or `workflow_dispatch` starts and that the inventory does not name, and on an evidence marker a workflow reads that it does not name.
+The workflow files of the other core repositories are not scanned here; part 5 checks them per repository before the migration.
+
+### 3. Events: duplicate, out of order, lost and hostile
+
+- `events.fold` takes one delivery into a view of the pull request; `events.reconcile` takes the reader's snapshot, which wins over every event it is newer than.
+- A delivery ID the view saw is a duplicate and changes nothing.
+- A pull request event older than the view's newest state is stale and changes no field.
+- A check, status, run or comment of another head changes nothing.
+- A newer head keeps the head it left, so its runs are cancelled.
+- A newer snapshot that differs from the view repairs it (`recovered`): lost events never leave a wrong state longer than one reconciliation period.
+- `events.parse` checks every field before it enters a view; one field out of form refuses the whole event.
+- A pull request event of the same second as the view whose state differs (another head, or the same head with another draft state, labels or base) changes nothing and marks the view `tied`; GitHub's time counts whole seconds, so the reconciliation or a newer event decides, and the planner plans nothing for a tied view.
+- A pull request event carries the whole state, so any order of the same events ends either in the same view, apart from which intermediate head gets a cancel, or in a tied view that plans nothing.
+- The planner is a function of the view and the assessment only, so the same final view yields the same intents.
+
+### 4. Release routing from the listed branches
+
+- The release chain of a repository is its listed branches in their order (`routes.Chain`): `develop`, `staging`, `main`; `develop`, `main` for a repository without `staging`; `main` alone for the repository that works on its default branch.
+- A release step is a pull request of the repository from one branch of the chain to the next.
+- The hub never merges a release step on its own: its merge request carries `needs_person`, and only a person's approval or an explicit policy of the executor releases it.
+- Production stays under the two approvals of ADR-758, and every stricter release rule of ADR-1065 stays.
+- A repository whose trusted lifecycle names no light check for a base is assessed `not_required` by part 1; the planner then dispatches nothing and waits for nothing, so `main` without CI keeps working.
+- Every other pull request into a later branch of the chain, a back-merge of a chain branch and a stacked pull request into a feature branch are no route: the hub plans only their explanation.
+
+### 5. The planner and its intents
+
+`plan.plan` is pure: the view, the assessment of exactly the view's head, the chain, what the hub recorded and the time go in; intents come out.
+
+- `ci_cancel` cancels the runs of a head the pull request left, and of a closed or merged pull request; never the push runs of a chain branch.
+- `draft_hold` returns a Ready pull request with a hold to draft.
+- `status` writes the explanation on the context `agent/hub` whenever it differs from the one the head shows, so an explanation that comes back is written again.
+- `ready` never follows a recorded `ready` on the same head, so a view that has not caught up gets no second one, and a person who returns the pull request to draft is not overridden.
+- `draft_hold` follows a recorded `draft_hold` on the same head only once a view of the head showed its draft (changed by section 8), while a hold that clears makes the pull request Ready again.
+- `review_1`, `review_2` and `fix_review` order the review runs and their fixes, as the coordinator's jobs do today.
+- `ci_dispatch` starts the light checks of the head once per open cycle (changed by section 8), after a clean Review 1 (ADR-902), never for a fork's head and never for a chain branch.
+- `conflict` orders the base merge of the coordinator (ADR-1417, ADR-1469) once per head when GitHub reports a conflict for exactly that head, which only the reader's snapshot carries; nothing else is planned for the head.
+- `ci_rerun` re-runs a red light check once per head where ADR-1467 allows it; `fix_checks` follows only for a red attempt newer than that re-run, 15 minutes after it was carried out, or at once for a red run that may not be re-run.
+- An unreadable light state asks a person, and Review 2 waits for green light checks, as today.
+- An event that moves the head or changes the base clears the conflict flag, since GitHub has not judged the new pair yet.
+- `ci_recover` dispatches once more when the assessment still reports no light run `CI_WAIT_SECONDS` (600 s) after the dispatch, also when a run of the head was seen and is gone (changed by section 8); the next wait after the recovery was carried out asks a person (`ci_lost`).
+- `ready` marks a draft ready when the assessment allows it under ADR-1298.
+- `merge_request` hands a Ready pull request whose assessment allows the merge to the executor, which revalidates everything at execution.
+- Every intent has a key of the pull request, the head, the kind and the attempt, so a repeated plan records nothing twice.
+- GitHub writes beyond the pass's budget are deferred, cancellations and holds first; a rate-limited pass never half-applies a transition.
+- The merge queue stays: the executor enqueues where a ruleset requires the queue, `platform-pr-check` keeps running on `merge_group`, and no intent waives an actual test.
+
+### 6. Rollout behind safe defaults
+
+1. Pure code, unreachable (this pull request so far): nothing calls `agent_hub.prflow`.
+2. Shadow: a hub job records the intents of every pull request of the core repositories in an append-only table, behind the switch `hub_pr_orchestration` (`src/agent_hub/features.json`); it writes nothing on GitHub.
+3. Parity: part 1's shadow comparison lists every difference between the recorded intents and what the guard, the CI gate and the coordinator did; zero unexplained differences per repository before step 4.
+4. Live per repository: the executor of part 2 carries out the intents of a migrated repository; part 5 moves people to Triage; part 6 retires the guard.
+5. Rollback at every step: switching the repository or the switch off stops the intents; the guard and the gate stay installed until part 6 removes them.
+
+The job of step 2 runs outside every request, each pull request in a statement of its own, and every statement it adds is measured at the hub under [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md); an overrun is a priority 1 defect, never a raised limit.
+
+### 7. The employee write path
+
+`writepath.check` decides one write of an employee, deny by default.
+
+- The employee holds Triage on GitHub and no write token; the Agent checks the request and hands an allowed one to the executor's isolated installation, the only holder of the write credential.
+- The grant is part 2's record and is revalidated at every request: missing, revoked or ended grants, another actor, organization or workgroup, another repository or action are refused.
+- A request ID is used once, and a request older than five minutes is refused.
+- Only a plain feature branch is written: a branch of the chain or a case variant of one, a branch the repository protects, a merge queue branch and a release branch are refused, and no grant lifts that.
+- A draft opens only into the chain's integration branch and only on a new branch.
+- An update names the head the employee saw and is a fast-forward to exactly the checked commit; a moved branch is refused (`stale_head`).
+- Every commit must be verified by GitHub.
+- The employee's Agent session creates the commit as objects through the installation with GitHub's Git data API, which moves no ref, signed with the employee's own key.
+- The request names only the wanted change; the branch's head, the fast-forward, the source repository, the commits with their verification and the changed paths the hub reads itself from GitHub right before the check, never from the request.
+- A read GitHub cut (its compare lists at most 250 commits and 300 files without an error) is refused (`compare_incomplete`), so no commit or path escapes the checks.
+- A change of `.github/`, a workflow, an action, the owners file or the trusted pipeline files is refused: it needs a person's reviewed path.
+- A fork's head is never pushed into a branch of the repository, where its workflow files would run with the repository's secrets; the planner gives a fork's head no CI either.
+- A path that is no plain repository path (absolute, with a `.` or `..` segment, a backslash or a control character) fails closed like a protected one.
+- Since the employee cannot change `.github/`, the branch keeps the workflow files of its base.
+- The light checks still run the scripts of the employee's branch after Review 1, as they run a session's today; a light workflow therefore holds no deploy or production secret, which part 5 checks per repository before the migration.
+
+### 8. Addendum of 2026-12-18: the findings of Review 2
+
+The second review of this ADR's first pull request found seven defects, and the second review of its follow-up five more; the follow-ups change the behaviour as follows.
+
+- Triggers: the inventory also names the comment event (`event:issue_comment`) that starts `ci-after-review-1.yml` and the release gate, the workflows `pull_request` and `schedule` start, and the guard's reporting records `PR-GUARD:APPROVAL:v1`, `PR-GUARD:CI-CANCEL:v1`, `PR-GUARD:CI-MANUAL:v1` and `PR-GUARD:CI-RESULT:v1`, none of which acts today.
+- The trigger test reads the `on` of every workflow as YAML in every form and compares the inventory both ways with the events of the workflows and with the record markers of the workflows and of `src/agent_cli`.
+- Draft holds: a recorded hold is repeated no more only until a view of the head showed its draft (`Done.transition_shown`); a person's next Ready click on the same held head is returned to draft again.
+- CI recovery: a light check that the assessment still reports `missing` `CI_WAIT_SECONDS` after the dispatch is recovered once, also when a run of the head was seen and is gone.
+- `Done.recovered` means the recovery was carried out, and `ci_lost` is asked only `CI_WAIT_SECONDS` after that.
+- A pull request reopened on the same head starts a new open cycle (`View.cycle`); `ci_cancel`, `ci_dispatch`, `ci_recover` and the `ci_lost` question carry it in their keys, so the reopened pull request gets new CI.
+- Events: a snapshot of exactly the view's second decides only when its read began (`View.read_at`) after the view's newest pull request event arrived at the hub (`View.arrived_at`, from `Event.received_at`).
+- An earlier or unknown read never changes the state and never clears `tied`: one that agrees with the view is `in_sync` and takes only its conflict flag, and one that differs is `tied` and marks the view `tied`.
+- A pull request event of a later second than the view takes its own receipt as `View.arrived_at`, so a newer event heals an unknown arrival; an event of the view's second keeps the later of both receipts.
+- Cancels: the cancel of a closed or merged pull request names its reason in its attempt, apart from the cancel of the same head for a moved head.
+- A head the branch returns to and leaves again or closes on gets a new cancel: the view counts the heads it left (`View.left`), and the attempt adds `return<n>` for a head left `n` times before; the cancel of a head left once keeps its key.
+- The shadow job's store (`agent_hub.prflow.store`, step 2) builds its view from the reader's row and does not fill `View.left`, `View.cycle` or `Done.transition_shown` yet, so there a returned head, a reopened pull request and a second Ready click on a held head get no new intent; the follow-up pull request #1674 fills them, and it is owed before the parity of section 6 step 3.
+- Labels are compared as a set.
+- Write path: a branch name follows the rules of `agent_runner.operations.rules.branch_valid` (repeated in the hub, which does not ship `agent_runner`, and compared by the tests), and the repository's protected branches are matched as patterns as `agent_runner.operations.rules.protected` matches them, without case.
+
+## Addendum: step 2 as built (pull request #1666)
+
+- The steps the addenda number from 3 on are build stages of the code, not the rollout steps of section 6: the rollout holds as it is, so no merge request enters the queue and nothing is written on GitHub before the parity of its step 3.
+- The job `prflow.shadow` (`agent_hub.prflow.jobs`) runs every minute while the switch `hub_pr_orchestration` is on; the switch is set in `src/agent_hub/features.json`.
+- A pass plans at most 200 open pull requests of the listed, coordinated core repositories, going on after the last one of the pass before, and at the start of a cycle those closed or merged within the last hour, so their runs are cancelled once.
+- Each pull request is decided in a transaction of its own; a failure is logged with its repository row and number, rolled back, and the pass goes on.
+- The view is the reader's reconciled row of `hub.core_pull` (ADR-1137), so the job never acts on a single delivery.
+- `conflict` is GitHub's conflict for exactly the current head; `fork` comes from the hub's own facts of exactly that head, and without them it counts as a fork, so nothing is dispatched or cancelled on a guess.
+- The release chain comes from `core_repos.json` by name or alias; a repository it does not name is skipped, never planned on a guessed chain.
+- The assessor is asked for exactly the view's head; an assessment of another head is dropped, and an assessor that fails counts as none, so the plan only shrinks.
+- In step 2 the assessor was `Unassessed`: the job recorded only the cancellation of a head a pull request left or of a closed one, and the explaining status (`assessment_pending`, or the route's explanation for a pull request off its chain; none for a closed one).
+- Step 3 (pull request #1674) replaced it with `FactsAssessor`, the shipped assessor; `Unassessed` remains for the tests.
+- The planned intents are recorded once per organization and key in `hub.core_pull_intent` (mode `shadow`); a recorded intent counts as carried out when it was recorded, since nothing carries it out.
+- A recorded transition is not repeated while the reader has not shown its result: `Done.transition_shown` holds once the reader's row is a draft after a hold or Ready after a Ready, or the reader recorded that `draft` change after the intent in `hub.core_pull_change`, so a person's next Ready click on a held head is held back again (pull request #1674).
+- The open cycle of a pull request (`View.cycle`) is the number of its `reopened` changes in `hub.core_pull_change`, and a dispatch or recovery counts only in the cycle its detail names (pull request #1674).
+- Both reads use the partial index `core_pull_change_cycle` (migration `20261218203050_core_pull_change_cycle`) and are measured within 100 ms on every call (`tests/platform/hub/prflow/test_shadow_timing.py`).
+- The job writes nothing on GitHub, tells no device and starts no session; the writer may only read and insert the table.
+- Each statement is measured within 100 ms on every call at a volume above the real one (`tests/platform/hub/prflow/test_shadow_timing.py`).
+
+### The next stages, each a pull request of its own
+
+- Step 3 was planned as an adapter of `agent_hub.mergepolicy.assess`; as built in pull request #1674 it is the assessor of the hub's own facts (`facts.FactsAssessor`, the addendum below), and the decision engine keeps its own shadow comparison until it shows parity.
+- Step 4, now that #1660 is on `develop`: a recorded `merge_request` enters the executor's queue with `agent_hub.merging.requests.enqueue_automatic` (origin `coordinator`, the intent's key as the idempotency key), only after the parity of section 6 step 3, and still in the shadow while the executor's switch `merge_executor` is off.
+- The queue takes a workgroup, which a core pull request has only through its linked task: an unlinked pull request is never enqueued automatically and stays with a person's request.
+- The queue refuses a release base, so a merge request with `needs_person` never enters it automatically; it stays a person's request through the Agent.
+- The executor revalidates every request with its own assessor, which stays `Unassessed` (every request refused `assessment_unavailable`) until the decision engine of ADR-1658 is wired into it.
+- As built in pull request #1674: the switch `hub_pr_merge_handoff` (set in `src/agent_hub/features.json`, read only while `hub_pr_orchestration` is on) makes the job hand each merge request it has just recorded to the queue (`agent_hub.prflow.handoff`), in a savepoint of the pull request's transaction.
+- Each outcome is counted per pass: `enqueued`, `needs_person`, `unlinked` or `refused:<reason>` of the queue; a refused handoff is not tried again for the same head, and a person can always ask through the Agent.
+- Live writes of the other intents wait for the hub's own write credential (ADR-1316 D-1, the owner's decision) and for the parity of section 6.
+
+## Addendum: steps 3 and 5 as built (pull request #1674)
+
+### Step 3: the assessor of the hub's own facts
+
+- The job's assessor is `agent_hub.prflow.facts.FactsAssessor`: the facts the hub's reader built for exactly the current head (`hub.core_pull_facts`, ADR-1316 P5), decided by the functions auto-merge decides with (`conditions.first_missing`, `conditions.ready_wanted`).
+- The facts count only while auto-merge itself may decide on them (`hubfacts.fresh`); otherwise there is no assessment and the job plans only what needs none.
+- The merge is allowed when `first_missing` names nothing under the link's default conditions, with the switch and the merge account taken as given; a head in no class stays a person's request through the Agent.
+- A person's merge order, the link's own conditions, the workgroup's switch and the merge account are not read by the assessor: the executor of ADR-1660 revalidates every request against them before it merges.
+- `light` follows the facts the CI gate of ADR-902 decides by (`red_checks`, `light_missing`, `checks`), and only a person's hold (`draft_hold` `held`) is a hold; an unread timeline never sends a pull request back to draft.
+- The hub's own status `agent/hub` is no check of the head (`hubfacts.HUB_STATUS`), so the explanation never counts against the head it explains.
+- Its delivery back to the hub moves no `hub.core_pull.changed_at`, so the facts stay fresh after the hub's own write and the explanation is not followed by `assessment_pending` and back again.
+- Its `hub.core_check` row moves nothing (migration `20261218195431_core_pull_changed_own_status`), and a change of only the pull request's CI rollup (`ci`, `ci_counts`) and of the class and merge readiness derived from it moves nothing either (migration `20261218204032_core_pull_changed_ci`); every other check still moves `changed_at` through its own row.
+- The status itself stays in `hub.core_check` and in the CI rollup of the pull request, which the reader compares with GitHub's `statusCheckRollup`, so the overview's rollup stays GitHub's.
+- The decision engine of ADR-1658 keeps its own shadow comparison with these decisions; it replaces this assessor only after that comparison shows parity.
+
+### Step 5: the hub carries out its recorded writes
+
+- The job `prflow.live` (`agent_hub.prflow.live`) runs while the switches `hub_pr_orchestration` and `hub_pr_live` are on (set in `src/agent_hub/features.json`) and the hub's writer is available.
+- The shadow job records its intents in the mode `live` only while `hub_pr_live` is on and the writer is available; a `shadow` intent is never carried out, so a head planned before is written from its next change.
+- It takes the recorded `live` writes of the last hour without any row in `hub.core_pull_intent_run` (`status`, `ready`, `draft_hold`, `ci_dispatch`, `ci_recover`, `ci_rerun`, `ci_cancel`), oldest first.
+- For each, a first transaction takes the hub's advisory lock of its key and skips it when another process claimed or recorded it meanwhile.
+- It revalidates each against the reader's newest row in a repository still listed and coordinated: a write for another head or for a pull request no longer open is `stale`; a cancellation is `stale` the other way round, once the pull request is open at its head again.
+- A `ready`, `draft_hold`, `ci_dispatch`, `ci_recover` or `ci_rerun` is decided on the assessment of the head, so the job asks the assessor again right before the write.
+- Ready needs `ready_allowed`, a draft hold a hold, a dispatch or recovery a clean Review 1 and missing light checks, and a re-run failed light checks; an assessment of exactly the head that refuses makes the write `stale`.
+- Without an assessment of exactly the head (facts not fresh, an assessor that failed) nothing is recorded and the next pass tries the write again, until its hour is over (`deferred`).
+- A pass reads the pending writes in pages of 100 after the last one it read, the next page while a page was full and fewer than 100 writes got an outcome, at most ten pages, so deferred writes never starve newer ones.
+- A `live` Ready or draft hold holds as the head's last transition once it was claimed, whatever GitHub answered, so a refused or failed write is not retried on every pass; it also holds while it can still run.
+- Only one that never reached GitHub - recorded `stale`, or never run before its hour was over - releases the transition, so the planner records the next attempt under a new key.
+- A stale write is recorded at once; any other is claimed (`claimed`) and that transaction commits before the GitHub call.
+- The GitHub call runs outside every database transaction, and a second transaction records its outcome (`done`, `refused:<code>`, `failed`).
+- A write with a claim is never run again, also when the hub stopped after the call or the second transaction failed: a write happens at most once.
+- The table holds at most one claim and one outcome per key; the writer may only read and insert it.
+- A `live` dispatch or re-run counts for the planner from its claim, whatever the outcome, or from its record once it can no longer run; a `shadow` one from its record; so the recovery, the fix and the question to a person follow a write GitHub refused as they follow one that did not help.
+- A cancellation, re-run or dispatch of several runs or workflows goes on after a refusal, takes GitHub's `409` (the run already ended) as done and reports the first other refusal after the last one; the runs of a head are read in pages of 100, at most five.
+- The status `agent/hub` is no check for the merge gate either: the device's `merge._decide` and the hub's `rules.gate` leave it out like the hub's facts, so an explanation never holds a merge auto-merge would make.
+- Nor is it a check for the approval gate (`approval_gate.read_facts`) or the state of a head's checks that `github.get_checks`, a brief `github.get_pull_request` and `github.merge` read (`merge.checks_state`, with the hub's copy `rules.checks.checks_state`), as defence in depth.
+- Until part 6 retires the A38 guard the hub posts `agent/hub` only with the state `success`, the explanation in its description (`live.STATUS_STATE`; `live.state_of` is the state each explanation is to carry afterwards).
+- So no reader is held by it: the guard's lifecycle, the hub's derived class of a pull request and the merge and approval gates of every runner, older ones included; no runner depends on the exclusions above, and the runner version stays as it is.
+- The CI rollup of the pull request overview stays GitHub's own (`statusCheckRollup`, which the reader compares to find changed heads), so it shows the explanation as GitHub shows it.
+- A re-run starts only the red runs of the repository's light workflows again; a heavy suite, the guard or a release workflow starts only by hand (ADR-902).
+- The hub has exactly one GitHub App credential for its writes: the merge App installation of the merge executor, `HubConfig.merge_app` of pull request #1682 (`AGENT_HUB_MERGE_APP_ID`, `AGENT_HUB_MERGE_APP_INSTALLATION_ID`, `AGENT_HUB_MERGE_APP_KEY`).
+- `GitHubWriter` carries a write out over one authenticated call (`live.Call`) built from that same installation once #1682 is on `develop`; it never holds a token, and the light workflows a dispatch starts are named with it per repository.
+- This step adds no configuration key, environment variable or secret of its own and never a second credential.
+- Until the call is built from the merge App installation the writer is `Unconfigured`: the job reads and writes nothing.
+- A merge is never written by this job: a merge request goes to the single merge executor of ADR-1660 (step 4).
+- Every statement of the live job, of the assessor's facts and of the handoff's workgroup is measured within 100 ms on every call over 100,000 older intents and their runs (`tests/platform/hub/prflow/test_live_timing.py`).
+
+## Consequences
+
+- No GitHub command, label or bot comment starts or permits anything in a migrated repository; the hub alone decides from validated facts.
+- Duplicate, out-of-order and lost events change the timing at most, never the outcome.
+- The employee write path adds no token and no bypass: the one credential stays with the executor's installation.
+- Until step 4 nothing changes for any repository, person or session.
+
+## Open points and handoffs
+
+- Part 1: the fields of `plan.Assessment` (review state per run, light state with `not_required`, holds, Ready and merge allowance) for exactly one head.
+- Part 2: the record behind `writepath.Grant`, the installation that carries out an allowed write, and the intake of `merge_request` with `needs_person`.
+- Part 4: the explanation of `agent/hub` and the deferred intents shown through the Agent API.
+- Part 5: the switch that marks a repository migrated, read by `triggers.authority`.
+- Part 6: the guard keeps its comments, statuses, Ready marking, fork approvals and held-run drain until the parity of step 3; then this part's intents replace them.
+
+## Alternatives considered
+
+- **React to each webhook at once**: refused; a lost or late event would leave a wrong state, and a replayed one would act twice.
+- **Keep the comment commands for people with write access**: refused by the mandate; with Triage no person has write access, and a command is no scoped, audited authority.
+- **Give employees a short-lived write token**: refused; a token leaves the hub, can be copied and has no ref scope narrower than GitHub's rulesets.

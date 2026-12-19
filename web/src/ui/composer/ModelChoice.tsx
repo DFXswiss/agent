@@ -133,7 +133,7 @@ export function ModelChoice({
       </label>
       <select
         id={id}
-        className="min-h-11 rounded border border-gray-400 px-3"
+        className="min-h-11 rounded border border-gray-400 px-4"
         value={value}
         disabled={disabled}
         onChange={(event) => onChange(event.target.value)}

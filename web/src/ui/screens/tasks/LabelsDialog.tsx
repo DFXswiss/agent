@@ -20,7 +20,7 @@ import { labelClass, readError, useLabels, useNewest, valueError } from './field
 import '../../../core/i18n/lazy/ticketing';
 
 const INPUT = 'min-h-11 min-w-0 rounded border border-gray-300 px-2';
-const BUTTON = 'min-h-11 rounded border border-gray-300 px-3 text-sm disabled:opacity-50';
+const BUTTON = 'min-h-11 rounded border border-gray-300 px-4 text-sm disabled:opacity-50';
 
 /** One label as a form: name, color, archived; `onSave` writes it. */
 function LabelForm({
@@ -251,7 +251,7 @@ export function LabelPicker({
   }));
   return (
     <div
-      className="flex flex-wrap gap-x-3"
+      className="flex flex-wrap gap-x-4"
       role="group"
       aria-label={t('ticketing.labels.heading')}
       data-testid={testId}

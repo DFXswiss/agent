@@ -211,7 +211,10 @@ def test_held_runs_need_the_report_gate_and_the_full_review_rule() -> None:
     assert not approval_gate.evaluate(RULE, facts(ci_changed=True)).release_runs
     assert not approval_gate.evaluate(RULE, facts(ci_changed=None)).release_runs
     assert not approval_gate.evaluate(RULE, facts(base_ref="main", head_ref="feature-x")).release_runs
-    assert not approval_gate.evaluate(POLICY.rule, facts()).release_runs  # off in the shipped policy
+    off = replace(POLICY.rule, release_held_runs=False)
+    assert not approval_gate.evaluate(off, facts()).release_runs
+    # on in the shipped policy since the hub-only merge (2026-12-18); `judge` scopes it to `a38.guard_removed`
+    assert approval_gate.evaluate(POLICY.rule, facts()).release_runs
 
 
 def test_the_owner_waiver_lifts_only_review_2() -> None:
@@ -445,6 +448,16 @@ def test_facts_of_a_release_base_read_no_reviews_and_a_transient_failure_is_rais
     with pytest.raises(GitHubError) as raised:
         asyncio.run(approval_gate.read_facts(client, RULE, REPO, 5, "agent/approval", accounts=ACCOUNTS))  # type: ignore[arg-type]
     assert raised.value is error
+
+
+@pytest.mark.parametrize("state", ["pending", "failure", "error"])
+def test_the_hub_s_explaining_status_never_turns_the_gate_red(monkeypatch: pytest.MonkeyPatch, state: str) -> None:
+    """ADR-1661 step 5: the status `agent/hub` explains the head; the gate counts it neither as failing nor pending."""
+    monkeypatch.setattr(approval_gate, "reviews_sync", lambda api, rule, repo, number, current: ((), False, HEAD))
+    statuses = [{"context": A38, "state": "success"}, {"context": "agent/hub", "state": state}]
+    client = FakeClient(routes_of(pull(), [run("build")], statuses))
+    found = asyncio.run(approval_gate.read_facts(client, RULE, REPO, 5, "agent/approval", accounts=ACCOUNTS))  # type: ignore[arg-type]
+    assert (found.checks, found.failing) == ("success", ())
 
 
 def test_facts_of_a_list_of_checks_read_only_in_part_are_marked(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -783,8 +796,8 @@ def test_judge_reads_releases_and_publishes_and_a_closed_pull_request_gets_no_ch
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def read(client: Any, rule: Any, repo: str, number: int, check: str, **flags: bool) -> approval_gate.Facts:
-        # the shipped policy: the guards still judge, their statuses count from their own accounts only
-        assert flags == {"inline": False, "guard_removed": False, "accounts": ACCOUNTS}
+        # the shipped policy since the hub-only merge: the gate judges A38 itself, no guard status is required
+        assert flags == {"inline": True, "guard_removed": True, "accounts": ACCOUNTS}
         return current
 
     released: list[int] = []
@@ -807,6 +820,53 @@ def test_judge_reads_releases_and_publishes_and_a_closed_pull_request_gets_no_ch
     asyncio.run(approval_gate.judge(client, gate, POLICY, RULE, repo=REPO, number=5))  # type: ignore[arg-type]
     assert released == [5]
     assert len(client.posted()) == 1
+
+
+def test_judge_releases_held_runs_only_where_the_guard_is_removed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A repository whose guard still runs keeps its guard's `workflow_approval` as the only approver of its held runs:
+    the gate never becomes a second one there, also with `release_held_runs` on (hub-only merge, 2026-12-18)."""
+    flags_seen: list[dict[str, Any]] = []
+
+    async def read(client: Any, rule: Any, repo: str, number: int, check: str, **flags: Any) -> approval_gate.Facts:
+        flags_seen.append(flags)
+        return facts()
+
+    released: list[int] = []
+
+    async def release(client: Any, gate: Any, rule: Any, found: Any) -> list[int]:
+        released.append(found.number)
+        return []
+
+    monkeypatch.setattr(approval_gate, "read_facts", read)
+    monkeypatch.setattr(approval_gate, "release", release)
+    client = FakeClient({("POST", f"/repos/{REPO}/check-runs"): {}})
+    guarded = replace(POLICY, a38_inline=("DFXswiss/agent",), a38_guard_removed=("DFXswiss/agent",))
+    decision = asyncio.run(approval_gate.judge(client, approval_gate.Gate(), guarded, RULE, repo=REPO, number=5))  # type: ignore[arg-type]
+    assert decision.release_runs  # the rule would release ...
+    assert released == []  # ... but the guard of this repository still approves its held runs
+    assert flags_seen[-1]["guard_removed"] is False
+    asyncio.run(approval_gate.judge(client, approval_gate.Gate(), POLICY, RULE, repo=REPO, number=5))  # type: ignore[arg-type]
+    assert released == [5]
+
+
+@pytest.mark.parametrize(
+    "repo",
+    [
+        "DFXswiss/agent",
+        "DFXswiss/app",
+        "DFXswiss/backend",
+        "DFXswiss/front-api",
+        "DFXswiss/wallet-api",
+        "DFXswiss/packages",
+        "DFXswiss/docs",
+    ],
+)
+def test_the_shipped_policy_judges_the_repositories_without_the_guard_inline(repo: str) -> None:
+    """The six repositories whose guard the owner retired on 2026-12-18 and this one: the gate makes the A38
+    assessment itself and demands no `A38 / report` status any more; another repository keeps the guard."""
+    assert POLICY.a38_for(repo) == (True, True)
+    assert POLICY.a38_for("DFXswiss/other") == (False, False)
+    assert POLICY.rule.release_held_runs is True
 
 
 def test_the_state_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -836,8 +896,9 @@ def test_the_rule_is_the_central_one_narrowed_by_the_default_branchs_override() 
     assert found.checks_for("develop") == (A38, "build")
     assert client.calls[-1] == ("GET", path, {"ref": "develop"})
     wider = {"schema": approval_policy.SCHEMA, "release_held_runs": {"enabled": True, "never": []}}
+    held_off = replace(POLICY, rule=replace(POLICY.rule, release_held_runs=False))
     with pytest.raises(approval_policy.PolicyInvalid, match="widens"):
-        asyncio.run(rule_of(FakeClient({**meta, ("GET", path): contents(wider)}), POLICY, REPO))  # type: ignore[arg-type]
+        asyncio.run(rule_of(FakeClient({**meta, ("GET", path): contents(wider)}), held_off, REPO))  # type: ignore[arg-type]
     for odd in ([{"name": "x"}], {"content": 1}):
         with pytest.raises(approval_policy.PolicyInvalid, match="no file"):
             asyncio.run(rule_of(FakeClient({**meta, ("GET", path): odd}), POLICY, REPO))  # type: ignore[arg-type]

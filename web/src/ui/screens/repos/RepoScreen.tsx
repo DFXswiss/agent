@@ -104,7 +104,7 @@ function PullLine({ item }: RowProps<Item>) {
           </span>
         )}
       </div>
-      <div className="flex flex-wrap items-center gap-3 text-sm text-gray-700">
+      <div className="flex flex-wrap items-center gap-4 text-sm text-gray-700">
         <span>{item.author}</span>
         <span>{t('repos.pull.branches', { head: item.head, base: item.base })}</span>
         <CiLabel state={item.ci} branch="head" />
@@ -216,7 +216,7 @@ function Repo({ org, repo }: { readonly org: string; readonly repo: string }) {
             <>
               <ReaderNote repos={[row]} />
               <BlockedNote repos={[row]} />
-              <p className="flex flex-wrap gap-3 text-sm text-gray-700" data-testid="repos.repo.facts">
+              <p className="flex flex-wrap gap-4 text-sm text-gray-700" data-testid="repos.repo.facts">
                 <a
                   className="text-blue-800 underline"
                   href={`https://github.com/${repo}`}

@@ -22,6 +22,7 @@ from agent_hub import app as app_module
 from agent_hub import cli
 from agent_hub.config import load_config
 from agent_hub.http import timing
+from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import TEST_HUB_SEED, HubDatabase, hub_environ
 
 HUB_VARIABLES = ("AGENT_HUB_",)
@@ -271,6 +272,7 @@ def test_python_m_agent_hub_starts_and_stops(migrated_db: HubDatabase) -> None:
         if process.poll() is None:
             process.kill()
             process.communicate()
+    statement_budget.fail_on_slow_statements(stderr)  # every slow statement of the hub process fails the test
     # An orderly shutdown exits with 0 (no re-raise of SIGTERM, ACC-M0 open point).
     assert process.returncode == 0
     assert "Application shutdown complete" in stderr

@@ -166,7 +166,8 @@ describe('Manage subscriptions: the landing page', () => {
     const own = await screen.findByTestId(`subcard.${id(0)}`);
     expect(own).toHaveTextContent('Eigene Sessions');
     expect(within(own).getByTestId('subcard.use-kind')).toHaveTextContent('eigene Sessions');
-    expect(screen.getByTestId('subscription-logins.section')).toHaveTextContent('auf deinem Rechner läuft nichts');
+    // the design's card: no sentence under the heading
+    expect(screen.getByTestId('subscription-logins.section')).not.toHaveTextContent('auf deinem Rechner läuft nichts');
     expect(screen.getByTestId('subscription-logins.section')).not.toHaveTextContent(/Sitzung|Ihre|Sie /);
     const team = screen.getByTestId(`subcard.${id(1)}`);
     expect(within(team).getByTestId('subcard.use-kind')).toHaveTextContent('für Sessions freigegeben');

@@ -120,5 +120,6 @@
   "hours.total": "Gesamt",
   "hours.failed": "Die genutzte Gerätekapazität pro Stunde konnte nicht gelesen werden: {reason}",
   "hours.pending": "Die Stunden vor {time} werden noch berechnet und bleiben bis dahin leer.",
-  "hours.pending.all": "Die Stunden dieses Zeitraums werden noch berechnet und bleiben bis dahin leer."
+  "hours.pending.all": "Die Stunden dieses Zeitraums werden noch berechnet und bleiben bis dahin leer.",
+  "reload": "Neu lesen"
 }

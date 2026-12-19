@@ -195,6 +195,24 @@ class FakeGitHub:
         self.due = True
         """Whether the comment's gate cannot have started the light checks (`AppGitHub.gate_due`)."""
         self.due_asked: list[tuple[int, str, bool]] = []
+        self.light: tuple[str, ...] | None = None
+        """`lifecycle.light_workflows` of the trusted `.github/pr-guard.json` (None: the repository keeps the gate)."""
+        self.light_reads = 0
+        self.light_runs: dict[tuple[str, str], float] = {}
+        """`(workflow, commit)` -> when GitHub created a run of the workflow on that commit (`now`)."""
+        self.now = 1000.0
+        """GitHub's clock: a dispatched run is created now, and each creation moves it on by a second."""
+        self.review_times: dict[str, float] = {}
+        """When the Review 1 comment of a head of `reviewed` was posted (absent: 0)."""
+        self.tips: dict[int, str] = {}
+        """Pull request number -> its head as GitHub answers it now (`head_of`; absent: the head of `open`)."""
+        self.branch_tips: dict[str, str] = {}
+        """Branch -> its tip, where a dispatch on the branch lands (absent: the dispatched `inputs['head']`)."""
+        self.inputs: dict[str, frozenset[str] | None] = {}
+        """The inputs a light workflow's file at the head declares (absent: `pr`, `head` and `base`)."""
+        self.light_dispatches: list[tuple[str, str, dict[str, str]]] = []
+        """Every dispatch of a light workflow: `(workflow, ref, inputs)`."""
+        self.light_answer = "dispatched"
 
     def _fail(self, call: str) -> None:
         failing = self.fail.get(call)
@@ -228,6 +246,42 @@ class FakeGitHub:
         self._fail("dispatch_gate")
         self.gates.append((number, ref))
         return self.gate_outcome
+
+    async def light_workflows(self, repository: Repository) -> tuple[str, ...] | None:
+        self._fail("light_workflows")
+        self.light_reads += 1
+        return self.light
+
+    async def first_review_at(self, repository: Repository, number: int, sha: str) -> float | None:
+        self._fail("first_review")
+        self.reviews.append((number, sha))
+        return self.review_times.get(sha, 0.0) if sha in self.reviewed else None
+
+    async def light_started(self, repository: Repository, workflow: str, sha: str, since: float) -> bool:
+        self._fail("light_started")
+        created = self.light_runs.get((workflow, sha))
+        return created is not None and created >= since
+
+    async def head_of(self, repository: Repository, number: int) -> str | None:
+        self._fail("head_of")
+        if number in self.tips:
+            return self.tips[number]
+        return next((pull.head_sha for pull in self.open if pull.number == number), None)
+
+    async def workflow_inputs(self, repository: Repository, workflow: str, sha: str) -> frozenset[str] | None:
+        self._fail("workflow_inputs")
+        return self.inputs.get(workflow, frozenset({"pr", "head", "base"}))
+
+    async def dispatch_light(self, repository: Repository, workflow: str, ref: str, inputs: dict[str, str]) -> str:
+        self._fail("dispatch_light")
+        self.light_dispatches.append((workflow, ref, dict(inputs)))
+        if self.light_answer == "dispatched":
+            # GitHub runs a dispatch on the branch's tip at that moment, whatever `inputs['head']` names; a run on a
+            # newer tip fails its first step (the head check) but is a run of that commit all the same
+            landed = self.branch_tips.get(ref, inputs.get("head", ""))
+            self.light_runs[(workflow, landed)] = self.now
+            self.now += 1.0
+        return self.light_answer
 
     async def archive(self, repository: Repository, sha: str, target: Path) -> int:
         self._fail("archive")

@@ -47,6 +47,7 @@ from tests.platform.hub.agents.test_orchestrator import (
 )
 from tests.platform.hub.conftest import HubHarness
 from tests.platform.hub.device.support import Fleet
+from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.orgs.support import Actor, OrgDraft, World, new_id
 
 NOT_CONTRACT = {"contract": False}
@@ -230,8 +231,9 @@ def test_concurrent_creations_yield_one(world: World) -> None:
         threads = [threading.Thread(target=attempt, args=(item,)) for item in sent]
         for thread in threads:
             thread.start()
-        for thread in threads:
-            thread.join(1.0)
+        # released once both wait for it (`lock_waits`), not after a fixed sleep that made each wait a hub statement
+        # over the budget
+        until_waiting(world.hub.pool, 2, what="the two creations")
         assert outcomes == []  # both wait for the lock
     for thread in threads:
         thread.join(20)

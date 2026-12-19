@@ -9,7 +9,8 @@ export const nav: NavEntry[] = [
     id: 'settings',
     order: 90,
     to: '/settings',
-    labelKey: 'shell.page.account',
+    // the design's name of the tab: the account's profile, passkeys and agents
+    labelKey: 'shell.page.profile',
     category: 'account',
     hidden: signedOut,
   },
@@ -25,9 +26,16 @@ export const nav: NavEntry[] = [
     id: 'settings-connections',
     order: 92,
     to: '/settings/connections',
-    // also on the full list of the agent vault (`/settings/connections/vault`, ADR-904 S1e)
-    nested: true,
     labelKey: 'shell.page.connections',
+    category: 'account',
+    hidden: signedOut,
+  },
+  {
+    // the agent vault, a tab of its own as the DFX Work design has it (its page and its full list share the address)
+    id: 'settings-vault',
+    order: 93,
+    to: '/settings/connections/vault',
+    labelKey: 'shell.page.vault',
     category: 'account',
     hidden: signedOut,
   },

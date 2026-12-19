@@ -111,6 +111,13 @@ function deviceAnswers(t: CredWorld) {
 
 const settings = (t: CredWorld) => mount(t, [{ path: '/settings', element: <GithubSection /> }], '/settings');
 
+/** Opens the row menu of a company account (its actions stand there), unless it is open. */
+function menu(row: HTMLElement): HTMLElement {
+  const more = within(row).getByTestId('company-github.menu.more');
+  if (more.getAttribute('aria-expanded') !== 'true') fireEvent.click(more);
+  return row;
+}
+
 describe('own accounts in the settings', () => {
   it('lists the accounts with the primary badge and details, makes one primary and removes a further one', async () => {
     const { t, hub } = await setup();
@@ -316,6 +323,34 @@ describe('own accounts in the settings', () => {
     await waitFor(() => expect(screen.queryByTestId('github.accounts.load-failed')).toBeNull());
     expect(screen.queryByTestId('github.accounts')).toBeNull();
   });
+
+  it('sets no state of a view that closed before its load ended', async () => {
+    const { t } = await setup();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let asked = 0;
+    t.client.on('GET /v1/me/github-identities', async () => {
+      asked += 1;
+      await held;
+      throw new HubError('unavailable', 503);
+    });
+    const { router } = settings(t);
+    await waitFor(() => expect(asked).toBeGreaterThan(0));
+    await act(async () => {
+      await router.navigate('/elsewhere');
+    });
+    expect(screen.getByTestId('elsewhere')).toBeVisible();
+    // the load of the closed view fails only now: nothing of the view is set or shown again
+    await act(async () => {
+      release();
+      await held;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(screen.queryByTestId('github.accounts.load-failed')).toBeNull();
+    expect(screen.getByTestId('elsewhere')).toBeVisible();
+  });
 });
 
 const companyPage = (t: CredWorld) => mount(t, companyRoutes as never, `/o/${t.org}/github`);
@@ -355,7 +390,6 @@ describe('company accounts', () => {
     ]);
     companyPage(t);
     expect(await screen.findByTestId('company-github.empty')).toBeVisible();
-    expect(screen.getByTestId('company-github.screen')).toHaveTextContent('Acme');
     const register = screen.getByTestId('company-github.register');
     expect(within(register).getByTestId('company-github.register.command')).toHaveTextContent(
       `agent-platform github connect --org ${t.org} --app-id <app_id> --private-key <file>`,
@@ -379,16 +413,19 @@ describe('company accounts', () => {
     expect(within(app!).getByTestId('company-github.label')).toHaveTextContent(
       'GitHub App acme-agent[bot] of the organization · connected',
     );
-    expect(within(app!).getByTestId('company-github.app-key')).toHaveTextContent('a new key with the agent tool:');
+    // "New key" of the row menu: the agent tool's command in a read-only dialog
+    fireEvent.click(within(menu(app!)).getByTestId('company-github.app-key.open'));
+    expect(screen.getByTestId('company-github.app-key')).toHaveTextContent('a new key with the agent tool:');
     // the command with the IDs is its own element, no message of the catalog (rule E-19)
-    expect(within(app!).getByTestId('company-github.app-key.command')).toHaveTextContent(
+    expect(screen.getByTestId('company-github.app-key.command')).toHaveTextContent(
       `agent-platform github connect --org ${t.org} --app-id 4242 --private-key <file> --identity ${COMPANY}`,
     );
-    expect(within(app!).getByTestId('company-github.make-default')).toBeVisible();
+    fireEvent.click(screen.getByTestId('company-github.app-key.dismiss'));
+    expect(within(menu(app!)).getByTestId('company-github.make-default')).toBeVisible();
     expect(within(token!).getByTestId('company-github.label')).toHaveTextContent('Company account of the organization');
     // no company account is reconnected in the browser (ADR-681): neither an App nor any other record
     expect(screen.queryByTestId('company-github.reconnect')).toBeNull();
-    expect(within(token!).queryByTestId('company-github.app-key')).toBeNull();
+    expect(within(menu(token!)).queryByTestId('company-github.app-key.open')).toBeNull();
   });
 
   it('shows members a GitHub App without the command for admins', async () => {
@@ -397,7 +434,7 @@ describe('company accounts', () => {
     companyPage(t);
     const item = await screen.findByTestId('company-github.item');
     expect(within(item).getByTestId('company-github.label')).toHaveTextContent('GitHub App acme-agent[bot]');
-    expect(within(item).queryByTestId('company-github.app-key')).toBeNull();
+    expect(within(item).queryByTestId('company-github.menu.more')).toBeNull();
   });
 
   it('says "not verifiable" for an account a revoked agent wrote (ADR-082 §9.14)', async () => {
@@ -406,13 +443,14 @@ describe('company accounts', () => {
     companyPage(t);
     await waitFor(() => expect(screen.getAllByTestId('company-github.item')).toHaveLength(2));
     const [refused, fine] = screen.getAllByTestId('company-github.item');
-    expect(within(refused!).getByTestId('company-github.unverifiable')).toHaveTextContent(
+    expect(within(refused!).getByTestId('company-github.unverifiable')).toHaveTextContent('Not verifiable');
+    expect(within(refused!).getByTestId('company-github.unverifiable.reason')).toHaveTextContent(
       'Not verifiable (author_not_writer)',
     );
-    expect(within(refused!).getByTestId('company-github.unverifiable')).toHaveTextContent('with the agent tool');
-    expect(within(refused!).queryByTestId('company-github.make-default')).toBeNull(); // never made the default
+    expect(within(refused!).getByTestId('company-github.unverifiable.reason')).toHaveTextContent('with the agent tool');
+    expect(within(menu(refused!)).queryByTestId('company-github.make-default')).toBeNull(); // never made the default
     expect(within(fine!).queryByTestId('company-github.unverifiable')).toBeNull();
-    expect(within(fine!).getByTestId('company-github.make-default')).toBeVisible();
+    expect(within(menu(fine!)).getByTestId('company-github.make-default')).toBeVisible();
   });
 
   it('lets an admin clear a default that is not verifiable', async () => {
@@ -421,7 +459,7 @@ describe('company accounts', () => {
     hub.defaults = [{ scope: 'org', scope_id: t.org, identity_id: COMPANY, set_by: t.me.id, set_at: TS }];
     companyPage(t);
     const item = await screen.findByTestId('company-github.item');
-    await waitFor(() => expect(within(item).getByTestId('company-github.clear-default')).toBeVisible());
+    await waitFor(() => expect(within(menu(item)).getByTestId('company-github.clear-default')).toBeVisible());
     expect(within(item).getByTestId('company-github.unverifiable')).toBeVisible();
   });
 
@@ -446,24 +484,26 @@ describe('company accounts', () => {
     });
     companyPage(t);
     const item = await screen.findByTestId('company-github.item');
-    fireEvent.click(within(item).getByTestId('company-github.make-default'));
+    fireEvent.click(within(menu(item)).getByTestId('company-github.make-default'));
     expect(await screen.findByTestId('company-github.failed')).toHaveTextContent(
       'Some devices of this organization must be updated first: Build box.',
     );
-    fireEvent.click(within(item).getByTestId('company-github.make-default'));
+    fireEvent.click(within(menu(item)).getByTestId('company-github.make-default'));
     await waitFor(() =>
       expect(screen.getByTestId('company-github.failed')).toHaveTextContent(
         'Some devices of this organization must be updated first.',
       ),
     );
-    fireEvent.click(within(item).getByTestId('company-github.make-default'));
+    fireEvent.click(within(menu(item)).getByTestId('company-github.make-default'));
     await waitFor(() =>
       expect(screen.getByTestId('company-github.failed')).toHaveAttribute('data-code', 'identity_forbidden'),
     );
-    fireEvent.click(within(item).getByTestId('company-github.make-default'));
+    fireEvent.click(within(menu(item)).getByTestId('company-github.make-default'));
     expect(await screen.findByTestId('company-github.default')).toBeVisible();
     outcomes.push({});
-    fireEvent.click(screen.getByTestId('company-github.clear-default'));
+    fireEvent.click(
+      within(menu(screen.getByTestId('company-github.item'))).getByTestId('company-github.clear-default'),
+    );
     await waitFor(() => expect(screen.queryByTestId('company-github.default')).toBeNull());
     let removes = 0;
     t.client.request = (
@@ -478,12 +518,12 @@ describe('company accounts', () => {
         return original(method, target, options);
       }
     )(t.client.request);
-    fireEvent.click(screen.getByTestId('company-github.remove'));
+    fireEvent.click(within(menu(screen.getByTestId('company-github.item'))).getByTestId('company-github.remove'));
     fireEvent.keyDown(screen.getByTestId('company-github.remove.dialog'), { key: 'Escape' });
     expect(screen.queryByTestId('company-github.remove.dialog')).toBeNull();
-    fireEvent.click(screen.getByTestId('company-github.remove'));
+    fireEvent.click(within(menu(screen.getByTestId('company-github.item'))).getByTestId('company-github.remove'));
     fireEvent.click(screen.getByTestId('company-github.remove.cancel'));
-    fireEvent.click(screen.getByTestId('company-github.remove'));
+    fireEvent.click(within(menu(screen.getByTestId('company-github.item'))).getByTestId('company-github.remove'));
     fireEvent.click(screen.getByTestId('company-github.remove.confirm'));
     expect(await screen.findByTestId('company-github.remove.failed')).toBeVisible();
     fireEvent.click(screen.getByTestId('company-github.remove.confirm'));
@@ -536,10 +576,14 @@ describe('which account writes (ADR-113)', () => {
     await waitFor(() =>
       expect(within(item).getByTestId('company-github.workgroups')).toHaveTextContent('Not enabled for any workgroup'),
     );
-    fireEvent.click(screen.getByTestId('company-github.workgroups.edit'));
+    fireEvent.click(
+      within(menu(screen.getByTestId('company-github.item'))).getByTestId('company-github.workgroups.edit'),
+    );
     fireEvent.click(screen.getByTestId('company-github.workgroups.cancel'));
     expect(screen.queryByTestId('company-github.workgroups.form')).toBeNull();
-    fireEvent.click(screen.getByTestId('company-github.workgroups.edit'));
+    fireEvent.click(
+      within(menu(screen.getByTestId('company-github.item'))).getByTestId('company-github.workgroups.edit'),
+    );
     const options = screen.getAllByTestId('company-github.workgroups.option');
     expect(options.map((option) => option.dataset.wg)).toEqual([unnamed, t.wg]); // the ID of the unnamed one sorts first
     const main = options.find((option) => option.dataset.wg === t.wg)!;
@@ -547,7 +591,7 @@ describe('which account writes (ADR-113)', () => {
     fireEvent.click(main);
     fireEvent.click(main);
     fireEvent.click(screen.getByTestId('company-github.workgroups.save'));
-    await waitFor(() => expect(screen.getByTestId('company-github.workgroups')).toHaveTextContent('Enabled for: Main'));
+    await waitFor(() => expect(screen.getByTestId('company-github.workgroups')).toHaveTextContent(/^Main$/));
     const puts = t.client.of(`PUT /v1/github-identities/${COMPANY}/workgroups`);
     expect(puts.at(-1)!.body).toEqual({ wg_ids: [t.wg] });
   });
@@ -557,7 +601,9 @@ describe('which account writes (ADR-113)', () => {
     company(hub, COMPANY);
     hub.enablement = [{ identity_id: COMPANY, wg_id: t.wg }];
     companyPage(t);
-    fireEvent.click(await screen.findByTestId('company-github.workgroups.edit'));
+    fireEvent.click(
+      within(menu(await screen.findByTestId('company-github.item'))).getByTestId('company-github.workgroups.edit'),
+    );
     const option = screen.getAllByTestId('company-github.workgroups.option').find((item) => item.dataset.wg === t.wg)!;
     expect(option).toBeChecked();
     // saved unchanged: the same workgroups again
@@ -588,7 +634,9 @@ describe('which account writes (ADR-113)', () => {
     });
     putEvents(t.store, t.org, [profile(1, t.wg), profile(2, twin)]);
     companyPage(t);
-    fireEvent.click(await screen.findByTestId('company-github.workgroups.edit'));
+    fireEvent.click(
+      within(menu(await screen.findByTestId('company-github.item'))).getByTestId('company-github.workgroups.edit'),
+    );
     const options = screen.getAllByTestId('company-github.workgroups.option');
     expect(options.map((option) => option.dataset.wg)).toEqual([twin, t.wg].sort());
     expect(options.map((option) => option.closest('label')!.textContent)).toEqual(['Main', 'Main']);
@@ -761,7 +809,8 @@ describe('the identity of a task', () => {
     t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null, head: 0 }));
     t.client.on(`GET /v1/tasks/${TASK}/operations`, () => ({ operations: [], next_before: null }));
     putTasks(t.store, [task]);
-    mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${TASK}?tab=chat`);
+    // the identity is a part of the card "Agent" of the tab "Details" (the DFX Work design)
+    mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${TASK}?tab=details`);
     await screen.findByTestId('task.screen');
     return w;
   }
@@ -840,11 +889,16 @@ describe('the identity of a task', () => {
     const { t, hub } = await taskPage({ github_identity: null });
     expect(await screen.findByTestId('task.identity.own')).toHaveTextContent('own GitHub account');
     expect(screen.getByTestId('task.identity')).toHaveAttribute('data-company', 'false');
-    expect(screen.queryByTestId('task.identity.private')).toBeNull();
+    expect(screen.getByTestId('task.identity')).toHaveAttribute('data-private', 'false');
+    expect(screen.getByTestId('task.identity.value')).not.toHaveAttribute('title');
     hub.defaults = [{ scope: 'wg', scope_id: t.wg, identity_id: COMPANY, set_by: t.me.id, set_at: TS }];
     fireEvent.click(screen.getByTestId('task.identity.change')); // the choice loads the identities again
     await waitFor(() => expect(screen.getByTestId('task.identity')).toHaveAttribute('data-company', 'true'));
-    expect(screen.getByTestId('task.identity.company')).toHaveTextContent('co-author');
+    // what a company account does is the value's tooltip, no sentence below it (it renders with the identities' answer,
+    // which may land after the marker under a loaded run)
+    await waitFor(() =>
+      expect(screen.getByTestId('task.identity.value')).toHaveAttribute('title', expect.stringContaining('co-author')),
+    );
   });
 
   it('says "not verifiable" when the account that acts was written by a replaced agent (ADR-082 §9.14)', async () => {
@@ -863,13 +917,19 @@ describe('the identity of a task', () => {
     const { t } = await taskPage({ github_identity: COMPANY }, { member: true });
     await waitFor(() => expect(screen.getByTestId('identities.name')).toHaveAttribute('data-kind', 'company'));
     expect(screen.getByTestId('identities.name')).toHaveTextContent('a company account of the organization');
-    expect(screen.getByTestId('task.identity.company')).toBeVisible();
+    expect(screen.getByTestId('task.identity.value')).toHaveAttribute(
+      'title',
+      expect.stringContaining('The company account commits'),
+    );
     act(() => putTasks(t.store, [{ ...t.store.getState().tasks.tasks[TASK]!, github_identity: SECOND }]));
     expect(screen.getByTestId('identities.name')).toHaveTextContent('another account');
   });
 
   it('names a GitHub App of the task by its bot login (ADR-681)', async () => {
     const { t, hub } = await taskPage({ github_identity: COMPANY });
+    // the page's own load has named the company account before the App is registered
+    await waitFor(() => expect(screen.getByTestId('identities.name')).toHaveAttribute('data-kind', 'company'));
+    expect(screen.getByTestId('identities.name')).not.toHaveTextContent('acme-agent[bot]');
     company(hub, COMPANY, { app: { app_id: 4242, slug: 'acme-agent' } });
     await act(async () => {
       await loadIdentities(t.context); // the identities as the next view loads them
@@ -881,9 +941,13 @@ describe('the identity of a task', () => {
 
   it('says in a private organization that the own account always acts', async () => {
     await taskPage({ github_identity: null }, { private: true });
-    expect(await screen.findByTestId('task.identity.private')).toHaveTextContent(
-      "always use the task owner's own GitHub account",
+    await waitFor(() =>
+      expect(screen.getByTestId('task.identity.value')).toHaveAttribute(
+        'title',
+        expect.stringContaining("always use the task owner's own GitHub account"),
+      ),
     );
+    expect(screen.getByTestId('task.identity')).toHaveAttribute('data-private', 'true');
     expect(screen.getByTestId('task.identity.own')).toBeVisible();
   });
 
@@ -897,7 +961,7 @@ describe('the identity of a task', () => {
       })),
     );
     await waitFor(() => expect(screen.queryByTestId('task.identity.own')).toBeNull());
-    expect(screen.queryByTestId('task.identity.private')).toBeNull();
+    expect(screen.getByTestId('task.identity')).toHaveAttribute('data-private', 'false');
     expect(screen.getByTestId('task.identity.automatic')).toBeVisible();
   });
 });
@@ -959,13 +1023,25 @@ describe('operations', () => {
         body: { display_name: 'Ada <b>' },
       },
     ]);
+    for (const item of rows)
+      t.client.on(`GET /v1/operations/${item.operation_id}`, () => ({ operation: item, transitions: [] }));
     mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${TASK}?tab=operations`);
-    await waitFor(() =>
-      expect(screen.getAllByTestId('operations.attribution').map((item) => item.textContent)).toEqual([
-        'as octo-cat, triggered by Ada <b>',
-        'as another account',
-        'triggered by an unknown member',
-      ]),
-    );
+    // the dialog of each row ("Details" of its menu) says it
+    const said = async (operation: string): Promise<string | null> => {
+      const item = (await screen.findAllByTestId('operations.item')).find(
+        (node) => node.dataset.operation === operation,
+      )!;
+      fireEvent.click(within(item).getByTestId('operations.menu.more'));
+      fireEvent.click(within(item).getByTestId('operations.open'));
+      const detail = await screen.findByTestId('operations.detail');
+      const text = within(detail).queryByTestId('operations.attribution')?.textContent ?? null;
+      fireEvent.click(within(detail).getByTestId('operations.detail.close'));
+      await waitFor(() => expect(screen.queryByTestId('operations.detail')).toBeNull());
+      return text;
+    };
+    await waitFor(async () => expect(await said(rows[0]!.operation_id)).toBe('as octo-cat, triggered by Ada <b>'));
+    expect(await said('op-2')).toBe('as another account');
+    expect(await said('op-3')).toBe('triggered by an unknown member');
+    expect(await said('op-4')).toBeNull();
   });
 });

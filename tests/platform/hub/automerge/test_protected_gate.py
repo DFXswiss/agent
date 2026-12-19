@@ -28,6 +28,12 @@ GATE = (
     "src/agent_hub/automerge/conditions.py",
     "src/agent_hub/automerge/hubfacts.py",
     "src/agent_hub/automerge/rules/paths.py",
+    "src/agent_hub/mergepolicy/assess.py",
+    "src/agent_hub/mergepolicy/contract.py",
+    "src/agent_hub/mergepolicy/engine.py",
+    "src/agent_hub/mergepolicy/inputs.py",
+    "src/agent_hub/mergepolicy/profile.py",
+    "src/agent_hub/mergepolicy/shadow.py",
     "src/agent_hub/contexts/watch.py",
     "src/agent_hub/db/migrations/20261211124936_auto_merge.sql",
     "src/agent_hub/db/migrations/20261212055535_auto_merge_restarted.sql",
@@ -51,9 +57,13 @@ GATE = (
     "src/agent_platform/automerge.py",
     "docs/platform/adr/695-auto-merge-per-task-and-pull-request.md",
     "docs/platform/adr/1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md",
+    "docs/platform/adr/1658-one-merge-assessment-of-the-hub-compared-in-shadow.md",
+    "docs/platform/adr/1688-the-merge-executor-decides-with-the-merge-assessment.md",
     "docs/pull-request-lifecycle.md",
     "contracts/changes/ADR-695.md",
     "contracts/changes/ADR-1276.md",
+    "contracts/changes/ADR-1658.md",
+    "contracts/changes/ADR-1688.md",
     "contracts/changes/MERGE-RELEASE-BASE.md",
     "contracts/modes/auto_merge.json",
     "contracts/api/workgroup-auto-merge.request.json",
@@ -68,8 +78,8 @@ GATE = (
     "contracts/audit/read.workgroup.auto_merge.json",
     "contracts/enums/auto-merge-reasons.json",
 )
-"""Every file of the gate (ADR-695 section 4, with the files of ADR-1276 and of ADR-1316 P5): each must match a
-built-in protected path."""
+"""Every file of the gate (ADR-695 section 4, with the files of ADR-1276, of ADR-1316 P5 and of the merge assessment of
+ADR-1658): each must match a built-in protected path."""
 
 
 def test_the_built_in_protected_paths_cover_the_whole_gate() -> None:

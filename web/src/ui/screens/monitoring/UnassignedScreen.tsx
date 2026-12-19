@@ -7,25 +7,33 @@ import '../../../core/i18n/lazy/monitoring';
 import { Link } from 'react-router-dom';
 import { useI18n } from '../../i18n';
 import { OverviewNotes, TreeList, useMonitoringView } from './view';
+import { Info } from '../../calm/Info';
+import { PAGE, PageHead } from '../../calm/Page';
 
 export function UnassignedScreen() {
   const { t } = useI18n();
   const view = useMonitoringView();
   return (
-    <section className="flex flex-col gap-4 p-4" data-testid="monitoring.unassigned.screen">
-      <Link
-        className="inline-flex min-h-11 items-center self-start text-sm text-gray-700 underline"
-        to={`/o/${encodeURIComponent(view.org)}/monitoring`}
-        data-testid="monitoring.unassigned.back"
-      >
-        {t('monitoring.unassigned.back')}
-      </Link>
-      <h1 className="text-xl font-semibold" data-testid="monitoring.unassigned.title">
-        {t('monitoring.unassigned.title')}
-      </h1>
-      <p className="text-sm text-gray-700" data-testid="monitoring.unassigned.hint">
-        {t('monitoring.unassigned.hint')}
-      </p>
+    <section className={PAGE} data-testid="monitoring.unassigned.screen">
+      {/* the design's head: the heading and the way back to the monitoring as its tool, no sentence below it */}
+      <PageHead
+        info={
+          <Info topic={t('monitoring.unassigned.title')} testId="monitoring.unassigned.info">
+            {t('monitoring.unassigned.hint')}
+          </Info>
+        }
+        title={<span data-testid="monitoring.unassigned.title">{t('monitoring.unassigned.title')}</span>}
+        tools={
+          <Link
+            className="inline-flex min-h-11 items-center text-sm font-medium text-blue-800 hover:underline"
+            to={`/o/${encodeURIComponent(view.org)}/monitoring`}
+            data-testid="monitoring.unassigned.back"
+          >
+            {t('monitoring.unassigned.back')}
+          </Link>
+        }
+        testId="monitoring.unassigned.head"
+      />
       <OverviewNotes view={view} />
       <TreeList
         view={view}

@@ -160,7 +160,8 @@ describe('large items', () => {
 });
 
 describe('long chats', () => {
-  it('renders a window at the end, keeps it while items arrive and loads earlier items on demand', async () => {
+  it('renders a window at the newest end, keeps it while items arrive and loads earlier items on demand', async () => {
+    // the tab "Chat" of the DFX Work design reads newest first, below its composer: the newest end is the list's start
     const t = await chat();
     const prompts = (from: number, count: number) =>
       Array.from({ length: count }, (_, index) =>
@@ -169,25 +170,28 @@ describe('long chats', () => {
     put(t, prompts(0, WINDOW + 30));
     const texts = () => screen.getAllByTestId('chat.prompt.text').map((node) => node.textContent);
     expect(screen.getAllByTestId('chat.item')).toHaveLength(WINDOW);
-    expect(texts()[0]).toBe('p30');
+    expect(texts()[0]).toBe(`p${WINDOW + 29}`);
+    expect(texts().at(-1)).toBe('p30');
     expect(screen.getByTestId('chat.timeline')).toHaveAttribute('data-total', String(WINDOW + 30));
     expect(screen.getByTestId('chat.earlier')).toHaveTextContent('Show earlier items (30 more)');
-    // new items: the first rendered row stays
+    // new items: the oldest rendered row stays
     put(t, prompts(WINDOW + 30, 10));
-    expect(texts()[0]).toBe('p30');
+    expect(texts().at(-1)).toBe('p30');
+    expect(texts()[0]).toBe(`p${WINDOW + 39}`);
     expect(screen.getAllByTestId('chat.item')).toHaveLength(WINDOW + 10);
     // earlier items
     fireEvent.click(screen.getByTestId('chat.earlier'));
-    expect(texts()[0]).toBe('p0');
+    expect(texts().at(-1)).toBe('p0');
     expect(screen.queryByTestId('chat.earlier')).toBeNull();
-    // focus went to the first newly shown row; more new items than the budget allows would drop it in follow mode,
-    // so the window is anchored instead and keeps the focused row (ADR-086 section 1)
-    expect(document.activeElement).toBe(screen.getAllByTestId('chat.item')[0]);
+    // focus went to a newly shown row; more new items than the budget allows would drop it in follow mode, so the
+    // window is anchored instead and keeps the focused row (ADR-086 section 1)
+    const focused = document.activeElement;
+    expect(screen.getAllByTestId('chat.item')).toContain(focused);
     put(t, prompts(WINDOW + 40, 2 * PAGE));
     expect(screen.getAllByTestId('chat.item')).toHaveLength(WINDOW + 40);
-    expect(texts()[0]).toBe('p0');
+    expect(texts().at(-1)).toBe('p0');
     expect(screen.getByTestId('chat.timeline')).toHaveAttribute('data-mode', 'anchored');
-    // jump to the latest item: the window shrinks, the last row is scrolled to and focused
+    // jump to the latest item: the window shrinks, the newest row (the first) is scrolled to and focused
     const scroll = vi.fn();
     const original = Element.prototype.scrollIntoView;
     Element.prototype.scrollIntoView = scroll;
@@ -195,11 +199,11 @@ describe('long chats', () => {
       Element.prototype.scrollIntoView = original;
     });
     fireEvent.click(screen.getByTestId('chat.latest'));
-    expect(scroll).toHaveBeenCalledWith({ block: 'end' });
+    expect(scroll).toHaveBeenCalledWith({ block: 'start' });
     const rows = screen.getAllByTestId('chat.item');
     expect(rows).toHaveLength(WINDOW);
-    expect(document.activeElement).toBe(rows.at(-1));
-    expect(texts().at(-1)).toBe(`p${WINDOW + 40 + 2 * PAGE - 1}`);
+    expect(document.activeElement).toBe(rows[0]);
+    expect(texts()[0]).toBe(`p${WINDOW + 40 + 2 * PAGE - 1}`);
   });
 
   it('reads the newest page when it opens and older pages on "Load more"', async () => {

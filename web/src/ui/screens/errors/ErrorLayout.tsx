@@ -34,7 +34,7 @@ export function ErrorLayout({
     <main className={`mx-auto flex w-full max-w-xl flex-col gap-4 p-6 ${frame}`} data-testid={testId}>
       {/* the alert wraps the heading, so the title keeps its level-1 heading role */}
       <div role="alert">
-        <h1 className="text-2xl font-semibold" data-testid={`${prefix}.title`}>
+        <h1 className="text-2xl font-bold tracking-tight" data-testid={`${prefix}.title`}>
           {title}
         </h1>
       </div>
@@ -45,7 +45,7 @@ export function ErrorLayout({
           {t('app.error.code', { code })}
         </p>
       )}
-      {children !== undefined && <div className="flex flex-wrap gap-3">{children}</div>}
+      {children !== undefined && <div className="flex flex-wrap gap-4">{children}</div>}
     </main>
   );
 }

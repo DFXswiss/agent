@@ -6,19 +6,21 @@ of them ended, a long log of decisions and limits, and many stored records - and
 session, the device's outbox (`POST /v1/device/outbox`) with an observation, a success and a runner's refusal of that
 session, the decision after a stored record of the second program (`occasions.credential_stored`) and a reading of
 the owners' own subscriptions under the family's key (`occasions.unserved`). The reads of the live sessions' orders
-start from the partial index `session_live` and never scan `hub.session`.
+start from the partial index `session_live` and never scan `hub.session`. A new login of the first program's own
+subscription (ADR-818 amendment of 2026-12-17, `_new_login`): the statements its routes run in the write - the read of
+the account naming and the end of the own key's used-up mark; the outbox's `429` of that key now reads the time of the
+record's write as well (`_renewed_since`, in the figure of the first program's session), and its `quota` item that
+the usage endpoint refused decides again for a session waiting on it (`_unavailable`).
 
-The volume (`volume`, shared with the route timing tests of the second program's login,
+The volume (`volume`, shared with the route timing tests of the logins,
 `tests/platform/hub/credentials/login_timing.py`) is an estimate of production's: no production row was read.
 
-The "before" figures of ADR-1191 section 6 are taken by these same tests on the base branch's source: a worktree of
-the base with this file, `test_program_limits.py`, `credentials/test_device.py`, `credentials/conftest.py`,
-`credentials/login_timing.py` and the three `credentials/test_program_login*_timing.py` copied in, run with
-`AGENT_HUB_E87_BEFORE=1` (`BEFORE`). Before and after are so measured the same way - the same volume, `TRIES`, client
-and bound (CONTRIBUTING.md, "Every page within 100 ms": "measured the same way"). Only what the base cannot do
-changes: its own keys name no family (`_own`), the plans of the live sessions' reads are printed instead of asserted
-(the base has no `session_live`), and the cases of this change's own calls are left out (`AFTER_ONLY`,
-`if not BEFORE`). CI never sets the variable."""
+The "before" figures of ADR-1191 section 6 are taken by these same tests on the source of the base branch of the
+change that measures: a worktree of that base with this file and the timing files the change adds or changes copied
+in, run with `AGENT_HUB_E87_BEFORE=1` (`BEFORE`). Before and after are so measured the same way - the same volume,
+`TRIES`, client and bound (CONTRIBUTING.md, "Every page within 100 ms": "measured the same way"). Only the cases of the
+change's own calls, which the base does not have, are left out (`AFTER_ONLY`, `if not BEFORE`). CI never sets the
+variable."""
 
 from __future__ import annotations
 
@@ -35,10 +37,13 @@ import psycopg
 import pytest
 from psycopg import sql
 
+from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import MODEL_ACCESS_ORDER, TASK_MODEL
 from agent_hub.models import access, limits, occasions
 from agent_hub.scheduler import settings
+from agent_hub.subscriptions import accounts
 from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.contract_checks import contracts_after
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _decide
 from tests.platform.hub.models.test_program_limits import (
@@ -247,10 +252,7 @@ def bound(keys: Keys) -> Iterator[None]:
 
 
 def _own(writer: str) -> tuple[str, str]:
-    """The keys the writer's pinned session runs under: the family's own keys, or on the base branch (`BEFORE`), whose
-    own keys name no family, the first program's."""
-    if BEFORE:
-        return limits.own_key(writer), limits.own_api_key(writer)
+    """The keys the writer's pinned session runs under: the family's own keys."""
     return limits.own_key(writer, FAMILY), limits.own_api_key(writer, FAMILY)
 
 
@@ -358,13 +360,17 @@ def _on_session(node: dict[str, Any]) -> bool:
 
 
 def _slowest_prepared(prepare: Callable[[], object], call: Callable[[], object]) -> list[float]:
-    """`_slowest` of calls that each find what `prepare` made for them outside the measure."""
+    """`_slowest` of calls that each find what `prepare` made for them outside the measure. The first call is measured
+    like every other. The test client's contract checks of a call's request and answer run right after its timer stops
+    (`contracts_after`): the client's check of a JSON schema is no part of the hub's call (ADR-1191 section 2), and
+    inside the call it fell into the first of identical calls only (`Contracts.validate_text` checks each text once)."""
     found = []
     for _ in range(TRIES):
         prepare()
-        started = time.perf_counter()
-        call()
-        found.append(time.perf_counter() - started)
+        with contracts_after():
+            started = time.perf_counter()
+            call()
+            found.append(time.perf_counter() - started)
     return found
 
 
@@ -445,12 +451,14 @@ def _first_placement(keys: Keys) -> dict[str, list[float]]:
         stayed,
     )
     with keys.hub.pool.connection() as connection:
-        found = limits.ordered_before(connection, UUID(stayed), STAYED)
+        # timed from the first call on, its result checked after
+        before: list[Any] = []
+        figures[f"_ORDERED at the newest of {STAYED} orders on one access (limits.ordered_before)"] = _slowest(
+            lambda: before.append(limits.ordered_before(connection, UUID(stayed), STAYED))
+        )
+        found = before[0]
         assert found is not None
         assert found[2] is False
-        figures[f"_ORDERED at the newest of {STAYED} orders on one access (limits.ordered_before)"] = _slowest(
-            lambda: limits.ordered_before(connection, UUID(stayed), STAYED)
-        )
     keys.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", stayed)
     placed: list[str] = []
 
@@ -491,10 +499,81 @@ def _after_only(keys: Keys, codex: str, own: str, now: datetime) -> dict[str, li
     owners = sorted({str(row[1]) for row in found})
     read = [limits.own_key(found, FAMILY) for found in owners] + [limits.own_key(found) for found in owners]
     with keys.hub.pool.connection() as connection:
-        assert occasions.unserved(connection, read, keys.hub.config) == without
+        # timed from the first call on, its result checked after
+        unserved: list[Any] = []
         figures["occasions.unserved (own:<family>:<owner>)"] = _slowest(
-            lambda: occasions.unserved(connection, read, keys.hub.config)
+            lambda: unserved.append(occasions.unserved(connection, read, keys.hub.config))
         )
+        assert unserved[0] == without
+    return figures
+
+
+def _unavailable(keys: Keys, waiting: str) -> dict[str, list[float]]:
+    """`POST /v1/device/outbox` with a `quota` item of the writer's own subscription that the usage endpoint refused
+    (`unavailable`), from the device that polls the writer, while the session `waiting` waits on that subscription:
+    since the ADR-818 amendment of 2026-12-17 the hub decides again for it after the push (on the base it did not).
+    Measured on both sources, the same push each time."""
+    meter, writer = keys.bill.meter, keys.bill.scene.writer
+    assert _current_wait(keys, waiting)
+
+    def push() -> None:
+        meter.desk.online(meter.low)
+        body = {"owner_id": writer.id, "unavailable": True, "fetched_at": format_time(_now(keys))}
+        _ok(meter.status("quota", body, meter.low))
+
+    return {
+        "POST /v1/device/outbox (quota unavailable of the own subscription)": _slowest_prepared(
+            lambda: _wait(keys, 1), push
+        )
+    }
+
+
+def _current_wait(keys: Keys, session: str) -> bool:
+    """The session's current order is a wait."""
+    [(wait,)] = keys.rows("SELECT wait FROM hub.session_access WHERE session_id = %s", session)
+    return wait is not None
+
+
+def _new_login(keys: Keys, session: str, now: datetime) -> dict[str, list[float]]:
+    """The statements of the ADR-818 amendment of 2026-12-17 (a new login of an own subscription ends its used-up
+    mark), which the routes that store an own subscription run in the transaction of the write: the read whether the
+    upload is a login of the same account (`accounts.same`) and the end of the `exhausted` marks of the own key
+    (`occasions.new_version`, `_RENEWED_MARKS`) among the 250 ended ones of its history (`_HISTORY`) - each call finds
+    one mark to end. The whole routes are measured in
+    `tests/platform/hub/credentials/test_own_login_store_timing.py`."""
+    writer = keys.bill.scene.writer.id
+    own = limits.own_key(writer)
+    figures: dict[str, list[float]] = {}
+    with keys.hub.pool.connection() as connection:
+        figures["SAME (accounts.same)"] = _slowest(lambda: accounts.same(connection, UUID(writer), "a" * 64))
+    # the version a write of the next one expects: the stored one, so each call ends the mark
+    found = keys.rows(occasions._STORED_VERSION, writer, "claude_subscription")
+    stored = int(found[0][0]) if found else 0
+
+    def mark() -> None:
+        keys.execute(
+            "INSERT INTO hub.access_limit (id, access_key, kind, reason, at, until, org_id, session_id, device_id,"
+            " created_at) VALUES (gen_random_uuid(), %s, 'exhausted', 'retry_after', %s, %s, %s, %s, %s, %s)",
+            own,
+            now,
+            now + timedelta(days=3),
+            keys.org,
+            session,
+            keys.device.id,
+            now,
+        )
+
+    def end() -> None:
+        with keys.hub.pool.connection() as connection, connection.transaction():
+            occasions.new_version(
+                connection, UUID(writer), "claude_subscription", now, expected_version=stored, same_account=False
+            )
+
+    figures["occasions.new_version (claude_subscription, a mark to end)"] = _slowest_prepared(mark, end)
+    [(open_marks,)] = keys.rows(
+        "SELECT count(*) FROM hub.access_limit WHERE access_key = %s AND kind = 'exhausted' AND ended_at IS NULL", own
+    )
+    assert open_marks == 0
     return figures
 
 
@@ -514,28 +593,16 @@ def test_the_second_programs_limit_statements_answer_within_100_ms_at_production
     with keys.hub.pool.connection() as connection:
         facts = access.facts_of(connection, codex, now, keys.hub.config.platform_root_key)
         assert facts is not None
-        ordered = limits.ordered(connection, session, 1)
-        assert ordered is not None
-        assert ordered[0] == own
-        assert connection.execute(limits._REFUSED_ORDER, (session, 1)).fetchone() == (own,)
-        assert limits.sessions_on(connection, [own]) == [session]
-        # the reads of the live sessions' orders start from the live sessions: their plans read hub.session through
-        # the index session_live (migration 20261215134311_session_live) and never scan the table
-        for statement, params in (
-            (limits._SESSIONS, limits.sessions_values([own])),
-            (limits._UNDECIDED, {"now": now}),
-        ):
-            nodes = _plan(connection, statement, params)
-            scans = [node for node in nodes if node["Node Type"] == "Seq Scan" and _on_session(node)]
-            if BEFORE:  # the base has no session_live: its plan is shown, not judged
-                print(f"\nPLAN on the base, {len(scans)} Seq Scan node(s) on hub.session:\n{json.dumps(nodes)}")
-                continue
-            assert scans == [], nodes
-            assert any(node.get("Index Name") == "session_live" for node in nodes), nodes
+        # timed from the first call on; the checks of the results and of the plans come after the timed calls
+        results: dict[str, list[Any]] = {"ordered": [], "refused": []}
         figures = {
-            "_ORDERED (limits.ordered)": _slowest(lambda: limits.ordered(connection, session, 1)),
+            "_ORDERED (limits.ordered)": _slowest(
+                lambda: results["ordered"].append(limits.ordered(connection, session, 1))
+            ),
             "_PLACED": _slowest(lambda: connection.execute(limits._PLACED, (session,)).fetchone()),
-            "_REFUSED_ORDER": _slowest(lambda: connection.execute(limits._REFUSED_ORDER, (session, 1)).fetchone()),
+            "_REFUSED_ORDER": _slowest(
+                lambda: results["refused"].append(connection.execute(limits._REFUSED_ORDER, (session, 1)).fetchone())
+            ),
             "_SESSIONS (limits.sessions_on)": _slowest(lambda: limits.sessions_on(connection, [own, api])),
             "_SESSIONS waiting": _slowest(lambda: limits.sessions_on(connection, [own], waiting=True)),
             "_UNDECIDED (limits.undecided)": _slowest(lambda: limits.undecided(connection, now)),
@@ -546,6 +613,21 @@ def test_the_second_programs_limit_statements_answer_within_100_ms_at_production
             "limits.active": _slowest(lambda: limits.active(connection, [own], now)),
             "access.program_step": _slowest(lambda: access.program_step(connection, facts)),
         }
+        ordered = results["ordered"][0]
+        assert ordered is not None
+        assert ordered[0] == own
+        assert results["refused"][0] == (own,)
+        assert limits.sessions_on(connection, [own]) == [session]
+        # the reads of the live sessions' orders start from the live sessions: their plans read hub.session through
+        # the index session_live (migration 20261215134311_session_live) and never scan the table
+        for statement, params in (
+            (limits._SESSIONS, limits.sessions_values([own])),
+            (limits._UNDECIDED, {"now": now}),
+        ):
+            nodes = _plan(connection, statement, params)
+            scans = [node for node in nodes if node["Node Type"] == "Seq Scan" and _on_session(node)]
+            assert scans == [], nodes
+            assert any(node.get("Index Name") == "session_live" for node in nodes), nodes
     figures["access.decide (pinned session)"] = _slowest(lambda: _decide(keys, codex, now, again=True))
     # the device's outbox (`POST /v1/device/outbox`, an open call of ADR-1191 section 5) with the items whose handlers
     # read the orders and limits this change touches (`agent_hub.models.outbox`: `limits.ordered`, `observe`,
@@ -559,11 +641,14 @@ def test_the_second_programs_limit_statements_answer_within_100_ms_at_production
     _wait(keys, 120)
     timed, first_changed = _outbox(keys, first, "first program's session")
     figures.update(timed)
+    # its streak marked the own subscription used up: the session waits on it
+    figures.update(_unavailable(keys, first))
     timed, _pinned_changed = _outbox(keys, codex, "pinned session")
     figures.update(timed)
-    if not BEFORE:  # the cases of this change's own calls (module docstring)
-        figures.update(_first_placement(keys))
-        figures.update(_after_only(keys, codex, own, now))
+    figures.update(_first_placement(keys))
+    figures.update(_after_only(keys, codex, own, now))
+    if not BEFORE:  # the case of this change's own call (module docstring)
+        figures.update(_new_login(keys, first, now))
     # one line per figure, each at the start of a line (pytest's progress may stand before the first print): the slowest
     # call (the figure held to the bound), then every call in milliseconds
     print(

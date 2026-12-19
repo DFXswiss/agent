@@ -1,6 +1,6 @@
 // U-WEB-ui-open-pulls (ADR-1516, a calm page without exception by the owner's decision of 2026-12-18): the open pull
 // request overview in jsdom against the core task world and a fake hub - the landing page `/o/:org/open-pulls` opens
-// with its heading and the hub's two summary figures (C14), then at most ten rows of "Repository" / "Open PRs" in the
+// with its heading and the hub's two summary figures (C14), then at most ten rows of "Repository" / "Open" in the
 // setting's order and "Show all {n}" when the setting names more (C3); a dash where the hub holds no count and a zero
 // where it counts none, read again on every live frame `pulls`; a failed read says so with "Reload" and shows no row;
 // the sub-page `/o/:org/open-pulls/all` holds every row in the shared shell with its search (C4); the page
@@ -82,7 +82,9 @@ describe('the page "Open pull requests"', () => {
     expect(screen.getByTestId('open-pulls.read-at')).toHaveTextContent(/^Agent API/);
     expect(screen.getByTestId('open-pulls.read-at.time')).toHaveAttribute('data-variant', 'log');
     expect(screen.getByTestId('open-pulls.read-at.fallback')).toHaveTextContent('every 20 s');
-    expect(screen.getByTestId('open-pulls.table.frame')).toContainElement(table);
+    // the two-column table in its card, the explanation behind the (i) of the heading
+    expect(screen.getByTestId('open-pulls.repos')).toContainElement(table);
+    expect(screen.getByTestId('open-pulls.info')).toBeInTheDocument();
     expect(screen.getByTestId('open-pulls.overview.figure.total')).toHaveTextContent('1,234');
     expect(screen.getByTestId('open-pulls.overview.figure.uncounted')).toHaveTextContent('1');
     const rows = within(table).getAllByTestId('open-pulls.table.row');
@@ -97,6 +99,11 @@ describe('the page "Open pull requests"', () => {
         .getAllByRole('columnheader')
         .map((cell) => cell.textContent),
     ).toEqual(['Repository', 'Open PRs']);
+    // the compact page: no sorting, no search card, no filter tile and no further control on the landing page
+    expect(screen.queryByTestId('open-pulls.table.sort')).toBeNull();
+    expect(screen.queryByRole('search')).toBeNull();
+    expect(screen.queryByRole('button', { pressed: false })).toBeNull();
+    expect(rows[0]!.className).toContain('md:h-[52px]');
     // three rows: no way to a sub-page, nothing to show beyond them
     expect(screen.queryByTestId('open-pulls.overview.show-all')).toBeNull();
     // the live frame of the org reads again; a newer answer replaces the rows
@@ -428,6 +435,11 @@ describe('the page "Open pull request overview"', () => {
       'example-org/app\nexample-org/backend\nexample-org/agent',
     );
     expect(screen.getByTestId('pull-overview.stored')).toHaveTextContent('Changed');
+    // the design's page: the way to the page in the head's tools, the form in the card "Repositories" with their number
+    expect(screen.getByTestId('pull-overview.tools')).toContainElement(screen.getByTestId('pull-overview.page'));
+    expect(screen.getByTestId('pull-overview.card')).toContainElement(screen.getByTestId('pull-overview.form'));
+    expect(screen.getByTestId('pull-overview.card.count')).toHaveTextContent('3');
+    expect(screen.getByTestId('pull-overview.screen')).not.toHaveTextContent('keeps their counts current');
   });
 
   it('names the lines the hub refuses', async () => {

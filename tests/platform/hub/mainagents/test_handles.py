@@ -14,6 +14,7 @@ import pytest
 
 from tests.platform.hub.agents.own import own_agent
 from tests.platform.hub.attention.support import Situation
+from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.mainagents.support import NOT_CONTRACT
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import new_id
@@ -140,7 +141,7 @@ def test_concurrent_task_creations_of_one_org_get_consecutive_numbers(situation:
     assert inserted.wait(30)
     waiter = threading.Thread(target=create, args=("second",), kwargs={"hold": False})
     waiter.start()
-    waiter.join(0.5)
+    until_waiting(situation.hub.pool, what="the second creation")  # not a fixed sleep (`lock_waits`)
     assert waiter.is_alive()  # it waits for the counter row of the org
     release.set()
     holder.join(30)
@@ -230,7 +231,7 @@ def test_concurrent_children_under_the_task_lock_get_distinct_places(ops: Ops) -
     assert inserted.wait(30)
     waiter = threading.Thread(target=start, args=("second",), kwargs={"hold": False})
     waiter.start()
-    waiter.join(0.5)
+    until_waiting(ops.hub.pool, what="the second child")  # not a fixed sleep (`lock_waits`)
     assert waiter.is_alive()  # it waits for the task lock
     release.set()
     holder.join(30)

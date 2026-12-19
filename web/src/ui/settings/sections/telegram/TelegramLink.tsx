@@ -172,7 +172,7 @@ export function TelegramLink({
       </button>
     );
   return (
-    <section className="flex flex-col gap-3 rounded border border-gray-300 p-4" data-testid={ID}>
+    <section className="flex flex-col gap-4 rounded-lg border border-gray-300 p-4" data-testid={ID}>
       {phase.kind === 'checking' && <p data-testid={`${ID}.checking`}>{t('telegram-bot.link.checking')}</p>}
       {phase.kind === 'missing' && (
         <>
