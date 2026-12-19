@@ -198,8 +198,15 @@ def _held_run(ident: int, **changes: Any) -> dict[str, Any]:
         "conclusion": "action_required",
         "path": ".github/workflows/heavy-suite.yml",
         "head_repository": {"full_name": "Fork-Owner/invented-core"},
+        "created_at": "2026-12-19T10:00:00Z",
+        "pull_requests": [{"number": 7, "head": {"sha": HEAD}, "base": {"sha": BASE}}],
     }
     return {**run, **changes}
+
+
+BASE = "c" * 40
+"""The base commit of the pull request the approvals read (`_approving`)."""
+EVENTS = f"/repos/{REPO}/issues/7/events?per_page=100&page=1"
 
 
 PULL = f"/repos/{REPO}/pulls/7"
@@ -210,7 +217,12 @@ SHARED = f"/repos/{REPO}/pulls?state=open&head=fork-owner:feature&per_page=100"
 def _approving(runs: Any, **answers: tuple[int, Any]) -> Fake:
     """A call that answers the pull request of the fork at the head, the only open pull request of its branch, `runs`
     as the head's runs, and `answers` by path (a POST's path ends in `/approve`)."""
-    pull = {"state": "open", "head": {"sha": HEAD, "ref": "feature", "repo": {"full_name": "fork-owner/invented-core"}}}
+    pull = {
+        "state": "open",
+        "created_at": "2026-12-19T09:00:00Z",
+        "base": {"sha": BASE},
+        "head": {"sha": HEAD, "ref": "feature", "repo": {"full_name": "fork-owner/invented-core"}},
+    }
     table: dict[tuple[str, str], tuple[int, Any]] = {
         ("GET", PULL): (200, pull),
         ("GET", SHARED): (200, [{"number": 7}]),
@@ -282,6 +294,85 @@ def test_an_approval_of_a_moved_head_or_a_shared_fork_branch_is_refused(pull: An
     assert _posts(fake) == []
 
 
+def test_an_approval_takes_only_runs_linked_to_this_pull_request_its_base_and_its_cycle() -> None:
+    """The guard's `_foreign_or_ambiguous_pull_link` and `_belongs_to_pull`: a held run of the same fork branch and SHA
+    that another (closed) pull request, another base or an earlier cycle made is never approved for this one."""
+    link = {"number": 7, "head": {"sha": HEAD}, "base": {"sha": BASE}}
+    runs = {
+        "workflow_runs": [
+            _held_run(1),
+            _held_run(2, pull_requests=[{**link, "number": 6}]),  # another pull request
+            _held_run(3, pull_requests=[{**link, "base": {"sha": "d" * 40}}]),  # another base
+            _held_run(4, pull_requests=[{**link, "head": {"sha": NEXT}}]),
+            _held_run(5, pull_requests=[link, {**link, "number": 6}]),  # ambiguous
+            _held_run(6, pull_requests=["not a link"]),
+            _held_run(7, pull_requests=[{**link, "head": None, "base": None}]),
+            _held_run(8, pull_requests=None),
+            _held_run(9, created_at="2026-12-19T08:59:59Z"),  # before the pull request
+            _held_run(10, created_at="yesterday"),
+            _held_run(11, created_at=None),
+            _held_run(12, created_at="2026-12-19T10:00:00"),  # no zone
+        ]
+    }
+    fake = _approving(runs)
+    GitHubWriter(fake, {}).write(_write("ci_approve"))
+    assert _posts(fake) == [f"/repos/{REPO}/actions/runs/1/approve"]
+    assert EVENTS not in [path for _, path, _ in fake.calls]  # every run is linked: no events read
+    # a pull request whose time or base does not read approves nothing
+    for broken in ({"created_at": "soon"}, {"base": None}):
+        unread = _approving(runs)
+        unread.answers[("GET", PULL)] = (200, {**unread.answers[("GET", PULL)][1], **broken})
+        GitHubWriter(unread, {}).write(_write("ci_approve"))
+        assert _posts(unread) == []
+
+
+@pytest.mark.parametrize(
+    ("events", "approved"),
+    [
+        ([], True),
+        ([{"event": "labeled", "created_at": "2026-12-19T11:00:00Z"}], True),
+        ([{"event": "reopened", "created_at": "2026-12-19T09:30:00Z"}], True),  # before the run
+        ([{"event": "reopened", "created_at": "2026-12-19T10:00:00Z"}], True),  # at the run's own time
+        ([{"event": "reopened", "created_at": "2026-12-19T10:00:01Z"}], False),
+        ([{"event": "base_ref_changed", "created_at": "2026-12-19T11:00:00Z"}], False),
+        ([{"event": "base_ref_force_pushed", "created_at": "2026-12-19T11:00:00Z"}], False),
+        ([{"event": "reopened", "created_at": "unread"}], False),
+        (["not an event"], False),
+        ({"message": "not a list"}, True),
+    ],
+)
+def test_a_run_without_links_counts_only_without_a_later_reopen_or_base_change(events: Any, approved: bool) -> None:
+    """GitHub lists no pull request for a run of a private fork: with the fork branch's only open pull request (`_fork`)
+    it belongs to this one unless the pull request was reopened or its base changed after the run was made."""
+    fake = _approving({"workflow_runs": [_held_run(1, pull_requests=[]), _held_run(2, pull_requests=[])]})
+    fake.answers[("GET", EVENTS)] = (200, events)
+    GitHubWriter(fake, {}).write(_write("ci_approve"))
+    expected = [f"/repos/{REPO}/actions/runs/{index}/approve" for index in (1, 2)] if approved else []
+    assert _posts(fake) == expected
+    assert [path for _, path, _ in fake.calls].count(EVENTS) == 1  # read once for every run without links
+
+
+def test_the_events_of_a_pull_request_are_read_page_by_page_and_a_refused_read_refuses() -> None:
+    full = [{"event": "labeled", "created_at": "2026-12-19T09:00:00Z"}] * 100
+    later = [{"event": "reopened", "created_at": "2026-12-19T11:00:00Z"}]
+    page = f"/repos/{REPO}/issues/7/events?per_page=100&page={{}}"
+    fake = _approving({"workflow_runs": [_held_run(1, pull_requests=[])]})
+    fake.answers[("GET", page.format(1))] = (200, full)
+    fake.answers[("GET", page.format(2))] = (200, later)
+    GitHubWriter(fake, {}).write(_write("ci_approve"))
+    assert _posts(fake) == []  # the reopen on the second page counts
+    endless = _approving({"workflow_runs": [_held_run(1, pull_requests=[])]})
+    for number in range(1, live.RUN_PAGES + 2):
+        endless.answers[("GET", page.format(number))] = (200, full)
+    GitHubWriter(endless, {}).write(_write("ci_approve"))
+    assert sum(1 for _, path, _ in endless.calls if "/events" in path) == live.RUN_PAGES
+    refused = _approving({"workflow_runs": [_held_run(1, pull_requests=[])]})
+    refused.answers[("GET", EVENTS)] = (502, {})
+    with pytest.raises(WriteRefused, match="github_502"):
+        GitHubWriter(refused, {}).write(_write("ci_approve"))
+    assert _posts(refused) == []
+
+
 def test_an_approval_goes_on_past_a_refusal_and_takes_an_ended_or_released_run_as_done() -> None:
     runs = {"workflow_runs": [_held_run(index) for index in (1, 2, 3)]}
     approve = f"/repos/{REPO}/actions/runs/{{}}/approve"
@@ -294,7 +385,9 @@ def test_an_approval_goes_on_past_a_refusal_and_takes_an_ended_or_released_run_a
     assert _posts(ended) == [approve.format(index) for index in (1, 2, 3)]
     # next to the approval gate: GitHub answers `403` to a run another approver released; read again, it is done
     released = _approving(
-        runs, actions_runs_1_approve=(403, {}), actions_runs_1=(200, _held_run(1, status="in_progress", conclusion=None))
+        runs,
+        actions_runs_1_approve=(403, {}),
+        actions_runs_1=(200, _held_run(1, status="in_progress", conclusion=None)),
     )
     GitHubWriter(released, {}).write(_write("ci_approve"))
     assert (("GET", f"/repos/{REPO}/actions/runs/1", None)) in released.calls
