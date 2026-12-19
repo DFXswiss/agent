@@ -1085,6 +1085,10 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Cells over 100 ms on GitHub's runners: staging run 50103289851, approval finish 296.8 ms, first registration 236.4 ms, recovery registration 120.5 ms; release suites run 50334678209 (staging, job timing 18/19, 2026-12-18), approval begin 149.7 and 210.0 ms, approval finish 130.7 and 240.6 ms, a further passkey's finish 128.6 ms, first registration 239.7 ms.
 - Repair: none measured on CI; #1680 removed a flush from the begins (work VM figures in [P5](#p5)), and the seed is quieted since #1505.
 - Measured: by the runs above; until #1734 partly measured as [P5](#p5); the routes of P5 without such a request stay partly measured there.
+- Cause, shown by #1825 on a work VM: a successful approval begin and finish each waited for two flushes of the write-ahead log (the consumed ceremony's own commit, then the commit of the work).
+- Their time is almost all that wait (`db_ms` of the hub's slow-request line within 3 ms of the request's time); on the runners a single commit waited 116 to 366 ms (the comment of the job `timing` in `.github/workflows/platform-runner.yml`).
+- Repair of the two approval routes: #1825 commits the consumed ceremony and the work in one transaction (`agent_hub.auth.ceremonies.consumed`; the work in a savepoint, so a failed assertion or registration still consumes its challenge), one flush per successful request; figures before and after in [P5](#p5).
+- The approval begin and finish stay a violation until a run of CI measures them within the bound; `POST /v1/passkeys/register/finish` (a further passkey, a first registration, a recovery) is not changed by #1825 and stays a violation.
 
 ### V39
 
@@ -1718,6 +1722,15 @@ There is no P3 since #1382: its call `GET /v1/me/host` was measured at a volume 
 - The WAL bytes per request are the same before and after within the runs' spread (the same rows; a commit record fewer).
 - The timing test measures both calls since #1680 (`POST /v1/passkeys/register/begin (add)`, `POST /v1/recovery/finish`); its run on the work VM's own disk at #1680's head: 8.0, 6.7, 5.6 and 7.9, 7.9, 7.0 ms, every other route of the test below 25 ms; a run of the test on GitHub's runners decides whether they hold there, as for the other calls of this entry.
 - On the own disk a flush takes well under 1 ms, so the times there are the same within the spread: two more runs, before and after in turn, gave slowest 10.0 and 8.2 ms before, 6.6 and 9.4 ms after for the approval begin, 8.4 and 8.9 ms before, 7.3 and 7.8 ms after for the add begin (16.4 ms in the first run after) and 10.6 and 8.5 ms before, 8.4 and 7.2 ms after for the recovery finish.
+- One commit per approval begin and finish (#1825, [V38](#v38)): the consumed ceremony and the work commit together (`agent_hub.auth.ceremonies.consumed`).
+- The work runs in a savepoint, so a failed assertion or registration still consumes its challenge and leaves nothing else, and the ceremony is locked with `SKIP LOCKED` after the caller's principal row (the lock order of `agent_hub.auth.jobs._release`).
+- Measured by #1825 at the hub with this test's scene and timer (200 calls per route after 20), on a 4-core work VM with PostgreSQL 16 in Docker; before is develop 6be6841, after the head of #1825; slowest, p99 and median in ms of the approval begin, then the approval finish.
+- Own disk (`fdatasync` 36 µs): begin 9.6, 9.1, 6.2 before and 8.6, 8.0, 4.7 after; finish 8.4, 8.3, 5.3 before and 9.4, 9.3, 5.8 after (the same within the spread).
+- A device-mapper `delay` device of 3 ms per write and 10 ms per flush (`fdatasync` 13 ms): begin 45.5, 45.5, 32.2 before and 34.8, 32.5, 17.9 after; finish 44.7, 44.0, 32.3 before and 30.0, 29.5, 17.8 after.
+- The same device with 25 ms per flush: begin 90.7, 90.1, 62.6 before and 63.5, 63.5, 35.6 after; finish 91.6, 89.1, 61.9 before and 62.6, 62.1, 35.8 after.
+- The same device with 50 ms per flush, where a single `COMMIT` took about 60 ms and up to 125 ms: begin 227.3, 194.9, 127.4 and finish 195.2, 194.8, 128.4 before, every call over 100 ms, which reproduces V38; after: begin 131.5, 125.2, 68.0 and finish 131.3, 129.6, 68.0, 12 and 18 of 200 calls over 100 ms.
+- Each of these remaining calls over 100 ms is the one durable `COMMIT` of the request (`consumed`), which alone took 100.5 to 121.5 ms: a statement over the bound that no rebuild of these two routes removes while the ceremony, the passkey and the audit row stay durable at the answer, so the routes stay a violation where a single commit of the disk takes longer than 100 ms.
+- In every run the other routes of this test were unchanged within the spread; on the 25 ms device the first registration (111.1 ms), the add begin (111.5 ms) and the recovery's registration (114.7 ms) went over 100 ms before and stayed below it in the run after only by chance of the spread, since #1825 does not change them.
 
 ### P8
 
