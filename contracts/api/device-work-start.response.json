@@ -81,9 +81,10 @@
             "turn",
             "busy",
             "disk",
+            "refused",
             "ineligible"
           ],
-          "description": "why a `test.run` is not placed yet: not judged yet, an older start of its device goes first, the eligible devices are busy or strained, none holds the disk now, or no device may take a placed run now"
+          "description": "why a `test.run` is not placed yet: not judged yet, an older start of its device goes first, the eligible devices are busy or strained, none holds the disk now, a device that refused or lost the run is held back for a while (refused), or no device may take a placed run now"
         }
       },
       "required": [

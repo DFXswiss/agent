@@ -4508,9 +4508,9 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: threshold
-  - Where: `src/agent_runner/runplace/source.py` `FOLLOW_POLL`, `QUEUE_POLL`, `STORED_SECONDS`; `stream.py` `PAIR_SECONDS`, `WINDOW`, `HELD_RECORDS`, `FRAGMENT_BYTES`; `target.py` `REPORT_SECONDS`, `KEEP_SECONDS`, `TRANSFER_SECONDS`
+  - Where: `src/agent_runner/runplace/source.py` `FOLLOW_POLL`, `QUEUE_POLL`, `STORED_SECONDS`, `RESEND_SECONDS`; `stream.py` `PAIR_SECONDS`, `CREDIT_SECONDS`, `WINDOW`, `HELD_RECORDS`, `FRAGMENT_BYTES`; `target.py` `REPORT_SECONDS`, `KEEP_SECONDS`, `TRANSFER_SECONDS`
   - Decides: the device's own bounds of a placed test run (ADR-1776 sections 4 and 6): how often each side polls and reports, and how long one try of its stream waits for its partner and for the target's answer.
-    Also how much credit its end grants, how many whole records it holds for its reader, the size of one fragment on its socket, how long a target waits for a workspace it accepted, and how long it keeps a sealed result it could not hand over.
+    Also how long a sender waits for its receiver's next credit, when a source offers a workspace again that its target confirmed but did not start, how much credit its end grants, how many whole records it holds for its reader, the size of one fragment on its socket, how long a target waits for a workspace it accepted, and how long it keeps a sealed result it could not hand over.
     Where the run goes, whether it may start, how long an attempt may wait for its workspace, how often a run is tried, when an attempt is lost and when a result is no longer open the hub decides (ADR-1776 sections 2, 3 and 6).
     Its bounds are the placement, the start token, the lease, `TRANSFER_WINDOW`, `RUN_ATTEMPTS` and `RESULT_KEEP` of `agent_hub.runplace.store`; the device's bounds only end a wait of its own processes, sockets and files, like `MAX_PER_VM` of WV-47.
   - Package: -

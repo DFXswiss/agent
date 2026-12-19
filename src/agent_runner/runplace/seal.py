@@ -19,8 +19,9 @@ verify (`signature_invalid`).
   X25519 device key, `info = P || "run-result\\0" || canonical(F)`, signed by the target,
   `Ed25519_target(P || "run-result-sig\\0" || canonical(F + {"sha256"}))`.
 
-The keys are the devices' own, read from each runner's verified platform log (`central.operations.device_keys`); the
-hub hands neither keys nor plaintext. A malformed or unopenable value is a `CryptoError` of 04-crypto.md section 8.
+The keys are the devices' own, read from each runner's verified logs (`wiring._peer_keys`: the platform log, or the
+membership log of the run's organization for an own device); the hub hands neither keys nor plaintext. A malformed or
+unopenable value is a `CryptoError` of 04-crypto.md section 8.
 """
 
 from __future__ import annotations
@@ -57,7 +58,8 @@ LABEL_RESULT = b"run-result\x00"
 LABEL_RESULT_SIG = b"run-result-sig\x00"
 
 PART_BYTES = 1024 * 1024
-"""At most this many plaintext bytes per part (the hub's relay bounds a part's body likewise)."""
+"""At most this many plaintext bytes per part (a part travels as fragments; the receiver bounds the whole record,
+`agent_runner.runplace.stream.RECORD_MAX`)."""
 PART_CT_BYTES = aead.NONCE_BYTES + PART_BYTES + aead.TAG_BYTES
 """The largest sealed part."""
 WORKSPACE_BYTES = 64 * 1024**3

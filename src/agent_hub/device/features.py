@@ -224,11 +224,12 @@ whose device announced it, places it only on a device that announced it and list
 the parser of an older runner refuses unknown fields of the device state."""
 RUN_PLACED = "run.placed"
 """The runner takes part in placed runs (rule E-92, ADR-1774 gaps V2 and V3, ADR-1776): as a source it asks the hub for
-the VM of a `test.run` with a work start of kind `run` and follows the answer `placed` (the export sealed to the target
-and streamed through the hub's paired WebSocket of `agent_hub.runplace.stream`, which keeps nothing), and as a target
-it carries out the `run_placements` of its desired state. The hub places a run only on a certified platform device that
-announced it (its keys come from the verified platform log), the session's own device by the same path, and never
-grants such a runner a run's VM locally; a runner without it obtains its test runs' VMs as before."""
+the VM of a `test.run` with a work start of kind `run` and follows the answer `placed` (the export is sealed to the
+target and sent as `run.*` frames on the device socket, which the hub hands on and keeps nothing of,
+`agent_hub.runplace.stream`), and as a target it carries out the `run_placements` of its desired state. The hub places
+a run only on a device that announced it - a certified platform device or an own device of the task's organization,
+the session's own device by the same path (`agent_hub.runplace.store.PARTICIPANT_SQL`) - and never grants such a
+runner a run's VM locally; a runner without it obtains its test runs' VMs as before."""
 MAX_FEATURES = 52
 """Room for every token a runner announces (its history: 44 with `central.revocation`, ADR-538 step P4,
 `code.runner_outdated` (`agent_hub.compat.KNOWS_CODE`), `subagent.retry`, the owner's order of 2026-12-15,

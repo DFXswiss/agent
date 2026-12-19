@@ -281,7 +281,8 @@ def _admit_run(
     """A start of kind `run` placed by itself (rule E-92, ADR-1774 gaps V2 and V3, ADR-1776 section 2).
 
     **One path for every device, and no other.** Every device of the task's workgroup that may take a placed run - an
-    active certified platform device that announced `run.placed` and did not refuse or lose this ticket within
+    active certified platform device or own device of the task's organization (`runplace.PARTICIPANT_SQL`) of a known
+    class that announced `run.placed` and did not refuse or lose this ticket within
     `runplace.REFUSAL_HOLD` (`runplace.eligible_targets`), the caller's own device among them - is judged with the same
     checks, in the order of ADR-1452 (`judge` with the strain of point 7, the occupancy read after the placement lock):
     it offers the size in its own class and holds no other open grant (`_offering`), is not strained, holds the disk of
@@ -318,13 +319,17 @@ def _admit_run(
     read = load.candidates(db, task.wg_id, now, online)
     found = load.inputs(db, task.wg_id, now, online, owner=task.owner_id, task=task.id, read=read)
     candidates = load.with_model(db, found.candidates, load.task_model(db, task.id))
-    classes = runplace.eligible_targets(db, caller, [item.device_id for item in candidates], seq, now, org=task.org_id)
+    classes, held = runplace.eligible_targets(
+        db, caller, [item.device_id for item in candidates], seq, now, org=task.org_id
+    )
     wanted = run_classes(req.cpus, req.declared)
     sized = {
         item.device_id: cls for item in candidates if (cls := classes.get(item.device_id)) is not None and cls in wanted
     }
     if not sized:
-        return ("waiting", INELIGIBLE), None
+        # a device held back after it refused or lost this ticket is no ineligibility: the run waits `refused` (not
+        # bounded by the backstop) and is judged again once the hold is over (ADR-1776 section 2)
+        return ("waiting", REFUSED if held else INELIGIBLE), None
     offering = _offering(db, list(sized), req.cpus, now)
     sizes: dict[str, tuple[int, int]] = {}
     fits_somewhere = False
@@ -780,7 +785,7 @@ def waited(max_mib: int | None, need: int, cpus: int, age: timedelta, reason: st
     what = (
         "the move of its task to a device with room"
         if reason == MOVING
-        else "a device that may take a placed test run (an updated, certified platform device)"
+        else "a device that may take a placed test run (an updated platform device or own device of the organization)"
         if reason == INELIGIBLE
         else f"{need // 1024} GiB of disk"
     )

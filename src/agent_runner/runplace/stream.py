@@ -44,6 +44,9 @@ WINDOW = 16
 """The most fragments one end grants the other at a time (the hub's `agent_hub.runplace.stream.WINDOW`)."""
 HELD_RECORDS = 2
 """Whole records that may wait for the reader before the end stops granting credit."""
+CREDIT_SECONDS = 60.0
+"""How long a sender waits for its receiver's next credit before its end breaks (`stalled`): a `run.closed` that never
+arrived or a receiver that stopped reading never leaves a sender waiting without end; the caller begins again."""
 PAIR_SECONDS = 60.0
 """How long an end waits for its pairing (the hub's own bound is the same, `agent_hub.runplace.stream.PAIR_SECONDS`)."""
 
@@ -143,7 +146,10 @@ class End:
             while self.credit < 1:
                 if self.broken is not None:
                     raise StreamBroken(self.broken)
-                await self._wait()
+                try:
+                    await asyncio.wait_for(self._wait(), CREDIT_SECONDS)
+                except TimeoutError:
+                    self.fail("stalled")
             if self.broken is not None:
                 raise StreamBroken(self.broken)
             self.credit -= 1

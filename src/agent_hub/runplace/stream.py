@@ -14,7 +14,8 @@ and answers `run.paired` and `run.closed`; `agent_runner.runplace.stream` is the
   names (`source` or `target`). The hub checks it once against the attempt's recorded row (`admitted`: the device holds
   that role, the phase is open, the lease lives), in a worker thread, and refuses it with `run.closed {reason:
   not_found}` otherwise; a second end of a role is refused (`role_taken`). Once both ends joined, both get `run.paired`.
-  An end that waits longer than `PAIR_SECONDS` gets `run.closed {reason: unpaired}`.
+  An end that waits longer than `PAIR_SECONDS` gets `run.closed {reason: unpaired}`; a socket holds at most
+  `ENDS_PER_SOCKET` ends (`busy` beyond).
 - `run.credit {placement, phase, role, n}`: the receiving end grants the other end `n` more fragments. An end holds at
   most `WINDOW` fragments of credit; the hub counts it.
 - `run.data {placement, phase, role, data, more}`: one fragment of a record (`data` base64url, at most
@@ -60,6 +61,10 @@ bound (`agent_hub.stream.ws.MAX_FRAME_BYTES`, 64 KiB), which this change leaves 
 WINDOW = 16
 """The most fragments one end may hold of credit, so at most this many of one transfer's direction are on their way
 through the hub at a time (16 x 40 KiB)."""
+ENDS_PER_SOCKET = 4
+"""The most ends one device socket holds at a time (both roles of a placement on the session's own device count as
+two): a further end is refused `busy` and opened again later, so the socket's queue holds every frame its ends may be
+handed (`agent_hub.stream.ws.DATA_BUFFER`) and a slow receiver slows its own transfers, never ends another one."""
 PAIR_SECONDS = 60.0
 """How long one end waits for the other (the source polls the attempt's state every few seconds and joins at once)."""
 STREAM_SECONDS = 3600.0
@@ -185,6 +190,9 @@ class Channels:
         if found is not None and role in found.ends:
             sink.offer_data(text("run.closed", placement, phase, role, reason="role_taken"))
             return
+        if self._ends_of(sink) >= ENDS_PER_SOCKET:
+            sink.offer_data(text("run.closed", placement, phase, role, reason="busy"))
+            return
         if not await admit(sink.device_id, placement, phase, role):
             sink.offer_data(text("run.closed", placement, phase, role, reason="not_found"))
             return
@@ -196,6 +204,11 @@ class Channels:
             )
         elif role in found.ends:
             sink.offer_data(text("run.closed", placement, phase, role, reason="role_taken"))
+            return
+        if self._ends_of(sink) >= ENDS_PER_SOCKET:  # another end of the socket joined while the check ran
+            if not found.ends:
+                await self._close(found, "busy", audit=audit)
+            sink.offer_data(text("run.closed", placement, phase, role, reason="busy"))
             return
         found.ends[role] = End(sink, role)
         if len(found.ends) < 2:
@@ -209,6 +222,9 @@ class Channels:
         for item in found.ends.values():
             item.sink.offer_data(text("run.paired", placement, phase, item.role))
         await audit("run_stream.connect", sink.device_id, placement, {"phase": phase})
+
+    def _ends_of(self, sink: Sink) -> int:
+        return sum(1 for item in self.transfers.values() for end in item.ends.values() if end.sink is sink)
 
     async def _expire(self, found: Transfer, reason: str, audit: Audit) -> None:
         if self.transfers.get((found.placement, found.phase)) is found:
@@ -259,7 +275,7 @@ def admitted(connection: Any, device: UUID, placement: UUID, *, phase: str, role
     found = store.of_target_or_source(connection, device, placement)
     if (found.source if role == "source" else found.target) != device:
         raise HubError("not_found")
-    if found.state in store.LIVE and found.expires_at <= now:
+    if found.state in store.LIVE and store.lapsed(found.expires_at, now):
         raise HubError("not_found")
     if phase == "workspace" and found.state not in ("placed", "accepted"):
         raise HubError("not_found")

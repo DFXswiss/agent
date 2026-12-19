@@ -50,6 +50,9 @@ QUEUE_POLL = 2.0
 """Seconds between two asks of the same ticket (the hub's retry interval is 3 s)."""
 FOLLOW_POLL = 5.0
 """Seconds between two asks while the run is placed elsewhere and runs."""
+RESEND_SECONDS = 30.0
+"""How long after the target's `S` an attempt may still wait for its start before the source offers the workspace
+again (the target lost it; this device's own pacing of its offers - the hub bounds the attempt, `TRANSFER_WINDOW`)."""
 STORED_SECONDS = 120.0
 """How long the source waits for the target's `S` after its last part (one try of this device's own stream; the
 next poll begins it again while the hub keeps the attempt waiting)."""
@@ -61,7 +64,8 @@ CANCEL = "/v1/device/run-placements/cancel"
 
 @dataclass(frozen=True)
 class Keys:
-    """A device's certified keys from the verified platform log (X25519 and Ed25519 public keys)."""
+    """A device's keys from this runner's verified logs (X25519 and Ed25519 public keys): the platform log, or the
+    organization's membership log for an own device."""
 
     kem: bytes
     sig: bytes
@@ -82,6 +86,8 @@ class Order:
     timeout_seconds: int
     digest: str
     vault: list[Any] = field(default_factory=list)
+    org_id: str = ""
+    """The run's organization: an own device's keys come only from its membership log (`peer_keys`)."""
     declared: Mapping[str, Any] | None = None
     """The command's resource declaration for the hub (`{cpus, memory_mib, disk_gib}`), None without one; it is no
     part of the sealed order."""
@@ -95,7 +101,9 @@ class Source:
     post: Callable[[str, Mapping[str, Any]], Awaitable[Mapping[str, Any]]]
     client: Any
     """The daemon's channel on its device socket (`agent_runner.runplace.stream.Channel`)."""
-    peer_keys: Callable[[str], Keys | None]
+    peer_keys: Callable[[str, str], Keys | None]
+    """`peer_keys(device, org)`: the peer's keys from this runner's verified logs, an own device's only from the log of
+    the run's organization `org` (`agent_runner.runplace.wiring`)."""
     kem: Any
     """This device's X25519 private key."""
     signing: Any
@@ -179,6 +187,7 @@ class Source:
         `result_expired` (`result_lost`) - never a second execution."""
         placement, target = str(answer["placement_id"]), str(answer["device_id"])
         state = str(answer["placement_state"])
+        now = self.clock()
         if answer.get("duplicate"):
             raise OperationFailed(
                 "upstream_error", message="Another start of this test run carries it; it does not run twice."
@@ -187,9 +196,17 @@ class Source:
             follow.known.add(placement)
             if self.placed is not None:
                 await self.placed(run_id, placement)
+        if (
+            state == "accepted"
+            and placement in follow.transferred
+            and now - follow.transferred[placement] > RESEND_SECONDS
+        ):
+            # the target confirmed the workspace, but the attempt is still waiting for its start: the target lost it (a
+            # restart, a start report that failed) and asks again - offer it again (nothing ran: the start comes later)
+            del follow.transferred[placement]
         if state == "accepted" and placement not in follow.transferred:
             if await self._transfer(order, exported, placement, target):
-                follow.transferred.add(placement)
+                follow.transferred[placement] = self.clock()
             await self.sleep(self.poll)
             return None
         if state == "ended":
@@ -260,7 +277,7 @@ class Source:
 
     async def _transfer(self, order: Order, exported: Path, placement: str, target: str) -> bool:
         """Stream the sealed order and workspace to the target (module docstring, step 2); True once it answered `S`."""
-        keys = self.peer_keys(target)
+        keys = self.peer_keys(target, order.org_id)
         if keys is None:  # the hub's lease or transfer window ends the attempt; this device decides nothing
             self.log(f"runner.runplace target_unverified placement_id={placement} device_id={target}")
             return False
@@ -322,7 +339,7 @@ class Source:
     ) -> dict[str, Any] | None:
         """Take the result over `result` (module docstring, step 4); None when the stream broke (asked again). `T` goes
         to the target only after `record` stored the result here."""
-        keys = self.peer_keys(target)
+        keys = self.peer_keys(target, order.org_id)
         if keys is None:
             return _ended("error", "vm_lost")
         fields = self._fields(order, placement, target)
@@ -353,7 +370,8 @@ class _Follow:
     """What the source knows of the attempts of one run."""
 
     known: set[str] = field(default_factory=set)
-    transferred: set[str] = field(default_factory=set)
+    transferred: dict[str, float] = field(default_factory=dict)
+    """The attempts whose target confirmed the workspace (`S`), with the clock time of it."""
 
 
 def _measure(path: Path) -> tuple[int, str]:

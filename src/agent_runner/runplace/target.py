@@ -10,7 +10,7 @@ of its own (`Target.carry`); an attempt the list no longer names (cancelled, los
    touched. Else `accepted`; from here a report every `REPORT_SECONDS` keeps the attempt's lease.
 2. **Workspace**: over the stream `workspace` in the role `target` (on the daemon's device socket,
    `agent_runner.runplace.stream`): the order's signature is checked against the
-   source's key from this runner's verified platform log and the order opened with this device's key, every part opened
+   source's key from this runner's verified logs and the order opened with this device's key, every part opened
    in order and written to the run's scratch directory (sealed with the task's key, `bulkio.scratch_dir`), the whole
    checked against `bytes` and `sha256` (`seal.Assembler`); then `S`. An order or part that does not open or verify is
    refused (`X`) and the attempt reported `refused` - nothing ran.
@@ -72,7 +72,9 @@ class Target:
     """The daemon's `TestRuns` (its work VMs, its job helper, `conclude`)."""
     post: Callable[[str, Mapping[str, Any]], Awaitable[Mapping[str, Any]]]
     client: Any
-    peer_keys: Callable[[str], Keys | None]
+    peer_keys: Callable[[str, str], Keys | None]
+    """`peer_keys(device, org)`: the peer's keys from this runner's verified logs, an own device's only from the log of
+    the run's organization `org` (`agent_runner.runplace.wiring`)."""
     kem: Any
     signing: Any
     scratch: Path
@@ -167,18 +169,24 @@ class Target:
         placement, source = str(order["placement_id"]), str(order["source"])
         holder = self._holder(order)
         begun = self.clock()
+        # the lease is reported from the start, also while the VM starts (a cold start may take longer than a lease)
+        alive = asyncio.ensure_future(self._alive(placement))
         try:
             vm = await self.runs.workvms.obtain(holder, scope=RUN_SCOPE, cpus=int(order["cpus"]), hub_placed=True)
         except OperationFailed as refused:
+            await _stop(alive)
             await self._report(placement, "refused", reason=_reason(refused.code))
             return
+        except BaseException:
+            await _stop(alive)
+            raise
         ready_ms = int((self.clock() - begun) * 1000)
         deleted = False
         try:
             accepted = await self._report(placement, "accepted")
             if accepted.get("state") != "accepted":  # ended, refused, lost - or running under an earlier daemon
+                await _stop(alive)
                 return
-            alive = asyncio.ensure_future(self._alive(placement))
             try:
                 async with bulkio.scratch_dir(self.runs.workvms.deps.scratch, holder.task_id) as scratch:
                     exported = scratch / "export.tar"
@@ -194,11 +202,9 @@ class Target:
                     result = await self._run(vm, holder, order, received, exported=exported, ready_ms=ready_ms)
                     deleted = True
             finally:
-                alive.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await alive
+                await _stop(alive)
             fields = self._fields(order)
-            keys = self.peer_keys(source)
+            keys = self.peer_keys(source, str(order.get("org_id") or ""))
             if keys is None:
                 self.log(f"runner.runplace source_unverified placement_id={placement}")
                 await self._report(placement, "ended", outcome="error")
@@ -234,7 +240,7 @@ class Target:
         A broken stream is joined again while the attempt lives and `TRANSFER_SECONDS` have not passed."""
         placement, source = str(order["placement_id"]), str(order["source"])
         fields = self._fields(order)
-        keys = self.peer_keys(source)
+        keys = self.peer_keys(source, str(order.get("org_id") or ""))
         if keys is None:
             return None
         deadline = self.clock() + TRANSFER_SECONDS
@@ -427,6 +433,12 @@ async def _watch(stops: dict[str, str], placement: str, active: Any, pause: floa
             active.cancel = "cancelled"
             return
         await asyncio.sleep(pause)
+
+
+async def _stop(task: asyncio.Task[None]) -> None:
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
 
 
 def _confirmed(answer: Mapping[str, Any]) -> bool:

@@ -192,7 +192,8 @@ def test_no_eligible_device_waits_visibly_and_never_grants_locally(scene: Moves)
 
 
 def test_a_refusal_holds_the_device_back_only_for_a_while(scene: Moves) -> None:
-    """Both devices refuse: the ticket waits `ineligible`, and after the hold both are judged again (no lasting bar)."""
+    """Both devices refuse: the ticket waits `refused` - held back for a while, no ineligibility the backstop would
+    bound - and after the hold both are judged again (no lasting bar)."""
     _, session = scene.task(state="working")
     op = operation(scene, session)
     for _ in range(2):
@@ -202,7 +203,7 @@ def test_a_refusal_holds_the_device_back_only_for_a_while(scene: Moves) -> None:
             REPORT, json={"placement_id": answer["placement_id"], "event": "refused", "reason": "disk"}
         )
         assert refused.json() == {"state": "refused", "go": False}
-    assert poll(scene, session, op).json() == {"state": "unplaced", "reason": "ineligible"}
+    assert poll(scene, session, op).json() == {"state": "unplaced", "reason": "refused"}
     scene.desk.hub.clock.advance(int(store.REFUSAL_HOLD.total_seconds()) + 1)
     for device in (scene.short, scene.room):
         scene.desk.online(device, ROOMY)
@@ -556,3 +557,61 @@ def test_an_own_device_of_the_tasks_organization_takes_part_like_a_platform_devi
     busy(scene, scene.short, 3)
     answer = poll(scene, session, operation(scene, session)).json()
     assert answer["device_id"] == (scene.room.id if own_org else scene.short.id)
+
+
+def test_the_transfer_window_ends_an_attempt_also_when_only_its_target_reports(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A source that went silent no longer polls: the target's own report meets the transfer window, the hub ends the
+    attempt `lost` (`transfer_timeout`) and the target stops - no device's bound decides it (conformity-a defect 6)."""
+    monkeypatch.setattr(store, "TRANSFER_WINDOW", timedelta(seconds=30))
+    _, session = scene.task(state="working")
+    answer = poll(scene, session, operation(scene, session)).json()
+    target = scene.fleet.client(scene.short if answer["device_id"] == scene.short.id else scene.room)
+    pid = answer["placement_id"]
+    assert target.post(REPORT, json={"placement_id": pid, "event": "accepted"}).json()["state"] == "accepted"
+    scene.desk.hub.clock.advance(20)
+    assert target.post(REPORT, json={"placement_id": pid, "event": "alive"}).json()["state"] == "accepted"
+    scene.desk.hub.clock.advance(11)
+    assert target.post(REPORT, json={"placement_id": pid, "event": "alive"}).json() == {"state": "lost", "go": False}
+    assert attempts(scene, session)[0][1:] == ("lost", store.REASON_TRANSFER)
+
+
+def test_no_lease_lapses_within_one_lease_after_the_hub_started(scene: Moves, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The hub was away longer than a lease while a run ran (logic-a defect 1): after its start it waits one whole lease
+    before it judges a target silent, so the target's next report keeps the run; past that grace a silent target's
+    attempt ends `lost` as before."""
+    _, session = scene.task(state="working")
+    op = operation(scene, session)
+    answer = poll(scene, session, op).json()
+    target = scene.fleet.client(scene.short if answer["device_id"] == scene.short.id else scene.room)
+    pid = answer["placement_id"]
+    target.post(REPORT, json={"placement_id": pid, "event": "accepted"})
+    target.post(REPORT, json={"placement_id": pid, "event": "started", "token": "d" * 32})
+    scene.desk.hub.clock.advance(int(store.ATTEMPT_LEASE.total_seconds()) + 120)  # the hub was down for this long
+    monkeypatch.setattr(store, "STARTED", scene.desk.hub.clock())  # and has just started again
+    assert poll(scene, session, op).json()["placement_state"] == "running"
+    assert target.post(REPORT, json={"placement_id": pid, "event": "alive"}).json() == {"state": "running", "go": False}
+    scene.desk.hub.clock.advance(int(store.ATTEMPT_LEASE.total_seconds()) + 1)
+    lost = poll(scene, session, op).json()
+    assert (lost["placement_state"], lost["reason"]) == ("lost", store.REASON_LOST)
+
+
+def test_a_running_placed_run_counts_on_the_device_it_runs_on(scene: Moves) -> None:
+    """Once started, a placed run's ticket closes; the run still occupies its target (logic-a defect 5), so the next
+    placement does not herd onto that device."""
+    from agent_hub.scheduler import occupancy  # noqa: PLC0415
+
+    _, session = scene.task(state="working")
+    answer = poll(scene, session, operation(scene, session)).json()
+    target_actor = scene.short if answer["device_id"] == scene.short.id else scene.room
+    target = scene.fleet.client(target_actor)
+    pid = answer["placement_id"]
+    target.post(REPORT, json={"placement_id": pid, "event": "accepted"})
+    target.post(REPORT, json={"placement_id": pid, "event": "started", "token": "e" * 32})
+    with scene.desk.hub.pool.connection() as connection:
+        # the ticket closed at the start: the running attempt alone counts the run on its target
+        assert occupancy.counts(connection, [target_actor.id], locked=False).get(target_actor.id, 0) == 1
+    target.post(REPORT, json={"placement_id": pid, "event": "ended", "outcome": "passed"})
+    with scene.desk.hub.pool.connection() as connection:
+        assert occupancy.counts(connection, [target_actor.id], locked=False).get(target_actor.id, 0) == 0

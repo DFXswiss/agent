@@ -211,6 +211,43 @@ def test_data_before_the_pairing_and_frames_of_ends_that_left_change_nothing_but
     assert stranger.frames == []
 
 
+def test_the_ends_of_one_socket_never_overflow_its_queue_and_a_further_end_is_busy() -> None:
+    """Four transfers into one receiving socket that sends nothing on (its queue only fills): each sender spends its
+    whole window, and every frame still fits the socket's queue (`DATA_BUFFER`), so no transfer that kept to its credit
+    is ended (conformity-a defect 7); a fifth end on that socket is refused `busy`."""
+    from agent_hub.stream import ws  # noqa: PLC0415
+
+    assert stream.ENDS_PER_SOCKET * (2 * stream.WINDOW + 2) <= ws.DATA_BUFFER
+    scene, receiver = Scene(), Sink(B, limit=ws.DATA_BUFFER)
+    senders = [Sink(f"0193002d-0000-7000-8000-0000000000a{index}") for index in range(1, 5)]
+    placements = [UUID(f"0193002d-0000-7000-8000-0000000001d{index}") for index in range(1, 6)]
+
+    async def body() -> None:
+        for sender, placement in zip(senders, placements, strict=False):
+            for sink, role in ((sender, "source"), (receiver, "target")):
+                body = {"type": "run.open", "placement": str(placement), "phase": "workspace", "role": role}
+                await scene.channels.frame(sink, body, admit=scene.admit, audit=scene.record)
+            grant = {"type": "run.credit", "placement": str(placement), "phase": "workspace", "role": "target"}
+            await scene.channels.frame(receiver, {**grant, "n": stream.WINDOW}, admit=scene.admit, audit=scene.record)
+            for _ in range(stream.WINDOW):
+                frame = {
+                    "type": "run.data",
+                    "placement": str(placement),
+                    "phase": "workspace",
+                    "role": "source",
+                    **data(),
+                }
+                await scene.channels.frame(sender, frame, admit=scene.admit, audit=scene.record)
+        fifth = {"type": "run.open", "placement": str(placements[4]), "phase": "workspace", "role": "target"}
+        await scene.channels.frame(receiver, fifth, admit=scene.admit, audit=scene.record)
+
+    asyncio.run(body())
+    assert len(scene.channels.transfers) == 4
+    assert all(frame["type"] != "run.closed" for frame in receiver.frames[:-1])
+    assert receiver.frames[-1]["reason"] == "busy"
+    assert len(receiver.frames) <= ws.DATA_BUFFER
+
+
 def test_an_end_whose_socket_ends_closes_its_transfers() -> None:
     scene, source, target = Scene(), Sink(A), Sink(B)
 
@@ -434,7 +471,9 @@ def test_many_absent_receivers_hold_up_no_call_of_the_hub(
     for placement in placements:
         _send(source_socket, "run.open", placement, "source")
     timings = _timed_calls(live, _key(scene, scene.short), 30)
-    assert len(stream.CHANNELS.transfers) >= len(placements)
-    reasons = {_next(source_socket, 10)["reason"] for _ in placements}
-    assert reasons == {"unpaired"}
+    assert len(stream.CHANNELS.transfers) >= stream.ENDS_PER_SOCKET
+    reasons = sorted(_next(source_socket, 10)["reason"] for _ in placements)
+    # one socket holds at most `ENDS_PER_SOCKET` ends; the others are refused `busy` and opened again later
+    busy = len(placements) - stream.ENDS_PER_SOCKET
+    assert reasons == ["busy"] * busy + ["unpaired"] * stream.ENDS_PER_SOCKET
     assert max(timings) < BOUND, timings

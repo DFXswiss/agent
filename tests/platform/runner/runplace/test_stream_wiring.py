@@ -328,7 +328,7 @@ def context(monkeypatch: pytest.MonkeyPatch, *, enrolled: bool = True, runs: Any
     monkeypatch.setattr(operations, "device_keys", lambda _context: lambda device: peer if device == "known" else None)
     found = members or {}
     log = SimpleNamespace(state=SimpleNamespace(member=found.get))
-    book = SimpleNamespace(acting_orgs=lambda: ["org-1"], log=lambda org: log)
+    book = SimpleNamespace(acting_orgs=lambda: ["org-1", "org-2"], log=lambda org: log if org == "org-1" else None)
     monkeypatch.setattr(book_module, "book_for", lambda _context: book)
     monkeypatch.setattr(service, "testruns_for", lambda _context: runs)
     keys = SimpleNamespace(kem_key=lambda: "kem", signing_key=lambda: "sig")
@@ -345,8 +345,8 @@ def test_the_source_is_built_from_the_devices_own_identity(monkeypatch: pytest.M
     assert isinstance(found, Source)
     assert (found.device, found.kem, found.signing, found.queue_seconds) == ("device-a", "kem", "sig", 900.0)
     assert found.client is stream.channel_for(ctx)
-    assert found.peer_keys("known") == Keys(kem=b"k" * 32, sig=b"s" * 32)
-    assert found.peer_keys("stranger") is None
+    assert found.peer_keys("known", "org-1") == Keys(kem=b"k" * 32, sig=b"s" * 32)
+    assert found.peer_keys("stranger", "org-1") is None
     found.log("runner.runplace test")
     assert wiring.source_for(context(monkeypatch, enrolled=False)) is None
     no_identity = context(monkeypatch)
@@ -355,9 +355,9 @@ def test_the_source_is_built_from_the_devices_own_identity(monkeypatch: pytest.M
 
 
 def test_an_own_devices_keys_come_from_its_organizations_verified_log(monkeypatch: pytest.MonkeyPatch) -> None:
-    """An own device of the organization (a device member without a platform certification) is verified by that
-    organization's membership log; a platform device named there is not (its keys come only from the platform log),
-    and neither is a user."""
+    """An own device of the run's organization (a device member without a platform certification) is verified by that
+    organization's membership log, never another organization's (logic-a defect 6); a platform device named there is
+    not (its keys come only from the platform log), and neither is a user."""
     kem, sig = b64u_encode(b"K" * 32), b64u_encode(b"S" * 32)
     members = {
         "own": SimpleNamespace(kind="device", platform_seq=None, kem=kem, sig=sig),
@@ -366,8 +366,16 @@ def test_an_own_devices_keys_come_from_its_organizations_verified_log(monkeypatc
     }
     found = wiring.source_for(context(monkeypatch, members=members))
     assert found is not None
-    assert found.peer_keys("own") == Keys(kem=b"K" * 32, sig=b"S" * 32)
-    assert (found.peer_keys("platform"), found.peer_keys("user"), found.peer_keys("nobody")) == (None, None, None)
+    assert found.peer_keys("own", "org-1") == Keys(kem=b"K" * 32, sig=b"S" * 32)
+    # only the log of the run's organization counts: the same device named in another organization's log is not taken
+    assert found.peer_keys("own", "org-2") is None
+    assert found.peer_keys("own", "") is None
+    others = (
+        found.peer_keys("platform", "org-1"),
+        found.peer_keys("user", "org-1"),
+        found.peer_keys("nobody", "org-1"),
+    )
+    assert others == (None, None, None)
 
 
 def test_the_target_is_built_once_and_only_with_work_vms(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -380,7 +388,9 @@ def test_the_target_is_built_once_and_only_with_work_vms(monkeypatch: pytest.Mon
     assert wiring.target_for(context(monkeypatch, runs=None)) is None
 
 
-def test_the_reconcile_step_records_the_hubs_word_and_follows_the_listed_orders(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_reconcile_step_records_the_hubs_word_and_follows_the_listed_orders(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     followed: list[list[Any]] = []
     target = SimpleNamespace(follow=followed.append)
     found: dict[str, Any] = {"target": target}
@@ -427,3 +437,31 @@ def test_the_work_vm_service_wires_the_source_the_hubs_word_and_the_restart_canc
     monkeypatch.setattr(service, "HubLink", Link)
     run(service._placement_cancel("ctx")("p1"))
     assert posted == [("ctx", "/v1/device/run-placements/cancel", {"placement_id": "p1", "reason": "restart"})]
+
+
+def test_a_sender_whose_credit_never_comes_breaks_stalled(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A receiver that stopped reading, or a `run.closed` that never arrived, leaves no sender waiting without end
+    (logic-a defect 3): after `CREDIT_SECONDS` without credit its end breaks `stalled` and the caller begins again."""
+    monkeypatch.setattr(stream, "CREDIT_SECONDS", 0.05)
+    hub = Hub(hold=True)
+    piece = b"x" * stream.FRAGMENT_BYTES
+
+    async def body() -> None:
+        async def source() -> None:
+            async with stream.opened(hub.source, PLACEMENT, "workspace", "source") as end:
+                for _ in range(stream.WINDOW + 1):
+                    await end.send(piece)
+
+        async def target() -> None:
+            async with stream.opened(hub.target, PLACEMENT, "workspace", "target"):
+                await asyncio.sleep(1.0)
+
+        waiting = asyncio.ensure_future(target())
+        try:
+            await source()
+        finally:
+            waiting.cancel()
+            await asyncio.gather(waiting, return_exceptions=True)
+
+    with pytest.raises(stream.StreamBroken, match="stalled"):
+        run(body())

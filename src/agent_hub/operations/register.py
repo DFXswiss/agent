@@ -133,9 +133,9 @@ registration runs in one transaction:
    device whose runner announced `vm.cpus` (the parser of an older runner refuses unknown fields of this answer): the
    child starts before the next device state lists it, and the runner never guesses a size for it.
 
-5a. A `test.run` runs on the session's device: the hub hands no run to another device and takes no copy of a
-   workspace (ADR-631, addendum of 2026-12-12); a registration that names `workspace_copy` (a runner before it) is
-   refused `400 request_invalid` like any unknown field.
+5a. A `test.run`'s VM is placed by the hub itself (ADR-1776: the work start of kind `run`, the session's own device by
+   the same path); the hub takes no copy of a workspace (ADR-631, addendum of 2026-12-12), and a registration that
+   names `workspace_copy` (a runner before it) is refused `400 request_invalid` like any unknown field.
 
 5c. A `mac.request` or `mac.release` while the switch `mac_booking` is on and the device announced `mac.booking`
    (ADR-1106, `agent_hub.macbooking.registration`): an accepted `mac.request` of a workgroup whose booked box is in

@@ -35,9 +35,9 @@ whatever ticket carries it (`of_operation`, the `started` guard of `report`, and
 retry, a lost lease or a restart never authorizes a second execution, while an attempt that ended before its start
 leaves the operation free for the next device.
 
-Only metadata is written: IDs, devices, size, states, reasons and times. The order, the parts and the result stream
-between the devices through the paired tunnel (`agent_hub.runplace.stream`), one record in flight at a time, and are
-never kept (rule E-67).
+Only metadata is written: IDs, devices, size, states, reasons and times. The order, the parts and the result pass
+between the devices as frames on their device sockets (`agent_hub.runplace.stream`), handed on in flight against the
+receiver's credit, and are never kept (rule E-67).
 
 ADR-1191: every function issues a fixed, small number of statements over the primary key or the partial indexes of
 the live attempts (`run_placement_live`, `run_placement_target`, `run_placement_source`); nothing loops over a
@@ -70,6 +70,10 @@ RUN_ATTEMPTS = 5
 ticket ends with the reason `wait` (`agent_hub.capacity.starts._dispatch_run`)."""
 REASON_TRANSFER = "transfer_timeout"
 REASON_EXPIRED = "result_expired"
+STARTED: datetime | None = None
+"""When this hub process started (`agent_hub.app.create_app`, `started`): a lease counts only after one whole lease
+since then (`lapsed`), so the time the hub itself was down or restarting never ends a target's attempt - the target
+reports again within its interval once the hub is back (E-78: a started run goes on while the hub is away)."""
 ATTEMPT_LEASE = timedelta(seconds=90)
 """How long a target has between two reports of an attempt before the hub counts it `lost`: three of the target's
 report intervals (`agent_runner.runplace.target.REPORT_SECONDS`, 30 s)."""
@@ -106,6 +110,18 @@ def _attempt(row: Iterable[Any]) -> Attempt:
     return Attempt(*row)
 
 
+def started(at: datetime) -> None:
+    """Record the start of this hub process (`STARTED`)."""
+    global STARTED  # noqa: PLW0603 - one value per hub process, set once at its start
+    STARTED = at
+
+
+def lapsed(expires_at: datetime, now: datetime) -> bool:
+    """The lease ran out at `now` - and at least one whole lease has passed since this hub process started, so a hub
+    that was away judges no target before it could report again (`STARTED`)."""
+    return expires_at <= now and (STARTED is None or now >= STARTED + ATTEMPT_LEASE)
+
+
 def new_id() -> UUID:
     """A UUIDv7 for an attempt (the platform's ID form, `agent_hub.crypto.ids`)."""
     return UUID(ids.uuid7())
@@ -122,14 +138,15 @@ verified membership log, which every device of its workgroups holds) - each judg
 
 def eligible_targets(
     connection: Connection, source: str, devices: Iterable[str], work_start: int, now: datetime, *, org: UUID
-) -> dict[str, str]:
+) -> tuple[dict[str, str], bool]:
     """`device -> vm_class` of the devices of `devices` and the source a run of the ticket `work_start` may be placed
     on - the source among them, judged like every other (rule E-92: the same path on one device or two): devices that
     take part in placed runs of `org` (`PARTICIPANT_SQL`), of a known class, that announced `run.placed`, without an
     attempt of this ticket that ended `refused` or `lost` within `REFUSAL_HOLD` (a device that refused the start is not
     asked for it again at once; after the hold it is judged like every other, so no refusal bars a device for good).
     Empty while the source itself is no such device - its runner could neither seal to a target nor open a result; the
-    ticket then waits `ineligible` and confers no local permission. One statement."""
+    ticket then waits `ineligible` and confers no local permission. With it, whether a device was left out only by that
+    hold (the ticket then waits `refused`, which the backstop does not bound, until the hold is over). One statement."""
     wanted = sorted({str(item) for item in devices} | {source})
     rows = connection.execute(
         "SELECT d.id::text, d.vm_class, EXISTS (SELECT 1 FROM hub.run_placement p WHERE p.work_start = %s"
@@ -138,8 +155,9 @@ def eligible_targets(
         (work_start, now - REFUSAL_HOLD, wanted, org, RUN_PLACED),
     ).fetchall()
     if source not in {str(row[0]) for row in rows}:
-        return {}
-    return {str(row[0]): str(row[1]) for row in rows if row[1] is not None and not row[2]}
+        return {}, False
+    held = any(row[2] for row in rows if row[1] is not None)
+    return {str(row[0]): str(row[1]) for row in rows if row[1] is not None and not row[2]}, held
 
 
 LIVE_OPERATION = ("accepted", "executing")
@@ -274,7 +292,7 @@ def place(
 def answer(attempt: Attempt) -> dict[str, Any]:
     """The source's answer for a ticket whose start is placed (on any device, the session's own included): the
     attempt, its target and its state (`placed`, `accepted`, `running`). The source checks the target's keys in its own
-    verified platform log."""
+    verified logs (the platform log, or the organization's membership log for an own device)."""
     return {
         "state": "placed",
         "placement_id": str(attempt.id),
@@ -293,7 +311,7 @@ def settle(connection: Connection, attempt: Attempt, now: datetime) -> Attempt |
     stuck = (
         attempt.state == "accepted" and attempt.accepted_at is not None and attempt.accepted_at <= now - TRANSFER_WINDOW
     )
-    if attempt.expires_at > now and not stuck:
+    if not lapsed(attempt.expires_at, now) and not stuck:
         return attempt
     _end(connection, attempt.id, "lost", REASON_TRANSFER if stuck else REASON_LOST, now=now)
     if attempt.state == "running":
@@ -334,7 +352,10 @@ def _end(
 
 def settle_started(connection: Connection, work_start: int, now: datetime) -> None:
     """A started attempt of the ticket whose lease ran out ends `lost` (`device_lost`); it is never placed again (module
-    docstring). The ticket closed at the start, so this runs when the source asks after it (`ended_outcome`)."""
+    docstring). The ticket closed at the start, so this runs when the source asks after it (`ended_outcome`). Within
+    one lease after the hub's start nothing lapses (`lapsed`)."""
+    if STARTED is not None and now < STARTED + ATTEMPT_LEASE:
+        return
     connection.execute(
         "UPDATE hub.run_placement SET state = 'lost', reason = %s, ended_at = %s"
         " WHERE work_start = %s AND state = 'running' AND expires_at <= %s",
@@ -427,7 +448,7 @@ def of_source(connection: Connection, device: UUID, attempt_id: UUID) -> Attempt
     return found
 
 
-def report(
+def report(  # noqa: PLR0911 - each event, and an attempt past its transfer window, answers apart
     connection: Connection,
     device: UUID,
     *,
@@ -440,12 +461,19 @@ def report(
 ) -> dict[str, Any]:
     """The target's report of an attempt (module docstring). Answers `{state}` with the attempt's state after the
     report, and `go` for `started`. A report of an attempt that already ended changes nothing and answers its state,
-    so the target stops (a cancelled or lost attempt)."""
+    so the target stops (a cancelled or lost attempt); an accepted attempt past `TRANSFER_WINDOW` ends `lost`
+    (`transfer_timeout`) on this report as on the source's poll."""
     if event not in EVENTS:
         raise HubError("request_invalid")
     found = of_target(connection, device, attempt_id)
     if found.state in ENDED:
         return {"state": found.state, "go": False}
+    if found.state == "accepted" and found.accepted_at is not None and found.accepted_at <= now - TRANSFER_WINDOW:
+        # the workspace did not arrive in the window: the hub ends the attempt whoever asks first - the target's report
+        # as well as the source's poll (`settle`), so a silent source never leaves the wait to a device (rule E-76)
+        _end(connection, found.id, "lost", REASON_TRANSFER, now=now)
+        _give_back(connection, found.work_start, now)
+        return {"state": "lost", "go": False}
     lease = now + ATTEMPT_LEASE
     if event == "accepted":
         return _accepted(connection, found, now, lease)

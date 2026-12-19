@@ -326,11 +326,11 @@ class TestRuns:
     cancel_placement: Callable[[str], Awaitable[None]] | None = None
     """Tells the hub to end an attempt of a run that ended in a restart (`reconcile`); None without placed runs."""
     placed: Callable[[Any], Any] | None = None
+    """The source of placed runs for a runner context (`agent_runner.runplace.wiring.source_for`), None where this
+    runner does not take part in placed runs; it answers None while the device cannot (not enrolled, no keys)."""
     served: Callable[[Any], bool | None] | None = None
     """Whether the hub's newest desired state places this device's test runs (`agent_runner.runplace.wiring.served`);
     None: not asked (the placed path wherever `placed` builds a side)."""
-    """The source of placed runs for a runner context (`agent_runner.runplace.wiring.source_for`), None where this
-    runner does not take part in placed runs; it answers None while the device cannot (not enrolled, no keys)."""
 
     # -- executor ------------------------------------------------------------------------------------------------
 
@@ -532,6 +532,7 @@ class TestRuns:
             timeout_seconds=run.timeout,
             digest=digest,
             vault=list(params.get("vault") or []),
+            org_id=session.org_id,
             declared=_declared(choice),
         )
         recorded: list[str] = []

@@ -42,18 +42,16 @@ def _peer_keys(context: Any) -> Any:
 
     found = device_keys(context)
 
-    def keys(device: str) -> Keys | None:
+    def keys(device: str, org: str) -> Keys | None:
         found_keys = found(device)
         if found_keys is not None:
             return Keys(kem=found_keys.kem, sig=found_keys.sig)
-        book = book_for(context)
-        for org in book.acting_orgs():
-            log = book.log(org)
-            member = None if log is None else log.state.member(device)
-            # an own device of the organization: its keys are those of its membership (a platform device's keys come
-            # only from the platform log above, also when the organization's log names it)
-            if member is not None and member.kind == "device" and member.platform_seq is None:
-                return Keys(kem=b64u_decode(member.kem, 32), sig=b64u_decode(member.sig, 32))
+        # an own device of the run's organization `org`: its keys are those of its membership in that organization's
+        # verified log, never another organization's (a platform device's keys come only from the platform log above)
+        log = book_for(context).log(org) if org else None
+        member = None if log is None else log.state.member(device)
+        if member is not None and member.kind == "device" and member.platform_seq is None:
+            return Keys(kem=b64u_decode(member.kem, 32), sig=b64u_decode(member.sig, 32))
         return None
 
     return keys

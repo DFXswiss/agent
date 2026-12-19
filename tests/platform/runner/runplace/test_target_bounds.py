@@ -132,7 +132,7 @@ def make(tmp_path: Path, hub: Hub, *, keys: Keys | None = SOURCE_KEYS, **extra: 
         runs=extra.pop("runs", None) or Runs(tmp_path),
         post=hub.post,
         client=None,
-        peer_keys=lambda _device: keys,
+        peer_keys=lambda _device, _org: keys,
         kem=OWN_KEM,
         signing=Ed25519PrivateKey.generate(),
         scratch=tmp_path,
@@ -254,7 +254,7 @@ def test_a_result_for_a_source_without_verified_keys_is_not_sealed(tmp_path: Pat
         return {"kind": "unit"}
 
     async def ran(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
-        made.peer_keys = lambda _device: None  # the source's keys are gone from the log meanwhile
+        made.peer_keys = lambda _device, _org: None  # the source's keys are gone from the log meanwhile
         return {"state": "passed"}
 
     made._receive = received  # type: ignore[method-assign]
@@ -390,3 +390,22 @@ def test_an_end_the_hub_did_not_confirm_is_reported_again_before_each_offer(tmp_
     asyncio.run(made._offer(PLACEMENT, b"sealed", "sig", seconds=600.0, outcome="passed", confirmed=False))
     assert hub.events == ["ended", "ended"]
     assert made.kept == set()
+
+
+def test_the_lease_is_reported_while_the_vm_starts_and_stops_with_a_refusal(tmp_path: Path) -> None:
+    """A cold start may take longer than a lease (logic-a defect 8): the target reports `alive` from the first moment,
+    also before its VM is there, and stops reporting once the VM is refused."""
+    hub = Hub([{"state": "placed"}])
+    runs = Runs(tmp_path)
+
+    async def obtain(holder: Any, **_kwargs: Any) -> Any:
+        while "alive" not in hub.events:  # the VM takes its time; the lease goes on meanwhile
+            await asyncio.sleep(0)
+        raise OperationFailed("workvm-unavailable!")
+
+    runs.workvms.obtain = obtain
+    made, _logs = make(tmp_path, hub, runs=runs, report_seconds=0.0)
+    carry(made)
+    assert hub.events[0] == "alive"
+    assert hub.events[-1] == "refused"
+    assert all(event == "alive" for event in hub.events[:-1])
