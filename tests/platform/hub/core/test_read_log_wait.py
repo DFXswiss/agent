@@ -301,6 +301,39 @@ def test_after_a_stored_batch_every_later_batch_is_stored_too(hub_pool: Pool, mo
     all_placed(hub_pool)
 
 
+def test_while_a_stored_repeat_waits_a_later_sweep_stores_behind_it(
+    hub_pool: Pool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A sweep stores a repeat row to wait (the lock is held). In the next sweep the passes find the lock held, but the
+    repeat append would find it free: the new repeat row is stored behind the waiting one, not appended before it, so
+    this process's repeat rows reach the chain in the order its windows ended. Once the waiting one is in the chain,
+    a sweep appends at once again (Review 1 of #1807, pass 4)."""
+    log = ReadLog(hub_pool)
+    first, second, third = (make_row(resource=resource) for resource in ("me", "me.devices", "me.agents"))
+    log.admit(first)
+    log.admit(first)
+    with ThreadPoolExecutor(max_workers=1) as worker, audit_lock_held(hub_pool):
+        assert worker.submit(log.flush).result(timeout=10) == 1  # stored to wait
+    log.admit(second)
+    log.admit(second)
+    every_pass = readwait.chain_all
+    monkeypatch.setattr(readwait, "chain_all", lambda *_args, **_kwargs: {})  # this sweep's passes find it held
+    assert log.flush() == 1
+    assert [str(detail["action"]) for detail in waiting_repeats(hub_pool)] == ["read.me", "read.me.devices"]
+    monkeypatch.setattr(readwait, "chain_all", every_pass)
+    log.admit(third)
+    log.admit(third)
+    assert log.flush() == 1  # its passes append both waiting rows first, so this repeat is appended at once
+    assert [str(detail["action"]) for detail in waiting_repeats(hub_pool)] == ["read.me", "read.me.devices"]
+    assert [action for action, _repeats, _seq in repeats_of(hub_pool)] == [
+        "read.me",
+        "read.me.devices",
+        "read.me.agents",
+    ]
+    assert status(hub_pool) == {"waiting": 0, "more": False, "oldest_at": None}
+    all_placed(hub_pool)
+
+
 def test_a_failed_batch_keeps_its_rows_and_the_committed_ones_are_not_written_again(
     hub_pool: Pool, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -153,13 +153,22 @@ def store_repeat(connection: Connection, row: AuditRow, *, first_wait: int | Non
     return store(connection, _waiting_repeat(row, first_wait))
 
 
-def store_repeats(connection: Connection, rows: Sequence[tuple[AuditRow, int | None]]) -> None:
+def store_repeats(connection: Connection, rows: Sequence[tuple[AuditRow, int | None]]) -> list[int]:
     """Store `audit.repeat` rows of the read log, each with its `first_wait` or None, in the caller's transaction and
-    in their order, with one `executemany` (one round of the pipeline, ADR-1191), every row checked first."""
+    in their order, with one `executemany` (one round of the pipeline, ADR-1191), every row checked first; their
+    `id`s in that order."""
     waiting = [_waiting_repeat(row, first_wait) for row, first_wait in rows]
-    if waiting:
-        with connection.cursor() as cursor:
-            cursor.executemany(_STORE, [_values(row) for row in waiting])
+    if not waiting:
+        return []
+    found: list[int] = []
+    with connection.cursor() as cursor:
+        cursor.executemany(_STORE, [_values(row) for row in waiting], returning=True)
+        while True:
+            record = cursor.fetchone()
+            assert record is not None
+            found.append(int(record[0]))
+            if not cursor.nextset():
+                return found
 
 
 def _row(record: Sequence[Any]) -> AuditRow:
@@ -181,6 +190,12 @@ def _row(record: Sequence[Any]) -> AuditRow:
         agent_id=record[15],
         on_behalf_of=record[16],
     )
+
+
+def skipped(ident: int) -> bool:
+    """The waiting row `ident` is left out of this process's passes (`_skipped`): no pass of it appends that row."""
+    with _skipped_lock:
+        return ident in _skipped
 
 
 def _skip(ident: int, why: str) -> None:

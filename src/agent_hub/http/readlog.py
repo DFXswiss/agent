@@ -231,6 +231,10 @@ class ReadLog:
         self._flushing = threading.Lock()
         self._open: dict[Key, _Window] = {}
         self._ended: list[_Window] = []  # windows with repeats whose row is not written yet
+        self._stored_last: int | None = None
+        """The `id` of the newest repeat row this process stored to wait (`_store_repeats`) while it is not known to be
+        in the chain: the passes append in `id` order, so once it is, every earlier one is (or is left out for good,
+        `readwait._skipped`). While it waits, the sweeps store their repeat rows behind it (`_write_repeats`)."""
         self._task: asyncio.Task[None] | None = None
 
     def pending(self) -> int:
@@ -376,14 +380,16 @@ class ReadLog:
         this process's waiting windows their `first_seq`, also where another process's pass appended the row. The
         windows are taken after the passes, so a window whose row began to wait while they ran and that they appended
         gets its `first_seq` too. A window that still waits keeps its waiting `id`: its repeat row names it
-        (`readwait.FIRST_WAIT`). A failure is logged; the rows wait for the next sweep."""
+        (`readwait.FIRST_WAIT`). It also learns whether the newest repeat row this process stored to wait is in the
+        chain now (`_stored_last`). A failure is logged; the rows wait for the next sweep."""
         with self._lock:
             backlog = len(self._waiting_windows())
         try:
             seqs = readwait.chain_all(self._pool)
             with self._lock:
                 mine = self._waiting_windows()
-            missing = [waiting for waiting in mine if waiting not in seqs]
+                last = self._stored_last
+            missing = [waiting for waiting in (*mine, *([] if last is None else [last])) if waiting not in seqs]
             if missing:
                 seqs = {**seqs, **readwait.chained(self._pool, missing)}
         except Exception:
@@ -393,6 +399,8 @@ class ReadLog:
             for waiting, window in mine.items():
                 if waiting in seqs:
                     window.first_seq = seqs[waiting]
+            if last is not None and self._stored_last == last and (last in seqs or readwait.skipped(last)):
+                self._stored_last = None
 
     def _waiting_windows(self) -> dict[int, _Window]:
         """This process's windows whose first row waits for its place, by the row's `id` (the caller holds `_lock`)."""
@@ -423,11 +431,14 @@ class ReadLog:
         whose first rows all have their place is appended in one insert while the audit lock is free
         (`try_append_audits`, which answers at once); once the lock is found held, or a batch has a first row that
         waits, that batch and every later one are stored to wait for their place instead (`_store_repeats`, no lock),
-        so the rows reach the chain in the order the windows ended, every row is written now and none waits in memory.
-        The number written. A failed transaction puts its rows and the rest back to the front of `_ended` in their
-        order for the next call, and raises (ADR-1191: nothing here waits for the lock)."""
+        and so is every batch while a repeat row an earlier sweep of this process stored still waits (`_stored_last`):
+        the rows of this process reach the chain in the order its windows ended, every row is written now and none
+        waits in memory. The number written. A failed transaction puts its rows and the rest back to the front of
+        `_ended` in their order for the next call, and raises (ADR-1191: nothing here waits for the lock)."""
         written = 0
-        deferred = False  # a batch was stored to wait: every later one waits behind it, in its order
+        with self._lock:
+            # a repeat row was stored to wait: every later one waits behind it, in its order
+            deferred = self._stored_last is not None
         while written < len(batch):
             chunk = batch[written : written + readwait.BATCH]
             try:
@@ -457,7 +468,9 @@ class ReadLog:
         waits too."""
         rows = [(self._repeat_row(window), window.waiting if window.first_seq is None else None) for window in chunk]
         with transaction(self._pool) as connection:
-            readwait.store_repeats(connection, rows)
+            ids = readwait.store_repeats(connection, rows)
+        with self._lock:
+            self._stored_last = max(ids)
 
     async def _run(self) -> None:
         while True:
