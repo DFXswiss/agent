@@ -148,6 +148,7 @@ A webhook missed in step 2 is refused (`401 signature_invalid`, counted per reas
 The merge executor merges with the one existing GitHub App of DFX Agent (`dfx-agent`, App 6080269; the owner's decision of 2026-12-19, superseding a separate merge App of ADR-1316 D-1), through the hub's shared credential provider of task #2218: a short-lived token per repository of the mandate and per operation (`READ`, `WRITE` of `merging.github_writer`), never installation-wide.
 There is no App, installation, key or variable of its own for merging; no App is created and no key is copied for it.
 Without the shared provider the executor's writer stays fail-closed: it claims nothing, and every merge request waits (the assessor, ADR-1688, is put in place by the switch alone).
+Production only: DEV and STG get neither the dfx-agent App nor any other real DFX credential, and their hub reaches no DFX repository; the code holds this by itself (`merging.policy.real_dfx`, ADR-1660 section 7), its log says `merging.execute wired the simulator: <environment> has no real DFX access`, and the steps below apply to `prd` alone.
 
 1. **The shared provider** (task #2218): in place at the hub's start (`context.github_tokens`, `merging.policy.TokenSource`), bound to the verified identity of App 6080269 and its DFXswiss installation, refusing every scope but the asked repository and permissions.
 2. **GitHub's side** stays as it is: no ruleset, branch protection, role or installation is changed by this runbook.

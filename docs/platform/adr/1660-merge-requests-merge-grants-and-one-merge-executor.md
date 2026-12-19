@@ -153,6 +153,9 @@ What existed before this decision:
 - It is the hub's one GitHub merge writer: a person's request, auto-merge, a merge order and the coordinator reach GitHub only through the executor and this writer (section 3).
   No other module of the hub holds a merge writer, a merge token or a variable of its own for one, and there is no App, installation or key of its own for merging.
 - Only the hub's shared provider holds the App's signing key; a token lives in the hub's memory only and is never handed to a device, a session, a work VM, a log line or an answer.
+- Real DFX repositories are production's alone (the owner's rule of 2026-12-19): DEV and STG are development environments with no real access to a DFX repository, and neither the dfx-agent App nor any other real DFX credential is ever provisioned there.
+  `merging.policy.real_dfx` is true in `prd` only, from the environment the hub's start records; outside it `AppWriter` cannot be built and asks no token, `merging.jobs.tokens_of` answers none, `executor.run_pass` runs no writer that reaches GitHub, the coordinator's handoff queues nothing for a real repository (`not_production`), and auto-merge hands nothing over.
+  The executor's writer there is `merging.policy.Simulator`, which works on synthetic fixture repositories (`synthetic-dfx/...`) alone, never contacts GitHub and is not available to the executor's passes, so a non-production hub claims no request.
 - While the executor is off, requests and grants are recorded and shown, so the web client, the agent tool and the orchestration can be built and tested against them (sibling tasks 3, 4 and 6), and nothing merges through them.
 
 ## Consequences
