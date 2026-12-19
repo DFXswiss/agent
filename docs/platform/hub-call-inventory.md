@@ -1552,9 +1552,28 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - `POST /v1/orgs/{org}/merge-managers`: a new manager with its audit row 7.8 / 7.0 / 4.5; the same live manager again 5.5 / 5.4 / 4.0.
 - `POST /v1/orgs/{org}/merge-managers/{manager}/end` (with its audit row): 49.9 / 10.5 / 3.3, the slowest a single outlier.
 - `GET /v1/orgs/{org}/audit?target=` (400 rows of the target among 1,000,000 rows of the organization, pages of 50 and 200): admin 4.8 / 4.7 / 3.1; with `action` and `wg` 4.9 / 4.2 / 3.1; a member 5.2 / 5.2 / 3.4.
-- The plan reads the target's own rows through `audit_org_target`, so the time does not grow with the organization's audit; a target with very many rows combined with a rare `action` keeps the open point [A8](#a8).
 - Volume: 21,099 merge managers (20,000 of other organizations) and 1,000,000 audit rows of the measured organization over 50,001 targets.
 - Measured: 2026-12-18 by #1687 at the hub, from the request handed to the application to the last byte, in the test `tests/platform/hub/merging/test_merge_managers_timing.py` on a work VM with 2 cores and PostgreSQL 16.
+- Review 2 of #1687 measured 197 to 206 ms for the target filter combined with another filter (`?target=<org>&action=org.merge_freeze`, 1,000,000 rows of one target among 9,000,000): the read walked every row of the target through `audit_org_target`.
+- Since #1709 a list with `target` reads at most `agent_hub.audit.query.TARGET_SCAN` (2,000) of the target's newest rows per request and filters only them; a page the window does not fill names where the next one goes on.
+- Review 2 of #1709 found that window ordered by `seq DESC` walking `audit_pkey` backwards over another organization's newest 1,200,000 rows (97 to 257 ms, until a generic plan took the index after about ten executions).
+- The window now orders by `(- seq)`, which only `audit_org_target_newest` and, for a leaf action, `audit_org_target_action_newest` return (migration `20261218203702_audit_target_action`).
+- Each index serves only its own window: `audit_org_target_newest` holds `seq > 0`, which only the window of a target alone states, and `audit_org_target_action_newest` `action IS NOT NULL`, which only `action = $n` proves (Review 2 of #1709 at 8f5acd5: before them a generic plan of a leaf's window took the first index).
+- A cursor above 2^53 - 1 (`query.SEQ_MAX`, canonical JSON's largest integer) is `400 request_invalid`, and every cursor bound is cast `::bigint`.
+- The test asserts that index and no `audit_pkey` in the forced custom and the forced generic plan (`EXPLAIN EXECUTE` with the real parameters) of 20 real statements, without column statistics (no ANALYZE, autovacuum held) and analyzed, and times each in both states.
+- The 20 statements: the 12 combinations as an admin's first page; behind a cursor deep in the organization's dense target the target alone, with the group `org` and with the leaf `org.merge_freeze`; a member's statement with the member clause for the organization's target, the merge request's target with `wg`, and the group behind the deep cursor; the largest cursor alone and with the leaf.
+- Volume: `AGENT_HUB_AUDIT_TIMING_VOLUME=production`, 11,800,000 audit rows: the newest 1,180,000 of another organization, a quarter of the rest of a third one, the measured organization's own target on every odd row of the rest (its dense target, one in 20,000 `org.merge_freeze`), a merge request's target scattered over the range (400 rows), the rest over 50,000 targets.
+- Beside them 21,097 merge managers: 20,000 of other organizations, 97 live and 1,000 ended in the measured organization, which the run brings to 99 live.
+- Statements, the slowest of the first 5 executions on a new connection (custom plans) and of the 15 after them (prepared), in ms, before (`AGENT_HUB_AUDIT_TIMING_BASE=1`: the base's plain statement over `audit_org_target`) and after (the window).
+- Before, first pages: the organization's target alone 206.2 / 193.1, with the leaf 540.3 / 547.3, with the group 529.3 / 533.9, with `wg` 4.6 / 184.4; every other combination at most 1.7 / 0.7.
+- Before, deep cursor: with the group 657.7 / 514.4, with the leaf 497.6 / 552.2, the target alone 1.6 / 0.8; the largest cursor 208.2 / 192.4, with the leaf 558.8 / 554.6.
+- Before, member: the organization's target 2,053.7 / 2,008.9, the group behind the deep cursor 351.3 / 615.2, the merge request's target with `wg` 3.3 / 0.9.
+- After, without statistics: every one of the 20 at most 5.6 / 2.2 (the leaf's first page 5.6 / 1.2).
+- After, analyzed: every one of the 20 at most 4.3 / 2.3 (deep cursor at most 4.2 / 2.0, member at most 3.2 / 1.6, largest cursor at most 3.3 / 2.2); 0 of 800 executions over 100 ms.
+- Calls, 200 each after 20 warm ones, slowest / p99 / median in ms: 12 first pages as an admin at most 6.6 / 5.9 / 4.7, 2 as a member at most 4.6 / 4.6 / 3.7, next pages (`before` the deep cursor) as an admin at most 6.4 / 6.4 / 4.8 and as a member 5.7 / 5.3 / 3.5.
+- The merge-manager routes in the same run at most 5.4 / 5.4 / 4.0; 0 of 4,600 calls over 100 ms.
+- The committed default (`CI_AUDIT_ROWS`, 2,000,000 rows, 8 cores): before up to 357.8 ms (the member's organization target), after at most 4.7 ms per statement without statistics, 4.3 analyzed, and 7.1 ms per call.
+- Measured: 2026-12-18 by #1709 at the hub, from the request handed to the application to the last byte (ADR-1191 section 2), in `tests/platform/hub/merging/test_merge_managers_timing.py` on a work VM with 8 cores and PostgreSQL 16.
 
 ### M53
 
