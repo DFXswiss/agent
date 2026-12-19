@@ -10,8 +10,9 @@ form is a visible failure (`RuleMissing`, `decision_missing test_rule`), never a
 (`resources._tokens`: quotes, operators, sub-shells, redirections, comments, here-documents, command and process
 substitutions), drops the prefixes the declarations drop (`resources._strip`: `VAR=value`, `sudo`, `env`, `timeout`,
 `npx`, `uv run`, ..., and `xargs` with its options) and follows `bash -c TEXT` (any shell, also `-lc` and
-`-o pipefail -c`) and every substitution up to `resources.MAX_DEPTH`: `$(...)`, `<(...)` and `>(...)` through the
-tokenizer, and a backtick substitution or a `$(...)` inside double quotes, which the tokenizer keeps as text, through
+`-o pipefail -c`) and every substitution up to `resources.MAX_DEPTH`: a `$(...)`, `<(...)` or `>(...)` through the
+tokenizer and through `hidden` (which also takes a process substitution inside a word, where the tokenizer does
+not), and a backtick substitution or a `$(...)` inside double quotes, which the tokenizer keeps as text, through
 `hidden` (with the tokenizer's helpers for parentheses and here-documents). It answers the first simple command the
 rule names, or None. No text is searched: a quoted argument of another command is no command (`grep -rn "pytest"
 docs`), a command that cannot be split (an open quote) is none. `refusal` is the message of the tool error
@@ -201,13 +202,14 @@ def _substituted(command: str, rule: Rule, depth: int) -> str | None:
 def hidden(command: str) -> list[str]:  # noqa: PLR0912 - one branch per kind of character, as `resources._tokens`
     """The commands of the substitutions the shell runs but `resources._tokens` keeps as text: a backtick substitution
     (`` `pytest` ``, also inside double quotes) and a `$(...)` inside double quotes (`"$(pytest)"`, to its matching
-    parenthesis, `resources._matching`). What the shell does not run is skipped: single-quoted text, a character after
-    a backslash (`` \\`pytest\\` `` is a word), a comment (`#` at the start of a word outside quotes, to the line end;
-    a line continuation keeps the word state, and a substitution outside quotes is part of its word, `_past_substitution`)
-    and the text lines of a here-document (`resources._HEREDOC`, `resources._past_bodies`; also of an unquoted
+    parenthesis, `resources._matching`), and the command of every `$(...)`, `<(...)` and `>(...)` outside double quotes
+    (`_past_substitution`: the tokenizer misses a process substitution inside a word). What the shell does not run is
+    skipped: single-quoted text, a character after a backslash (`` \\`pytest\\` `` is a word), a comment (`#` at the
+    start of a word outside quotes, to the line end; a line continuation keeps the word state, and a substitution
+    outside quotes is part of its word) and the text lines of a here-document (`resources._HEREDOC`, `resources._past_bodies`; also of an unquoted
     delimiter, whose substitutions the shell would run: a limit of ADR-1594). Arithmetic `$((...))` is skipped whole
-    and a here-string `<<<` is no here-document, so neither hides the lines after it. An open quote or backtick ends
-    the scan (the shell refuses such a line)."""
+    and a here-string `<<<` is no here-document, so neither hides the lines after it. An open quote, backtick or
+    substitution ends the scan (the shell refuses such a line)."""
     found: list[str] = []
     heredocs: list[tuple[str, bool]] = []
     double = False

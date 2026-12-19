@@ -197,6 +197,8 @@ def test_a_command_that_runs_a_test_program(command: str, program: str) -> None:
         # Review 2 of #1606: after a line continuation a `#` at the start of a word still starts a comment
         "make build \\\n# `pytest` later",
         "make build \\\n  # `npm test`",
+        # an unclosed process substitution inside a word: bash refuses the line, and the scan stops there
+        "echo a<(true `pytest`",
         "cat <<'EOF' > notes.md\nrun `pytest` and $(npm test)\nEOF",
         # arithmetic and a here-string are no command
         'echo "$((1 + 2))"',
