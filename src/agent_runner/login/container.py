@@ -83,6 +83,9 @@ CONNECT_TIMEOUT_S = 10.0
 HEAD_LIMIT = 8192
 MAX_TUNNELS = 64
 """Proxy connections of one login at once; a further one is refused."""
+MAX_DIALED = 4
+"""Connections the container dialed in that wait to be used; a further one is closed at once, so the container cannot
+hold the executor's file descriptors (the image's two dialers keep at most two waiting)."""
 HTTPS_PORT = 443
 CONTAINER_USER = "65532:65532"
 MOUNT = "/run/login"
@@ -526,6 +529,9 @@ class Control:
         os.chmod(self.path, 0o666)  # the container's user connects; only this login's directory holds it
 
     async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        if self.dialed.qsize() >= MAX_DIALED:  # the container's dialers keep two; more only exhaust our descriptors
+            writer.close()
+            return
         self.dialed.put_nowait((asyncio.get_running_loop().time(), (reader, writer)))
 
     async def take(self, timeout: float) -> Stream:

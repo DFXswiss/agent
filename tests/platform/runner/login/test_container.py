@@ -1197,6 +1197,30 @@ def test_the_pipe_ends_at_the_end_and_on_a_broken_side() -> None:
     assert closed == ["ok", "fail"]
 
 
+def test_the_container_cannot_hold_more_than_a_few_dialed_connections(tmp_path: Path) -> None:
+    """A compromised container that opens connection after connection on `control.sock` gets each beyond
+    `MAX_DIALED` closed at once: the executor's file descriptors stay bounded."""
+
+    async def go() -> tuple[int, int]:
+        control = container.Control(tmp_path / container.CONTROL_SOCKET)
+        await control.start()
+        opened = [await asyncio.open_unix_connection(str(control.path)) for _ in range(container.MAX_DIALED + 20)]
+        await asyncio.sleep(0.1)
+        queued = control.dialed.qsize()
+        dropped = 0
+        for reader, writer in opened:
+            with contextlib.suppress(TimeoutError):
+                if await asyncio.wait_for(reader.read(1), 0.2) == b"":
+                    dropped += 1
+            writer.close()
+        await control.close()
+        return queued, dropped
+
+    queued, dropped = asyncio.run(go())
+    assert queued == container.MAX_DIALED
+    assert dropped == 20
+
+
 def test_closing_parts_that_never_started_changes_nothing(tmp_path: Path) -> None:
     async def go() -> None:
         control = container.Control(tmp_path / container.CONTROL_SOCKET)

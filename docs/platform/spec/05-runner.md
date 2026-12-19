@@ -19,6 +19,7 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
 
 - Python 3.12, one asyncio process, dependencies: `httpx`, `websockets`, `psycopg[binary]` 3, `cryptography` ≥ 50;
   optional extra `agent-runner[login]` adds Playwright for Python (§11.3). macOS arm64 only (KONZEPT §3).
+  The one exception: the central executor's own Linux aarch64 host, admitted only with `LOGIN_SANDBOX=container`, where the runner runs no VM (ADR-538 §2, central-executor.md §2).
 - Runs as an unprivileged dedicated OS user that owns the Lima instances (`$LIMA_HOME` default of that user).
 - Service: system LaunchDaemon `/Library/LaunchDaemons/swiss.dfx.agent-runner.plist` with `UserName=<runner
   user>`, `RunAtLoad`, `KeepAlive`, `ProcessType=Interactive`, `EnvironmentVariables {AGENT_RUNNER_HOME, PATH, HOME}`
