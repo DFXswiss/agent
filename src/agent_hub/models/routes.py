@@ -14,6 +14,10 @@
   `agent_hub.models.choice.org_models` with the hub's model catalog, the verified platform log and the online window;
   while the feature `multi_agent` is on also with the families of every model and the relayed families' models.
 
+A given consent and a changed model are occasions to decide the access of the task's live sessions again (ADR-818
+section 6): the request keeps the open decision with its time and trigger, and the hub makes it right after the
+answer (`agent_hub.models.pending`, ADR-1191 section 4).
+
 Unknown, malformed and foreign IDs answer `404 not_found` alike (a write on a known task without the right: `403`).
 """
 
@@ -29,9 +33,8 @@ from agent_hub.db.pool import transaction
 from agent_hub.features import MULTI_AGENT
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
-from agent_hub.models import access, choice, occasions
+from agent_hub.models import access, choice, pending
 from agent_hub.models.quotas import org_quotas
-from agent_hub.notifications.rules import Notification, publish_rows
 from agent_hub.orgs import rights
 from agent_hub.orgs.logs import platform_state
 from agent_hub.sessions.effects import Effects
@@ -45,7 +48,7 @@ router = HubRouter()
 def consent(context: HubContext, user: UUID, task_id: UUID) -> tuple[dict[str, Any], Effects]:
     """`POST /v1/tasks/{task}/model-consent` (module docstring)."""
     now = context.clock()
-    effects, switches = Effects(), list[Notification]()
+    effects = Effects()
     with transaction(context.pool) as connection:
         task = task_for_write(connection, user, task_id)
         changed = connection.execute(
@@ -60,17 +63,9 @@ def consent(context: HubContext, user: UUID, task_id: UUID) -> tuple[dict[str, A
                 (task.id,),
             ):
                 effects.hint(device, "reconcile", {})
-            # the consent allows DFX access: the hub decides the access of the task's sessions again (ADR-818)
-            occasions.task(
-                connection,
-                task.id,
-                now,
-                trigger=access.CONSENT,
-                config=context.config,
-                effects=effects,
-                notices=switches,
-            )
-    publish_rows(switches, context.pool)
+            # the consent allows DFX access: the hub decides the access of the task's sessions again (ADR-818), right
+            # after the answer (`agent_hub.models.pending`, ADR-1191)
+            pending.task(connection, effects, task.id, access.CONSENT, now, user=user)
     return {"task_id": str(task.id), "model_consent": True}, effects
 
 
@@ -107,7 +102,7 @@ def task_model(context: HubContext, user: UUID, task_id: UUID, model_id: str | N
     """`PUT /v1/tasks/{task}/model` (module docstring) in one transaction; the effects. A changed model is an
     occasion to decide the access of the task's sessions again (ADR-818 section 6): a required model is served only
     by the accesses whose catalog allows it."""
-    now, switches = context.clock(), list[Notification]()
+    now = context.clock()
     with transaction(context.pool) as connection:
         effects = choice.set_task_model(
             connection,
@@ -118,16 +113,8 @@ def task_model(context: HubContext, user: UUID, task_id: UUID, model_id: str | N
             catalog=context.config.model_catalog,
         )
         if effects.frames:  # the model changed (an unchanged one announces nothing)
-            occasions.task(
-                connection,
-                task_id,
-                now,
-                trigger=access.MODEL,
-                config=context.config,
-                effects=effects,
-                notices=switches,
-            )
-    publish_rows(switches, context.pool)
+            # decided right after the answer (`agent_hub.models.pending`, ADR-1191)
+            pending.task(connection, effects, task_id, access.MODEL, now, user=user)
     return effects
 
 

@@ -55,7 +55,7 @@ lists for the operator next to the rules (`published`), so a consumer pins exact
 that does not fit the build's state changes nothing. Every row the hub appends writes the audit row
 `central_build.state` with its state and reason (ADR-063: every successful write leaves its own audit row).
 
-**Locks** (E-87, violation V22 of the hub call inventory): the rows of one build are appended one after the other, each
+**Locks** (E-87, violation V44 of the hub call inventory): the rows of one build are appended one after the other, each
 decided from the one before. A report takes the lock of its own build (`lock_build`, from before it reads the build to
 its commit) and nothing else of the builds, so it never waits for a pass or for a report of another build. A pass takes
 `LOCK` when it is free (one pass at a time; a pass of a second hub process that finds it held writes nothing and never
