@@ -23,7 +23,7 @@ const UNCOUNTED: readonly (readonly [file: string, marker: string, why: string])
   [
     'src/ui/screens/open-pulls/OpenPullsScreen.tsx',
     'testId="open-pulls.repos"',
-    'narrowed by "not counted" and search',
+    'the first ten rows only, the figures are the summary',
   ],
   ['src/ui/screens/subscriptions/SubscriptionsScreen.tsx', "title={t('subscriptions.list.title')}", 'searched'],
   ['src/ui/screens/session/SessionGraph.tsx', 'testId="session.graph"', 'the hub lists at most 100 sessions'],

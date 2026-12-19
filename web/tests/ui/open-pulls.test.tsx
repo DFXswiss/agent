@@ -1,14 +1,15 @@
 // U-WEB-ui-open-pulls (ADR-1516, a calm page without exception by the owner's decision of 2026-12-18): the open pull
 // request overview in jsdom against the core task world and a fake hub - the landing page `/o/:org/open-pulls` opens
-// with its heading and the hub's two summary figures (C14), then at most ten rows of "Repository" / "Open" in the
+// with its heading and the hub's two summary figures (C14), then at most ten rows of "Repository" / "Open PRs" in the
 // setting's order and "Show all {n}" when the setting names more (C3); a dash where the hub holds no count and a zero
 // where it counts none, read again on every live frame `pulls`; a failed read says so with "Reload" and shows no row;
 // the sub-page `/o/:org/open-pulls/all` holds every row in the shared shell with its search (C4); the page
 // `/o/:org/settings/pull-overview` lets an admin save the whole list, names the refused lines and is read-only for a
 // member; the core reads refuse an answer outside the contract.
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
+import { putEvents } from '../../src/core/store/slices/events';
 import {
   loadOpenCounts,
   loadOverviewSetting,
@@ -20,7 +21,7 @@ import {
 import { frames } from '../../src/core/store/slices/repos';
 import { navEntries } from '../../src/ui/nav';
 import { screenRoutes } from '../../src/ui/router';
-import { AllOpenPullsScreen, OpenPullsScreen } from '../../src/ui/screens/open-pulls/OpenPullsScreen';
+import { AllOpenPullsScreen, FALLBACK_MS, OpenPullsScreen } from '../../src/ui/screens/open-pulls/OpenPullsScreen';
 import { PullOverviewScreen } from '../../src/ui/screens/pull-overview/PullOverviewScreen';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
@@ -75,7 +76,15 @@ describe('the page "Open pull requests"', () => {
     const table = await screen.findByTestId('open-pulls.table');
     await waitFor(() => expect(within(table).getAllByTestId('open-pulls.table.row')).toHaveLength(3));
     // C14: the heading, then the summary of the hub's two figures as they are (the page sums nothing)
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Open pull requests');
+    // the compact heading "<org> · Open PRs" (or "Open PRs" while the directory names no org) and the time of the
+    // newest Agent API answer beside it
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/Open PRs$/);
+    expect(screen.getByTestId('open-pulls.read-at')).toHaveTextContent(/^Agent API/);
+    expect(screen.getByTestId('open-pulls.read-at.time')).toHaveAttribute('data-variant', 'log');
+    expect(screen.getByTestId('open-pulls.read-at.fallback')).toHaveTextContent('every 20 s');
+    // the two-column table in its card, the explanation behind the (i) of the heading
+    expect(screen.getByTestId('open-pulls.repos')).toContainElement(table);
+    expect(screen.getByTestId('open-pulls.info')).toBeInTheDocument();
     expect(screen.getByTestId('open-pulls.overview.figure.total')).toHaveTextContent('1,234');
     expect(screen.getByTestId('open-pulls.overview.figure.uncounted')).toHaveTextContent('1');
     const rows = within(table).getAllByTestId('open-pulls.table.row');
@@ -89,29 +98,22 @@ describe('the page "Open pull requests"', () => {
       within(table)
         .getAllByRole('columnheader')
         .map((cell) => cell.textContent),
-    ).toEqual(['Repository', 'Open']);
-    // the prototype's "Manage the list": the organization's setting of this page
-    expect(screen.getByTestId('open-pulls.manage')).toHaveAttribute('href', `/o/${t.org}/settings/pull-overview`);
+    ).toEqual(['Repository', 'Open PRs']);
+    // the compact page: no sorting, no search card, no filter tile and no further control on the landing page
+    expect(screen.queryByTestId('open-pulls.table.sort')).toBeNull();
+    expect(screen.queryByRole('search')).toBeNull();
+    expect(screen.queryByRole('button', { pressed: false })).toBeNull();
+    expect(rows[0]!.className).toContain('md:h-[52px]');
     // three rows: no way to a sub-page, nothing to show beyond them
     expect(screen.queryByTestId('open-pulls.overview.show-all')).toBeNull();
-    // the search card filters the rows while typing; the tile of the repositories without a count filters to them
-    const repos = () =>
-      within(table)
-        .queryAllByTestId('open-pulls.table.row')
-        .map((row) => row.dataset.repo);
-    fireEvent.change(screen.getByTestId('open-pulls.filter.search'), { target: { value: 'DOCS' } });
-    expect(repos()).toEqual(['example-org/docs']);
-    fireEvent.change(screen.getByTestId('open-pulls.filter.search'), { target: { value: '' } });
-    fireEvent.click(screen.getByTestId('open-pulls.filter.uncounted'));
-    expect(screen.getByTestId('open-pulls.filter.uncounted')).toHaveAttribute('aria-pressed', 'true');
-    expect(repos()).toEqual(['example-org/unread']);
-    fireEvent.click(screen.getByTestId('open-pulls.filter.clear'));
-    expect(repos()).toHaveLength(3);
     // the live frame of the org reads again; a newer answer replaces the rows
     const before = state.reads;
     act(() => frames.pulls(t.store, { org_id: t.org }));
     await waitFor(() => expect(state.reads).toBe(before + 1));
-    // a failed read shows no row and no figure, never a false zero, and says so with "Reload"
+    // a failed read shows no row and no figure, never a false zero, and says so with "Reload"; the line of the read
+    // time keeps the time of the newest answer, which the alert beside it puts in context
+    await waitFor(() => expect(screen.getAllByTestId('open-pulls.table.row')).toHaveLength(3));
+    const answered = screen.getByTestId('open-pulls.read-at').getAttribute('data-at');
     state.fail = true;
     act(() => frames.pulls(t.store, { org_id: t.org }));
     const failed = await screen.findByTestId('open-pulls.failed');
@@ -119,6 +121,7 @@ describe('the page "Open pull requests"', () => {
     expect(failed).toHaveAttribute('data-code', 'unavailable');
     expect(screen.queryAllByTestId('open-pulls.table.row')).toHaveLength(0);
     expect(screen.queryByTestId('open-pulls.overview.figure.total')).toBeNull();
+    expect(screen.getByTestId('open-pulls.read-at')).toHaveAttribute('data-at', answered);
     state.fail = false;
     const reads = state.reads;
     fireEvent.click(screen.getByTestId('open-pulls.reload'));
@@ -158,26 +161,95 @@ describe('the page "Open pull requests"', () => {
   it.each([
     ['answer', true],
     ['failure', false],
-  ] as const)('drops an older %s that arrives after a newer read', async (_kind, succeeds) => {
+  ] as const)(
+    'coalesces live frames during a pending read into one follow-up after its %s',
+    async (_kind, succeeds) => {
+      const t = await taskWorld();
+      let release: (() => void) | null = null;
+      let calls = 0;
+      t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => {
+        calls += 1;
+        if (calls === 1) {
+          // the first read waits while the live frames come
+          return new Promise((resolve, reject) => {
+            release = () =>
+              succeeds
+                ? resolve({ repos: [{ repo: 'example-org/old', open: 1 }], total: 1, uncounted: 0 })
+                : reject(new HubError('unavailable', 503));
+          });
+        }
+        return { repos: [{ repo: 'example-org/new', open: 2 }], total: 2, uncounted: 0 };
+      });
+      mount(t, PAGES, `/o/${t.org}/open-pulls`);
+      await waitFor(() => expect(release).not.toBeNull());
+      // frames faster than the answer start no second read beside the running one
+      act(() => frames.pulls(t.store, { org_id: t.org }));
+      act(() => frames.pulls(t.store, { org_id: t.org }));
+      expect(calls).toBe(1);
+      await act(async () => {
+        release!();
+        await Promise.resolve();
+      });
+      // exactly one follow-up read, whose answer the page shows
+      await waitFor(() =>
+        expect(screen.getAllByTestId('open-pulls.table.row').map((row) => row.dataset.repo)).toEqual([
+          'example-org/new',
+        ]),
+      );
+      expect(calls).toBe(2);
+    },
+  );
+
+  it('names the org in the heading from the verified directory, and only "Open PRs" without a name', async () => {
     const t = await taskWorld();
+    serveCounts(t);
+    mount(t, PAGES, `/o/${t.org}/open-pulls`);
+    await waitFor(() => expect(screen.getAllByTestId('open-pulls.table.row')).toHaveLength(3));
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Open PRs$/);
+    // the name the store already holds; the page itself fetches no profile
+    act(() =>
+      putEvents(t.store, t.org, [
+        {
+          org: t.org,
+          scopeId: t.org,
+          scopeSeq: 100,
+          receivedAt: null,
+          event: {},
+          status: 'verified' as const,
+          code: null,
+          header: { kind: 'org.profile', ref: '', author: t.me.id, wg: '', id: 'org-name' },
+          body: { name: 'Acme' },
+        },
+      ]),
+    );
+    await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Acme · Open PRs$/));
+    expect(t.client.of(`GET /v1/orgs/${t.org}/pulls/open-counts`)).toHaveLength(1);
+  });
+
+  it('starts the read of a new org at once and drops the late answer and the follow-up of the old one', async () => {
+    const t = await taskWorld();
+    const other = 'example-other-org';
     let release: (() => void) | null = null;
-    let calls = 0;
+    let oldCalls = 0;
     t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => {
-      calls += 1;
-      if (calls === 1) {
-        // the first read waits until the newer one has answered
-        return new Promise((resolve, reject) => {
-          release = () =>
-            succeeds
-              ? resolve({ repos: [{ repo: 'example-org/old', open: 1 }], total: 1, uncounted: 0 })
-              : reject(new HubError('unavailable', 503));
-        });
-      }
+      oldCalls += 1;
+      return new Promise((resolve) => {
+        release = () => resolve({ repos: [{ repo: 'example-org/old', open: 1 }], total: 1, uncounted: 0 });
+      });
+    });
+    let newCalls = 0;
+    t.client.on(`GET /v1/orgs/${other}/pulls/open-counts`, () => {
+      newCalls += 1;
       return { repos: [{ repo: 'example-org/new', open: 2 }], total: 2, uncounted: 0 };
     });
-    mount(t, PAGES, `/o/${t.org}/open-pulls`);
+    const { router } = mount(t, PAGES, `/o/${t.org}/open-pulls`);
     await waitFor(() => expect(release).not.toBeNull());
+    // a frame of the old org asks for a follow-up while its read runs
     act(() => frames.pulls(t.store, { org_id: t.org }));
+    await act(async () => {
+      await router.navigate(`/o/${other}/open-pulls`);
+    });
+    await waitFor(() => expect(newCalls).toBe(1));
     await waitFor(() =>
       expect(screen.getAllByTestId('open-pulls.table.row').map((row) => row.dataset.repo)).toEqual(['example-org/new']),
     );
@@ -186,6 +258,31 @@ describe('the page "Open pull requests"', () => {
       await Promise.resolve();
     });
     expect(screen.getAllByTestId('open-pulls.table.row').map((row) => row.dataset.repo)).toEqual(['example-org/new']);
+    expect(oldCalls).toBe(1);
+  });
+
+  it.each([
+    ['answer', true],
+    ['failure', false],
+  ] as const)('reads nothing more once the page closed during a read, after its %s', async (_kind, succeeds) => {
+    const t = await taskWorld();
+    let release: (() => void) | null = null;
+    let calls = 0;
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => {
+      calls += 1;
+      return new Promise((resolve, reject) => {
+        release = () => (succeeds ? resolve(COUNTS) : reject(new HubError('unavailable', 503)));
+      });
+    });
+    mount(t, PAGES, `/o/${t.org}/open-pulls`);
+    await waitFor(() => expect(release).not.toBeNull());
+    act(() => frames.pulls(t.store, { org_id: t.org }));
+    cleanup();
+    await act(async () => {
+      release!();
+      await Promise.resolve();
+    });
+    expect(calls).toBe(1);
   });
 
   it('shows the first ten of a long setting and every repository on its sub-page (C3, C4)', async () => {
@@ -230,6 +327,121 @@ describe('the page "Open pull requests"', () => {
     act(() => frames.pulls(t.store, { org_id: t.org }));
     expect(await screen.findByTestId('open-pulls.failed')).toHaveAttribute('data-code', 'unavailable');
     expect(screen.queryAllByTestId('open-pulls.all.row')).toHaveLength(0);
+  });
+});
+
+describe('the fallback read of "Open pull requests"', () => {
+  let hidden = false;
+  beforeEach(() => {
+    hidden = false;
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      get: () => (hidden ? 'hidden' : 'visible'),
+    });
+  });
+  afterEach(() => {
+    delete (document as { visibilityState?: unknown }).visibilityState;
+    vi.restoreAllMocks();
+  });
+
+  const visibility = (to: 'hidden' | 'visible') =>
+    act(() => {
+      hidden = to === 'hidden';
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+  const focus = () => act(() => void window.dispatchEvent(new Event('focus')));
+
+  it('reads again 20 s after the newest read while visible, at once on focus or when visible again, never hidden', async () => {
+    const t = await taskWorld();
+    const state = serveCounts(t);
+    mount(t, PAGES, `/o/${t.org}/open-pulls`);
+    await waitFor(() => expect(screen.getAllByTestId('open-pulls.table.row')).toHaveLength(3));
+    expect(state.reads).toBe(1);
+    const start = Date.now();
+    const clock = vi.spyOn(Date, 'now');
+    // not yet due: a check sends nothing
+    clock.mockReturnValue(start + FALLBACK_MS - 1_000);
+    focus();
+    expect(state.reads).toBe(1);
+    // due, but hidden: the interval stops and neither the change nor a focus reads
+    clock.mockReturnValue(start + FALLBACK_MS + 1_000);
+    const clear = vi.spyOn(window, 'clearInterval');
+    visibility('hidden');
+    expect(clear).toHaveBeenCalled();
+    focus();
+    expect(state.reads).toBe(1);
+    // visible again: one read at once
+    visibility('visible');
+    await waitFor(() => expect(state.reads).toBe(2));
+    // the focus checks at once as well, once the newest read is 20 s old and has ended
+    clock.mockReturnValue(start + 2 * FALLBACK_MS + 2_000);
+    await waitFor(() => {
+      focus();
+      expect(state.reads).toBe(3);
+    });
+  });
+
+  it('reads once by its interval 20 s after the newest read while visible, and not again while that read runs', async () => {
+    const t = await taskWorld();
+    let release: (() => void) | null = null;
+    let calls = 0;
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => {
+      calls += 1;
+      if (calls === 1) return COUNTS;
+      return new Promise((resolve) => {
+        release = () => resolve(COUNTS);
+      });
+    });
+    // the page's check of every second, taken from its interval instead of waiting for it
+    const intervals = vi.spyOn(window, 'setInterval');
+    mount(t, PAGES, `/o/${t.org}/open-pulls`);
+    await waitFor(() => expect(screen.getAllByTestId('open-pulls.table.row')).toHaveLength(3));
+    const check = intervals.mock.calls.find(([, ms]) => ms === 1_000)?.[0] as (() => void) | undefined;
+    expect(check).toBeDefined();
+    const start = Date.now();
+    const clock = vi.spyOn(Date, 'now');
+    // not yet due
+    clock.mockReturnValue(start + FALLBACK_MS - 1_000);
+    act(() => check!());
+    expect(calls).toBe(1);
+    // due: one read, and the next checks add none while it runs
+    clock.mockReturnValue(start + FALLBACK_MS + 1_000);
+    act(() => {
+      check!();
+      check!();
+    });
+    expect(calls).toBe(2);
+    clock.mockReturnValue(start + 3 * FALLBACK_MS);
+    act(() => check!());
+    expect(calls).toBe(2);
+    await act(async () => {
+      release!();
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(screen.getAllByTestId('open-pulls.table.row')).toHaveLength(3));
+  });
+
+  it('adds no fallback read beside a read that still runs', async () => {
+    const t = await taskWorld();
+    let release: (() => void) | null = null;
+    let calls = 0;
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => {
+      calls += 1;
+      return new Promise((resolve) => {
+        release = () => resolve(COUNTS);
+      });
+    });
+    mount(t, PAGES, `/o/${t.org}/open-pulls`);
+    await waitFor(() => expect(release).not.toBeNull());
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + FALLBACK_MS + 1_000);
+    focus();
+    visibility('visible');
+    expect(calls).toBe(1);
+    await act(async () => {
+      release!();
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(screen.getAllByTestId('open-pulls.table.row')).toHaveLength(3));
   });
 });
 
