@@ -2227,7 +2227,11 @@ def test_switched_off_concurrent_requests_each_get_a_cold_vm(world: World) -> No
     world.warm = False
     other = session("0193000a-0000-7000-8000-0000000000b2", task_id=TASK_B)
 
+    async def poll(_seconds: float) -> None:
+        await asyncio.sleep(0.01)  # really yields: the kit's sleep moves its clock at once, a queued one would time out
+
     async def body(vms: WorkVms) -> list[dict[str, Any]]:
+        vms.deps.sleep = poll  # the second request waits in the queue while the first VM boots
         return list(await asyncio.gather(request(vms), request(vms, local=other)))
 
     first, second = world.run(body)

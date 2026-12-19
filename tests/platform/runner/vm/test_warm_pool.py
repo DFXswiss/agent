@@ -148,7 +148,7 @@ def test_off_a_session_gets_a_cold_clone_and_never_a_leftover_warm_vm(harness: H
         await manager.refill()
         return row.id, state[leftover]
 
-    vm_id, before_refill = harness.run(demand, reconcile=False)
+    vm_id, before_refill = harness.run(demand)  # the reconciliation keeps a running warm VM
     assert vm_id != leftover
     assert before_refill == "pool"
     assert states(harness)[vm_id] == "running"
