@@ -114,9 +114,9 @@ RELEASE_REPORT_STEP: dict[str, Any] = {
 """The one step of a `report <suite>` job: it dispatches the release gate on main (a dispatch with the workflow token
 starts a run, no other event of the run would), but only when main's gate file names the release suites: an older gate
 of main would dispatch each suite's own workflow, which cancels the called suite in its group and runs it again (Review
-2 of #1498, finding 1). A failed read or dispatch is a notice or a warning, never a red check. The required
-`pull_request` run of main's older gate is not reached by this step and may still run a suite twice on the release
-that brings the release suites (`.github/workflows/platform-release-suites.yml`, its header)."""
+2 of #1498, finding 1). A failed read or dispatch is a notice or a warning, never a red check. The release pull
+request's `pull_request` run uses the gate file of its merge ref, not main's
+(`.github/workflows/platform-release-gate.yml`, its header)."""
 
 
 def release_suites_jobs() -> dict[str, dict[str, Any]]:
@@ -168,8 +168,8 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel.yml": "775fd4649c5485c18b246a6fcd922fbfb889ab6b4a087912b9ff5dc26fc36c15",
     f"{WF}ci-cancel-nothing.yml": "c70bc1f7bea3c3df4c007714784e0a458710f66187e114c771ed6b984004e776",
     f"{WF}platform-release-source.yml": "05db067163d90303f127c307c6b838dc55beefcf0310860509868cee17d89286",
-    f"{WF}{RELEASE_GATE_FILE}": "f11c6ed7fe5a10fc827140494937b954bddb90b0e95313a6088c1c4311c43a5d",
-    f"{WF}{RELEASE_SUITES_FILE}": "630c16142b7d06fbc4899e53cef4c569f39e275501b16119c595904af559efc4",
+    f"{WF}{RELEASE_GATE_FILE}": "3eca528886fd5608bbbdc5cb7af1cf2401636f3d3a6179650c80b337f568da10",
+    f"{WF}{RELEASE_SUITES_FILE}": "c6b88c2c1975de9a22ecc4e2c58060cab4b39c516b73da99d51a8818cc400929",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
 }
@@ -573,8 +573,8 @@ TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
         "issue_comment": {"types": ["created", "edited", "deleted"]},
         "workflow_run": {"workflows": RELEASE_GATE_FOLLOWS, "types": RELEASE_GATE_FOLLOW_TYPES},
         "workflow_dispatch": {},
-        # GitHub promises no `workflow_run` for a run the workflow token dispatched: the schedule judges a suite the
-        # gate started normally within about 15 minutes, off the full hour (ADR-1065 section 8)
+        # the fallback for a delayed or dropped event: the schedule judges the head again within about 15 minutes,
+        # off the full hour (ADR-1065 sections 8 and 11)
         "schedule": {"cron": ["7,22,37,52 * * * *"]},
     },
     # by hand only (default CI budget, ADR-1065 section 11)

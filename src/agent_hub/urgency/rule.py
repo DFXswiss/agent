@@ -9,7 +9,9 @@ with the wait `{until, dfx_choice: false}` and the reason `REASON`.
 - **Who is held** (section 2): the main session (depth 0) of a task whose walk gives it an access of the organization's
   subscriptions (`source` `shared` or `file`) without a wait, on a runner that carries the access orders out
   (`obeys`), and never the hosted orchestrator (`Subject.pooled`). A session on the owner's own subscription or API
-  key, on DFX access, in the relay form, a subagent, and a task of urgency `urgent` are never held.
+  key, on DFX access, in the relay form, a subagent, and a task of urgency `urgent` are never held; nor, while the
+  switch `open_pull_guard` is on, the session of a task that works on an open pull request waiting for no person
+  (ADR-1517, "Never paused"; released with the cause `open_pull`).
 - **When** (section 3): held while the kept figure of the session's variant (`kept_figure`: the row of
   `hub.urgency_figure` the job `urgency.sweep` keeps with `org_figures`, `summary.org_figure` over `summary.org_rows`,
   at most `STALE` old; `fable` for a session on a model of that family) is strictly below the threshold of its task's
@@ -59,7 +61,7 @@ REASON = "urgency_hold"
 """The reason of a held order (`cause.reason`, `hub.access_decision.reason`)."""
 TRIGGER = "urgency"
 """The trigger of the decision made again after a change of a task's urgency (`agent_hub.urgency.task_fields`)."""
-FIGURE, URGENCY, NO_FIGURE, SWITCH_OFF, ACCESS, QUOTA_WAIT, ENDED = CAUSES = (
+FIGURE, URGENCY, NO_FIGURE, SWITCH_OFF, ACCESS, QUOTA_WAIT, ENDED, OPEN_PULL = CAUSES = (
     "figure",
     "urgency",
     "no_figure",
@@ -67,6 +69,7 @@ FIGURE, URGENCY, NO_FIGURE, SWITCH_OFF, ACCESS, QUOTA_WAIT, ENDED = CAUSES = (
     "access",
     "quota_wait",
     "ended",
+    "open_pull",
 )
 """Why a hold ended (section 6 point 2; `hub.urgency_hold.release_cause`, the audit `session.urgency_released`)."""
 POOLED = frozenset({"shared", "file"})
@@ -260,13 +263,17 @@ def judge(
     figure: Figure = kept_figure,
     held: Held | None = None,
     orchestrator: Callable[[], bool] | None = None,
+    open_pull: Callable[[], bool] | None = None,
 ) -> Verdict:
     """The verdict of the rule for `subject` (module docstring); it reads and writes nothing else. `on`: the feature
     is on; `figure`: how the kept figure is read (`kept_figure`, or the `Kept` of the decision's pass; a test may give
     its own); `held`: how the open hold of the session is read (`store.open_hold`, or the `store.Holds` of the
     decision's pass); `orchestrator`: whether the session is the hosted orchestrator after all (section 2 point 4),
     asked only for a session the rule would otherwise hold or keep holding - the figure is below the threshold, or an
-    open hold stands - so a session far from a hold costs no lookup of its rights profile (ADR-1191 section 6)."""
+    open hold stands - so a session far from a hold costs no lookup of its rights profile (ADR-1191 section 6);
+    `open_pull`: whether the session's task works on an open pull request that waits for no person while the switch
+    `open_pull_guard` is on (ADR-1517, "Never paused"), asked as late as `orchestrator`: such a session is never held,
+    and its open hold ends with the cause `open_pull`."""
     from agent_hub.models.access import recheck  # noqa: PLC0415 - the decision of the access imports this module
     from agent_hub.urgency.store import open_hold  # noqa: PLC0415 - the store imports this module
 
@@ -285,7 +292,11 @@ def judge(
             return _verdict(subject, opened, cause=released, **read)
     elif found.free_percent >= threshold:
         return _verdict(subject, opened, **read)
-    if orchestrator is not None and orchestrator():
-        # the hosted orchestrator is never held (section 2 point 4); an open hold ends as for any session out of scope
-        return _verdict(subject, opened, cause=None if opened is None else ACCESS, **read)
+    # the hosted orchestrator is never held (section 2 point 4), an open hold ends as for any session out of scope; a
+    # task with an open pull request keeps working (ADR-1517, the owner's order of 2026-12-19)
+    exempt = ACCESS if orchestrator is not None and orchestrator() else None
+    if exempt is None and open_pull is not None and open_pull():
+        exempt = OPEN_PULL
+    if exempt is not None:
+        return _verdict(subject, opened, cause=None if opened is None else exempt, **read)
     return _verdict(subject, opened, hold=True, until=recheck(subject.now, HOLD_NEXT, subject.waiting), **read)
