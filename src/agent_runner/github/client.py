@@ -724,6 +724,10 @@ class GitHubClient:
         that would take a pull request out of draft without a permit of the Ready rule (`ReadyRefused`, ADR-1298).
         `reads`: a `POST` that changes nothing (a GraphQL query, `graphql_read`) - admitted as a read of its type of
         work, and it neither ends fresh answers nor marks the step as writing."""
+        # E-93: when the guard is active, the runner must not call GitHub directly.
+        # Only the central synchronizer at the hub may read GitHub.
+        from agent_platform.e93_guard import check_github_access
+        check_github_access("agent_runner.github.client")
         if method.upper() in WRITE_METHODS:
             outgoing(method, path, url, body, params, reads=reads)
         write = method.upper() in WRITE_METHODS and not reads

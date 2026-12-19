@@ -56,11 +56,24 @@ def execute(context: Any) -> int:
         return 0
     if not _Wired.done:
         wire(context)
+        # E-93: wrap writer with DB confirmation when feature is on
+        _wire_e93(context)
         _Wired.done = True
     moved = executor.run_pass(context.pool, context.clock)
     if moved:
         LOG.info("merging.execute moved=%d", moved)
     return moved
+
+
+def _wire_e93(context: Any) -> None:
+    """Wrap the executor's writer with E-93 DB confirmation when the feature switch is on."""
+    if not context.config.features.enabled("e93_agent_db_authority"):
+        return
+    try:
+        from agent_hub.merging.e93_wire import wire_e93
+        wire_e93(context)
+    except Exception:
+        LOG.warning("E-93: could not wire executor writer", exc_info=True)
 
 
 JOBS = (Job("merging.execute", INTERVAL_SECONDS, execute, initial_delay_seconds=DELAY_SECONDS),)
