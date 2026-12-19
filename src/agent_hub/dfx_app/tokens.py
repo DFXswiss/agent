@@ -16,10 +16,11 @@ The integration contract of the merge executor's writer (`agent_hub.merging.gith
 - The token is only for the hub process's merge writer: it never reaches a log, a device, a session, a work VM or
   an answer of the Agent API, and the reader and every other role keep their scoped clients (`RoleView.client`).
 
-`install(config)` answers the `HubTokens` the hub's start puts on `HubContext.github_tokens`, before the merge assessment
-is installed and before any job runs (`agent_hub.app`), without reading anything: it takes the process's provider at
-each call (`shared.current`), which the job `dfx_app.verify` builds once the secrets socket handed over the key; until
-then every `token` is refused with the reason. Without the settings it answers None and the writer stays fail-closed.
+`install(config)` answers the `HubTokens` the hub's start puts on `HubContext.github_tokens`, before the merge
+assessment is installed and before any job runs (`agent_hub.app`), without reading anything: it takes the process's
+provider at each call (`shared.current`), which the job `dfx_app.verify` builds once the secrets socket handed over the
+key; until then every `token` is refused with the reason. Without the settings it answers None and the writer stays
+fail-closed.
 """
 
 from __future__ import annotations

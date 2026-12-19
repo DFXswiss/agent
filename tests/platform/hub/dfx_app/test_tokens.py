@@ -15,6 +15,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_hub.dfx_app import shared, tokens
 from agent_hub.dfx_app.identity import load
+from agent_hub.dfx_app.provider import DfxAppProvider
 from agent_hub.dfx_app.tokens import HubTokens, TokenUnavailable
 from tests.platform.hub.dfx_app.support import FULL, GitHub, provider
 
@@ -34,8 +35,13 @@ def github() -> GitHub:
 
 
 @pytest.fixture
-def hub_tokens(github: GitHub, key: rsa.RSAPrivateKey) -> HubTokens:
-    return HubTokens(provider(github, key))
+def made(github: GitHub, key: rsa.RSAPrivateKey) -> DfxAppProvider:
+    return provider(github, key)
+
+
+@pytest.fixture
+def hub_tokens(made: DfxAppProvider) -> HubTokens:
+    return HubTokens(lambda: made)
 
 
 @pytest.mark.parametrize("scope", [READ, WRITE, {**WRITE, "workflows": "write"}])
@@ -104,24 +110,30 @@ def test_drop_forgets_only_the_refused_token(hub_tokens: HubTokens, github: GitH
     assert len(github.mints()) == 2
 
 
-def test_the_writers_tokens_never_share_a_key_with_the_reader(hub_tokens: HubTokens, github: GitHub) -> None:
+def test_the_writers_tokens_never_share_a_key_with_the_reader(hub_tokens: HubTokens, made: DfxAppProvider) -> None:
     hub_tokens.token("DFXswiss/agent", READ)
-    made = hub_tokens._provider
     made.role("reader").client("pulls.read", "DFXswiss/agent", tenant=made.tenant)
     assert {key.role for key in made.kept_keys()} == {"writer", "reader"}
     assert "token" not in repr(hub_tokens)
 
 
-def test_install_answers_none_without_the_settings_and_the_processs_provider_with_them(
+def test_install_reads_nothing_and_takes_the_processs_provider_at_each_call(
     github: GitHub, key: rsa.RSAPrivateKey
 ) -> None:
     shared.configure(None)
     assert tokens.install(SimpleNamespace(dfx_app=None, core_repos_org=None)) is None
-    made = provider(github, key)
-    shared.configure(made)
+    installed = tokens.install(SimpleNamespace(dfx_app=object(), core_repos_org="org"))
+    assert isinstance(installed, HubTokens)
+    with pytest.raises(TokenUnavailable) as raised:
+        installed.token("DFXswiss/agent", WRITE)
+    assert raised.value.code == "not_configured"
+    shared.configure(None, "delivery_unavailable")
+    with pytest.raises(TokenUnavailable) as raised:
+        installed.token("DFXswiss/agent", WRITE)
+    assert raised.value.code == "delivery_unavailable"
+    assert not github.calls
+    shared.configure(provider(github, key))
     try:
-        installed = tokens.install(SimpleNamespace(dfx_app=object(), core_repos_org=made.tenant))
-        assert isinstance(installed, HubTokens)
-        assert installed._provider is made
+        assert installed.token("DFXswiss/agent", WRITE).startswith("ghs_")
     finally:
         shared.configure(None)

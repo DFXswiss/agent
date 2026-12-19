@@ -7,8 +7,8 @@
 - `tokens`: `context.github_tokens`, the merge writer's tokens.
 - `jobs`: `dfx_app.verify`, the background delivery of the key and verification of the identity binding.
 - `credentials`: the settings `AGENT_HUB_DFX_APP_INSTALLATION_ID` and `AGENT_HUB_DFX_APP_KEY_SOCKET`, both or neither,
-  only with `AGENT_HUB_CORE_REPOS_ORG`; read at the hub's start (`agent_hub.config`). Neither is a secret: the key itself
-  never comes from the environment or a file, only from the socket (`socket_key`), and the start refuses
+  only with `AGENT_HUB_CORE_REPOS_ORG`; read at the hub's start (`agent_hub.config`). Neither is a secret: the key
+  itself never comes from the environment or a file, only from the socket (`socket_key`), and the start refuses
   `AGENT_HUB_DFX_APP_KEY` in the environment, so no plaintext copy and no fallback exist (ADR-1759 section 5). Without
   both settings the provider does not exist and every user of it stays fail-closed (`not_configured`).
 """
