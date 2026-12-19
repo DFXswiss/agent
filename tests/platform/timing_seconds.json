@@ -20,6 +20,7 @@
   "hub/contexts/test_pr_who.py": 3.8,
   "hub/contexts/test_pr_who_timing.py": 4.9,
   "hub/contexts/test_untold_pass_timing.py": 6.5,
+  "hub/contexts/test_untold_scan_plan_timing.py": 1.7,
   "hub/coordinator/test_coordinator_timing.py": 37.4,
   "hub/core/test_static_headers.py": 3.8,
   "hub/credentials/test_program_login_decide_timing.py": 115.3,
