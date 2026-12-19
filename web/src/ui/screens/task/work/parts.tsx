@@ -61,13 +61,16 @@ export function DetailItem({
   label,
   testId,
   children,
+  wide = false,
 }: {
   readonly label: ReactNode;
   readonly testId: string;
   readonly children: ReactNode;
+  /** The item takes the whole row of the facts grid (the watchers and the time of WM-17, which hold a list and forms). */
+  readonly wide?: boolean;
 }) {
   return (
-    <div className="flex min-w-0 flex-col gap-2" data-testid={testId}>
+    <div className={`flex min-w-0 flex-col gap-2${wide ? ' col-span-full' : ''}`} data-testid={testId}>
       <dt className="text-xs text-theme-text-subtle">{label}</dt>
       <dd className="flex min-w-0 flex-wrap items-center gap-2 break-words text-sm text-theme-text">{children}</dd>
     </div>

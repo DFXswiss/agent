@@ -16,7 +16,8 @@ import { isRecord } from '../registry';
 import { type EventEntry, type ScopeEvents } from '../store/slices/events';
 import { putTasks, type TaskRow, isTaskRow } from '../store/slices/tasks';
 import type { StoreState } from '../store/store';
-import { postEvent } from '../tasks/org-events';
+import { NEWEST, PAGE_MAX } from '../net/pages';
+import { postEvent, readEvents } from '../tasks/org-events';
 import type { TasksContext } from '../tasks/pull';
 import { sealWg } from '../tasks/send';
 import { TASK_WORKLOG } from './kinds';
@@ -266,6 +267,28 @@ export function notesOf(wg: string, ids: readonly string[]): (state: StoreState)
     last = { scope, notes };
     return notes;
   };
+}
+
+/**
+ * Reads the newest notes of the logs of `task` from the hub into the store (`task.worklog` of the workgroup's scope
+ * with the task's header, one page of the newest; the hub's bound of a page). A note older than that page is read by
+ * its log's ID (`ref`) when the list shows a log without one.
+ */
+export async function loadNotes(
+  context: TasksContext,
+  org: string,
+  wg: string,
+  task: string,
+  refs: readonly string[] = [],
+): Promise<void> {
+  const generation = context.store.generation;
+  const queries = refs.length === 0 ? [{ kinds: [TASK_WORKLOG], task }] : refs.map((ref) => ({ kinds: [TASK_WORKLOG], task, ref }));
+  for (const query of queries) {
+    const read = await readEvents(context, wg, query, NEWEST, PAGE_MAX);
+    // an answer after a sign-out writes nothing into the next person's store
+    if (context.store.generation !== generation) return;
+    await context.ingest(org, wg, read.events);
+  }
 }
 
 /** What a log is: live, voided, or voided because a correction replaced it (the replacing log names it). */
