@@ -8,7 +8,9 @@ or a long back-fill never delays an export -
 - involvement: the operations that touched a pull request (`involvement.round`, ADR-650; after the update also the
   older ones of the store), every `POLL_S`;
 - outcomes: what became of the pull requests of this device's tasks (`outcomes.round`, HOT-53), every
-  `outcomes.ROUND_S`.
+  `outcomes.ROUND_S`;
+- merge constraints: the merge constraints of this device's workgroups to the hub (`constraints.round`, ADR-1316
+  D-7), every `constraints.ROUND_S`.
 
 A failing pass is logged and the next one runs after the poll interval. The task ends at once on a device that is
 not enrolled."""
@@ -19,7 +21,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from agent_runner.contexts import involvement, outcomes, prlinks
+from agent_runner.contexts import constraints, involvement, outcomes, prlinks
 from agent_runner.contexts.checkpoint import Checkpointer
 from agent_runner.contexts.env import ContextEnv, contexts_for
 from agent_runner.identity import ensure_private_dir
@@ -50,10 +52,18 @@ async def _repeat(
 
 
 async def loop(
-    env: ContextEnv, stopping: asyncio.Event, poll: float = POLL_S, outcome_poll: float = outcomes.ROUND_S
+    env: ContextEnv,
+    stopping: asyncio.Event,
+    poll: float = POLL_S,
+    outcome_poll: float = outcomes.ROUND_S,
+    *,
+    assignments: constraints.Assignments | None = None,
+    constraint_poll: float = constraints.ROUND_S,
 ) -> None:
     ensure_private_dir(env.cache.root)
     worker = Checkpointer(env)
+    published = constraints.Published()
+    workgroups = constraints.book_assignments(env) if assignments is None else assignments
 
     async def exports() -> None:
         await worker.round()
@@ -65,11 +75,15 @@ async def loop(
     async def pull_outcomes() -> None:
         await outcomes.round(env)
 
+    async def merge_constraints() -> None:
+        await constraints.round(env, published, workgroups)
+
     await asyncio.gather(
         _repeat(env, stopping, env.wake, "round", exports, poll=poll),
         _repeat(env, stopping, env.upload_wake, "upload_round", worker.upload_round, poll=poll),
         _repeat(env, stopping, asyncio.Event(), "involvement_round", involved, poll=poll),
         _repeat(env, stopping, asyncio.Event(), "outcome_round", pull_outcomes, poll=outcome_poll),
+        _repeat(env, stopping, asyncio.Event(), "constraints_round", merge_constraints, poll=constraint_poll),
     )
 
 

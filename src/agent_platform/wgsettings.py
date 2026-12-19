@@ -174,14 +174,56 @@ def signed_after(newest: str | None) -> str:
     return format_time(max(now, latest + timedelta(milliseconds=1)))
 
 
+def constraints_body(settings: dict[str, Any], seq: int, event_id: str | None) -> dict[str, Any]:
+    """The publication of the merge constraints of `settings` (`PUT /v1/workgroups/{wg}/merge-constraints`, ADR-1316
+    D-7): the settings event's `scope_seq` and ID, every criterion named with its default."""
+    criteria = settings.get("merge_criteria", {})
+    return {
+        "scope_seq": seq,
+        "event_id": event_id,
+        "merge_criteria": {
+            "passed_verdicts": criteria.get("passed_verdicts", 0),
+            "verdict_profile": criteria.get("verdict_profile", "review"),
+            "checks_green": criteria.get("checks_green", False),
+            "github_approvals": criteria.get("github_approvals", 0),
+        },
+        "separate_duties": settings.get("separate_duties", False),
+        "protected_branches": list(settings.get("protected_branches", [])),
+    }
+
+
+def publish_constraints(account: Account, wg: str, settings: dict[str, Any], seq: int, event_id: str) -> str:
+    """Publish the merge constraints of the settings just saved to the hub, which keeps them for its own merges
+    (ADR-1316 D-7): `published`, or the hub's refusal (`settings_stale` when a newer settings event arrived meanwhile,
+    or the code of another refusal, also of an older hub without the route). A refusal never undoes the save: a
+    device assigned to the workgroup publishes the newest settings within its next round."""
+    try:
+        account.call("PUT", f"/v1/workgroups/{wg}/merge-constraints", constraints_body(settings, seq, event_id))
+    except PlatformError as error:
+        reason = error.detail.get("reason")
+        return str(reason if isinstance(reason, str) else error.fields.get("hub_error") or error.code)
+    return "published"
+
+
 def save(account: Account, wg: str, settings: dict[str, Any], newest: str | None = None) -> dict[str, Any]:
     """Seal and send new settings, signed after `newest`, the latest signed time of the scope's settings events
-    (`current`'s `newest_ts`; `no_write_access` without `wg:write`)."""
+    (`current`'s `newest_ts`; `no_write_access` without `wg:write`), and publish their merge constraints to the hub
+    (`publish_constraints`; `merge_constraints` names the outcome)."""
     org = _place(account, wg)
     if not account.org_log(org).state.can_write_wg(account.user_id, wg):
         raise PlatformError("no_write_access")
-    seq = post_event(account, seal(account, org, (WG, wg), KIND, settings, ts=signed_after(newest), wg=wg))
-    return {"org_id": org, "wg_id": wg, "status": "set", "seq": seq, "settings": settings, "author": account.user_id}
+    event = seal(account, org, (WG, wg), KIND, settings, ts=signed_after(newest), wg=wg)
+    seq = post_event(account, event)
+    published = publish_constraints(account, wg, settings, seq, str(event["header"]["id"]))  # type: ignore[index]
+    return {
+        "org_id": org,
+        "wg_id": wg,
+        "status": "set",
+        "seq": seq,
+        "settings": settings,
+        "author": account.user_id,
+        "merge_constraints": published,
+    }
 
 
 def repository(text: str) -> str:

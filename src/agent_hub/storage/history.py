@@ -577,6 +577,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the merge managers of an organization (ADR-1660 amendment of 2026-12-18, 20261218190121_merge_managers):
         # ended, never deleted
         "merge_manager": (Kept(ORG, ("id",)),),
+        # the merge constraints the hub keeps of a workgroup (ADR-1316 D-7, 20261219082446_wg_merge_constraints): one
+        # row per workgroup, overwritten by the next publication, never deleted
+        "wg_merge_constraints": (Kept(WG, ("wg_id",)),),
         # auto-fix of conflicts (ADR-1088, 20261214082911_pr_auto_fix): the setting of a pull request, overwritten by
         # a person's next change, and the hub's orders, which end by their state (autofix/store.py)
         "pr_fix_setting": (Kept(ORG, ("pull_id",)),),
