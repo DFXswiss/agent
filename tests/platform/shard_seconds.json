@@ -1907,6 +1907,7 @@
   "tool/test_queue.py": 6.1,
   "tool/test_rate_limited_writes.py": 27.5,
   "tool/test_register.py": 8.9,
+  "tool/test_release_keys.py": 6.7,
   "tool/test_remote.py": 33.4,
   "tool/test_removed_events.py": 18.8,
   "tool/test_repo_overview.py": 26.8,

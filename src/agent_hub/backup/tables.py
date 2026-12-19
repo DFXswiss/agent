@@ -396,7 +396,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("dedupe_slot", WG_ROWS),
     # the review comments the org's workgroups' operations post or posted, one live claim per pull request, head, kind
     # and result (defects and, for Review 2, blocks_merge and model; ADR-1145, migrations
-    # 20261214181503_review_claims and 20261219183000_review_claim_model); a released claim stays
+    # 20261214181503_review_claims and 20261219191839_review_claim_model); a released claim stays
     TableRule("review_claim", WG_ROWS),
     TableRule("whiteboard_entry", ORG_ROWS),
     # the sealed direct messages between members of the org (ADR-1050)

@@ -117,7 +117,7 @@ The live claim follows the same rule: `hub.review_claim` keeps the model of a Re
 
 The runner reads the models and names them (`model` in `review_once` and in each posted review) only to a hub with `limits.api` 7; towards an older hub it sends exactly what it sent before, and its message of the refusal follows the rule of the hub it was sent to.
 A hub of `limits.api` 7 takes a registration without `model` as before (unknown model: a repetition), so hub and runners may be released in either order.
-The hub migration `20261219183000_review_claim_model` adds the column and re-creates the index; existing rows keep a null model.
+The hub migration `20261219191839_review_claim_model` adds the column and re-creates the index; existing rows keep a null model.
 
 A succeeded operation's claim is never released, and no row written before this migration names a model.
 A null model alone would therefore keep refusing the owed Review 2 on every head whose Review 2 of another model was posted before this release, and on every head whose Review 2 an older runner registers while the hub is already new.

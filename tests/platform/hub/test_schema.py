@@ -1034,7 +1034,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     "dedupe_slot": [("wg_id", U), ("epoch", INT), ("tag", T), ("operation_id", U), ("expires_at", TS)],
     # ADR-1145, migration 20261214181503_review_claims: one live review comment of a kind per pull request, head and
     # result; the model of a Review 2 and whether the registration named it (migration
-    # 20261219183000_review_claim_model, #1839, #1842)
+    # 20261219191839_review_claim_model, #1839, #1842)
     "review_claim": [
         ("operation_id", U),
         ("wg_id", U),
@@ -3599,7 +3599,7 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         ("monitor_hit", "task_id, digest) WHERE (state = 'open'::text"),
         # one live review comment of a kind per pull request, head and result - defects and, for Review 2, blocks_merge,
         # a null equal to another (ADR-1145, migration 20261214181503_review_claims) - and model of a Review 2
-        # (migration 20261219183000_review_claim_model)
+        # (migration 20261219191839_review_claim_model)
         (
             "review_claim",
             "wg_id, tag, head, run, defects, blocks_merge, model) NULLS NOT DISTINCT WHERE (released_at IS NULL",

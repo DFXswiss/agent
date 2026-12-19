@@ -395,7 +395,7 @@ def model_reads(ops: Ops) -> list[tuple[Any, ...]]:
 
 def unrecorded(ops: Ops, session: str) -> str:
     """A live Review 2 claim whose model was never recorded, as every row written before migration
-    20261219183000_review_claim_model is (model null, `model_read` false): here registered by a runner before
+    20261219191839_review_claim_model is (model null, `model_read` false): here registered by a runner before
     `limits.api` 7, which names no key `model`; the comment it posts names the model OTHER."""
     operation, answer = decide(ops, session, "github.comment", facts("second", posted=[]))
     assert answer == {"state": "accepted"}
