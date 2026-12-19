@@ -21,7 +21,9 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
+from agent_hub import features
 from agent_hub.agents import hosted, store
+from agent_hub.features import Switches
 from agent_hub.agents.scope import ORCHESTRATOR_EXCEPTIONS, agent_allowed
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
@@ -507,6 +509,12 @@ def test_the_hosted_agent_edits_a_task_of_its_user_audited_as_its_agent(world: W
     assert rows(scene.hub, "SELECT urgency FROM hub.task WHERE id = %s", foreign) == [("normal",)]
 
 
+# the refusal as built without the step confirmation; with it on, `hub/stepconfirm/test_step_confirmation.py`
+@pytest.mark.parametrize(
+    "switches",
+    [Switches(features.LOCAL, frozenset(features.FEATURES) - {features.STEP_CONFIRMATION})],
+    ids=["step-confirmation-off"],
+)
 def test_a_session_paired_agent_never_confirms_an_organization(
     world: World, fleet: Fleet, monkeypatch: pytest.MonkeyPatch
 ) -> None:
