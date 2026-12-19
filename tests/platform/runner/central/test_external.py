@@ -839,7 +839,7 @@ def test_a_cargo_build_after_global_options_needs_locked(command: str, locked: s
 @pytest.mark.parametrize("form", ["shell", "exec", "sh -c"])
 def test_a_dockerfile_of_cargo_words_at_its_bound_is_checked_in_linear_time(form: str) -> None:
     """Review 2 of #1771: the check runs in the executor's event loop, so a Dockerfile of `cargo ` words at the full
-    `DOCKERFILE_BYTES` must not take quadratic time (on a work VM with 4 cores the lazy `cargo.*?build` of 1d9930ea took
+    `DOCKERFILE_BYTES` must not take quadratic time (on 4 cores the lazy `cargo.*?build` of 1d9930ea took
     76.4 s on the shell form and 43.4 s on the exec form, `cargo_build` 0.011 and 0.008 s: the bound leaves a margin of
     about 90 times). The script of one `sh -c` of locked builds (Review 1 at 9d5963cf) is read by `shell_words` in
     0.05 s, `shlex` took 0.75 s: that form is bounded at 0.4 s (a margin of 8 times)."""
