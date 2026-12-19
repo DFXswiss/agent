@@ -291,6 +291,9 @@ def test_the_fleet_serves_the_figures_of_the_shared_fixture(watch: Watch, monkey
         "active_sessions": sum(item["active"]["sessions"] for item in found["devices"]),
     }
     assert (summary["active_vms"], summary["active_sessions"]) == (3, 1)
+    # the VMs per group of the uncut lists: what the devices' `group_counts` add up to
+    summary["groups"] = {group: sum(item["group_counts"][group] for item in found["devices"]) for group in fleet.GROUPS}
+    assert sum(summary["groups"].values()) == summary["vms"]
     assert found["summary"] == summary
     # the hardware of the listed devices: sums of what each reported, never a share
     reported = [item["capacity"]["cpus"] for item in found["devices"] if item["capacity"].get("cpus", 0) > 0]
@@ -408,6 +411,70 @@ def test_a_stopped_agent_vm_with_a_session_is_no_active_work(watch: Watch) -> No
     assert (found["summary"]["active_vms"], found["summary"]["active_sessions"]) == (0, 0)
 
 
+CI_WVM = "wvm-c1c1c1c1"
+COUNTED_WVM = "wvm-c2c2c2c2"
+STOPPED_CI_WVM = "wvm-c3c3c3c3"
+
+
+def counted_as_ci(watch: Watch, vm: str, session: str) -> None:
+    """A `runtime` item of `vm_kind` `ci` arrived for the VM (the handler adds it up in `hub.reservation_counter`), and
+    the rollup pass has not recorded it in `hub.ci_vm` yet."""
+    watch.desk.execute(
+        "INSERT INTO hub.reservation_counter (session_id, vm_id, vm_kind, resource, price_id, quantity)"
+        " VALUES (%s, %s, 'ci', 'held', 0, 5000)",
+        session,
+        vm,
+    )
+
+
+def test_a_ci_vm_is_listed_and_counted_as_ci_never_as_work(watch: Watch) -> None:
+    """16-ci-runners.md section 17: the runner samples a CI VM as a work VM; the hub lists a work VM as `ci` once it
+    knows it as a CI VM - recorded in `hub.ci_vm` or named by a `runtime` item before the next rollup pass - and never
+    lists or counts it as `work` as well. A work VM that drew the random ID of a CI VM of another session stays work. A
+    running CI VM with a fresh sample carries work; a stopped one is inventory in the group `stopped`."""
+    reader = admin(watch)
+    ids = scene(watch)
+    session = ids["session"]
+    watch.sample("workvm", CI_WVM, watch.own, age=1, session=session, cpus=4)
+    watch.sample("workvm", COUNTED_WVM, watch.own, age=1, session=session, cpus=4)
+    watch.sample("workvm", STOPPED_CI_WVM, watch.own, session=session, state="stopped", uptime_seconds=None)
+    before = read(reader)
+    watch.desk.execute("INSERT INTO hub.ci_vm (vm_id, session_id) VALUES (%s, %s)", CI_WVM, session)
+    watch.desk.execute("INSERT INTO hub.ci_vm (vm_id, session_id) VALUES (%s, %s)", STOPPED_CI_WVM, session)
+    counted_as_ci(watch, COUNTED_WVM, session)
+    # the ID of a CI VM of another session: the work VM of this one stays work
+    watch.desk.execute("INSERT INTO hub.ci_vm (vm_id, session_id) VALUES (%s, %s)", OTHER_WVM, session)
+    counted_as_ci(watch, OTHER_WVM, session)
+    found = read(reader, extensions={"contract": True})
+    vms = {item["vm_id"]: item for item in found["vms"]}
+    assert len(found["vms"]) == len(before["vms"])  # the same VMs, each listed once
+    assert [item["vm_id"] for item in found["vms"]].count(CI_WVM) == 1
+    assert (vms[CI_WVM]["kind"], vms[CI_WVM]["group"], vms[COUNTED_WVM]["kind"]) == ("ci", "ci", "ci")
+    assert (vms[CI_WVM]["session_id"], vms[CI_WVM]["size"]["cpus"], vms[CI_WVM]["latest"]["cpus"]) == (session, 4, 4)
+    assert (vms[STOPPED_CI_WVM]["kind"], vms[STOPPED_CI_WVM]["group"]) == ("ci", "stopped")
+    assert (vms[WVM]["kind"], vms[OTHER_WVM]["kind"]) == ("work", "work")
+    # the answer's order: within a device, work VMs before CI VMs
+    own_kinds = [item["kind"] for item in found["vms"] if item["device_id"] == watch.own.id]
+    assert own_kinds == sorted(own_kinds, key=fleet.KIND_ORDER.__getitem__)
+    devices = {item["device_id"]: item for item in found["devices"]}
+    own, earlier = devices[watch.own.id], {item["device_id"]: item for item in before["devices"]}[watch.own.id]
+    assert earlier["group_counts"]["work"] == own["group_counts"]["work"] + 2
+    assert (earlier["group_counts"]["ci"], own["group_counts"]["ci"]) == (0, 2)
+    assert own["group_counts"]["stopped"] == earlier["group_counts"]["stopped"]
+    # the two running CI VMs carry work, as they did while listed as work: moved, not counted twice
+    assert own["active"] == earlier["active"]
+    assert (found["summary"]["active_vms"], found["summary"]["vms"]) == (
+        before["summary"]["active_vms"],
+        before["summary"]["vms"],
+    )
+    groups = found["summary"]["groups"]
+    assert (groups["ci"], groups["work"]) == (2, before["summary"]["groups"]["work"] - 2)
+    assert sum(groups.values()) == found["summary"]["vms"]
+    assert groups == {
+        group: sum(item["group_counts"][group] for item in found["devices"]) for group in fleet.GROUPS
+    }
+
+
 def test_the_paused_devices_are_counted(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
     """`summary.paused` counts every device closed for new sessions, online or not, before any cap; the device keeps
     its presence (`online`) and names its `pause`."""
@@ -439,9 +506,13 @@ def test_is_active_reads_the_group_the_state_and_the_freshness() -> None:
     assert not fleet.is_active(vm(kind="pool", group="pool", sessions=0))
     assert fleet.is_active(vm(kind="work", group="work", sessions=None))
     assert not fleet.is_active(vm(kind="work", group="work", sessions=None, state="starting"))
-    assert not fleet.is_active(vm(kind="ci", group="ci", sessions=None))
+    assert fleet.is_active(vm(kind="ci", group="ci", sessions=None))
+    assert not fleet.is_active(vm(kind="ci", group="ci", sessions=None, state="starting"))
+    assert not fleet.is_active(vm(kind="ci", group="stopped", sessions=None, state="stopped"))
+    assert not fleet.is_active(vm(kind="ci", group="ci", sessions=None, stale=True))
     work = vm(kind="work", group="work", sessions=None)
-    assert fleet.active_of([vm(sessions=3), work, vm(stale=True, sessions=5)]) == {"sessions": 3, "vms": 2}
+    ci = vm(kind="ci", group="ci", sessions=None)
+    assert fleet.active_of([vm(sessions=3), work, ci, vm(stale=True, sessions=5)]) == {"sessions": 3, "vms": 3}
     assert fleet.active_of([]) == {"sessions": 0, "vms": 0}
 
 

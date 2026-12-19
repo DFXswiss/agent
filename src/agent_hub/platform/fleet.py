@@ -38,8 +38,12 @@ the only text is the reason a platform operator wrote for the `pause` of a devic
     occupying sessions (`sessions`);
   - work VMs (KOR-29; the hub keeps no row, so every work VM sampled within the last `SESSION_GRACE`): kind `work`;
     the state of the newest sample; the size of that sample (`cpus`, the memory and disk limits); the session it
-    belongs to (`session_id`) with its org and workgroup; `sessions` null.
-  The kind `ci` is reserved for the CI VMs of 16-ci-runners.md, which no runner reports yet.
+    belongs to (`session_id`) with its org and workgroup; `sessions` null;
+  - CI VMs (16-ci-runners.md section 17): a work VM the hub knows as a CI VM (`CI_SQL`) is kind `ci` instead of `work`,
+    never both, with the same fields. The runner samples a CI VM as a work VM; its `runtime` items name it a CI VM
+    (`vm_kind` `ci`, every 5 s of the runner's meter), which the hub adds up in `hub.reservation_counter` as they
+    arrive and records in `hub.ci_vm` with the next rollup pass. Until its first `runtime` item has arrived, a new CI
+    VM is listed as `work`.
   Every VM carries its newest sample (`latest`; CPU, memory footprint, disk, network, runtime, with the figures of
   `agent_hub.monitoring.read.sample_json`), `stale`, `memory_share` (the footprint of that sample over the VM's
   `size.memory_bytes`, null without both or above 100 %) and its `group` (`GROUPS`): `broken`, `stopped` for a
@@ -49,10 +53,11 @@ the only text is the reason a platform operator wrote for the `pause` of a devic
   (`orgs_truncated: true` when cut).
 
 - `summary`: counted over the whole platform before any cap - the devices, those online, those paused (`paused`: a
-  `pause` is set, whatever the presence), the VMs (workgroup, pool and work VMs as listed above: the whole inventory),
-  the VMs whose fresh memory sample raised an alarm (`mem_alarms`, 08-monitoring.md section 1.1; a stale one counts no
-  more), and the active work by the rule of `active_of`: the active VMs (`active_vms`) and the occupying sessions of
-  the active agent VMs (`active_sessions`).
+  `pause` is set, whatever the presence), the VMs (workgroup, pool, work and CI VMs as listed above: the whole
+  inventory), the VMs whose fresh memory sample raised an alarm (`mem_alarms`, 08-monitoring.md section 1.1; a stale
+  one counts no more), the active work by the rule of `active_of`: the active VMs (`active_vms`) and the occupying
+  sessions of the active agent VMs (`active_sessions`), and `groups`, the VMs per group (`GROUPS`, the rule of
+  `group_of`), which add up to `vms`: each VM counts in exactly one group, a CI VM never under `work`.
 - `hardware_total` (function `hardware_total`): the hardware of the listed devices (after the cap, so it sums the rows
   the answer holds): `devices` the listed devices, `cpus` the sum of their logical CPUs (`capacity.cpus`) over the
   `cpus_devices` that reported a count above zero, `memory_total_mib` the sum of their installed RAM
@@ -61,9 +66,9 @@ the only text is the reason a platform operator wrote for the `pause` of a devic
 
 A VM is **active** (`is_active`) when its newest sample is fresh (`STALE_SECONDS`) and it is neither set aside
 (`broken`) nor stopping or stopped, and it carries work: an agent VM with at least one occupying session
-(`agent_hub.scheduler.load.OCCUPYING`), or a work VM whose newest sample is `running`. A pool VM carries no work. The
-count is what the devices run now as their samples show it; it is not the scheduler's occupancy, which also counts work
-reserved on a device before it has a VM.
+(`agent_hub.scheduler.load.OCCUPYING`), or a work or CI VM whose newest sample is `running`. A pool VM carries no work.
+The count is what the devices run now as their samples show it; it is not the scheduler's occupancy, which also counts
+work reserved on a device before it has a VM.
 
 Every read is bounded (ADR-086 section 2): the devices, each device's orgs, both VM reads and the orgs; the summary
 counts in the database.
@@ -100,11 +105,20 @@ ORGS_MAX = 3 * paging.CAP_LARGE
 MIB = 1024 * 1024
 GIB = 1024 * MIB
 BROKEN = "broken"
-KIND_ORDER = {"agent": 0, "pool": 1, "work": 2}
+KIND_ORDER = {"agent": 0, "pool": 1, "work": 2, "ci": 3}
 GROUPS = ("agent", "pool", "work", "ci", "stopped", BROKEN)
 """The groups of a device's VMs (`group_of`), in display order."""
 STOPPED = frozenset({"stopping", "stopped", "deleting"})
 """The VM states of the group `stopped`."""
+CI_SQL = (
+    "(EXISTS (SELECT 1 FROM hub.ci_vm c WHERE c.vm_id = {vm} AND c.session_id = {session})"
+    " OR EXISTS (SELECT 1 FROM hub.reservation_counter r WHERE r.session_id = {session} AND r.vm_id = {vm}"
+    " AND r.vm_kind = 'ci'))"
+)
+"""The work VM `{vm}` of the session `{session}` is a CI VM (module docstring): `hub.ci_vm` records it (by its primary
+key), or a `runtime` item named it `ci` (`hub.reservation_counter`, by the prefix of its primary key) before the next
+rollup pass records it. By the VM ID and its session, as `agent_hub.monitoring.rollup` decides it: a later work VM
+that drew the random ID of a former CI VM of another session stays a work VM."""
 
 
 def is_admin(connection: Connection, user: UUID, roles: tuple[str, ...] = ADMIN_ROLES) -> bool:
@@ -200,17 +214,20 @@ def group_of(vm: dict[str, Any]) -> str:
 
 
 RUNNING = "running"
-"""The state of a work VM's sample that carries work (`is_active`)."""
+"""The state of a work or CI VM's sample that carries work (`is_active`)."""
+WORKVM_KINDS = frozenset({"work", "ci"})
+"""The kinds the runner samples as work VMs (`entity_kind` `workvm`), which are also their groups while neither
+stopping nor stopped: their VMs carry work while their newest sample is `running` (`is_active`)."""
 
 
 def is_active(vm: dict[str, Any]) -> bool:
-    """The VM carries work now (module docstring): a fresh sample, its group `agent` with an occupying session or
-    `work` in the state `running`; a pool, stopped, broken or stale VM never."""
+    """The VM carries work now (module docstring): a fresh sample, its group `agent` with an occupying session, or
+    `work` or `ci` in the state `running`; a pool, stopped, broken or stale VM never."""
     if vm["stale"]:
         return False
     if vm["group"] == "agent":
         return int(vm["sessions"] or 0) > 0
-    return bool(vm["group"] == "work" and vm["state"] == RUNNING)
+    return bool(vm["group"] in WORKVM_KINDS and vm["state"] == RUNNING)
 
 
 def active_of(vms: Iterable[dict[str, Any]]) -> dict[str, int]:
@@ -220,7 +237,7 @@ def active_of(vms: Iterable[dict[str, Any]]) -> dict[str, int]:
     return {"sessions": sum(int(vm["sessions"] or 0) for vm in found if vm["kind"] == "agent"), "vms": len(found)}
 
 
-def _summary(connection: Connection, now: datetime, online_seconds: int) -> dict[str, int]:
+def _summary(connection: Connection, now: datetime, online_seconds: int) -> dict[str, Any]:
     """`summary` (module docstring): counted over the whole platform, before any cap."""
     found = connection.execute(
         "SELECT count(*), count(*) FILTER (WHERE p.disconnected_at IS NULL AND p.last_heartbeat_at > %s),"
@@ -229,25 +246,33 @@ def _summary(connection: Connection, now: datetime, online_seconds: int) -> dict
         " LEFT JOIN hub.device_presence p ON p.device_id = d.id WHERE d.state <> 'removed'",
         (online_after(now, online_seconds),),
     ).fetchone()
-    # every listed VM with its newest sample: `open` an agent VM that is not stopping or stopped, or a running work VM
-    # (`is_active` before the freshness and the state `broken` of the sample); `sessions` its occupying sessions
+    # every listed VM with its newest sample: `kind` its listed kind (`agent`, `pool`, `work`, `ci`), `open` an agent
+    # VM that is not stopping or stopped, or a running work or CI VM (`is_active` before the freshness and the state
+    # `broken` of the sample); `sessions` its occupying sessions; `grp` its group by the rule of `group_of`
     counted = connection.execute(
-        "WITH listed AS (SELECT 'vm' AS kind, v.id, v.wg_id IS NOT NULL AND v.state <> ALL(%(stopped)s) AS open,"
+        "WITH listed AS (SELECT 'vm' AS entity, v.id,"
+        " CASE WHEN v.wg_id IS NULL THEN 'pool' ELSE 'agent' END AS kind, v.state,"
+        " v.wg_id IS NOT NULL AND v.state <> ALL(%(stopped)s) AS open,"
         " (SELECT count(*) FROM hub.session s WHERE s.vm_id = v.id AND s.state = ANY(%(occupying)s)) AS sessions"
         " FROM hub.vm v JOIN hub.device d ON d.id = v.device_id"
         " WHERE v.state <> 'deleted' AND d.state <> 'removed' UNION ALL SELECT 'workvm', w.entity_id,"
-        " w.state = %(running)s, 0 FROM"
+        f" CASE WHEN {CI_SQL.format(vm='w.entity_id', session='w.session_id')} THEN 'ci' ELSE 'work' END,"
+        " w.state, w.state = %(running)s, 0 FROM"
         " (SELECT DISTINCT ON (entity_id) entity_id, device_id, session_id, state FROM hub.metric_sample"
         " WHERE entity_kind = 'workvm' AND ts > %(grace)s ORDER BY entity_id, ts DESC) w"
         " JOIN hub.session s ON s.id = w.session_id JOIN hub.device d ON d.id = w.device_id"
         " WHERE d.state <> 'removed'),"
-        " sampled AS (SELECT l.kind, l.sessions, n.ts >= %(fresh)s AS fresh, n.mem_alarms,"
+        " sampled AS (SELECT l.entity, l.sessions, n.ts >= %(fresh)s AS fresh, n.mem_alarms,"
         " coalesce(n.ts >= %(fresh)s AND l.open AND n.state IS DISTINCT FROM %(broken)s"
-        " AND (l.kind = 'workvm' OR l.sessions > 0), false) AS busy"
+        " AND (l.entity = 'workvm' OR l.sessions > 0), false) AS busy,"
+        " CASE WHEN l.entity = 'vm' AND n.state IS NOT DISTINCT FROM %(broken)s THEN %(broken)s"
+        " WHEN l.state = ANY(%(stopped)s) THEN 'stopped' ELSE l.kind END AS grp"
         " FROM listed l LEFT JOIN LATERAL (SELECT m.ts, m.mem_alarms, m.state FROM hub.metric_sample m"
-        " WHERE m.entity_kind = l.kind AND m.entity_id = l.id ORDER BY m.ts DESC LIMIT 1) n ON true)"
+        " WHERE m.entity_kind = l.entity AND m.entity_id = l.id ORDER BY m.ts DESC LIMIT 1) n ON true)"
         " SELECT count(*), count(*) FILTER (WHERE fresh AND cardinality(mem_alarms) > 0),"
-        " count(*) FILTER (WHERE busy), coalesce(sum(sessions) FILTER (WHERE busy AND kind = 'vm'), 0) FROM sampled",
+        " count(*) FILTER (WHERE busy), coalesce(sum(sessions) FILTER (WHERE busy AND entity = 'vm'), 0),"
+        + ", ".join(f"count(*) FILTER (WHERE grp = '{group}')" for group in GROUPS)
+        + " FROM sampled",
         {
             "stopped": sorted(STOPPED),
             "occupying": list(OCCUPYING),
@@ -268,6 +293,7 @@ def _summary(connection: Connection, now: datetime, online_seconds: int) -> dict
         "memory_alarms": int(counted[1]),
         "active_vms": int(counted[2]),
         "active_sessions": int(counted[3]),
+        "groups": {group: int(value) for group, value in zip(GROUPS, counted[4:], strict=True)},
     }
 
 
@@ -326,19 +352,20 @@ def _vms(connection: Connection, devices: list[str], now: datetime) -> tuple[lis
         )
     work = connection.execute(
         "SELECT w.entity_id, w.device_id, w.session_id, s.org_id, s.wg_id, w.state, w.cpus, w.mem_limit_bytes,"
-        " w.disk_limit_bytes FROM (SELECT DISTINCT ON (entity_id) entity_id, device_id, session_id, state, cpus,"
+        f" w.disk_limit_bytes, {CI_SQL.format(vm='w.entity_id', session='w.session_id')}"
+        " FROM (SELECT DISTINCT ON (entity_id) entity_id, device_id, session_id, state, cpus,"
         " mem_limit_bytes, disk_limit_bytes FROM hub.metric_sample WHERE entity_kind = 'workvm' AND ts > %s"
         " AND device_id = ANY(%s::uuid[]) ORDER BY entity_id, ts DESC) w JOIN hub.session s ON s.id = w.session_id"
         " JOIN hub.device d ON d.id = w.device_id ORDER BY d.enrolled_at DESC, d.id DESC, w.entity_id LIMIT %s",
         (now - SESSION_GRACE, devices, VMS_MAX + 1),
     ).fetchall()
     cut = cut or len(work) > VMS_MAX
-    for vm_id, device, session, org, wg, state, cpus, memory, disk in work[:VMS_MAX]:
+    for vm_id, device, session, org, wg, state, cpus, memory, disk, ci in work[:VMS_MAX]:
         found.append(
             {
                 "vm_id": vm_id,
                 "device_id": str(device),
-                "kind": "work",
+                "kind": "ci" if ci else "work",
                 "state": state,
                 "size": _size(cpus, memory, disk),
                 "org_id": str(org),
@@ -353,13 +380,13 @@ def _vms(connection: Connection, devices: list[str], now: datetime) -> tuple[lis
 def _with_samples(connection: Connection, vms: list[dict[str, Any]], now: datetime) -> list[dict[str, Any]]:
     """Each VM with its newest sample, `stale` and `broken`."""
     latest = {
-        **latest_samples(connection, "vm", (vm["vm_id"] for vm in vms if vm["kind"] != "work")),
-        **latest_samples(connection, "workvm", (vm["vm_id"] for vm in vms if vm["kind"] == "work")),
+        **latest_samples(connection, "vm", (vm["vm_id"] for vm in vms if vm["kind"] not in WORKVM_KINDS)),
+        **latest_samples(connection, "workvm", (vm["vm_id"] for vm in vms if vm["kind"] in WORKVM_KINDS)),
     }
     out = []
     for vm in vms:
         sample = latest.get(vm["vm_id"])
-        broken = vm["kind"] != "work" and sample is not None and sample["state"] == BROKEN
+        broken = vm["kind"] not in WORKVM_KINDS and sample is not None and sample["state"] == BROKEN
         out.append(
             {
                 **vm,
