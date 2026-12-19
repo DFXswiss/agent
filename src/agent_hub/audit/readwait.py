@@ -15,12 +15,16 @@ lock is free, each taking it only when a row waits (`_WAITING`, a read of the wa
 while the lock is free (the sweep's `audit.repeat` rows are appended the same way, `agent_hub.http.readlog`). The
 read log's final flush at a stop and a sweep with more waiting windows than the read log's bound run `chain_all` with
 `wait=True` instead: passes that go on until every row that waited when they began is appended (`upto`), so they end
-also while new reads keep waiting - background work, never a request (`agent_hub.http.readlog`). Such a pass never
-waits for the lock in a statement either: it tries again after a short pause of its thread (`pause`, `delays`), in a
-transaction of its own each time, so no statement of the read log waits for the lock (ADR-1191 sections 2 and 3), a
-writer of the chain that asks for the lock meanwhile gets it before the pass instead of queueing behind it, and the
-pass holds the lock only for one bounded batch. Because the rows are read after the lock is held, two processes never
-append the same row. A row stored by a process that stopped is appended by any other or the next one.
+also while new reads keep waiting - background work, never a request (`agent_hub.http.readlog`). Such a pass first
+tries the lock again after short pauses of its thread (`Attempts`), in a transaction of its own each time, so a writer
+of the chain that asks for the lock meanwhile gets it before the pass. A try alone can starve: PostgreSQL hands a
+released advisory lock straight to a transaction that waits for it, so while writers queue back to back no try ever
+finds it free. After `QUEUE_AFTER_MISSES` misses each attempt therefore takes its place in the queue for at most
+`QUEUE_LOCK_TIMEOUT_MS` (`lock`, a `lock_timeout` of the transaction; a statement far below 100 ms, ADR-1191 sections
+2 and 3) and tries again when that ends, so the pass gets its turn in the queue's order, and a writer that comes while
+it waits waits at most that long plus the pass's one bounded batch. Because the rows are read after the lock is held,
+two processes never append the same row. A row stored by a process that stopped is appended by any other or the next
+one.
 
 A pass reads only the rows whose action this release knows (`_READ_ACTIONS`), and checks each again before it appends
 it (`validate_row`, the check of every append). A row of an action this release does not know - stored by a newer
@@ -62,6 +66,17 @@ RETRY_FIRST_SECONDS = 0.002
 RETRY_MAX_SECONDS = 0.05
 """The pauses of a pass that must go on while another transaction holds the audit lock (`delays`): the first one,
 doubled after each miss up to the last. Each try is a `pg_try_advisory_xact_lock` that answers at once."""
+QUEUE_AFTER_MISSES = 8
+"""Misses of the lock (about 0.2 s of tries) after which each attempt waits in the lock's queue (`Attempts.queue`)."""
+QUEUE_LOCK_TIMEOUT_MS = 20
+"""The longest an attempt waits in the lock's queue (`lock`); then it ends with `LockNotAvailable` and tries again."""
+_QUEUE_TIMEOUT: LiteralString = "SET LOCAL lock_timeout = '20ms'"
+"""`QUEUE_LOCK_TIMEOUT_MS` as the statement that sets it for the transaction."""
+_DEFAULT_TIMEOUT: LiteralString = "SET LOCAL lock_timeout TO DEFAULT"
+_TRY: LiteralString = "SELECT pg_catalog.pg_try_advisory_xact_lock(%s)"
+_WAIT: LiteralString = "SELECT pg_catalog.pg_advisory_xact_lock(%s)"
+LockNotAvailable = psycopg.errors.LockNotAvailable
+"""What an attempt in the queue raises when its time there ended (`lock`); its transaction is rolled back."""
 _READ_ACTIONS = sorted(action for action in AUDIT_ACTIONS if action.startswith("read."))
 """The read actions this release knows: the only ones its passes read."""
 _skipped: set[int] = set()
@@ -183,32 +198,65 @@ def pause(seconds: float) -> None:
     time.sleep(seconds)
 
 
+class Attempts:
+    """The attempts of work that must get the audit lock (module docstring): `queue` once `QUEUE_AFTER_MISSES` tries
+    missed it, `missed` counts a miss and pauses."""
+
+    def __init__(self) -> None:
+        self.misses = 0
+        self._pauses = delays()
+
+    @property
+    def queue(self) -> bool:
+        return self.misses >= QUEUE_AFTER_MISSES
+
+    def missed(self) -> None:
+        self.misses += 1
+        pause(next(self._pauses))
+
+
+def lock(connection: Connection, *, queue: bool) -> bool:
+    """Take the audit lock in the caller's transaction: without `queue` only when it is free at once (False
+    otherwise); with `queue` by waiting at most `QUEUE_LOCK_TIMEOUT_MS` in its queue (`LockNotAvailable` when that
+    ends, which ends the transaction), the transaction's `lock_timeout` set back to its default afterwards."""
+    if not queue:
+        taken = connection.execute(_TRY, (AUDIT_LOCK,)).fetchone()
+        return taken is not None and taken[0] is True
+    connection.execute(_QUEUE_TIMEOUT)
+    connection.execute(_WAIT, (AUDIT_LOCK,))
+    connection.execute(_DEFAULT_TIMEOUT)
+    return True
+
+
 def chain(
     pool: ConnectionPool[Connection], *, wait: bool = False, batch: int = BATCH, upto: int = UNBOUNDED
 ) -> dict[int, int]:
     """One pass (module docstring) over the waiting rows up to the `id` `upto`: the `id` of every row it appended with
     its chain `seq`; empty when no such row this release can append waits, or, without `wait`, while another
-    transaction holds the audit lock (the rows wait for the next pass). With `wait` a pass that finds the lock held
-    tries again after a pause (`delays`, `pause`) in a new transaction, until the lock is free: no statement waits for
-    it."""
-    pauses = delays()
+    transaction holds the audit lock (the rows wait for the next pass). With `wait` an attempt that misses the lock is
+    followed by another in a new transaction (`Attempts`: tries after pauses, then bounded waits in the lock's queue)
+    until one gets it."""
+    attempts = Attempts()
     while True:
-        found = _pass(pool, batch=batch, upto=upto)
+        try:
+            found = _pass(pool, batch=batch, upto=upto, queue=wait and attempts.queue)
+        except LockNotAvailable:
+            found = None
         if found is not None:
             return found
         if not wait:
             return {}
-        pause(next(pauses))
+        attempts.missed()
 
 
-def _pass(pool: ConnectionPool[Connection], *, batch: int, upto: int) -> dict[int, int] | None:
-    """One try of a pass (`chain`): None, with nothing appended, while another transaction holds the audit lock."""
+def _pass(pool: ConnectionPool[Connection], *, batch: int, upto: int, queue: bool) -> dict[int, int] | None:
+    """One attempt of a pass (`chain`): None, with nothing appended, while another transaction holds the audit lock
+    (`lock` without `queue`); with `queue` it raises `LockNotAvailable` when its wait in the queue ended."""
     with transaction(pool) as connection:
         waiting = connection.execute(_WAITING, _params(batch, upto)).fetchone()
         if waiting is None or not waiting[0]:
             return {}
-        taken = connection.execute("SELECT pg_catalog.pg_try_advisory_xact_lock(%s)", (AUDIT_LOCK,)).fetchone()
-        if taken is None or taken[0] is not True:
+        if not lock(connection, queue=queue):
             return None
         # read after the lock is held: a row another process appended meanwhile is no longer open
         records = connection.execute(_OPEN, _params(batch, upto)).fetchall()

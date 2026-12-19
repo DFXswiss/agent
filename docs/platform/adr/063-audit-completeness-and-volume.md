@@ -181,12 +181,20 @@ The contracts change additively (`contracts/changes/KOR-40.md`).
   The final flush of a stop, a sweep with more waiting windows than `MAX_KEYS` and a sweep with more ended windows
   than `MAX_KEYS` go on until they got the lock, trying again after short pauses (2 ms doubled up to 50 ms) in new
   transactions, so a writer of the chain that asks for the lock meanwhile gets it before them.
+  A try alone can starve: PostgreSQL hands a released advisory lock straight to a transaction that waits for it, so
+  while writers queue for it back to back no try finds it free (Review 1 measured 0 of 102 tries in 5 s).
+  After 8 misses (about 0.2 s) each attempt therefore waits in the lock's queue, at most 20 ms (`lock_timeout` of its
+  transaction), and tries again when that ends: it gets its turn in the queue's order, no statement of it waits longer
+  than 20 ms, and a writer that comes while it waits waits at most that long plus one batch.
+  The windows that wait stay bounded as long as the queue lets an attempt through within 20 ms; a queue that stays
+  longer than that ahead of every attempt keeps them growing, and the writers in it are then over the bound
+  themselves.
   What holds as before: every row in the chain is appended under the lock, gapless and hash-linked; every repeat
   count is written once (a failed batch keeps its rows, a committed one is not written again); a stop writes the same
   repeats as before and names the same ones as lost (`unplaced`).
   Measured at the hub (`tests/platform/hub/pulls/routes/test_read_log_audit_lock_timing.py`, a chain of 2 million
-  rows): no statement of the read log over 11 ms with the lock held 250 ms, and every `PUT` beside the sweep within
-  15 ms.
+  rows): no statement of the read log over 30 ms with the lock held 250 ms, and every `PUT` beside the sweep within
+  20 ms.
 
 ### 4. Events: the session's own output is summarised by a job
 `event.append` stays one row per event for every kind except the high-volume session kinds `session.output`,
