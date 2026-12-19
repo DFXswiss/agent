@@ -39,15 +39,20 @@ from tests.platform.hub.contexts.support import Checkpoints
 
 @pytest.fixture(autouse=True)
 def handing_over() -> Iterator[None]:
+    """These tests run as production, the one environment that hands over (`policy.real_dfx`); the repositories are
+    fixtures of the test database and nothing reaches GitHub."""
+    policy.set_environment(policy.PRODUCTION)
     yield
     policy.set_hand_over(False)
+    policy.set_environment("local")
 
 
 def core_repo(checkpoints: Checkpoints, name: str = "dfxswiss/agent") -> None:
     """The link's core repository under the name of a repository of the executor's mandate: a first report that orders
     nothing (the guard pending) maps the link to it, then it is renamed."""
     assert decided(checkpoints, merge_item(facts(guard="pending")))[0]["reason"] == "guard"
-    policy.set_hand_over(True)  # after the hub's start, which sets it from its configuration
+    policy.set_environment(policy.PRODUCTION)  # after the hub's start, which sets both from its configuration
+    policy.set_hand_over(True)
     checkpoints.outbox.desk.execute(
         "UPDATE hub.core_repo SET full_name = %s WHERE full_name = 'invented-org/invented-core'", name
     )
@@ -145,6 +150,7 @@ def test_a_repository_outside_the_mandate_keeps_the_devices_way(
     checkpoints: Checkpoints,
 ) -> None:
     ready(checkpoints)
+    policy.set_environment(policy.PRODUCTION)
     policy.set_hand_over(True)  # the hub hands over, but not for a repository outside the mandate
     [found] = decided(checkpoints, merge_item(facts()))  # `invented-org/invented-core`: not one of the eight
     assert found["attempt"] is not None
@@ -550,7 +556,8 @@ def test_the_hand_over_waits_for_the_workgroups_kept_constraints(monkeypatch: py
     its executor while it keeps no workgroup constraints (the executor would refuse every request), so the device keeps
     carrying auto-merge out; once a check of the kept constraints is in place, it hands over; without the shared
     provider it never does."""
-    on = SimpleNamespace(features=Switches("dev", frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB})))
+    # production: outside it nothing is ever handed over (`tests/platform/hub/merging/test_prd_only.py`)
+    on = SimpleNamespace(features=Switches(policy.PRODUCTION, frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB})))
     with_tokens = SimpleNamespace(github_tokens=object())
     assert app._merging_started(with_tokens, cast(Any, on), run_jobs=False) is False
     assert policy.hands_over() is False
