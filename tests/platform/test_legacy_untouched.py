@@ -6,7 +6,8 @@ commit of the former agent-core repository (legacy `agent_core` and its files; p
 unification). Added, changed and removed files lie only in the platform areas; a legacy file of one origin is
 unchanged against its own base. The files both origins had are united: `pyproject.toml` (agent side: new sections,
 new keys in the extras, scripts and package-data tables, new dependencies after the existing ones; agent-core side:
-every dependency, script, package-data entry and test extra entry kept), `.gitignore` (agent lines first and
+every dependency, script, package-data entry (each of its patterns; the entry may ship more files) and test extra
+entry kept), `.gitignore` (agent lines first and
 unchanged, every agent-core line kept) and the files of `MERGED_FILES`, which carry the content of both and were
 reviewed with the unification; they may change but not disappear. The CI files the owner ordered changed on
 4 December (`ORDERED_CI_FILES`: the A38 guard installation without `pull_request_target`, `test.yml`,
@@ -391,13 +392,20 @@ def core_pyproject_problems(old: str, new: str) -> list[str]:
         dig(after, ("project",)).get("dependencies", [])
     )
     found += [f"pyproject.toml: agent-core dependency {name} missing" for name in sorted(missing)]
-    for table in (("project", "scripts"), ("tool", "setuptools", "package-data")):
-        new_table = dig(after, table)
-        found += [
-            f"pyproject.toml: agent-core {'.'.join(table)}.{key} changed"
-            for key, value in dig(before, table).items()
-            if new_table.get(key) != value
-        ]
+    scripts = dig(after, ("project", "scripts"))
+    found += [
+        f"pyproject.toml: agent-core project.scripts.{key} changed"
+        for key, value in dig(before, ("project", "scripts")).items()
+        if scripts.get(key) != value
+    ]
+    # every package-data entry of the legacy hub is kept: each of its patterns is still there, and a platform package
+    # of the same name may ship more files next to them (agent_hub's features.json, pulls/core_repos.json, ...)
+    package_data = dig(after, ("tool", "setuptools", "package-data"))
+    found += [
+        f"pyproject.toml: agent-core tool.setuptools.package-data.{key} changed"
+        for key, value in dig(before, ("tool", "setuptools", "package-data")).items()
+        if not set(value) <= set(package_data.get(key, []))
+    ]
     test_extra = dig(after, ("project", "optional-dependencies")).get("test", [])
     found += [
         f"pyproject.toml: agent-core test extra {entry} missing"
@@ -587,9 +595,9 @@ def test_repository_without_the_core_history_fails(repo: Path) -> None:
 
 def test_allowed_changes(repo: Path) -> None:
     (repo / "pyproject.toml").write_text(
-        UNITED_PYPROJECT.replace('dependencies = ["fastapi>=1"]', 'dependencies = ["fastapi>=1", "cbor2"]').replace(
-            'c = "c:main"\n', 'c = "c:main"\ny = "y:main"\n'
-        )
+        UNITED_PYPROJECT.replace('dependencies = ["fastapi>=1"]', 'dependencies = ["fastapi>=1", "cbor2"]')
+        .replace('c = "c:main"\n', 'c = "c:main"\ny = "y:main"\n')
+        .replace('c = ["static/*"]', 'c = ["static/*", "data.json"]')  # a legacy entry that ships more files
         + "[tool.ruff]\nline-length = 120\n"
     )
     (repo / ".gitignore").write_text("a\nb\nc\n")
@@ -627,6 +635,12 @@ def test_forbidden_changes(repo: Path) -> None:
         "pyproject.toml: agent-core tool.setuptools.package-data.c changed",
         "pyproject.toml: project.scripts.x changed",
     ]
+
+
+def test_a_legacy_package_data_entry_keeps_every_pattern(repo: Path) -> None:
+    """A legacy package-data entry may ship more files, never fewer: a pattern of agent-core that is gone is refused."""
+    (repo / "pyproject.toml").write_text(UNITED_PYPROJECT.replace('c = ["static/*"]', 'c = ["data.json"]'))
+    assert problems(repo, CORE) == ["pyproject.toml: agent-core tool.setuptools.package-data.c changed"]
 
 
 def test_dependencies_only_grow_at_the_end(repo: Path) -> None:
