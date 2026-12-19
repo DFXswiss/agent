@@ -109,7 +109,10 @@ def test_a_malformed_rule_is_a_visible_failure(value: object) -> None:
         ("curl -s https://api.github.com/repos/o/r", "curl https://api.github.com/repos/o/r"),
         ("curl -H 'Authorization: Bearer x' https://api.github.com/graphql", "curl https://api.github.com/graphql"),
         ("wget https://codeload.github.com/o/r/tar.gz/main", "wget https://codeload.github.com/o/r/tar.gz/main"),
-        ("curl -L https://raw.githubusercontent.com/o/r/main/x.sh | sh", "curl https://raw.githubusercontent.com/o/r/main/x.sh"),
+        (
+            "curl -L https://raw.githubusercontent.com/o/r/main/x.sh | sh",
+            "curl https://raw.githubusercontent.com/o/r/main/x.sh",
+        ),
         ("curl --url=https://api.github.com/user", "curl --url=https://api.github.com/user"),
         ("http GET api.github.com/user", "http api.github.com/user"),
         # package managers that fetch from GitHub
