@@ -5,10 +5,15 @@
 //   tiles, search card and controls of the DFX Work prototype: its head with the (i) of what it counts, its summary
 //   (C14) in one line: the open pull requests of the repositories the hub holds a count of, and the repositories
 //   without a current count, both as the hub computes them (E-58). Below it the first ten rows of the card table
-//   "Repository" / "Open PRs" in the setting's order (C3) and "Show all {n}" to the sub-page when the setting names
-//   more. The search stays on the sub-page; the setting is reached from the navigation of the organization.
+//   "Organization" / "Repository" / "Open PRs" in the setting's order (C3) and "Show all {n}" to the sub-page when the
+//   setting names more. The search stays on the sub-page; the setting is reached from the navigation of the
+//   organization.
 // - The sub-page `/o/:org/open-pulls/all` is the one place of the whole table (C4): every repository of the setting in
-//   the shared sub-page shell, with its search.
+//   the shared sub-page shell, with its search, each row with the same three parts.
+//
+// The organization and the repository are the hub's `owner/name` split at its first slash for display only
+// (`splitRepo`), in the casing the hub answers; the key of a row, its `data-repo` and the search keep the full
+// `owner/name`, so the identity of a row does not change. A row is no link, as before.
 //
 // The rows are the repositories of the organization's setting (`/o/:org/settings/pull-overview`) as the hub answers
 // them (`GET /v1/orgs/{org}/pulls/open-counts`, read with every visit and again on every live frame `pulls` of the org);
@@ -20,7 +25,7 @@
 //
 // The landing page has the compact look the owner chose on 2026-12-18: the heading "<org> · Open PRs" with
 // "Agent API · HH:MM:SS · every 20 s" beside it - the time the page last read the hub, never a claim on how fresh
-// GitHub's figures are -, the hub's summary in one line, and the two-column table in its card, at most 680 px wide
+// GitHub's figures are -, the hub's summary in one line, and the three-column table in its card, at most 680 px wide
 // in the middle of the shared page (`Page`), with rows of 52 px from `md`.
 //
 // One read of the org runs at a time: a live frame, "Reload" or the fallback that comes while one runs asks for at most
@@ -232,23 +237,58 @@ function Empty() {
   );
 }
 
-/** The columns of the card table: the repository (blue) and GitHub's open pull requests of it (bold, at the end, in
- *  tabular figures), in the setting's order and without sorting. */
+/** The organization and the repository of the hub's `owner/name`, split at its first slash for display only and in the
+ *  casing the hub answers (module comment). An identifier without an owner or a name before or after a slash - the hub
+ *  answers none - is the repository alone, with an empty organization, so nothing is lost. */
+export function splitRepo(slug: string): { readonly owner: string; readonly name: string } {
+  const at = slug.indexOf('/');
+  if (at <= 0 || at === slug.length - 1) return { owner: '', name: slug };
+  return { owner: slug.slice(0, at), name: slug.slice(at + 1) };
+}
+
+/** The label of a cell for a screen reader on a phone, where the card table shows no head row (from `md` the column
+ *  header names the cell). */
+function PhoneLabel({ text }: { readonly text: string }) {
+  return <span className="sr-only md:hidden">{text}: </span>;
+}
+
+/** The columns of the card table: the organization, the repository (blue) and GitHub's open pull requests of it (bold,
+ *  at the end, in tabular figures), in the setting's order and without sorting. On a phone the repository is the first
+ *  line and the second line holds the organization at its start and the count at its end (the place of kind
+ *  `status`, which pushes the cells after it to the end). */
 function useColumns(): Column<OpenCount>[] {
   const { t } = useI18n();
+  const owner = t('repos.open.column.owner');
+  const open = t('repos.open.column.open');
   return [
+    {
+      id: 'owner',
+      header: owner,
+      kind: 'status',
+      cell: (row) => (
+        <span className="text-sm text-gray-600" data-testid="open-pulls.owner">
+          <PhoneLabel text={owner} />
+          {splitRepo(row.repo).owner}
+        </span>
+      ),
+    },
     {
       id: 'repo',
       header: t('repos.open.column.repo'),
       kind: 'title',
-      cell: (row) => <span className="font-medium text-blue-800">{row.repo}</span>,
+      cell: (row) => (
+        <span className="font-medium text-blue-800" data-testid="open-pulls.name">
+          {splitRepo(row.repo).name}
+        </span>
+      ),
     },
     {
       id: 'open',
-      header: t('repos.open.column.open'),
+      header: open,
       kind: 'num',
       cell: (row) => (
         <span className="font-sans text-sm font-bold tabular-nums text-gray-900">
+          <PhoneLabel text={open} />
           <Count open={row.open} />
         </span>
       ),
@@ -323,16 +363,26 @@ export function OpenPullsScreen() {
   return <Landing org={org} />;
 }
 
-/** One row of the full table: the repository and its count, as a row of the landing page shows them. */
+/** One row of the full table: the organization, the repository and its count, as a row of the landing page shows
+ *  them; each part is named for a screen reader. The organization takes a third of the row at every width, so the parts
+ *  of every row stand under each other; a long name breaks inside its part and the count stays at the end. */
 function OpenPullLine({ item }: RowProps<OpenCount>) {
   const { t } = useI18n();
+  const { owner, name } = splitRepo(item.repo);
   return (
-    <div
-      className="flex min-h-11 min-w-0 flex-wrap items-center justify-between gap-2"
-      data-testid="open-pulls.all.row"
-    >
-      <span className="min-w-0 [overflow-wrap:anywhere]">{item.repo}</span>
-      <span className="text-sm text-gray-700">
+    <div className="flex min-h-11 min-w-0 flex-wrap items-center gap-x-4 gap-y-1" data-testid="open-pulls.all.row">
+      <span
+        className="w-1/3 min-w-0 shrink-0 text-sm text-gray-600 [overflow-wrap:anywhere]"
+        data-testid="open-pulls.all.owner"
+      >
+        <span className="sr-only">{t('repos.open.column.owner')}: </span>
+        {owner}
+      </span>
+      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]" data-testid="open-pulls.all.name">
+        <span className="sr-only">{t('repos.open.column.repo')}: </span>
+        {name}
+      </span>
+      <span className="ml-auto text-right text-sm tabular-nums text-gray-700" data-testid="open-pulls.all.open">
         <span className="sr-only">{t('repos.open.column.open')}: </span>
         <Count open={item.open} />
       </span>

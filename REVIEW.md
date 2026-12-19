@@ -433,6 +433,20 @@ Each of these is a defect of a change:
 - The change offers a smaller disk image or a binding to the session's device as the fix, or cites ADR-059 decision 11, the ADR-631 addendum of 2026-12-12 or ADR-1452's "required affinity" as a permanent exception.
 - The change closes a gap of ADR-1774 section 5 without the acceptance of its section 6.
 
+## Only the central synchronizer reads GitHub (E-93)
+
+This is a rule of the owner ([KONZEPT E-93](docs/platform/KONZEPT.md#e-93)): the Agent database is the sole authoritative source of GitHub data for the whole platform, and only the central background synchronizer reads GitHub.
+Each of these is a defect of a change:
+
+- The change adds a GitHub read anywhere but the central synchronizer: a direct, delegated, proxy, local, fallback, on-demand or operation-triggered read, also before, during or after a check, a final authorization, an execution, a retry or a verification.
+- The change lets the frontend, the CLI or another client take GitHub data from anything but the Agent API, or lets the Agent API answer from anything but the Agent database.
+- The change answers a missing, stale or inconsistent fact with a read instead of a synchronization blocker in the database.
+- The change lets a decision or an approval rest on anything but the one persisted decision of the pull request with its head, rule version and every blocker, or leaves open pull requests out of the periodic complete reassessment.
+- The change lets anything but a responsible central executor write to GitHub, lets the merge executor send more than the approved merge command for the exact checked head, or lets it confirm success by a read.
+- The change cites an older text (ADR-695 section 3, ADR-1660, ADR-1316 D-7) as a permission for a read, or adds an exception the owner did not decide.
+
+Not a defect of a change: the gaps listed in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen) that the change leaves as they are.
+
 ## No work below the minimum runner version (E-89)
 
 This is a rule of the owner ([KONZEPT E-89](docs/platform/KONZEPT.md#e-89), [ADR-1299](docs/platform/adr/1299-no-work-for-a-device-below-the-minimum-runner-version.md)): a device whose running runner is below the runner version the hub release expects gets no work from the hub.
