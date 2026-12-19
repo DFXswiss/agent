@@ -15,6 +15,9 @@ below and the `person` row of [Without a person](#without-a-person) are such exc
 defect.
 The known open ones are listed in [KONZEPT part D](KONZEPT.md#d-offen).
 
+Rule [E-91](KONZEPT.md#e-91) (2026-12-19, [ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md)) adds a second parity next to this one: for the same user, a locally connected agent, whatever program runs it, and the hosted orchestrator have the same platform actions, capabilities, scope, approval requirements and results.
+A row below that keeps a step from the hosted orchestrator alone (for example `telegram-unlink` and `telegram-disconnect`) describes a gap of ADR-1750 section 4, not an exception.
+
 The two tables are data for one test, `tests/platform/test_agent_parity.py`, which reads the three sources of this
 checkout: the web client (`web/src`), the hub's registered routes (`agent_hub`, with their authentication class) and
 the argparse tree of the tool.
