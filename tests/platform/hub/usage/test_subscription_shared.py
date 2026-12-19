@@ -15,8 +15,9 @@ from uuid import UUID
 import pytest
 
 from agent_hub.crypto.encoding import b64u_encode, format_time
+from agent_hub.monitoring.rollup import bucket_start
 from agent_hub.orgs import rights
-from agent_hub.subscriptions import history, store, usage
+from agent_hub.subscriptions import history, jobs, store, usage
 from tests.platform.hub.models.test_subscription_summary import _record as sealed_record
 from tests.platform.hub.orgs.support import Actor, PlatformLog, insert_platform_entries, new_id
 from tests.platform.hub.usage.support import Meter, window
@@ -493,7 +494,10 @@ def test_the_summary_counts_the_shared_subscriptions(meter: Meter) -> None:
     hidden = _record(meter, reader, primary=False)  # measure only: not the caller's to use
     assert _reading(meter, reader, shared, window("five_hour", 30, meter.time(3600))) == ("ok", None)
     assert _reading(meter, reader, hidden, window("five_hour", 50, meter.time(3600))) == ("ok", None)
-    query = {"since": meter.time(-3600), "until": meter.time(60), "step": "300"}
+    query = {"range": "1h"}
+    # the first read asks for the course, the job computes it (`subscriptions.courses`), the next read gives it
+    assert writer.browser.get("/v1/me/subscriptions/summary", params=query).status_code == 200
+    assert jobs.courses(meter.hub) == 1
     response = writer.browser.get("/v1/me/subscriptions/summary", params=query)
     assert response.status_code == 200, response.text
     general = response.json()["general"]
@@ -517,10 +521,11 @@ def test_the_summary_counts_the_shared_subscriptions(meter: Meter) -> None:
     assert reader.id not in response.text
     assert "device_id" not in response.text
     # the newest sample before a span counts as well
-    later = history.checked(meter.time(600), meter.time(1200), "300", meter.hub.clock())
+    start = bucket_start(meter.hub.clock()) + timedelta(minutes=10)
+    later = history.checked(format_time(start), format_time(start + timedelta(minutes=10)), "300", meter.hub.clock())
     with meter.hub.pool.connection() as connection:
-        assert len(history.shared_rows(connection, [UUID(shared)], later)) == 1
-        assert history.shared_rows(connection, [UUID(hidden)], later)[0][0] == UUID(hidden)
+        assert len(history.record_rows(connection, "shared", UUID(shared), UUID(writer.id), later)) == 1
+        assert history.record_rows(connection, "shared", UUID(hidden), UUID(writer.id), later)[0][0] == UUID(hidden)
     # the owner reads the same record among the own ones
     owned = reader.browser.get("/v1/me/subscriptions/summary").json()["general"]["subscriptions"]
     assert [row["source"] for row in owned if row["key"] == shared] == ["record"]

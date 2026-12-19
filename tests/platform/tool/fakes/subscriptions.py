@@ -90,13 +90,18 @@ class Subscriptions:
     limits_queries: list[tuple[str, dict[str, str]]] = field(default_factory=list)
 
 
+RANGE_STEPS = {"1h": 300, "5h": 300, "24h": 300, "7d": 1800, "30d": 7200, "90d": 21600}
+"""The step of each range of the page (`agent_hub.subscriptions.course.RANGES`)."""
+
+
 def empty_variant(query: dict[str, str]) -> Json:
-    """A variant of the answer of the real hub for a user without any subscription (the course only with a span)."""
+    """A variant of the answer of the real hub for a user without any subscription (the course only with a range: the
+    stored one, without a line)."""
     preview = {"from": now_ms_text(), "to": now_ms_text(), "x": [now_ms_text(), now_ms_text()], "lines": []}
     course = (
         None
-        if "since" not in query
-        else {"since": query["since"], "until": query["until"], "step": int(query["step"]), "x": [], "lines": []}
+        if "range" not in query
+        else {"since": now_ms_text(), "until": now_ms_text(), "step": RANGE_STEPS[query["range"]], "x": [], "lines": []}
     )
     return {
         "subscriptions": [],
@@ -256,8 +261,21 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
     def summary(request: Request, body: Any) -> tuple[int, Any]:
         query = dict(request.query)
         found.summary_queries.append(query)
-        empty = {"at": now_ms_text(), "general": empty_variant(query), "fable": empty_variant(query)}
-        return 200, found.summary if found.summary is not None else empty
+        if found.summary is None:
+            # a user without any subscription: the hub's course of the range is empty, and stored at its first read
+            course = (
+                None if "range" not in query else {"range": query["range"], "as_of": now_ms_text(), "current": True}
+            )
+            return 200, {
+                "at": now_ms_text(),
+                "course": course,
+                "general": empty_variant(query),
+                "fable": empty_variant(query),
+            }
+        # the answer as it is, its course's status named for the range asked for (the hub's stored course of it)
+        if "range" in query and isinstance(found.summary.get("course"), dict):
+            return 200, {**found.summary, "course": {**found.summary["course"], "range": query["range"]}}
+        return 200, found.summary
 
     def hours(request: Request, body: Any) -> tuple[int, Any]:
         query = dict(request.query)

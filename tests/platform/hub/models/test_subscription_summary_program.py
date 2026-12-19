@@ -32,7 +32,7 @@ from agent_hub.crypto.encoding import b64u_decode, canonical, format_time
 from agent_hub.models import limits
 from agent_hub.monitoring.rollup import bucket_start
 from agent_hub.scheduler import settings
-from agent_hub.subscriptions import history, verdict
+from agent_hub.subscriptions import history, jobs, verdict
 from agent_hub.subscriptions import routes as subscription_routes
 from agent_hub.subscriptions.shared import SHARED_ANSWER
 from agent_hub.subscriptions.store import FAMILY_KINDS
@@ -254,10 +254,13 @@ def test_the_course_line_of_the_second_program_carries_its_figure_from_its_own_s
     assert samples == [(PRIMARY, 1), (PROGRAM, 1)]
     [(state,)] = keys.rows("SELECT state FROM hub.subscription_sample WHERE credential_id = %s", PROGRAM)
     assert state["usable"] is True
-    since = bucket_start(keys.hub.clock()) - timedelta(hours=1)
-    query = {"since": format_time(since), "until": format_time(since + timedelta(hours=1, minutes=30)), "step": "1800"}
+    query = {"range": "1h"}
+    # the first read asks for the course, the job computes it, the next read gives it
+    assert writer.browser.get("/v1/me/subscriptions/summary", params=query).status_code == 200
+    assert jobs.courses(keys.hub) == 1
     response = writer.browser.get("/v1/me/subscriptions/summary", params=query)
     assert response.status_code == 200, response.text
+    assert response.json()["course"]["current"] is True
     for variant in ("general", "fable"):
         lines = {line["provider"]: line["values"] for line in response.json()[variant]["history"]["lines"]}
         assert set(lines) == {"claude", FAMILY}
@@ -268,22 +271,28 @@ def test_the_course_line_of_the_second_program_carries_its_figure_from_its_own_s
         assert first == pytest.approx([90 * 70 / 100] * len(first))
 
 
-def test_the_sample_before_the_span_of_the_second_program_is_read_only_with_the_families(keys: Keys) -> None:
-    """`history.own_rows` gives each record's newest sample before the span: the first program's records always, the
-    second program's login only with `families` (the switch `multi_agent` on); the samples in the span are the same
-    either way."""
+def test_the_sample_before_the_span_of_the_second_program_is_read_only_for_its_row(keys: Keys) -> None:
+    """`history.record_rows` gives a record's newest sample before the span only for the source of its row: the first
+    program's record as `record`, the second program's login as `program` (a row only while the switch `multi_agent`
+    is on), never the login as a record of the first program or of another owner."""
     writer = keys.bill.meter.scene.writer
     _scene(keys)
     keys.hub.clock.advance(3600)
     since = bucket_start(keys.hub.clock())
     span = history.checked(format_time(since), format_time(since + timedelta(minutes=30)), "300", keys.hub.clock())
+    user = UUID(writer.id)
     with keys.hub.pool.connection() as connection:
-        without = history.own_rows(connection, UUID(writer.id), span)
-        both = history.own_rows(connection, UUID(writer.id), span, families=True)
-    # both samples lie before the span: one row each, the family's login only with `families`
-    assert [str(row[0]) for row in without] == [PRIMARY]
-    assert sorted(str(row[0]) for row in both) == sorted([PRIMARY, PROGRAM])
-    assert [row for row in both if str(row[0]) == PRIMARY] == without
+
+        def rows(source: str, record: str) -> list[str]:
+            return [str(row[0]) for row in history.record_rows(connection, source, UUID(record), user, span)]
+
+        # both samples lie before the span: one row each, for the source of its row
+        assert rows("record", PRIMARY) == [PRIMARY]
+        assert rows("program", PROGRAM) == [PROGRAM]
+        assert (rows("record", PROGRAM), rows("shared", PROGRAM), rows("program", PRIMARY)) == ([], [], [])
+        # another owner's own records are no records of the caller
+        stranger = UUID(keys.bill.meter.scene.stranger.id)
+        assert history.record_rows(connection, "record", UUID(PRIMARY), stranger, span) == []
 
 
 def test_a_record_of_the_second_program_that_does_not_verify_is_in_no_figure_and_never_usable(keys: Keys) -> None:

@@ -32,6 +32,42 @@
       ],
       "additionalProperties": false
     },
+    "course": {
+      "description": "SUB-COURSE (ADR-091 section 3c as amended 2026-12-19): the status of the course of the range asked for (`range`, or the range an older client's span names), once for both variants: `as_of` the hub's time the stored course was computed at (null: none stored yet - the hub computes it outside the request, and the `history` of each variant is null until then), `current` whether it is the course of the window that holds the hub's now and of the rows of this answer (false: the read asked the hub for a new one, which a later read gives); null without a course asked for; an older hub sends none",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "range": {
+              "type": "string",
+              "enum": ["1h", "5h", "24h", "7d", "30d", "90d"]
+            },
+            "as_of": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "current": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "range",
+            "as_of",
+            "current"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "general": {
       "description": "Null only when the request asked for `variant=fable` (SUB-VARIANT).",
       "anyOf": [
@@ -699,7 +735,7 @@
           "anyOf": [
             {
               "type": "object",
-              "description": "per line its total at the end of each step of the span (now for the step that holds now), `x` the start of each step; null for a step in which no subscription of the line was measured in the step or at most 30 minutes before its end, and for a step that starts after the hub's now",
+              "description": "the stored course of the range (SUB-COURSE, `course` names its time and whether it is current; null while none is stored): per line its total at the end of each step of its window (the time it was computed at for the step that holds that time), `x` the start of each step, the first one the lead step before the range; null for a step in which no subscription of the line was measured in the step or at most 30 minutes before its end, and for a step that starts after the time it was computed at",
               "properties": {
                 "since": {
                   "$ref": "../common.json#/$defs/time"

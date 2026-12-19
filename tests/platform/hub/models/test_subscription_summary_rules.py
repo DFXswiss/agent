@@ -19,6 +19,7 @@ import pytest
 from agent_hub.credentials.records import MAX_SUBSCRIPTIONS
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.errors import HubError
+from agent_hub.subscriptions import course as courses
 from agent_hub.subscriptions import history, summary
 from agent_hub.subscriptions.summary import (
     FULLEST,
@@ -92,22 +93,28 @@ def entry(label: str, state: str = "usable", **fields: Any) -> dict[str, Any]:
 # --- the query ---
 
 
-def test_the_query_brings_the_names_and_the_span_and_no_verdict_of_the_client() -> None:
+def test_the_query_brings_the_names_and_the_range_and_no_verdict_of_the_client() -> None:
     now = parse_time("2026-11-21T12:00:00.000Z")
     # `skip` and `unloaded` of older clients are not read (owner rule 2026-12-10): not even checked
     found = summary.checked(
         {"skip": "not-an-id", "unloaded": OTHER, "names": f"{ID}:{'a' * 16},{OTHER}:{'b' * 16}", "since": None}, now
     )
-    assert (found.names, found.span) == ({ID: "a" * 16, OTHER: "b" * 16}, None)
+    assert (found.names, found.range) == ({ID: "a" * 16, OTHER: "b" * 16}, None)
     assert not hasattr(found, "skip")
     assert not hasattr(found, "unloaded")
     empty = summary.checked({"skip": "", "names": None}, now)
     assert empty.names == {}
-    span = summary.checked({"since": "2026-11-21T11:00:00.000Z", "step": "300"}, now).span
-    assert span is not None
-    assert (span.since, span.until, span.step) == (now - timedelta(hours=1), now, 300)
-    # the chart's preview as long as its range (`ahead`, seconds), only with a span
+    for name in ("1h", "5h", "24h", "7d", "30d", "90d"):
+        assert summary.checked({"range": name}, now).range == courses.RANGES[name]
+    # a client of an older release asks with the span of a range, with or without its lead step (`course.matching`)
+    assert summary.checked({"since": "2026-11-21T11:00:00.000Z", "step": "300"}, now).range == courses.RANGES["1h"]
+    lead = {"since": "2026-11-21T10:55:00.000Z", "until": "2026-11-21T12:00:00.000Z", "step": "300"}
+    assert summary.checked(lead, now).range == courses.RANGES["1h"]
+    days = {"since": "2026-08-23T06:00:00.000Z", "until": "2026-11-21T12:00:00.000Z", "step": "21600"}
+    assert summary.checked(days, now).range == courses.RANGES["90d"]
+    # the chart's preview as long as its range (`ahead`, seconds), only with a range
     assert empty.ahead is None
+    assert summary.checked({"range": "1h", "ahead": "3600"}, now).ahead == 3_600_000
     ahead = summary.checked({"since": "2026-11-21T11:00:00.000Z", "step": "300", "ahead": "3600"}, now).ahead
     assert ahead == 3_600_000
 
@@ -125,6 +132,12 @@ def test_the_query_brings_the_names_and_the_span_and_no_verdict_of_the_client() 
         ({"ahead": "3600"}, "/ahead"),
         ({"since": "2026-11-21T11:00:00.000Z", "step": "300", "ahead": "0"}, "/ahead"),
         ({"since": "2026-11-21T11:00:00.000Z", "step": "300", "ahead": str(92 * 86_400 + 1)}, "/ahead"),
+        # the ranges of the page only (`course.RANGES`), and a span of an older client only as one of them
+        ({"range": "2h"}, "/range"),
+        ({"range": ""}, "/range"),
+        ({"range": "1h", "since": "2026-11-21T11:00:00.000Z", "step": "300"}, "/range"),
+        ({"since": "2026-11-21T10:00:00.000Z", "step": "300"}, "/step"),
+        ({"since": "2026-11-21T11:00:00.000Z", "step": "600"}, "/step"),
         # SUB-VARIANT: only `general` or `fable`
         ({"variant": "both"}, "/variant"),
         ({"variant": ""}, "/variant"),
@@ -743,18 +756,9 @@ def test_the_course_of_200_subscriptions_over_90_days_takes_little_time() -> Non
         for item in rows
     }
     now = summary.EPOCH + timedelta(milliseconds=NOW)
-    query = summary.checked(
-        {
-            "since": summary.when(since - step * 1000) or "",
-            "until": summary.when(NOW) or "",
-            "step": str(step),
-            "ahead": str(90 * 86_400),
-        },
-        now,
-    )
-    assert query.span is not None
+    span = history.checked(summary.when(since - step * 1000) or "", summary.when(NOW), str(step), now)
     started = time.perf_counter()
-    found = summary.course_charts(Course(records, {}), rows, summary.lines_of(rows, NOW), query.span, NOW)
+    found = summary.course_charts(Course(records, {}), rows, summary.lines_of(rows, NOW), span, NOW)
     elapsed = time.perf_counter() - started
     assert len(found[False]["x"]) == len(found[True]["x"]) == 361
     # about 1 s here; it took 2.2-2.7 s before the figures were kept per row (the bound leaves room for a slow runner)
@@ -793,8 +797,7 @@ def test_the_course_from_the_database_rows_is_the_one_from_the_samples() -> None
     database = _database_rows(rows, since, step * 1000, 30, 5)
     files = [[("seat-a", summary.EPOCH + timedelta(milliseconds=since + H), entry("seat-a"))]]
     now = summary.EPOCH + timedelta(milliseconds=NOW)
-    query = summary.checked({"since": summary.when(since) or "", "step": str(step)}, now)
-    assert query.span is not None
+    span = history.checked(summary.when(since) or "", None, str(step), now)
     # the samples as the hub built them before, inside the read: each time formatted and parsed again
     records: dict[str, list[RecordSample]] = {}
     for record, at, reading, state, fable in database:
@@ -809,18 +812,32 @@ def test_the_course_from_the_database_rows_is_the_one_from_the_samples() -> None
             summary._usage(fable, fable=True),
         )
         records.setdefault(record, []).append(sample)
-    per_org = [history.operator_grouped(found, query.span.until) for found in files]
-    course = Course(records, summary._file_samples(per_org, summary.ms_of(query.span.since), step * 1000))
-    from_rows = summary.compute(summary.Inputs(rows, database, files), query, now)
-    charts = summary.course_charts(course, rows, summary.lines_of(rows, NOW), query.span, NOW)
-    assert (from_rows["general"]["history"], from_rows["fable"]["history"]) == (charts[False], charts[True])
-    assert any(value is not None for value in from_rows["general"]["history"]["lines"][0]["values"])
-    # without the rows of a course: none, as without a span
-    assert summary.compute(summary.Inputs(rows), query, now)["general"]["history"] is None
+    per_org = [history.operator_grouped(found, span.until) for found in files]
+    course = Course(records, summary._file_samples(per_org, summary.ms_of(span.since), step * 1000))
+    from_rows = summary.course_charts_of(rows, database, files, span, now)
+    charts = summary.course_charts(course, rows, summary.lines_of(rows, NOW), span, NOW)
+    assert from_rows == charts
+    assert any(value is not None for value in from_rows[False]["lines"][0]["values"])
+    # the answer gives the stored course as it is, with its status; without a range none
+    stored = courses.Stored(span.since, span.until, step, now, "0" * 64, from_rows[False], from_rows[True])
+    query = summary.checked({"range": "24h"}, now)
+    status = courses.Status(courses.RANGES["24h"], stored, True)
+    answer = summary.compute(summary.Inputs(rows, status), query, now)
+    assert (answer["general"]["history"], answer["fable"]["history"]) == (charts[False], charts[True])
+    assert answer["course"] == {"range": "24h", "as_of": summary.when(NOW), "current": True}
+    pending = summary.compute(summary.Inputs(rows, courses.Status(courses.RANGES["24h"], None, False)), query, now)
+    assert (pending["general"]["history"], pending["course"]) == (
+        None,
+        {"range": "24h", "as_of": None, "current": False},
+    )
+    plain = summary.compute(summary.Inputs(rows), summary.checked({}, now), now)
+    assert (plain["general"]["history"], plain["course"]) == (None, None)
 
 
-@pytest.mark.timing  # it bounds a whole read of 200 subscriptions over 90 days from the database's rows
-def test_the_summary_of_200_subscriptions_over_90_days_from_the_database_rows_takes_little_time() -> None:
+@pytest.mark.timing  # it bounds the job's course of 200 subscriptions over 90 days from the database's rows
+def test_the_course_of_200_subscriptions_over_90_days_from_the_database_rows_takes_little_time() -> None:
+    """The job `subscriptions.courses` computes it outside every request and transaction (ADR-091 section 3c as amended
+    2026-12-19); the bound keeps the job's pass short, it is no bound of a request (ADR-1191 section 9)."""
     rows = [row(f"0193002d-0000-7000-8000-{index:012d}") for index in range(MAX_SUBSCRIPTIONS)]
     step = 21_600
     since = NOW - 361 * step * 1000
@@ -831,11 +848,11 @@ def test_the_summary_of_200_subscriptions_over_90_days_from_the_database_rows_ta
             reading, state = _stored(at, 40, at + 5 * H)
             database.append((item.key, summary.EPOCH + timedelta(milliseconds=at), reading, state, state))
     now = summary.EPOCH + timedelta(milliseconds=NOW)
-    query = summary.checked({"since": summary.when(since) or "", "step": str(step), "ahead": str(90 * 86_400)}, now)
+    span = history.checked(summary.when(since) or "", None, str(step), now)
     started = time.perf_counter()
-    found = summary.compute(summary.Inputs(rows, database, []), query, now)
+    found = summary.course_charts_of(rows, database, [], span, now)
     elapsed = time.perf_counter() - started
-    assert len(found["general"]["history"]["x"]) == 361
+    assert len(found[False]["x"]) == len(found[True]["x"]) == 361
     assert elapsed < 2.5
 
 

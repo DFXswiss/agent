@@ -668,6 +668,15 @@ EXCLUDED: Mapping[str, str] = {
         " hub.audit: no org's data; the job's first step writes its row (no row: nothing verified yet), so a restored"
         " hub verifies its restored chain again from the start"
     ),
+    "subscription_course": (
+        'the stored course of the chart "net free" (migration 20261219054002_subscription_course), derived from the'
+        " exported samples (subscription_sample, operator_sample): a restored hub computes it again at the first read"
+        " of a range (job subscriptions.courses), and until then the page shows no course"
+    ),
+    "subscription_course_ask": (
+        "the asks of reads for the stored course (migration 20261219054002_subscription_course): passing, a read of the"
+        " restored hub asks again"
+    ),
     "prompt_route_start": (
         "the starts of the prompt routing (migration 20261215234412_prompt_route_start), derived from the sessions,"
         " transitions, audit rows and prompt events of the restored tasks: a restored hub stores them again (the job"

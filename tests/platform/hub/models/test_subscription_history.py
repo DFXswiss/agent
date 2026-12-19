@@ -1,9 +1,9 @@
 """U-HUB-subscriptions (history, SUB-HISTORY, ADR-091 section 3c): the samples of the course of "net free" - kept from
 the `quota` items of a further subscription and of the owner's primary record and from the `operator_quota` snapshots
 of a platform device, one per subscription and 5-minute bucket (the newest measurement wins) -, their retention of 90
-days (job `subscriptions.prune_history`) and the samples of a span (`own_rows`: the caller's own records;
-`operator_rows` with `operator_grouped`: the token files of an organization's devices), which the course of `GET
-/v1/me/subscriptions/summary` reads (`test_subscription_summary.py`)."""
+days (job `subscriptions.prune_history`) and the samples of a span (`record_rows`: one record; `label_rows` with
+`operator_grouped`: one token file of an organization's devices), which the course of `GET
+/v1/me/subscriptions/summary` reads (`test_subscription_summary.py`, `test_subscription_course.py`)."""
 
 from __future__ import annotations
 
@@ -65,10 +65,17 @@ def _query(query: dict[str, str], now: Any) -> history.Query:
 
 
 def _own(meter: Meter, owner: Actor, query: dict[str, str]) -> dict[str, list[dict[str, Any]]]:
-    """The rows `history.own_rows` gives the owner (the course of `GET /v1/me/subscriptions/summary` builds its samples
-    from them), per record in their order: `{record: [{at, reading, state, fable_state}]}`."""
+    """The rows `history.record_rows` gives of each of the owner's records of the first program (the course of `GET
+    /v1/me/subscriptions/summary` builds its samples from them), per record in their order: `{record: [{at, reading,
+    state, fable_state}]}`."""
+    span = _query(query, meter.hub.clock())
+    records = meter.rows(
+        "SELECT id FROM hub.credential WHERE owner_id = %s AND kind = 'claude_subscription' ORDER BY id", owner.id
+    )
+    rows: list[Any] = []
     with meter.hub.pool.connection() as connection:
-        rows = history.own_rows(connection, UUID(owner.id), _query(query, meter.hub.clock()))
+        for (record,) in records:
+            rows += history.record_rows(connection, "record", UUID(str(record)), UUID(owner.id), span)
     found: dict[str, list[dict[str, Any]]] = {}
     for record, at, reading, state, fable in rows:
         sample = {"at": format_time(at), "reading": reading, "state": state, "fable_state": fable}
@@ -78,10 +85,12 @@ def _own(meter: Meter, owner: Actor, query: dict[str, str]) -> dict[str, list[di
 
 def _files(keys: Keys, query: dict[str, str]) -> list[dict[str, Any]]:
     """The token-file samples of the organization of the scene as the summary's course reads them: the rows of
-    `history.operator_rows`, grouped per label by `history.operator_grouped`."""
+    `history.label_rows` of each label of `history.labels`, grouped per label by `history.operator_grouped`."""
     span = _query(query, keys.hub.clock())
+    rows: list[Any] = []
     with keys.hub.pool.connection() as connection:
-        rows = history.operator_rows(connection, UUID(keys.org), span)
+        for label in history.labels(connection, UUID(keys.org)):
+            rows += history.label_rows(connection, UUID(keys.org), label, span)
     return history.operator_grouped(rows, span.until)
 
 
@@ -328,7 +337,7 @@ def test_samples_older_than_the_retention_are_pruned(keys: Keys) -> None:
     for fetched in (old, kept):
         _reading(meter, writer, record, fetched, window("seven_day", 5))
         _snapshot(keys, fetched, _subscription("seat-a", "usable", fetched_at=fetched))
-    assert [job.name for job in jobs.JOBS] == ["subscriptions.prune_history"]
+    assert [job.name for job in jobs.JOBS] == ["subscriptions.prune_history", "subscriptions.courses"]
     assert jobs.JOBS[0].interval_seconds == history.SAMPLE_SECONDS
     assert jobs.prune_history(keys.hub) == 2
     assert [row[1] for row in _samples(meter, record)] == [parse_time(kept)]

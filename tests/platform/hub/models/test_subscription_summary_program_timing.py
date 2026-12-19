@@ -4,10 +4,11 @@ at a volume like production's - `GET /v1/me/subscriptions/summary` (without a co
 caller's own subscription login of the second agent program while `multi_agent` is on
 (`agent_hub.subscriptions.summary.program_rows`) - and so do that read's own statements (`store.family_records`, one
 joined read of the records and their readings, the hub's verdict of the record, `verdict.verdicts`, and `program_rows`
-with that verdict and the limits of the family's key). Also the course's read of the caller's samples
-(`history.own_rows`, which now reads the samples of both programs' kinds) and the device's push of a reading of the
-second program's login (`POST /v1/device/outbox`, `quota` with `family`, with windows and `unavailable`), which with
-this change keeps a sample of it (`history.record_family_reading`, timed on its own as well).
+with that verdict and the limits of the family's key). Also the job's read of the samples of each of the caller's
+records of both programs (`history.record_rows`, since the course is computed by the job `subscriptions.courses`
+and the route reads the stored course, ADR-091 section 3c as amended 2026-12-19) and the device's push of a reading
+of the second program's login (`POST /v1/device/outbox`, `quota` with `family`, with windows and `unavailable`),
+which with this change keeps a sample of it (`history.record_family_reading`, timed on its own as well).
 
 The volume is the one of `test_program_limits_timing.volume` (many sessions of many owners, most of them ended, a long
 log of decisions, limits and observations, the history under the writer's keys of both programs) plus stored records of
@@ -46,7 +47,8 @@ from agent_hub.models import limits
 from agent_hub.monitoring.rollup import bucket_start
 from agent_hub.orgs.logs import platform_state
 from agent_hub.scheduler import settings
-from agent_hub.subscriptions import history, store, summary
+from agent_hub.subscriptions import course as course_store
+from agent_hub.subscriptions import history, jobs, store, summary
 from agent_hub.subscriptions import verdict as verdict_rule
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.models.support import Keys
@@ -179,46 +181,44 @@ def test_the_summary_with_the_second_programs_subscription_answers_within_100_ms
     # the seed's checkpoints and autovacuum before the first timed call
     quiet(migrated_db, *SEEDED, "hub.subscription_quota", "hub.subscription_sample")
     writer = keys.bill.meter.scene.writer
-    start = bucket_start(keys.hub.clock())
-    course = {
-        "since": format_time(start - timedelta(hours=24)),
-        "until": format_time(start + timedelta(minutes=5)),
-        "step": "300",
-        "ahead": "86400",
-        "variant": "general",
-    }
+    course = {"range": "24h", "ahead": "86400", "variant": "general"}
     answers: list[Any] = []
     # every call timed, the first of each route and query too: the hub's first summary request writes the read log's
-    # first row of its key (`agent_hub.http.readlog`), which the hub's measure includes (ADR-1191 section 2)
+    # first row of its key (`agent_hub.http.readlog`), which the hub's measure includes (ADR-1191 section 2); the
+    # first request of the range asks the job for its course, the job computes it outside every request (ADR-091
+    # section 3c as amended 2026-12-19), and the following ones read the stored course
     figures = {
         f"GET {SUMMARY}": _slowest(lambda: answers.append(_get(writer, SUMMARY))),
-        f"GET {SUMMARY} (24 h course, variant general)": _slowest(lambda: _get(writer, SUMMARY, **course)),
-        f"GET {ATTENTION}": _slowest(lambda: _get(writer, ATTENTION)),
+        f"GET {SUMMARY} (24 h course asked for, variant general)": _slowest(lambda: _get(writer, SUMMARY, **course)),
     }
+    assert jobs.courses(keys.hub) == 1
+    stored: list[Any] = []
+    figures[f"GET {SUMMARY} (24 h stored course, variant general)"] = _slowest(
+        lambda: stored.append(_get(writer, SUMMARY, **course))
+    )
+    figures[f"GET {ATTENTION}"] = _slowest(lambda: _get(writer, ATTENTION))
     keys_of = [item["key"] for item in answers[0]["general"]["subscriptions"]]
     # the second program's login is a row only where the source reads it
-    assert keys_of == ([PRIMARY] if BEFORE else [PRIMARY, PROGRAM]), keys_of
-    span = history.checked(course["since"], course["until"], course["step"], keys.hub.clock())
+    assert keys_of == [PRIMARY, PROGRAM], keys_of
+    assert all(answer["course"]["current"] for answer in stored), stored[0]["course"]
+    assert {line["provider"] for line in stored[0]["general"]["history"]["lines"]} == {"claude", FAMILY}
+    span = course_store.window(course_store.RANGES["24h"], keys.hub.clock())
     user = UUID(writer.id)
     with keys.hub.pool.connection() as connection:
-        # timed from the first call on; the checks of the rows and of the plans come after the timed calls
+        # the job's reads of one record each, timed from the first call on; the checks of the plans come after them
         rows: list[Any] = []
-        figures["history.own_rows (24 h span)"] = _slowest(
-            lambda: rows.append(history.own_rows(connection, user, span))
-        )
-        if not BEFORE:
-            figures["history.own_rows (24 h span, with the families)"] = _slowest(
-                lambda: rows.append(history.own_rows(connection, user, span, families=True))
-            )
+
+        def read(source: str, record: str) -> None:
+            rows.append(history.record_rows(connection, source, UUID(record), user, span))
+
+        figures["history.record_rows (record, 24 h span)"] = _slowest(lambda: read("record", PRIMARY))
+        figures["history.record_rows (program, 24 h span)"] = _slowest(lambda: read("program", PROGRAM))
         assert all(rows), rows
-        # the samples before the span: read through the partial indexes of hub.credential, never the whole table
-        params = {**history._params(span), "user": user}
-        statements = {"OWN_BEFORE": history.OWN_BEFORE}
-        if not BEFORE:
-            statements["OWN_BEFORE_FAMILIES"] = history.OWN_BEFORE_FAMILIES
-        for name, statement in statements.items():
-            nodes = _plan(connection, statement, params)
-            print(f"\nPLAN {name}: {json.dumps(_brief(nodes))}")
+        # the sample before the span: one record through the primary key of hub.credential, never the whole table
+        for source in history.RECORD_SOURCES:
+            params = {**history._params(span), "user": user, "id": UUID(PRIMARY)}
+            nodes = _plan(connection, history.ONE_BEFORE[source], params)
+            print(f"\nPLAN ONE_BEFORE[{source}]: {json.dumps(_brief(nodes))}")
             assert [node for node in nodes if _scans_credential(node)] == [], nodes
     figures.update(_pushes(keys))
     if not BEFORE:  # this change's own statements (module docstring)
