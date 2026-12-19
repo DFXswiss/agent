@@ -63,6 +63,10 @@ BOUNDS: dict[str, str] = {
     "/v1/direct-messages/{id}": ONE,
     "/v1/device/subscriptions": "capped:200",  # agent_hub.credentials.records.MAX_SUBSCRIPTIONS
     "/v1/device/subscriptions/{id}": ONE,
+    # ADR-849 sections 3.5 and 4: the deploy targets of a workgroup and the mailbox of one, `limit` at most 50
+    "/v1/workgroups/{wg}/deploy-targets": "paged",
+    "/v1/deploy-targets/{id}": ONE,
+    "/v1/deploy-targets/{id}/entries": "paged",
     "/v1/vault/items": "paged",  # ADR-904 S1a: always paged, no cap (KONZEPT A5)
     "/v1/vault/items/{id}": ONE,
     "/v1/device/mailboxes": "capped:200",  # KOR-74, ADR-099 section 2

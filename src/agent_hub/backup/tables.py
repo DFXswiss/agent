@@ -227,6 +227,10 @@ RULES: tuple[TableRule, ...] = (
     TableRule("wg_placement", WG_ROWS),
     TableRule("wg_vm_policy", WG_ROWS),
     TableRule("wg_agent_default", WG_ROWS),  # the default combination of new tasks (ADR-1027)
+    # the deploy targets of a workgroup and their sealed mailbox, append-only (ADR-849 sections 3 and 4, migration
+    # 20261219165955_deploy_mailbox)
+    TableRule("deploy_target", WG_ROWS),
+    TableRule("deploy_entry", WG_ROWS, append_only=True),
     TableRule("platform_role", ALL_ROWS),
     TableRule("platform_policy", ALL_ROWS),  # the switches of the platform log (ADR-079)
     # support (ADR-096): the roster with its names is hub-wide like the platform roles; releases belong to the org

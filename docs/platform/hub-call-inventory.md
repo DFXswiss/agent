@@ -1753,6 +1753,16 @@ There is no P3 since #1382: its call `GET /v1/me/host` was measured at a volume 
 - 0 of the 900 requests of this entry over 100 ms.
 - Partly measured because only these cases are: the other modes, the monitor's other changes, the link's conditions, every other batch of the org log and the bridge's paths for the personal agent tool are not.
 
+### P9
+
+- Calls: the nine routes of the deploy targets and their sealed mailbox (ADR-849 sections 3 and 4, 03-api.md section 4.21), the entries read once by the device and once by a member (`tests/platform/hub/deploy/test_deploy_timing.py`).
+- Volume: 100,000 targets of other workgroups with 200,000 entries, and 5,000 entries of the measured target before the measured ones; seeded, analyzed and quieted before the first timed request.
+- Measured: 2026-12-19 by #1827 at the hub with the timer of the approval passkeys' test (from the hand-over to the app to its last body byte), 200 requests per route after 20 warm ones, on one 2-core work VM with PostgreSQL 16; the rate limits lifted.
+- Slowest, p99 and median in ms: create 7.2, 5.5, 3.6; list (50 per page) 4.3, 4.2, 2.7; one target 6.5, 4.0, 1.9; people to ask 6.1, 6.1, 3.2; retire 6.5, 6.3, 3.6; proposal 4.8, 4.2, 3.0; status 4.3, 4.2, 2.8; signature 4.7, 4.7, 3.5; entries by the device 2.7, 2.7, 1.9; entries by a member 3.5, 3.5, 2.4.
+- 0 of the 2,000 requests over 100 ms.
+- Each statement reads by a key: the target by its primary key, an entry's repeat by `(target_id, id)`, the hour's entries of a kind by `deploy_entry_kind`, the next `seq` and a page by the primary key `(target_id, seq)`; the device's nonce is one autocommit insert into `hub.request_nonce`.
+- Partly measured until a run of the test on GitHub's runners measures it.
+
 ## Findings
 
 These are listed as the owner asked; they are no calls of their own.
@@ -1997,6 +2007,13 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/community/requests/wraps` | browser | plain | not measured |
 | POST | `/v1/community/wraps` | browser | plain | not measured |
 | GET | `/v1/config` | anon | plain | not measured |
+| GET | `/v1/deploy-targets/{id}` | browser | plain | partly measured [P9](#p9) |
+| PUT | `/v1/deploy-targets/{id}/ask` | browser | plain | partly measured [P9](#p9) |
+| GET | `/v1/deploy-targets/{id}/entries` | anon_or_browser | plain | partly measured [P9](#p9) |
+| POST | `/v1/deploy-targets/{id}/proposals` | anon | plain | partly measured [P9](#p9) |
+| POST | `/v1/deploy-targets/{id}/retire` | browser | plain | partly measured [P9](#p9) |
+| POST | `/v1/deploy-targets/{id}/signatures` | browser | plain | partly measured [P9](#p9) |
+| PUT | `/v1/deploy-targets/{id}/status` | anon | plain | partly measured [P9](#p9) |
 | POST | `/v1/device-requests` | browser | plain | not measured |
 | GET | `/v1/device-requests/{id}` | browser | plain | not measured |
 | GET | `/v1/device/attachments/{object}/chunks/{index}` | device | plain | open, section 5 |
@@ -2394,6 +2411,8 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/workgroups/{wg}/auto-merge` | browser | plain | not measured |
 | PUT | `/v1/workgroups/{wg}/auto-merge` | browser | plain | not measured |
 | GET | `/v1/workgroups/{wg}/charges` | browser | plain | not measured |
+| GET | `/v1/workgroups/{wg}/deploy-targets` | browser | plain | partly measured [P9](#p9) |
+| POST | `/v1/workgroups/{wg}/deploy-targets` | browser | plain | partly measured [P9](#p9) |
 | GET | `/v1/workgroups/{wg}/device-candidates` | browser | plain | not measured |
 | PUT | `/v1/workgroups/{wg}/host` | browser | plain | partly measured [P8](#p8) |
 | GET | `/v1/workgroups/{wg}/logs` | browser | plain | not measured |

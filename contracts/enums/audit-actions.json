@@ -2160,6 +2160,30 @@
     {
       "action": "read.org.board.backlog.tasks",
       "group": "read"
+    },
+    {
+      "action": "deploy.target",
+      "group": "deploy"
+    },
+    {
+      "action": "deploy.entry",
+      "group": "deploy"
+    },
+    {
+      "action": "deploy.auth_refused",
+      "group": "deploy"
+    },
+    {
+      "action": "read.workgroup.deploy_targets",
+      "group": "read"
+    },
+    {
+      "action": "read.deploy_target",
+      "group": "read"
+    },
+    {
+      "action": "read.deploy_target.entries",
+      "group": "read"
     }
   ]
 }

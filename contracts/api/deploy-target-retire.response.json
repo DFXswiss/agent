@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/deploy-target-retire.response.json",
+  "title": "POST /v1/deploy-targets/{id}/retire response",
+  "description": "The target is retired.",
+  "type": "object",
+  "properties": {},
+  "required": [],
+  "additionalProperties": false
+}

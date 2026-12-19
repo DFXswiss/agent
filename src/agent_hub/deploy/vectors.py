@@ -7,9 +7,8 @@ reader key with their fingerprints, the three signed texts of the device (hub re
 one entry of each kind with its header, body JSON, HPKE `info`, ephemeral keys and the intermediate values of every
 HPKE setup. Negative cases name the operations of `OPS` and fail with exactly their code.
 
-The tests build the cases at run time. The file `contracts/vectors/deploy-mailbox.json` is written from them once the
-section is registered in `SECTIONS` (step 2 of ADR-849); until then `SECTIONS` is empty, so the generator writes no
-file and `test_vectors_file_is_current` expects none.
+The tests build the cases at run time. The file `contracts/vectors/deploy-mailbox.json` is written from them: step 5 of
+ADR-849 (the hub's device API) registered the section in `SECTIONS`, and the generator's currency test compares it.
 """
 
 from __future__ import annotations
@@ -354,5 +353,5 @@ def build_deploy_mailbox() -> Json:
     }
 
 
-SECTIONS: list[Section] = []
-"""Empty until step 2 of ADR-849 registers `Section("deploy-mailbox", build_deploy_mailbox)`."""
+SECTIONS: list[Section] = [Section("deploy-mailbox", build_deploy_mailbox)]
+"""Registered with step 5 of ADR-849 (the device API): the generator writes `contracts/vectors/deploy-mailbox.json`."""

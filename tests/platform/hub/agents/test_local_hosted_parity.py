@@ -45,6 +45,8 @@ GAPS: dict[tuple[str, str], str] = {
     ("POST", "/v1/me/approval-passkeys/register/begin"): G1,
     ("POST", "/v1/me/approval-passkeys/register/finish"): G1,
     ("DELETE", "/v1/me/approval-passkeys/{credential_id}"): G1,
+    ("POST", "/v1/workgroups/{wg}/deploy-targets"): G1,
+    ("POST", "/v1/deploy-targets/{id}/signatures"): G1,
     ("PUT", "/v1/me/bundles/{slot}"): G1,
     ("POST", "/v1/me/credentials/rotate"): G1,
     ("PUT", "/v1/vault/items/{id}/confirmations/{operation}"): G1,

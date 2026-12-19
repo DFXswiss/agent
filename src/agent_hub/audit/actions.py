@@ -9,6 +9,12 @@ from __future__ import annotations
 AUDIT_ACTIONS = frozenset(
     {
         "agent.claim",
+        "deploy.target",
+        "deploy.entry",
+        "deploy.auth_refused",
+        "read.workgroup.deploy_targets",
+        "read.deploy_target",
+        "read.deploy_target.entries",
         "agent_profile.set",
         "agent_profile.delete",
         "task.agent_profile",
