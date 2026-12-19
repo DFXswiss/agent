@@ -617,8 +617,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "central_build": (
             "record",
-            "one per state of a central image build, at most four placements and five retries per head of a build"
-            " rule's branch, appended and never changed or deleted (ADR-538 section 4c, 20261216134418_central_builds)",
+            "one per state of a central image build, at most four placements and five retries per build; a head of a"
+            " build rule's branch is built again after `superseded`, a re-signed rule, `executor_lost` or four refused"
+            " placements, and a device that refused stays out of the head's placements for the hub's refusal hold"
+            " (ADR-1774 section 1.4), so refused placements add rows at most once per device and hold; appended and"
+            " never changed or deleted"
+            " (ADR-538 section 4c, 20261216134418_central_builds)",
         ),
         "central_build_read": (
             "record",

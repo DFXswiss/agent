@@ -4711,8 +4711,13 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     Only from the build's executor (else `404 not_found`); a report that does not fit the build's state changes nothing and answers its state; the build's executor and device receive the hint `reconcile {}` (`agent_hub.centralbuilds.store.step_report`).
 - Endpoint: `POST /v1/device/central-builds/reports` **(ADR-538 §4c)**
   - Right: device:session
-  - Request → Response: `{build_id,outcome,reason?,size?,sha256?}` → `{state}`: the runner device's report of a build placed on it - `started`, `built` with the size and SHA-256 of the image archive, or `failed` with `exit`, `timeout`, `oversized` or `error` (the head's download or the VM failed) (`400 params_invalid` for another combination).
+  - Request → Response: `{build_id,outcome,reason?,size?,sha256?,placement?}` → `{state}`: the runner device's report of a build placed on it - `started`, `built` with the size and SHA-256 of the image archive, or `failed` with `exit`, `timeout`, `oversized` or `error` (the head's download or the VM failed) (`400 params_invalid` for another combination).
+    `failed` with `refused` comes with the `placement` it was ordered, and a `placement` comes only with `refused` (ADR-1774 §1.4): the device refused the VM before it existed, nothing ran.
+    The build goes back to `placing` with the reason `refused` and is placed on another eligible device; every device that refused the head stays out of its placements for the hub's refusal hold (`AGENT_HUB_REFUSAL_HOLD_SECONDS`, at least two intervals of the build loop), the fourth refusal included.
+    While no eligible device can take it, it waits `placing`; the fourth refused placement ends it `error` with `refused`, and the next poll judges the same head again, since that last placement ran nothing.
     Only from the build's device (else `404 not_found`); a report that does not fit changes nothing (`agent_hub.centralbuilds.store.device_report`).
+    A `refused` of another placement than the build's current one does not fit either.
+    A device sends `refused` only for an order of `central_builds` that names `replace_refused: true`; for an older hub it reports `error` as before.
 - Endpoint: `GET /v1/device/pr-watch` **(ADR-608)**
   - Right: device:wg
   - Request → Response: → `{items:[{wg_id,epoch,tag,sealed,task_id,origin,session_id,session_state,state,told_key,checked_at}], notices:[{wg_id,epoch,tag,task_id,conflict_key,sealed,session_id}]}`: the central conflict watch (`agent_hub.contexts.watch`).
