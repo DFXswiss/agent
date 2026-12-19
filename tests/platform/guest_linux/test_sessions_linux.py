@@ -344,6 +344,25 @@ def test_session_with_the_fake_agent_runs_isolated_and_stops(
     assert os.path.isdir(f"/srv/sessions/{sid}/work")
 
 
+def test_the_hosted_orchestrators_unit_has_no_lifetime_and_still_stops(
+    make_rig: Callable[[str, tuple[str, ...]], Rig], guest: Guest, sleeper: str
+) -> None:
+    """ADR-320 section 4 (2026-12-19): a main session whose limits name `runtime_unbounded` runs in a unit without a
+    runtime limit - systemd takes the last `RuntimeMaxSec`, so the main sessions' default `8h` of `unit.py` is
+    replaced -, and an explicit stop still ends it."""
+    rig = make_rig(sleeper, guest.exec_paths)
+    sid = new_id()
+    create(rig, sid, limits={**LIMITS, "runtime_unbounded": True})
+    assert sessions.credential_provisioned(rig.context, sid)  # the credential starts the agent (GST-04)
+    wait_active(rig, sid)
+    assert unit_property(sid, "RuntimeMaxUSec") == "infinity"
+    assert unit_property(sid, "MemoryMax") == "1073741824"  # every other bound stays
+    assert unit_property(sid, "TasksMax") == "64"
+    stop(rig, sid)
+    wait_for(lambda: unit_property(sid, "ActiveState") in ("inactive", ""), 20)
+    wait_for(lambda: states(rig.context, sid)[-1:] == ["stopped"], 10)
+
+
 def test_two_sessions_cannot_see_each_other(
     make_rig: Callable[[str, tuple[str, ...]], Rig], guest: Guest, sleeper: str
 ) -> None:

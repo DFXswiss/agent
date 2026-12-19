@@ -872,6 +872,14 @@ class Estate:
                 (new_id(), org, writer.id, writer.id, now, writer.id, now),
             ),
             (
+                # the merge constraints the hub keeps of the workgroup, every column filled (ADR-1316 D-7)
+                "INSERT INTO hub.wg_merge_constraints (wg_id, org_id, scope_seq, event_id, passed_verdicts,"
+                " verdict_profile, checks_green, github_approvals, separate_duties, protected_branches,"
+                " published_kind, published_by, published_at) VALUES (%s, %s, 3, %s, 1, 'review', true, 1, true,"
+                " ARRAY['main'], 'user', %s, %s)",
+                (wg, org, new_id(), writer.id, now),
+            ),
+            (
                 # the organization's role models and preselected handling (ADR-1012 section 4)
                 "INSERT INTO hub.org_task_handling (org_id, orchestrator_model, executor_model, session_model,"
                 " default_handling, set_by, set_at) VALUES (%s, 'claude-fable-5-2', 'claude-opus-5-5',"
@@ -985,6 +993,12 @@ class Estate:
                 " reachable, state, received_at) VALUES ('device', %s, %s, %s, 0.30000001192092896, 1024, true,"
                 " 'active', %s)",
                 (device.id, now, device.id, now),
+            ),
+            (
+                # the newest sample of the device, as the outbox handler keeps it (`handlers_metrics.LATEST`)
+                "INSERT INTO hub.metric_latest (entity_kind, entity_id, ts, device_id, state)"
+                " VALUES ('device', %s, %s, %s, 'active')",
+                (device.id, now, device.id),
             ),
             (
                 "INSERT INTO hub.metric_rollup (entity_kind, entity_id, ts, device_id, samples, cpu_ratio_avg,"

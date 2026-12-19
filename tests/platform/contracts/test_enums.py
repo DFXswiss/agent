@@ -628,12 +628,18 @@ ADR1660_AUDIT = "workgroup.merge_grant workgroup.merge_grant_revoke org.merge_fr
 MERGE_MANAGER_AUDIT = "org.merge_manager org.merge_manager_end"
 """An admin appoints or ends a merge manager, who alone sets merge grants and freezes merges (ADR-1660, owner decision
 of 2026-12-18, contracts/changes/ADR-1660.md)."""
+MERGE_CONSTRAINTS_AUDIT = "workgroup.merge_constraints"
+"""A person publishes a workgroup's merge constraints (never a device, KONZEPT E-88), which the hub keeps for its own
+merges (ADR-1316 D-7, amendment of 2026-12-19, contracts/changes/ADR-1660.md)."""
 URGENCY_HOLD_AUDIT = "session.urgency_held session.urgency_released"
 """ADR-1148 section 8 (contracts/changes/URGENCY-HOLD.md): the hub held a main session by its task's urgency while
 the free subscription quota of its organization was low, and released it."""
 ADR1517_AUDIT = "pr.unattended"
 """The guard of open pull requests ordered a notice, a start or gave up on a head, or a device reported its notice
 delivered (ADR-1517, contracts/changes/ADR-1517.md)."""
+ADR1759_AUDIT = "github.installation"
+"""An admin of the organization chose or cleared the installation of the GitHub App its company record holds (ADR-1759
+section 1)."""
 NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})
 """`*_AUDIT` constants that are no audit actions of a change (the outbox list has its own test)."""
 

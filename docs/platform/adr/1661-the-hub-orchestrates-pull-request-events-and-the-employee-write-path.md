@@ -8,8 +8,9 @@ Amended on 2026-12-18 by the owner's decision that no GitHub role, ACL, ruleset 
 The statements below about Triage (the mandate quoted as it was, part 5, step 4 of the order and the employee's role) describe the mandate before that decision.
 Amended on 2026-12-19 by the owner's decision that every GitHub function of the Agent runs under the one existing App "DFX Agent" (6080269): the hub's write credential below is a key of that App made for the hub, not the separate merge App of #1682.
 Amended on 2026-12-19 by the owner's rule that DEV and STG are development environments with no real access to the DFX repositories and that the real `dfx-agent` App is PRD's alone.
-The orchestration's jobs run only on PRD's hub, and on a local hub with synthetic fixtures (`live.ORCHESTRATED_ENVIRONMENTS`); its GitHub writes run only on PRD (`live.LIVE_ENVIRONMENTS`).
-Its shadow (step 2) and its parity (step 3) run on PRD with every GitHub write off, and a hub of DEV or STG plans and writes nothing, whatever its switches say.
+Amended again on 2026-12-19 by the owner's clarifications that features keep working in every environment and that access to a repository is a decision of the organization, never of repository code; they replace the environment lists the first amendment of that day put into the code.
+The orchestration's jobs run alike in every environment; the shadow reads only the hub's own tables, and the writes go only through the writer the hub's start registered for the pull request's own organization (`live.OrgWriters`), over that organization's existing installation and its authorized repository scope.
+DEV and STG get no real DFX access because their own organization configuration registers no real writer, not because of a list in the code; a writer never writes for another organization, and an intent whose repository belongs to another organization is recorded `refused:foreign_org` and never written.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-60](../KONZEPT.md#e-60), [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: no
@@ -128,7 +129,7 @@ The workflow files of the other core repositories are not scanned here; part 5 c
 ### 6. Rollout behind safe defaults
 
 1. Pure code, unreachable (this pull request so far): nothing calls `agent_hub.prflow`.
-2. Shadow: a hub job records the intents of every pull request of the core repositories in an append-only table, behind the switch `hub_pr_orchestration` (`src/agent_hub/features.json`), on PRD's hub only (changed by the amendment of 2026-12-19 above); it writes nothing on GitHub.
+2. Shadow: a hub job records the intents of every pull request of the core repositories in an append-only table, behind the switch `hub_pr_orchestration` (`src/agent_hub/features.json`); it writes nothing on GitHub.
 3. Parity: part 1's shadow comparison lists every difference between the recorded intents and what the guard, the CI gate and the coordinator did; zero unexplained differences per repository before step 4.
 4. Live per repository: the executor of part 2 carries out the intents of a migrated repository; part 5 moves people to Triage; part 6 retires the guard.
 5. Rollback at every step: switching the repository or the switch off stops the intents; the guard and the gate stay installed until part 6 removes them.
@@ -252,7 +253,7 @@ The second review of this ADR's first pull request found seven defects, and the 
 - All GitHub functions of the agent run under one existing GitHub App, the DFX Agent App `dfx-agent` (the owner's decision of 2026-12-19, which supersedes a separate merge App), each with its own least-privilege operation scope; no new App or installation and no copied key.
 - `GitHubWriter` carries a write out over one authenticated call (`live.Call`) that the hub's start hands it from that App's existing installation, scoped to this step's writes (commit statuses, Ready and draft, the dispatch, re-run and cancel of the light workflows); it never holds a token, and the light workflows a dispatch starts are named with it per repository.
 - This step adds no configuration key, environment variable or secret of its own and never a second credential.
-- Until the hub's start hands it that call the writer is `Unconfigured`: the job reads and writes nothing.
+- The hub's start registers such a writer per organization, over that organization's own installation and authorized repositories (`live.OrgWriters`, amended on 2026-12-19); a write goes only to the writer of its own organization, and until the start registers one the job reads and writes nothing.
 - A merge is never written by this job: a merge request goes to the single merge executor of ADR-1660 (step 4).
 - Every statement of the live job, of the assessor's facts and of the handoff's workgroup is measured within 100 ms on every call over 100,000 older intents and their runs (`tests/platform/hub/prflow/test_live_timing.py`).
 

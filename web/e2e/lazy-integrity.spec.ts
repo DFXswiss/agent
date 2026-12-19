@@ -3,6 +3,7 @@
 // (with the security screen, HOT-16), the test changes its bytes on the way, and the browser refuses it: the changed
 // code never runs and the screen stays away.
 import { expect, test } from './fixtures/test.ts';
+import { recoverAfterFailedSignIn } from './helpers/cancel.ts';
 
 const CHUNK = /\/assets\/screens-[\w-]+\.js$/;
 
@@ -19,8 +20,7 @@ test('a lazily loaded chunk whose bytes were changed is refused and does not run
     await route.fulfill({ response, body });
   });
   await page.goto('/login');
-  await expect(page.getByTestId('login.submit')).toBeEnabled();
-  await page.getByTestId('login.recover').click();
+  await recoverAfterFailedSignIn(page);
   await expect.poll(() => served.length).toBeGreaterThan(0);
   await expect.poll(() => errors.some((text) => /integrity/i.test(text))).toBe(true);
   // the refused chunk ends on "page could not be loaded" with a reload, not on an endless spinner

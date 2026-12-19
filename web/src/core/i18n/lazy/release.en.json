@@ -1,0 +1,21 @@
+{
+  "title": "Production release",
+  "intro": "You approve a production release with two approval keys. Set them up once now, so the release takes only your two confirmations.",
+  "keys.open": "Set up approval keys",
+  "keys.title": "Approval keys",
+  "keys.close": "Close",
+  "keys.loading": "Reading your approval keys…",
+  "keys.retry": "Try again",
+  "keys.first.explain": "Step 1 of 2: create your first approval key. It is a passkey only for approving releases and never signs you in.",
+  "keys.first.create": "Create first approval key",
+  "keys.first.done": "Your first approval key is registered. Now create the second one.",
+  "keys.second.explain": "Step 2 of 2: create your second approval key. It must be a key of its own; it may be on the same device.",
+  "keys.second.create": "Create second approval key",
+  "keys.other": "Use a security key or another device instead",
+  "keys.ready": "Your two approval keys are registered. They approve a release once an operator has allowlisted them on the target.",
+  "keys.cancelled": "The passkey step was cancelled – try again.",
+  "keys.exists": "This passkey provider already holds your other approval key and refused a second one. Choose another passkey provider or a security key for this key.",
+  "keys.details": "Details for an operator",
+  "keys.allowlist": "Creating a key does not allowlist it. An operator adds each line to the target's allowlist by hand, after comparing its fingerprint with you outside this platform.",
+  "keys.item": "Approval key {n}"
+}

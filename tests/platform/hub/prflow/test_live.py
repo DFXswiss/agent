@@ -4,7 +4,8 @@ The writer over the hub's write installation (`GitHubWriter`) is tested against 
 the job's pass against a real PostgreSQL with a fake writer and a fake assessor: at most once per intent (claimed
 before the call, never again after a failure behind it), revalidated against the reader's newest row and the
 assessment of the head, refusals and errors recorded, nothing while the writer is unavailable or a switch is off, a
-key another process holds left alone."""
+key another process holds left alone; the same pass under different organization permissions (`OrgWriters`), with
+the cross-organization denials."""
 
 from __future__ import annotations
 
@@ -24,7 +25,7 @@ from psycopg_pool import ConnectionPool
 from agent_hub import features
 from agent_hub.crypto.ids import uuid7
 from agent_hub.prflow import jobs, live, store
-from agent_hub.prflow.live import GitHubWriter, Unconfigured, Write, WriteRefused, state_of
+from agent_hub.prflow.live import GitHubWriter, OrgWriters, Unconfigured, Write, WriteRefused, state_of
 from agent_hub.prflow.plan import Assessment
 from tests.platform.hub.conftest import FixedClock, HubDatabase
 
@@ -32,6 +33,9 @@ REPO = "invented-org/invented-core"
 HEAD = "a" * 40
 NEXT = "b" * 40
 ORG = UUID("01930000-0000-7000-8000-000000000004")
+OTHER_ORG = UUID("01930000-0000-7000-8000-000000000005")
+RESTING_ORG = UUID("01930000-0000-7000-8000-000000000006")
+"""Two more organizations: each organization's own writer decides where the hub writes for it."""
 Pool = ConnectionPool[psycopg.Connection[Any]]
 
 
@@ -49,7 +53,7 @@ class Fake:
 
 
 def _write(kind: str, **detail: Any) -> Write:
-    return Write(REPO, 7, "feature", HEAD, kind, detail, "develop")
+    return Write(REPO, 7, "feature", HEAD, kind, detail, base="develop")
 
 
 def _page(page: int) -> str:
@@ -349,7 +353,7 @@ def test_a_pass_records_the_approval_of_a_retargeted_pull_request_as_refused(
     fake = _approving({"workflow_runs": [_held_run(1)]})
     fake.answers[("GET", PULL)] = (200, {**fake.answers[("GET", PULL)][1], "base": {"sha": BASE, "ref": "main"}})
     assessor = Assessing(dataclasses.replace(ALLOWING, fork_approval_allowed=True))
-    assert live.run_pass(hub_pool, clock(), GitHubWriter(fake, {}), assessor) == {"refused:base_moved": 1}
+    assert live.run_pass(hub_pool, clock(), _org(GitHubWriter(fake, {})), assessor) == {"refused:base_moved": 1}
     assert (_runs(owner), _posts(fake)) == ({key: "refused:base_moved"}, [])
 
 
@@ -464,12 +468,31 @@ def test_a_refusal_of_github_and_an_unknown_kind_are_refused() -> None:
     assert GitHubWriter(Fake(), {}).available()
 
 
-def test_the_shipped_writer_is_unconfigured() -> None:
+def test_the_shipped_writer_writes_for_no_organization() -> None:
+    """Access is each organization's decision: until the hub's start registers an organization's writer, the shipped
+    writer writes for none, in every environment."""
     writer = live.WRITER[0]
-    assert isinstance(writer, Unconfigured)
+    assert isinstance(writer, OrgWriters)
     assert not writer.available()
+    assert writer.writer_of(ORG) is None
+    with pytest.raises(WriteRefused, match="org_not_authorized"):
+        writer.write(dataclasses.replace(_write("status"), org=ORG))
     with pytest.raises(WriteRefused, match="unconfigured"):
-        writer.write(_write("status"))
+        Unconfigured().write(_write("status"))
+    assert not Unconfigured().available()
+
+
+def test_a_write_goes_only_to_the_writer_of_its_own_organization() -> None:
+    ours, theirs, resting = Recording(), Recording(), Unconfigured()
+    writers = OrgWriters({ORG: ours, OTHER_ORG: theirs, RESTING_ORG: resting})
+    writers.write(dataclasses.replace(_write("status"), org=ORG))
+    assert (len(ours.writes), theirs.writes) == (1, [])
+    # no organization, an unknown one and one whose writer is not available are refused before any call
+    for org in (None, UUID(int=1), RESTING_ORG):
+        with pytest.raises(WriteRefused, match="org_not_authorized"):
+            writers.write(dataclasses.replace(_write("status"), org=org))
+    assert (len(ours.writes), theirs.writes) == (1, [])
+    assert [writers.writer_of(org) for org in (ORG, OTHER_ORG, RESTING_ORG)] == [ours, theirs, None]
 
 
 class Recording:
@@ -524,31 +547,40 @@ class Assessing:
         return dataclasses.replace(self.assessment, head_sha=pull.view.head_sha)
 
 
-def _seed(owner: psycopg.Connection[Any], *, state: str = "open", head: str = HEAD, name: str = REPO) -> UUID:
+def _seed(
+    owner: psycopg.Connection[Any], *, state: str = "open", head: str = HEAD, name: str = REPO, org: UUID = ORG
+) -> UUID:
     repo = UUID(str(uuid7()))
     owner.execute(
         "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, private)"
         " VALUES (%s, %s, %s, now(), 'ok', 60, false)",
-        (repo, ORG, name),
+        (repo, org, name),
     )
     owner.execute(
         "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
         " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s, 7,"
         " 'Invented change', 'dev-one', true, %s, 'develop', 'feature', %s, now(), now(), 'draft', true, false,"
         " false, now(), 'reconcile')",
-        (uuid7(), ORG, repo, state, head),
+        (uuid7(), org, repo, state, head),
     )
     return repo
 
 
 def _intent(
-    owner: psycopg.Connection[Any], repo: UUID, kind: str, at: datetime, *, head: str = HEAD, mode: str = "live"
+    owner: psycopg.Connection[Any],
+    repo: UUID,
+    kind: str,
+    at: datetime,
+    *,
+    head: str = HEAD,
+    mode: str = "live",
+    org: UUID = ORG,
 ) -> str:
     key = UUID(str(uuid7())).hex * 2
     owner.execute(
         "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail,"
         " recorded_at) VALUES (%s, %s, %s, 7, %s, %s, %s, %s, %s, %s)",
-        (uuid7(), ORG, repo, head, kind, key, mode, json.dumps({"description": "review1_missing"}), at),
+        (uuid7(), org, repo, head, kind, key, mode, json.dumps({"description": "review1_missing"}), at),
     )
     return key
 
@@ -557,6 +589,11 @@ def _runs(owner: psycopg.Connection[Any]) -> dict[str, str]:
     """The outcome of every intent that has one."""
     rows = owner.execute("SELECT key, outcome FROM hub.core_pull_intent_run WHERE outcome <> 'claimed'")
     return {str(row[0]): str(row[1]) for row in rows}
+
+
+def _org(writer: live.Writer) -> OrgWriters:
+    """`writer` as the registered writer of `ORG`, the organization of every seeded pull request."""
+    return OrgWriters({ORG: writer})
 
 
 def _claims(owner: psycopg.Connection[Any]) -> set[str]:
@@ -572,14 +609,14 @@ def test_a_pass_carries_out_each_write_once(hub_pool: Pool, owner: psycopg.Conne
     old = _intent(owner, repo, "status", clock() - live.LIVE_WINDOW - timedelta(minutes=1))
     shadow = _intent(owner, repo, "status", clock(), mode="shadow")
     writer = Recording()
-    assert live.run_pass(hub_pool, clock(), writer, Assessing()) == {"done": 2}
+    assert live.run_pass(hub_pool, clock(), _org(writer), Assessing()) == {"done": 2}
     assert sorted(write.kind for write in writer.writes) == ["ready", "status"]
     assert _runs(owner) == {status: "done", ready: "done"}
     assert _claims(owner) == {status, ready}  # each claimed before its call
     assert review not in _runs(owner)
     assert old not in _runs(owner)
     assert shadow not in _runs(owner)
-    assert live.run_pass(hub_pool, clock(), writer, Assessing()) == {}
+    assert live.run_pass(hub_pool, clock(), _org(writer), Assessing()) == {}
     assert len(writer.writes) == 2
 
 
@@ -598,13 +635,13 @@ def test_a_write_whose_outcome_could_not_be_recorded_is_never_written_again(
         owner.execute(sql.SQL("REVOKE INSERT ON {} FROM {}").format(table, role))
 
     writer = Recording(then=refuse_the_outcome)
-    assert live.run_pass(hub_pool, clock(), writer, Assessing()) == {"error": 1}
+    assert live.run_pass(hub_pool, clock(), _org(writer), Assessing()) == {"error": 1}
     assert [write.kind for write in writer.writes] == ["ci_dispatch"]
     assert (_claims(owner), _runs(owner)) == ({key}, {})
     owner.execute(sql.SQL("GRANT INSERT ON {} TO {}").format(table, role))
     writer.then = None
     for later in (clock(), clock() + timedelta(seconds=30), clock() + live.LIVE_WINDOW - timedelta(seconds=1)):
-        assert live.run_pass(hub_pool, later, writer, Assessing()) == {}
+        assert live.run_pass(hub_pool, later, _org(writer), Assessing()) == {}
     assert len(writer.writes) == 1
     pull = store.read_pull(owner, repo, 7)
     assert pull is not None
@@ -618,12 +655,12 @@ def test_a_moved_or_closed_pull_request_makes_its_writes_stale_but_cancels_its_o
     status = _intent(owner, repo, "status", clock())
     cancel = _intent(owner, repo, "ci_cancel", clock())
     writer = Recording()
-    assert live.run_pass(hub_pool, clock(), writer, Assessing()) == {"done": 1, "stale": 1}
+    assert live.run_pass(hub_pool, clock(), _org(writer), Assessing()) == {"done": 1, "stale": 1}
     assert _runs(owner) == {status: "stale", cancel: "done"}
     assert _claims(owner) == {cancel}  # a stale intent is recorded without a claim
     closed = _seed(owner, state="closed", name="invented-org/closed")
     ready = _intent(owner, closed, "ready", clock())
-    assert live.run_pass(hub_pool, clock(), writer, Assessing()) == {"stale": 1}
+    assert live.run_pass(hub_pool, clock(), _org(writer), Assessing()) == {"stale": 1}
     assert _runs(owner)[ready] == "stale"
 
 
@@ -634,7 +671,7 @@ def test_a_cancellation_of_the_head_the_open_pull_request_is_at_is_stale(
     repo = _seed(owner)
     cancel = _intent(owner, repo, "ci_cancel", clock())
     writer = Recording()
-    assert live.run_pass(hub_pool, clock(), writer, Assessing()) == {"stale": 1}
+    assert live.run_pass(hub_pool, clock(), _org(writer), Assessing()) == {"stale": 1}
     assert (_runs(owner), writer.writes) == ({cancel: "stale"}, [])
 
 
@@ -659,7 +696,7 @@ def test_a_write_the_assessment_no_longer_allows_is_stale(
     repo = _seed(owner)
     key = _intent(owner, repo, kind, clock())
     writer = Recording()
-    assert live.run_pass(hub_pool, clock(), writer, Assessing(refusing)) == {"stale": 1}
+    assert live.run_pass(hub_pool, clock(), _org(writer), Assessing(refusing)) == {"stale": 1}
     assert (_runs(owner), writer.writes) == ({key: "stale"}, [])
 
 
@@ -670,7 +707,7 @@ def test_a_rerun_the_assessment_still_allows_is_written(
     key = _intent(owner, repo, "ci_rerun", clock())
     writer = Recording()
     assessor = Assessing(dataclasses.replace(ALLOWING, light="failed"))
-    assert live.run_pass(hub_pool, clock(), writer, assessor) == {"done": 1}
+    assert live.run_pass(hub_pool, clock(), _org(writer), assessor) == {"done": 1}
     assert (_runs(owner), [write.kind for write in writer.writes]) == ({key: "done"}, ["ci_rerun"])
 
 
@@ -682,7 +719,7 @@ def test_an_approval_the_assessment_still_allows_is_written(
     key = _intent(owner, repo, "ci_approve", clock())
     writer = Recording()
     assessor = Assessing(dataclasses.replace(ALLOWING, fork_approval_allowed=True))
-    assert live.run_pass(hub_pool, clock(), writer, assessor) == {"done": 1}
+    assert live.run_pass(hub_pool, clock(), _org(writer), assessor) == {"done": 1}
     assert (_runs(owner), [write.kind for write in writer.writes]) == ({key: "done"}, ["ci_approve"])
     assert assessor.asked == 1
     assert writer.writes[0].base == "develop"  # the base of the reader's row the assessment was made for
@@ -695,7 +732,7 @@ def test_a_recovery_the_assessment_still_allows_is_written(
     repo = _seed(owner)
     key = _intent(owner, repo, "ci_recover", clock())
     writer = Recording()
-    assert live.run_pass(hub_pool, clock(), writer, Assessing()) == {"done": 1}
+    assert live.run_pass(hub_pool, clock(), _org(writer), Assessing()) == {"done": 1}
     assert (_runs(owner), [write.kind for write in writer.writes]) == ({key: "done"}, ["ci_recover"])
 
 
@@ -713,11 +750,11 @@ def test_without_an_assessment_of_the_head_a_write_waits_for_the_next_pass(
     ready = _intent(owner, repo, "ready", clock())
     status = _intent(owner, repo, "status", clock())
     writer = Recording()
-    assert live.run_pass(hub_pool, clock(), writer, assessor) == {"deferred": 1, "done": 1}
+    assert live.run_pass(hub_pool, clock(), _org(writer), assessor) == {"deferred": 1, "done": 1}
     assert (_runs(owner), _claims(owner)) == ({status: "done"}, {status})
     assert assessor.asked == 1  # the status needs no assessment
-    assert live.run_pass(hub_pool, clock() + timedelta(seconds=30), writer, assessor) == {"deferred": 1}
-    assert live.run_pass(hub_pool, clock() + timedelta(seconds=60), writer, Assessing()) == {"done": 1}
+    assert live.run_pass(hub_pool, clock() + timedelta(seconds=30), _org(writer), assessor) == {"deferred": 1}
+    assert live.run_pass(hub_pool, clock() + timedelta(seconds=60), _org(writer), Assessing()) == {"done": 1}
     assert _runs(owner) == {status: "done", ready: "done"}
     assert [write.kind for write in writer.writes] == ["status", "ready"]
 
@@ -732,7 +769,7 @@ def test_deferred_intents_never_starve_a_newer_write_of_the_same_pass(
         _intent(owner, repo, "ready", clock() - timedelta(minutes=50) + timedelta(seconds=minutes), head=NEXT)
     cancel = _intent(owner, repo, "ci_cancel", clock())
     writer = Recording()
-    assert live.run_pass(hub_pool, clock(), writer, Assessing(None)) == {"deferred": live.LIVE_LIMIT, "done": 1}
+    assert live.run_pass(hub_pool, clock(), _org(writer), Assessing(None)) == {"deferred": live.LIVE_LIMIT, "done": 1}
     assert (_runs(owner), [write.kind for write in writer.writes]) == ({cancel: "done"}, ["ci_cancel"])
 
 
@@ -744,15 +781,15 @@ def test_a_pass_ends_after_its_limit_of_outcomes_or_of_pages(
     monkeypatch.setattr(live, "LIVE_LIMIT", 2)
     writer = Recording()
     # a full page that got its outcomes ends the pass; the rest is the next pass's
-    assert live.run_pass(hub_pool, clock(), writer, Assessing()) == {"done": 2}
-    assert live.run_pass(hub_pool, clock(), writer, Assessing()) == {"done": 1}
+    assert live.run_pass(hub_pool, clock(), _org(writer), Assessing()) == {"done": 2}
+    assert live.run_pass(hub_pool, clock(), _org(writer), Assessing()) == {"done": 1}
     assert set(_runs(owner)) == set(statuses)
     # pages of deferred intents end after `PAGES`
     for n in range(3):
         _intent(owner, repo, "ready", clock() - timedelta(seconds=5 - n))
     monkeypatch.setattr(live, "LIVE_LIMIT", 1)
     monkeypatch.setattr(live, "PAGES", 2)
-    assert live.run_pass(hub_pool, clock(), writer, Assessing(None)) == {"deferred": 2}
+    assert live.run_pass(hub_pool, clock(), _org(writer), Assessing(None)) == {"deferred": 2}
 
 
 def test_a_write_deferred_until_its_window_ends_is_never_written(
@@ -761,9 +798,9 @@ def test_a_write_deferred_until_its_window_ends_is_never_written(
     repo = _seed(owner)
     ready = _intent(owner, repo, "ready", clock())
     writer = Recording()
-    assert live.run_pass(hub_pool, clock(), writer, Assessing(None)) == {"deferred": 1}
+    assert live.run_pass(hub_pool, clock(), _org(writer), Assessing(None)) == {"deferred": 1}
     late = clock() + live.LIVE_WINDOW + timedelta(seconds=1)
-    assert live.run_pass(hub_pool, late, writer, Assessing()) == {}
+    assert live.run_pass(hub_pool, late, _org(writer), Assessing()) == {}
     assert (_runs(owner), writer.writes) == ({}, [])
     pull = store.read_pull(owner, repo, 7)
     assert pull is not None
@@ -781,7 +818,7 @@ def test_a_write_of_a_repository_no_longer_listed_or_coordinated_is_stale(
     owner.execute("UPDATE hub.core_repo SET coordinated = false WHERE id = %s", (uncoordinated,))
     second = _intent(owner, uncoordinated, "status", clock())
     writer = Recording()
-    assert live.run_pass(hub_pool, clock(), writer, Assessing()) == {"stale": 2}
+    assert live.run_pass(hub_pool, clock(), _org(writer), Assessing()) == {"stale": 2}
     assert (_runs(owner), writer.writes) == ({first: "stale", second: "stale"}, [])
 
 
@@ -802,7 +839,7 @@ def test_a_write_another_process_claimed_after_the_pending_read_is_not_written_a
 
     monkeypatch.setattr(live, "_claim", other_process_first)
     writer = Recording()
-    assert live.run_pass(hub_pool, clock(), writer, Assessing()) == {"locked": 1}
+    assert live.run_pass(hub_pool, clock(), _org(writer), Assessing()) == {"locked": 1}
     assert (_claims(owner), _runs(owner), writer.writes) == ({key}, {}, [])
 
 
@@ -812,9 +849,9 @@ def test_a_refusal_of_github_is_recorded_once_with_its_status(
     repo = _seed(owner)
     key = _intent(owner, repo, "status", clock())
     refusing = Fake({("POST", f"/repos/{REPO}/statuses/{HEAD}"): (403, {})})
-    assert live.run_pass(hub_pool, clock(), GitHubWriter(refusing, {})) == {"refused:github_403": 1}
+    assert live.run_pass(hub_pool, clock(), _org(GitHubWriter(refusing, {}))) == {"refused:github_403": 1}
     assert _runs(owner) == {key: "refused:github_403"}
-    assert live.run_pass(hub_pool, clock(), GitHubWriter(refusing, {})) == {}
+    assert live.run_pass(hub_pool, clock(), _org(GitHubWriter(refusing, {}))) == {}
     assert len(refusing.calls) == 1
 
 
@@ -826,7 +863,7 @@ def test_a_refusal_and_an_error_are_recorded_and_the_pass_goes_on(
     failed = _intent(owner, repo, "ci_rerun", clock())
     done = _intent(owner, repo, "status", clock())
     assessor = Assessing(dataclasses.replace(ALLOWING, light="failed"))
-    assert live.run_pass(hub_pool, clock(), Recording(refuse="ready", fail="ci_rerun"), assessor) == {
+    assert live.run_pass(hub_pool, clock(), _org(Recording(refuse="ready", fail="ci_rerun")), assessor) == {
         "done": 1,
         "failed": 1,
         "refused:not_now": 1,
@@ -840,7 +877,7 @@ def test_an_unknown_pull_request_makes_its_write_stale(
     repo = _seed(owner)
     key = _intent(owner, repo, "status", clock())
     owner.execute("UPDATE hub.core_pull SET number = 8 WHERE repo_id = %s", (repo,))
-    assert live.run_pass(hub_pool, clock(), Recording(), Assessing()) == {"stale": 1}
+    assert live.run_pass(hub_pool, clock(), _org(Recording()), Assessing()) == {"stale": 1}
     assert _runs(owner) == {key: "stale"}
 
 
@@ -851,7 +888,7 @@ def test_a_key_another_process_holds_is_left_alone(
     key = _intent(owner, repo, "status", clock())
     with migrated_db.connect(migrated_db.owner_role) as other, other.transaction():
         other.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (live.LOCK, key))
-        assert live.run_pass(hub_pool, clock(), Recording(), Assessing()) == {"locked": 1}
+        assert live.run_pass(hub_pool, clock(), _org(Recording()), Assessing()) == {"locked": 1}
     assert (_claims(owner), _runs(owner)) == (set(), {})
 
 
@@ -861,27 +898,76 @@ def test_nothing_runs_without_a_writer_or_with_a_switch_off(
     repo = _seed(owner)
     _intent(owner, repo, "status", clock())
     ready = _intent(owner, repo, "ready", clock())
-    assert live.run_pass(hub_pool, clock(), Unconfigured()) == {}
+    assert live.run_pass(hub_pool, clock(), _org(Unconfigured())) == {}
+    # a single writer that is no `OrgWriters` writes for no organization, however available it is
+    assert live.run_pass(hub_pool, clock(), Recording(), Assessing()) == {}  # type: ignore[arg-type]
+    assert _runs(owner) == {}
     writer = Recording()
-    monkeypatch.setattr(live, "WRITER", [writer])
+    monkeypatch.setattr(live, "WRITER", [_org(writer)])
     assessor = Assessing()
     monkeypatch.setattr(jobs, "ASSESSOR", [assessor])
-    on = frozenset({features.HUB_PR_ORCHESTRATION, features.HUB_PR_LIVE})
-    both = features.Switches("prd", on)
     for switches in (
-        features.Switches("prd", frozenset({features.HUB_PR_ORCHESTRATION})),
-        features.Switches("prd", frozenset({features.HUB_PR_LIVE})),
-        # the owner's rule of 2026-12-19: no real GitHub write outside PRD, whatever the switches say
-        features.Switches("dev", on),
-        features.Switches("stg", on),
-        features.Switches("local", on),
+        features.Switches("dev", frozenset({features.HUB_PR_ORCHESTRATION})),
+        features.Switches("dev", frozenset({features.HUB_PR_LIVE})),
     ):
         context = SimpleNamespace(pool=hub_pool, clock=clock, config=SimpleNamespace(features=switches))
         assert live.sweep(context) == {}
     assert writer.writes == []
+    # the environment decides nothing: the writer the hub's start registered does (the owner's clarification of
+    # 2026-12-19), so a hub of DEV with a writer of its own isolated organization works like any other
+    both = features.Switches("dev", frozenset({features.HUB_PR_ORCHESTRATION, features.HUB_PR_LIVE}))
     context = SimpleNamespace(pool=hub_pool, clock=clock, config=SimpleNamespace(features=both))
     assert live.sweep(context) == {"done": 2}  # the job asks the shadow job's assessor
     assert (assessor.asked, _runs(owner)[ready]) == (1, "done")
+
+
+@pytest.mark.parametrize(
+    ("authorized", "outcomes"),
+    [
+        (frozenset(), {}),
+        (frozenset({ORG}), {"done": 1, "refused:org_not_authorized": 1}),
+        (frozenset({OTHER_ORG}), {"done": 1, "refused:org_not_authorized": 1}),
+        (frozenset({ORG, OTHER_ORG}), {"done": 2}),
+    ],
+)
+def test_the_same_pass_writes_for_exactly_the_organizations_with_a_writer(
+    hub_pool: Pool,
+    owner: psycopg.Connection[Any],
+    clock: FixedClock,
+    authorized: frozenset[UUID],
+    outcomes: dict[str, int],
+) -> None:
+    """The same code under different organization permissions: each organization's intents are written only through
+    its own writer, and an organization without one is refused, never written through another organization's."""
+    ours = _seed(owner)
+    theirs = _seed(owner, name="invented-org/invented-other", org=OTHER_ORG)
+    keys = {
+        ORG: _intent(owner, ours, "status", clock()),
+        OTHER_ORG: _intent(owner, theirs, "status", clock(), org=OTHER_ORG),
+    }
+    recording = {org: Recording() for org in (ORG, OTHER_ORG)}
+    writers = OrgWriters({org: recording[org] for org in authorized})
+    assert live.run_pass(hub_pool, clock(), writers, Assessing()) == outcomes
+    for org, writer in recording.items():
+        assert [(write.org, write.repo) for write in writer.writes] == (
+            [(org, REPO if org == ORG else "invented-org/invented-other")] if org in authorized else []
+        )
+    expected = {keys[org]: "done" if org in authorized else "refused:org_not_authorized" for org in keys}
+    assert _runs(owner) == (expected if authorized else {})
+
+
+def test_an_intent_for_a_repository_of_another_organization_is_never_written(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """Cross-organization denial: an intent recorded for one organization whose repository belongs to another is
+    refused before any writer is asked, even when both organizations have a writer."""
+    theirs = _seed(owner, name="invented-org/invented-other", org=OTHER_ORG)
+    key = _intent(owner, theirs, "status", clock())  # recorded for ORG
+    ours, others = Recording(), Recording()
+    writers = OrgWriters({ORG: ours, OTHER_ORG: others})
+    assert live.run_pass(hub_pool, clock(), writers, Assessing()) == {live.FOREIGN: 1}
+    assert (ours.writes, others.writes, _runs(owner)) == ([], [], {key: live.FOREIGN})
+    assert _claims(owner) == set()
 
 
 def test_the_shipped_assessor_of_a_pass_is_the_hub_s_own_facts(
@@ -891,7 +977,7 @@ def test_the_shipped_assessor_of_a_pass_is_the_hub_s_own_facts(
     repo = _seed(owner)
     _intent(owner, repo, "ready", clock())
     writer = Recording()
-    assert live.run_pass(hub_pool, clock(), writer) == {"deferred": 1}
+    assert live.run_pass(hub_pool, clock(), _org(writer)) == {"deferred": 1}
     assert (_runs(owner), writer.writes) == ({}, [])
 
 

@@ -98,7 +98,20 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
   wait for nothing), as does every ordered link beyond the report's first `HAND_OVERS_PER_REPORT` hand-overs, order
   nothing that round and count nothing: the link is decided again at its next report. Any
   other refusal of the hub's own queue (facts that moved) is counted as unclear; nothing is ever handed to the device
-  instead, and a repository outside the mandate keeps the device's way.
+  instead, and a repository outside the mandate keeps the device's way. So does a link whose workgroup's own merge
+  constraints the executor cannot pass (ADR-1316 D-7, `mergepolicy.constraints.judged`: none kept for the newest
+  settings event, disputed ones, passed verdicts or separate duties asked for), decided per link and read once per
+  report for every workgroup of its links (`_judged`, `Prefetched.judged`): the executor would refuse every request of
+  it, so such a link is never handed over and the device carries it out. A link handed over before its workgroup
+  stopped being judged (a new settings event not yet published, a dispute, passed verdicts or separate duties) is
+  stopped like one whose hand-over ended (`_stopped`): `outdated`, nothing counted against the head, and the device
+  gets the order again. The same holds for a link whose organization the hub's merge writer cannot write for now
+  (`_writable`, `merging.policy.hand_over_orgs`: the shared provider's organization while it is ready, read from
+  memory once per report): the executor would never claim its request, so it is not handed over, and a handed one is
+  stopped. Such a stop gives the device the order at once only for a request never written (`_STOP_QUEUED`: `queued`,
+  not in a merge queue, no attempt); a written one is only marked (`_STOP_LIVE`), and its link stays `merging` until
+  the executor lets it go or GitHub reports the merge from its queue - for an organization the writer cannot write
+  for, only once the provider is ready for it again, since the executor claims nothing of it meanwhile.
 - **Settled** (`settled`, `POST /v1/device/auto-merge-attempts`): the device keeps a task's attempt rows until the hub
   no longer awaits them (the wipe's gate `auto_merge`, `agent_runner.taskwipe.wipe`). A row is marked reported when the
   answer of the report that carried its outcome took it, or when the hub answers that no link is `merging` with its
@@ -121,18 +134,18 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
   outcome changes nothing: the assignment carries the attempt (while the link may carry it out, else its ID only)
   until the device reports it.
 - **Without facts** (ADR-1316 P5; incident of 2026-12-15, when ten finished pull requests waited `unread` without a
-  word why): a report of a candidate without facts is decided with the reason `agent_hub.automerge.reads.why` names
-  from the hub's own records of the link's pull request - `read_throttled`, `read_failed`, `not_tied`, `not_core` or
-  `not_read_yet` - and its detail (`State.detail`, `hub.auto_merge_state.reason_detail`: GitHub's code, status and
-  message, the reset and the remaining points of the reader's budget, the source of a failed read). It is audited as
-  the event `waiting` with the detail, flat and without GitHub's message (`READ_AUDIT`, `read_<name>`), whenever the
-  reason or its detail changed, and shown with the link (`detail`, absent where there is none, so a client before
-  ADR-1316 P5 still reads every other link). The answer's `tell` names it once per new reason (with `detail`; not by
-  `told_key`, which needs a head); no device writes a notice of it - a device ignores a waiting reason it has no text
-  for, and the hub-written notice of ADR-1316 P4 tells the session. The `read_error` an older runner reports (why its
-  own read of the facts failed) is ignored like its facts: the hub builds the facts, so a device's read is no cause.
-  Every other reason carries no detail. `unread` is never decided any more; a row a previous hub wrote keeps it until
-  the link is decided again.
+  word why): a report of a candidate without facts is decided with the reason `agent_hub.automerge.reads.reason_of`
+  names from the hub's own records of the link's pull request - `read_throttled`, `read_failed`, `not_tied`,
+  `not_core` or `not_read_yet` - and its detail (`State.detail`, `hub.auto_merge_state.reason_detail`: GitHub's code,
+  status and message, the reset and the remaining points of the reader's budget, the source of a failed read). It is
+  audited as the event `waiting` with the detail, flat and without GitHub's message (`READ_AUDIT`, `read_<name>`),
+  whenever the reason or its detail changed, and shown with the link (`detail`, absent where there is none, so a
+  client before ADR-1316 P5 still reads every other link). The answer's `tell` names it once per new reason (with
+  `detail`; not by `told_key`, which needs a head); no device writes a notice of it - a device ignores a waiting
+  reason it has no text for, and the hub-written notice of ADR-1316 P4 tells the session. The `read_error` an older
+  runner reports (why its own read of the facts failed) is ignored like its facts: the hub builds the facts, so a
+  device's read is no cause. Every other reason carries no detail. `unread` is never decided any more; a row a
+  previous hub wrote keeps it until the link is decided again.
 - **Shown** (`views`): the `auto_merge` of every link answer - the setting and conditions, whether the link is a
   candidate (`effective`), and the state with its reason: a link that the workgroup switch or a missing merge account
   holds shows `waiting` with `workgroup_off` or `no_merge_account`; a link nothing wants any more (setting `off`, or
@@ -160,7 +173,7 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
-from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
+from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit, held_within, hold
 from agent_hub.audit.recorder import unchanged
 from agent_hub.automerge import hubfacts, orders, reads
 from agent_hub.automerge.conditions import (
@@ -176,6 +189,7 @@ from agent_hub.automerge.reads import READ_REASONS
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
+from agent_hub.mergepolicy import constraints as wg_constraints
 from agent_hub.merging import MERGE_REPOS
 from agent_hub.merging import freeze as merge_freeze
 from agent_hub.merging import policy as merging_policy
@@ -829,7 +843,7 @@ def _facts(
     unread: tuple[str, dict[str, Any]] | None = None,
 ) -> None:
     """The decision of a candidate without an open attempt on the facts of the report (module docstring); `unread` is
-    the reason and detail of a report without facts (`reads.why`)."""
+    the reason and detail of a report without facts (`reads.reason_of` of the report's prefetch)."""
     state = replace(decision.state or State(WAITING), classed=link.by_class)
     if facts is None:
         reason, detail = cast(tuple[str, dict[str, Any]], unread)  # `decide` reads it for every report without facts
@@ -997,7 +1011,9 @@ def _audit(
         detail.update({flag: getattr(facts, flag) for flag in FINISHED_FLAGS if getattr(facts, flag) is not None})
         if facts.merge_methods is not None:
             detail["merge_method"] = method_of(facts)  # the method the hub orders on these facts, null for none
-    append_audit(
+    # kept for the report's one append when it runs inside `audit.chain.held` (`agent_hub.contexts.watch.report`),
+    # appended at once otherwise
+    hold(
         connection,
         AuditRow(
             at=now,
@@ -1032,6 +1048,11 @@ class Prefetched:
     pull request another live request holds is known before a try (`held`), so it uses no turn of the report."""
     frozen: dict[UUID, bool] = field(default_factory=dict)
     """Whether an organization's merges are frozen, read at most once per report and organization (`_frozen`)."""
+    judged: dict[str, bool] = field(default_factory=dict)
+    """Whether the executor can pass a workgroup's own merge constraints at all (`constraints.judged`), read in one
+    statement for every workgroup of the report's links at its first hand-over (`_judged`)."""
+    writable: list[frozenset[str] | None] = field(default_factory=list)
+    """The organizations the hub's merge writer can write for now (`_writable`), read once per report from memory."""
     held: dict[UUID, dict[tuple[str, int], set[tuple[UUID | None, str]]]] = field(default_factory=dict)
     """The live merge requests on the report's pull requests by `(repo, number)`, as `(wg_id, idempotency_key)`, read at
     most once per report and organization (`_held`) and kept up to date by the report's own tries."""
@@ -1041,6 +1062,18 @@ class Prefetched:
     """The executor's request of every handed attempt of the report (`Executed`) once `executed_of` read it: only when
     a link of the report is handed over, also while the hand-over is off and its links are let go, so a report without
     a handed link (every report while the executor never ran) reads nothing for it."""
+    links: Mapping[Key, Link] = field(default_factory=dict)
+    """Every link of the report as `links` reads it, in one statement for all of them (`prefetch`). `_LINKS` costs about
+    1 ms to plan and 0.05 ms to run, and PostgreSQL plans it at every execution, prepared or not: read per item, it was
+    about half of a report of 50 links (ADR-1191). `decide` takes a link from here and replaces the two parts the report
+    itself changes before it decides the link (`_current`)."""
+    locked: dict[Key, State | None] = field(default_factory=dict)
+    """The auto-merge state of every link of the report, locked `FOR UPDATE` in one statement in the order of the keys
+    (`_locked_many`), None for a link without one: `decide` takes it instead of locking the row itself (`_locked`).
+    The report holds the audit lock from its start, so no writer of these rows commits in between."""
+    fresh: frozenset[Key] = frozenset()
+    """The links whose watch rows the report stored before this prefetch (`agent_hub.contexts.watch._batch`): their
+    `ended` in `links` is current, so `_current` reads it from there instead of `_ENDED`."""
 
     def executed_of(self, connection: Connection) -> dict[Key, Executed]:
         """The executor's requests of the report's handed attempts, read in one statement at the first handed link of
@@ -1077,12 +1110,73 @@ def _executed_many(connection: Connection, keys: tuple[Key, ...]) -> dict[Key, E
     return {(str(row[0]), int(row[1]), str(row[2])): (row[3], str(row[4]), row[5], row[6]) for row in rows}
 
 
-def prefetch(connection: Connection, keys: Iterable[Key], now: datetime) -> Prefetched:
-    """The kept facts that are fresh at `now` (`hubfacts.fresh`) and the reads of every link of a report in two
-    statements, whatever the number of links (ADR-1191: one statement per report instead of two per link); the
-    executor's requests follow in one more only for a report with a handed link (`Prefetched.executed_of`)."""
+def prefetch(
+    connection: Connection, keys: Iterable[Key], now: datetime, *, fresh: frozenset[Key] = frozenset()
+) -> Prefetched:
+    """The kept facts that are fresh at `now` (`hubfacts.fresh`), the reads, the links (`links`) and the locked states
+    (`_locked_many`) of every link of a report in four statements, whatever the number of links (ADR-1191: one
+    statement per report instead of four per link); the executor's requests follow in one more only for a report with
+    a handed link (`Prefetched.executed_of`). `fresh`: the links whose watch rows the report stored already."""
     wanted = list(dict.fromkeys(keys))
-    return Prefetched(hubfacts.kept_many(connection, wanted, now), reads.rows(connection, wanted), keys=tuple(wanted))
+    return Prefetched(
+        hubfacts.kept_many(connection, wanted, now),
+        reads.rows(connection, wanted),
+        keys=tuple(wanted),
+        links=links(connection, wanted),
+        locked=_locked_many(connection, wanted),
+        fresh=fresh,
+    )
+
+
+_STATE_COLUMNS = (
+    "state, reason, head_key, facts_key, attempt, refusals, updated_at, restarted, classed, dispatched, method,"
+    " readied, told_key, ordered, reason_detail, head_sha, class_reason, handed"
+)
+"""The columns of `State`, in its order (`_locked`, `_locked_many`)."""
+_LOCKED_MANY = (
+    f"SELECT wg_id, epoch, tag, {_STATE_COLUMNS} FROM hub.auto_merge_state WHERE (wg_id, epoch, tag) IN"
+    " (SELECT * FROM unnest(%s::uuid[], %s::int[], %s::text[]))"
+    ' ORDER BY wg_id, epoch, tag COLLATE "C" FOR UPDATE'
+)
+
+
+def _locked_many(connection: Connection, keys: list[Key]) -> dict[Key, State | None]:
+    """`_locked` of every link of `keys` in one statement, the rows locked in the order of their keys (`_LOCKED_MANY`):
+    by each key as asked, None for a link without a state."""
+    if not keys:
+        return {}
+    rows = connection.execute(
+        _LOCKED_MANY, ([key[0] for key in keys], [key[1] for key in keys], [key[2] for key in keys])
+    ).fetchall()
+    found = {(str(row[0]), int(row[1]), str(row[2])): State(*row[3:]) for row in rows}
+    return {key: found.get((str(UUID(key[0])), key[1], key[2])) for key in keys}
+
+
+_ENDED = (
+    "SELECT l.outcome IS NOT NULL OR w.state IS NOT DISTINCT FROM 'merged' FROM hub.pr_link l"
+    " LEFT JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
+    " WHERE l.wg_id = %s AND l.epoch = %s AND l.tag = %s"
+)
+"""`Link.ended` of one link as `_LINKS` computes it, read by its primary key (`_current`)."""
+
+
+def _current(connection: Connection, key: Key, prefetched: Prefetched, before: State | None) -> Link:
+    """The link `decide` decides, as `links` reads it at this moment in the report's transaction: from the report's
+    prefetch (`Prefetched.links`, which holds every candidate's link), with the two parts the report itself changes
+    after that read taken anew - the auto-merge state, which `decide` has just locked (`before`, with `handed` from it
+    as `_link` derives it), and `ended`, which reads the watch state the report wrote for this item just before
+    (`_ENDED`). The other parts are those of the report's start, as its kept facts are (`hubfacts.kept_many`): a
+    person's setting and release, a task's mode and state and a merge order are written by writers that audit, which
+    cannot commit while the report holds the audit lock (`agent_hub.contexts.watch._lock`); the core pull state and its
+    task links that a merge order's cover reads come from the hub's reader, whose commit during the report is seen at
+    the next report, and the merge executor checks the exact head and assesses the request again before it merges
+    (`agent_hub.merging.executor`)."""
+    found = prefetched.links[key]
+    ended = found.ended
+    if key not in prefetched.fresh:  # the watch row was stored after the prefetch: read it anew
+        ended = bool(cast(tuple[Any, ...], connection.execute(_ENDED, key).fetchone())[0])
+    handed = before is not None and before.attempt is not None and before.handed == before.attempt
+    return replace(found, state=before, ended=ended, handed=handed)
 
 
 _EXECUTED = (
@@ -1093,10 +1187,13 @@ _EXECUTED = (
 (`merge_request_key_hub`)."""
 STOPPED_BY_HUB = frozenset({"switch_off", "order_ended"})
 """The ends of an executor's request that refuse nothing about the head: the attempt is outdated and decided again."""
-HEAD_REFUSALS = frozenset({"github_refused", "stale_head", "base_mismatch", "not_open"})
-"""The ends of an executor's request that refuse exactly the head, as a device's refusal does; every other end of the
-hub's side (a new policy version, an assessment without fresh facts, a lagging reader) is unclear: counted against the
-head and decided again, so `MAX_REFUSALS` bounds it."""
+HEAD_REFUSALS = frozenset({"github_refused", "stale_head", "base_mismatch", "not_open"}) | merging_policy.HEAD_CRITERIA
+"""The ends of an executor's request that refuse exactly the head, as a device's refusal does - also the workgroup's own
+criteria that refuse it on facts the hub read (`merging_policy.HEAD_CRITERIA`: `branch_protected`, `checks_not_green`,
+`approvals_missing`, ADR-1316 D-7): the facts stay and the hub orders again on new ones (an approval, a green check);
+every other end of the hub's side (a new policy version, an assessment without fresh facts, `assessment_failed` with
+`facts_unread` or `merge_criteria`, a lagging reader) is unclear: counted against the head and decided again, so
+`MAX_REFUSALS` bounds it."""
 
 
 def _key_of(attempt: UUID) -> str:
@@ -1104,15 +1201,23 @@ def _key_of(attempt: UUID) -> str:
 
 
 def _executed(
-    connection: Connection, link: Link, state: State, *, gone: bool, known: Executed | None
+    connection: Connection,
+    link: Link,
+    state: State,
+    *,
+    gone: bool,
+    known: Executed | None,
+    unjudged: bool = False,
 ) -> Outcome | None:
     """The outcome of an attempt the hub's executor carries out (module docstring, "Executed by the hub"), None while
     its request waits or runs: `merged`; `outdated` after a stop that refuses nothing about the head (`STOPPED_BY_HUB`),
-    or counted against the head after its attempts ran out or for another stop of the hub's side (`UNCLEAR`);
-    `refused` (`rights_denied`, the code a device names for a rule the head broke) for a refusal of exactly the head
-    (`HEAD_REFUSALS`) and a person's cancel. A cancel while the attempt's ground went (`gone`, `_gone`) is the hub's own
-    stop (`_stopped`) and `outdated` like it. `known`: the report's read of the request (`Prefetched.executed_of`), used
-    when it names this attempt."""
+    or counted against the head after its attempts ran out or for another stop of the hub's side (`UNCLEAR`); `refused`
+    (`rights_denied`, the code a device names for a rule the head broke) for a refusal of exactly the head
+    (`HEAD_REFUSALS`, the workgroup's criteria among them) and a person's cancel. A cancel while the attempt's ground
+    went (`gone`, `_gone`) is the hub's own stop (`_stopped`) and `outdated` like it, and so is the executor's
+    `assessment_failed` while the link's workgroup is no longer judged (`unjudged`, `_judged`): the executor refused the
+    workgroup's own constraints, not the head. `known`: the report's read of the request (`Prefetched.executed_of`),
+    used when it names this attempt."""
     attempt = cast(UUID, state.attempt)
     if known is not None and known[0] == attempt:
         row: Sequence[Any] | None = known[1:3]
@@ -1123,7 +1228,7 @@ def _executed(
     ended, reason = str(row[0]), row[1]
     if ended == MERGED:
         return Outcome(attempt, MERGED, None)
-    if reason in STOPPED_BY_HUB or (ended == "cancelled" and gone):
+    if reason in STOPPED_BY_HUB or (ended == "cancelled" and gone) or (unjudged and reason == "assessment_failed"):
         return Outcome(attempt, "outdated", None)
     if ended == "cancelled" or reason in HEAD_REFUSALS:
         return Outcome(attempt, "refused", "rights_denied")
@@ -1146,6 +1251,29 @@ def _frozen(connection: Connection, org: UUID, known: dict[UUID, bool]) -> bool:
     if org not in known:
         known[org] = merge_freeze.frozen(connection, org)
     return known[org]
+
+
+def _judged(connection: Connection, link: Link, memo: Prefetched) -> bool:
+    """Whether the hub's executor can pass the link's workgroup's own merge constraints at all (ADR-1316 D-7,
+    `mergepolicy.constraints.judged`): one statement per report for every workgroup of its links (`memo.keys`), kept in
+    `Prefetched.judged` (ADR-1191)."""
+    wg = str(link.wg_id)
+    if wg not in memo.judged:
+        wanted = {UUID(key[0]) for key in memo.keys} | {link.wg_id}
+        found = {str(each) for each in wg_constraints.judged(connection, wanted)}
+        memo.judged.update({str(each): str(each) in found for each in wanted})
+    return memo.judged[wg]
+
+
+def _writable(link: Link, memo: Prefetched) -> bool:
+    """Whether the hub's merge writer can write for the link's organization now (`merging_policy.hand_over_orgs`, the
+    organizations of the shared provider while it is ready): the executor claims only their requests
+    (`executor._BASES`), so a link of any other organization, or every link while the set is empty, keeps the device's
+    way. Read once per report from memory (`Prefetched.writable`), no statement (ADR-1191)."""
+    if not memo.writable:
+        memo.writable.append(merging_policy.hand_over_orgs())
+    orgs = memo.writable[0]
+    return orgs is None or str(link.org_id).lower() in orgs
 
 
 _HELD = (
@@ -1226,6 +1354,11 @@ def _hand_over(
     ordered = cast(State, decision.ordered)
     if found.repo.lower() not in MERGE_REPOS:  # the repository and base come with the kept facts (`hubfacts.Kept`)
         return
+    if not (_writable(link, memo) and _judged(connection, link, memo)):
+        # the executor would never claim a request of the organization (its writer cannot write for it now, decided
+        # from memory before any statement) or would refuse every request of the workgroup (its own constraints,
+        # ADR-1316 D-7): the device's way
+        return
     origin = "merge_order" if link.merge_order is not None else "auto_merge"
     attempt = cast(UUID, ordered.attempt)
     key = _key_of(attempt)
@@ -1243,7 +1376,9 @@ def _hand_over(
     holders = memo.held.setdefault(link.org_id, {}).setdefault((found.repo.lower(), found.number), set())
     previous = cast(tuple[Any, ...], connection.execute("SELECT current_setting('lock_timeout')").fetchone())[0]
     try:
-        with connection.transaction():
+        # the report's kept audit rows (`audit.chain.held`) never ride in the savepoint, and the queue's row of a try
+        # the savepoint undoes is dropped with it (`held_within`)
+        with held_within(connection), connection.transaction():
             # the report holds the audit lock: it waits for no other lock longer than `HAND_OVER_LOCK_TIMEOUT`, so a
             # person's request or the executor on the same pull request never waits for it crosswise
             connection.execute("SELECT set_config('lock_timeout', %s, true)", (HAND_OVER_LOCK_TIMEOUT,))
@@ -1312,13 +1447,14 @@ def _stopped(
 ) -> Outcome | None:
     """Stop a handed attempt whose ground went (module docstring, "Executed by the hub"): the hand-over is off (the
     executor stopped, the shared provider is gone, D-7 is off), the link is no candidate any more (a person's `off`, a
-    closed task, the workgroup's switch), a person's setting restarted it, or the hub's fresh facts of the link are
+    closed task, the workgroup's switch), a person's setting restarted it, the hub's fresh facts of the link are
     other ones than those the attempt was ordered on (an approval dismissed, a named check red, the quiet time not
-    over). The outcome `outdated` when the request ended now; None while the executor still has to let it go, and
-    `decide` then keeps the attempt for its outcome only (`State.restarted`), so the executor's end of it never counts
-    against the head. Only the executor lets a written request go (one counted or in a merge queue): while it does not
-    run (switched off, without the shared provider) such a link stays `merging`, which is why the runbook
-    `auto-merge.md` drains them first.
+    over), or the link's workgroup is no longer judged (`_judged`: no current or a disputed kept row, passed verdicts
+    or separate duties; read in `decide` with the report's one read). The outcome `outdated` when the request ended
+    now; None while the executor still has to let it go, and `decide` then keeps the attempt for its outcome only
+    (`State.restarted`), so the executor's end of it never counts against the head. Only the executor lets a written
+    request go (one counted or in a merge queue): while it does not run (switched off, without the shared provider)
+    such a link stays `merging`, which is why the runbook `auto-merge.md` drains them first.
     `known`: the report's read of the request (`Prefetched.executed_of`); a request it read as marked already costs no
     statement, and one it read as running is only marked (ADR-1191: a drain adds no statements per report)."""
     if not gone:
@@ -1345,13 +1481,13 @@ def _decided(
     decision: Decision,
     *,
     now: datetime,
-    prefetched: Prefetched | None,
+    prefetched: Prefetched,
 ) -> Facts | None:
     """Decide a candidate that waits for no outcome (`decide`) on the hub's own facts of its core pull request while
     they are fresh (ADR-1316 P5, `hubfacts.fresh`; a device's facts are never taken any more, whatever an older runner
     reports), and hand an ordered attempt to the hub's executor (`_hand_over`); the facts decided on, None without."""
-    found = hubfacts.kept(connection, key, now) if prefetched is None else prefetched.kept.get(key)
-    memo = Prefetched({} if found is None else {key: found}, {}) if prefetched is None else prefetched
+    found = prefetched.kept.get(key)
+    memo = prefetched
     if (
         found is not None
         and merging_policy.hands_over()
@@ -1367,8 +1503,7 @@ def _decided(
     facts = None if found is None else hubfacts.facts_of(found, link.conditions)
     unread = None
     if facts is None:
-        read = None if prefetched is None else prefetched.reads.get(key, reads.NOT_TIED)
-        unread = reads.why(connection, key) if read is None else reads.reason_of(read)
+        unread = reads.reason_of(prefetched.reads.get(key, reads.NOT_TIED))
     _facts(decision, link, facts, now, unread)
     if decision.ordered is not None and found is not None and merging_policy.hands_over():
         _hand_over(connection, link, decision, found, now, memo=memo)
@@ -1382,22 +1517,30 @@ def decide(
     scope: Scope,
     *,
     now: datetime,
-    prefetched: Prefetched | None = None,
+    prefetched: Prefetched,
 ) -> tuple[dict[str, Any], list[str]]:
     """The decision on the `auto_merge` of one report item (module docstring) inside the report's transaction, which
     holds the audit lock already: `(answer, events)` - the answer's `auto_merge` and the events to count.
-    `prefetched`: the report's kept facts and reads (`prefetch`); without it the link's rows are read here."""
-    before = _locked(connection, key)
-    link = links(connection, [key])[key]
+    `prefetched`: the report's kept facts, reads, links and locked states of all its candidates (`prefetch`)."""
+    # the state the report locked for the link, taken once: a link the report names twice reads its own write the
+    # second time (`_locked`)
+    before = prefetched.locked.pop(key) if key in prefetched.locked else _locked(connection, key)
+    link = _current(connection, key, prefetched, before)
     decision = Decision(before, [])
     reported = report.attempt
     if link.handed and before is not None and before.attempt is not None:
         # an attempt the hub's executor carries out: its outcome is the executor's, never a device's; it is stopped
         # when its ground went (`_stopped`)
-        found = hubfacts.kept(connection, key, now) if prefetched is None else prefetched.kept.get(key)
+        found = prefetched.kept.get(key)
         gone = _gone(link, before, None if found is None else hubfacts.facts_of(found, link.conditions))
-        executed = None if prefetched is None else prefetched.executed_of(connection).get(key)
-        reported = _executed(connection, link, before, gone=gone, known=executed)
+        # the workgroup's own constraints are no longer ones the executor can pass (ADR-1316 D-7, `_judged`): a ground
+        # that went as well, read once per report with the hand-over's read (`Prefetched.judged`)
+        # the merge writer cannot write for the link's organization any more (`_writable`): the executor never claims
+        # its request, so it is a ground that went like an unjudged workgroup, read from memory
+        unjudged = not gone and not (_writable(link, prefetched) and _judged(connection, link, prefetched))
+        gone = gone or unjudged
+        executed = prefetched.executed_of(connection).get(key)
+        reported = _executed(connection, link, before, gone=gone, known=executed, unjudged=unjudged)
         if reported is None:
             reported = _stopped(connection, link, before, gone, now, known=executed)
             if reported is None and gone and not before.restarted:

@@ -4,11 +4,13 @@ attempt auto-merge orders for a pull request of the executor's mandate goes into
 the device: the answer and the assignment name no attempt, and the executor's outcome settles the link at its next
 report. A freeze, another side's live request and a busy pull request order nothing that round; another refusal of
 the hub's own queue is counted as unclear; nothing is ever handed to the device, and a repository outside the
-mandate keeps the device's way."""
+mandate keeps the device's way, as does a link whose workgroup's own constraints the executor cannot pass (ADR-1316
+D-7, decided per link and read once per report)."""
 
 from __future__ import annotations
 
 from collections.abc import Iterator
+from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID
@@ -16,25 +18,33 @@ from uuid import UUID
 import pytest
 
 from agent_hub import app
+from agent_hub.audit import chain as audit_chain
 from agent_hub.automerge import store as automerge_store
 from agent_hub.crypto.ids import uuid7
 from agent_hub.features import MERGE_CRITERIA_HUB, MERGE_EXECUTOR, Switches
+from agent_hub.mergepolicy import constraints as wg_constraints
 from agent_hub.mergepolicy import engine as merge_engine
+from agent_hub.merging import executor as merge_executor
 from agent_hub.merging import policy
 from agent_hub.merging import requests as merge_requests
 from tests.platform.hub.automerge.support import NUMBER
 from tests.platform.hub.automerge.test_decision import (
     NEW_HEAD,
     OTHER_FACTS,
+    UNCLASSED,
     assignment,
     decided,
     events,
     facts,
     merge_item,
+    ordered,
+    outcome,
     ready,
     shown,
 )
 from tests.platform.hub.contexts.support import Checkpoints
+from tests.platform.hub.merging.support import Engine
+from tests.platform.hub.merging.support import Writer as MergeWriter
 
 
 @pytest.fixture(autouse=True)
@@ -43,14 +53,58 @@ def handing_over() -> Iterator[None]:
     policy.set_hand_over(False)
 
 
-def core_repo(checkpoints: Checkpoints, name: str = "dfxswiss/agent") -> None:
+def kept(
+    checkpoints: Checkpoints,
+    wg: Any = None,
+    *,
+    verdicts: int = 0,
+    separate: bool = False,
+    disputed: bool = False,
+    green: bool = False,
+    approvals: int = 0,
+) -> None:
+    """Merge constraints the hub keeps of `wg` (the scene's workgroup by default) for its newest settings event, the
+    defaults unless named (ADR-1316 D-7, `mergepolicy.constraints`)."""
+    desk = checkpoints.outbox.desk
+    scope = desk.wg if wg is None else wg
+    newest = desk.rows(
+        "SELECT scope_seq, id FROM hub.event WHERE scope_id = %s AND kind = 'settings.workgroup'"
+        " ORDER BY scope_seq DESC LIMIT 1",
+        scope,
+    )
+    seq, event = newest[0] if newest else (0, None)
+    desk.execute(
+        "INSERT INTO hub.wg_merge_constraints (wg_id, org_id, scope_seq, event_id, passed_verdicts, verdict_profile,"
+        " checks_green, github_approvals, separate_duties, protected_branches, published_kind, published_by,"
+        " published_at, disputed_at) VALUES (%s, %s, %s, %s, %s, 'review', %s, %s, %s, '{}', 'user', %s, now(),"
+        " CASE WHEN %s THEN now() END) ON CONFLICT (wg_id) DO UPDATE SET scope_seq = EXCLUDED.scope_seq,"
+        " event_id = EXCLUDED.event_id, passed_verdicts = EXCLUDED.passed_verdicts,"
+        " separate_duties = EXCLUDED.separate_duties, disputed_at = EXCLUDED.disputed_at,"
+        " checks_green = EXCLUDED.checks_green, github_approvals = EXCLUDED.github_approvals",
+        scope,
+        desk.org,
+        seq,
+        event,
+        verdicts,
+        green,
+        approvals,
+        separate,
+        checkpoints.scene.writer.id,
+        disputed,
+    )
+
+
+def core_repo(checkpoints: Checkpoints, name: str = "dfxswiss/agent", *, keep: bool = True) -> None:
     """The link's core repository under the name of a repository of the executor's mandate: a first report that orders
-    nothing (the guard pending) maps the link to it, then it is renamed."""
+    nothing (the guard pending) maps the link to it, then it is renamed; the workgroup's defaults are kept, so the
+    executor can judge its constraints."""
     assert decided(checkpoints, merge_item(facts(guard="pending")))[0]["reason"] == "guard"
     policy.set_hand_over(True)  # after the hub's start, which sets it from its configuration
     checkpoints.outbox.desk.execute(
         "UPDATE hub.core_repo SET full_name = %s WHERE full_name = 'invented-org/invented-core'", name
     )
+    if keep:
+        kept(checkpoints)
 
 
 def attempt_of(checkpoints: Checkpoints) -> str:
@@ -100,6 +154,10 @@ def test_an_order_goes_to_the_executor_and_its_merge_ends_the_link(checkpoints: 
         # unclear: counted against the head, and the same facts may be ordered again (ADR-695), so it is handed again
         ("failed", "attempts_exhausted", "merging", None),
         ("refused", "assessment_failed", "merging", None),  # a stop of the hub's side, never a refusal of the head
+        # the workgroup's own criteria refused exactly the head (ADR-1316 D-7): facts kept, as on the device's way
+        ("refused", "approvals_missing", "waiting", "refused"),
+        ("refused", "checks_not_green", "waiting", "refused"),
+        ("refused", "branch_protected", "waiting", "refused"),
         ("refused", "switch_off", "merging", None),  # outdated, refuses nothing: handed again while it is a candidate
     ],
 )
@@ -509,6 +567,100 @@ def test_a_report_reads_the_executors_requests_once(checkpoints: Checkpoints, mo
     assert sorted(state for (state,) in desk.rows("SELECT state FROM hub.merge_request")) == ["failed", "queued"]
 
 
+def test_a_report_appends_its_audit_rows_in_one_append(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The rows of one report - here the stop of a handed attempt after the hand-over ended: the request's cancel
+    (`pr.merge_request`), the attempt `outdated` and the device's new order (`pr.auto_merge`) - go into the chain in one
+    append at the report's end (`agent_hub.contexts.watch.report`, `audit.chain.held`), in the order they were made,
+    and the chain verifies (ADR-1191: three statements per row before)."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    decided(checkpoints, merge_item(facts()))
+    ident = request_of(checkpoints)[0]
+    desk = checkpoints.outbox.desk
+    [(before,)] = desk.rows("SELECT max(seq) FROM hub.audit")
+    appended: list[int] = []
+    append = audit_chain._append
+
+    def counted(connection: Any, rows: Any, *, wait: bool) -> Any:
+        appended.append(len(rows))
+        return append(connection, rows, wait=wait)
+
+    monkeypatch.setattr(audit_chain, "_append", counted)
+    policy.set_hand_over(False)
+    [found] = decided(checkpoints, merge_item(facts()))
+    assert found["attempt"] is not None  # stopped and decided again on the same report, for the device
+    [(state,)] = desk.rows("SELECT state FROM hub.merge_request WHERE id = %s", ident)
+    assert state == "cancelled"
+    rows = desk.rows(
+        "SELECT action, detail->>'event' FROM hub.audit WHERE seq > %s AND action IN ('pr.merge_request',"
+        " 'pr.auto_merge') ORDER BY seq",
+        before,
+    )
+    assert [tuple(row) for row in rows] == [
+        ("pr.merge_request", "cancel"),
+        ("pr.auto_merge", "outdated"),
+        ("pr.auto_merge", "ordered"),
+    ]
+    assert appended.count(3) == 1, appended  # the report's three rows in one append
+    with checkpoints.outbox.hub.pool.connection() as connection:
+        assert audit_chain.verify_chain(connection).ok
+
+
+def test_a_report_decides_on_the_states_and_links_it_read_once(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1191 (`automerge.store.prefetch`): `decide` takes the link and its locked auto-merge state from the
+    report's one read of all of them - here the reads per link (`_locked`, `_ENDED`) would fail -, and a stop and the
+    device's new order come out as they do item by item."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    decided(checkpoints, merge_item(facts()))
+    ident = request_of(checkpoints)[0]
+    policy.set_hand_over(False)
+
+    def per_link(*_args: Any) -> Any:
+        raise AssertionError("a statement per link")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(automerge_store, "_locked", per_link)
+        patched.setattr(automerge_store, "_ENDED", "SELECT 1 / 0")
+        [found] = decided(checkpoints, merge_item(facts()))
+    assert found["attempt"] is not None  # stopped and ordered again for the device
+    assert checkpoints.outbox.desk.rows("SELECT state FROM hub.merge_request WHERE id = %s", ident) == [("cancelled",)]
+
+
+def test_a_decision_on_facts_without_merge_methods_audits_no_method(checkpoints: Checkpoints) -> None:
+    """`_audit` of a decision on the hub's facts whose merge methods it did not read (`merge_methods` None): the row
+    carries the facts' flags and no `merge_method` (the arc of `_audit` this change keeps covered)."""
+    ready(checkpoints)
+    without = {name: value for name, value in facts().items() if name != "merge_methods"}
+    decided(checkpoints, merge_item(without))
+    [(detail,)] = checkpoints.outbox.desk.rows(
+        "SELECT detail FROM hub.audit WHERE action = 'pr.auto_merge' ORDER BY seq DESC LIMIT 1"
+    )
+    assert "merge_method" not in detail
+    assert set(automerge_store.FACT_FLAGS) <= set(detail)
+
+
+def test_an_outcome_on_facts_now_in_no_class_audits_no_class(checkpoints: Checkpoints) -> None:
+    """`_audit` of the events of a report whose outcome the device reports while the hub's facts of the head are in no
+    class any more (no `change_class`): the report answers (no row with a null class, which the audit refuses), and
+    neither the `refused` row nor the `not_eligible` row that follows names a `change_class`."""
+    ready(checkpoints)
+    attempt = ordered(checkpoints)
+    found = decided(checkpoints, merge_item(UNCLASSED, outcome(attempt, "refused", "rights_denied")))
+    assert (found[0]["state"], found[0]["reason"]) == ("waiting", "not_eligible")
+    rows = checkpoints.outbox.desk.rows(
+        "SELECT detail FROM hub.audit WHERE action = 'pr.auto_merge' ORDER BY seq DESC LIMIT 2"
+    )
+    assert [(detail["event"], detail["reason"], "change_class" in detail) for (detail,) in reversed(rows)] == [
+        ("refused", "refused", False),
+        ("waiting", "not_eligible", False),
+    ]
+
+
 def test_a_report_beyond_its_budget_orders_nothing(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
     """A report whose budget of hand-overs is used up (here none for the report) takes its ordered links back without a
     try; the next report with room hands the attempt over."""
@@ -551,13 +703,47 @@ def test_the_hand_over_waits_for_the_workgroups_kept_constraints(monkeypatch: py
     carrying auto-merge out; once a check of the kept constraints is in place, it hands over; without the shared
     provider it never does."""
     on = SimpleNamespace(features=Switches("dev", frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB})))
-    with_tokens = SimpleNamespace(github_tokens=object())
+    provider = SimpleNamespace(token=lambda repo, permissions: "t", drop=lambda repo, permissions, token: None)
+    with_tokens = SimpleNamespace(github_tokens=provider)
+    shipped = merge_engine.WORKGROUP_CRITERIA  # the hub's check of the kept constraints (#1751)
+    monkeypatch.setattr(merge_engine, "WORKGROUP_CRITERIA", merge_engine.no_kept_criteria)
     assert app._merging_started(with_tokens, cast(Any, on), run_jobs=False) is False
     assert policy.hands_over() is False
     monkeypatch.setattr(merge_engine, "WORKGROUP_CRITERIA", lambda _connection, _request: None)
     app._merging_started(with_tokens, cast(Any, on), run_jobs=False)
     assert policy.hands_over() is True
+    monkeypatch.setattr(merge_engine, "WORKGROUP_CRITERIA", shipped)
+    app._merging_started(with_tokens, cast(Any, on), run_jobs=False)
+    assert policy.hands_over() is True  # the shipped check counts as kept constraints
     app._merging_started(SimpleNamespace(), cast(Any, on), run_jobs=False)
+    assert policy.hands_over() is False
+    # anything but a provider (here an object without `token` and `drop`) keeps the hand-over off as well
+    app._merging_started(SimpleNamespace(github_tokens=object()), cast(Any, on), run_jobs=False)
+    assert policy.hands_over() is False
+    app._merging_stopped(installed=False)
+    assert policy.hands_over() is False
+
+
+@pytest.mark.parametrize(
+    "switched_on",
+    [frozenset({MERGE_EXECUTOR}), frozenset({MERGE_CRITERIA_HUB}), frozenset()],
+    ids=["criteria-off", "executor-off", "both-off"],
+)
+def test_the_hand_over_stays_off_while_a_switch_of_it_is_off(
+    monkeypatch: pytest.MonkeyPatch, switched_on: frozenset[str]
+) -> None:
+    """The first step of the rollback of the auto-merge runbook (`merge_criteria_hub` off, ADR-1660 section 3): with the
+    shared provider of DFX Agent's App and the workgroups' kept constraints both present, the hub hands nothing to its
+    executor while `merge_criteria_hub` or `merge_executor` is off, so the device keeps carrying auto-merge out; a hub
+    that handed over before hands nothing over once a switch is off at its next start."""
+    monkeypatch.setattr(merge_engine, "WORKGROUP_CRITERIA", lambda _connection, _request: None)
+    provider = SimpleNamespace(token=lambda repo, permissions: "t", drop=lambda repo, permissions, token: None)
+    with_tokens = SimpleNamespace(github_tokens=provider)
+    both = SimpleNamespace(features=Switches("dev", frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB})))
+    app._merging_started(with_tokens, cast(Any, both), run_jobs=False)
+    assert policy.hands_over() is True
+    off = SimpleNamespace(features=Switches("dev", switched_on))
+    app._merging_started(with_tokens, cast(Any, off), run_jobs=False)
     assert policy.hands_over() is False
     app._merging_stopped(installed=False)
     assert policy.hands_over() is False
@@ -612,6 +798,168 @@ def test_a_stale_read_marks_a_request_once(checkpoints: Checkpoints) -> None:
     assert desk.rows(audits) == [(before + 1,)]
 
 
+@pytest.mark.parametrize(
+    "workgroup",
+    [
+        {"verdicts": 1},  # passed verdicts, which the hub never counts (`merge_verdicts_unread`)
+        {"separate": True},  # separate duties, which the hub cannot show (`separate_duties_unread`)
+        {"disputed": True},  # a dispute of the same settings event (`merge_criteria`)
+        None,  # nothing kept for the workgroup
+        "stale",  # kept for an older settings event than the newest
+    ],
+)
+def test_a_workgroup_the_executor_cannot_judge_keeps_the_devices_way(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, workgroup: Any
+) -> None:
+    """ADR-1316 D-7: the hand-over is decided per link. A workgroup whose own constraints the executor would refuse
+    whatever the head is never handed over: the device carries the order out, as without the hand-over, and the
+    report read the workgroups once (`Prefetched.judged`)."""
+    ready(checkpoints)
+    core_repo(checkpoints, keep=workgroup is not None)
+    desk = checkpoints.outbox.desk
+    if workgroup is None:
+        assert desk.rows("SELECT 1 FROM hub.wg_merge_constraints") == []
+    elif workgroup == "stale":
+        desk.execute(
+            "INSERT INTO hub.event (scope_id, scope_seq, id, scope, org_id, wg_id, author_id, author_kind, kind, ref,"
+            " epoch, ts, lh, header_text, ct, sig, size, received_at) SELECT %s, COALESCE(max(scope_seq), 0) + 1, %s,"
+            " 'wg', %s, %s, %s, 'user', 'settings.workgroup', '', 1, now(), 0, '', '', %s, 0, now() FROM hub.event"
+            " WHERE scope_id = %s",
+            desk.wg,
+            uuid7(),
+            desk.org,
+            desk.wg,
+            checkpoints.scene.writer.id,
+            bytes(64),
+            desk.wg,
+        )
+    else:
+        kept(checkpoints, **workgroup)
+    seen = observe(monkeypatch)
+    [found] = decided(checkpoints, merge_item(facts()))
+    assert found["attempt"] is not None  # the device's way
+    assert desk.rows("SELECT 1 FROM hub.merge_request") == []
+    assert assignment(checkpoints)["attempt"] is not None
+    assert [entry.judged for entry in seen] == [{str(desk.wg): False}]
+
+
+@pytest.mark.parametrize("change", [{"disputed": True}, {"verdicts": 1}, {"separate": True}])
+def test_a_handed_attempt_is_stopped_when_its_workgroup_is_no_longer_judged(
+    checkpoints: Checkpoints, change: dict[str, Any]
+) -> None:
+    """ADR-1316 D-7: the workgroup's kept constraints change after the hand-over (a dispute, passed verdicts, separate
+    duties): the next report stops the queued request (`outdated`), counts nothing against the head and gives the
+    device the order."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    decided(checkpoints, merge_item(facts()))
+    ident = request_of(checkpoints)[0]
+    desk = checkpoints.outbox.desk
+    kept(checkpoints, **change)
+    [found] = decided(checkpoints, merge_item(facts()))
+    assert found["attempt"] is not None  # decided again on the same report, now for the device
+    assert desk.rows("SELECT state FROM hub.merge_request WHERE id = %s", ident) == [("cancelled",)]
+    assert len(desk.rows("SELECT 1 FROM hub.merge_request")) == 1  # nothing handed over again
+    assert desk.rows("SELECT refusals FROM hub.auto_merge_state") == [(0,)]
+    assert "refused" not in [name for name, _reason, _code in events(checkpoints)]
+    assert assignment(checkpoints)["attempt"] is not None
+
+
+def test_an_assessment_failure_of_an_unjudged_workgroup_counts_nothing(checkpoints: Checkpoints) -> None:
+    """The executor refused the handed request on the workgroup's own constraints (`assessment_failed`) before the
+    report saw the change: the end is the hub's own stop, never a refusal counted against the head."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    decided(checkpoints, merge_item(facts()))
+    ident = request_of(checkpoints)[0]
+    desk = checkpoints.outbox.desk
+    kept(checkpoints, verdicts=1)
+    desk.execute(
+        "UPDATE hub.merge_request SET state = 'refused', reason = 'assessment_failed', ended_at = now() WHERE id = %s",
+        ident,
+    )
+    [found] = decided(checkpoints, merge_item(facts()))
+    assert found["attempt"] is not None  # the device's way
+    assert desk.rows("SELECT refusals FROM hub.auto_merge_state") == [(0,)]
+    assert "refused" not in [name for name, _reason, _code in events(checkpoints)]
+
+
+@pytest.mark.parametrize(
+    ("asked", "reason"), [({"approvals": 1}, "approvals_missing"), ({"green": True}, "checks_not_green")]
+)
+def test_a_refusal_of_a_judged_workgroups_criteria_waits_for_new_facts(
+    checkpoints: Checkpoints, asked: dict[str, Any], reason: str
+) -> None:
+    """ADR-1316 D-7: a judged workgroup asks for an approval or green checks, and the executor refuses the handed
+    request on them (`approvals_missing`, `checks_not_green`): a refusal of exactly the head, as on the device's way.
+    The facts stay, no further report counts it again or stops the link, and new facts (the approval, the green
+    checks) are handed over again and merge."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    kept(checkpoints, **asked)
+    assert decided(checkpoints, merge_item(facts()))[0]["state"] == "merging"  # judged: handed over
+    first = request_of(checkpoints)[0]
+    desk = checkpoints.outbox.desk
+    desk.execute(
+        "UPDATE hub.merge_request SET state = 'refused', reason = %s, ended_at = now() WHERE id = %s", reason, first
+    )
+    for _ in range(merge_requests_rounds()):
+        [found] = decided(checkpoints, merge_item(facts()))
+        assert (found["state"], found["reason"], found["attempt"]) == ("waiting", "refused", None)
+    assert desk.rows("SELECT state, refusals FROM hub.auto_merge_state") == [("waiting", 1)]  # never stopped
+    assert len(desk.rows("SELECT 1 FROM hub.merge_request")) == 1  # nothing ordered on the same facts
+    refused = [(name, code) for name, _reason, code in events(checkpoints) if name == "refused"]
+    assert refused == [("refused", "rights_denied")]
+    # the approval arrives (new facts): handed over again, and the executor's merge ends the link
+    assert decided(checkpoints, merge_item(facts(facts_key=OTHER_FACTS)))[0]["state"] == "merging"
+    [(second,)] = desk.rows("SELECT id FROM hub.merge_request WHERE state = 'queued'")
+    assert second != first
+    desk.execute(
+        "UPDATE hub.merge_request SET state = 'merged', merge_sha = %s, ended_at = now() WHERE id = %s",
+        "c" * 40,
+        second,
+    )
+    assert decided(checkpoints, merge_item(facts(facts_key=OTHER_FACTS)))[0]["state"] == "merged"
+
+
+def merge_requests_rounds() -> int:
+    """More reports than `MAX_REFUSALS`: an unclear end would have stopped the link by then."""
+    return automerge_store.MAX_REFUSALS + 1
+
+
+def test_the_hand_over_is_decided_per_workgroup_in_one_read(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One statement answers every workgroup of a report (`constraints.judged`): a workgroup asking for passed verdicts
+    and one without kept constraints keep the device's way while another workgroup's link is handed over, and the
+    answer is kept for the report's later links."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    desk, hub = checkpoints.outbox.desk, checkpoints.outbox.hub
+    strict, without = UUID(str(uuid7())), UUID(str(uuid7()))
+    kept(checkpoints, strict, verdicts=1)
+    reads: list[set[UUID]] = []
+    judged = wg_constraints.judged
+
+    def counted(connection: Any, wgs: Any) -> set[UUID]:
+        reads.append(set(wgs))
+        return judged(connection, wgs)
+
+    monkeypatch.setattr(wg_constraints, "judged", counted)
+    scene_wg = UUID(str(desk.wg))
+    keys = ((str(scene_wg), 1, "a"), (str(strict), 1, "b"), (str(without), 1, "c"))
+    memo = automerge_store.Prefetched({}, {}, keys=keys)
+    with hub.pool.connection() as connection:
+        assert automerge_store._judged(connection, cast(Any, SimpleNamespace(wg_id=scene_wg)), memo) is True
+        assert automerge_store._judged(connection, cast(Any, SimpleNamespace(wg_id=strict)), memo) is False
+        assert automerge_store._judged(connection, cast(Any, SimpleNamespace(wg_id=without)), memo) is False
+    assert reads == [{scene_wg, strict, without}]  # one read for the report
+    assert memo.judged == {str(scene_wg): True, str(strict): False, str(without): False}
+    # the scene's workgroup is judged: its link is handed over in the same hub
+    assert decided(checkpoints, merge_item(facts()))[0]["state"] == "merging"
+    assert len(desk.rows("SELECT 1 FROM hub.merge_request")) == 1
+
+
 def test_a_report_naming_a_handed_link_twice_gives_the_device_no_attempt(checkpoints: Checkpoints) -> None:
     """The hand-over keeps the attempt with the link's state (`State.handed`, `_hand_over`), so a later item of the
     same link in the same report sees `Link.handed` and the device never gets the handed attempt."""
@@ -620,3 +968,85 @@ def test_a_report_naming_a_handed_link_twice_gives_the_device_no_attempt(checkpo
     found = decided(checkpoints, merge_item(facts()), merge_item(facts()), merge_item(facts()))
     assert [(entry["state"], entry["attempt"]) for entry in found] == [("merging", None)] * 3
     assert len(checkpoints.outbox.desk.rows("SELECT 1 FROM hub.merge_request")) == 1
+
+
+@dataclass
+class OrgWriter(MergeWriter):
+    """The merge writer of the shared provider as the executor sees it: it writes only for `orgs` (`organizations`,
+    empty while the provider is not ready)."""
+
+    orgs: frozenset[str] = frozenset()
+
+    def organizations(self) -> frozenset[str]:
+        return self.orgs
+
+
+def test_a_writer_of_another_organization_hands_nothing_over(checkpoints: Checkpoints) -> None:
+    """Cross-organization denial: the shared provider writes for organization A only, so a link of organization B is
+    never handed to the executor, which would never claim its request; it keeps the device's way."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    policy.set_hand_over(True, writable=lambda: frozenset({str(uuid7())}))  # another organization's provider
+    [found] = decided(checkpoints, merge_item(facts()))
+    assert found["attempt"] is not None  # the device's way
+    assert checkpoints.outbox.desk.rows("SELECT 1 FROM hub.merge_request") == []
+    assert assignment(checkpoints)["attempt"] is not None
+
+
+def test_a_writer_that_is_not_ready_hands_nothing_over(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Before the key arrives, after a failed delivery or a refusal the provider writes for no organization: nothing is
+    handed over, and the set is read once per report from memory."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    reads: list[int] = []
+
+    def none_ready() -> frozenset[str]:
+        reads.append(1)
+        return frozenset()
+
+    policy.set_hand_over(True, writable=none_ready)
+    [found] = decided(checkpoints, merge_item(facts()))
+    assert found["attempt"] is not None  # the device's way
+    assert checkpoints.outbox.desk.rows("SELECT 1 FROM hub.merge_request") == []
+    assert len(reads) == 1  # one read for the report, no statement
+
+
+def test_a_handed_link_whose_organization_stops_being_writable_goes_back_to_the_device(
+    checkpoints: Checkpoints,
+) -> None:
+    """The provider stops writing for the link's organization after the hand-over (a failed delivery, a refusal): the
+    next report stops the queued request (`outdated`), counts nothing against the head and gives the device the
+    order."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    desk = checkpoints.outbox.desk
+    orgs = {str(desk.org)}
+    policy.set_hand_over(True, writable=lambda: frozenset(orgs))
+    assert decided(checkpoints, merge_item(facts()))[0]["state"] == "merging"
+    ident = request_of(checkpoints)[0]
+    orgs.clear()
+    [found] = decided(checkpoints, merge_item(facts()))
+    assert found["attempt"] is not None  # decided again on the same report, now for the device
+    assert desk.rows("SELECT state FROM hub.merge_request WHERE id = %s", ident) == [("cancelled",)]
+    assert desk.rows("SELECT refusals FROM hub.auto_merge_state") == [(0,)]
+    assert "refused" not in [name for name, _reason, _code in events(checkpoints)]
+    assert assignment(checkpoints)["attempt"] is not None
+
+
+def test_a_link_of_the_writers_organization_is_merged_by_the_executor(checkpoints: Checkpoints) -> None:
+    """The allowed way: the provider writes for the link's organization, the link is handed over, the executor claims
+    the request with that writer and merges it, and the next report ends the link `merged`."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    desk, hub = checkpoints.outbox.desk, checkpoints.outbox.hub
+    writer = OrgWriter(orgs=frozenset({str(desk.org)}))
+    policy.set_hand_over(True, writable=writer.organizations)
+    assert decided(checkpoints, merge_item(facts()))[0]["state"] == "merging"
+    [(ident, version)] = desk.rows("SELECT id, policy_version FROM hub.merge_request")
+    engine = Engine(version_now=version)
+    merge_executor.run_pass(hub.pool, hub.clock, assessor=engine, writer=writer)
+    assert desk.rows("SELECT state FROM hub.merge_request WHERE id = %s", ident) == [("merged",)]
+    assert [call[0] for call in writer.calls] == [str(ident)]
+    assert decided(checkpoints, merge_item(facts()))[0]["state"] == "merged"

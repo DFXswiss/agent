@@ -5,7 +5,7 @@ Extends
 [ADR-758](758-three-environments-each-follows-its-branch.md) (section 3: what the release pull request `staging` ->
 `main` needs before its merge) and [ADR-902](902-no-ci-before-review-1.md) (what the light checks after Review 1
 cover); it replaces and weakens no rule of them or of [ADR-863](863-heavy-suites-only-by-manual-start.md) and
-[ADR-889](889-one-ci-start-rule.md), except its amendment of 2026-12-16 (section 8), which overrides ADR-863, ADR-889 point 4 and ADR-902 for the newest staging head of `DFXswiss/agent`.
+[ADR-889](889-one-ci-start-rule.md), except its amendment of 2026-12-16 (section 8), which overrides ADR-863, ADR-889 point 4 and ADR-902 for the newest staging head of `DFXswiss/agent`; its amendment of 2026-12-19 (section 11, the default CI budget) ends that override: the heavy suites start by hand again, also there.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59) (its entry "Seit 2026-12-12 ADR-1065")
 - Deviates from DESIGN.md: no
@@ -13,7 +13,7 @@ cover); it replaces and weakens no rule of them or of [ADR-863](863-heavy-suites
   It is defined in `docs/a38.md` (section "Test and review protocol"), on top of the existing rules.
   A feature pull request goes into `develop`; after the defect-free Review 1 comment of its head the light checks run as before and cover every light test the change touches, selected fail-closed.
   The release pull request `develop` -> `staging` runs only the light checks.
-  Before every merge of the release pull request `staging` -> `main`, every heavy suite of the repository (full CI, end-to-end, visual and the others), each started by hand or, in `DFXswiss/agent`, by its release suites (section 9) or release gate (section 8), has passed on exactly its head, together with a release review and the Cloudflare security review of the released range.
+  Before every merge of the release pull request `staging` -> `main`, every heavy suite of the repository (full CI, end-to-end, visual and the others), each started by hand (in `DFXswiss/agent` through its release suites, sections 9 and 11), has passed on exactly its head, together with a release review and the Cloudflare security review of the released range.
   A core repository without `staging` needs neither review for its release pull request `develop` -> `main` (owner decision of 2026-12-15).
 
 (Numbered after its pull request, `adr/README.md`.)
@@ -63,7 +63,7 @@ dependency and lock files, test configuration, shared fixtures), a deleted or re
 errors or cannot read the change list select the whole light suite.
 A touched test that is heavy by the repository's
 definition (it needs a service, a database, a browser or a Docker build) stays a heavy suite: it starts only by hand,
-as before, and runs at the latest in stage 3, where in `DFXswiss/agent` the push run of the release suites starts it (section 9), with the release gate's start as the fallback (section 8).
+as before, and runs at the latest in stage 3, where in `DFXswiss/agent` a person starts it through the release suites (sections 9 and 11).
 
 ### 3. Stage 2: release pull request `develop` -> `staging`
 
@@ -76,8 +76,8 @@ No review comments and no heavy suite: unchanged.
 Before every merge of the release pull request `staging` -> `main`, on exactly its head:
 
 1. the light checks (unchanged);
-2. every heavy suite of the repository, each started on that head by a person or, in `DFXswiss/agent`, by the push run
-   of its release suites (section 9) or, as the fallback, its release gate (section 8), green;
+2. every heavy suite of the repository, each started on that head by a person (in `DFXswiss/agent` through its
+   release suites, sections 9 and 11), green;
 3. the release review: one review run of the diff between `main` and the head, posted on the release pull request
    without the A38 review marker, naming the head and reporting no defect (posting it without the marker is a proposal
    that waits for the owner's confirmation);
@@ -125,7 +125,7 @@ Each conflict in one line, with the reading that keeps both rules:
 - Release review vs "release pull requests get no review comments" (`CONTRIBUTING.md:24`, `docs/platform/adr/902-no-ci-before-review-1.md:32`): the release review carries no A38 review marker, so it is no Review 1 or Review 2 comment, starts no gate and counts for no guard.
 - Stage 3 vs "a heavy suite that did not run is no missing check" (`CONTRIBUTING.md:25`): that sentence keeps holding for every pull request into `develop`; stage 3 is a condition of the merge into `main` only.
 - Stage 3 vs "a release pull request is outside the A38 scope" (`docs/platform/adr/758-three-environments-each-follows-its-branch.md:80`, `docs/a38.md:80`): that scope is the guard's (its report and review-record gates, `a38.exclude`) and stays; stage 3 is a merge condition the person who merges checks, and no guard judges it.
-- Stage 1 "every touched test runs" vs "a test that needs a database is heavy" (`CONTRIBUTING.md:90`): in this repository and the private API repository the unit tests need PostgreSQL, so they stay heavy, start only by hand and run at the latest in stage 3, where in this repository the push run of the release suites starts them (section 9), the release gate's start the fallback (section 8).
+- Stage 1 "every touched test runs" vs "a test that needs a database is heavy" (`CONTRIBUTING.md:90`): in this repository and the private API repository the unit tests need PostgreSQL, so they stay heavy, start only by hand and run at the latest in stage 3, where in this repository a person starts them through the release suites (sections 9 and 11).
 
 ### 7. The release gate shows each item (owner decision of 2026-12-14)
 
@@ -245,6 +245,45 @@ So, changing only how section 7 shows the items:
   `release source branch`, the jobs of each called suite and the four jobs `report <suite>` remain checks of their own.
   The gate's job cannot carry the name `release gate` (a skipped check run of that name would satisfy the required
   status, section 7), and the jobs of a called workflow always show one by one.
+
+### 11. Amendment of 2026-12-19: the default CI budget - the heavy suites start by hand again
+
+The user's order of 2026-12-19: every push to `develop`, `staging` and `main`, with its release pull request updates
+and every automatic follow-up, stays at or under the default CI budget of `CONTRIBUTING.md` (600 runner-seconds),
+staging without exception; work beyond it is started explicitly and stays mandatory on the right head.
+
+Measured (first attempts, the sum of each assigned job's runner time): the push of staging head 4eb845f started the
+release suites run 50482897830, which alone spent 25,376 runner-seconds; the light checks' `workflow_run` events of the
+same push started gate runs that waited for each other for about 20 minutes each.
+
+So, superseding only the automatic starts of sections 8 and 9:
+
+- No push starts `release suites`: its only trigger is `workflow_dispatch`.
+  A person starts it on `staging` once the release head stands (`gh workflow run platform-release-suites.yml --ref
+  staging`, or Actions -> release suites -> Run workflow); it calls each heavy suite on exactly that head, as in
+  section 9, and its jobs show in the release pull request's Checks.
+  A person may also start a suite's own workflow there; the newest counted run decides, as before.
+- The gate starts no suite: not on any event, not as the fallback of section 9, not on its schedule.
+  It holds `actions: read` and no right to dispatch.
+  A suite without a counted run at the head stays `pending` ("not started - start the release suites by hand on
+  staging"), so the required status `release gate` holds the merge into `main` until every heavy suite, both records
+  and the light checks passed on exactly that head (fail closed); the evidence it requires is unchanged.
+- The first attempt of a light check's `push` run on `staging` starts no judging gate run (its job is skipped and takes
+  no runner): a release head passes only after its heavy suites, which a person starts after the push and whose events,
+  reports and the schedule judge the head again.
+  A re-run of a light check (attempt 2 or later) and a light run a person dispatched are judged on request, while in
+  progress and on completion, so a head that passed never keeps a stale `success` while a newer run of a light check
+  runs or failed; every run of a heavy workflow is judged as before.
+- The schedule stays four times an hour: a scheduled run is an event of its own, independent of any push, and the
+  fallback for a delayed or dropped event.
+- The separate release approvals stay: the release review and the Cloudflare security review records, the record rule,
+  the recorders and the required status `release gate` of `main`'s ruleset.
+- Which gate file runs: the release pull request's `pull_request` run uses the file of its merge ref
+  (`refs/pull/<n>/merge`, for a release pull request the tree of `staging`), so it starts no suite from the merge of
+  this amendment into `staging` on; the `workflow_run`, comment and schedule runs use the default branch's file,
+  `develop`.
+  Only a dispatch of the gate on `main` runs main's file; since release #1805 (main 814752e) it holds this amendment,
+  so no gate file on `main`, `staging` or `develop` starts a suite.
 
 ## Consequences
 

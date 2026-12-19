@@ -577,6 +577,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the merge managers of an organization (ADR-1660 amendment of 2026-12-18, 20261218190121_merge_managers):
         # ended, never deleted
         "merge_manager": (Kept(ORG, ("id",)),),
+        # the merge constraints the hub keeps of a workgroup (ADR-1316 D-7, 20261219132049_wg_merge_constraints): one
+        # row per workgroup, overwritten by the next publication, never deleted
+        "wg_merge_constraints": (Kept(WG, ("wg_id",)),),
         # auto-fix of conflicts (ADR-1088, 20261214082911_pr_auto_fix): the setting of a pull request, overwritten by
         # a person's next change, and the hub's orders, which end by their state (autofix/store.py)
         "pr_fix_setting": (Kept(ORG, ("pull_id",)),),
@@ -730,6 +733,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "schema_version": ("3c", "written by `agent-hub migrate` only"),
         "dedupe_slot": ("3c", "the operation keeps dedupe_epoch and dedupe_tag, its course is in operation_transition"),
         "task_attention": ("3c", "derived from the task's events and operations (ADR-076, job attention.backfill)"),
+        "metric_latest": (
+            "3c",
+            "the key, device, session and state of the newest sample of each entity, replaced only by a newer sample;"
+            " every sample is in metric_sample and metric_sample_removed (outbox.handlers_metrics.LATEST)",
+        ),
         "metric_rollup_2h": (
             "3c",
             "the sums of the 5-minute rollups of a two-hour bucket, replaced only by their recomputation; the rollups"

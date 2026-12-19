@@ -1,11 +1,11 @@
 """The shadow job of the hub's pull request orchestration (ADR-1661 step 2): `prflow.shadow`.
 
-Every `SWEEP_INTERVAL_SECONDS` while the switch `hub_pr_orchestration` is on and the hub is PRD's or a local one
-(`live.ORCHESTRATED_ENVIRONMENTS`: DEV and STG have no real access to the DFX repositories, so a hub there plans
-nothing, whatever its switches say), one pass plans at most `SWEEP_LIMIT` pull requests (`store.candidates`, going
-on after the last one of the pass before) and records their intents in the shadow (`store.record_new`). Each pull
-request is decided in a transaction of its own, so a pass holds no row a request needs longer than one decision
-(ADR-1191 section 3). A pass:
+Every `SWEEP_INTERVAL_SECONDS` while the switch `hub_pr_orchestration` is on, one pass plans at most `SWEEP_LIMIT` pull
+requests (`store.candidates`, going on after the last one of the pass before) and records their intents in the shadow
+(`store.record_new`). Each pull request is decided in a transaction of its own, so a pass holds no row a request needs
+longer than one decision (ADR-1191 section 3). The job reads only the hub's own tables - the pull requests the reader
+keeps for each organization's listed repositories -, so it works alike in every environment, on whatever the
+environment's own organizations and fixtures hold. A pass:
 
 1. reads the pull request as the reader keeps it (`store.read_pull`) and revalidates it there: a repository that is no
    longer listed or coordinated is skipped (`gone`);
@@ -27,16 +27,15 @@ While the switch `hub_pr_merge_handoff` is on as well (step 4 of ADR-1661), the 
 recorded enter the hub's merge queue of ADR-1660 (`handoff`), in the same transaction; the pass counts each outcome as
 `handoff:<outcome>`. The queue's executor revalidates every request and merges nothing while it is off.
 
-While the switch `hub_pr_live` is on, the hub is PRD's (`live.LIVE_ENVIRONMENTS`) and it holds its writer
-(`live.WRITER`, step 5 of ADR-1661), the intents are
-recorded in the mode `live`, and the job `prflow.live` carries out their GitHub writes; otherwise in the mode `shadow`,
-which nothing carries out.
+While the switch `hub_pr_live` is on and the pull request's own organization has a writer (`writer_of` of
+`live.WRITER`, step 5 of ADR-1661), its intents are recorded in the mode `live`, and the job `prflow.live` carries out
+their GitHub writes through that organization's writer; otherwise in the mode `shadow`, which nothing carries out.
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 from uuid import UUID
 
@@ -94,13 +93,18 @@ def decide(
     assessor: Assessor,
     handed: list[str] | None = None,
     mode: str = store.SHADOW,
+    writable: Callable[[UUID], bool] | None = None,
 ) -> tuple[str, int, int]:
     """One pull request (module docstring, steps 1 to 4): its outcome, the intents recorded in `mode` and the writes
     planned. With `handed` (step 4 of ADR-1661, the switch `hub_pr_merge_handoff`), the merge requests just recorded go
-    to the merge queue (`handoff.hand_over`) and their outcomes are appended to it."""
+    to the merge queue (`handoff.hand_over`) and their outcomes are appended to it. With `writable`, a pull request
+    whose organization it refuses is recorded in the mode `shadow` instead of `live`: only an organization's own
+    writer carries its intents out (`live.OrgWriters.writer_of`)."""
     pull = store.read_pull(connection, repo_id, number)
     if pull is None:
         return "gone", 0, 0
+    if mode == store.LIVE and writable is not None and not writable(pull.org_id):
+        mode = store.SHADOW
     chain = _chain(known, pull)
     if chain is None:
         return "unchained", 0, 0
@@ -126,7 +130,7 @@ def decide(
 def sweep(context: Any) -> dict[str, int]:
     """One pass (module docstring); the count of each outcome and of the recorded intents (empty while off)."""
     switches = context.config.features
-    if switches.environment not in live.ORCHESTRATED_ENVIRONMENTS or not switches.enabled(HUB_PR_ORCHESTRATION):
+    if not switches.enabled(HUB_PR_ORCHESTRATION):
         return {}
     now = context.clock()
     known = chains()
@@ -137,9 +141,13 @@ def sweep(context: Any) -> dict[str, int]:
     counted: dict[str, int] = {}
     budget = WRITE_BUDGET
     handing = switches.enabled(HUB_PR_MERGE_HANDOFF)
-    real = switches.environment in live.LIVE_ENVIRONMENTS
-    writing = real and switches.enabled(HUB_PR_LIVE) and live.WRITER[0].available()
+    writer = live.WRITER[0]
+    writing = switches.enabled(HUB_PR_LIVE) and writer.available()
     mode = store.LIVE if writing else store.SHADOW
+
+    def writable(org: UUID) -> bool:
+        return writer.writer_of(org) is not None
+
     for repo_id, number in [*opened, *ended]:
         handed: list[str] | None = [] if handing else None
         try:
@@ -154,6 +162,7 @@ def sweep(context: Any) -> dict[str, int]:
                     assessor=ASSESSOR[0],
                     handed=handed,
                     mode=mode,
+                    writable=writable,
                 )
         except Exception:  # one pull request's failure is logged and never stops the others' decisions
             LOG.exception("prflow.shadow repo=%s number=%d failed", repo_id, number)

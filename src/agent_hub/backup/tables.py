@@ -421,6 +421,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("merge_freeze", "org_id = %(org)s"),
     # the merge managers of the organization (ADR-1660, owner decision of 2026-12-18)
     TableRule("merge_manager", "org_id = %(org)s"),
+    # the merge constraints the hub keeps of each workgroup (ADR-1316 D-7)
+    TableRule("wg_merge_constraints", "wg_id = ANY(%(wgs)s)"),
     TableRule("log_query", WG_ROWS),
     # the laptop bridge (ADR-904 stage S4a): the switch of the org's users, the releases to its workgroups and the
     # requests of its workgroups' sessions (their sealed answers, which only the workgroup's key holders open)
@@ -441,6 +443,8 @@ RULES: tuple[TableRule, ...] = (
     # the load measurements of the org's devices (ADR-819 section 3): the append-only history behind the load score
     TableRule("device_load", DEVICE_ROWS, append_only=True),
     TableRule("metric_sample", DEVICE_ROWS),
+    # the newest sample of each entity (migration 20261219175412_metric_latest), kept like the samples
+    TableRule("metric_latest", DEVICE_ROWS),
     TableRule("metric_rollup", DEVICE_ROWS),
     # the two-hour sums of the 5-minute rollups (migration 20261214200254_metric_rollup_2h), kept like them
     TableRule("metric_rollup_2h", DEVICE_ROWS),

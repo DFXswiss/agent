@@ -21,7 +21,10 @@
   they are, never replaced by weaker ones. While the owner's switch `merge_criteria_hub` is off, every request fails on
   `merge_criteria`, of every stage. With it on, the request passes only when the workgroup's own constraints, as the
   hub keeps them, hold (`HubAssessor.criteria`); without kept constraints (`no_kept_criteria`, the default) it still
-  fails on `merge_criteria`: the hub's own conditions never stand for them.
+  fails on `merge_criteria`: the hub's own conditions never stand for them. The hub's check is
+  `agent_hub.mergepolicy.constraints.KeptCriteria` (`WORKGROUP_CRITERIA`), the constraints that holders of the
+  workgroup key published for the newest settings event (ADR-1660 amendment of 2026-12-19); `install` binds it to the
+  hub's clock, and the executor runs it in `HubAssessor.assess` right before every write under its lease.
 """
 
 from __future__ import annotations
@@ -39,6 +42,7 @@ from agent_hub.automerge.rules import policy as approval
 from agent_hub.features import MERGE_CRITERIA_HUB, MERGE_EXECUTOR
 from agent_hub.mergepolicy import contract
 from agent_hub.mergepolicy.assess import Inputs, assess
+from agent_hub.mergepolicy.constraints import KeptCriteria
 from agent_hub.mergepolicy.inputs import KEY
 from agent_hub.merging import policy
 from agent_hub.merging.policy import Assessment, Pinned
@@ -61,8 +65,9 @@ def no_kept_criteria(connection: Any, request: Pinned) -> str | None:
     return CRITERIA
 
 
-WORKGROUP_CRITERIA: Criteria = no_kept_criteria
-"""The check `install` gives the hub's assessor: the default until the hub keeps the workgroups' own constraints."""
+WORKGROUP_CRITERIA: Criteria = KeptCriteria()
+"""The check `install` gives the hub's assessor: the constraints the hub keeps of every workgroup (`KeptCriteria`,
+bound to the hub's clock by `install`); `no_kept_criteria` stays the fail-closed default of `HubAssessor`."""
 
 
 def keeps_criteria() -> bool:
@@ -98,6 +103,12 @@ def _policy() -> approval.Policy | None:
         return approval.load()
     except ValueError:
         return None
+
+
+def failing(found: contract.Assessment) -> tuple[str, ...]:
+    """The codes of every rule of the assessment that fails or did not read, in the order of its stage: the first is
+    `first_failing`, the request's reason as before; the rest are the further blockers a person is shown (ADR-1822)."""
+    return tuple(rule.code for rule in found.rules if rule.outcome in ("fail", "unknown"))
 
 
 def passes(found: contract.Assessment, request: Pinned, origin: str) -> bool:
@@ -167,17 +178,19 @@ class HubAssessor:
         with self.pool.connection() as connection:
             row = connection.execute(_ROW, (request.id,)).fetchone()
             refused = None if row is None else self.criteria(connection, request)
-        if refused is not None:
-            # the workgroup's own constraints do not hold or are not kept: never replaced by the hub's conditions
-            return Assessment(False, "", VERSION, None, (refused,))
         if row is None:
             return Assessment(False, "", VERSION, None, ("pull_unknown",))
         inputs, origin = inputs_of(tuple(row), request, self.clock())
         found = assess(inputs)
+        if refused is not None:
+            # the workgroup's own constraints do not hold or are not kept: never replaced by the hub's conditions; the
+            # rules of the assessment that fail as well follow it in `blockers`, so a person sees every blocker at once
+            # (ADR-1822)
+            return Assessment(False, "", VERSION, None, (refused,), blockers=(refused, *failing(found)))
         if passes(found, request, origin):
             return Assessment(True, request.head_sha, VERSION, found.provenance.get("merge_method"), ())
         reason = found.first_failing or found.verdict
-        return Assessment(False, found.head_sha or "", VERSION, None, (reason,))
+        return Assessment(False, found.head_sha or "", VERSION, None, (reason,), blockers=failing(found) or (reason,))
 
 
 def install(context: Any) -> bool:
@@ -185,11 +198,14 @@ def install(context: Any) -> bool:
     features = context.config.features
     if not features.enabled(MERGE_EXECUTOR):
         return False
+    criteria = WORKGROUP_CRITERIA
+    if isinstance(criteria, KeptCriteria):
+        criteria = criteria.on(context.clock)  # the freshness of the kept facts on the hub's own clock
     assessor = HubAssessor(
         context.pool,
         context.clock,
         criteria_on_hub=features.enabled(MERGE_CRITERIA_HUB),
-        criteria=WORKGROUP_CRITERIA,
+        criteria=criteria,
     )
     policy.configure(assessor=assessor, writer_=policy.writer())
     return True

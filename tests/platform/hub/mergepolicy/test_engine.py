@@ -10,7 +10,7 @@ from __future__ import annotations
 import dataclasses
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID
@@ -21,6 +21,7 @@ from agent_hub.automerge.rules import policy as approval
 from agent_hub.crypto.encoding import format_time
 from agent_hub.features import MERGE_CRITERIA_HUB, MERGE_EXECUTOR, Switches
 from agent_hub.mergepolicy import engine
+from agent_hub.mergepolicy.constraints import KeptCriteria
 from agent_hub.mergepolicy.inputs import KEY, config_subset
 from agent_hub.merging import policy
 from agent_hub.merging.policy import Pinned
@@ -137,6 +138,33 @@ def test_a_failing_rule_refuses_with_its_code() -> None:
     assert found.head_sha == HEAD
 
 
+def test_a_refused_head_names_every_blocker_in_the_order_of_the_stage() -> None:
+    """ADR-1822: the reason stays the first failing rule; `blockers` names every rule that fails, so a person who asked
+    for the merge sees each one at once. A pass has none."""
+    facts = feature_facts(APP, draft=True, review2="defects", checks="failure")
+    found = assessor(row(stored(facts))).assess(request())
+    assert (found.passes, found.reasons) == (False, ("draft",))
+    assert found.blockers[0] == "draft"
+    assert {"draft", "review2", "checks"} <= set(found.blockers)
+    assert len(found.blockers) == len(set(found.blockers))
+    clean = assessor(row(stored(feature_facts(APP, change_class="none")))).assess(request())
+    assert (clean.passes, clean.blockers) == (True, ())
+
+
+def test_the_workgroups_refusal_comes_first_and_the_failing_rules_follow_it() -> None:
+    """ADR-1822 on ADR-1316 D-7: a refusal of the workgroup's constraints stays the reason, and the rules of the
+    assessment that fail as well follow it in `blockers`."""
+
+    def unmet(connection: Any, asked: Pinned) -> str | None:
+        return "checks_not_green"
+
+    pool = FakePool(row(stored(feature_facts(APP, review2="defects"))))
+    found = engine.HubAssessor(pool, lambda: NOW, criteria_on_hub=True, criteria=unmet).assess(request())
+    assert (found.passes, found.reasons) == (False, ("checks_not_green",))
+    assert found.blockers[0] == "checks_not_green"
+    assert "review2" in found.blockers[1:]
+
+
 def test_a_release_needs_its_gate() -> None:
     facts = release_facts(APP)
     passed = assessor(row(stored(facts, "success"), head_ref="staging")).assess(request("main"))
@@ -229,11 +257,37 @@ def test_without_the_owners_decision_d7_no_request_of_any_stage_passes() -> None
     assert pool.asked == []
     assert engine.install(context(MERGE_EXECUTOR)) is True
     assert cast(engine.HubAssessor, policy.current()).criteria_on_hub is False
-    assert engine.install(context(MERGE_EXECUTOR, MERGE_CRITERIA_HUB)) is True
+    hub = context(MERGE_EXECUTOR, MERGE_CRITERIA_HUB)
+    assert engine.install(hub) is True
     assert cast(engine.HubAssessor, policy.current()).criteria_on_hub is True
-    assert cast(engine.HubAssessor, policy.current()).criteria is engine.no_kept_criteria
-    assert engine.keeps_criteria() is False
+    # the hub keeps the workgroups' constraints (ADR-1660 amendment of 2026-12-19): `install` binds its check to the
+    # hub's clock, and the hand-over to the executor knows it
+    installed = cast(engine.HubAssessor, policy.current()).criteria
+    assert isinstance(engine.WORKGROUP_CRITERIA, KeptCriteria)
+    assert isinstance(installed, KeptCriteria)
+    assert installed is not engine.WORKGROUP_CRITERIA
+    assert installed.clock is hub.clock
+    assert engine.keeps_criteria() is True
     engine.uninstall()
+
+
+def test_without_the_kept_check_the_default_refuses_and_nothing_is_handed_over(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The fail-closed default stays: with `WORKGROUP_CRITERIA` set back to `no_kept_criteria`, `keeps_criteria` is
+    false and `install` gives the assessor the default as it is."""
+    monkeypatch.setattr(engine, "WORKGROUP_CRITERIA", engine.no_kept_criteria)
+    assert engine.keeps_criteria() is False
+    assert engine.install(context(MERGE_EXECUTOR, MERGE_CRITERIA_HUB)) is True
+    assert cast(engine.HubAssessor, policy.current()).criteria is engine.no_kept_criteria
+    engine.uninstall()
+
+
+def test_the_kept_check_without_a_clock_judges_on_the_wall_clock() -> None:
+    unbound = KeptCriteria()
+    before = datetime.now(UTC)
+    assert before <= unbound.now() <= datetime.now(UTC)
+    assert unbound.on(lambda: NOW).now() == NOW
 
 
 def test_install_gives_the_assessor_the_hubs_check_of_the_kept_constraints(monkeypatch: pytest.MonkeyPatch) -> None:

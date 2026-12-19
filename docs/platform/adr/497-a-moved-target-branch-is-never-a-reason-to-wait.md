@@ -8,6 +8,7 @@ moved-target check uses the task owner's identities while the owner writes in th
 last turn is the answer's attribution in the audit only.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the keeper's GitHub reads with the person's identity, its merge commit and the moved-target check run in the central executor, never on a runner device of the platform (§2, §4, P4); devices of an organization keep this decision until D-538-1 (§6).
 Amended 2026-12-15 by rule E-88 ([ADR-1316](1316-hub-work-runs-only-on-the-hub.md) P9; ADR-538 §4b point 7, pull request #1320): the keeper's reads and the moved-target check leave the central executor for the hub; who writes the keeper's merge commit is ADR-1316 D-4, where the moved-target check runs is its D-5.
+Amended 2026-12-19 by the owner's correction (pull request #1785, [amendment below](#amendment-2026-12-19-the-merge-restriction-is-deleted)): the restriction that a session merges its base into its own branch only on a conflict, a migration number or the owner's order is deleted; the rest of this decision stands.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-25](../KONZEPT.md#e-25)
 - Deviates from DESIGN.md: no
@@ -54,9 +55,10 @@ No text said that a moved base is no reason to wait, and nothing noticed a sessi
 
 The session rules (`images/harness/RULES.md`, section "A moved target branch is never a reason to wait"), which every
 session of every organization gets before it works, and `CONTRIBUTING.md` of this repository: a moved target branch
-is never a reason to wait, to pause, to go idle, to defer tests or reviews or to leave work unfinished; the target is
-merged in only when GitHub reports a conflict (or the platform names a migration number the branch must change) or
-the owner orders it; "final state" always means the state of the session's own change.
+is never a reason to wait, to pause, to go idle, to defer tests or reviews or to leave work unfinished; "final state"
+always means the state of the session's own change.
+(Until 2026-12-19 this rule also said that the target is merged in only on a conflict, a migration number or the
+owner's order; that restriction is deleted, [amendment below](#amendment-2026-12-19-the-merge-restriction-is-deleted).)
 A test fails when the section
 is removed (`tests/platform/images/test_harness_rules.py`), and no sentence of the rules may say "stops moving",
 "until develop" or "when develop".
@@ -83,7 +85,8 @@ is removed (`tests/platform/images/test_harness_rules.py`), and no sentence of t
   Catching up with the base fixes no finding: a `findings` notice that could not be handed over is told late unless
   the branch fixed its findings meanwhile.
   Each notice says that the new head needs the checks the repository's rules require for a new head,
-  to run them now, and never to wait for the target branch or merge it again without a conflict.
+  to run them now, and never to wait for the target branch (until 2026-12-19 it also said not to merge the target
+  again without a conflict; deleted by the amendment of that day).
   Amended by ADR-504 §7: on a branch that repairs a duplicate of the base the notice never asks to undo the rename;
   until `released.txt` can be trusted it says "repair of a duplicate: the review decides which files are unreleased".
 - **A pull request from the identity's fork** (step 7, `keeper.watch`): the keeper never merges into a fork, so before
@@ -215,3 +218,29 @@ fork's pull request keeps its rule of once per base tip; the watch writes into t
 by whichever reaches the session first.
 Once the task moved the fork's pull request into the repository (`keeper.moved`,
 c92f3ca0), neither tells its conflict again.
+
+## Amendment (2026-12-19): the merge restriction is deleted
+
+The owner corrected this decision on 2026-12-19 (pull request #1785): a routine update of a pull request's own working
+branch from its declared base needs no permission and no reason.
+The restriction of section 1 - merge the target into the branch only when GitHub reports a conflict, when the platform
+names a migration number the branch must change, or when the owner orders it - is deleted, together with every
+equivalent of it: the description of `github.merge_base` in the session rules ("never only because the base moved"),
+the keeper's notice of a new head ("never merge it again without a conflict", section 2) and the platform's answer of
+section 3.
+Nothing replaces it: no other permission rule, no standing order, no list of allowed reasons and no approval prompt.
+
+Unchanged by this amendment:
+
+- a moved target branch is still never a reason to wait, to pause, to defer tests or reviews or to leave work
+  unfinished, and "final state" still means the state of the session's own change; the check of section 3 still
+  answers a session that stops for it;
+- every merge is a new head: its tests and reviews follow the repository's rules for a new head, and its commits are
+  signed;
+- the branch keeper does exactly what section 2 says (no merge or notice for a clean base alone), and nothing merges
+  the base automatically at every move;
+- an explicit stop or read-only scope a person gives a task, the ordinary access controls, and the rules for landing a
+  pull request in its target and for releases.
+
+The consequence "Pull requests are no longer kept current with their base by the platform" stays true of the platform;
+the task's own session may now keep its branch current as well.

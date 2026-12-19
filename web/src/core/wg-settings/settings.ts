@@ -29,6 +29,11 @@
 //   meanwhile the save is refused with `settings_conflict` unless `overwrite` is set (the concurrent-edit warning of
 //   section 8.1). The own event is read back through the reader at the position the hub gave it; the save returns its
 //   signed order.
+// - `publishConstraints`: after the save, the merge constraints of the saved settings (criteria, separate duties,
+//   protected branches) go to the hub in the clear with the event's `scope_seq` and ID
+//   (`PUT /v1/workgroups/{wg}/merge-constraints`, ADR-1316 D-7), which applies them to its own merges; a refusal never
+//   undoes the save, and until a person saves the settings again the workgroup has no current kept constraints and its
+//   merges keep the device's way (ADR-1660, amendment of 2026-12-19; no device publishes them, KONZEPT E-88).
 import { bodyJson } from '../encoding/json';
 import { isUuid7, uuid7 } from '../encoding/ids';
 import { formatTime, parseTime } from '../encoding/time';
@@ -425,6 +430,46 @@ export async function saveSettings(
   }
   // an answer after a sign-out writes nothing into the next person's store
   if (store.generation !== generation) return orderKey(ts, id);
+  await publishConstraints(context, input.wg, input.settings, result.scope_seq as number, id);
   await context.ingest(input.org, input.wg, [{ scope_seq: result.scope_seq as number, received_at: null, event }]);
   return orderKey(ts, id);
+}
+
+/** The publication of the merge constraints of `settings` (`PUT /v1/workgroups/{wg}/merge-constraints`, ADR-1316
+ *  D-7): the settings event's `scope_seq` and ID, every criterion named with its default. */
+export function constraintsBody(settings: WorkgroupSettings, scopeSeq: number, eventId: string | null) {
+  const criteria = settings.merge_criteria ?? {};
+  return {
+    scope_seq: scopeSeq,
+    event_id: eventId,
+    merge_criteria: {
+      passed_verdicts: criteria.passed_verdicts ?? 0,
+      verdict_profile: criteria.verdict_profile ?? 'review',
+      checks_green: criteria.checks_green ?? false,
+      github_approvals: criteria.github_approvals ?? 0,
+    },
+    separate_duties: settings.separate_duties ?? false,
+    protected_branches: [...settings.protected_branches],
+  };
+}
+
+/** Publishes the merge constraints of the settings just saved to the hub, which keeps them for its own merges
+ *  (ADR-1316 D-7); true when the hub took them. A refusal (a newer settings event meanwhile, an older hub) never undoes
+ *  the save; until a person saves the settings again, the workgroup has no current kept constraints and its merges keep
+ *  the device's way (ADR-1660, amendment of 2026-12-19). No device publishes them (KONZEPT E-88). */
+export async function publishConstraints(
+  context: TasksContext,
+  wg: string,
+  settings: WorkgroupSettings,
+  scopeSeq: number,
+  eventId: string,
+): Promise<boolean> {
+  try {
+    await context.client.request('PUT', `/v1/workgroups/${wg}/merge-constraints`, {
+      body: constraintsBody(settings, scopeSeq, eventId),
+    });
+    return true;
+  } catch {
+    return false;
+  }
 }

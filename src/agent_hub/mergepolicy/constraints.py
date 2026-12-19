@@ -1,0 +1,481 @@
+"""The merge constraints the hub keeps of every workgroup and applies to its own merges (ADR-1316 D-7, ADR-1660
+section 5 as amended on 2026-12-19).
+
+A workgroup's merge constraints - its merge criteria (`passed_verdicts`, `verdict_profile`, `checks_green`,
+`github_approvals`), `separate_duties` and `protected_branches` - live in its `settings.workgroup` events, sealed with
+the workgroup key, which the hub never holds. The hub keeps a copy in the clear (`hub.wg_merge_constraints`):
+
+- **Publish** (`publish`): a person with `wg:write` who holds the workgroup key, never a session, publishes the
+  constraints of the settings they saved, with the `scope_seq` and the ID of the settings event they mirror
+  (`PUT /v1/workgroups/{wg}/merge-constraints`, the web client and `agent-platform wg settings` after every save, both
+  through the Agent API). No device publishes them (KONZEPT E-88, ADR-1316: a device coordinates nothing, E-78): a
+  workgroup no person published has no kept row, so the hub never hands its merges over and they keep the device's
+  way (fail-safe). A workgroup without any settings event publishes `scope_seq` 0 without an event: the defaults. The
+  hub accepts a publication only when it names exactly the newest `settings.workgroup` event of the workgroup scope
+  the hub holds (`newest`), else `409 conflict` with the reason `settings_stale`. The clear copy is bound to the sealed
+  settings by their author (`hub.event.author_kind` and `author_id` of that event, which the hub verified when it took
+  the event):
+  - a person sets the row of an event only when the event's author is that person (`author_kind` `user`); any other
+    person's publication only confirms the kept row, and without one it is `409 conflict` `not_settings_author`;
+  - the same constraints again change nothing; other constraints for the same event, from anyone, dispute the row
+    (`disputed_at`, audited as a `rejected` `workgroup.merge_constraints` row with `disputed`) and are answered
+    `409 conflict` `constraints_mismatch`. A disputed row is never set again for its event: the check refuses the
+    workgroup's merges with `merge_criteria` until the next settings event is published - fail closed, so the hub
+    never merges on constraints that may be weaker than the sealed ones (ADR-1316 D-7).
+  Every accepted change is audited (`AUDIT`) and its old values stay in `hub.row_history`.
+- **Read** (`read`, `GET /v1/workgroups/{wg}/merge-constraints`, `wg:read`): the kept constraints, the newest settings
+  event's `scope_seq`, whether they mirror it (`current`) and whether they are disputed (`disputed`).
+- **Check** (`KeptCriteria`): the seam of the merge assessment (`agent_hub.mergepolicy.engine.HubAssessor`, the
+  argument `criteria`): for a merge request, None when every kept constraint of its workgroup holds for exactly its
+  pinned head, else the reason. It never treats a missing fact as met and applies each constraint at least as strictly
+  as the device's `agent_runner.reviews.criteria.refusal` and `github.merge`'s check of the protected branches:
+  - `merge_criteria`: no constraints are kept for the workgroup, they mirror an older settings event than the newest
+    the hub holds, or they are disputed;
+  - `branch_protected`: the base matches a protected-branch pattern (`*` any characters but `/`, the device's
+    `operations.rules.protected`), compared as written and without case - a protected base is never merged by the hub;
+  - `merge_verdicts_unread`: the criteria ask for passed verdicts, which only the devices of the workgroup read (the
+    parameters and results of `review.verdict` are sealed for the hub, and the hub keeps no verdict of its own), so
+    the hub never counts one as met;
+  - `separate_duties_unread`: `separate_duties` is on. It asks that no identity that made, pushed or rebased a commit
+    of the head merges it. Since the owner's decision of 2026-12-19 on one App (ADR-1660 section 7) the hub merges as
+    the same App of DFX Agent that also authors and pushes the agents' commits, and the hub keeps no record of who made
+    or pushed the commits of a head, so it cannot show the rule holds and never counts it as met: such a workgroup's
+    merges stay with its devices (the owner's decision, ADR-1660 amendment of 2026-12-19);
+  - `facts_unread`: checks or approvals are asked for and the hub's kept facts of the pull request
+    (`hub.core_pull_facts`) are not fresh for exactly the pinned head (`agent_hub.automerge.hubfacts.fresh`), or its
+    checks did not read in the build;
+  - `checks_not_green`: `checks_green` and the state of every check run and status of exactly the head
+    (`hub.core_check`, `rules.checks.checks_state`, the hub's own status left out as the device leaves it out) is not
+    `success` - also `none`, a head without any check;
+  - `approvals_missing`: fewer approving GitHub reviews of exactly the head than `github_approvals`; the hub counts
+    only approvers who may write the repository and no App (`hubfacts._approvals`), so never more than the device.
+- **Judged** (`judged`): the workgroups among a set whose merges the check can pass at all - kept, current, undisputed
+  constraints without passed verdicts and without separate duties -, in one statement for all of them
+  (`JUDGED`). Auto-merge hands an ordered attempt to the hub's executor only for a link of such a workgroup
+  (`agent_hub.automerge.store._hand_over`); every other link keeps the device's way.
+
+Scope: the constraints are a workgroup's and its organization's (`hub.wg_merge_constraints` by workgroup with its
+organization, the check by the request's workgroup and organization, the facts by the organization's own kept
+repository, `hub.core_repo` of that organization); no repository list, tenant name or host decides anything here.
+
+Every statement reads by a key or an index (`hub.event` through `event_wg_settings`, migration
+`20261219132050_event_wg_settings`) and holds 100 ms (ADR-1191, hub-call inventory M60).
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any, cast
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.recorder import unchanged
+from agent_hub.automerge import hubfacts
+from agent_hub.automerge.rules import checks
+from agent_hub.crypto.encoding import format_time
+from agent_hub.errors import HubError
+from agent_hub.merging.policy import Pinned
+from agent_hub.orgs import rights
+
+Connection = psycopg.Connection[Any]
+KIND = "settings.workgroup"
+AUDIT = "workgroup.merge_constraints"
+READ_AUDIT = "read.workgroup.merge_constraints"
+MAX_PATTERNS = 100
+"""At most this many protected-branch patterns, as the settings contract allows (`wgsettings.MAX_PATTERNS`)."""
+STALE = "settings_stale"
+MISMATCH = "constraints_mismatch"
+NOT_AUTHOR = "not_settings_author"
+CRITERIA = "merge_criteria"
+PROTECTED = "branch_protected"
+VERDICTS = "merge_verdicts_unread"
+DUTIES = "separate_duties_unread"
+UNREAD = "facts_unread"
+NOT_GREEN = "checks_not_green"
+APPROVALS = "approvals_missing"
+REASONS = (CRITERIA, PROTECTED, VERDICTS, DUTIES, UNREAD, NOT_GREEN, APPROVALS)
+"""Every reason of the check (module docstring), in the order it is checked."""
+HEADS = "refs/heads/"
+
+COLUMNS = (
+    "wg_id, org_id, scope_seq, event_id, passed_verdicts, verdict_profile, checks_green, github_approvals,"
+    " separate_duties, protected_branches, published_kind, published_by, published_at, disputed_at"
+)
+NEWEST = (
+    "SELECT scope_seq, id, author_kind, author_id FROM hub.event WHERE scope_id = %s AND kind = 'settings.workgroup'"
+    " ORDER BY scope_seq DESC LIMIT 1"
+)
+"""The newest settings event of a workgroup scope the hub holds and its author (index `event_wg_settings`)."""
+_READ = (
+    f"SELECT {COLUMNS}, (SELECT e.scope_seq FROM hub.event e WHERE e.scope_id = %(wg)s"
+    " AND e.kind = 'settings.workgroup' ORDER BY e.scope_seq DESC LIMIT 1)"
+    " FROM (SELECT 1) one LEFT JOIN hub.wg_merge_constraints c ON c.wg_id = %(wg)s"
+)
+"""The kept constraints of a workgroup (none: a row of nulls) with the newest settings event's `scope_seq`."""
+KEPT = (
+    "SELECT m.base, c.scope_seq, c.passed_verdicts, c.checks_green, c.github_approvals, c.protected_branches,"
+    " (SELECT e.scope_seq FROM hub.event e WHERE e.scope_id = m.wg_id AND e.kind = 'settings.workgroup'"
+    " ORDER BY e.scope_seq DESC LIMIT 1), c.disputed_at IS NOT NULL, c.separate_duties"
+    " FROM hub.merge_request m LEFT JOIN hub.wg_merge_constraints c ON c.wg_id = m.wg_id AND c.org_id = m.org_id"
+    " WHERE m.id = %s"
+)
+"""A merge request's base, the kept constraints of its workgroup and the newest settings event of the workgroup. The
+kept row must be of the request's own organization as well as its workgroup, so no organization's constraints ever
+stand for a request of another organization (a workgroup belongs to one organization, and `publish` keeps that one)."""
+JUDGED = (
+    "SELECT c.wg_id FROM hub.wg_merge_constraints c WHERE c.wg_id = ANY(%s::uuid[])"
+    " AND c.disputed_at IS NULL AND c.passed_verdicts = 0 AND NOT c.separate_duties"
+    " AND c.scope_seq = COALESCE((SELECT e.scope_seq FROM hub.event e WHERE e.scope_id = c.wg_id"
+    " AND e.kind = 'settings.workgroup' ORDER BY e.scope_seq DESC LIMIT 1), 0)"
+)
+"""The workgroups among a set whose kept constraints the check can pass at all (`judged`): by the primary key of
+`hub.wg_merge_constraints` and one probe of `event_wg_settings` per kept row."""
+FACTS = (
+    "SELECT p.head_sha, f.head_sha, f.facts, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader,"
+    " r.read_error, r.read_failure, f.checks_read,"
+    " (SELECT COALESCE(jsonb_agg(jsonb_build_array(k.kind, k.name, k.status, k.conclusion)), '[]'::jsonb)"
+    " FROM hub.core_check k WHERE k.repo_id = r.id AND k.head_sha = p.head_sha AND k.kind IN ('check_run', 'status'))"
+    " FROM hub.merge_request m JOIN hub.core_repo r ON r.org_id = m.org_id AND r.full_name = m.repo"
+    " AND r.unlisted_at IS NULL AND r.coordinated"
+    " JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = m.number"
+    " LEFT JOIN hub.core_pull_facts f ON f.repo_id = r.id AND f.number = p.number"
+    " WHERE m.id = %s"
+)
+"""The hub's kept facts of a merge request's pull request and the check runs and statuses of its current head
+(`hub.core_check`, the unique key `(repo_id, head_sha, kind, workflow, name)`)."""
+
+
+@dataclass(frozen=True)
+class Constraints:
+    """The merge constraints of a workgroup in the clear (module docstring)."""
+
+    passed_verdicts: int
+    verdict_profile: str
+    checks_green: bool
+    github_approvals: int
+    separate_duties: bool
+    protected_branches: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Newest:
+    """The newest settings event of a workgroup scope the hub holds (`newest`): `scope_seq` 0 and no event without
+    one."""
+
+    scope_seq: int
+    event_id: UUID | None
+    author_kind: str | None
+    author_id: UUID | None
+
+
+def view(row: Sequence[Any], newest: int) -> dict[str, Any]:
+    """The answer form of kept constraints (`api/objects.json#/$defs/merge_constraints`)."""
+    (_wg, _org, seq, event, verdicts, profile, green, approvals, separate, patterns, kind, by, at, disputed) = row[:14]
+    return {
+        "scope_seq": int(seq),
+        "event_id": None if event is None else str(event),
+        "merge_criteria": {
+            "passed_verdicts": int(verdicts),
+            "verdict_profile": str(profile),
+            "checks_green": bool(green),
+            "github_approvals": int(approvals),
+        },
+        "separate_duties": bool(separate),
+        "protected_branches": list(patterns),
+        "published_kind": str(kind),
+        "published_by": str(by),
+        "published_at": format_time(at),
+        "current": int(seq) == newest,
+        "disputed": disputed is not None,
+    }
+
+
+def newest(connection: Connection, wg: UUID) -> Newest:
+    """The newest settings event of the workgroup scope with its author (`Newest`)."""
+    row = connection.execute(NEWEST, (wg,)).fetchone()
+    if row is None:
+        return Newest(0, None, None, None)
+    return Newest(int(row[0]), cast(UUID, row[1]), str(row[2]), cast(UUID, row[3]))
+
+
+def read(connection: Connection, user: UUID, wg: UUID) -> dict[str, Any]:
+    """`GET /v1/workgroups/{wg}/merge-constraints` (`wg:read`, module docstring)."""
+    rights.require(connection, user, rights.WG_READ, wg_id=wg)
+    row = cast(tuple[Any, ...], connection.execute(_READ, {"wg": wg}).fetchone())
+    seq = 0 if row[14] is None else int(row[14])
+    return {"constraints": None if row[0] is None else view(row, seq), "newest_seq": seq}
+
+
+def _detail(constraints: Constraints, scope_seq: int) -> dict[str, Any]:
+    return {
+        "scope_seq": scope_seq,
+        "passed_verdicts": constraints.passed_verdicts,
+        "verdict_profile": constraints.verdict_profile,
+        "checks_green": constraints.checks_green,
+        "github_approvals": constraints.github_approvals,
+        "separate_duties": constraints.separate_duties,
+        "protected_count": len(constraints.protected_branches),
+    }
+
+
+def _of(row: Sequence[Any]) -> Constraints:
+    return Constraints(int(row[4]), str(row[5]), bool(row[6]), int(row[7]), bool(row[8]), tuple(row[9]))
+
+
+def _audit(
+    connection: Connection,
+    wg: UUID,
+    org: UUID,
+    detail: dict[str, Any],
+    *,
+    actor_kind: str,
+    actor: UUID,
+    now: datetime,
+    result: str = "ok",
+) -> None:
+    """One `workgroup.merge_constraints` row: the mirrored settings event and the constraints, the patterns by their
+    number only (02-data-model.md section 2.9: no branch name in an audit row)."""
+    append_audit(
+        connection,
+        AuditRow(
+            at=now,
+            actor_kind=actor_kind,
+            actor_id=actor,
+            action=AUDIT,
+            result=result,
+            org_id=org,
+            wg_id=wg,
+            target_kind="workgroup",
+            target_id=str(wg),
+            detail=detail,
+        ),
+    )
+
+
+_DISPUTE = "UPDATE hub.wg_merge_constraints SET disputed_at = %s WHERE wg_id = %s"
+
+
+def publish(
+    connection: Connection,
+    wg: UUID,
+    *,
+    scope_seq: int,
+    event_id: UUID | None,
+    constraints: Constraints,
+    actor_kind: str,
+    actor: UUID,
+    now: datetime,
+) -> dict[str, Any] | None:
+    """Keep the constraints of the settings event `scope_seq`/`event_id` (module docstring, "Publish") after the
+    caller's right was checked: the kept constraints, or None when the publication disputed them now (the caller
+    commits the dispute and answers `409 conflict` `constraints_mismatch`, `answer`)."""
+    if (scope_seq == 0) != (event_id is None):
+        raise HubError("request_invalid", detail={"pointers": ["/event_id"]})
+    org = cast(UUID, rights.wg_org(connection, wg))  # the workgroup exists: the caller's right passed, none is deleted
+    # one publication of a workgroup at a time, so the newest event and the kept row are read together
+    connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(hashtextextended(%s::text, 1316))", (str(wg),))
+    found = newest(connection, wg)
+    if (found.scope_seq, found.event_id) != (scope_seq, event_id):
+        raise HubError("conflict", detail={"reason": STALE})
+    kept = connection.execute(f"SELECT {COLUMNS} FROM hub.wg_merge_constraints WHERE wg_id = %s", (wg,)).fetchone()
+    if kept is not None and int(kept[2]) == scope_seq:
+        if kept[13] is not None:
+            # disputed for this event already: nothing sets it again before the next settings event
+            raise HubError("conflict", detail={"reason": MISMATCH})
+        if _of(kept) == constraints:
+            unchanged()
+            return view(kept, scope_seq)
+        # other constraints for the same event: one of the publications is not what the sealed settings hold, and the
+        # hub cannot tell which, so it trusts neither (fail closed, module docstring)
+        connection.execute(_DISPUTE, (now, wg))
+        _audit(
+            connection,
+            wg,
+            org,
+            {**_detail(constraints, scope_seq), "disputed": True},
+            actor_kind=actor_kind,
+            actor=actor,
+            now=now,
+            result="rejected",
+        )
+        return None
+    author = scope_seq == 0 or (found.author_kind == "user" and found.author_id == actor)
+    if not author:
+        # a person who did not write the settings event sets nothing for it; only its author does
+        raise HubError("conflict", detail={"reason": NOT_AUTHOR})
+    values = (
+        wg,
+        org,
+        scope_seq,
+        event_id,
+        constraints.passed_verdicts,
+        constraints.verdict_profile,
+        constraints.checks_green,
+        constraints.github_approvals,
+        constraints.separate_duties,
+        list(constraints.protected_branches),
+        actor_kind,
+        actor,
+        now,
+        None,
+    )
+    row = connection.execute(
+        f"INSERT INTO hub.wg_merge_constraints ({COLUMNS})"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+        " ON CONFLICT (wg_id) DO UPDATE SET org_id = EXCLUDED.org_id, scope_seq = EXCLUDED.scope_seq,"
+        " event_id = EXCLUDED.event_id, passed_verdicts = EXCLUDED.passed_verdicts,"
+        " verdict_profile = EXCLUDED.verdict_profile, checks_green = EXCLUDED.checks_green,"
+        " github_approvals = EXCLUDED.github_approvals, separate_duties = EXCLUDED.separate_duties,"
+        " protected_branches = EXCLUDED.protected_branches, published_kind = EXCLUDED.published_kind,"
+        " published_by = EXCLUDED.published_by, published_at = EXCLUDED.published_at,"
+        " disputed_at = EXCLUDED.disputed_at"
+        f" RETURNING {COLUMNS}",
+        values,
+    ).fetchone()
+    done = cast(tuple[Any, ...], row)
+    _audit(connection, wg, org, _detail(constraints, scope_seq), actor_kind=actor_kind, actor=actor, now=now)
+    return view(done, scope_seq)
+
+
+def answer(kept: dict[str, Any] | None) -> dict[str, Any]:
+    """The answer of a publication after its transaction committed: the kept constraints, or `409 conflict`
+    `constraints_mismatch` for a publication that disputed them (`publish`)."""
+    if kept is None:
+        raise HubError("conflict", detail={"reason": MISMATCH})
+    return kept
+
+
+def publish_user(
+    connection: Connection,
+    user: UUID,
+    wg: UUID,
+    *,
+    scope_seq: int,
+    event_id: UUID | None,
+    constraints: Constraints,
+    now: datetime,
+    session: bool = False,
+) -> dict[str, Any] | None:
+    """`PUT /v1/workgroups/{wg}/merge-constraints` (`wg:write`, never a session; module docstring, "Publish")."""
+    rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
+    if session:
+        raise HubError("mode_needs_instruction")
+    return publish(
+        connection,
+        wg,
+        scope_seq=scope_seq,
+        event_id=event_id,
+        constraints=constraints,
+        actor_kind="user",
+        actor=user,
+        now=now,
+    )
+
+
+# ---------------------------------------------------------------------------------------------- the check
+
+
+def _pattern(pattern: str, *, fold: bool) -> re.Pattern[str]:
+    text = pattern.casefold() if fold else pattern
+    return re.compile("".join("[^/]*" if char == "*" else re.escape(char) for char in text))
+
+
+def protected(base: str, patterns: Sequence[str]) -> bool:
+    """The base matches a protected-branch pattern as the device matches it (`operations.rules.protected`), or without
+    case (module docstring)."""
+    name = base.removeprefix(HEADS)
+    return any(
+        _pattern(pattern, fold=False).fullmatch(name) is not None
+        or _pattern(pattern, fold=True).fullmatch(name.casefold()) is not None
+        for pattern in patterns
+    )
+
+
+def checks_state(found: Sequence[Sequence[Any]]) -> str:
+    """The state of the check runs and statuses of a head as `hub.core_check` keeps them (`(kind, name, status,
+    conclusion)`, a status's state its conclusion, `pending` while it is; `hubfacts.named_checks`), by the device's rule
+    (`rules.checks.checks_state`)."""
+    runs = [
+        {"name": name, "status": state, "conclusion": conclusion}
+        for kind, name, state, conclusion in found
+        if kind == "check_run"
+    ]
+    statuses = [
+        {"context": name, "state": "pending" if state == "pending" else conclusion}
+        for kind, name, state, conclusion in found
+        if kind == "status"
+    ]
+    return checks.checks_state(runs, statuses)
+
+
+def _facts_refusal(
+    row: Sequence[Any] | None, request: Pinned, green: bool, approvals: int, now: datetime
+) -> str | None:
+    """The refusal of the checks and approvals of exactly the pinned head on the hub's kept facts (module docstring)."""
+    if row is None or row[0] != request.head_sha or not hubfacts.fresh(tuple(row[:10]), now):
+        return UNREAD
+    facts = row[2] if isinstance(row[2], dict) else {}
+    if green:
+        if row[10] is not True:
+            return UNREAD
+        if checks_state(row[11]) != "success":
+            return NOT_GREEN
+    if approvals > 0:
+        counted = facts.get("approvals")
+        if type(counted) is not int or counted < approvals:
+            return APPROVALS
+    return None
+
+
+class KeptCriteria:
+    """The check behind the seam `criteria` of the merge assessment (module docstring, "Check"): `(connection,
+    request)` -> None when the workgroup's kept constraints hold for exactly the pinned head, else the reason. The
+    freshness of the kept facts is judged on `clock`; without one (the module seam `engine.WORKGROUP_CRITERIA` before
+    `engine.install` binds the hub's clock with `on`) on the wall clock in UTC."""
+
+    def __init__(self, clock: Callable[[], datetime] | None = None) -> None:
+        self.clock = clock
+
+    def on(self, clock: Callable[[], datetime]) -> KeptCriteria:
+        """The same check on `clock`."""
+        return KeptCriteria(clock)
+
+    def now(self) -> datetime:
+        return datetime.now(UTC) if self.clock is None else self.clock()
+
+    def __call__(self, connection: Connection, request: Pinned) -> str | None:
+        row = connection.execute(KEPT, (request.id,)).fetchone()
+        refused = _kept_refusal(row)
+        if refused is not None or row is None or (not row[3] and int(row[4]) == 0):
+            return refused  # refused on the kept constraints, or neither checks nor approvals asked for: no facts read
+        facts = connection.execute(FACTS, (request.id,)).fetchone()
+        return _facts_refusal(facts, request, bool(row[3]), int(row[4]), self.now())
+
+
+def _kept_refusal(row: Sequence[Any] | None) -> str | None:
+    """The refusal of a request on its workgroup's kept constraints alone (`KEPT`, module docstring), before any fact
+    of the head: none kept, stale or disputed, a protected base, passed verdicts or separate duties."""
+    if row is None or row[1] is None:
+        return CRITERIA
+    base, seq, verdicts, _green, _approvals, patterns, newest_seq, disputed, separate = row
+    if int(seq) != (0 if newest_seq is None else int(newest_seq)) or disputed:
+        return CRITERIA
+    if protected(str(base), list(patterns)):
+        return PROTECTED
+    if int(verdicts) > 0:
+        return VERDICTS
+    return DUTIES if separate else None
+
+
+def judged(connection: Connection, wgs: Iterable[UUID]) -> set[UUID]:
+    """The workgroups among `wgs` whose merges the check can pass at all (module docstring, "Judged"), in one
+    statement (`JUDGED`); empty for no workgroup without a statement."""
+    wanted = sorted(set(wgs), key=str)
+    if not wanted:
+        return set()
+    return {cast(UUID, row[0]) for row in connection.execute(JUDGED, (wanted,)).fetchall()}

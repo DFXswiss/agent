@@ -207,6 +207,8 @@ PIPED_TOOLS_SECONDS = 25.0
 TOOLS_UNAVAILABLE = "tools_unavailable"
 TMUX_CHECK_SECONDS = 2.0
 STOP_TIMEOUT = "10s"
+UNBOUNDED_RUNTIME = "RuntimeMaxSec=infinity"
+"""The unit property of the hosted orchestrator's main session (`unit_runtime`): no lifetime, ADR-320 section 4."""
 SANDBOX_EXIT = 126
 BASE_MODE = 0o711
 DEFERRED_FILE = ".deferred-prompt"
@@ -641,6 +643,9 @@ class SessionManager:
     def _check(self, data: Mapping[str, Any]) -> None:
         if (data["depth"] == 0) != (data["parent_session_id"] is None):
             raise SessionError("request_invalid")
+        if runtime_unbounded(data["limits"]) and data["depth"] != 0:
+            # only the hosted orchestrator's main session runs without a lifetime (`runtime_unbounded`)
+            raise SessionError("request_invalid")
         if data.get("restore") is not None and data.get("resume_claude_session_id") is not None:
             raise SessionError("request_invalid")
         program_check(data)
@@ -680,6 +685,7 @@ class SessionManager:
             cpu_quota=limits["cpu_quota"],
             tasks_max=limits["tasks_max"],
             runtime_max_sec=limits["runtime_max_sec"],
+            runtime_unbounded=runtime_unbounded(limits),
             restarted=restarted,
             profile_name=None if profile is None else profile.get("name"),
             brief=None if profile is None else profile.get("brief"),
@@ -1010,7 +1016,7 @@ class SessionManager:
             unit.SWAP_MAX,
             f"CPUQuota={limits['cpu_quota']}%",
             f"TasksMax={limits['tasks_max']}",
-            f"RuntimeMaxSec={limits['runtime_max_sec']}",
+            unit_runtime(limits, start.kind),
             f"TimeoutStopSec={STOP_TIMEOUT}",
         ]
         mode: UnitMode
@@ -1402,10 +1408,30 @@ class SessionManager:
             return False
         running = _Running(status_file=status_file, started=self.monotonic(), start=replace(start, token=""))
         self._running[session_id] = running
-        self._remember_run(session_id, status_file, deferred=self._deferred.get(session_id))
+        self._remember_run(
+            session_id, status_file, deferred=self._deferred.get(session_id), resumed=start.resume is not None
+        )
         running.started_at = self.context.journal.clock.now()
         self._start_watch(session_id, running)
         return True
+
+    def waits_resumed(self, session_id: str) -> bool:
+        """The session's agent resumed an existing conversation and waits in its terminal without a prompt: state
+        ``prompt_delivering``, its current run started with ``--resume`` (``run.resumed`` of the meta file, also
+        after a restart of the control process) and without an initial prompt (``run.deferred_prompt_id``), first
+        program only. Such a session is between turns like an ``idle`` one: a wake without input (``terminal_wake``,
+        ``telegram_wake``, ``platform_wake``, ADR-1495 section 7), whose runner marks it ``idle``, leaves it there
+        until a prompt comes. A true start (no ``--resume``) and a resume with a prompt of its own are never it."""
+        session = self.context.state.session(session_id)
+        if session is None or session.state != "prompt_delivering" or session.claude_session_id is None:
+            return False
+        run = self._meta(session_id).get("run")
+        if not isinstance(run, dict) or run.get("resumed") is not True or run.get("deferred_prompt_id") is not None:
+            return False
+        try:
+            return self.agent_kind(session_id) == "claude"
+        except relay.RelayError:
+            return False
 
     def restart(self, session_id: str) -> bool:
         """Run the agent of a session that is still ``agent_starting`` again (module docstring); ``False`` when the
@@ -1414,18 +1440,20 @@ class SessionManager:
         return self._rerun(session_id, "agent_starting", lambda start, session: start)
 
     def reload(self, session_id: str, mcp_configs: tuple[str, ...], sentence: str) -> bool:
-        """Run the agent of an ``idle`` session again with ``--resume`` and the further MCP configurations
-        ``mcp_configs`` (the main orchestrator's second server after its claim, 05-runner.md section 17.5); the
-        session notice of the resumed conversation carries ``sentence`` once. ``False`` when the session is not idle,
-        has no conversation yet, is being stopped or its run is unknown. Like ``restart``: a new token, the state stays
-        (nothing journaled), ``agent_ended`` and ``agent_starting`` are emitted."""
+        """Run the agent of an ``idle`` session - or of one that resumed its conversation and waits in its terminal
+        without a prompt (``waits_resumed``: between turns as well) - again with ``--resume`` and the further MCP
+        configurations ``mcp_configs`` (the main orchestrator's second server after its claim, 05-runner.md section
+        17.5); the session notice of the resumed conversation carries ``sentence`` once. ``False`` when the session is
+        in neither state, has no conversation yet, is being stopped or its run is unknown. Like ``restart``: a new
+        token, the state stays (nothing journaled), ``agent_ended`` and ``agent_starting`` are emitted."""
 
         def change(start: _Start, session: Session) -> _Start:
             return replace(start, resume=session.claude_session_id, mcp_configs=mcp_configs)
 
         if self.agent_kind(session_id) == "codex":
             return self._reload_codex(session_id, mcp_configs, sentence)
-        return self._rerun(session_id, "idle", change, sentence=sentence)
+        state = "prompt_delivering" if self.waits_resumed(session_id) else "idle"
+        return self._rerun(session_id, state, change, sentence=sentence)
 
     def _reload_codex(self, session_id: str, mcp_configs: tuple[str, ...], sentence: str) -> bool:
         """``reload`` of the second program: its worker and unit end, and a new unit runs on the same thread
@@ -1504,7 +1532,7 @@ class SessionManager:
                 or session_id in self._stopping
                 or running is None
                 or running.start is None
-                or (state == "idle" and session.claude_session_id is None)
+                or (state != "agent_starting" and session.claude_session_id is None)
             ):
                 return False
             running.stopped = True  # its watcher must not report the end as an exit of the agent
@@ -1836,13 +1864,17 @@ class SessionManager:
 
     # -- restart of the control process ---------------------------------------------------------------
 
-    def _remember_run(self, session_id: str, status_file: str, deferred: tuple[str, str] | None) -> None:
-        """What a restarted control process needs to watch this run (meta file, root only; never the prompt text)."""
+    def _remember_run(
+        self, session_id: str, status_file: str, deferred: tuple[str, str] | None, *, resumed: bool = False
+    ) -> None:
+        """What a restarted control process needs to watch this run (meta file, root only; never the prompt text), and
+        whether the run resumed an existing conversation (``resumed``, ``waits_resumed``)."""
         meta = self._meta(session_id)
         meta["run"] = {
             "status_file": status_file,
             "started_at": self.context.journal.clock.now(),
             "deferred_prompt_id": None if deferred is None else deferred[0],
+            "resumed": resumed,
         }
         try:
             self._write_meta(session_id, meta)
@@ -2283,6 +2315,23 @@ def further_limit(data: Mapping[str, Any]) -> str | None:
 def _identity(data: Mapping[str, Any]) -> dict[str, Any]:
     """What a session is and stays: a resume or retry with other values is ``id_conflict``."""
     return {key: data[key] for key in ("task_id", "parent_session_id", "depth")}
+
+
+def runtime_unbounded(limits: Mapping[str, Any]) -> bool:
+    """The start's limits name ``runtime_unbounded`` (guest change ORCHESTRATOR-LIFETIME): the runner sends it only for
+    the main session the hub marks ``orchestrator_kept``, the user's hosted orchestrator (ADR-320 section 4, owner
+    decision of 2026-12-19: elapsed time never ends it). ``_check`` refuses it for a subagent."""
+    return limits.get("runtime_unbounded") is True
+
+
+def unit_runtime(limits: Mapping[str, Any], kind: str) -> str:
+    """The ``RuntimeMaxSec`` property of a session's unit: ``infinity`` for a main session whose start names
+    ``runtime_unbounded`` - the last ``RuntimeMaxSec`` of the property list wins over the kind's default of
+    ``unit.properties`` -, else ``runtime_max_sec``. The turn bound of the piped second program stays
+    ``runtime_max_sec`` (``_run_codex_worker``); no other program has a turn bound of its own."""
+    if kind == "main" and runtime_unbounded(limits):
+        return UNBOUNDED_RUNTIME
+    return f"RuntimeMaxSec={limits['runtime_max_sec']}"
 
 
 def _agent(data: Mapping[str, Any]) -> AgentRuntime:

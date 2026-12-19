@@ -9,14 +9,13 @@
 # 1.5 to 2.5 minutes before Vitest, which leaves less than the runners' spread in speed: run 50208265573 on staging
 # (2026-12-18) was about 35 % slower in every step and was cancelled at 9 minutes after all 9343 tests had passed in
 # 406 s. The Playwright suite against the real hub with the merged browser
-# coverage gate is platform-web-e2e.yml, also only by hand. The one exception for both: on the newest staging head,
-# once per head, the release suites (platform-release-suites.yml) call them on the push to staging (ADR-1065
-# section 9), or the release gate dispatches them (ADR-1065 section 8).
+# coverage gate is platform-web-e2e.yml, also only by hand. On the newest staging head a person starts both through the
+# release suites (platform-release-suites.yml, ADR-1065 section 11).
 name: platform-web
 
 on:
   workflow_dispatch:
-  # the release suites (platform-release-suites.yml) call it on a push to staging (ADR-1065 section 9)
+  # the release suites (platform-release-suites.yml) call it when a person starts them (ADR-1065 section 11)
   workflow_call:
 
 permissions:

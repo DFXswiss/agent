@@ -1865,6 +1865,14 @@ Per session (created by `agent-guest-control`):
   - Properties: `NoExecPaths=/`, `ExecPaths=/opt/claude/claude <python3 realpath> <lib-dynload dir> <exec_paths from build.json>`
 - Group: Resources
   - Properties: main sessions: `MemoryMax=4G`, `MemorySwapMax=512M` (a hard bound with zram in the VM, ADR-364 addendum 1), `CPUQuota=200%`, `TasksMax=256`, `IOAccounting=yes`, `RuntimeMaxSec=8h`; subagent sessions: same with `RuntimeMaxSec=30min`
+  - Exception (ADR-320 section 4, owner decision of 2026-12-19): the main session the hub marks `orchestrator_kept` -
+    the user's hosted orchestrator - gets `RuntimeMaxSec=infinity`: elapsed time never ends it, before or after its
+    pairing, after a reload, a resume or a move to another VM.
+    The runner sends `limits.runtime_unbounded: true` only for such a session and only to a guest with the change
+    `ORCHESTRATOR-LIFETIME` (`agent_runner.sessions.lifetime`); `runtime_max_sec` (8 h) still bounds a turn of the piped second program.
+    The idle suspend leaves such a session alone as well, also before its pairing.
+    Every other session, an older guest and a session the hub lists without the mark keep the limits above; stops,
+    revocations, pauses and the other bounds are unchanged.
 
 - Landlock launcher `agent_guest/sandbox/landlock.py` (stdlib `ctypes`, run as
   `python3 -I /opt/agent-guest/agent_guest/sandbox/landlock.py <args> -- /opt/claude/claude …`): requires ABI ≥ 4
@@ -6125,8 +6133,9 @@ of any other session is answered `refused` and logged (`relay_refused`).
 - Endpoint: `POST /v1/sessions/{id}/orchestrator/export`
   - Request → Response: `{}` → `{pairing_id, files}` (the tool's state directory, relative path → b64u, at most 64 files and 1 MiB); `state_conflict` unless the session's orchestrator is claimed, `unavailable` when the state cannot be read (ADR-320 §4)
 - Endpoint: `POST /v1/sessions/{id}/orchestrator/import`
-  - Request → Response: `{pairing_id, files}` → `{}`; writes the state into this VM's state directory (`agent-orch`, `0700`/`0600`), serves the tool and reloads the agent when idle;
+  - Request → Response: `{pairing_id, files}` → `{}`; writes the state into this VM's state directory (`agent-orch`, `0700`/`0600`; created when a fresh VM has none, through opened descriptors that follow no link), serves the tool and reloads the agent once between turns;
     only for a running main session (unknown or ended `not_found`, else `state_conflict`), never over another running orchestrator (`state_conflict`), a path outside the directory `request_invalid`, the same orchestrator again `{}` unchanged
+  - Running here, also for keys, handover and the Telegram routes: `working`, `idle`, or a main session whose agent resumed its conversation and waits in its terminal without a prompt (`prompt_delivering` after a wake without input - `terminal_wake`, `telegram_wake`, `platform_wake` -, which the runner reports `idle`; ADR-320 §4); a true start waiting for its first prompt is not running
 - Endpoint: `POST /v1/sessions/{id}/orchestrator/telegram`
   - Request → Response: `{text, prompt_id}` → `{event_id, scope_seq, session_id}`; runs `agent-platform telegram-prompt --session` (§17.4a) with `{session_id, task_id, text, prompt_id}` on stdin (the task as the guest recorded it); only for the claimed orchestrator of a running session (another session `not_found`; not claimed, not running or its task unknown `state_conflict`);
     the tool's refusals as in §17.8 item 3 (ADR-706)
@@ -6197,7 +6206,7 @@ only the session that is the **claimed** orchestrator (any other session `404 no
 (≤ 1 MiB) to the tool's MCP server on `/run/agent-orch/mcp.sock`.
 Claude Code gets the server (`orchestrator`, tools
 `search` and `run`, KOR-63) from `/opt/agent-guest/mcp-orchestrator.json` as a second `--mcp-config` only after the
-claim (the reload once idle, then every launch of the claimed session, also its resume after a pause in the same VM;
+claim (the reload once between turns - `idle`, or resumed and waiting in its terminal -, then every launch of the claimed session, also its resume after a pause in the same VM;
 the route answers while the session starts or runs); Claude Code never starts the tool.
 In session mode the tool runs only the guest's own command lines (`pair
 --session [--handover]`, `mcp --socket <path>`, `telegram-prompt --session`) and every command its user may run, but

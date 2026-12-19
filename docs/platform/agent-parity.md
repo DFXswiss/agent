@@ -458,6 +458,14 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: settings/passkeys
   - Command: `passkey remove --id`
   - State: done
+- Action: release-keys-list
+  - Screen: screens/pulls (the card "Production release" of a person with a live release grant of DFXswiss/agent into main, ADR-1821)
+  - Command: `release keys` (the registered release keys with the fingerprints and allowed-signers lines the tool computes as the client does, and how many of the two count)
+  - State: done
+- Action: release-keys-add
+  - Screen: screens/pulls (the two key steps in the card "Production release", ADR-1821 section 2)
+  - Command: (none: an approval key needs the person's authenticator and gesture, ADR-849 section 5, ADR-1528 section 3)
+  - State: n/a
 - Action: passkey-forget-browser
   - Screen: settings/recovery (the card "Sign-in and recovery" below "Passkeys")
   - Command: (forgets the unlock key this browser keeps without passkey PRF; an agent keeps no such key)
@@ -926,6 +934,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Action: merge-request
   - Screen: screens/github-pull (ask the hub to merge exactly the confirmed head into the confirmed base, a release base confirmed once more, ADR-1660 section 2)
   - Command: `merge request --wg --base --head --release --key`
+  - State: done
+- Action: merge-now
+  - Screen: screens/github-pull (the section "Merge through the hub" asks the same route for the head the hub keeps and shows the request's state and reason; the tool asks and follows in one step and prints the merge commit or every blocker the hub kept, one line each, ADR-1822)
+  - Command: `pr merge --wg --wait`, `pr merge --all --repo --wg --wait`
   - State: done
 - Action: merge-request-view
   - Screen: screens/github-pull (the request of the pull request: its state, reason, origin, live progress and decision history from the audit `pr.merge_request`, ADR-1660 sections 2 and 4)
@@ -1460,6 +1472,12 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: vault-confirm
 - Route: `POST /v1/me/recovery/begin`
   - Actions: recovery-new
+- Route: `GET /v1/me/approval-passkeys`
+  - Actions: release-keys-list
+- Route: `POST /v1/me/approval-passkeys/register/begin`
+  - Actions: release-keys-add
+- Route: `POST /v1/me/approval-passkeys/register/finish`
+  - Actions: release-keys-add
 - Route: `DELETE /v1/me/registration`
   - Actions: register
 - Route: `PUT /v1/me/settings`
@@ -1864,6 +1882,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: merge-freeze
 - Route: `GET /v1/orgs/{org}/merge-managers`
   - Actions: merge-managers
+- Route: `GET /v1/workgroups/{wg}/merge-constraints`
+  - Actions: wg-settings
+- Route: `PUT /v1/workgroups/{wg}/merge-constraints`
+  - Actions: wg-settings
 - Route: `POST /v1/orgs/{org}/merge-managers`
   - Actions: merge-managers
 - Route: `POST /v1/orgs/{org}/merge-managers/{manager}/end`
