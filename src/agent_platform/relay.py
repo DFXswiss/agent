@@ -55,7 +55,8 @@ TIMEOUT_S = 60.0
 # passkey, the account's security and the person's approvals (the hub refuses their routes to the hosted
 # orchestrator's agent as well, `ORCHESTRATOR_EXCEPTIONS`) - and the commands that act on the computer the tool runs on
 # (its logins, services, windows and files), which in a session is the guest's account that holds the agent's keys.
-# Every command whose option writes or reads a path stays refused (`PATH_OPTIONS`). An entry is a prefix of the
+# Every command whose option writes or reads a path stays refused (`PATH_OPTIONS`), unless the option names a file the
+# MCP server staged for the call (`STAGED_INPUTS`, `STAGED_OUTPUTS`, ADR-1750 gap G2). An entry is a prefix of the
 # command's words (`command_words`): the top level takes no option with a value, and of the groups only `optimize`
 # does (it runs itself and has the subcommand `adopt`; neither is an entry here), so for every entry the words before
 # the leaf's options are exactly the command's path (`test_session.test_only_optimize_is_a_group_with_value_options`),
@@ -219,16 +220,21 @@ def staged_path(value: str, stage: str, kind: str) -> bool:
 
 def unstaged(argv: Sequence[str], stage: str | None) -> list[str]:
     """`argv` without the staged path options of `stage` (`STAGED_INPUTS` on an `in` path, `STAGED_OUTPUTS` on an `out`
-    path), each with its value; the options must be written in full (`--file <path>` or `--file=<path>`). Without a
-    stage, `argv` as it is."""
+    path), each with its value; the options must be written in full (`--file <path>` or `--file=<path>`) and stand
+    after the first command word: one before it stays, so the rule of an option before the first word and the guest's
+    own commands are judged on the whole `argv` (fail closed). Without a stage, `argv` as it is."""
     if stage is None:
         return list(argv)
     rest: list[str] = []
     index = 0
+    seen_word = False
     while index < len(argv):
         arg = argv[index]
         name, equals, value = arg.partition("=")
         kind = "in" if name in STAGED_INPUTS else "out" if name in STAGED_OUTPUTS else None
+        if not seen_word:
+            seen_word = not arg.startswith("-")
+            kind = None
         if kind is not None and equals and staged_path(value, stage, kind):
             index += 1
             continue
@@ -272,9 +278,10 @@ def not_in_session_next() -> str:
     )
     return (
         f"{NEXT['not_in_session']} In a session it runs every command but: {refused}; not {local}; and never with "
-        f"{options} naming a path of this computer: the MCP tool `run` carries such files instead, its `files` "
-        "(name to base64) for an option that reads one and `collect` for an option that writes one, each option "
-        "naming only the file's name."
+        f"{options} naming a path of this computer. The MCP tool `run` carries the files of "
+        f"{', '.join(f'`{option}`' for option in (*STAGED_INPUTS, *STAGED_OUTPUTS))} instead: its `files` (name to "
+        "base64) for an option that reads one, and the result's `outputs` for an option that writes one, each option "
+        "written in full after the command and naming only the file's name; `--config` stays refused."
     )
 
 

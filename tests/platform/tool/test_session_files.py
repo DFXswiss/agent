@@ -79,6 +79,12 @@ def test_a_staged_file_opens_the_platform_action_in_a_session(argv: list[str]) -
         ["github", "connect", "--from-gh"],
         # an option without its value
         ["task", "prompt", "--task", "t", "--file"],
+        # a staged option before the first command word never hides that word (Review 1 of #1757)
+        [f"--file={STAGE}/in/x", "pair", "--session"],
+        ["--file", f"{STAGE}/in/x", "pair", "--session"],
+        [f"--output={STAGE}/out/x", "mcp", "--socket", "/x"],
+        [f"--file={STAGE}/in/x", "telegram-prompt", "--session"],
+        [f"--file={STAGE}/in/x", "task", "list"],
     ],
 )
 def test_no_path_but_the_stage_is_admitted_in_a_session(argv: list[str]) -> None:
@@ -179,6 +185,10 @@ def test_a_directory_output_comes_back_file_by_file_without_links(orch: Tool, mo
         {"args": ["task", "prompt", "--task", "t", "--file", "../keys"], "files": {"../keys": b64(b"x")}},
         {"args": ["test", "log", "r", "--output", "sub/run.log"]},
         {"args": ["test", "log", "r", "--output"]},
+        {"args": ["--file", "x", "pair", "--session"], "files": {"x": b64(b"x")}},
+        {"args": ["--file=x", "pair", "--session", "--handover"], "files": {"x": b64(b"x")}},
+        {"args": ["--output", "x", "mcp", "--socket", "/x"]},
+        {"args": ["--file", "x", "telegram-prompt", "--session"], "files": {"x": b64(b"x")}},
     ],
 )
 def test_a_session_never_opens_a_path_the_model_names(orch: Tool, fake: FakeCli, arguments: dict[str, Any]) -> None:
@@ -225,6 +235,15 @@ def test_a_local_agent_keeps_its_paths_and_may_use_the_same_form(tmp_path: Path,
         {"args": ["test", "log", "r", "--output", str(tmp_path / "x")], "collect": True}, local.env
     )
     assert (refused["error"], refused["reason"]) == ("invalid_argument", "staged_name")
+    leading = connector.tool_run({"args": ["--file", "x", "mcp"], "files": {"x": b64(b"x")}}, local.env)
+    assert (leading["error"], leading["reason"]) == ("invalid_argument", "staged_name")
+
+
+def test_the_refusal_names_only_options_that_are_carried(orch: Tool) -> None:
+    """The `next` of `not_in_session` names the carried options and says `--config` stays refused."""
+    text = relay.not_in_session_next()
+    assert all(f"`{option}`" in text for option in (*relay.STAGED_INPUTS, *relay.STAGED_OUTPUTS))
+    assert "`--config` stays refused" in text
 
 
 def test_the_staged_call_runs_the_real_command_past_the_session_gate(orch: Tool) -> None:

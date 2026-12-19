@@ -221,8 +221,9 @@ def _staged_option(arg: str) -> tuple[str, str, bool] | None:
 
 def staged_argv(argv: Sequence[str], files: Mapping[str, bytes], directory: str) -> list[str]:
     """`argv` with the file name of every staged option replaced by its path in the stage `directory`: an input names
-    a file of `files`, an output any plain name (`relay.STAGED_NAME`). A path, an unknown input or a missing value is
-    `invalid_argument` (`staged_name`): no path the caller names is ever opened."""
+    a file of `files`, an output any plain name (`relay.STAGED_NAME`). A path, an unknown input, a missing value or a
+    staged option before the first command word is `invalid_argument` (`staged_name`): no path the caller names is
+    ever opened, and no command word hides behind a staged option."""
     result: list[str] = []
     index = 0
     while index < len(argv):
@@ -231,6 +232,9 @@ def staged_argv(argv: Sequence[str], files: Mapping[str, bytes], directory: str)
             result.append(argv[index])
             index += 1
             continue
+        if not any(not word.startswith("-") for word in result):
+            # a staged option before the first command word would hide that word from the session's checks
+            raise PlatformError("invalid_argument", reason="staged_name")
         kind, value, inline = option
         if not inline:
             if index + 1 >= len(argv):

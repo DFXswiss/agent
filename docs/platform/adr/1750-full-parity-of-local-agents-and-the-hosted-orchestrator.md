@@ -61,6 +61,9 @@ Each item is a known difference between the two sides at `develop` d5b9c6c; it s
   Target: one requirement per step for both sides, the person's own confirmation where the step needs one.
 - G2, ADR-1528 section 2 (`relay.SESSION_REFUSED`, `PATH_OPTIONS`): the hosted orchestrator's agent tool refuses every command option that reads or writes a path, for example a file of a prompt (`task prompt --file`) or a saved attachment, log or picture (`--output`).
   Target: the same platform action with a path inside the hosted orchestrator's own workspace, without exposing the agent's keys.
+  Narrowed on 2026-12-19: the platform actions themselves reach the hosted orchestrator, because the MCP tool `run` carries the file's content in (`files`) and returns what a command wrote (`outputs`), staged in a private directory (`connector.stage`).
+  Still open: the hosted orchestrator cannot name a file of its workspace by its path (a checkout, a download) and gets a written file as base64 in the result, not as a file of its workspace, while a local agent passes and gets paths.
+  Closing that needs a reader of the workspace that never follows a link out of it and never runs as the account that holds the keys.
 - G3, ADR-1528 section 4, [ADR-320](320-hosted-orchestrator.md) section 3 and [ADR-912](912-orchestrator-reads-code-and-web-pages.md): the platform operations of the hosted orchestrator's session are limited (`profiles.model.ORCHESTRATOR_OPERATIONS`).
   Which of the refused operations a locally connected agent reaches as a platform action is not inventoried yet; each one it reaches is a gap.
 - G4, [11-agent-access.md](../spec/11-agent-access.md) section 11a still describes the limit of ADR-320 section 3, and the rows `telegram-unlink` and `telegram-disconnect` of [agent-parity.md](../agent-parity.md) still say "never the hosted orchestrator"; both texts are reconciled with ADR-1528 and this ADR when the code is.
