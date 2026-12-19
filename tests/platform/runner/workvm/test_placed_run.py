@@ -592,3 +592,110 @@ def test_no_peer_text_reaches_a_log(scene: dict[str, Device]) -> None:
     assert lines
     assert all(line.endswith("record=refused") for line in lines)
     assert not any("decrypt_failed" in line for line in scene[DEVICE_A].world.logs)
+
+
+def test_a_result_kept_before_a_restart_is_offered_again_and_nothing_runs_again(scene: dict[str, Device]) -> None:
+    """B kept the sealed result and restarted before the hub heard `ended` (or before A took it): the next pass
+    reports `ended` again and offers the kept copy; A records it, then `T`; B starts no job and drops its copy."""
+    from agent_runner.runplace import seal  # noqa: PLC0415
+    from agent_runner.runplace.source import Order  # noqa: PLC0415
+
+    a, b = scene[DEVICE_A], scene[DEVICE_B]
+    hub = FakeHub(choose=lambda refused: DEVICE_B)
+    placement = ids.uuid7()
+    hub.attempts[placement] = {
+        "placement_id": placement,
+        "operation_id": OP,
+        "session_id": session().id,
+        "source": DEVICE_A,
+        "target": DEVICE_B,
+        "cpus": 2,
+        "state": "running",
+    }
+    fields = seal.placement_fields(
+        placement_id=placement, operation_id=OP, session_id=session().id, source=DEVICE_A, target=DEVICE_B
+    )
+    kept = {
+        "state": "passed",
+        "exit_code": 0,
+        "duration_ms": 5,
+        "ready_ms": 1,
+        "summary": None,
+        "log": None,
+        "tail": "3 passed",
+        "reason": None,
+        "resources": None,
+    }
+    sealed = seal.seal_result(a.keys().kem, fields, kept)
+    sig = seal.sign_result(b.signing, fields, sealed)
+    keys = {device_id: device.keys() for device_id, device in scene.items()}
+    recorded: list[Mapping[str, Any]] = []
+
+    async def main() -> dict[str, Any] | None:
+        db = await open_pool(b.world.dsn)
+        try:
+            async with db.connection() as conn:
+                await conn.execute(
+                    "INSERT INTO runner.placed_result (placement_id, operation_id, session_id, source, sealed, sig,"
+                    " outcome, kept_at) VALUES (%s, %s, %s, %s, %s, %s, 'passed', %s)",
+                    (placement, OP, session().id, DEVICE_A, sealed, sig, b.world.now),
+                )
+            target = Target(
+                device=DEVICE_B,
+                runs=runs_of_vms(WorkVms(b.world.deps(db))),
+                post=hub.post_for(DEVICE_B),
+                client=CLIENT,
+                peer_keys=keys.get,
+                kem=b.kem,
+                signing=b.signing,
+                scratch=b.world.tmp,
+                log=b.world.logs.append,
+                connect=hub.connect,
+                pause=0.01,
+            )
+            source = Source(
+                device=DEVICE_A,
+                post=hub.post_for(DEVICE_A),
+                client=CLIENT,
+                peer_keys=keys.get,
+                kem=a.kem,
+                signing=a.signing,
+                log=a.world.logs.append,
+                connect=hub.connect,
+            )
+            target.follow([])  # the first pass after the start: `resume`
+            order = Order(
+                session_id=session().id,
+                task_id=session().task_id,
+                operation_id=OP,
+                cpus=2,
+                kind="unit",
+                command="pytest -q",
+                cwd="/workspace",
+                timeout_seconds=60,
+                digest="d",
+            )
+
+            async def record(result: Mapping[str, Any]) -> None:
+                recorded.append(result)
+
+            taken = await asyncio.wait_for(source._result(order, placement, DEVICE_B, record), 10)  # noqa: SLF001
+            for _ in range(100):
+                if not target.kept:
+                    break
+                await asyncio.sleep(0.01)
+            return taken
+        finally:
+            await db.close()
+
+    taken = asyncio.run(main())
+    assert taken is not None
+    assert taken["tail"] == "3 passed"
+    assert recorded == [taken]
+    assert hub.attempts[placement]["state"] == "ended"
+    assert b.world.started == []
+    assert rows(b, "SELECT count(*) FROM runner.placed_result") == [(0,)]
+
+
+def runs_of_vms(vms: WorkVms) -> Runs:
+    return Runs(workvms=vms, store=Store(db=vms.deps.db, emit=vms.deps.emit, now=vms.deps.now, log=vms.deps.log))
