@@ -57,7 +57,9 @@ the only text is the reason a platform operator wrote for the `pause` of a devic
   inventory), the VMs whose fresh memory sample raised an alarm (`mem_alarms`, 08-monitoring.md section 1.1; a stale
   one counts no more), the active work by the rule of `active_of`: the active VMs (`active_vms`) and the occupying
   sessions of the active agent VMs (`active_sessions`), and `groups`, the VMs per group (`GROUPS`, the rule of
-  `group_of`), which add up to `vms`: each VM counts in exactly one group, a CI VM never under `work`.
+  `group_of`), which add up to `vms`: each VM counts in exactly one group, a CI VM never under `work`. While no list is
+  cut the lists hold the whole platform, and the summary is counted from them (`summary_of`); an answer that cuts a
+  list has it counted by the database (`_summary`), by the same rules.
 - `hardware_total` (function `hardware_total`): the hardware of the listed devices (after the cap, so it sums the rows
   the answer holds): `devices` the listed devices, `cpus` the sum of their logical CPUs (`capacity.cpus`) over the
   `cpus_devices` that reported a count above zero, `memory_total_mib` the sum of their installed RAM
@@ -89,7 +91,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.device import runner_version
 from agent_hub.errors import HubError
 from agent_hub.events import paging
-from agent_hub.monitoring.read import SESSION_GRACE, STALE_SECONDS, is_stale, latest_samples, share
+from agent_hub.monitoring.read import SESSION_GRACE, STALE_SECONDS, is_stale, latest_samples, memory_alarmed, share
 from agent_hub.scheduler.core import Capacity
 from agent_hub.scheduler.load import LOAD_COLUMNS, OCCUPYING, load_json, online_after, stored_load
 
@@ -310,6 +312,25 @@ def _summary(connection: Connection, now: datetime, online_seconds: int) -> dict
     }
 
 
+def summary_of(devices: list[dict[str, Any]], vms: list[dict[str, Any]]) -> dict[str, Any]:
+    """`summary` counted from the lists of an answer that cut none of them: they hold every device and VM of the
+    platform then, so each figure is the database's count by the same rules (`_summary`; `memory_alarmed` is its
+    fresh alarm, `active_of` its active work, `group_of` its group) without reading them a second time."""
+    groups = dict.fromkeys(GROUPS, 0)
+    for vm in vms:
+        groups[vm["group"]] += 1
+    return {
+        "devices": len(devices),
+        "online": sum(1 for device in devices if device["online"]),
+        "paused": sum(1 for device in devices if device["pause"] is not None),
+        "vms": len(vms),
+        "memory_alarms": memory_alarmed(vms),
+        "active_vms": sum(device["active"]["vms"] for device in devices),
+        "active_sessions": sum(device["active"]["sessions"] for device in devices),
+        "groups": groups,
+    }
+
+
 def hardware_total(devices: Iterable[dict[str, Any]]) -> dict[str, int | None]:
     """`hardware_total` (module docstring) over the listed `devices`, each with its `capacity` object: a figure counts
     only when the device reported it above zero (`Capacity.of` makes a malformed one 0)."""
@@ -462,13 +483,16 @@ def overview(connection: Connection, now: datetime, online_seconds: int) -> dict
         org for device in devices for org in (device["owner_org"], *device["org_ids"], *named_by[device["device_id"]])
     ]
     orgs, orgs_cut = _orgs(connection, referenced)
+    vms_cut = vms_cut or len(listed) > VMS_MAX
+    # the lists hold the whole platform unless one was cut: then the database counts what they leave out
+    summary = _summary(connection, now, online_seconds) if devices_cut or vms_cut else summary_of(devices, vms)
     return {
         "devices": devices,
         "vms": vms,
         "orgs": orgs,
-        "summary": _summary(connection, now, online_seconds),
+        "summary": summary,
         "hardware_total": hardware_total(devices),
         **({"devices_truncated": True} if devices_cut else {}),
-        **({"vms_truncated": True} if vms_cut or len(listed) > VMS_MAX else {}),
+        **({"vms_truncated": True} if vms_cut else {}),
         **({"orgs_truncated": True} if orgs_cut else {}),
     }

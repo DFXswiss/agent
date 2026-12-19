@@ -473,6 +473,31 @@ def test_a_ci_vm_is_listed_and_counted_as_ci_never_as_work(watch: Watch) -> None
     assert groups == {group: sum(item["group_counts"][group] for item in found["devices"]) for group in fleet.GROUPS}
 
 
+def test_the_summary_of_the_lists_is_the_count_of_the_database(watch: Watch) -> None:
+    """An answer that cuts no list counts its summary from the lists (`summary_of`); an answer that cuts one has the
+    database count it (`_summary`). Both give the same figures for the same platform: agent, pool, stopped, broken,
+    work and CI VMs, a fresh memory alarm and a stale one, a paused device."""
+    reader = admin(watch)
+    ids = scene(watch)
+    session = ids["session"]
+    watch.sample("workvm", CI_WVM, watch.own, age=1, session=session)
+    watch.desk.execute("INSERT INTO hub.ci_vm (vm_id, session_id) VALUES (%s, %s)", CI_WVM, session)
+    watch.sample("vm", ids["agent"], watch.own, age=1, memory=MEMORY)
+    watch.sample("vm", ids["foreign"], watch.shared, age=90, memory=MEMORY)
+    watch.desk.execute(
+        "UPDATE hub.device SET placement_paused_at = now(), placement_paused_by = %s,"
+        " placement_pause_reason = 'maintenance' WHERE id = %s",
+        reader.id,
+        watch.own.id,
+    )
+    found = read(reader)
+    assert {"devices_truncated", "vms_truncated"}.isdisjoint(found)
+    with watch.hub.pool.connection() as connection:
+        counted = fleet._summary(connection, watch.now(), watch.hub.config.device_online_seconds)
+    assert found["summary"] == counted == fleet.summary_of(found["devices"], found["vms"])
+    assert (counted["memory_alarms"], counted["paused"], counted["groups"]["ci"]) == (1, 1, 1)
+
+
 def test_the_paused_devices_are_counted(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
     """`summary.paused` counts every device closed for new sessions, online or not, before any cap; the device keeps
     its presence (`online`) and names its `pause`."""
