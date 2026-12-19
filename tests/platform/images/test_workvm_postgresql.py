@@ -8,12 +8,15 @@ record what they were asked."""
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 import subprocess
 from pathlib import Path
 
 import pytest
+
+from agent_runner.workvm import image
 
 ROOT = Path(__file__).resolve().parents[3]
 PROVISION = ROOT / "images" / "workvm" / "provision.sh"
@@ -107,10 +110,6 @@ def vm(tmp_path: Path) -> Vm:
 
 def test_every_place_that_names_the_major_follows_the_pin() -> None:
     """The smoke test and scripts/agent_ci_check.py name the major literally; a changed pin must change them too."""
-    import ast
-
-    from agent_runner.workvm import image
-
     pin = json.loads((ROOT / "images" / "versions.json").read_text(encoding="utf-8"))["postgresql"]
     assert f"/usr/lib/postgresql/{pin}/bin/initdb --version" in image.TOOLCHAINS_CHECK
     assert re.findall(r"/usr/lib/postgresql/(\d+)/", image.TOOLCHAINS_CHECK) == [pin, pin]
