@@ -161,15 +161,15 @@ class TestE93EvaluationWithDB:
 
         head = "a" * 40; now = datetime.now(tz=UTC); rid = self.repo_id; oid = self.org_id
         cur = self.cur
-        cur.execute("INSERT INTO hub.core_pull (id,org_id,repo_id,number,title,author,draft,state,base,head,head_sha,ci,class,counted,merge_ready,release,read_at,written_by,review1_result,review2_result,review1_on_head,review2_on_head,mergeable,mergeable_current,created_at,updated_at) VALUES (%s,%s,%s,42,'No facts','testbot',false,'open','develop','feature',%s,'none','draft',true,false,false,%s,'read','missing','missing',false,false,'clean',true,%s,%s)", (uuid4(), oid, rid, head, now, now, now))
-        cur.execute("SELECT draft, mergeable, mergeable_current, ci, class, merge_ready, review1_result, review1_on_head, review2_result, review2_on_head, state, mergeable_pending_since FROM hub.core_pull WHERE repo_id=%s AND number=42", (rid,))
+        cur.execute("INSERT INTO hub.core_pull (id,org_id,repo_id,number,title,author,draft,state,base,head,head_sha,ci,class,counted,merge_ready,release,read_at,written_by,review1_result,review2_result,review1_on_head,review2_on_head,mergeable,mergeable_current,created_at,updated_at) VALUES (%s,%s,%s,999,'No facts','testbot',false,'open','develop','feature',%s,'none','draft',true,false,false,%s,'read','missing','missing',false,false,'clean',true,%s,%s)", (uuid4(), oid, rid, head, now, now, now))
+        cur.execute("SELECT draft, mergeable, mergeable_current, ci, class, merge_ready, review1_result, review1_on_head, review2_result, review2_on_head, state, mergeable_pending_since FROM hub.core_pull WHERE repo_id=%s AND number=999", (rid,))
         d = cur.fetchone(); bk = []
         if d[0] and d[4] != 'merge_ready': bk.append(Blocker('draft', ''))
         if not d[7] or d[6] != 'no_defect': bk.append(Blocker('review1', ''))
         if not d[9] or d[8] != 'no_defect': bk.append(Blocker('review2', ''))
         st = _decision_status(bk)
-        cur.execute("INSERT INTO hub.core_pull_decision (repo_id,number,org_id,head_sha,status,rule_version,blockers,assessed_at,facts_read_at,current) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,true) ON CONFLICT (repo_id,number) DO UPDATE SET status=EXCLUDED.status", (rid, 42, oid, head, st, 'e93', Json(blockers_dict(bk)), now, now))
-        cur.execute("SELECT blockers FROM hub.core_pull_decision WHERE repo_id=%s AND number=42", (rid,))
+        cur.execute("INSERT INTO hub.core_pull_decision (repo_id,number,org_id,head_sha,status,rule_version,blockers,assessed_at,facts_read_at,current) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,true) ON CONFLICT (repo_id,number) DO UPDATE SET status=EXCLUDED.status", (rid, 999, oid, head, st, 'e93', Json(blockers_dict(bk)), now, now))
+        cur.execute("SELECT blockers FROM hub.core_pull_decision WHERE repo_id=%s AND number=999", (rid,))
         row = cur.fetchone()
         assert row is not None
         codes = [b["code"] for b in (row[0] or [])]
@@ -182,19 +182,20 @@ class TestE93EvaluationWithDB:
         for i in range(5, total + 5):
             head = f"{i:040x}"[:40]
             cur.execute("INSERT INTO hub.core_pull (id,org_id,repo_id,number,title,author,draft,state,base,head,head_sha,ci,class,counted,merge_ready,release,read_at,written_by,review1_result,review2_result,review1_on_head,review2_on_head,mergeable,mergeable_current,created_at,updated_at) VALUES (%s,%s,%s,%s,%s,'testbot',false,'open','develop','feature',%s,'none','draft',true,false,false,%s,'read','missing','missing',false,false,'clean',true,%s,%s)", (uuid4(), oid, rid, i, f"PR {i}", head, now, now, now))
-        # Skip one for 15 passes (15*60s = 900s > 600s stale threshold)
+        # Skip PR 120 for 15 passes (15*60s = 900s > 600s stale threshold)
         for i in range(15):
             cur.execute(
                 "INSERT INTO hub.core_pull_starvation (repo_id,number,org_id,passes_since_change,last_assessed_at,starved) "
                 "VALUES (%s,%s,%s,1,%s,false) ON CONFLICT (repo_id,number) DO UPDATE SET "
                 "passes_since_change = hub.core_pull_starvation.passes_since_change + 1, "
                 "starved = CASE WHEN hub.core_pull_starvation.passes_since_change >= 10 "
-                "THEN true ELSE hub.core_pull_starvation.starved END",
-                (rid, 120, oid, now))
+                "THEN true ELSE hub.core_pull_starvation.starved END, "
+                "starved_since = CASE WHEN hub.core_pull_starvation.passes_since_change >= 10 "
+                "THEN %s ELSE hub.core_pull_starvation.starved_since END",
+                (rid, 120, oid, now, now))
         cur.execute(
             "SELECT starved, passes_since_change FROM hub.core_pull_starvation "
             "WHERE repo_id=%s AND number=%s", (rid, 120))
-        cur.execute("SELECT starved, passes_since_change FROM hub.core_pull_starvation WHERE repo_id=%s AND number=120", (rid,))
         row = cur.fetchone()
         assert row is not None
         assert row[0] is True

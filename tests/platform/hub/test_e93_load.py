@@ -106,13 +106,13 @@ class TestE93Load:
                 ps.extend([uuid4(), cls.org_id, cls.repo_id, i, f"Load PR {i}", False, head, "none", now,
                             "reconcile", "missing", "missing", "clean", now, now,
                             "open", "develop", "feature", "draft", "testbot",
-                            False, False, True, "clean", True])
+                            False, False, True, False, False, True])
             cls.cur.execute(
                 "INSERT INTO hub.core_pull "
                 "(id, org_id, repo_id, number, title, draft, head_sha, ci, read_at, "
                 "written_by, review1_result, review2_result, mergeable, created_at, updated_at, "
                 "state, base, head, class, author, "
-                "review1_on_head, review2_on_head, counted, mergeable, mergeable_current) "
+                "review1_on_head, review2_on_head, counted, release, merge_ready, mergeable_current) "
                 "VALUES " + ",".join(vs), tuple(ps))
 
     @classmethod
@@ -181,7 +181,7 @@ class TestE93Load:
                 "THEN true ELSE hub.core_pull_starvation.starved END, "
                 "starved_since = CASE WHEN hub.core_pull_starvation.passes_since_change >= 10 "
                 "THEN %s ELSE hub.core_pull_starvation.starved_since END",
-                (rid, LOAD_PR_COUNT, oid, now))
+                (rid, LOAD_PR_COUNT, oid, now, now))
         cur.execute(
             "SELECT starved, passes_since_change FROM hub.core_pull_starvation "
             "WHERE repo_id=%s AND number=%s", (rid, LOAD_PR_COUNT))

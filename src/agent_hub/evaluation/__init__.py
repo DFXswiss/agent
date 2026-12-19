@@ -46,7 +46,7 @@ async def evaluation_pass() -> int:
 
     from agent_hub.crypto.ids import uuid7
     from agent_hub.db.pool import transaction
-    from agent_hub.features import E93_AGENT_DB_AUTHORITY  
+    from agent_hub.features import E93_AGENT_DB_AUTHORITY
     LOG = logging.getLogger("agent_hub.evaluation")
     if not E93_AGENT_DB_AUTHORITY:
         return 0
@@ -190,7 +190,9 @@ async def evaluate_single(repo_id_uuid: Any, number: int) -> str:
     return status_after
 
 
-async def _build_blockers_from_db(cur: Any, repo_id_uuid: Any, number: int, head_sha: str, org_id_uuid: Any) -> list[Blocker]:
+async def _build_blockers_from_db(
+    cur: Any, repo_id_uuid: Any, number: int, head_sha: str, org_id_uuid: Any
+) -> list[Blocker]:
     """Build blockers from real DB evidence (Agent DB only, no GitHub).
 
     Reads hub.core_pull, hub.core_review, hub.core_check — all populated by the central sync.
