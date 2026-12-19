@@ -942,6 +942,7 @@
   "hub/tasks/test_query_cost_checks.py": 0.0,
   "hub/tasks/test_query_vectors.py": 90.6,
   "hub/tasks/test_queue.py": 31.4,
+  "hub/tasks/test_rare_audit_plan_timing.py": 21.1,
   "hub/tasks/test_read.py": 18.9,
   "hub/tasks/test_task_fields.py": 8.3,
   "hub/tasks/test_task_reader.py": 8.0,
