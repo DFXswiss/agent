@@ -71,6 +71,10 @@ ORCHESTRATOR_EXCEPTIONS: Mapping[tuple[str, str], str] = {
     "production (the person's authenticator)",
     ("DELETE", "/v1/me/approval-passkeys/{credential_id}"): "removes an approval key of the release of production: the "
     "person's approvals stay with the person",
+    ("POST", "/v1/workgroups/{wg}/deploy-targets"): "registers the keys of a production deploy device and the reader "
+    "key made in the person's browser (ADR-849 section 4): who may approve production stays with the person",
+    ("POST", "/v1/deploy-targets/{id}/signatures"): "stores an approval of a production deploy (ADR-849 section 3): "
+    "sessions and automation never sign, the person's approvals stay with the person",
     ("PUT", "/v1/me/bundles/{slot}"): "replaces a sealed key bundle of the account (its recovery): the account's "
     "security stays with the person",
     ("POST", "/v1/me/credentials/rotate"): "rotates the account's credential key: the account's security stays with "

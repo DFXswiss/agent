@@ -339,6 +339,17 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "entity",
             "the approval passkeys of a user (ADR-849), retired; deleted only with a released unaccepted registration",
         ),
+        "deploy_target": (
+            "entity",
+            "the deploy targets of a workgroup (ADR-849 section 4), one per receiving device a member registered;"
+            " retired, never deleted",
+        ),
+        "deploy_entry": (
+            "record",
+            "one per sealed mailbox entry of a deploy target the hub accepted (ADR-849 section 3.4): a device's"
+            " proposals and status at most 30 and 120 per hour, signatures 30 per hour and person, kept by decision"
+            " (E-66), append-only",
+        ),
         "browser_session": ("entity", "the signed-in browsers of a user, removed at sign-out"),
         "agent": ("entity", "the paired agents of a user, removed when revoked"),
         "agent_profile": ("entity", "the rights profiles of an org"),

@@ -86,6 +86,45 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("created_at", TS),
         ("retired_at", TS),
     ],
+    # the deploy targets of a workgroup and their sealed mailbox (migration 20261219165955_deploy_mailbox, ADR-849
+    # sections 3 and 4): public keys, the people to ask and a record sealed under the workgroup key; the mailbox is
+    # append-only
+    "deploy_target": [
+        ("id", U),
+        ("org_id", U),
+        ("wg_id", U),
+        ("device_sig", T),
+        ("device_kem", B),
+        ("reader_kem", B),
+        ("ask", A),
+        ("version", INT),
+        ("epoch", INT),
+        ("header_text", T),
+        ("ct", B),
+        ("sig", B),
+        ("created_by", U),
+        ("created_at", TS),
+        ("updated_by", U),
+        ("updated_at", TS),
+        ("retired_by", U),
+        ("retired_at", TS),
+        ("refused_at", TS),
+    ],
+    "deploy_entry": [
+        ("target_id", U),
+        ("seq", BI),
+        ("id", U),
+        ("org_id", U),
+        ("wg_id", U),
+        ("kind", T),
+        ("request", T),
+        ("fingerprint", T),
+        ("not_after", TS),
+        ("deployed", T),
+        ("by_user", U),
+        ("entry", T),
+        ("received_at", TS),
+    ],
     "ceremony": [
         ("id", U),
         ("kind", T),
@@ -3119,6 +3158,8 @@ APPEND_ONLY = (
     # every wake, delivery, escalation and clearing of the hub's supervision of a task (ADR-1490, migration
     # 20261217164326_task_supervision)
     "task_supervision",
+    # every sealed mailbox entry of a deploy target (ADR-849 section 3.4, migration 20261219165955_deploy_mailbox)
+    "deploy_entry",
     # a start of the prompt routing stays a start (ADR-1191, migration 20261215234412_prompt_route_start)
     "prompt_route_start",
     # the placeholders of removed event contents (owner's decision of 2026-12-15, migration
@@ -3255,6 +3296,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "central_build": ("id", "seq"),
     "platform_cred_wrap": ("user_id", "cred_epoch", "platform_epoch"),
     "browser_watch": ("session_id", "instance"),
+    "deploy_entry": ("target_id", "seq"),  # ADR-849 section 3.4: seq counts per target
 }
 
 # Words that would name confidential plaintext (00-overview.md section 3) in a column; 04-crypto.md section 7 lists
@@ -4171,6 +4213,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "access_pending",  # opened and closed again, never deleted (migration 20261218193348_access_pending)
             "merge_manager",  # ended, never deleted (E-66, migration 20261218190121_merge_managers)
             "wg_merge_constraints",  # overwritten, never deleted (E-66, migration 20261219132049_wg_merge_constraints)
+            "deploy_target",  # retired, never deleted (E-66, migration 20261219165955_deploy_mailbox)
             "core_pull_facts",  # never deleted (E-66, migration 20261215213012_core_pull_facts)
             "pr_fix_setting",
             "pr_fix",

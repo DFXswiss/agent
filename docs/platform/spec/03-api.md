@@ -4215,6 +4215,49 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - `summary` counts the listed intents per kind and per mode.
   - One statement after the right's check, along the index `core_pull_intent_org_recorded` (hub-call inventory [M57](../hub-call-inventory.md#m57)).
 
+### 4.21 Deploy targets and their sealed mailbox **(new, ADR-849 sections 3 and 4)**
+
+A deploy target belongs to a workgroup and holds no credential and no access to any target (`agent_hub.deploy.targets`, `hub.deploy_target`).
+In plaintext the hub keeps only the device's Ed25519 signing key as one `ssh-ed25519` line (`device_sig`), the device's and the reader's X25519 keys (`device_kem`, `reader_kem`, b64u of 32 bytes) and the people to ask (`ask`, at most 20 members who read the workgroup through their own access).
+Label, repository, environment, branch, gate target and the reader's private key are a record sealed under the workgroup key (04-crypto.md section 4.4b), which the hub checks for its form and its author's signature and never opens.
+The mailbox of a target is append-only (`hub.deploy_entry`): sealed entries of ADR-849 section 3.4 with a `seq` per target (1, 2, 3 … without gaps), which the hub checks without opening (`agent_hub.deploy.entries`).
+A `target` is `{id, wg, device_sig, device_kem, reader_kem, ask, version, record:{header, ct, sig}, created_by, created_at, updated_by, updated_at, retired_at}`.
+
+- Endpoint: `POST /v1/workgroups/{wg}/deploy-targets`
+  - Auth, right: browser, `wg:write` (an agent paired to a session is refused, ADR-1750 G1)
+  - Request → Response: `{record, device_sig, device_kem, reader_kem, ask}` → `{id}`; `record.header` is `{v:1, alg:"A256GCM-HKDF", id, wg, epoch, author, ts, salt, nonce}`, its `id` the target's ID, its `wg` the path's, its `author` the caller (or the caller's own-identity agent) whose identity key verifies `sig`, its `epoch` the workgroup key's current one (`400 epoch_stale`)
+  - The same request again answers the same `{id}`; another target with that ID is `409 id_conflict`; a malformed key or a person who does not read the workgroup is `400 request_invalid` with its pointer
+- Endpoint: `GET /v1/workgroups/{wg}/deploy-targets?before&limit`
+  - Auth, right: browser, `wg:read` (read resource `workgroup.deploy_targets`)
+  - Request → Response: → `{targets:[target], more}`, newest first, retired ones included; `limit` 1 to 50 (default 20), `before` the ID of the last target of the previous page
+- Endpoint: `GET /v1/deploy-targets/{id}`
+  - Auth, right: browser, `wg:read` of the target's workgroup (read resource `deploy_target`)
+  - Request → Response: → `{target}`, also a retired one
+- Endpoint: `PUT /v1/deploy-targets/{id}/ask`
+  - Auth, right: browser, `wg:write`
+  - Request → Response: `{ask, expected_version}` → `{version}`; a new version of the row, the old value kept (E-66); another `expected_version` is `409 version_conflict` with `detail.expected`, a repeat of the last change answers its version
+- Endpoint: `POST /v1/deploy-targets/{id}/retire`
+  - Auth, right: browser, `wg:write`
+  - Request → Response: `{}` → `{}`; sets `retired_at`, changes nothing else and deletes nothing; a retired target accepts no entry and no change (`404 not_found`), its entries stay readable for members
+- Endpoint: `GET /v1/deploy-targets/{id}/entries?after&limit`
+  - Auth, right: `anon_or_browser`: the device (an unsigned request with the device headers below) or a member who reads the workgroup (read resource `deploy_target.entries`)
+  - Request → Response: → `{entries:[{entry, received, seq}], more, next}`, the entries with `seq > after` in ascending order, `after` from 0 (default 0), `limit` 1 to 50 (default 20); `next` the highest `seq` returned or `after`
+- Endpoint: `POST /v1/deploy-targets/{id}/proposals` and `PUT /v1/deploy-targets/{id}/status`
+  - Auth, right: `anon`, the device alone (no session of the hub; a signed request is `401 signature_missing`)
+  - Request → Response: one entry of the kind `proposal` or `status` → `201 {seq}`, the repeat of a stored entry (same `id`, same canonical bytes) `200 {seq}`, the same `id` with other bytes `409 event_conflict`
+- Endpoint: `POST /v1/deploy-targets/{id}/signatures`
+  - Auth, right: browser, `wg:read` (an agent paired to a session is refused, ADR-1750 G1)
+  - Request → Response: one entry of the kind `signature` (boxes `device` and `reader`) → `201 {seq}` or `200 {seq}` as above
+
+The hub's checks of an entry are those of ADR-849 section 3.4 (`agent_hub.deploy.mailbox.check_entry`): exact key sets, formats, the endpoint's kind, the path's target, exactly the boxes of the kind of at least 48 bytes each, and for a proposal a `meta.not_after` after the hub's time and at most 24 hours and 5 minutes ahead (`400 header_invalid`; a string outside printable ASCII `400 non_ascii`; a body above 65536 bytes `413 size_exceeded`).
+
+Device authentication (ADR-849 section 3.6): the headers `X-Deploy-Time`, `X-Deploy-Nonce` and `X-Deploy-Signature`, checked in this order: present (`401 signature_missing`), their forms and the request line's (`400 header_invalid`), the target exists and is not retired (`404 not_found`), at most 300 seconds from the hub's time (`401 time_skew`), the signature in `dfx-deploy-hub` with the target's device key over the text rebuilt from the request as received (`401 signature_invalid`), the nonce not used for the target within 600 seconds (`401 nonce_replayed`; kept in `hub.request_nonce` under `deploy-target.<target>`).
+The device's requests are unsigned for the hub's gate, so the anonymous limit of their source (30 per minute) applies before them.
+
+Rate limits per target, counted only after the authentication: entry reads 60 per minute, proposals 30 per hour, status 120 per hour, signatures 30 per hour and person (`429 rate_limited` with `Retry-After`).
+
+Audit (ADR-849 section 8): `deploy.target {target, wg, action: created|people_changed|retired, by}`, `deploy.entry {target, seq, kind, request, fingerprint?, by}` (`by` the person of a signature or `device`; `request` of a status its `meta.deployed`), `deploy.auth_refused {target, reason}` at most once per target and minute, and the three reads; never a text, a signature, a label or a repository.
+
 ## 5. Browser live channel
 
 `GET /v1/stream` (signed, read with `fetch` streaming; `Accept: text/event-stream`).

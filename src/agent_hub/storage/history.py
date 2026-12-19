@@ -257,6 +257,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # an approval passkey of deploy approvals (ADR-849 section 5): retired; deleted only with an unaccepted
         # registration that is released (auth/jobs.py), and the trigger keeps that row
         "approval_passkey": (Kept(_user(), ("credential_id",), watched=("public_key", "retired_at")),),
+        # a deploy target (ADR-849 section 4): a change of the people to ask is a new version, a retirement a mark; the
+        # time of the newest refused device request (`refused_at`) is no part of its history
+        "deploy_target": (Kept(WG, ("id",), watched=("ask", "version", "updated_by", "retired_at")),),
         "browser_session": (Kept(_user(), ("key_id",)),),
         # a ceremony: its user, the user or session of the pairing it confirms, the org of its invitation
         "ceremony": (
