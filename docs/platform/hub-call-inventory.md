@@ -1362,6 +1362,12 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   - Worst first call 27.2 ms without statistics and 27.2 ms analyzed (a member, a scattered target with a group action that matches nothing); every window read whole read at most 257 pages from disk, so at 0.1 ms per read its reads take about 26 ms.
   - The timing test on 4a286f1 at 11,800,000 rows on the same VM: passed; its cold first executions at most 2.8 ms, its four explained ones at most 1.8 ms with 201 or 250 rows and 207 or 256 pages per page scan, the window's size behind a short page read no page from outside shared buffers.
   - The same run: the 20 statements at most 2.5 ms first and 0.9 ms warm without statistics, 1.7 and 0.8 ms analyzed; every call at most 5.4 ms (page cache of the load warm).
+- Cold again after the merge of develop 6be6841 (window of 250) at 11,800,000 rows of 52 organizations, the newest tenth of another one, synthetic data (work VM with 2 cores, PostgreSQL 16, disk 0.021 ms per random 8 KiB read on average, fio at queue depth 1).
+  - 18 cells, each three times, before each PostgreSQL restarted and the OS caches dropped, then the first execution on a new connection.
+  - The cells: scattered targets (every row on a page of its own), an old scattered and an old dense target, the organization's dense target and a merge request's target; full pages and windows a `wg`, a group action or a leaf matches nothing in, behind a deep cursor, as an admin and as a member.
+  - Worst first call: 21.1 ms without statistics and 23.8 ms analyzed; with PostgreSQL's reads capped at 10,000 per second (cgroup `io.max`, 0.0995 ms per random read on average in fio) 23.2 ms without statistics and 22.8 ms analyzed.
+  - A request read at most 260 pages from disk: 256 for a window of 250 read whole, 4 more for a member's workgroups, 206 to 208 for a full page.
+  - The cap lets short bursts through, so it does not model 0.1 ms for each of those reads; at 0.1 ms each they take 26 ms, beside at most 16 ms for the rest of a first call.
 
 ## Held
 
@@ -1578,12 +1584,11 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 
 - Calls: the three routes of the merge managers and `GET /v1/orgs/{org}/audit` with the filter `target` (ADR-1660, owner decision of 2026-12-18), 200 requests each after 20 warm ones, slowest / p99 / median in ms; 0 of 1,600 over 100 ms.
 - The read of the audit is since #1745 the violation [V49](#v49) by its figures over 100 ms below (before #1709); this entry holds for the three routes of the merge managers.
-- Since #1755 the cold first call of the read is part of [V49](#v49) (a first execution of 422 ms); its figures below stay as measured, and #1762 records the routes of the merge managers whose figures went over 100 ms.
-- Since #1755 a list with `target` reads at most 250 of the target's newest rows (`TARGET_SCAN`), the page stops at `limit + 1` rows, and the window's size is read only behind a short page (figures in [V49](#v49)).
 - `GET /v1/orgs/{org}/merge-managers` (98 live and the newest 100 of 1,000 ended managers, `cut`): admin 14.3 / 12.4 / 4.0, member 5.6 / 5.3 / 3.9.
 - `POST /v1/orgs/{org}/merge-managers`: a new manager with its audit row 7.8 / 7.0 / 4.5; the same live manager again 5.5 / 5.4 / 4.0.
 - `POST /v1/orgs/{org}/merge-managers/{manager}/end` (with its audit row): 49.9 / 10.5 / 3.3, the slowest a single outlier.
 - `GET /v1/orgs/{org}/audit?target=` (400 rows of the target among 1,000,000 rows of the organization, pages of 50 and 200): admin 4.8 / 4.7 / 3.1; with `action` and `wg` 4.9 / 4.2 / 3.1; a member 5.2 / 5.2 / 3.4.
+- Since #1755 the cold first call of the read is part of [V49](#v49) (a first execution of 422 ms), and a list with `target` reads at most 250 of the target's newest rows (`TARGET_SCAN`): the page stops at `limit + 1` rows, and the window's size is read only behind a short page (figures in [V49](#v49)); the figures of the read above stay as measured.
 - Volume: 21,099 merge managers (20,000 of other organizations) and 1,000,000 audit rows of the measured organization over 50,001 targets.
 - Measured: 2026-12-18 by #1687 at the hub, from the request handed to the application to the last byte, in the test `tests/platform/hub/merging/test_merge_managers_timing.py` on a work VM with 2 cores and PostgreSQL 16.
 - Review 2 of #1687 measured 197 to 206 ms for the target filter combined with another filter (`?target=<org>&action=org.merge_freeze`, 1,000,000 rows of one target among 9,000,000): the read walked every row of the target through `audit_org_target`.
