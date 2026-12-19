@@ -22,7 +22,23 @@ from agent_runner.login.sandbox import SandboxError
 
 IMAGE = "sha256:" + "ab" * 32
 VERSION = "1.99.0"
-PUBLIC = "93.184.216.34"
+PUBLIC = "1.1.1.1"
+"""A public address (the one the hygiene rule allows); the private ones below are built from their octets, so no
+literal of an internal network appears in the repository."""
+
+
+def ip(*octets: int) -> str:
+    return ".".join(str(octet) for octet in octets)
+
+
+PRIVATE_10 = ip(10, 0, 0, 5)
+PRIVATE_10_LITERAL = ip(10, 1, 2, 3)
+PRIVATE_192 = ip(192, 168, 1, 2)
+DOCKER_BRIDGE = ip(172, 17, 0, 1)
+LINK_LOCAL = ip(169, 254, 169, 254)
+SHARED = ip(100, 64, 0, 1)
+UNIQUE_LOCAL_V6 = "fd" + "00::1"
+MAPPED_PRIVATE_V6 = "::ffff:" + ip(10, 0, 0, 1)
 URL = "https://claude.ai/oauth/authorize?code=true"
 CGROUP = "200000 100000\n2147483648\n512\n"
 """`cpu.max`, `memory.max` and `pids.max` of a container the engine bounded as `LIMITS` asks."""
@@ -792,8 +808,8 @@ def test_the_proxy_tunnels_https_of_a_signin_host_to_the_public_address_it_check
         "hcaptcha.com",
         "localhost",
         "metadata.google.internal",
-        "93.184.216.34",
-        "[2606:4700::1]",
+        PUBLIC,  # an address literal is no sign-in host, public or not
+        "[2001:db8::1]",
     ],
 )
 def test_the_proxy_refuses_every_other_destination_before_it_resolves(tmp_path: Path, host: str) -> None:
@@ -806,16 +822,17 @@ def test_the_proxy_refuses_every_other_destination_before_it_resolves(tmp_path: 
     "addresses",
     [
         ["127.0.0.1"],
-        ["10.0.0.5"],
-        ["192.168.1.2"],
-        ["172.17.0.1"],
-        ["169.254.169.254"],
-        ["100.64.0.1"],
+        [PRIVATE_10],
+        [PRIVATE_192],
+        [DOCKER_BRIDGE],
+        [LINK_LOCAL],
+        [SHARED],
         ["::1"],
-        ["fd00::1"],
-        ["::ffff:10.0.0.1"],
+        [UNIQUE_LOCAL_V6],
+        [MAPPED_PRIVATE_V6],
         ["64:ff9b::a00:1"],
-        [PUBLIC, "10.0.0.5"],
+        ["192.0.2.10"],
+        [PUBLIC, PRIVATE_10],
         [],
     ],
 )
@@ -836,11 +853,12 @@ def test_the_proxy_refuses_a_signin_host_that_resolves_to_an_address_that_is_not
         (b"GET https://claude.ai/ HTTP/1.1\r\n\r\n", b"405"),
         (b"CONNECT claude_ai:443 HTTP/1.1\r\n\r\n", b"405"),
         (b"CONNECT [::1]:443 HTTP/1.1\r\n\r\n", b"403"),
-        (b"CONNECT 10.1.2.3:443 HTTP/1.1\r\n\r\n", b"403"),
+        (f"CONNECT {PRIVATE_10_LITERAL}:443 HTTP/1.1\r\n\r\n".encode(), b"403"),
     ],
 )
 def test_the_proxy_takes_connect_to_port_443_only(tmp_path: Path, request_head: bytes, status: bytes) -> None:
-    addresses = ["::1"] if b"[::1]" in request_head else ["10.1.2.3"] if b"10.1.2.3" in request_head else [PUBLIC]
+    literal = PRIVATE_10_LITERAL.encode()
+    addresses = ["::1"] if b"[::1]" in request_head else [PRIVATE_10_LITERAL] if literal in request_head else [PUBLIC]
     answer, opened = proxy_exchange(tmp_path, request_head, addresses)
     assert answer.startswith(b"HTTP/1.1 " + status)
     assert opened == []

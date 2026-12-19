@@ -1303,6 +1303,11 @@
   "src/agent_runner/login/capture.py": {
    "MAX_URL": "size"
   },
+  "src/agent_runner/login/container.py": {
+   "HEAD_LIMIT": "size",
+   "LIMITS": "resource",
+   "MAX_TUNNELS": "rate"
+  },
   "src/agent_runner/login/full_login.py": {
    "MAX_EXPIRY_MS": "integer",
    "MAX_FILE": "size",
