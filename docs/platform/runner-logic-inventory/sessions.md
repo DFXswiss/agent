@@ -24,6 +24,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - `src/agent_runner/sessions/harness.py` | SE-11
 - `src/agent_runner/sessions/heartbeat.py` | none - reports own state
 - `src/agent_runner/sessions/journal.py` | SE-13, SE-18, SE-19, SE-20, SE-21
+- `src/agent_runner/sessions/lifetime.py` | SE-11, SE-12, SE-27
 - `src/agent_runner/sessions/lookahead.py` | SE-24
 - `src/agent_runner/sessions/moving.py` | SE-33, SE-34
 - `src/agent_runner/sessions/profiles.py` | none - crypto and parsing
@@ -258,13 +259,13 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - risk: high
 
 ### SE-11  Harness context and resource limits of a session are set by the device
-- where: `src/agent_runner/sessions/start.py` `Starter._context` / `_request` (439-491); `src/agent_runner/sessions/harness.py` `MAIN_LIMITS` (62), `session_context` (135)
+- where: `src/agent_runner/sessions/start.py` `Starter._context` / `_request` (439-491); `src/agent_runner/sessions/harness.py` `MAIN_LIMITS` (62), `session_context` (135); `src/agent_runner/sessions/lifetime.py` `limits`
 - names: agent_runner.sessions.start:Starter._context, agent_runner.sessions.start:Starter._request, agent_runner.sessions.harness:MAIN_LIMITS, agent_runner.sessions.harness:session_context, agent_runner.sessions.harness:rights, agent_runner.sessions.harness:github_login, agent_runner.sessions.harness:UNKNOWN, agent_runner.sessions.start:REFRESH_TIMEOUT_S,
-  agent_runner.subagents.rules:child_limits, agent_runner.subagents.rules:harness_line
+  agent_runner.subagents.rules:child_limits, agent_runner.subagents.rules:harness_line, agent_runner.sessions.lifetime:limits
 - kind: threshold, fallback, local-state
-- decides: the limits of every session (4 GiB, 200 % CPU, 256 tasks, 8 h runtime), and what the agent is told about its context: names shown as `unknown` when the profile event has not arrived within 0.5 s, the owner's rights, the GitHub line from the locally cached credential.
-- inputs: constants of the installed code, locally stored profile events, the verified log, the credential cache.
-- hub knows today: nothing of the limits; the hub sends only the subagent limits.
+- decides: the limits of every session (4 GiB, 200 % CPU, 256 tasks, 8 h runtime; no runtime for the main session the hub marks `orchestrator_kept`, the hosted orchestrator, ADR-320 section 4), and what the agent is told about its context: names shown as `unknown` when the profile event has not arrived within 0.5 s, the owner's rights, the GitHub line from the locally cached credential.
+- inputs: constants of the installed code, locally stored profile events, the verified log, the credential cache, the hub's mark `orchestrator_kept` in the device state, the guest changes of the session's VM.
+- hub knows today: nothing of the limits beyond its mark `orchestrator_kept`, which takes the runtime from the main session of the hosted orchestrator; the hub sends only the subagent limits.
 - two devices differ: two releases give sessions different memory and runtime limits; a session started on a device without the cached `github` record is told "not connected" while another device says "connected".
 - verdict: moves
 - why: session limits are a platform setting the hub should send with the start; the context text should be composed where the data is (ADR-538 moves the GitHub line and personal rules to the central executor).
@@ -272,11 +273,11 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - risk: medium
 
 ### SE-12  Fallbacks for older guests in the device's own VMs
-- where: `src/agent_runner/subagents/guest_features.py` `current_guest`, `answer_for` (146-173); `src/agent_runner/sessions/start.py` `without_speaker` (99); `src/agent_runner/prompts/speaker.py` `register` (328)
+- where: `src/agent_runner/subagents/guest_features.py` `current_guest`, `answer_for` (146-173); `src/agent_runner/sessions/start.py` `without_speaker` (99); `src/agent_runner/prompts/speaker.py` `register` (328); `src/agent_runner/sessions/lifetime.py` `limits`, `LIFETIME`
 - names: agent_runner.subagents.guest_features:current_guest, agent_runner.subagents.guest_features:answer_for, agent_runner.subagents.guest_features:supports, agent_runner.subagents.guest_features:VERSION_GATES, agent_runner.sessions.start:without_speaker, agent_runner.prompts.speaker:register, agent_runner.prompts.speaker:unsupported, agent_runner.prompts.deliver:Deliverer._holds_while_working,
-  agent_runner.prompts.deliver:WAITING_TERMINAL, agent_runner.subagents.limits:context_limits, agent_runner.subagents.limits:old_guest_depth_refusal
+  agent_runner.prompts.deliver:WAITING_TERMINAL, agent_runner.subagents.limits:context_limits, agent_runner.subagents.limits:old_guest_depth_refusal, agent_runner.sessions.lifetime:limits, agent_runner.sessions.lifetime:LIFETIME
 - kind: fallback, choose
-- decides: which form of a request or answer the guest of a VM gets, by the guest version of the VM's golden (for example a request once more without the sender line, an answer without newer fields, no hand-over while working).
+- decides: which form of a request or answer the guest of a VM gets, by the guest version of the VM's golden (for example a request once more without the sender line, an answer without newer fields, no hand-over while working, the former limits of the hosted orchestrator's start for a guest without `ORCHESTRATOR-LIFETIME`).
 - inputs: `runner.golden.guest_version` and `guest_changes` of the VM, the guest's refusal.
 - hub knows today: the outcome only where it is reported (alert `speaker_unsupported`).
 - two devices differ: behaviour differs by the golden of each VM, not by device policy; an old VM gets less.
@@ -474,12 +475,12 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - risk: low
 
 ### SE-27  When an idle session is suspended
-- where: `src/agent_runner/prompts/deliver.py` `Deliverer.suspend_idle`, `_suspend_held` (895-970); `src/agent_runner/subagents/controller.py` `Subagents._full` (488); `src/agent_runner/subagents/turns.py` `Turns.due`, `_suspend`; `src/agent_runner/terminal/attached.py`
+- where: `src/agent_runner/prompts/deliver.py` `Deliverer.suspend_idle`, `_suspend_held` (895-970); `src/agent_runner/subagents/controller.py` `Subagents._full` (488); `src/agent_runner/subagents/turns.py` `Turns.due`, `_suspend`; `src/agent_runner/terminal/attached.py`; `src/agent_runner/sessions/lifetime.py` `marked_ids`
 - names: agent_runner.prompts.deliver:Deliverer.suspend_idle, agent_runner.prompts.deliver:Deliverer._suspend_held, agent_runner.prompts.deliver:Deliverer.idle_since, agent_runner.prompts.deliver:SUSPENDABLE, agent_runner.subagents.controller:Subagents._full, agent_runner.subagents.controller:IDLE_S, agent_runner.subagents.turns:Turns.due, agent_runner.subagents.turns:Turns._suspend,
-  agent_runner.terminal.attached:touched, agent_runner.config:Config.session_idle_seconds
+  agent_runner.terminal.attached:touched, agent_runner.config:Config.session_idle_seconds, agent_runner.sessions.lifetime:marked_ids
 - kind: schedule, threshold, local-state
-- decides: that a main session or subagent idle for `AGENT_RUNNER_SESSION_IDLE_SECONDS` (default 1800) is suspended, with exceptions (open prompt, the orchestrator's session, an attached terminal, an older guest).
-- inputs: idle times and attach counts kept in the daemon's memory, the device setting, local delivery rows.
+- decides: that a main session or subagent idle for `AGENT_RUNNER_SESSION_IDLE_SECONDS` (default 1800) is suspended, with exceptions (open prompt, the orchestrator's session, the main session the hub marks `orchestrator_kept` also before its pairing, an attached terminal, an older guest).
+- inputs: idle times and attach counts kept in the daemon's memory, the device setting, local delivery rows, the hub's mark `orchestrator_kept` in the device state.
 - hub knows today: the outcome (`suspended`); the hub has no idle setting of its own (no match for it in `src/agent_hub`).
 - two devices differ: devices with different settings free memory at different times, so their capacity and the hub's placement differ; after a daemon restart every idle time starts again.
 - verdict: moves

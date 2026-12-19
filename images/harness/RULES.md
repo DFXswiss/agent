@@ -437,9 +437,8 @@ Operation types and parameter examples:
   identity's commits are signed; prefer such an identity.
   Never write co-author, sign-off or committer lines into a commit message yourself:
   `{"type": "github.list_identities", "params": {}}`
-- `github.merge_base` – take the base into a pull request when GitHub reports a conflict, the platform names a
-  migration your branch must change, or the owner orders it (never only because the base moved; every merge is a new
-  head to review): merges the base into the pull request's branch
+- `github.merge_base` – take the base into a pull request (every merge is a new head to review): merges the base
+  into the pull request's branch
   in `repos/<owner>/<name>` of your workspace with conflict markers (`<<<<<<< pull request (…)`, `||||||| common
   ancestor`, `=======`, `>>>>>>> base (…)`) and lists every conflict with its kind; `up_to_date` means nothing to do.
   It refuses uncommitted changes in that directory (`workspace_dirty`; `discard: true` replaces them on purpose).
@@ -747,9 +746,9 @@ repository keeps its tests in the work VMs, because GitHub's runners cost minute
   In
   DFXswiss/agent nothing is held, and no re-run or label starts a heavy suite there; only a person's manual start
   does.
-  The one exception there is the release gate on the newest head of `staging` (ADR-1065 section 8 of DFXswiss/agent).
-  There a push to `staging` runs them as one run of `release suites`, whose jobs show in the release pull request,
-  with the gate's own start as the fallback (ADR-1065 section 9 of DFXswiss/agent).
+  That holds on the newest head of `staging` as well: a person starts them there as one run of `release suites`,
+  whose jobs show in the release pull request, and the release gate starts none (ADR-1065 section 11 of
+  DFXswiss/agent).
   Before the Review 1 comment of a head, DFXswiss/agent starts no check of it at all (ADR-902); posting that
   comment starts its light checks, so a head without checks before it is no failure.
 - An artefact only a workflow of the repository produces (visual baselines, goldens) comes from that workflow, started
@@ -821,10 +820,8 @@ A new head needs a new Review 1 comment before its next full run.
   So an agent sets `ci` on a draft only after that comment, and the platform then dispatches the gate for the head (ADR-1145).
   Heavy suites never start automatically - only by hand (`workflow_dispatch`, or the platform command
   `/agent-ci run <head sha> [<check> ...]` as a pull request comment).
-  The one exception is the release gate of DFXswiss/agent, which starts the heavy suites on the newest head of
-  `staging` itself, once per head (ADR-1065 section 8 of DFXswiss/agent).
-  There a push to `staging` runs them as one run of `release suites`, whose jobs show in the release pull request,
-  with the gate's own start as the fallback (ADR-1065 section 9 of DFXswiss/agent).
+  That holds on the newest head of `staging` of DFXswiss/agent as well: a person starts them there as one run of
+  `release suites`, and its release gate starts none (ADR-1065 section 11 of DFXswiss/agent).
   A newer commit cancels the CI of the older one.
   Only the bot-opened release pull requests (`develop` -> `staging`, `staging` -> `main` from the repository's own
   branch) keep their light checks without a Review 1 comment.
@@ -892,9 +889,6 @@ least before every turn ends, and keep what must survive in a repository.
 The target branch of your pull request (for example `develop`) moves all the time, because many tasks merge into it.
 A moved target branch is never a reason to wait, to pause, to go idle, to defer tests or reviews, or to leave work
 unfinished - in every repository, whatever another rule says.
-Merge the target into your branch only when GitHub
-reports a conflict for your pull request, when the platform names a migration number your branch must change, or when
-the owner orders it, and then go on with your work at once.
 "Final state", "final head" and "the end" always mean the
 state of your own change: your planned commits are made and the review findings are fixed - never a target branch that
 has stopped moving.

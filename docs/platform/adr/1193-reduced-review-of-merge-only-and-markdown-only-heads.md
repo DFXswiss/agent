@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-14; order of the task owner).
 Amends the A38 review rules of `docs/a38.md` ("Review completion", "Reduced review of a later head").
+Section 4 amended 2026-12-19 by the owner's correction (ADR-497, amendment of that day): the merge restriction it put into the harness is deleted.
 
 - [KONZEPT](../KONZEPT.md): [E-76](../KONZEPT.md#e-76)
 - Deviates from DESIGN.md: no
@@ -67,7 +68,8 @@ The harness (`images/harness/RULES.md`) tells a session to start one review suba
 
 ### 4. The merge text of the harness
 
-The description of `github.merge_base` in the harness now says to merge the base only when the pull request has a conflict, the platform names a migration, or the owner orders it, as the rule "A moved target branch is never a reason to wait" already says.
+From 2026-12-14 to 2026-12-19 the description of `github.merge_base` in the harness said to merge the base only when the pull request has a conflict, the platform names a migration, or the owner orders it.
+The owner's correction of 2026-12-19 deleted that restriction ([ADR-497, amendment of 2026-12-19](497-a-moved-target-branch-is-never-a-reason-to-wait.md#amendment-2026-12-19-the-merge-restriction-is-deleted)): the description names no precondition, and a merge-only head keeps the reduced review of this ADR.
 
 ## Consequences
 
