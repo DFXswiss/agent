@@ -326,17 +326,17 @@ def _record(
     device: UUID,
     found: Sequence[tuple[Item, tuple[UUID, UUID, UUID]]],
     now: datetime,
-    current: KeptOutcomes | None = None,
+    current: KeptOutcomes,
 ) -> list[AuditRow]:
     """Store the outcome of each item on its link, in the order given, as `_store` stores one after the other (their
     tasks are locked): the audit row of each change (module docstring). Two statements for the whole page (ADR-1191):
-    the kept outcomes are read once (`current`, read here when the caller has not read them, `_outcomes_sent`), each
+    the kept outcomes are read once (`current`, read by the caller with `_outcomes_sent` under the tasks' locks), each
     item changes its link when its outcome differs from the one before it, and the last change of each link is written.
     The same final outcome at another time - the hub booked it from the watch at its own time of the read
     (`settle_watched`) - takes GitHub's time of the item, unaudited (the outcome did not change) and keeping the time
     the hub first saw it (`outcome_seen_at`)."""
     keys = [(scope[1], item.epoch, item.tag) for item, scope in found]
-    current = _outcomes_sent(connection, found)() if current is None else dict(current)
+    current = dict(current)
     written: KeptOutcomes = {}
     audited = []
     for (item, scope), key in zip(found, keys, strict=True):
