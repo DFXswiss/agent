@@ -229,7 +229,7 @@
       "environments": {
         "dev": false,
         "stg": false,
-        "prd": false,
+        "prd": true,
         "local": true
       }
     },
@@ -237,7 +237,7 @@
       "environments": {
         "dev": false,
         "stg": false,
-        "prd": false,
+        "prd": true,
         "local": false
       }
     },
@@ -269,7 +269,7 @@
       "environments": {
         "dev": false,
         "stg": false,
-        "prd": false,
+        "prd": true,
         "local": false
       }
     }
