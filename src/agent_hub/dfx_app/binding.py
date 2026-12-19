@@ -29,15 +29,19 @@ from typing import Any
 
 from agent_hub.db.pool import transaction
 
-MAX_RECORDS = 8
-"""The organization's records with the App read at most; more than one choice is ambiguous already."""
+MAX_CHOICES = 3
+"""The distinct choices of the organization's records with the App read at most: the unchosen pair (both null) and two
+different choices, enough to tell none, one and ambiguous apart whatever the number of records (`binding_of`)."""
 BOUND = (
-    "SELECT a.installation_id, a.account_id FROM hub.credential c"
+    "SELECT DISTINCT a.installation_id, a.account_id FROM hub.credential c"
     " JOIN hub.github_app a ON a.identity_id = c.id"
     " JOIN hub.org o ON o.id = c.owner_id"
     " WHERE c.owner_id = %s AND c.kind = 'github' AND c.owner_kind = 'org' AND a.app_id = %s AND NOT o.private"
-    f" LIMIT {MAX_RECORDS}"
+    " ORDER BY a.installation_id NULLS FIRST, a.account_id NULLS FIRST"
+    f" LIMIT {MAX_CHOICES}"
 )
+"""The distinct choices (module docstring): no row means no record with the App; the unchosen pair sorts first, so
+two different choices are always among the rows read, also behind many records with the same choice or none."""
 
 
 @dataclass(frozen=True)

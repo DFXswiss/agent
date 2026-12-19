@@ -25,10 +25,13 @@
    "SWEEP_LIMIT": "page"
   },
   "src/agent_hub/dfx_app/binding.py": {
-   "MAX_RECORDS": "answer"
+   "MAX_CHOICES": "answer"
   },
   "src/agent_hub/dfx_app/identity.py": {
    "MAX_FILE_BYTES": "size"
+  },
+  "src/agent_hub/dfx_app/socket_key.py": {
+   "MAX_BYTES": "size"
   },
   "src/agent_hub/openpulls/jobs.py": {
    "SWEEP_LIMIT": "page"
