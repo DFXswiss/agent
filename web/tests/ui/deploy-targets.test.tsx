@@ -1,15 +1,13 @@
 // The deploy targets of a workgroup in its settings in jsdom (ADR-849 section 4, `ui/release/DeployTargetsSection.tsx`)
-// against the simulated routes: only while the hub has `deploy_targets` on; a writer checks a draft, compares the three
+// against the simulated routes (the hub serves them without a switch): a writer checks a draft, compares the three
 // fingerprints before anything is stored, stores the target and sees the reader line to install; every target with its
 // fingerprints, reader line and people to ask; a retirement behind the confirmation; every failure in words; a reader of
 // the workgroup gets no control.
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { PlatformConfig } from '../../src/core/config/check';
 import { b64uEncode } from '../../src/core/encoding/b64u';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
-import { setConfig } from '../../src/core/store/slices/config';
 import { I18nProvider } from '../../src/ui/i18n';
 import { DeployTargetsSection } from '../../src/ui/release/DeployTargetsSection';
 import { AppEnvProvider } from '../../src/ui/shell/context';
@@ -20,10 +18,9 @@ import { appStandIn } from './app-stand-in';
 
 afterEach(() => cleanup());
 
-async function setup(on = true) {
+async function setup() {
   const t = await taskWorld();
   const hub = new TargetsHub(t.client, t.wg, t.me.id);
-  if (on) setConfig(t.store, { features: { deploy_targets: true } } as unknown as PlatformConfig);
   return { t, hub, one: await device() };
 }
 
@@ -51,13 +48,6 @@ function fill(one: Awaited<ReturnType<typeof device>>) {
 }
 
 describe('the deploy targets section', () => {
-  it('shows nothing while the hub has the switch off', async () => {
-    const { t } = await setup(false);
-    const view = show(t);
-    expect(view.container).toBeEmptyDOMElement();
-    expect(t.client.calls).toHaveLength(0);
-  });
-
   it('creates a target after the fingerprints were shown, lists it and retires it', async () => {
     const { t, hub, one } = await setup();
     show(t);

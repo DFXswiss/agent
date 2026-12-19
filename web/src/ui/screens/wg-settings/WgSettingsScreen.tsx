@@ -15,7 +15,7 @@
 // agent and ended by the writers of the workgroup. Last, for every reader:
 // the release of the
 // workgroup for production logs and the record of its log queries (`ProductionLogsSection.tsx`, ADR-775), switched by
-// the organization's admins. While the hub has `deploy_targets` on, the workgroup's deploy targets
+// the organization's admins. The workgroup's deploy targets
 // (`release/DeployTargetsSection.tsx`, ADR-849 section 4), created and retired by its writers.
 import { type FormEvent, useEffect, useId, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';

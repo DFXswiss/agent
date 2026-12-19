@@ -1,5 +1,5 @@
-// The deploy targets of a workgroup in its settings (ADR-849 section 4; `core/deploy/targets.ts`), only while the hub has
-// `deploy_targets` on. A calm card (ADR-796): the targets one under the other, each with its label, repository, target
+// The deploy targets of a workgroup in its settings (ADR-849 section 4; `core/deploy/targets.ts`), for every reader of
+// the workgroup (the hub serves them without a switch). A calm card (ADR-796): the targets one under the other, each with its label, repository, target
 // string, its state, the three fingerprints of section 3.1, the reader's line for `reader.pub` and the people to ask;
 // a writer of the workgroup retires a target (kept, never deleted, E-66) behind the confirmation of destructive changes.
 //
@@ -23,12 +23,10 @@ import {
   type TargetRequest,
 } from '../../core/deploy/targets';
 import { requestErrorCode } from '../../core/requests/client';
-import { deployTargetsOn } from '../../core/work/features';
 import { CARD_FORM, CARD_SECTION, CARD_TITLE, FORM_FIELD, FORM_LABEL } from '../calm/Card';
 import { Info, InfoRow } from '../calm/Info';
 import { StateLabel } from '../calm/StateLabel';
 import { TimeLabel } from '../calm/TimeLabel';
-import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { ConfirmDanger } from '../merges/ConfirmDanger';
 import { PersonName } from '../merges/parts';
@@ -54,11 +52,9 @@ type Load =
   | { readonly kind: 'failed'; readonly code: string }
   | { readonly kind: 'ready'; readonly targets: readonly DeployTarget[] };
 
-/** The section, only while the hub has `deploy_targets` on (off: nothing is read and nothing shown). */
+/** The section for every reader of the workgroup: the hub serves the deploy targets without a switch (#1827). */
 export function DeployTargetsSection(props: SectionProps) {
-  const { app } = useAppEnv();
-  const on = useStore(deployTargetsOn, app.store);
-  return on ? <Section {...props} /> : null;
+  return <Section {...props} />;
 }
 
 /** The three fingerprints of section 3.1. */
