@@ -459,8 +459,7 @@ def test_a_login_gets_its_container_and_the_end_removes_it(tmp_path: Path) -> No
     assert all(token not in word for call in docker.calls for word in call)
     assert manager.chromium.connected["endpoint"].startswith("ws://127.0.0.1:")
     assert manager.chromium.connected["endpoint"].endswith(f"/{token}")
-    options = json.loads(manager.chromium.connected["headers"]["x-playwright-launch-options"])
-    assert options["proxy"] == {"server": container.PROXY_IN_CONTAINER}
+    assert set(manager.chromium.connected) == {"endpoint", "timeout"}  # the browser's proxy comes from server.js
     assert manager.chromium.browser.proxy == {"server": container.PROXY_IN_CONTAINER}
     assert "container_started" in lines
     assert docker.calls[-1] == ["rm", "--force", "agent-login-req1"]
@@ -1124,19 +1123,71 @@ def test_the_sweep_and_the_helpers_fail_quietly(monkeypatch: pytest.MonkeyPatch)
     assert container.playwright_version() is None
 
 
-def test_a_probe_on_a_connection_that_breaks_is_no_answer(tmp_path: Path) -> None:
+@pytest.mark.parametrize("answer", [b"x" * 70_000, b"", b"SSH-2.0-not-http\r\n"])
+def test_a_probe_on_a_dialed_connection_that_does_not_answer_http_is_no_answer(
+    tmp_path: Path, answer: bytes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A connection the container dialed in that sends an endless line (beyond the reader's limit), says nothing until
+    the probe's time is up, or speaks no HTTP is no ready server - never a failure of the login."""
+    monkeypatch.setattr(container, "PROBE_TIMEOUT_S", 0.2)
+
     async def go() -> bool:
         control = container.Control(tmp_path / container.CONTROL_SOCKET)
         await control.start()
         try:
             _, writer = await asyncio.open_unix_connection(str(control.path))
-            writer.transport.abort()  # dropped at once: the probe gets no status line
+            if answer:
+                writer.write(answer)
+                await writer.drain()
             await asyncio.sleep(0.05)
-            return await container._answers(control)
+            ready = await container._answers(control)
+            writer.close()
+            return ready
         finally:
             await control.close()
 
     assert asyncio.run(go()) is False
+
+
+def test_the_pipe_ends_at_the_end_and_on_a_broken_side() -> None:
+    written: list[bytes] = []
+    closed: list[str] = []
+
+    class Sink:
+        def __init__(self, fail: bool) -> None:
+            self.fail = fail
+
+        def write(self, data: bytes) -> None:
+            written.append(data)
+
+        async def drain(self) -> None:
+            if self.fail:
+                raise ConnectionResetError
+
+        def close(self) -> None:
+            closed.append("fail" if self.fail else "ok")
+
+    async def go(fail: bool) -> None:
+        reader = asyncio.StreamReader()
+        reader.feed_data(b"data")
+        reader.feed_eof()
+        await container._pipe(reader, cast(Any, Sink(fail)))
+
+    asyncio.run(go(False))
+    asyncio.run(go(True))
+    assert written == [b"data", b"data"]
+    assert closed == ["ok", "fail"]
+
+
+def test_closing_parts_that_never_started_changes_nothing(tmp_path: Path) -> None:
+    async def go() -> None:
+        control = container.Control(tmp_path / container.CONTROL_SOCKET)
+        await container.Proxy(tmp_path / container.PROXY_SOCKET, lambda _: None).close()
+        await control.close()
+        await container.Bridge(control, "f00d").close()
+
+    asyncio.run(go())
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_a_cancelled_login_waits_for_its_docker_run_before_it_removes_the_container(tmp_path: Path) -> None:

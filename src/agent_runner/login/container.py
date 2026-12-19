@@ -61,7 +61,7 @@ import stat
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urlsplit
 
 from agent_runner import spawner
@@ -419,8 +419,8 @@ class Proxy:
         os.chmod(self.path, 0o666)  # the container's user connects; only this login's directory holds it
 
     async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        task = asyncio.current_task()
-        if len(self.tunnels) >= MAX_TUNNELS or task is None:
+        task = cast(asyncio.Task[None], asyncio.current_task())  # a handler of the server always runs in its own task
+        if len(self.tunnels) >= MAX_TUNNELS:
             await self._refuse(writer, b"503 Service Unavailable", "busy")
             return
         self.tunnels.add(task)
@@ -561,9 +561,8 @@ class Bridge:
         return int(self.server.sockets[0].getsockname()[1])
 
     async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        task = asyncio.current_task()
-        if task is not None:
-            self.links.add(task)
+        task = cast(asyncio.Task[None], asyncio.current_task())  # a handler of the server always runs in its own task
+        self.links.add(task)
         try:
             try:
                 line = await asyncio.wait_for(reader.readline(), HEAD_TIMEOUT_S)
@@ -576,8 +575,7 @@ class Bridge:
             inner[1].write(line)
             await _join((reader, writer), inner)
         finally:
-            if task is not None:
-                self.links.discard(task)
+            self.links.discard(task)
 
     async def close(self) -> None:
         if self.server is not None:
@@ -604,8 +602,8 @@ async def _answers(control: Control) -> bool:
         writer.write(PROBE)
         await writer.drain()
         line = await asyncio.wait_for(reader.readline(), PROBE_TIMEOUT_S)
-    except (TimeoutError, OSError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
-        return False
+    except (TimeoutError, OSError, ValueError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
+        return False  # `readline` raises ValueError for a line longer than the reader's limit
     finally:
         writer.close()
     return line.startswith(b"HTTP/1.")
@@ -841,16 +839,13 @@ async def _run_container(call: Runner, argv: list[str], token: str) -> None:
 async def _connect(
     starter: Callable[[], Any], endpoint: str, timeout: float, end: Callable[[], Any]
 ) -> ContainerSandbox:
-    """Playwright's connection to the container's browser server, with the proxy of the container for every page."""
+    """Playwright's connection to the container's browser server. The browser there was launched with the container's
+    proxy (`image/server.js`); every page's context names that proxy as well."""
     manager = starter()
     proxy = {"server": PROXY_IN_CONTAINER}
     try:
         playwright = await manager.__aenter__()
-        browser = await playwright.chromium.connect(
-            endpoint,
-            timeout=timeout * 1000,
-            headers={"x-playwright-launch-options": json.dumps({"headless": True, "proxy": proxy})},
-        )
+        browser = await playwright.chromium.connect(endpoint, timeout=timeout * 1000)
         context = await browser.new_context(proxy=proxy)
         page = await context.new_page()
     except Exception as exc:
