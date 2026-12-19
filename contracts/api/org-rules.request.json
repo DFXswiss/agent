@@ -9,6 +9,7 @@
       "$ref": "../common.json#/$defs/uuid"
     },
     "archived": {
+      "type": "string",
       "const": "true"
     },
     "before": {

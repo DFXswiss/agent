@@ -17,6 +17,7 @@ from psycopg_pool import ConnectionPool
 
 import agent_hub
 from agent_hub.app import create_app
+from agent_hub.automation.notification_kinds import KINDS as AUTOMATION_KINDS
 from agent_hub.autofix.notification_kinds import KINDS as FIX_KINDS
 from agent_hub.config import HubConfig
 from agent_hub.dates.notification_kinds import KINDS as DUE_KINDS
@@ -44,16 +45,20 @@ ALL_ON = {
     "conflict_fixes": True,
     "due": True,
     "mentioned": True,
+    "offer": True,
+    "rule": True,
     "sprint": True,
     "status": True,
 }
 """Every key of the test hub, where work management and auto-fix (ADR-1088, `pr.conflict_unfixable`) are on; `sprint`
-is the key of `sprint.state` (ADR-906 section 4, WM-07)."""
-REGISTERED = {**DUE_KINDS, **KINDS, **FIX_KINDS, **SPRINT_KINDS}
-"""The kinds the app discovers: the dates' (WM-09, `task.due`), the watchers', auto-fix's (ADR-1088) and the sprints'
-(WM-07)."""
+is the key of `sprint.state` (ADR-906 section 4, WM-07), `offer` and `rule` those of `task.agent_offer` and
+`automation.notice` (section 8, WM-14)."""
+REGISTERED = {**AUTOMATION_KINDS, **DUE_KINDS, **KINDS, **FIX_KINDS, **SPRINT_KINDS}
+"""The kinds the app discovers: automation's (WM-14), the dates' (WM-09, `task.due`), the watchers', auto-fix's
+(ADR-1088) and the sprints' (WM-07)."""
 LATER = "automation.notice"
-"""A kind the check admits and no package registers yet (WM-14's): the example of a later package's kind."""
+"""A kind the check admits (WM-14's): the tests that show how a later package adds its kind take it out of the registry
+first (`kinds.configure(KINDS)`)."""
 
 
 def _due(ref: str | None) -> dict[str, Any] | None:
@@ -76,6 +81,8 @@ def test_the_four_kinds_of_the_watchers_are_registered(
         "task.mentioned": ("mentioned", False, WORK_MANAGEMENT),
         "pr.conflict_unfixable": ("conflict_fixes", False, AUTO_FIX_CONFLICTS),
         "sprint.state": ("sprint", False, WORK_MANAGEMENT),
+        "task.agent_offer": ("offer", False, WORK_MANAGEMENT),
+        "automation.notice": ("rule", False, WORK_MANAGEMENT),
     }
     kinds._state.clear()
     assert kinds.registered() == REGISTERED
@@ -137,6 +144,7 @@ def test_a_reference_names_the_acting_person_and_the_kinds_own_part() -> None:
 
 def test_a_registered_kind_opens_its_task() -> None:
     org, wg, task = (UUID(f"0193000{n}-0000-7000-8000-00000000000{n}") for n in (1, 2, 3))
+    kinds.configure(KINDS)
     for kind in KINDS:
         assert view.target(kind, org, wg, task, ":") == {"kind": "task", "org": str(org), "task": str(task)}
     assert view.target(LATER, org, wg, task, None) == {"kind": "org", "org": str(org)}
@@ -167,6 +175,7 @@ def test_a_later_package_adds_its_kind_through_the_mechanism(board: Board) -> No
             rows = work.notify(connection, switches, kind, row, people, now=now, ref="2026-12-11", **options)
             return sorted(str(found.recipient_id) for found in rows)
 
+    kinds.configure({name: entry for name, entry in REGISTERED.items() if name != LATER})
     assert send(LATER, actor=None) == []  # a kind nobody registered is never written
     assert reader.browser.put("/v1/me/settings", json=SETTINGS).status_code == 200
     kinds.configure({**KINDS, LATER: NotificationKind("due", _due)})
@@ -274,7 +283,7 @@ def test_a_persons_preferences_per_kind_are_stored_with_the_settings(board: Boar
 @pytest.mark.parametrize(
     "value",
     [
-        *({}, {"rule": False}, {"status": False, "rule": True}, None, {"status": "off"}, {"Status": False}, [], "all"),
+        *({}, {"nope": False}, {"status": False, "nope": True}, None, {"status": "off"}, {"Status": False}, [], "all"),
         *({"status": 1}, {"x" * 40: True}, {f"k{index}": True for index in range(65)}),
     ],
 )

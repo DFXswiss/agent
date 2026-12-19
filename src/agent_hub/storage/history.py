@@ -915,23 +915,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " the trigger work_log_kept refuses every other change, and every log and void is audited (task.worklog,"
             " task.worklog_void; 20261214072516_work_logs, worklogs/store.py)",
         ),
-        "automation_rule": (
-            "kept",
-            "never deleted: a save replaces the rule (the history trigger automation_rule_history keeps every"
-            " overwritten row), it is disabled or archived, and every save and archive is audited (rule.put,"
-            " rule.archive; 20261219174512_automation_rules, automation/store.py)",
-        ),
         "automation_run": (
             "kept",
             "never deleted or changed: the writer may only insert, one row per run of a rule on a task and event,"
             " a second insert changes nothing (automation_run_once; 20261219174512_automation_rules,"
             " automation/engine.py)",
-        ),
-        "automation_offer": (
-            "kept",
-            "never deleted: an offer is answered once (taken or dismissed), the history trigger"
-            " automation_offer_history keeps the open row, and every offer and answer is audited (task.offer,"
-            " task.offer_answer; 20261219174512_automation_rules, automation/store.py)",
         ),
         "automation_cursor": (
             "kept",

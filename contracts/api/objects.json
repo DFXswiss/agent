@@ -182,6 +182,14 @@
             "sprint": {
               "type": "boolean",
               "description": "sprint.state (WM-07): the start and the end of a sprint"
+            },
+            "offer": {
+              "type": "boolean",
+              "description": "task.agent_offer (contracts/changes/WM-14.md): an offer to start an agent"
+            },
+            "rule": {
+              "type": "boolean",
+              "description": "automation.notice (contracts/changes/WM-14.md): a rule's notice"
             }
           },
           "required": [

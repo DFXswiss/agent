@@ -293,6 +293,7 @@ class Estate:
         attachment_object, captured = new_id(), new_id()
         repo_watch, repo_item, core_repo, core_pull = new_id(), new_id(), new_id(), new_id()
         merge_obligation = new_id()
+        automation_rule, automation_run = new_id(), new_id()
         workflow, statuses = new_id(), (new_id(), new_id())
         own_type, keyed_topic = new_id(), new_id()
         board, board_column = new_id(), new_id()
@@ -609,6 +610,24 @@ class Estate:
                 # the task's due day was reached (ADR-906 section 9): the record of the job dates.due
                 "INSERT INTO hub.task_due_day (task_id, day, org_id, wg_id, at) VALUES (%s, %s, %s, %s, %s)",
                 (self.task, now.date(), org, wg, now),
+            ),
+            (
+                # an admin's automation rule, a run of it on the task and the offer it made (ADR-906 section 8)
+                "INSERT INTO hub.automation_rule (id, org_id, trigger, condition, actions, state, version, saved_by,"
+                " saved_at, created_by, created_at) VALUES (%s, %s, 'task_created', '{}', '[{\"kind\": \"offer\"}]',"
+                " 'enabled', 1, %s, %s, %s, %s)",
+                (automation_rule, org, writer.id, now, writer.id, now),
+            ),
+            (
+                "INSERT INTO hub.automation_run (id, rule_id, rule_version, org_id, wg_id, task_id, trigger, seq,"
+                " event_key, chain_id, depth, outcome, acted_as, at) VALUES (%s, %s, 1, %s, %s, %s, 'task_created', 1,"
+                " 'seq:1', %s, 0, 'done', %s, %s)",
+                (automation_run, automation_rule, org, wg, self.task, automation_run, writer.id, now),
+            ),
+            (
+                "INSERT INTO hub.automation_offer (id, rule_id, run_id, org_id, wg_id, task_id, offered_to, created_at,"
+                " state) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'open')",
+                (new_id(), automation_rule, automation_run, org, wg, self.task, writer.id, now),
             ),
             (
                 "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at, reported_by)"

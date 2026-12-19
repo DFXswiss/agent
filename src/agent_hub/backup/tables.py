@@ -338,6 +338,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("automation_rule", ORG_ROWS),
     TableRule("automation_run", ORG_ROWS, append_only=True),
     TableRule("automation_offer", ORG_ROWS),
+    # the place of the job automation.rules in the audit chain: one row of the hub, seeded by its migration
+    TableRule("automation_cursor", ALL_ROWS, seeded=True),
     # the milestones of the org with their scope, checklist and every recorded state (ADR-1049 section 1): after the
     # task rows, which a linked task refers to; the scope, items and states after their milestone (foreign keys). Ended
     # links and removed items are rows too (E-66).
