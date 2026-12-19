@@ -6,6 +6,7 @@ for a running main session, never over another running orchestrator, never with 
 from __future__ import annotations
 
 import os
+import stat
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -218,6 +219,129 @@ def test_an_import_only_where_it_fits(
     assert orch.record() == Record(SESSION_ID, "claimed", {"pairing_id": PAIRING_ID})
 
 
+def test_a_wake_without_input_after_a_move_takes_the_import_reload_and_telegram(
+    orch: Orchestrator, context: ControlContext, tool: FakeTool, reloads: Reloads, resumed: set[str], session: Session
+) -> None:
+    """The case of 2026-12-19: the woken session resumed on the new VM and waits in its terminal (``prompt_delivering``;
+    the runner reports it ``idle``). Before, the import was ``state_conflict`` (restore_failed, the claim stayed
+    missing), so no Telegram text could become the prompt that would have made it run."""
+    task = "0193000a-0000-7000-8000-00000000000e"
+    answer = {"event_id": "0193000a-0000-7000-8000-0000000000e1", "scope_seq": 3, "session_id": SESSION_ID}
+    orch.task = {SESSION_ID: task}.get
+    tool.answers["telegram-prompt --session"] = {"ok": True, **answer}
+    set_state(context, "prompt_delivering")
+    resumed.add(SESSION_ID)
+    orch.import_state(SESSION_ID, STATE)
+    assert orch.record() == Record(SESSION_ID, "claimed", {"pairing_id": PAIRING_ID})
+    assert tool.serving
+    assert reloads.calls == [SESSION_ID]  # at once: no turn will end to make it idle
+    assert orch.mcp_socket(SESSION_ID) == str(context.config.orch_mcp_socket)
+    orch.import_state(SESSION_ID, STATE)  # the same orchestrator again: unchanged
+    assert reloads.calls == [SESSION_ID]
+    assert orch.telegram(SESSION_ID, "hello", "0193000a-0000-7000-8000-0000000000a1") == answer
+    assert tool.calls.count(("telegram-prompt", "--session")) == 1
+
+
+def test_a_session_waiting_in_its_terminal_without_a_resume_takes_nothing(
+    orch: Orchestrator, context: ControlContext, tool: FakeTool, session: Session
+) -> None:
+    """A true start waiting for its first prompt (or a resume with a prompt of its own) is no running session: no
+    import, no Telegram text; the start states and a subagent stay refused as before."""
+    for starting in ("prompt_delivering", "agent_starting", "sandbox_ready"):
+        set_state(context, starting)
+        with pytest.raises(OrchestratorError) as error:
+            orch.import_state(SESSION_ID, STATE)
+        assert code(error) == "state_conflict", starting
+    assert orch.record() is None
+    assert tool.files == {"state.json": "e30"}
+
+
+def test_a_waiting_resumed_subagent_and_inactive_sessions_stay_refused(
+    orch: Orchestrator, context: ControlContext, depths: dict[str, int | None], resumed: set[str], session: Session
+) -> None:
+    set_state(context, "prompt_delivering")
+    resumed.add(SESSION_ID)
+    depths[SESSION_ID] = 1
+    with pytest.raises(OrchestratorError) as error:
+        orch.import_state(SESSION_ID, STATE)
+    assert code(error) == "state_conflict"
+    depths[SESSION_ID] = 0
+    for inactive in ("stopped", "failed"):
+        set_state(context, inactive)
+        with pytest.raises(OrchestratorError) as error:
+            orch.import_state(SESSION_ID, STATE)
+        assert code(error) == "not_found"
+
+
+def test_a_busy_turn_is_never_reloaded_and_another_waiting_orchestrator_is_kept(
+    orch: Orchestrator,
+    context: ControlContext,
+    tool: FakeTool,
+    reloads: Reloads,
+    resumed: set[str],
+    ticks: Ticks,
+    session: Session,
+) -> None:
+    # a working session takes the import and is reloaded only once its turn ended
+    set_state(context, "working")
+    ticks.on_sleep = lambda: set_state(context, "idle")
+    orch.import_state(SESSION_ID, STATE)
+    assert ticks.slept == [orchestrator.RELOAD_POLL_SECONDS]
+    assert reloads.calls == [SESSION_ID]
+    # the orchestrator of a session that waits resumed in its terminal is running: neither an import nor new keys of
+    # another session replace it
+    ticks.on_sleep = None
+    set_state(context, "prompt_delivering")
+    resumed.add(SESSION_ID)
+    add_session(context, OTHER_ID, "idle")
+    with pytest.raises(OrchestratorError) as error:
+        orch.import_state(OTHER_ID, STATE)
+    assert code(error) == "state_conflict"
+    with pytest.raises(OrchestratorError) as error:
+        orch.keys(OTHER_ID, KEYS_INPUT)
+    assert code(error) == "state_conflict"
+    record = orch.record()
+    assert record is not None and record.session_id == SESSION_ID
+    # a restart of the control process keeps it as well
+    orch.check()
+    assert orch.record() == record
+    # once it no longer waits resumed (a true start in that state is impossible for a claimed session: no mark), it ends
+    resumed.discard(SESSION_ID)
+    orch.check()
+    assert orch.record() is None
+
+
+def test_a_paused_orchestrator_serves_again_after_a_wake_without_input_in_the_same_vm(
+    orch: Orchestrator,
+    context: ControlContext,
+    tool: FakeTool,
+    *,
+    reloads: Reloads,
+    ticks: Ticks,
+    resumed: set[str],
+    session: Session,
+) -> None:
+    """The VM was stopped and started again with its disk (a pause): the woken session's agent starts again and waits
+    resumed in its terminal. Before, the wait for it ended at ``sandbox_ready`` and nothing served the tool again."""
+    claimed(orch, context)
+    set_state(context, "suspended")
+    tool.serving = False
+    steps = iter(["sandbox_ready", "agent_starting", "prompt_delivering"])
+
+    def step() -> None:
+        found = next(steps, None)
+        if found is not None:
+            set_state(context, found)
+            if found == "prompt_delivering":
+                resumed.add(SESSION_ID)
+
+    ticks.on_sleep = step
+    orch.check()
+    assert tool.serving
+    assert reloads.calls == [SESSION_ID, SESSION_ID]
+    assert orch.record() is not None
+
+
 def test_a_failing_import_leaves_no_orchestrator(
     orch: Orchestrator, context: ControlContext, tool: FakeTool, session: Session
 ) -> None:
@@ -256,8 +380,122 @@ def test_linux_tool_exports_and_imports_its_state_directory(tmp_path: Path) -> N
     assert not (state / "link").exists()
     assert oct((state / "keys" / "agent.key").stat().st_mode & 0o777) == "0o600"
     assert oct((state / "keys").stat().st_mode & 0o777) == "0o700"
-    assert owned == [("keys", (4242, 4243)), ("keys/agent.key", (4242, 4243)), ("state.json", (4242, 4243))]
+    assert owned == [
+        (".", (4242, 4243)),
+        ("keys", (4242, 4243)),
+        ("keys/agent.key", (4242, 4243)),
+        ("state.json", (4242, 4243)),
+    ]
     assert orchestrator.state_files(tmp_path / "missing") == {}
+
+
+def _fresh_tool(state: Path, owned: list[tuple[str, tuple[int, int]]]) -> LinuxTool:
+    return LinuxTool(
+        "/a",
+        "/b",
+        state_dir=str(state),
+        run_command=lambda argv, **kw: subprocess.CompletedProcess(argv, 0, "", ""),
+        owner=lambda name: (4242, 4243),
+        chown=lambda path, ids: owned.append((path.name, ids)),
+    )
+
+
+def test_a_fresh_vm_without_the_state_directory_takes_root_level_files(tmp_path: Path) -> None:
+    """A fresh guest has the account's home ``/var/lib/agent-orch`` but no ``state`` below it (its tool never paired
+    there): the import creates it as the account's ``0700`` directory. Before, the first root-level file failed (no
+    such directory) and every hub-ordered restore ended ``restore_failed``."""
+    home = tmp_path / "agent-orch"
+    home.mkdir(mode=0o700)
+    state = home / "state"
+    owned: list[tuple[str, tuple[int, int]]] = []
+    _fresh_tool(state, owned).import_state({"state.json": "e30", "agent.key": "a2V5", "pins/hub.json": "e30"})
+    assert stat.S_ISDIR(state.lstat().st_mode)
+    assert oct(state.stat().st_mode & 0o777) == "0o700"
+    assert (state / "state.json").read_bytes() == b"{}"
+    assert (state / "agent.key").read_bytes() == b"key"
+    for path in (state / "state.json", state / "agent.key", state / "pins" / "hub.json"):
+        assert oct(path.stat().st_mode & 0o777) == "0o600"
+    assert oct((state / "pins").stat().st_mode & 0o777) == "0o700"
+    assert owned == [
+        ("state", (4242, 4243)),
+        ("agent.key", (4242, 4243)),
+        ("pins", (4242, 4243)),
+        ("hub.json", (4242, 4243)),
+        ("state.json", (4242, 4243)),
+    ]
+
+
+def test_a_fresh_import_never_creates_the_accounts_home(tmp_path: Path) -> None:
+    with pytest.raises(OSError):
+        _fresh_tool(tmp_path / "missing" / "state", []).import_state({"state.json": "e30"})
+    assert not (tmp_path / "missing").exists()
+
+
+def test_the_state_directory_is_never_followed_through_a_link(tmp_path: Path) -> None:
+    """A link where the state directory belongs is removed, never emptied or written through: what it points at
+    stays as it is, and the import makes a real directory of the account."""
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "keep.txt").write_bytes(b"keep")
+    home = tmp_path / "agent-orch"
+    home.mkdir()
+    state = home / "state"
+    state.symlink_to(elsewhere, target_is_directory=True)
+    _fresh_tool(state, []).import_state({"state.json": "e30"})
+    assert not state.is_symlink()
+    assert stat.S_ISDIR(state.lstat().st_mode)
+    assert (elsewhere / "keep.txt").read_bytes() == b"keep"
+    assert sorted(path.name for path in elsewhere.iterdir()) == ["keep.txt"]
+    # a link that dangles is removed the same way
+    state_two = home / "state-two"
+    state_two.symlink_to(tmp_path / "nowhere")
+    _fresh_tool(state_two, []).stop()
+    assert not state_two.is_symlink() and not state_two.exists()
+
+
+def test_a_link_or_another_kind_inside_the_state_directory_fails_the_import(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state = tmp_path / "state"
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    tool = _fresh_tool(state, [])
+    # a link appears where a folder belongs after the state directory was emptied
+    real_folder = LinuxTool._folder
+
+    def planted(self: LinuxTool, folder: Path, owner: tuple[int, int]) -> None:
+        if folder.name == "keys" and not folder.exists():
+            folder.symlink_to(elsewhere, target_is_directory=True)
+        real_folder(self, folder, owner)
+
+    monkeypatch.setattr(LinuxTool, "_folder", planted)
+    with pytest.raises(ToolFailed) as error:
+        tool.import_state({"keys/agent.key": "a2V5"})
+    assert error.value.code == "state_invalid"
+    assert list(elsewhere.iterdir()) == []
+    monkeypatch.setattr(LinuxTool, "_folder", real_folder)
+    # a regular file where the state directory belongs
+    blocked = tmp_path / "blocked"
+    blocked.write_bytes(b"x")
+    with pytest.raises(ToolFailed) as error:
+        _fresh_tool(blocked, []).import_state({"state.json": "e30"})
+    assert error.value.code == "state_invalid"
+    # a link where a file belongs is never written through
+    target = tmp_path / "target"
+    target.write_bytes(b"old")
+    linked = tmp_path / "linked"
+    linked.mkdir()
+    original_open = os.open
+
+    def planting_open(path: Any, flags: int, mode: int = 0o777) -> int:
+        if Path(path).name == "state.json" and not Path(path).is_symlink():
+            Path(path).symlink_to(target)
+        return original_open(path, flags, mode)
+
+    monkeypatch.setattr(os, "open", planting_open)
+    with pytest.raises(OSError):
+        _fresh_tool(linked, []).import_state({"state.json": "e30"})
+    assert target.read_bytes() == b"old"
 
 
 def test_the_state_directory_is_bounded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -287,9 +525,9 @@ def test_the_default_account_ids_and_owner(monkeypatch: pytest.MonkeyPatch, tmp_
     monkeypatch.setattr(pwd, "getpwnam", lambda name: pwd.struct_passwd((name, "x", 7, 8, "", "/", "/bin/false")))
     assert orchestrator.account_ids("agent-orch") == (7, 8)
     calls: list[Any] = []
-    monkeypatch.setattr(os, "chown", lambda path, uid, gid: calls.append((path, uid, gid)))
+    monkeypatch.setattr(os, "chown", lambda path, uid, gid, **kw: calls.append((path, uid, gid, kw)))
     tool = LinuxTool("/a", "/b", state_dir=str(tmp_path))
     assert tool.owner("agent-orch") == (7, 8)
     tool.chown(tmp_path, (7, 8))
-    assert calls == [(tmp_path, 7, 8)]
+    assert calls == [(tmp_path, 7, 8, {"follow_symlinks": False})]  # never through a link
     assert orchestrator.b64u_decode(orchestrator.b64u_encode(b"\x00\xff")) == b"\x00\xff"

@@ -77,8 +77,12 @@ session users (and Claude Code) can neither read the key nor start the tool.
   gives the runner the claimed orchestrator's state directory as ``{pairing_id, files}`` (``state_conflict`` unless
   claimed for that session); ``import_state(session_id, data)``
   (``POST /v1/sessions/{id}/orchestrator/import``) writes it into this VM's state directory for the running main
-  session, serves the tool and reloads the agent once idle (the same orchestrator again: unchanged). The runner seals
-  the exported state under the task owner's credential key and keeps it only on its device.
+  session, serves the tool and reloads the agent once between turns (the same orchestrator again: unchanged). The
+  runner seals the exported state under the task owner's credential key and keeps it only on its device. A wake without
+  input (``terminal_wake``, ``telegram_wake``, ``platform_wake``) leaves the resumed session waiting in its terminal
+  (``prompt_delivering``; the runner reports it ``idle``): such a main session counts as running for the import, the
+  reload, the MCP socket and a Telegram text (``WAITING_STATE``), so the first Telegram text after the wake can reach it.
+  The import creates the state directory when a fresh VM has none yet (``LinuxTool.import_state``).
 
 ``Tool`` is the boundary to the operating system (``LinuxTool``: ``runuser``, ``systemd-run``, ``systemctl``); the
 tests replace it.
@@ -87,12 +91,14 @@ tests replace it.
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import json
 import os
 import pwd
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import threading
@@ -116,10 +122,18 @@ RUNNING_STATES = frozenset({"working", "idle"})
 ENDING_STATES = frozenset({"stopping", "stopped", "failed"})
 PAUSED_STATES = frozenset({"suspended", "resuming"})
 """States of a paused session whose claimed orchestrator stays (ADR-320 section 4)."""
+WAITING_STATE = "prompt_delivering"
+"""The state of a session whose agent is up and waits in its terminal for a prompt. A main session that resumed its
+conversation and waits there without a prompt of its own (``sessions.SessionManager.waits_resumed``: a wake without
+input - ``terminal_wake``, ``telegram_wake``, ``platform_wake`` -, also after a move to another VM) is between turns like
+an ``idle`` one and counts as running (``Orchestrator._runs``); a true start waiting for its first prompt never does."""
 SERVED_STATES = RUNNING_STATES | {"agent_starting"}
 """States in which the claimed orchestrator's session reaches the tool's MCP server (``mcp_socket``): its agent connects
 its MCP servers while it starts, so a launch with the second server after a resume in this VM (``launch_configs``)
-finds it."""
+finds it; a resumed session waiting in its terminal (``WAITING_STATE``) as well."""
+RESTARTING_STATES = frozenset({"sandbox_ready", "agent_starting", WAITING_STATE})
+"""The start of a paused session's agent again (``_serve_when_running``): the wait for it to run goes on through them
+(a resumed session with a prompt of its own passes ``WAITING_STATE`` on its way to ``working``)."""
 PHASES = ("keys", "handover", "claimed", "failed")
 RELAY_PHASES = frozenset({"handover", "claimed"})
 RELAY_ERRORS = frozenset({"refused", "hub_unreachable", "too_large"})
@@ -313,7 +327,9 @@ class LinuxTool:
     account: str = ACCOUNT
     run_command: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run
     owner: Callable[[str], tuple[int, int]] = account_ids
-    chown: Callable[[Path, tuple[int, int]], None] = field(default=lambda path, ids: os.chown(path, *ids))
+    chown: Callable[[Path, tuple[int, int]], None] = field(
+        default=lambda path, ids: os.chown(path, *ids, follow_symlinks=False)
+    )
 
     def _env(self) -> dict[str, str]:
         return {**SYSTEM_ENV, "AGENT_PLATFORM_HOME": self.state_dir, "AGENT_PLATFORM_RELAY": self.relay_socket}
@@ -373,6 +389,9 @@ class LinuxTool:
     def stop(self) -> None:
         self._call(["systemctl", "stop", f"{MCP_UNIT}.service"])
         root = Path(self.state_dir)
+        if root.is_symlink():
+            root.unlink()  # never emptied through a link: that would delete what it points at
+            return
         if root.is_dir():
             for entry in root.iterdir():
                 if entry.is_dir() and not entry.is_symlink():
@@ -391,19 +410,36 @@ class LinuxTool:
         return state_files(Path(self.state_dir))
 
     def import_state(self, files: Mapping[str, str]) -> None:
-        """Write ``files`` into the emptied state directory, owned by the account, ``0700``/``0600``."""
+        """Write ``files`` into the emptied state directory, owned by the account, ``0700``/``0600``. The state
+        directory itself is created when it is missing - a fresh VM has the account's home ``/var/lib/agent-orch``
+        (``images/provision/install.sh``) but no ``state`` below it until the tool's first pairing, and an import
+        replaces that pairing -, never its parent. No link is followed: a link or another kind where a directory
+        belongs, or a file that is no regular file, fails the import (``ToolFailed("state_invalid")``)."""
         self.stop()
         root = Path(self.state_dir)
         owner = self.owner(self.account)
+        self._folder(root, owner)
         for name, content in sorted(files.items()):
             target = root / name
             for parent in reversed(target.relative_to(root).parents[:-1]):
-                folder = root / parent
-                folder.mkdir(mode=0o700, exist_ok=True)
-                self.chown(folder, owner)
-            target.write_bytes(b64u_decode(content))
-            target.chmod(0o600)
+                self._folder(root / parent, owner)
+            flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_NONBLOCK
+            with os.fdopen(os.open(target, flags, 0o600), "wb") as handle:
+                if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                    raise ToolFailed("state_invalid")
+                os.fchmod(handle.fileno(), 0o600)
+                handle.write(b64u_decode(content))
             self.chown(target, owner)
+
+    def _folder(self, folder: Path, owner: tuple[int, int]) -> None:
+        """``folder`` as a directory of the account, ``0700`` (created when missing; a link or another kind there is
+        ``ToolFailed("state_invalid")``)."""
+        with contextlib.suppress(FileExistsError):
+            folder.mkdir(mode=0o700)
+        if not stat.S_ISDIR(folder.lstat().st_mode):
+            raise ToolFailed("state_invalid")
+        folder.chmod(0o700)
+        self.chown(folder, owner)
 
 
 def _spawn(target: Callable[[], None]) -> None:
@@ -426,6 +462,9 @@ class Orchestrator:
     monotonic: Callable[[], float] = time.monotonic
     depth: Callable[[str], int | None] | None = None
     task: Callable[[str], str | None] | None = None
+    waits_resumed: Callable[[str], bool] | None = None
+    """Whether a session resumed its conversation and waits in its terminal without a prompt (None:
+    ``sessions.SessionManager.waits_resumed``; the tests replace it)."""
     transcriber: transcribe.Transcriber | None = None
     """The transcription of a voice message (None: ``transcribe.LinuxTranscriber``; the tests replace it)."""
     _lock: threading.RLock = field(default_factory=threading.RLock, init=False)
@@ -465,6 +504,18 @@ class Orchestrator:
         depth = self.depth(session_id) if self.depth is not None else _depth(self.context, session_id)
         return depth == 0
 
+    def _runs(self, session_id: str, state: str | None = None) -> bool:
+        """The session's agent runs (``RUNNING_STATES``), or it resumed its conversation and waits in its terminal
+        without a prompt (``WAITING_STATE``); ``state`` is the session's state when the caller read it already."""
+        if state is None:
+            state = self._session_state(session_id)
+        if state in RUNNING_STATES:
+            return True
+        if state != WAITING_STATE:
+            return False
+        waits = self.waits_resumed if self.waits_resumed is not None else _waits_resumed(self.context)
+        return waits(session_id)
+
     # -- keys and handover (runner) -----------------------------------------------------------------------------
 
     def keys(self, session_id: str, data: Mapping[str, Any]) -> dict[str, Any]:
@@ -476,7 +527,7 @@ class Orchestrator:
                 raise OrchestratorError("state_conflict")
             current = self.record()
             if current is not None and current.session_id != session_id:
-                if self._session_state(current.session_id) in RUNNING_STATES:
+                if self._runs(current.session_id):
                     raise OrchestratorError("state_conflict")
                 self._end(current)
                 current = None
@@ -529,18 +580,21 @@ class Orchestrator:
         self._reload_when_idle(claimed)
 
     def _reload_when_idle(self, record: Record) -> None:
-        """Run the session's agent again with the second MCP server once it is ``idle`` (between turns)."""
+        """Run the session's agent again with the second MCP server once it is between turns: ``idle``, or resumed and
+        waiting in its terminal without a prompt (``WAITING_STATE``, ``_runs``) - a wake without input brings no turn
+        whose end would make it ``idle``. A ``working`` session is waited for."""
         deadline = self.monotonic() + RELOAD_MAX_SECONDS
         while self.monotonic() < deadline:
             with self._lock:
                 if self.record() != record:
                     return
                 state = self._session_state(record.session_id)
-                if state not in RUNNING_STATES:
+                if not self._runs(record.session_id, state):
                     return
-                if state == "idle":
+                between = state != "working"
+                if between:
                     self._reloading.add(record.session_id)
-            if state == "idle":
+            if between:
                 try:
                     if self._reload(record.session_id):
                         return
@@ -584,7 +638,8 @@ class Orchestrator:
         record = self.record()
         if record is None or record.session_id != session_id or record.phase != "claimed":
             raise OrchestratorError("not_found")
-        if self._session_state(session_id) not in SERVED_STATES:
+        state = self._session_state(session_id)
+        if state not in SERVED_STATES and not self._runs(session_id, state):
             raise OrchestratorError("not_found")
         return str(self.context.config.orch_mcp_socket)
 
@@ -598,7 +653,7 @@ class Orchestrator:
             record = self.record()
             if record is None or record.session_id != session_id:
                 raise OrchestratorError("not_found")
-            if record.phase != "claimed" or self._session_state(session_id) not in RUNNING_STATES:
+            if record.phase != "claimed" or not self._runs(session_id):
                 raise OrchestratorError("state_conflict")
             task_id = self.task(session_id) if self.task is not None else _task(self.context, session_id)
             if task_id is None:
@@ -795,24 +850,26 @@ class Orchestrator:
                 kept: Record = record
                 self.spawn(lambda: self._serve_when_running(kept))
                 return
-            if state not in RUNNING_STATES:
+            if not self._runs(record.session_id, state):
                 self._end(record)
 
     def _serve_when_running(self, record: Record) -> None:
-        """Serve the tool's MCP server again once the paused session runs, then reload its agent when idle."""
+        """Serve the tool's MCP server again once the paused session runs (``_runs``: also resumed and waiting in its
+        terminal without a prompt, a wake without input), then reload its agent when between turns. The wait goes on
+        through the start of its agent again (``RESTARTING_STATES``) and ends with any other state."""
         deadline = self.monotonic() + RELOAD_MAX_SECONDS
         while self.monotonic() < deadline:
             with self._lock:
                 if self.record() != record:
                     return
                 state = self._session_state(record.session_id)
-                if state in RUNNING_STATES:
+                if self._runs(record.session_id, state):
                     try:
                         self.tool.serve()
                     except ToolFailed:
                         return
                     break
-                if state not in PAUSED_STATES:
+                if state not in PAUSED_STATES | RESTARTING_STATES:
                     return
             self.sleep(RELOAD_POLL_SECONDS)
         else:
@@ -834,10 +891,11 @@ class Orchestrator:
             return {"pairing_id": record.pairing_id, "files": files}
 
     def import_state(self, session_id: str, data: Mapping[str, Any]) -> None:
-        """Put the exported state of a claimed orchestrator into this VM for the running main ``session_id``: the tool
-        serves again and the session's agent is reloaded once idle. The same orchestrator again is accepted unchanged;
-        another orchestrator of a running session is ``state_conflict``, a path outside the state directory
-        ``request_invalid``."""
+        """Put the exported state of a claimed orchestrator into this VM for the running main ``session_id`` (``_runs``:
+        also one that resumed and waits in its terminal without a prompt, the state a wake without input leaves after a
+        move): the tool serves again and the session's agent is reloaded once between turns. The same orchestrator
+        again is accepted unchanged; another orchestrator of a running session is ``state_conflict``, a path outside
+        the state directory ``request_invalid``."""
         pairing_id, files = str(data["pairing_id"]), data["files"]
         if not isinstance(files, Mapping) or not all(
             isinstance(name, str) and safe_relative(name) and isinstance(value, str) for name, value in files.items()
@@ -847,13 +905,13 @@ class Orchestrator:
             state = self._session_state(session_id)
             if state is None or state in INACTIVE_STATES:
                 raise OrchestratorError("not_found")
-            if state not in RUNNING_STATES or not self._main(session_id):
+            if not self._main(session_id) or not self._runs(session_id, state):
                 raise OrchestratorError("state_conflict")
             current = self.record()
             if current is not None and current.session_id == session_id and current.pairing_id == pairing_id:
                 if current.phase == "claimed":
                     return
-            elif current is not None and self._session_state(current.session_id) in RUNNING_STATES:
+            elif current is not None and self._runs(current.session_id):
                 raise OrchestratorError("state_conflict")
             claimed = Record(session_id, "claimed", {"pairing_id": pairing_id})
             self._forget_transcripts()  # the record is replaced (or, on a failure below, removed)
@@ -911,6 +969,12 @@ def _task(context: Any, session_id: str) -> str | None:
     from agent_guest import sessions  # noqa: PLC0415 - sessions imports the control routes, which import this
 
     return sessions.manager(context).task_id(session_id)
+
+
+def _waits_resumed(context: Any) -> Callable[[str], bool]:
+    from agent_guest import sessions  # noqa: PLC0415 - sessions imports the control routes, which import this
+
+    return sessions.manager(context).waits_resumed
 
 
 _ATTRIBUTE = "_orchestrator"

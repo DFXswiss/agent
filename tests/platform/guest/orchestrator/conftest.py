@@ -108,6 +108,13 @@ def depths() -> dict[str, int | None]:
     return {SESSION_ID: 0, OTHER_ID: 0}
 
 
+@pytest.fixture
+def resumed() -> set[str]:
+    """The sessions that resumed their conversation and wait in their terminal without a prompt
+    (``sessions.SessionManager.waits_resumed``; only asked for a session in ``prompt_delivering``)."""
+    return set()
+
+
 @dataclass
 class Ticks:
     """Monotonic time that only ``sleep`` moves; ``on_sleep`` runs at every sleep (a session turning idle)."""
@@ -130,7 +137,12 @@ def ticks() -> Ticks:
 
 @pytest.fixture
 def orch(
-    context: ControlContext, tool: FakeTool, reloads: Reloads, depths: dict[str, int | None], ticks: Ticks
+    context: ControlContext,
+    tool: FakeTool,
+    reloads: Reloads,
+    depths: dict[str, int | None],
+    ticks: Ticks,
+    resumed: set[str],
 ) -> Orchestrator:
     created = Orchestrator(
         context,
@@ -140,6 +152,7 @@ def orch(
         sleep=ticks.sleep,
         monotonic=lambda: ticks.now,
         depth=depths.get,
+        waits_resumed=resumed.__contains__,
     )
     return orchestrator.install(context, created)
 
