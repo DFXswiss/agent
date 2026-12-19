@@ -46,7 +46,7 @@ A read GitHub refuses (401, 403 or 404) is recorded as `unreadable`, never as "n
 
 ## One GitHub App for every Agent function (D-1)
 
-The owner decided on 2026-12-19 that every GitHub function of the Agent runs under one existing GitHub App: no new App, no new installation, no copy of a key, and no change of a credential or a permission.
+The owner decided on 2026-12-19 that every GitHub function of the Agent runs under one existing GitHub App: no new App, no new installation, no copy of a key, and no change of an installation or a permission.
 That App is "DFX Agent", ID 6080269, slug `dfx-agent`, owned by the organization DFXswiss ([ADR-871](../adr/871-agent-dfx-swiss-the-only-approval-authority.md) section 1).
 Its public App record (`GET /apps/dfx-agent`) already grants the repository permissions every write of hub-only merging needs: Contents, Pull requests, Actions, Commit statuses, Checks, Workflows and Issues "Read and write", Metadata "Read-only".
 So no permission is added for the hub's merges or for the pull request writes of [ADR-1661](../adr/1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md) (cancelling, re-running and dispatching runs, the status `agent/hub`).
@@ -54,19 +54,31 @@ So no permission is added for the hub's merges or for the pull request writes of
 Least privilege stays per operation, not per App: every installation token is narrowed to the permissions of the one use it is made for ([ADR-681](../adr/681-github-app-company-identity.md) section 2, `agent_runner.github.app.WANTED`).
 A merge asks for Contents and Pull requests write, a status for Commit statuses write, a run's cancel, re-run or dispatch for Actions write, and a read for read permissions only.
 
-Steps, in this order:
+### One key per host
 
-1. The App's private key stays where it is kept today, the organization's company record sealed under its `cred` scope and opened by the central executor for one use (ADR-871 section 1); it is not copied into the hub's environment or anywhere else.
-2. The hub's merge writer obtains its narrowed token through that existing path; the separate merge App variables of #1682 (`AGENT_HUB_MERGE_APP_ID`, `AGENT_HUB_MERGE_APP_INSTALLATION_ID`, `AGENT_HUB_MERGE_APP_KEY`) are not set, since setting them would need a second App or a copy of the key.
-3. No ruleset, role, installation or setting changes (section above).
-4. A reviewed one-line change for `prd` switches `merge_requests` and `merge_executor` on in `src/agent_hub/features.json`, then a release and a restart; the hub's log names App ID 6080269.
+Only the hub holds and uses the App's signing key for the hub's path; every host that signs for the App holds a private key of its own.
+A GitHub App can hold several active private keys, each generated on the App's settings page and revoked there on its own, so a host gets a new key instead of a copy of another host's key.
+
+- No existing key is copied, exported or repurposed: neither the key of the organization's company record (ADR-871 section 1), nor the copy the CI controller keeps on its pool devices, nor the key of the hub's read-only reader App of [ADR-1137](../adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md), nor any other key bound to a device.
+- A new key reaches its host only through the existing attested per-device age/YubiKey process, sealed to that host alone; it is never written to a repository, a log, a prompt, a chat, a patch or a deployment example, and the downloaded file is deleted after sealing.
+- Each key's fingerprint, shown on the App's settings page, is recorded with the host it was made for, so a key is revoked on its own when its host is retired or suspected, without stopping the other hosts.
+- The names of the hub's configuration for this key and the provider that reads it belong to the shared credential provider of the single-App work (#2218); this runbook names none of its own.
+
+### Steps, in this order
+
+Preconditions, checked before step 1: the shared credential provider of #2218 has reached the release, the hub's merge writer of #1682 uses it instead of a separate merge App, and the enrollment and delivery metadata of the production hub for the per-device process is verified.
+
+1. An owner of the organization generates one new private key of App 6080269 on the App's settings page, for the production hub only, and records its fingerprint with that host.
+2. The owner delivers it to the production hub through the attested per-device age/YubiKey process, sealed to that host, and deletes the downloaded file; no other host receives it.
+3. No ruleset, role, installation, permission or setting changes (section above), and no second App or installation exists.
+4. A reviewed one-line change for `prd` switches `merge_requests` and `merge_executor` on in `src/agent_hub/features.json`, then a release and a restart; the hub's log names App ID 6080269 and the key's fingerprint, never the key.
 5. An admin of the organization appoints at least one merge manager (`POST /v1/orgs/{org}/merge-managers`), who sets the merge grants, the release grants included, and sets none for the internal repository.
    The executor refuses every request with `merge_criteria` until the owner decides ADR-1316 D-7 for the hub's merges and, where the hub's own conditions are to stand for them, the switch `merge_criteria_hub` is on for `prd` in the same way.
-6. Revoking the App's key or suspending its installation stops every write of every Agent function at once; that is the emergency stop beside the merge freeze of ADR-1660.
+6. Rollback: the merge freeze of ADR-1660 stops every merge at once, the switch `merge_executor` off stops the executor with the next release, and revoking only the hub's key on the App's page stops the hub's writes without touching the other hosts' keys or the installation.
 
-Until step 2 exists in code, the merge executor's writer stays fail-closed and the hub merges nothing.
+Until the preconditions hold, the merge executor's writer stays fail-closed and the hub merges nothing.
 
 ## Coordination
 
-The hub's own merge writer, the merge assessment and the release flow belong to the other parts of the hub-only merge work; this runbook only names what GitHub keeps and which App the hub uses.
-Statements that still assume a separate merge App or a separate reader App are superseded by the decision of 2026-12-19 and change in the pull requests of their own parts: ADR-1660 section 7, the merge App writer and `hub-operation.md` section 2.2 of #1682, and the hub's read-only reader App of [ADR-1137](../adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md).
+The shared credential provider, the token scoping, the migration contract and the retirement of separate App requirements belong to the single-App work (#2218); the hub's merge writer belongs to #1682; this runbook owns only what GitHub keeps and the operator steps above.
+Statements that still assume a separate merge App or a separate reader App are superseded by the decision of 2026-12-19 and change in the pull requests of their own parts: ADR-1660 section 7, the merge App writer and `hub-operation.md` section 2.2 of #1682, and the hub's read-only reader App of ADR-1137.
