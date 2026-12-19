@@ -404,18 +404,6 @@
         },
         {
           "$ref": "#/$defs/hint_notice_now"
-        },
-        {
-          "$ref": "#/$defs/run_paired"
-        },
-        {
-          "$ref": "#/$defs/run_data"
-        },
-        {
-          "$ref": "#/$defs/run_credit"
-        },
-        {
-          "$ref": "#/$defs/run_closed"
         }
       ]
     },
