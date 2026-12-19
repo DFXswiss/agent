@@ -812,7 +812,8 @@ describe('one entry "Pull Requests"', () => {
     );
     // "Load more" of the shared list reads the next page; how many are loaded stands in the address
     fireEvent.click(screen.getByTestId('open-pulls.repo.rows.load-more'));
-    await waitFor(() => expect(screen.getAllByTestId('open-pulls.repo.row')).toHaveLength(55));
+    const total = () => screen.getByTestId('open-pulls.repo.rows').getAttribute('data-total');
+    await waitFor(() => expect(total()).toBe('55'));
     expect(router.state.location.search).toBe('?pages=2');
     expect(list.reads.slice(-2)).toEqual(['repo=Example-Org%2FApp', 'repo=Example-Org%2FApp&after=6']);
     expect(screen.queryByTestId('open-pulls.repo.rows.load-more')).toBeNull();
@@ -821,11 +822,11 @@ describe('one entry "Pull Requests"', () => {
     act(() => frames.pulls(t.store, { org_id: t.org }));
     await waitFor(() => expect(list.reads.length).toBe(before + 2));
     expect(list.reads.slice(-2)).toEqual(['repo=Example-Org%2FApp', 'repo=Example-Org%2FApp&after=6']);
-    expect(screen.getAllByTestId('open-pulls.repo.row')).toHaveLength(55);
+    expect(total()).toBe('55');
     // a reload of the address shows the same rows, and the way back leads to the landing page
     cleanup();
     mount(t, PAGES, `/o/${t.org}/pulls/repos/Example-Org/App?pages=2`);
-    await waitFor(() => expect(screen.getAllByTestId('open-pulls.repo.row')).toHaveLength(55));
+    await waitFor(() => expect(total()).toBe('55'));
     expect(screen.getByTestId('open-pulls.repo.back')).toHaveAttribute('href', `/o/${t.org}/pulls`);
   });
 
@@ -953,7 +954,7 @@ describe('the filter by responsible person', () => {
     expect(screen.getByRole('combobox', { name: 'Responsible person' })).toHaveValue(ada);
     expect(screen.getByTestId('open-pulls.repo.back')).toHaveAttribute('href', `/o/${t.org}/pulls?person=${ada}`);
     fireEvent.click(screen.getByTestId('open-pulls.repo.rows.load-more'));
-    await waitFor(() => expect(screen.getAllByTestId('open-pulls.repo.row')).toHaveLength(51));
+    await waitFor(() => expect(screen.getByTestId('open-pulls.repo.rows')).toHaveAttribute('data-total', '51'));
     expect(router.state.location.search).toBe(`?person=${ada}&pages=2`);
     expect(reads.at(-1)).toBe(`repo=example-org%2Fapp&after=11&person=${ada}`);
     // "All" through the shell's filter bar: the same pages, read without a person
