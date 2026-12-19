@@ -946,6 +946,13 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Volume: the core pull requests' timing scene (50 repositories with 1,000 pull requests each, about 303,000 task links), 1,000 pull requests of `dfxswiss/agent` linked to the measured task, 100,401 merge requests (98,000 of other workgroups, 500 live of the measured one) and 10,298 merge grants (10,000 of other workgroups).
 - Measured: 2026-12-18 by #1660 at the hub, from the request handed to the application to the last byte, in the test `tests/platform/hub/merging/test_merging_timing.py` on a work VM with 4 cores and PostgreSQL 16.
 - Since #1687 the writes of grants and the freeze also check the merge manager, and the two reads answer `can_manage`; the same test on #1687's head, on a work VM with 2 cores: slowest 11.3 ms (a new grant), every other route at most 7.7 ms.
+- On develop 82805c81 (platform-runner run 50408601991, job 155529333235, GitHub's runners) the cancel of a fresh queued request took 178.3 and 182.0 ms in 2 of 200 requests, its `COMMIT` 171.5 ms in the service's log, and the revoke of a fresh grant 110.6 ms in 1 of 200; the median of the cancel was 10.3 ms.
+- Both make exactly one durable commit, and it is necessary: the request's update and its audit row (the replay nonce's commit writes an unlogged table and waits for no flush of its own); measured on one 4-core work VM with PostgreSQL 16 (`pg_walinspect`): cancel 18 to 19 statements and 2,816 B of WAL (median), revoke 20 to 21 statements and 2,344 B.
+  Their overruns are a single stall of the runner disk's flush of that commit, which no change of the route can remove; they stay as they are.
+- A repetition that changes nothing still wrote: the cancel of an ended request, the revoke of a revoked grant and a freeze with the state it has took their row `FOR UPDATE` before they found nothing to change, a durable commit of a row lock alone.
+- #1729 answers them from a read without a lock; only a change is locked and read again (one statement more for it), so a row changed between the two reads is kept.
+- Before and after #1729 (the test's rows `(repeated)` and `(unchanged)`), durable commits, WAL (median), statements and slowest / p99 / median in ms: cancel of an ended request 1 → 0, 520 → 0 B, 13 to 14 → 13 to 14, 6.2 / 5.3 / 3.0 → 4.8 / 4.7 / 2.7; revoke of a revoked grant 1 → 0, 520 → 0 B, 15 to 16 → 15 to 16, 4.2 / 4.2 / 3.0 → 6.5 / 5.9 / 2.8; the same freeze 1 → 0, 520 → 0 B, 13 to 14 → 13 to 14, 5.3 / 5.3 / 3.4 → 4.8 / 4.7 / 2.9.
+  The changing calls keep their one commit and WAL, with one statement more: cancel 9.4 / 7.1 / 4.5 → 6.9 / 6.8 / 4.1, revoke 6.1 / 6.0 / 4.1 → 6.8 / 6.7 / 4.2, freeze 7.0 / 6.8 / 4.5 → 9.2 / 8.2 / 4.7.
 
 ### M51
 
