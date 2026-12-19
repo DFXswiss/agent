@@ -101,8 +101,10 @@ None is implemented by this ADR.
 - V5, a subagent stays on its parent's device while that device is as little occupied as the best other (ADR-1452), and a child bound to its parent (a test workgroup's shared VM) stays there; the preference is allowed only as the result of the order, the binding is a gap.
 - V6, a platform check of `.agent/ci.json` runs in CI VMs of its controller's device, and a CI check with its head archive waits for that controller (ADR-1452, 13-work-vm.md §2; already a row of E-78 in part D).
 - V7, a central image build has a hub placement, but the build's executor and its credentials come from one device's secrets socket (ADR-538 §4c point 11).
+  Closing V7 stays within DFX's per-device process (for example by enrolling a further device in it); it is no reason to move those credentials elsewhere.
 - V8, a checkpoint above the hub's size limit stays on its device (ADR-111), and runner-local state is not fully synchronized (E-78 row of part D); work that needs either is bound to that device.
 - V9, no test runs the same work once with two VMs on one device and once on two devices and compares the results (section 6).
+- V10, `AGENTS.md` does not name the rule yet: it is a protected name that no platform session writes (ADR-045, ADR-1040), so a person adds its paragraph, as for ADR-1750 G7.
 
 ### 6. Acceptance
 
