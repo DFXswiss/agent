@@ -149,7 +149,7 @@ def _merging_started(context: Any, config: HubConfig, *, run_jobs: bool) -> bool
     merging_policy.set_hand_over(
         features.enabled(MERGE_EXECUTOR)
         and features.enabled(MERGE_CRITERIA_HUB)
-        # the shared credential provider of the one App of DFX Agent (task #2218), the writer's only way to a token
+        # the shared credential provider of the one App of DFX Agent, the writer's only way to a token
         and merging_jobs.tokens_of(context) is not None
         # without the workgroups' own constraints kept the executor refuses every request (ADR-1316 D-7): the device
         # keeps carrying auto-merge out instead
