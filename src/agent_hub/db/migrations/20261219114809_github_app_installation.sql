@@ -1,4 +1,4 @@
--- 20261219114811_github_app_installation: the installation an organization chose for the GitHub App of its company record
+-- 20261219114809_github_app_installation: the installation an organization chose for the GitHub App of its company record
 -- requires: 0080_github_app
 --
 -- Access to a repository is a decision of the organization (ADR-1759 section 1, the owner's decision of 2026-12-19).

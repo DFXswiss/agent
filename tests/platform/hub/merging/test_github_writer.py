@@ -37,6 +37,9 @@ class Tokens:
     def ready(self) -> bool:
         return self.is_ready
 
+    def organizations(self) -> frozenset[str]:
+        return frozenset({"o"}) if self.is_ready else frozenset()
+
     def token(self, repo: str, permissions: Mapping[str, str], *, org: str) -> str:
         self.asked.append((repo, dict(permissions)))
         self.orgs.append(org)
@@ -94,6 +97,8 @@ def test_a_merge_sends_exactly_the_pinned_head_with_a_token_of_the_repository_an
     assert writer(github).available() is True
     # a provider that cannot give a token yet makes the writer unavailable, read from memory: nothing is sent
     assert writer(github, Tokens(ready=False)).available() is False
+    assert writer(github).organizations() == frozenset({"o"})
+    assert writer(github, Tokens(ready=False)).organizations() == frozenset()
     assert len(github.seen) == 1
 
 

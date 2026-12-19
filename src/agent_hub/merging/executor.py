@@ -98,13 +98,16 @@ _RANK = f"(q.enqueued_at IS NOT NULL), {_SINCE}"
 longest ago (index `merge_request_next`), so a request in the merge queue never holds the others back."""
 _BASES = (
     f"SELECT q.org_id, q.repo, q.base FROM hub.merge_request q WHERE {_DUE}"
+    " AND (%(orgs)s::uuid[] IS NULL OR q.org_id = ANY(%(orgs)s::uuid[]))"
     " AND NOT EXISTS (SELECT 1 FROM hub.merge_request r WHERE r.org_id = q.org_id AND r.repo = q.repo"
     " AND r.base = q.base AND r.state = 'running')"
     f" GROUP BY q.org_id, q.repo, q.base ORDER BY min({_SINCE}), q.org_id, q.repo, q.base"
     " LIMIT %(limit)s"
 )
 """The bases a pass may claim, the most due request first (`_DUE`, `_RANK`): a base with a running request takes no
-place, so it starves no other of the pass."""
+place, so it starves no other of the pass; only of the organizations the writer can write for now
+(`policy.writable_orgs`, None for a writer without such a limit), so a request of an organization whose installation
+is not ready is neither claimed nor put back nor audited, and takes no place of a ready one."""
 _OLDEST = (
     f"SELECT {C} FROM hub.merge_request q WHERE q.org_id = %(org)s AND q.repo = %(repo)s AND q.base = %(base)s"
     f" AND {_DUE} ORDER BY {_RANK}, q.id LIMIT 1 FOR UPDATE SKIP LOCKED"
@@ -557,6 +560,9 @@ def run_pass(
     found_writer = policy.writer() if writer is None else writer
     if not found_writer.available():
         return 0
+    orgs = policy.writable_orgs(found_writer)  # from memory: the organizations it can write for now
+    if orgs is not None and not orgs:
+        return 0
     moved = 0
     with pool.connection() as connection, connection.transaction():
         now = clock()
@@ -564,7 +570,11 @@ def run_pass(
             requests.audit(connection, expired, "lease_expired", now=now, actor=None)
             moved += 1
     with pool.connection() as connection:
-        params = {"limit": BASES_PER_PASS, "recheck": clock() - timedelta(seconds=RECHECK_SECONDS)}
+        params = {
+            "limit": BASES_PER_PASS,
+            "recheck": clock() - timedelta(seconds=RECHECK_SECONDS),
+            "orgs": None if orgs is None else sorted(orgs),
+        }
         bases = connection.execute(_BASES, params).fetchall()
     for org, repo, base in bases:
         claimed = _claim(pool, clock(), org, repo, base)

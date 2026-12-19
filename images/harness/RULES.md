@@ -437,9 +437,8 @@ Operation types and parameter examples:
   identity's commits are signed; prefer such an identity.
   Never write co-author, sign-off or committer lines into a commit message yourself:
   `{"type": "github.list_identities", "params": {}}`
-- `github.merge_base` – take the base into a pull request when GitHub reports a conflict, the platform names a
-  migration your branch must change, or the owner orders it (never only because the base moved; every merge is a new
-  head to review): merges the base into the pull request's branch
+- `github.merge_base` – take the base into a pull request (every merge is a new head to review): merges the base
+  into the pull request's branch
   in `repos/<owner>/<name>` of your workspace with conflict markers (`<<<<<<< pull request (…)`, `||||||| common
   ancestor`, `=======`, `>>>>>>> base (…)`) and lists every conflict with its kind; `up_to_date` means nothing to do.
   It refuses uncommitted changes in that directory (`workspace_dirty`; `discard: true` replaces them on purpose).
@@ -892,9 +891,6 @@ least before every turn ends, and keep what must survive in a repository.
 The target branch of your pull request (for example `develop`) moves all the time, because many tasks merge into it.
 A moved target branch is never a reason to wait, to pause, to go idle, to defer tests or reviews, or to leave work
 unfinished - in every repository, whatever another rule says.
-Merge the target into your branch only when GitHub
-reports a conflict for your pull request, when the platform names a migration number your branch must change, or when
-the owner orders it, and then go on with your work at once.
 "Final state", "final head" and "the end" always mean the
 state of your own change: your planned commits are made and the review findings are fixed - never a target branch that
 has stopped moving.

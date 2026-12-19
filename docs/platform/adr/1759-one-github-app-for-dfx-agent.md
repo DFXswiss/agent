@@ -54,19 +54,21 @@ Nor of [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) and
 - The organization decides: the provider acts for the organization `AGENT_HUB_CORE_REPOS_ORG` (its ID) only while that organization holds the App in a company GitHub record (`agent_hub.dfx_app.binding.org_bound`).
   That record (ADR-681, `hub.github_app`) is stored by an active admin of the organization and never exists in a private organization.
   Without it the provider refuses (`org_not_bound`) and drops every kept token, and the removal of the record ends the binding at the next verification.
-- The organization chooses its installation: an active admin of the organization names, on its company record that holds the App, the installation and the ID of the GitHub account it is on (`PUT /v1/github-identities/{id}/installation`, the columns `installation_id` and `account_id` of `hub.github_app`, migration `20261219114811_github_app_installation`, audit `github.installation`).
+- The organization chooses its installation: an active admin of the organization names, on its company record that holds the App, the installation and the ID of the GitHub account it is on (`PUT /v1/github-identities/{id}/installation`, the columns `installation_id` and `account_id` of `hub.github_app`, migration `20261219114809_github_app_installation`, audit `github.installation`).
   The choice is durable and belongs to the record's App: a version of the record with another App clears it, one without an App removes it, and only the organization's admin changes it.
 - The provider mints nothing for the organization unless that choice exists (`installation_unbound`), is one (`installation_ambiguous` for two records with different choices) and names exactly the installation the production hub is configured with (`AGENT_HUB_DFX_APP_INSTALLATION_ID`, `installation_mismatch`) - all decided from the binding before any request to GitHub.
   GitHub must then name that installation on exactly the chosen account by its ID (`installation_mismatch` otherwise; a renamed account keeps its ID and is still the chosen one).
   So the operator's setting never chooses or switches the installation or its account, also not after a restart: a changed setting is refused until the organization's admin chooses that installation.
-- No setting of the environment widens an operation; the environment of the production hub holds only the organization's ID, the installation's ID (`AGENT_HUB_DFX_APP_INSTALLATION_ID`) and where the hub's own key comes from; #1770 replaces the key setting by the per-device secrets socket before any deployment.
+- No setting of the environment widens an operation; the environment of the production hub holds only the organization's ID, the installation's ID (`AGENT_HUB_DFX_APP_INSTALLATION_ID`) and the path of the per-device secrets socket (`AGENT_HUB_DFX_APP_KEY_SOCKET`, section 5); the key itself is no setting.
 - `agent_hub.dfx_app.identity.load` refuses a file out of form and every breach of section 3.
 
 ### 2. One shared credential provider, on the production hub while the containment holds
 
 - `agent_hub.dfx_app.provider.DfxAppProvider` is the only holder and user of the hub's key of the App; nothing on a device, in a session or in a work VM holds it.
-- The hub's start builds the provider when it puts `context.github_tokens` in place (`agent_hub.dfx_app.tokens.install`); building it sends nothing.
-- The job `dfx_app.verify` builds it when the start did not and verifies the identity every 300 seconds in the background.
+- The hub's start builds nothing and reads no key: it puts `context.github_tokens` in place (`agent_hub.dfx_app.tokens.install`), which takes the process's provider at each call (`shared.current`) and refuses every token with the reason until there is one.
+- Only the job `dfx_app.verify` builds the provider, once the secrets socket handed over the key (`shared.build`, section 5); a failed delivery leaves the process without a provider with its code (`delivery_unavailable`, `delivery_timeout`, `delivery_invalid`, `key_reused`) and is tried again at the next pass, so every user stays fail-closed meanwhile and resumes without a restart.
+- The key is taken once per process: a new key takes effect with the next start of the hub.
+- The job verifies the identity every 300 seconds in the background.
 - The verification first reads the organization's binding (section 1, one indexed read in the background), then `GET /app` with the App JWT and requires exactly the App of the file, then `GET /app/installations/{id}` and requires that App's installation on exactly the account the organization chose (by its ID, of type Organization), not suspended.
 - Every token passes one check, also for a client made before: while a mismatch stands nothing is answered, and a verification older than 600 seconds is renewed before a new token is minted; a mismatch drops every kept token.
 - Each component of the hub takes the view of its own role only (`reader`, `writer`, `coordinator`, `approval`), so a writer never reaches the approval role's operations.
@@ -97,6 +99,8 @@ Nor of [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) and
 - A client of the provider sends a merge only with an `Authorization` of exactly that repository, pull request and head: `PUT /repos/{repo}/pulls/{number}/merge` only for that number and with `sha` that head, and the queue's `enqueuePullRequest` and `dequeuePullRequest` only for that pull request's node ID, the enqueue only with that head as `expectedHeadOid`.
 - The merge executor's writer of #1682 takes no client but a token of exactly one of the writer's three scopes (`agent_hub.dfx_app.tokens.HubTokens.token`, its `TokenSource`); every other scope is refused (`scope_refused`), and no other role is offered a token.
 - The writer asks for the organization of the request (`TokenSource.token(repo, permissions, org=...)`, the merge request's `org_id`, `merging.policy.Pinned.org`); a request of another organization than the one whose installation the provider holds gets no token (`cross_tenant`) before any request, so no token of one organization ever writes for another.
+- The executor claims only what the writer can write now, read from memory (`TokenSource.ready`, `TokenSource.organizations`, `AppWriter.available`, `AppWriter.organizations`): before the provider is verified nothing, afterwards only requests of its organization (`executor._BASES` filters the bases by it).
+  A request of another organization, or of this one while the provider is not ready, is neither claimed, put back nor audited and takes no place of a ready one; the queue resumes on the background verification without a restart.
   Which repositories a merge may target at all stays the merge path's own scope of #1783 (the organization's kept, listed and coordinated repositories); the provider adds no second list.
 - That writer binds each ref update itself: the merge carries the pinned head as `sha` and the enqueue as `expectedHeadOid`, so GitHub merges nothing but the assessed head, and its tests in #1682 pin that.
 - GitHub applies every ruleset of the base to the merge, `agent/approval` from App 6080269 included, as it does to a person's merge.
@@ -105,7 +109,8 @@ Nor of [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) and
 
 - The production hub signs with a private key generated for that hub alone on the App's settings page; GitHub keeps several active keys per App, each revocable on its own.
 - No existing key is copied, exported or repurposed: not the company record's key (ADR-871 section 1, sealed to its devices), not the copy of the CI controller on its pool devices, not the reader App's key and not a device's key.
-- The hub refuses to start with the App's key equal to the reader's key (`AGENT_HUB_GITHUB_APP_KEY`).
+- The key reaches the hub only from the per-device secrets socket (`AGENT_HUB_DFX_APP_KEY_SOCKET`, `agent_hub.dfx_app.socket_key`), into process memory only; the start refuses `AGENT_HUB_DFX_APP_KEY` in the environment, so no plaintext copy and no fallback exist.
+- A key equal to the reader's key (`AGENT_HUB_GITHUB_APP_KEY`) is refused when the job builds the provider (`key_reused`); the hub starts all the same and stays fail-closed.
 - A key reaches the production hub only through the existing attested per-device age and YubiKey process, sealed to that host; it never enters a repository, a log, a prompt, a chat, a patch or a deployment example.
 - The hub's log names a key only by its fingerprint (`SHA256:...`, as the App's page shows it), recorded with the host it was made for.
 - No raw token reaches a client of the provider (a `ScopedClient` has no attribute, repr or error with a token); the merge executor's writer alone takes a token of its scope (section 4), and no token reaches a device, a session, a work VM or the Agent API.
