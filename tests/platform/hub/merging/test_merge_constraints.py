@@ -20,7 +20,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.ids import uuid7
-from agent_hub.mergepolicy import constraints
+from agent_hub.mergepolicy import constraints, engine
 from agent_hub.merging.policy import Pinned
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
 from tests.platform.hub.merging.support import HEAD, pull, repo_id, session_client
@@ -334,6 +334,24 @@ def test_approvals_of_exactly_the_head(checkpoints: Checkpoints, counted: Any, e
     pinned = request(checkpoints, 48)
     facts(checkpoints, 48, **({} if counted is None else {"approvals": counted}))
     assert check(checkpoints, pinned) == (None if expected is None else constraints.APPROVALS)
+
+
+def test_the_assessor_applies_the_kept_constraints_before_its_own_rules(checkpoints: Checkpoints) -> None:
+    """The seam of #1682: with the switch on, the assessor the hub's start installs refuses with the kept constraints'
+    reason before the merge assessment, on the request's own connection."""
+    hub, desk = checkpoints.outbox.hub, checkpoints.outbox.desk
+    pull(checkpoints, 49, base="main")
+    desk.execute("UPDATE hub.core_repo SET coordinated = true WHERE id = %s", repo_id(checkpoints))
+    pinned = request(checkpoints, 49, base="main")
+    assessor = engine.HubAssessor(
+        hub.pool, hub.clock, criteria_on_hub=True, criteria=constraints.KeptCriteria(hub.clock)
+    )
+    assert assessor.assess(pinned).reasons == (constraints.CRITERIA,)  # nothing kept
+    keep(checkpoints, protected_branches=["main"])
+    found = assessor.assess(pinned)
+    assert (found.passes, found.reasons) == (False, (constraints.PROTECTED,))
+    keep(checkpoints)
+    assert assessor.assess(pinned).reasons not in ((constraints.CRITERIA,), (constraints.PROTECTED,))  # the assessment
 
 
 def test_the_pattern_matches_as_the_device_does() -> None:
