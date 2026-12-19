@@ -176,6 +176,9 @@
       "/monitors/all",
       "/o/:org/t/:task/pulls",
       "/o/:org/t/:task/children",
+      "/o/:org/topics",
+      "/o/:org/topics/all",
+      "/o/:org/topics/:topic",
       "/offers",
       "/github/:owner/:repo/pull/:number",
       "/github/:owner/:repo/pull/:number/all"

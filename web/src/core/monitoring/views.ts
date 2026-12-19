@@ -130,6 +130,10 @@ export const VIEW_PATTERNS = {
     '/monitors/all',
     '/o/:org/t/:task/pulls',
     '/o/:org/t/:task/children',
+    // the navigation of work management (WM-18): the list of topics and the shell of a topic
+    '/o/:org/topics',
+    '/o/:org/topics/all',
+    '/o/:org/topics/:topic',
     // the public page of the offers and prices (KONZEPT E-84 point 8)
     '/offers',
     // the GitHub-shaped deep link of one pull request (PR-DEEP-LINK)

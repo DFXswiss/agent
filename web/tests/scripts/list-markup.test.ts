@@ -449,6 +449,25 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the pieces of one sealed text around its keys (bounded by the text, at most the size of one event)',
   },
   'src/ui/work/TypeIcon.tsx': { count: 1, reason: 'the four bars of the priority signal' },
+  // the navigation of work management (ADR-906 section 10, WM-18)
+  'src/ui/work/SidebarTopics.tsx': {
+    count: 2,
+    reason:
+      'the first eight topics of the sidebar and the open one (navigation; the list is the page /o/:org/topics), and ' +
+      'the views of the open topic (a registry of a handful, each package adds one)',
+  },
+  'src/ui/work/HeaderWork.tsx': {
+    count: 1,
+    reason: 'the options of the header search: at most two (the task found, the title search of the overview)',
+  },
+  'src/ui/screens/topics/TopicShell.tsx': {
+    count: 1,
+    reason: 'the views of a topic as its page bar (a registry of a handful, each package adds one)',
+  },
+  'src/ui/screens/tasks/CaptureWork.tsx': {
+    count: 1,
+    reason: 'native <option>s of the types a topic offers (at most 105, the hub bound of a topic list)',
+  },
   'src/ui/work/icons.tsx': { count: 1, reason: 'the paths of one icon (at most eight)' },
 
   'src/ui/screens/members/MembersScreen.tsx': { count: 1, reason: 'native <option>s of the org workgroups' },

@@ -7,7 +7,8 @@ import type { NavEntry } from '../../nav';
 export const nav: NavEntry[] = [
   {
     id: 'topics',
-    order: 16,
+    // beside the task overview (order 15, `tasks` before `topics`), before the entries after it
+    order: 15,
     to: '/o/:org/topics',
     labelKey: 'shell.page.topics',
     category: 'work',

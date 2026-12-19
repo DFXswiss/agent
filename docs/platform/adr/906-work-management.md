@@ -2559,21 +2559,27 @@ of work management").
      the texts of the area `worknav` and of `shell.page.topics`, and of those statements.
   2. The list of topics is a page of its own as well as a section of the sidebar: the sidebar is not shown on a phone
      and on the icon rail, and the page is the one place of the list (C3: the sidebar shows eight, the landing page
-     ten, the full list all). A topic is a sealed object: the client orders the topics by name and the full list counts
-     and searches what the reader opened (D-906-11, cases 2 and 5); the landing page states no number.
+     ten, the full list all).
+     A topic is a sealed object: the client orders the topics by name and the full list counts and searches what the
+     reader opened (D-906-11, cases 2 and 5); the landing page states no number.
   3. The summary of a topic is the shell's index and the view this package registers itself: the topic's name, its
      key prefix and the link to the task overview with the topic's filter, the one place of its tasks (E-61) - no
      second list of tasks.
-  4. The header search jumps: a key through the hub's resolution, a number through the hub's query on each readable
-     workgroup (the number is the organization's, so one task holds it), a title - and a key or number that found
-     nothing - to the title search of the task overview, the one place that searches titles (titles are sealed,
-     D-906-11, case 1). A key or a number of no task and one of a task the reader cannot read are said with the same
-     words (invariant 2); for a reader without the organization key a key is text (invariant 16).
+  4. The header search jumps: a key through the hub's resolution, a title - and a key or number that found nothing -
+     to the title search of the task overview, the one place that searches titles (titles are sealed, D-906-11,
+     case 1).
+     A number takes two requests at most, whatever the number of the reader's workgroups: the organization's count of
+     the query `number = n` grouped by workgroup names the one workgroup that holds it (the number is the
+     organization's, so one task holds it), and one page of that workgroup's task list names the task.
+     A key or a number of no task and one of a task the reader cannot read are said with the same words (invariant 2);
+     for a reader without the organization key a key is text (invariant 16).
   5. "Create" presets the workgroup and the topic of the page, never the parent: a child is added by choice, as Jira's
-     "Create" does. Type and parent follow the capture in one write of the fields route (WM-03: `POST /v1/tasks` takes
-     neither), so a refusal leaves a captured task without them; the form says so in words and "Save" writes them again
-     without a second capture, as for the custom values. A sub-task takes its parent's topic in the form already, so the
-     capture names the topic the hub's trigger would give it.
+     "Create" does.
+     Type and parent follow the capture in one write of the fields route (WM-03: `POST /v1/tasks` takes neither), so a
+     refusal leaves a captured task without them; the form says so in words and "Save" writes them again without a
+     second capture, as for the custom values.
+     A sub-task takes its parent's topic in the form already, so the capture names the topic the hub's trigger would
+     give it.
   6. The type is a native select in the form: choosing writes nothing until "Capture task", so WM-08's rule against a
      select (a field that writes on every step) does not apply; the parent is chosen in the parent picker of the task
      page, which serves both (`ParentPicker`).
@@ -2581,7 +2587,8 @@ of work management").
      prefixes (`topic.key`) again at every visit, side by side, as 06-web.md §12.2a asks of a page ("The page reads
      everything it shows again at every visit"), and mark when that read is back (`data-read`); the three pages are held
      to the page budget (`HELD` of `e2e/volume/page-budget.ts`, measured by `e2e/volume/topics.spec.ts` with the data
-     set's 60 topics). The sidebar, which stays while pages change, reads them once per sign-in, as the capture form.
+     set's 60 topics).
+     The sidebar, which stays while pages change, reads them once per sign-in, as the capture form.
 - *The switch* (invariants 10 and 11).
   Off, and on a hub from before it, the routes are the not-found page, the navigation entry, the sidebar section and the
   header item do not render, nothing of this package is read, and the capture form is as before (type and parent are
