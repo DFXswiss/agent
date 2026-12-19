@@ -289,7 +289,8 @@ approves nothing):
 
 - `check_name` `agent/approval`; `check_app_id` the App whose check run of that name is the verdict (6 080 269, the
   rulesets' `integration_id`; read by the auto-merge facts of a repository in `a38.guard_removed`, second addendum of
-  2026-12-11); `repositories` the patterns the gate serves (`DFXswiss/*`);
+  2026-12-11); `repositories` the patterns the rule applies to (`DFXswiss/*`; inventory, never an access decision,
+  addendum of 2026-12-19);
 - `bases`: `develop` takes any head that is no base branch and asks `reviews: a38`; `staging` takes only `develop`,
   `main` only `staging` - a listed head only from the repository itself, never a fork's branch of that name - both
   `reviews: none` (a release pull request: each of its commits was reviewed in its own pull request, the rule ADR-692
@@ -503,8 +504,8 @@ The release pull requests stay `agent CI`'s and the release workflows' (opening 
    section 7) and the active webhook of section 10 (ADR-798 A1.7; until then no GitHub event reaches the gate).
 3. **DEV** (amended on 2026-12-19: DEV holds no record of a real DFX organization and judges only the repositories of the organizations whose records its hub holds, see the addendum of that day).
    The operator sets `AGENT_RUNNER_APPROVAL_GATE=on` on the DEV central executor; the gate then judges in
-   DEV the pull requests of the test organizations whose records DEV's hub holds, with their authorized fixture
-   repositories, and its verdicts are compared there.
+   DEV the pull requests of the authorized fixture repositories of the test organizations whose records DEV's hub
+   holds and whose patterns the inventory names, and its verdicts are compared there.
 4. **Rulesets** (owner's admin account, per repository, the table of section 2): add the required check
    `agent/approval` from `integration_id` 6080269 and the admin bypass to `develop`, `staging`, `main`; then the `main`
    update restriction; then the organization settings of section 2 (Actions may not approve pull requests; default
@@ -608,7 +609,8 @@ admin account):
 - Permission: Installation
   - Now: as today
   - New: All repositories of DFXswiss
-  - Needed for: the gate and the identity reach every repository the policy serves
+  - Needed for: the gate and the identity reach every repository the rule applies to; the installation decides
+    which repositories they reach (addendum of 2026-12-19)
 
 State on 2026-12-10 (section 8 step 2): every row of the table is done except Repository: Variables, Organization:
 Variables and the Webhook; the installation covers all repositories of DFXswiss and of DFX's second GitHub
@@ -906,13 +908,15 @@ The owner's clarification of the same day: features keep working in every enviro
 
 - Access: the gate reaches a repository only through a GitHub App record of an organization that the environment's hub released to the device and whose installation covers the repository's owner (`approval_gate.apps`, `app_for`), with a token GitHub narrows to that one repository (`app.AppTokens`); without such a record it reads and writes nothing there (`no_app`).
   So DEV and STG are isolated by separate organization configuration and identities: their hubs hold no record of a real DFX organization, only those of test organizations with authorized fixture repositories.
-- No name in code decides access: the gate's rounds take every repository an event or a sweep names (`approval_gate.targets_of`) and act only where a record covers it, so a test organization's fixture repositories are judged without its name in any file.
-  `repositories` and the `a38` lists describe which repositories the rule and the A38 assessment cover (inventory, also read by the review rule of a merge); no owner, tenant or host name decides which repository a gate reaches.
+- No name in code decides access: `repositories` and the `a38` lists describe which repositories the rule and the A38 assessment apply to (inventory, read alike by the gate's rounds, `approval_gate.targets_of`, and by the review rule of a merge), so the gate and the merge side always agree where the rule applies.
+  A name in the inventory never grants access: the gate judges a repository the rule applies to only where a record reaches it, and `no_app` otherwise.
+  A record never widens the rule either: a repository outside the inventory is not judged, also where an installation covers it (decided on 2026-12-19 in task 01a28a0d under the owner's standing delegation, so production judges exactly as before and no further organization's pull requests get a verdict).
+  A test organization's fixture repositories are judged once its patterns stand in the inventory; that entry describes coverage, its record decides access.
   The hub's host name only selects which environment's switch applies (`approval_policy.environment_of`; a host that is no DNS name selects none).
   The refusal of `dev` and `stg` against `DFXswiss` that #1781 added to `approval_policy.parse` and `Policy.enabled` (`REAL_OWNERS`) is removed again (#1792).
 - Switch: this addendum changes no switch of `environments` in `src/agent_runner/github/approval-policy.json`; turning `environments.dev` or `environments.stg` on is a step of task #2184, which owns the switches, once the isolation of that environment is verified.
   `environments.prd` is the owner's separate step.
-- Section 8 step 3 ("DEV") holds again once DEV's isolation is verified: the gate judges the repositories of the organizations whose records DEV's hub holds.
+- Section 8 step 3 ("DEV") holds again once DEV's isolation is verified: the gate judges the repositories the inventory names of the organizations whose records DEV's hub holds.
 - The hub's copy of the policy (`agent_hub.automerge.rules.policy`) leaves `environments` out and reads no switch, so it does not change.
 - Every other path that can reach a repository from DEV or STG acts through the records and credentials of that environment's hub; pull request #1781 lists them, and their configuration, credentials and deployments are the owner's to change (task #2184); this addendum changes none of them.
 - Rollback: revert #1792; the switch line alone changes no access.

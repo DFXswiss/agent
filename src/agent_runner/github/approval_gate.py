@@ -1,14 +1,14 @@
 """agent.dfx.swiss as the only approval authority (ADR-871; daemon task `github_approval_gate`).
 
 The gate is no operation: no session, workflow or label can ask it to approve. It judges every open pull request of a
-repository an organization's record covers ("Identity") by the same facts each time and publishes the verdict as
-the check run `agent/approval` (the policy's `check_name`) on the pull request's head commit, created by the
-organization's
-GitHub App. The repositories' rulesets require that check from that App alone (`integration_id`), so it is the merge
-gate next to the review rules a person's approval keeps; the agent never submits an approving review (ADR-871
-section 2). With `a38.inline` the gate also makes the A38 guard's own assessment (`assess_sync`), so the guard
-workflows can go (ADR-871 section 7) - against the current tip of the base branch (`current_pull`), where the guard
-workflow takes the base GitHub recorded when the head was pushed, which stays behind when the base branch moves.
+repository the rule applies to (`approval_policy`, inventory) and an organization's record reaches ("Identity") by
+the same facts each time and publishes the verdict as the check run `agent/approval` (the policy's `check_name`) on
+the pull request's head commit, created by the organization's GitHub App. The repositories' rulesets require that
+check from that App alone (`integration_id`), so it is the merge gate next to the review rules a person's approval
+keeps; the agent never submits an approving review (ADR-871 section 2). With `a38.inline` the gate also makes the
+A38 guard's own assessment (`assess_sync`), so the guard workflows can go (ADR-871 section 7) - against the current
+tip of the base branch (`current_pull`), where the guard workflow takes the base GitHub recorded when the head was
+pushed, which stays behind when the base branch moves.
 
 **Where it runs** (`run`): only on a platform device whose operator switched it on (`APPROVAL_GATE=on`, the one
 central executor of an environment; refused on an organization's device), and only while the policy's switch is on
@@ -61,7 +61,9 @@ keeps its guard's `workflow_approval` and never gets a second approver. It never
 (ADR-681) - never a person's token, so the gate spends the App installation's own quota and a person's never. Without
 such a record the round does nothing for that owner (`no_app`). That record is the one access decision: the hub
 releases it to the device by the organization's configuration, and its installation's repository scope narrows every
-token (`app.AppTokens`); no list of names in the policy chooses or refuses a repository (`targets_of`).
+token (`app.AppTokens`). The policy's `repositories` only say which repositories the rule applies to (inventory,
+read alike by the merge's review rule), so the gate judges a repository when the rule applies to it and a record
+reaches it; a name in the inventory never grants access, and no name in code refuses one (`targets_of`).
 
 **State** (`Gate`): what the daemon remembers is bounded (`MAX_KEPT` entries per map, the oldest dropped first).
 """
@@ -881,11 +883,13 @@ def app_for(found: Iterable[app.App], owner: str) -> app.App | None:
     return None
 
 
-def targets_of(gate: Gate, *, sweep: bool) -> tuple[dict[str, set[int]], dict[str, set[str]]]:
-    """The pull requests (by number) and commits (by head) of the round, per repository: what the events named since
-    the last round, and for a sweep every repository an event named before. No list of names chooses them: which of
-    them the gate reaches is the organization's record's decision (`run_once`, `app_for`; module docstring,
-    "Identity"), never the policy's `repositories`."""
+def targets_of(
+    gate: Gate, policy: approval_policy.Policy, *, sweep: bool
+) -> tuple[dict[str, set[int]], dict[str, set[str]]]:
+    """The pull requests (by number) and commits (by head) of the round, per repository the rule applies to
+    (`Policy.serves`, inventory): what the events named since the last round, and for a sweep every repository an
+    event named before. Whether the gate reaches one of them is the organization's record's decision (`run_once`,
+    `app_for`; module docstring, "Identity"); the inventory never grants access."""
     now = gate.clock()
     for found, until in list(gate.deferred.items()):
         if until <= now:
@@ -895,13 +899,16 @@ def targets_of(gate: Gate, *, sweep: bool) -> tuple[dict[str, set[int]], dict[st
     numbers: dict[str, set[int]] = {}
     commits: dict[str, set[str]] = {}
     for repo, number, sha in wanted:
+        if not policy.serves(repo):
+            continue
         if number is not None:
             numbers.setdefault(repo.lower(), set()).add(number)
         elif sha is not None:
             commits.setdefault(repo.lower(), set()).add(sha)
     if sweep:
         for repo in gate.known:
-            numbers.setdefault(repo, set())
+            if policy.serves(repo):
+                numbers.setdefault(repo, set())
     return numbers, commits
 
 
@@ -967,7 +974,7 @@ async def judge_repo(
 
 async def run_once(context: Any, policy: approval_policy.Policy, *, sweep: bool) -> int:
     """One round (module docstring, "When it judges"): the number of pull requests judged."""
-    numbers, commits = targets_of(gate_for(context), sweep=sweep)
+    numbers, commits = targets_of(gate_for(context), policy, sweep=sweep)
     if not numbers and not commits:
         return 0
     found = await apps(context)

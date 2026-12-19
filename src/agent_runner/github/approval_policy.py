@@ -1,8 +1,9 @@
 """The approval policy of agent.dfx.swiss as code (ADR-871 section 3).
 
-`approval-policy.json` next to this module is the versioned policy: which repositories the approval gate
-(`approval_gate`) serves, and per base branch which head branches may target it (the release rule `develop` ->
-`staging` -> `main`; a listed head must be a branch of the repository itself, never a fork's branch of the same name),
+`approval-policy.json` next to this module is the versioned policy: which repositories its rule applies to (inventory,
+read by the approval gate `approval_gate` and the merge's review rule; never an access decision), and per base branch
+which head branches may target it (the release rule `develop` -> `staging` -> `main`; a listed head must be a branch
+of the repository itself, never a fork's branch of the same name),
 which reviews it needs (`a38`: the A38 guard's Review 1 and Review 2 rule; `none`: a release pull request, whose commits
 were reviewed in their own pull requests), optionally the model Review 2 must run with (`review2_model`, a model number;
 only with `a38`; read by the review rule of every merge, `review_rule`) and who merges (`agent` or `human`); the checks
