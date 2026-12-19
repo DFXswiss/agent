@@ -611,6 +611,7 @@
   "hub/merging/test_github_writer.py": 3.0,
   "hub/merging/test_merge_managers.py": 6.0,
   "hub/merging/test_merge_managers_cutover.py": 3.0,
+  "hub/merging/test_merge_managers_no_flush.py": 2.5,
   "hub/merging/test_merge_managers_timing.py": 0.0,
   "hub/merging/test_merge_requests.py": 4.0,
   "hub/merging/test_merging_timing.py": 0.0,

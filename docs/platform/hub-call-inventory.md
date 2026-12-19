@@ -27,6 +27,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 
 - Routes: 562 rows (route and method, recounted by #1745 from the route table on `develop` d5b9c6cc), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
 - Measured per request: 112 rows - 77 with a violation (three of them, `POST /v1/device/outbox`, `POST /v1/device/pr-watch` and `PUT /v1/subscriptions/{id}`, also open calls) and 35 held (three of them, `GET /v1/device/pull`, `POST /v1/me/credentials/rotate` and `GET /{rest:path}`, also open calls; section [Held](#held)).
+- Since #1762: `POST /v1/orgs/{org}/merge-managers` and `POST /v1/orgs/{org}/merge-managers/{manager}/end` are the violation [V50](#v50), until then held in [M52](#m52), so the 112 rows measured per request are 79 with a violation and 33 held (two rows more with a violation and two fewer held than the line above says).
 - Partly measured: 16 rows (the nine rows of [P8](#p8), two of them, `POST /v1/me/host/poll` and `POST /v1/orgs/{org}/log`, also open calls; the rest of [P2](#p2) and [P5](#p5) without a request over 100 ms).
 - Not measured: 320 rows besides the 114 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - These counts are the rows of the section [Routes](#routes) by their state, one block counted by #1745 after the merges of #1496, #1608, #1632, #1697, #1738 and #1741 on 2026-12-19 had left stale blocks of counts beside the one of #1734 and given the IDs V22 to V24 and M53 to more than one entry each.
@@ -1339,6 +1340,22 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - The repair is measured on work VMs only, so the call stays a violation until a run of CI measures it within the bound (owner order of 2026-12-19); the route without the filter `target` is not measured.
 - Measured: 2026-12-18 by #1687 and #1709 at the hub on work VMs, in `tests/platform/hub/merging/test_merge_managers_timing.py` (details in [M52](#m52)); the entry is V49 since #1745.
 
+### V50
+
+- Call: `POST /v1/orgs/{org}/merge-managers/{manager}/end` and `POST /v1/orgs/{org}/merge-managers` (until #1762 held in [M52](#m52)).
+- Cells over 100 ms: in a run of `test_merge_managers_timing.py` at 2,000,000 audit rows on a work VM (#1755), the hub's statement log named one `COMMIT` of the end at 115.5 ms, right after the seed's 3 GB of WAL.
+- Five more runs of the test on the same VM did not repeat it: every `COMMIT` of both routes at most 0.5 ms, every call at most 11.9 ms.
+- On a disk that delays each write by 10 ms (dm-delay, `fdatasync` 20 ms), with 4 writers at once in one organization: the end up to 141.2 ms (32 of 100 over 100 ms), an appointment up to 182.4 ms (94 of 100).
+- Where the time goes there: each first end or appointment waits for the global audit lock (`AUDIT_LOCK`, `append_audit`) up to 100.2 ms, which the writer before holds until its commit has flushed, and an appointment also for the organization's lock up to 103.0 ms.
+- Its own `COMMIT` is one flush of the WAL: 20 ms alone, up to 60.5 ms with 4 writers; a plain one-row write and commit beside them took up to 41.0 ms.
+- With a bulk writer of WAL beside it, one writer at a time: the end up to 43.6 ms, an appointment up to 46.5 ms, the plain write up to 65.2 ms; none over 100 ms.
+- On the work VM's own disk (`fdatasync` near 0 ms): a `VACUUM (FREEZE)` writing 3 GB of WAL beside them gave a `COMMIT` of at most 11.7 ms at 12,000,001 audit rows; the waits sampled were `WALSync` and `WALWrite`.
+- Repair: #1762, the end of an ended manager reads its row without a lock and commits without a transaction ID, so it waits for no flush (on the delayed disk 0.4 ms instead of 21.3 ms, with 4 writers 1.1 instead of 43.3 ms).
+- A repeated appointment answers before the organization's lock, so it waits for no other appointment's commit.
+- Not repaired: a first end or appointment keeps its durable commit and the global audit lock until that commit, as every audited write of the hub does (ADR-063, the gapless chain); its time is the disk's flush and the queue of audited writers before it.
+- That part is hub-wide, the cause of [V22](#v22) as well, and is no defect of these routes; the call stays a violation until a run of CI measures it within the bound.
+- Measured: 2026-12-19 by #1762 on a work VM with 8 cores and PostgreSQL 16; the test prints the hub's slowest run of each statement of both routes and asserts none over 100 ms.
+
 ## Held
 
 A call held is a call measured per request with no request and no statement over 100 ms in any measurement recorded for it, on CI or a work VM, of its current code or an earlier one, on this scene or another (owner order of 2026-12-19); a recorded request or statement over 100 ms makes it a violation until a run of CI measures the call within the bound.
@@ -1552,8 +1569,10 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 
 ### M52
 
+- Since #1762 the appointment and the end of a merge manager are the violation [V50](#v50) (a commit of 115.5 ms in a run of #1755, and over 100 ms behind the audit lock on a delayed disk); `GET /v1/orgs/{org}/merge-managers` holds.
+- #1762 measures the end of an ended manager as well, 200 calls after 20 warm ones at 2,000,000 audit rows: 7.7 / 7.6 / 4.2 and 4.4 / 4.3 / 2.6 in two runs.
 - Calls: the three routes of the merge managers and `GET /v1/orgs/{org}/audit` with the filter `target` (ADR-1660, owner decision of 2026-12-18), 200 requests each after 20 warm ones, slowest / p99 / median in ms; 0 of 1,600 over 100 ms.
-- The read of the audit is since #1745 the violation [V49](#v49) by its figures over 100 ms below (before #1709); this entry holds for the three routes of the merge managers.
+- The read of the audit is since #1745 the violation [V49](#v49) by its figures over 100 ms below (before #1709); this entry holds for `GET /v1/orgs/{org}/merge-managers` only, the appointment and the end are the violation [V50](#v50) since #1762.
 - `GET /v1/orgs/{org}/merge-managers` (98 live and the newest 100 of 1,000 ended managers, `cut`): admin 14.3 / 12.4 / 4.0, member 5.6 / 5.3 / 3.9.
 - `POST /v1/orgs/{org}/merge-managers`: a new manager with its audit row 7.8 / 7.0 / 4.5; the same live manager again 5.5 / 5.4 / 4.0.
 - `POST /v1/orgs/{org}/merge-managers/{manager}/end` (with its audit row): 49.9 / 10.5 / 3.3, the slowest a single outlier.
@@ -2201,8 +2220,8 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/orgs/{org}/merge-freeze` | browser | plain | holds [M49](#m49) |
 | PUT | `/v1/orgs/{org}/merge-freeze` | browser | plain | holds [M49](#m49) |
 | GET | `/v1/orgs/{org}/merge-managers` | browser | plain | holds [M52](#m52) |
-| POST | `/v1/orgs/{org}/merge-managers` | browser | plain | holds [M52](#m52) |
-| POST | `/v1/orgs/{org}/merge-managers/{manager}/end` | browser | plain | holds [M52](#m52) |
+| POST | `/v1/orgs/{org}/merge-managers` | browser | plain | violation [V50](#v50) |
+| POST | `/v1/orgs/{org}/merge-managers/{manager}/end` | browser | plain | violation [V50](#v50) |
 | GET | `/v1/orgs/{org}/milestones` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/milestones` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/milestones/{milestone}` | browser | plain | not measured |
