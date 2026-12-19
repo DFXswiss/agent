@@ -1,0 +1,190 @@
+// The extension point of the notification kinds in the web client (ADR-906 section 9; WM-17): every kind the hub knows
+// - its registry `src/agent_hub/<area>/notification_kinds.py:KINDS` and the contract's `notification_kind` - has a
+// sentence here, every kind of the hub's registry its entry with the hub's preference key, and every preference key of
+// the contract (`settings.work_notifications`) its switch. A later package that adds a kind to the hub without its
+// sentence and switch fails here.
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { notificationMessage, type Names } from '../../../src/core/notifications/text';
+import { fieldsOf, PREFERENCES, WORK_KINDS } from '../../../src/core/notifications/work-kinds';
+import { NOTIFICATION_KINDS, type NotificationRow } from '../../../src/core/store/slices/notifications';
+
+const ROOT = join(import.meta.dirname, '../../../..');
+const HUB = join(ROOT, 'src/agent_hub');
+
+/** The kinds of the hub's registry and their preference keys, read from the Python sources (module comment). */
+function hubKinds(): Map<string, string> {
+  const found = new Map<string, string>();
+  for (const area of readdirSync(HUB, { withFileTypes: true })) {
+    if (!area.isDirectory()) continue;
+    let text: string;
+    try {
+      text = readFileSync(join(HUB, area.name, 'notification_kinds.py'), 'utf8');
+    } catch {
+      continue;
+    }
+    const constants = new Map<string, string>();
+    for (const [, name, value] of text.matchAll(/^([A-Z][A-Z0-9_]*) = "([a-z_]+\.[a-z_]+)"$/gm)) {
+      constants.set(name!, value!);
+    }
+    for (const [, names, values] of text.matchAll(/^([A-Z][A-Z0-9_, ]*) = \(([^)]*)\)/gm)) {
+      const left = names!.split(',').map((item) => item.trim()).filter(Boolean);
+      const right = [...values!.matchAll(/"([a-z_]+\.[a-z_]+)"/g)].map((match) => match[1]!);
+      if (left.length === right.length) left.forEach((name, index) => constants.set(name, right[index]!));
+    }
+    const block = text.slice(text.indexOf('KINDS = {'));
+    expect(block.length, `${area.name}/notification_kinds.py names KINDS`).toBeGreaterThan(0);
+    for (const [, key, preference] of block.matchAll(/(\w+): NotificationKind\(\s*preference="([a-z0-9_]+)"/g)) {
+      const kind = constants.get(key!);
+      expect(kind, `${area.name}: the constant ${key}`).toBeDefined();
+      found.set(kind!, preference!);
+    }
+  }
+  return found;
+}
+
+const contract = JSON.parse(readFileSync(join(ROOT, 'contracts/api/objects.json'), 'utf8')) as {
+  $defs: Record<string, { enum?: string[]; properties?: Record<string, { properties?: Record<string, unknown> }> }>;
+};
+
+const NAMES: Names = { org: 'Acme', wg: 'Research', task: 'PAY-2 Checkout', subject: 'Someone', agent: 'Claude' };
+const BY = '01930011-0000-7000-8000-000000000011';
+
+function row(kind: string, detail: Record<string, unknown> | null): NotificationRow {
+  return {
+    notification_id: '0193f1a0-0000-7000-8000-000000000061',
+    kind,
+    org_id: '01930001-0000-7000-8000-000000000001',
+    wg_id: '01930002-0000-7000-8000-000000000002',
+    task_id: '01930003-0000-7000-8000-000000000003',
+    ref: null,
+    detail,
+    target: { kind: 'task', org: '01930001-0000-7000-8000-000000000001', task: '01930003-0000-7000-8000-000000000003' },
+    created_at: '2026-12-19T10:00:00.000Z',
+    read_at: null,
+  };
+}
+
+describe('the notification kinds of the hub in the web client', () => {
+  const hub = hubKinds();
+
+  it('reads the registry of the hub (not an empty set)', () => {
+    expect([...hub.keys()].sort()).toEqual(
+      expect.arrayContaining(['pr.conflict_unfixable', 'sprint.state', 'task.assigned', 'task.due', 'task.mentioned']),
+    );
+  });
+
+  it('has an entry for every kind of the hub registry, with the hub preference key', () => {
+    for (const [kind, preference] of hub) {
+      expect(WORK_KINDS[kind]?.preference, `the web entry of ${kind}`).toBe(preference);
+    }
+    // and no entry the hub does not register
+    expect(Object.keys(WORK_KINDS).sort()).toEqual([...hub.keys()].sort());
+  });
+
+  it('renders every kind of the contract, none as the unknown kind', () => {
+    const kinds = contract.$defs.notification_kind!.enum!;
+    for (const kind of kinds) {
+      const message = notificationMessage(row(kind, null), NAMES, NAMES);
+      expect(message.key, kind).not.toBe('notifications.text.unknown');
+    }
+    // the list of the slice names every kind the contract names
+    expect([...NOTIFICATION_KINDS].sort()).toEqual([...kinds].sort());
+  });
+
+  it('offers a switch for every preference key of the contract, and only those', () => {
+    const keys = Object.keys(contract.$defs.settings!.properties!.work_notifications!.properties!);
+    expect(PREFERENCES.map((item) => item.key).sort()).toEqual([...keys].sort());
+  });
+
+  it('says each sentence from the detail exactly', () => {
+    const named = { ...NAMES, by: 'Ada', sprint: 'Sprint 7' };
+    const say = (kind: string, detail: Record<string, unknown> | null, names: Names = named) => {
+      const message = notificationMessage(row(kind, detail), names, NAMES);
+      return [message.key, message.params, message.fields ?? null];
+    };
+    expect(say('task.assigned', { by: BY })).toEqual([
+      'notifications.text.work.assigned.by',
+      { task: 'PAY-2 Checkout', by: 'Ada' },
+      null,
+    ]);
+    // no person made the change: the sentence names nobody
+    expect(say('task.assigned', { by: null })).toEqual([
+      'notifications.text.work.assigned',
+      { task: 'PAY-2 Checkout' },
+      null,
+    ]);
+    // the person's name is not read yet: the neutral word, never the ID
+    expect(say('task.status', { by: BY, fields: ['status'] }, NAMES)).toEqual([
+      'notifications.text.work.status.by',
+      { task: 'PAY-2 Checkout', by: 'Someone' },
+      null,
+    ]);
+    expect(say('task.changed', { by: BY, fields: ['urgency', 'topic_id'] })).toEqual([
+      'notifications.text.work.changed.fields.by',
+      { task: 'PAY-2 Checkout', by: 'Ada' },
+      ['notifications.field.urgency', 'notifications.field.topic_id'],
+    ]);
+    // a field this client cannot name: the plain sentence, never a code
+    expect(say('task.changed', { by: null, fields: ['urgency', 'future_field'] })).toEqual([
+      'notifications.text.work.changed',
+      { task: 'PAY-2 Checkout' },
+      null,
+    ]);
+    expect(say('task.mentioned', { by: BY, event: BY })).toEqual([
+      'notifications.text.work.mentioned.by',
+      { task: 'PAY-2 Checkout', by: 'Ada' },
+      null,
+    ]);
+    expect(say('task.due', { day: '2026-12-19' })).toEqual([
+      'notifications.text.work.due.day',
+      { task: 'PAY-2 Checkout', day: '2026-12-19' },
+      null,
+    ]);
+    expect(say('task.due', null)).toEqual(['notifications.text.work.due', { task: 'PAY-2 Checkout' }, null]);
+    expect(say('sprint.state', { by: BY, state: 'started', sprint_id: BY })).toEqual([
+      'notifications.text.work.sprint.started',
+      { task: 'PAY-2 Checkout', sprint: 'Sprint 7' },
+      null,
+    ]);
+    expect(say('sprint.state', { by: BY, state: 'completed', sprint_id: BY }, NAMES)).toEqual([
+      'notifications.text.work.sprint.completed.unnamed',
+      { task: 'PAY-2 Checkout' },
+      null,
+    ]);
+    expect(say('sprint.state', { state: 'paused' })).toEqual([
+      'notifications.text.work.sprint',
+      { task: 'PAY-2 Checkout' },
+      null,
+    ]);
+  });
+
+  it('names the fields of a change once each, and none it cannot name', () => {
+    expect(fieldsOf({ detail: { fields: ['worklogs', 'remaining_seconds', 'worklogs'] } })).toEqual([
+      'worklogs',
+      'remaining_seconds',
+    ]);
+    expect(fieldsOf({ detail: { fields: [] } })).toBeNull();
+    expect(fieldsOf({ detail: { fields: [3] } })).toBeNull();
+    expect(fieldsOf({ detail: null })).toBeNull();
+  });
+
+  it('has the sentences and the switch labels in every language of the client', () => {
+    const catalog = (area: string, language: string) =>
+      JSON.parse(readFileSync(join(ROOT, `web/src/core/i18n/${area}.${language}.json`), 'utf8')) as Record<
+        string,
+        string
+      >;
+    for (const language of ['en', 'de']) {
+      const notifications = catalog('catalog/notifications', language);
+      const watching = catalog('lazy/watching', language);
+      for (const item of PREFERENCES) expect(watching[`preference.${item.key}`], item.key).toBeTruthy();
+      for (const key of Object.keys(catalog('catalog/notifications', 'en')).filter((key) => key.startsWith('text.work.'))) {
+        expect(notifications[key], `${language} ${key}`).toBeTruthy();
+      }
+      // German without the sharp s
+      if (language === 'de') expect(JSON.stringify([notifications, watching])).not.toContain('ß');
+    }
+  });
+});
