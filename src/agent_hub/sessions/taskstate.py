@@ -36,6 +36,7 @@ import psycopg
 
 from agent_hub.attention import store as attention
 from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.db import unlocked
 from agent_hub.sessions import rows
 from agent_hub.sessions.derive import (
     CLOSED,
@@ -118,9 +119,13 @@ def lock_tasks(connection: Connection, task_ids: Sequence[UUID], *, key: bool = 
     `FOR NO KEY UPDATE`, never `FOR UPDATE` (`ROW_LOCK`): the writers of a task exclude each other all the same, but the
     lock never conflicts with the `FOR KEY SHARE` a foreign key's check takes on the row - every insert of a row that
     names the task (an event, an involvement row, a link) holds that share and then waits for the audit lock, so a
-    writer that holds the audit lock and waited for the share closed a cycle (the deadlocks of 2026-12-17)."""
+    writer that holds the audit lock and waited for the share closed a cycle (the deadlocks of 2026-12-17).
+
+    Inside an unlocked read (`agent_hub.db.unlocked`) the rows are read without a lock: the read decides whether the
+    request changes anything, and one that does runs again with this lock."""
+    lock = "" if unlocked.active() else f" {KEY_LOCK if key else ROW_LOCK}"
     found = connection.execute(
-        f"SELECT {_COLUMNS} FROM hub.task WHERE id = ANY(%b::uuid[]) ORDER BY id {KEY_LOCK if key else ROW_LOCK}",
+        f"SELECT {_COLUMNS} FROM hub.task WHERE id = ANY(%b::uuid[]) ORDER BY id{lock}",
         (list(task_ids),),
     ).fetchall()
     return {row[0]: _task(row) for row in found}

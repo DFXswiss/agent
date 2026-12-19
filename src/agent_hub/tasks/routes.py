@@ -53,7 +53,7 @@ from agent_hub.auth.fields import ModelId
 from agent_hub.consumption import read as consumption
 from agent_hub.contexts.routes import MAX_EPOCH, Tag, Uuid7
 from agent_hub.crypto.ids import is_uuid7
-from agent_hub.db import stored
+from agent_hub.db import unlocked
 from agent_hub.device.access import device_view
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
@@ -734,15 +734,39 @@ async def close_task(context: Context, principal: CurrentPrincipal, task: str, b
     return await asyncio.to_thread(_run, context, service.close, user, path_id(task))
 
 
+def _unchanged(context: HubContext, device: UUID, items: list[completion.Item], now: datetime) -> dict[str, Any] | None:
+    """The answer of a report that changes nothing, from an unlocked read (`agent_hub.db.unlocked`, `completion`
+    module docstring, "A report that changes nothing"); None when the report changes something - its read is rolled
+    back then. The read holds no row lock and gets no transaction ID."""
+    effects = Effects()
+    try:
+        with context.pool.connection() as connection, connection.transaction():
+            connection.execute(unlocked.READ)
+            with unlocked.unlocked():
+                view = device_view(connection, device, context.config.platform_root_key)
+                body = completion.report(
+                    connection, view, device, items, now=now, effects=effects, root_key=context.config.platform_root_key
+                )
+    except Exception as error:
+        if unlocked.would_change(error):
+            return None
+        raise
+    effects.flush()
+    return body
+
+
 def _outcomes(context: HubContext, device: UUID, items: list[completion.Item]) -> dict[str, Any]:
-    """`POST /v1/device/pr-outcomes` in one transaction; its effects after the commit (`agent_hub.tasks.completion`).
-    The transaction's first statement notes the count of the rows it stores (`stored.count_from_here`), so a report that
-    stores none commits without waiting for the disk (`completion.report`)."""
+    """`POST /v1/device/pr-outcomes`: first as an unlocked read, which answers a report that changes nothing
+    (`_unchanged`); any other report in one transaction with its locks, decided again under them, its effects after
+    the commit (`agent_hub.tasks.completion`)."""
     scheduler_signals.bind(context)
     scheduler_settings.bind(context.config)
-    now, effects = context.clock(), Effects()
+    now = context.clock()
+    answer = _unchanged(context, device, items, now)
+    if answer is not None:
+        return answer
+    effects = Effects()
     with context.pool.connection() as connection, connection.transaction():
-        stored.count_from_here(connection)
         view = device_view(connection, device, context.config.platform_root_key)
         body = completion.report(
             connection, view, device, items, now=now, effects=effects, root_key=context.config.platform_root_key

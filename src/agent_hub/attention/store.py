@@ -66,6 +66,7 @@ from agent_hub.attention.derive import (
 )
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.billing import credit
+from agent_hub.db import unlocked
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.rows import as_json
 
@@ -433,7 +434,13 @@ def _lock(
     both are sent: the server runs them in that order, so the read sees the inserted rows, and in the pipeline of a
     request (`agent_hub.tasks.completion.report`) they cost one wait instead of two (ADR-1191). `then`: a query of
     the tasks (`%s` their IDs) sent right after the locking read, so the server runs it with the rows locked; its
-    answer comes second (empty without `then`)."""
+    answer comes second (empty without `then`).
+
+    Inside an unlocked read (`agent_hub.db.unlocked`) the rows are read without the audit lock and the row locks, and
+    a task without its attention row ends the read (`unlocked.changes`): its insert is a change, made by the request's
+    run with the locks."""
+    if unlocked.active():
+        return _read_unlocked(connection, task_ids, then=then)
     connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
     inserting = connection.execute(
         "INSERT INTO hub.task_attention (task_id, org_id, wg_id, owner_id, category, reason, since, seq,"
@@ -452,6 +459,28 @@ def _lock(
     found = locking.fetchall()
     rows = [] if following is None else following.fetchall()
     return {cast(UUID, row[0]): (Stored(*row[1:]), row[0] in new) for row in found}, rows
+
+
+def _read_unlocked(
+    connection: Connection, task_ids: list[UUID], *, then: str | None = None
+) -> tuple[dict[UUID, tuple[Stored, bool]], list[tuple[Any, ...]]]:
+    """`_lock` inside an unlocked read: the same rows read without a lock, sent together; a task without its attention
+    row is a change (`unlocked.changes`)."""
+    missing = connection.execute(
+        "SELECT 1 FROM hub.task t WHERE t.id = ANY(%b::uuid[]) AND NOT EXISTS (SELECT 1 FROM hub.task_attention a"
+        " WHERE a.task_id = t.id) LIMIT 1",
+        (task_ids,),
+    )
+    reading = connection.execute(
+        f"SELECT task_id, {_STORED} FROM hub.task_attention WHERE task_id = ANY(%b::uuid[]) ORDER BY task_id",
+        (task_ids,),
+    )
+    following = None if then is None else connection.execute(then, (task_ids,))
+    if missing.fetchone() is not None:
+        unlocked.changes()
+    found = reading.fetchall()
+    rows = [] if following is None else following.fetchall()
+    return {cast(UUID, row[0]): (Stored(*row[1:]), False) for row in found}, rows
 
 
 def _next(current: Stored, new: bool, derived: Attention, read: Read, now: datetime) -> Stored:
@@ -584,6 +613,7 @@ def refresh_all(
             changed[task_id] = (current, stored, new, read)
     if not changed:
         return set()
+    unlocked.changes()  # inside an unlocked read the record's write is a change (`agent_hub.db.unlocked`)
     written = [(task_id, entry[1]) for task_id, entry in changed.items()]
     columns = (
         "category",

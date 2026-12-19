@@ -104,11 +104,14 @@ and of the found items, whose pull requests the device names with `pull`; each a
 page of a report without an item of an organization. The device asks again for a task that stays open: the evaluation
 repeats at no cost of GitHub.
 
-**A report that stores nothing** (ADR-1191 section 4, violation V9 of `docs/platform/hub-call-inventory.md`): such a
-repetition still locks its tasks and their attention rows, as every report does, so it decides exactly as one that
-stores; but its commit waits for no flush of the write-ahead log when the transaction inserted, updated and deleted no
-row and changed no sequence (`agent_hub.db.stored`, `report`). On GitHub's runners a stall of that flush - the locks
-were the only thing it wrote - put one repeated report at 417.4 ms.
+**A report that changes nothing** (ADR-1191 section 4, violation V9 of `docs/platform/hub-call-inventory.md`): the
+route runs `report` first as an unlocked read (`agent_hub.db.unlocked`) - one snapshot, read only, the tasks and their
+attention rows read without their locks, every writer of the report stopping it before its first write
+(`unlocked.changes`: `_record`, `complete_all`, `agent_hub.attention.store.refresh_all`). A report that ends there
+changed nothing; its answer is taken from that read, without a row lock, a transaction ID or a write. Any other report
+is rolled back and runs as before, its tasks locked in the order of their IDs and decided again under the locks. When a
+repetition locked its tasks and their attention rows, the locks alone made it a write transaction whose commit waited
+for the log's flush; on GitHub's runners a stall of that flush put one repeated report at 417.4 ms.
 """
 
 from __future__ import annotations
@@ -129,7 +132,7 @@ from agent_hub.central import store as central
 from agent_hub.contexts.store import SessionRow, mark_frame, mark_frames
 from agent_hub.contexts.watch import HUB_OUTCOME
 from agent_hub.crypto.encoding import format_time
-from agent_hub.db import stored
+from agent_hub.db import unlocked
 from agent_hub.device.access import DeviceView
 from agent_hub.github.identities import is_member
 from agent_hub.operations.types import HUMAN_TYPES, PERSON_REQUEST
@@ -323,6 +326,7 @@ def _record(
         current[key] = written[key] = (outcome, item.at if final else None, now if final else None)
         audited.append(_audited(device, item, scope, now))
     if written:
+        unlocked.changes()  # inside an unlocked read a changed outcome is a change (module docstring)
         rows = [(*key, *values) for key, values in written.items()]
         connection.execute(_STORE_ALL, tuple([row[index] for row in rows] for index in range(6)))
     return audited
@@ -495,6 +499,7 @@ def complete_all(
             closing.append((tasks[task_id], pulls[task_id]))
             verdicts[task_id] = Verdict(COMPLETED)
     if closing:
+        unlocked.changes()  # inside an unlocked read a close is a change (module docstring)
         _close_all(connection, closing, now, effects)
     return {task_id: verdicts[task_id] for task_id in ids}
 
@@ -653,14 +658,10 @@ def report(
     """`POST /v1/device/pr-outcomes` in one transaction (module docstring); `root_key` lets a central executor report
     for sessions on platform devices (none: only the device's own sessions). The statements go out in pipeline mode:
     a statement whose answer the request does not read (a kept row, an audit row, a notice) costs no wait of its own
-    (ADR-1191: a page of `MAX_ITEMS` items within 100 ms). Its commit waits for no flush when the transaction stored no
-    row since its caller noted the count with `stored.count_from_here` as the transaction's first statement (module
-    docstring, "A report that stores nothing"; the route does it before it reads the device's view); without that note
-    the commit waits as every commit."""
+    (ADR-1191: a page of `MAX_ITEMS` items within 100 ms). Inside an unlocked read it raises
+    `agent_hub.db.unlocked.WouldChange` before its first write (module docstring, "A report that changes nothing")."""
     with connection.pipeline():
-        answer = _report(connection, view, device, items, now=now, effects=effects, root_key=root_key)
-        stored.no_flush_unless_stored(connection)
-        return answer
+        return _report(connection, view, device, items, now=now, effects=effects, root_key=root_key)
 
 
 def _report(

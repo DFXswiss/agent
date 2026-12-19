@@ -11,13 +11,15 @@ import pytest
 
 from agent_hub.central import store as central
 from agent_hub.crypto import context
-from agent_hub.db import stored
+from agent_hub.device.access import device_view
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import completion
+from agent_hub.tasks import routes as task_routes
 from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints, error
 from tests.platform.hub.contexts.test_pr_links import OTHER, TAG, sealed
 from tests.platform.hub.contexts.test_pr_links import link as person_link
 from tests.platform.hub.contexts.test_pr_links import post as link
+from tests.platform.hub.merging.test_merge_requests import _while_held as while_held
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.tasks.support import audit_rows
 
@@ -208,32 +210,74 @@ def test_a_central_executor_reports_for_sessions_on_platform_devices(
     assert task_row(checkpoints, task)["state"] == "working"
 
 
-def test_a_report_that_stores_nothing_commits_without_waiting_for_the_disk(
+def test_a_report_that_changes_nothing_gets_no_transaction_id(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """ADR-1191 section 4 (violation V9): the report's `synchronous_commit` at its commit - on for a report that stored
-    an outcome, its audit row or a close, off for the same report again, which locks its task and stores nothing
-    (`completion.report`, `agent_hub.db.stored`)."""
+    """ADR-1191 section 4 (violation V9): a report that stores an outcome, its audit row or a close runs with its locks
+    and gets a transaction ID; the same report again changes nothing and is answered from the unlocked read, whose
+    transaction gets none - no row lock, no write, no commit that waits for the log's flush (`agent_hub.db.unlocked`,
+    `completion` module docstring, "A report that changes nothing")."""
     desk = checkpoints.outbox.desk
     task, session = checkpoints.outbox.session()
     assert link(checkpoints, session)[0] == 200
-    seen: list[str] = []
-    settle = stored.no_flush_unless_stored
+    ids: list[Any] = []
+    reported = completion.report
 
-    def watched(connection: Any) -> None:
-        settle(connection)
-        found = connection.execute("SELECT pg_catalog.current_setting('synchronous_commit')").fetchone()
-        seen.append(found[0])
+    def watched(connection: Any, *args: Any, **kwargs: Any) -> Any:
+        found = reported(connection, *args, **kwargs)
+        ids.append(connection.execute("SELECT pg_catalog.pg_current_xact_id_if_assigned()").fetchone()[0])
+        return found
 
-    monkeypatch.setattr(stored, "no_flush_unless_stored", watched)
+    monkeypatch.setattr(completion, "report", watched)
     waiting = (200, {"items": [answer(TAG, task, "open", "agent")]})
     assert report(checkpoints, item(session)) == waiting  # the outcome and its audit row are stored
-    assert report(checkpoints, item(session)) == waiting  # the same again: nothing stored
+    assert report(checkpoints, item(session)) == waiting  # the same again: nothing changes
     assert len(audit_rows(desk, "pr.outcome")) == 1
     idle(checkpoints, task, session)
     assert report(checkpoints, item(session)) == (200, {"items": [answer(TAG, task, "completed")]})
     assert report(checkpoints, item(session)) == (200, {"items": [answer(TAG, task, "closed")]})
-    assert seen == ["on", "off", "on", "off"]
+    # a report that changes something ends its unlocked read before `report` returns: only its locked run is seen
+    assert [found is not None for found in ids] == [True, False, True, False]
+
+
+def test_a_report_that_changes_nothing_takes_no_row_lock(checkpoints: Checkpoints) -> None:
+    """ADR-1191 section 4: the same report again answers while another transaction holds its task and the task's
+    attention row `FOR UPDATE` - it reads them without a lock. Before, it locked both and waited for that
+    transaction."""
+    task, session = checkpoints.outbox.session()
+    assert link(checkpoints, session)[0] == 200
+    waiting = (200, {"items": [answer(TAG, task, "open", "agent")]})
+    assert report(checkpoints, item(session)) == waiting
+    held = "SELECT 1 FROM hub.task t JOIN hub.task_attention a ON a.task_id = t.id WHERE t.id = %s FOR UPDATE OF t, a"
+    assert while_held(checkpoints, held, (task,), lambda: report(checkpoints, item(session))) == waiting
+
+
+def test_a_change_after_the_unlocked_read_is_decided_again_under_the_locks(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1191 section 4: a report whose unlocked read finds a change runs again with its locks and decides again
+    there. When another report stored the same outcome between the read and the locks, the locked run finds it stored
+    and changes nothing more: one audit row of the outcome, and the same answer."""
+    desk, hub = checkpoints.outbox.desk, checkpoints.outbox.hub
+    task, session = checkpoints.outbox.session()
+    assert link(checkpoints, session)[0] == 200
+    read = task_routes._unchanged
+    raced: list[bool] = []
+
+    def racing(context: Any, device: UUID, items: list[completion.Item], now: Any) -> Any:
+        found = read(context, device, items, now)
+        if found is None and not raced:  # another report of the same outcome commits between the read and the locks
+            raced.append(True)
+            root = context.config.platform_root_key
+            with hub.pool.connection() as connection, connection.transaction():
+                view = device_view(connection, device, root)
+                completion.report(connection, view, device, items, now=now, effects=Effects(), root_key=root)
+        return found
+
+    monkeypatch.setattr(task_routes, "_unchanged", racing)
+    assert report(checkpoints, item(session)) == (200, {"items": [answer(TAG, task, "open", "agent")]})
+    assert raced == [True]
+    assert len(audit_rows(desk, "pr.outcome")) == 1
 
 
 def test_an_open_outcome_on_an_open_link_changes_nothing(checkpoints: Checkpoints) -> None:
