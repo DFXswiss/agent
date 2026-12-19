@@ -52,6 +52,12 @@ def test_the_tag_is_stable_and_follows_exactly_the_work_images_sources(tmp_path:
         (images / "workvm.yaml", "vmType: vz\ncpus: 2\n"),
         (images / "no-auto-updates-check.sh", "#!/bin/bash\nexit 0\n"),
         (images / "versions.json", json.dumps({**versions, "node": "24.2.0"})),
+        (images / "versions.json", json.dumps({**versions, "node": "24.2.0", "node24": "24.24.1"})),
+        (
+            images / "versions.json",
+            json.dumps({**versions, "node": "24.2.0", "node24": "24.24.1", "node24_tarball_sha256": "t"}),
+        ),
+        (images / "workvm" / "files" / "workvm-node", "#!/bin/bash\n"),
     ]
     for path, content in changes:
         path.write_text(content, encoding="utf-8")
