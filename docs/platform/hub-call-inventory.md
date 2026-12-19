@@ -454,6 +454,11 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Unchanged by #1679, one necessary durable commit each: the first `handed` (slow disk 33.1, 32.9, 20.1 before, 30.7, 30.7, 19.0 after).
 - Likewise a `PUT .../auto-fix` that changes the setting (95.9, 37.6, 19.1 before, 32.8, 30.0, 19.3 after; the 95.9 ms request's COMMIT took 90.7 ms, a flush of the disk).
 - Likewise `POST /v1/device/pr-watch`, which writes the time of every report it receives (`checked_at`, `polled_at`; 32.6, 30.8, 18.9 before, 29.7, 20.5, 18.1 after).
+- On develop 82805c81 (platform-runner run 50408601991, job 155529333298, GitHub's runners) one of the five reports of `tests/platform/hub/contexts/test_untold_pass_timing.py` took 121.9 ms beside the pass.
+- Cause: every pass after the first still took each of the 401 links past the bound `FOR UPDATE` in a transaction of its own, found its reason audited and committed: 403 durable commits per pass that wrote nothing but row locks, and a report of a link waited for the flush of such a commit beside the flushes of all the others.
+- #1725 leaves the links whose reason is audited already out of the scan (`watch.untold_scan`, one `_AUDITED` statement for all of them), so such a pass locks no link; a link not found audited is decided under the audit lock and its row's lock as before.
+- Before and after #1725 on one 4-core work VM with PostgreSQL 16 (WAL read with `pg_walinspect`), per pass after the first over 401 links: durable commits 403 → 0, WAL about 39,300 B → 0 B (the about 700 B left in the window are the report's own commit), links re-read and locked 401 → 0.
+  The first pass is unchanged (it audits each of the 401 links in a commit of its own, 807 commits in its window); the report keeps its one commit (`checked_at`); its slowest, p99 and median 16.3, 22.3, 7.5 → 16.2, 24.9, 5.8 ms (the slowest is the first pass's in both).
 
 ### V18
 

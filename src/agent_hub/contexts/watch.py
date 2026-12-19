@@ -1270,11 +1270,40 @@ def untold_scan(
     """The scan of one pass of the job `contexts.pr_watch_untold` (module docstring, "Bound") over every link of an
     open task, in a transaction of its own that locks nothing: the links past the bound in key order, each audited
     then in a transaction of its own (`untold_link`), and the tasks whose attention record to derive again, chosen from
-    the stored state in every pass (`_refresh_tasks`), so a refresh that failed in an earlier pass is made up."""
+    the stored state in every pass (`_refresh_tasks`), so a refresh that failed in an earlier pass is made up.
+
+    A link whose reason the scan finds audited already since the time it counts from (`_AUDITED`, one statement for
+    all of them) is left out: `untold_link` would lock its row, find the same audit and write nothing, so each such
+    link cost a write transaction with a durable commit of its own and nothing else (ADR-1191 section 4; develop
+    82805c81 measured 403 such commits in every pass after the first over 401 links). Audit rows are never changed
+    or removed, so a link found audited stays audited for that reason and time; a report that changes the link after
+    the scan is taken by the next pass, as one that commits right after the link's transaction would be. A link not
+    found audited is decided under the audit lock and its row's lock as before."""
     online = load.online_after(now, online_seconds)
-    past = [row for row in connection.execute(_UNTOLD.format(scope="TRUE"), {"online": online}) if _untold(row, now)]
-    tasks = _refresh_tasks(connection, {cast(UUID, row[14]) for row in past if row[3] == "conflict"})
-    return sorted({(row[0], row[1], row[2]) for row in past}), tasks
+    past = [
+        (row, shown)
+        for row in connection.execute(_UNTOLD.format(scope="TRUE"), {"online": online})
+        if (shown := _untold(row, now)) is not None
+    ]
+    tasks = _refresh_tasks(connection, {cast(UUID, row[14]) for row, _shown in past if row[3] == "conflict"})
+    audited = _audited(connection, past)
+    links = {(row[0], row[1], row[2]) for n, (row, _shown) in enumerate(past, 1) if n not in audited}
+    return sorted(links), tasks
+
+
+def _audited(connection: Connection, candidates: list[tuple[tuple[Any, ...], dict[str, Any]]]) -> set[int]:
+    """The positions (from 1) of the candidates `(row, untold)` of a scan whose reason was audited since the time they
+    count from (`_AUDITED`); none for no candidate."""
+    if not candidates:
+        return set()
+    columns = (
+        [row[14] for row, _shown in candidates],
+        [row[2] for row, _shown in candidates],
+        [row[1] for row, _shown in candidates],
+        [shown["reason"] for _row, shown in candidates],
+        [_since(row) for row, _shown in candidates],
+    )
+    return {found[0] for found in connection.execute(_AUDITED, (*columns, AUDIT, UNTOLD_EVENT)).fetchall()}
 
 
 def untold_link(
