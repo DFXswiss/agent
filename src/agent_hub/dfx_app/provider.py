@@ -372,10 +372,14 @@ class DfxAppProvider:
         json: Any,
         params: Mapping[str, str | int] | None,
     ) -> tuple[int, httpx.Headers, bytes]:
-        """One request within one deadline of `TIMEOUT_SECONDS` in total (as the reader App's client's
-        `asyncio.timeout`), its body read piece by piece and refused as soon as it passes `MAX_BODY_BYTES`, never held
-        whole first. A timeout is `timeout`, a connection that fails `unreachable`, a body that does not fit its
-        encoding or its bound `invalid_answer` - always the provider's own error, never one of `httpx`."""
+        """One request with bounded time and size: the connect, the send, the wait for the headers and the wait for
+        each piece of the body are each bounded by the client's `TIMEOUT_SECONDS` (httpx's timeout per phase), and the
+        body as a whole by one deadline of `TIMEOUT_SECONDS` from the request's start, checked after each piece, so a
+        body that trickles ends with `timeout` instead of lasting as long as its pieces keep coming. The body is read
+        piece by piece and refused as soon as it passes `MAX_BODY_BYTES`, never held whole first. A timeout is
+        `timeout`, a connection that fails `unreachable`, a body that does not fit its encoding or its bound
+        `invalid_answer` - always the provider's own error, never one of `httpx`. It runs only in the hub's jobs, never
+        in an Agent API request (ADR-1191)."""
         deadline = time.monotonic() + TIMEOUT_SECONDS
         body = bytearray()
         try:

@@ -229,6 +229,26 @@ def test_the_hubs_stop_ends_a_pending_read_at_once_and_the_next_start_reads_agai
     assert found.public_key().public_numbers() == key.public_key().public_numbers()
 
 
+def test_a_stop_during_the_connect_is_never_missed(key: rsa.RSAPrivateKey) -> None:
+    """The hub's stop lands while the read is connecting, after its first look at the stop and before its connection
+    is listed: the read sees the stop when it lists the connection and ends at once, never at its deadline."""
+    real = socket_key._connected
+
+    def connect(path: str, seconds: float) -> socket.socket:
+        conn = real(path, seconds)
+        socket_key.stop()  # the stop finds no listed connection yet
+        return conn
+
+    with serve(b"", hold=True) as path:
+        started = time.monotonic()
+        with pytest.raises(DfxAppError) as raised:
+            socket_key.fetch(path, timeout=30.0, connect=connect)
+        elapsed = time.monotonic() - started
+    assert raised.value.code == "delivery_unavailable"
+    assert elapsed < 5.0
+    assert not socket_key._OPEN
+
+
 def test_after_the_hubs_stop_no_read_starts(key: rsa.RSAPrivateKey) -> None:
     connects: list[str] = []
 

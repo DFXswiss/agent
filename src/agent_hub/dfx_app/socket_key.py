@@ -74,6 +74,17 @@ def _connected(path: str, timeout: float) -> socket.socket:
     return conn
 
 
+def _listed(conn: socket.socket) -> None:
+    """List `conn` for `stop` and look at the stop under one lock: `stop` sets the event before it lists the
+    connections, so either it finds this one and shuts it down, or this read sees the event here and ends - a stop
+    during the connect is never missed."""
+    with _LOCK:
+        _OPEN.add(conn)
+        stopping = _STOPPING.is_set()
+    if stopping:
+        raise ConnectionAbortedError
+
+
 def _answer(
     path: Path, timeout: float, connect: Callable[[str, float], socket.socket], clock: Callable[[], float]
 ) -> bytearray:
@@ -94,9 +105,8 @@ def _answer(
     if _STOPPING.is_set():
         raise DfxAppError("delivery_unavailable")
     conn = connect(str(path), remaining)
-    with _LOCK:
-        _OPEN.add(conn)
     try:
+        _listed(conn)
         while True:
             remaining = deadline - clock()
             if remaining <= 0:
