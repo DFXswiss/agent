@@ -15,7 +15,13 @@ that base (`POST /v1/workgroups/{wg}/merge-requests`, ADR-1660 section 2), follo
   conflict, no protected path, the repository's and the workgroup's merge rules (ADR-1660 sections 4 and 5, ADR-1658).
   A refused request names every failing rule (`blockers`, ADR-1822); the tool prints them as the hub sent them.
 - **Never a release.** `pr merge` never asks for `staging` or `main`: a pull request into a release base is reported
-  as blocked (`release_base`) without a request; a release stays `merge request --release` under a release grant.
+  as blocked (`release_pull`) without a request; a release stays `merge request --release` under a release grant.
+- **One failure, one line.** A pull request whose task cannot be read (`task_unreadable`) or whose request the hub did
+  not answer as expected (the error's code) is blocked on its own line; the other pull requests go on, and a request
+  that the follow could not read again stays `pending` with its ID.
+- **Reuse.** The route, the switch check (`mergerequests.command`), the request's form (`mergerequests.request_of`)
+  and list (`merge_list`) are those of `merge request` and `merge show`; `pr merge` adds the one step from an order to
+  the answer: it takes base, head and workgroup from the hub instead of the person, and follows several requests.
 - **The workgroup.** `--wg`, else the workgroup of the task the hub links to the pull request (`task.id` of the hub's
   row, `GET /v1/tasks/{task}`); a pull request without a task is blocked (`no_task`).
 - **Every ready one.** `pr merge --all --repo <owner>/<name>` asks for every open pull request of the repository the
@@ -52,25 +58,31 @@ CLOCK: Callable[[], float] = time.monotonic
 """The wait and the clock of the follow (tests replace them)."""
 
 LOCAL_TEXTS = {
-    "not_kept": "The hub keeps no such pull request of the repository for your organizations.",
+    # the hub's own sentences of these codes (`agent_hub.merging.requests.REASON_TEXTS`, `mergepolicy.assess.SOURCES`),
+    # word for word: the tool cannot import the hub, so `tests/platform/test_merge_blocker_texts.py` keeps them equal
     "not_open": "The pull request is not open.",
     "draft": "The pull request is a draft.",
-    "release_base": "pr merge never merges into staging or main; a release is merge request --release.",
+    "no_grant": "No merge grant covers you, this repository and this base.",
+    "stale_head": "The head of the pull request moved; ask again for the new head.",
+    "base_mismatch": "The base of the pull request changed.",
+    # codes only the tool reports: a fact of the hub's row, a refusal of the route, or a read that failed
+    "not_kept": "The hub keeps no such pull request of the repository for your organizations.",
+    "release_pull": "pr merge never merges into staging or main; a release is merge request --release.",
     "no_task": "The hub links the pull request to no task, and it merges only a pull request of a task.",
-    "no_grant": "No merge grant covers you, this repository and this base (merge grant-set, by a merge manager).",
+    "task_unreadable": "The workgroup of the pull request's task could not be read; name it with --wg.",
     "forbidden": "You have no write rights in the workgroup.",
     "mode_needs_instruction": "A session never asks for a merge; a person or their hosted orchestrator does.",
     "frozen": "The organization's merges are frozen (merge freeze).",
     "not_found": "The hub links the pull request to no task of this workgroup.",
-    "stale_head": "The head moved while asking; ask again.",
-    "base_mismatch": "The base changed while asking; ask again.",
 }
 """One sentence per blocker the tool reports before a request exists: a fact of the hub's row, or the hub's refusal of
 the request (ADR-1660 section 2). A refused request brings its own lines (`blockers`)."""
+UNANSWERED = "The hub did not answer this request as expected; nothing was asked for it, or ask again."
+"""The text of a request whose call failed (`unanswered`, with the error's code): the other pull requests go on."""
 
 
-def _blocker(code: str) -> dict[str, str]:
-    return {"code": code, "text": LOCAL_TEXTS.get(code, "The hub refused the request.")}
+def _blocker(code: str, text: str | None = None) -> dict[str, str]:
+    return {"code": code, "text": text or LOCAL_TEXTS.get(code, "The hub refused the request.")}
 
 
 def _blocked(ref: str, codes: list[dict[str, str]], **fields: Any) -> dict[str, Any]:
@@ -130,7 +142,7 @@ def _precheck(row: dict[str, Any]) -> str | None:
     if row.get("state") != "open":
         return "not_open"
     if mergerequests.is_release(row.get("base")):
-        return "release_base"
+        return "release_pull"
     if row.get("draft") is True:
         return "draft"
     return None
@@ -222,26 +234,51 @@ def _run(account: Account, places: _Places, items: list[tuple[str, dict[str, Any
     results: dict[str, dict[str, Any]] = {}
     waiting: dict[str, tuple[str, str]] = {}
     for ref, row in items:
-        code = _precheck(row)
-        wg = None if code is not None else places.of(row)
-        if code is None and wg is None:
-            code = "no_task"
-        if code is not None or wg is None:
-            results[ref] = _blocked(ref, [_blocker(code or "no_task")])
-            continue
+        results[ref], live = _one(account, places, ref, row)
+        if live is not None:
+            waiting[live] = (str(results[ref]["wg_id"]), ref)
+    if waiting and wait > 0:
+        try:
+            followed = _follow(account, waiting, wait)
+        except PlatformError:
+            followed = {}  # the requests stay `pending` with their IDs: `merge show --follow` reads them again
+        for ident, request in followed.items():
+            wg, ref = waiting[ident]
+            try:
+                results[ref] = _settled(ref, wg, request)
+            except PlatformError as error:
+                results[ref] = _blocked(ref, [_blocker(_failure(error), UNANSWERED)], wg_id=wg, request_id=ident)
+    return [{**result, "lines": lines_of(result)} for result in results.values()]
+
+
+def _one(account: Account, places: _Places, ref: str, row: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
+    """The result of one pull request and the ID of its live request to follow (None: nothing to follow). A failure of
+    one pull request is its own blocker line; the others go on (no refusal wider than its cause)."""
+    code = _precheck(row)
+    wg: str | None = None
+    if code is None:
+        try:
+            wg = places.of(row)
+        except PlatformError:
+            code = "task_unreadable"
+    if code is not None or wg is None:
+        return _blocked(ref, [_blocker(code or "no_task")]), None
+    try:
         asked = _ask(account, wg, ref, row)
         if "request" not in asked:
-            results[ref] = asked
-            continue
-        request = asked["request"]
-        results[ref] = _settled(ref, wg, request)
-        if request["state"] in mergerequests.LIVE:
-            waiting[request["id"]] = (wg, ref)
-    if waiting and wait > 0:
-        for ident, request in _follow(account, waiting, wait).items():
-            wg, ref = waiting[ident]
-            results[ref] = _settled(ref, wg, request)
-    return [{**result, "lines": lines_of(result)} for result in results.values()]
+            return asked, None
+        settled = _settled(ref, wg, asked["request"])
+    except PlatformError as error:
+        return _blocked(ref, [_blocker(_failure(error), UNANSWERED)], wg_id=wg), None
+    live = asked["request"]["state"] in mergerequests.LIVE
+    return settled, str(asked["request"]["id"]) if live else None
+
+
+def _failure(error: PlatformError) -> str:
+    """The code of a failed call as a blocker code: the hub's error, else the reason, else the tool's own code."""
+    found = error.fields.get("hub_error") or error.fields.get("reason") or error.code
+    code = str(found)
+    return code if mergerequests.CODE.fullmatch(code) else "unanswered"
 
 
 def pr_merge(account: Account, ref: str, *, wg: str | None, wait: int | None) -> dict[str, Any]:

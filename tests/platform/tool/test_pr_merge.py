@@ -174,7 +174,7 @@ def test_an_unauthorized_caller_is_refused_by_the_hub_and_nothing_is_queued(tool
 
 @pytest.mark.parametrize(
     ("changes", "code"),
-    [({"base": "main"}, "release_base"), ({"base": "staging"}, "release_base"), ({"draft": True}, "draft"),
+    [({"base": "main"}, "release_pull"), ({"base": "staging"}, "release_pull"), ({"draft": True}, "draft"),
      ({"state": "merged"}, "not_open")],
 )  # fmt: skip
 def test_a_release_a_draft_or_an_ended_pull_request_is_never_asked(
@@ -207,6 +207,142 @@ def test_the_workgroup_is_that_of_the_pull_requests_task(tool: Tool, scene: Scen
     assert [b["code"] for b in tool.run("pr", "merge", f"{REPO}#43")[1]["blockers"]] == ["no_task"]
 
 
+def tasked(scene: Scene, task: str, status: int = 200) -> None:
+    """The hub's task row of `task` in the scene's workgroup, or a refusal of it."""
+    answer = {"task": {"task_id": task, "wg_id": scene.wg}} if status == 200 else {"error": "not_found"}
+    scene.hub.hooks[("GET", f"/v1/tasks/{task}")] = lambda body, req: (status, answer)
+
+
+def test_one_task_is_read_once_and_an_unreadable_task_blocks_only_its_pull_request(tool: Tool, scene: Scene) -> None:
+    task, hidden = uuid7(), uuid7()
+    tasked(scene, task)
+    tasked(scene, hidden, 404)
+    scene.keep(row(1, task={"id": task}))
+    scene.keep(row(2, task={"id": task}))
+    scene.keep(row(3, task={"id": hidden}))
+    scene.answers[1] = [{"state": "merged", "merge_sha": MERGED}]
+    scene.answers[2] = [{"state": "merged", "merge_sha": MERGED}]
+    found = tool.run("pr", "merge", "--all", "--repo", REPO)[1]
+    assert [r["pull"] for r in found["merged"]] == ["dfxswiss/agent#1", "dfxswiss/agent#2"]
+    [blocked] = found["blocked"]
+    assert (blocked["pull"], blocked["blockers"]) == ("dfxswiss/agent#3", [prmerge._blocker("task_unreadable")])
+    reads = [r.path for r in scene.hub.requests if r.method == "GET" and r.path.startswith("/v1/tasks/")]
+    assert reads == [f"/v1/tasks/{task}", f"/v1/tasks/{hidden}"]
+
+
+def test_a_request_the_hub_answers_out_of_form_blocks_only_its_pull_request(tool: Tool, scene: Scene) -> None:
+    scene.keep(row(1))
+    scene.keep(row(2))
+    asked = scene.ask
+
+    def other_head(body: Any, req: Any) -> tuple[int, Any]:
+        status, made = asked(body, req)
+        return (status, {**made, "head_sha": "b" * 40}) if made["number"] == 1 else (status, made)
+
+    scene.hub.hooks[("POST", f"/v1/workgroups/{scene.wg}/merge-requests")] = other_head
+    scene.answers[2] = [{"state": "merged", "merge_sha": MERGED}]
+    found = tool.run("pr", "merge", "--all", "--repo", REPO, "--wg", scene.wg)[1]
+    [blocked] = found["blocked"]
+    assert (blocked["pull"], blocked["blockers"][0]["text"]) == ("dfxswiss/agent#1", prmerge.UNANSWERED)
+    assert blocked["blockers"][0]["code"] == "response_invalid"
+    assert [r["pull"] for r in found["merged"]] == ["dfxswiss/agent#2"]
+
+
+def test_a_call_that_fails_on_the_way_is_a_blocker_line(
+    tool: Tool, scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene.keep(row())
+
+    def unreachable(value: str) -> str:
+        raise prmerge.PlatformError("hub_unreachable")
+
+    monkeypatch.setattr(prmerge, "segment", unreachable)
+    found = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]
+    assert found["blockers"] == [{"code": "hub_unreachable", "text": prmerge.UNANSWERED}]
+    assert prmerge._failure(prmerge.PlatformError("hub_refused", hub_error="Not A Code")) == "unanswered"
+
+
+def test_malformed_blockers_of_a_followed_request_block_only_that_line(tool: Tool, scene: Scene) -> None:
+    scene.keep(row())
+    scene.answers[42] = [{"state": "refused", "blockers": [{"code": "Bad Code", "text": "x"}]}]
+    found = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]
+    assert found["blockers"] == [{"code": "response_invalid", "text": prmerge.UNANSWERED}]
+    assert found["request_id"] == scene.requests[0]["id"]
+
+
+@pytest.mark.parametrize(
+    ("state", "reason"), [("refused", "stale_head"), ("cancelled", None), ("failed", "read_failed")]
+)
+def test_a_request_ended_without_blockers_names_its_reason(
+    tool: Tool, scene: Scene, state: str, reason: str | None
+) -> None:
+    scene.keep(row())
+    scene.answers[42] = [{"state": state, "reason": reason}]
+    found = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]
+    assert found["outcome"] == ("blocked" if state == "refused" else state)
+    assert found["blockers"] == [{"code": reason or state, "text": f"The hub ended the request {state}."}]
+
+
+def test_a_request_the_hub_ended_at_once_is_not_followed(tool: Tool, scene: Scene) -> None:
+    scene.keep(row())
+    asked = scene.ask
+    scene.hub.hooks[("POST", f"/v1/workgroups/{scene.wg}/merge-requests")] = lambda body, req: (
+        200,
+        {**asked(body, req)[1], "state": "merged", "merge_sha": MERGED},
+    )
+    found = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]
+    assert (found["outcome"], found["merge_sha"], scene.listed) == ("merged", MERGED, 0)
+
+
+def test_a_follow_that_cannot_read_leaves_the_request_pending(
+    tool: Tool, scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene.keep(row())
+
+    def unreadable(account: Any, wg: str) -> dict[str, Any]:
+        raise prmerge.PlatformError("hub_unreachable")
+
+    monkeypatch.setattr(prmerge.mergerequests, "merge_list", unreadable)
+    found = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]
+    assert (found["outcome"], found["request_id"]) == ("pending", scene.requests[0]["id"])
+
+
+def test_the_follow_reads_only_its_own_requests_until_the_wait_ends(
+    tool: Tool, scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene.keep(row())
+    scene.requests.append(request(7, state="queued"))  # another request of the workgroup
+    now = [0.0]
+    monkeypatch.setattr(prmerge, "CLOCK", lambda: now[0])
+    monkeypatch.setattr(prmerge, "SLEEP", lambda seconds: now.__setitem__(0, now[0] + seconds))
+    found = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg, "--wait", "10")[1]
+    assert (found["outcome"], found["state"]) == ("pending", "queued")
+    assert scene.listed == 3  # at 0, 5 and 10 seconds
+
+
+def test_a_duplicate_without_a_live_request_is_a_blocker(tool: Tool, scene: Scene) -> None:
+    scene.keep(row())
+    scene.requests.append(request(42, state="merged", merge_sha=MERGED))  # ended meanwhile, not live
+    scene.requests.append(request(9, state="running"))
+    scene.refusals[42] = (409, {"error": "conflict", "detail": {"reason": "duplicate"}})
+    found = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]
+    assert found["blockers"] == [{"code": "duplicate", "text": "The hub refused the request."}]
+
+
+def test_the_bulk_form_reads_every_page_and_refuses_what_it_cannot_read(tool: Tool, scene: Scene) -> None:
+    first, second = row(1, base="main"), row(2, draft=True)
+    pages = {None: {"pulls": [first], "more": True, "next": "p2"}, "p2": {"pulls": [second], "more": False}}
+    scene.hub.hooks[("GET", f"/v1/orgs/{scene.org}/pulls")] = lambda body, req: (200, pages[req.query.get("after")])
+    found = tool.run("pr", "merge", "--all", "--repo", REPO, "--wg", scene.wg)[1]
+    assert [r["pull"] for r in found["blocked"]] == ["dfxswiss/agent#1", "dfxswiss/agent#2"]
+    scene.hub.hooks[("GET", f"/v1/orgs/{scene.org}/pulls")] = lambda body, req: (200, {"pulls": "x"})
+    refused = tool.run("pr", "merge", "--all", "--repo", REPO, "--wg", scene.wg)[1]
+    assert (refused["error"], refused["reason"]) == ("hub_refused", "response_invalid")
+    assert tool.run("pr", "merge", "--all", "--repo", "no repo", "--wg", scene.wg)[1]["reason"] == "repo"
+    unkept = tool.run("pr", "merge", "--all", "--repo", "DFXswiss/other", "--wg", scene.wg)[1]
+    assert (unkept["error"], unkept["reason"]) == ("hub_refused", "not_kept")
+
+
 def test_a_live_request_is_followed_instead_of_asked_again(tool: Tool, scene: Scene) -> None:
     scene.keep(row())
     live = request(state="running")
@@ -236,7 +372,7 @@ def test_all_ready_pull_requests_of_a_repository(tool: Tool, scene: Scene) -> No
     assert [(r["pull"], [b["code"] for b in r["blockers"]]) for r in found["blocked"]] == [
         ("dfxswiss/agent#2", ["stale_head"]),
         ("dfxswiss/agent#3", ["draft"]),
-        ("dfxswiss/agent#4", ["release_base"]),
+        ("dfxswiss/agent#4", ["release_pull"]),
     ]
     assert found["counts"] == {"merged": 1, "blocked": 3, "pending": 0, "ended": 0}
     # only the pull requests that are no draft and no release were asked

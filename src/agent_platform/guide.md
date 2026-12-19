@@ -1273,7 +1273,8 @@ Your user's hosted orchestrator is no session there: it has these commands with 
 **Merge now** (ADR-1822): `pr merge` tells the hub to merge a pull request now, in one step.
 It reads the pull request as the hub keeps it, asks for exactly that head and base, waits for the hub (`--wait`, default 600 s) and answers `merged` with the merge commit, or `blocked` with one line per blocker (`lines`), or `pending` while the request still waits.
 The hub checks every condition at the current head itself - not a draft, Review 1 and Review 2 of the head without defects, the required checks green, no conflict, no protected path, the repository's and the workgroup's merge rules - and merges nothing while one fails.
-It never merges into `staging` or `main`: such a pull request is reported `release_base` and never asked.
+It never merges into `staging` or `main`: such a pull request is reported `release_pull` and never asked.
+A failure of one pull request (its task unreadable: `task_unreadable`, a request the hub did not answer as expected) is its own blocker line; the others go on.
 You need write rights in the workgroup and a merge grant of the repository and base (`merge grant-set`, by a merge manager); without them the hub refuses (`no_grant`, `forbidden`) and nothing is queued.
 When your user orders "merge every pull request that is ready", run `pr merge --all --repo <owner>/<name>` for each repository they name and pass on its `lines`.
 

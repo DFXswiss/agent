@@ -27,7 +27,9 @@ A refused request named only its first reason.
 
 - `agent-platform pr merge <pull> [--wg <wg>] [--wait <s>]` reads the pull request as the hub keeps it (ADR-1137), takes its workgroup from `--wg` or from the task the hub links to it, asks the hub for exactly its head into exactly its base (the route of ADR-1660 section 2, no second door), follows the request until it ended or `--wait` seconds passed (default 600, at most 3600, 0: do not wait), and answers `outcome` `merged` with `merge_sha`, `blocked` with `blockers`, or `pending`, plus `lines`: one line per blocker.
 - `pr merge --all --repo <owner>/<name>` does the same for every open pull request of the repository the hub keeps and reports `merged`, `blocked` and `pending` per pull request.
-- A pull request into `staging` or `main` is never asked (`release_base`); a release stays `merge request --release` under a release grant.
+- A pull request into `staging` or `main` is never asked (`release_pull`); a release stays `merge request --release` under a release grant.
+- A failure of one pull request - its task cannot be read (`task_unreadable`), or the hub did not answer its request as expected (the error's code) - is that pull request's blocker line; the others go on, and a request the follow could not read again stays `pending` with its ID.
+- The tool's sentences of the codes the hub explains as well are the hub's, word for word (`prmerge.LOCAL_TEXTS`, kept equal by `tests/platform/test_merge_blocker_texts.py`, since the tool cannot import the hub).
   A draft and an ended pull request are reported from the hub's row without a request.
 - A live request of the same pull request (`duplicate`) is followed instead of asked again.
 - The tool decides nothing and never calls GitHub: every line is the hub's row, the hub's refusal or the hub's kept blockers.
@@ -45,7 +47,8 @@ A refused request named only its first reason.
   `reasons`, and with it the request's `reason`, stay as ADR-1660 section 4 says, so auto-merge reads what it read before.
 - A check before the assessment (`stale_head`, `grant_revoked`, ...) and a refusal of GitHub keep that one reason as the blocker.
 - The routes answer `blockers` as `[{code, text}]`, one sentence per code (`agent_hub.merging.requests.blocker_lines`), additive to the request's form.
-- The read is the list's one statement, unchanged (ADR-1191, hub-call inventory of ADR-1660).
+- Every statement that reads a request (`requests.COLUMNS`: the list, the request, its cancel) now reads the column `blockers` as well, and the executor's end of a request (`executor.END_SETS`) writes it; no statement is added, each keeps its plan by its key or index, and the sentences come from one map built when the module loads (`requests.BLOCKER_TEXTS`).
+  `tests/platform/hub/merging/test_merging_timing.py` measures every route of merge requests on a volume whose 1,901 refused requests of the measured workgroup each keep the most blockers (20), and the executor's refusal with 20 blockers; every call stays below 100 ms (ADR-1191; figures in the pull request).
 
 ### 4. The hosted orchestrator's rules name it
 

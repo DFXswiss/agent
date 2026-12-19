@@ -79,17 +79,19 @@ REASON_TEXTS: dict[str, str] = {
 }
 """One sentence for a person per reason of the executor and of the workgroup's criteria (ADR-1660 section 4); the rules
 of the assessment take theirs from `agent_hub.mergepolicy.assess.SOURCES`."""
+BLOCKER_TEXTS: dict[str, str] = {
+    **{code: source[2] for code, source in merge_assess.SOURCES.items()},
+    **REASON_TEXTS,
+}
+"""Every code's sentence, built once when the module loads (no work per row a route answers)."""
+UNKNOWN_TEXT = "See the hub's reason code."
 
 
 def blocker_lines(codes: object) -> list[dict[str, str]] | None:
     """`blockers` as the routes answer it: per code `{code, text}`, one line per blocker; None without blockers."""
     if not isinstance(codes, (list, tuple)) or not codes:
         return None
-    texts = {code: source[2] for code, source in merge_assess.SOURCES.items()}
-    return [
-        {"code": str(code), "text": REASON_TEXTS.get(str(code)) or texts.get(str(code)) or "See the hub's reason code."}
-        for code in codes
-    ]
+    return [{"code": str(code), "text": BLOCKER_TEXTS.get(str(code), UNKNOWN_TEXT)} for code in codes]
 
 
 _LIST = (

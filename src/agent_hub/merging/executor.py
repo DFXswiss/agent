@@ -140,14 +140,17 @@ def pinned(row: tuple[Any, ...]) -> Pinned:
     )
 
 
+_UPDATE = "UPDATE hub.merge_request SET {sets} WHERE id = %s AND state = 'running' AND claim_id = %s RETURNING " + C
+"""The change of a running request of one claim, by its key (`_update`)."""
+END_SETS = "state = %s, reason = %s, blockers = %s, lease_until = NULL, claim_id = NULL, updated_at = %s, ended_at = %s"
+"""What `_end` sets (with `blockers`, ADR-1822): measured in `test_merging_timing.py`."""
+
+
 def _update(connection: Connection, row: tuple[Any, ...], sets: str, params: tuple[Any, ...]) -> tuple[Any, ...] | None:
     """Change the running request of the claim `row` holds; None when that claim no longer runs it (fenced)."""
     return cast(
         tuple[Any, ...] | None,
-        connection.execute(
-            f"UPDATE hub.merge_request SET {sets} WHERE id = %s AND state = 'running' AND claim_id = %s RETURNING {C}",
-            (*params, row[ID], row[CLAIM]),
-        ).fetchone(),
+        connection.execute(_UPDATE.format(sets=sets), (*params, row[ID], row[CLAIM])).fetchone(),
     )
 
 
@@ -170,12 +173,7 @@ def _end(
     """End the claimed request; False when its claim no longer runs it (fenced: nothing written, nothing audited). A
     refused request keeps every blocker (`blockers_of`): `reasons`, the assessment's failing rules, else `reason`."""
     blockers = blockers_of(reason, reasons) if state == "refused" else None
-    done = _update(
-        connection,
-        row,
-        "state = %s, reason = %s, blockers = %s, lease_until = NULL, claim_id = NULL, updated_at = %s, ended_at = %s",
-        (state, reason, blockers, now, now),
-    )
+    done = _update(connection, row, END_SETS, (state, reason, blockers, now, now))
     if done is None:
         return False
     requests.audit(connection, done, state, now=now, actor=None, result="ok" if state == "merged" else "denied")
