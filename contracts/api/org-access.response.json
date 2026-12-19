@@ -1,0 +1,365 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-access.response.json",
+  "title": "GET /v1/orgs/{org}/access response",
+  "description": "Body of a successful response to GET /v1/orgs/{org}/access (03-api.md section 4.3, admins): the totals of the whole organization as the hub's job counted them (first page only) and one page of its current user members with their sign-in passkeys, active agent pairings and valid browser sessions. No key, credential, session or pairing ID, no address and no token. The times of a credential or session are given only for the reader's own account (`own`); for every other member they are null and `restricted` names `times`. `registered_at` is given for the own account and for an account registered with an invitation of this organization, else null with `registered_at` in `restricted`. A disabled account has `enabled` false, `counts` and `inactive` null and no items.",
+  "type": "object",
+  "properties": {
+    "org_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "as_of": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "totals": {
+      "description": "the stored totals on the first page (no `after`), null before the first count and on every later page",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/totals"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "counting": {
+      "description": "the first page: a count of the totals runs or is due; a later page: false",
+      "type": "boolean"
+    },
+    "members": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+        "$ref": "#/$defs/member"
+      }
+    },
+    "next_after": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "org_id",
+    "as_of",
+    "totals",
+    "counting",
+    "members",
+    "next_after"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "maybe_time": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "inactive": {
+      "type": "object",
+      "description": "removed passkeys and agent pairings that are not active (never claimed, or revoked): counted apart from every active figure",
+      "properties": {
+        "passkeys": {
+          "$ref": "#/$defs/count"
+        },
+        "agents": {
+          "$ref": "#/$defs/count"
+        }
+      },
+      "required": [
+        "passkeys",
+        "agents"
+      ],
+      "additionalProperties": false
+    },
+    "session": {
+      "type": "object",
+      "properties": {
+        "started_at": {
+          "$ref": "#/$defs/maybe_time"
+        },
+        "expires_at": {
+          "$ref": "#/$defs/maybe_time"
+        }
+      },
+      "required": [
+        "started_at",
+        "expires_at"
+      ],
+      "additionalProperties": false
+    },
+    "passkey": {
+      "type": "object",
+      "properties": {
+        "number": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "created_at": {
+          "$ref": "#/$defs/maybe_time"
+        },
+        "last_used_at": {
+          "$ref": "#/$defs/maybe_time"
+        },
+        "sessions": {
+          "$ref": "#/$defs/count"
+        },
+        "session_list": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/session"
+          }
+        }
+      },
+      "required": [
+        "number",
+        "created_at",
+        "last_used_at",
+        "sessions",
+        "session_list"
+      ],
+      "additionalProperties": false
+    },
+    "agent": {
+      "type": "object",
+      "properties": {
+        "number": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "local",
+            "remote",
+            "hosted"
+          ]
+        },
+        "created_at": {
+          "$ref": "#/$defs/maybe_time"
+        },
+        "activated_at": {
+          "$ref": "#/$defs/maybe_time"
+        },
+        "last_used_at": {
+          "$ref": "#/$defs/maybe_time"
+        }
+      },
+      "required": [
+        "number",
+        "kind",
+        "created_at",
+        "activated_at",
+        "last_used_at"
+      ],
+      "additionalProperties": false
+    },
+    "member": {
+      "type": "object",
+      "properties": {
+        "user_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "admin",
+            "member"
+          ]
+        },
+        "own": {
+          "type": "boolean"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "joined_at": {
+          "$ref": "#/$defs/maybe_time"
+        },
+        "registered_at": {
+          "$ref": "#/$defs/maybe_time"
+        },
+        "restricted": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "registered_at",
+              "times"
+            ]
+          }
+        },
+        "counts": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "passkeys": {
+                  "$ref": "#/$defs/count"
+                },
+                "agents": {
+                  "$ref": "#/$defs/count"
+                },
+                "permanent": {
+                  "$ref": "#/$defs/count"
+                },
+                "sessions": {
+                  "$ref": "#/$defs/count"
+                }
+              },
+              "required": [
+                "passkeys",
+                "agents",
+                "permanent",
+                "sessions"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "inactive": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/inactive"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sessions_unlisted": {
+          "description": "the valid sessions of the member's passkeys beyond the 20 listed per passkey (0 for a disabled account)",
+          "$ref": "#/$defs/count"
+        },
+        "passkeys": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/passkey"
+          }
+        },
+        "agents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/agent"
+          }
+        }
+      },
+      "required": [
+        "user_id",
+        "role",
+        "own",
+        "enabled",
+        "joined_at",
+        "registered_at",
+        "restricted",
+        "counts",
+        "inactive",
+        "sessions_unlisted",
+        "passkeys",
+        "agents"
+      ],
+      "additionalProperties": false
+    },
+    "totals": {
+      "type": "object",
+      "description": "the totals of the whole organization as the hub's job counted them at `as_of` (ADR-1811 section 5)",
+      "properties": {
+        "as_of": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "accounts": {
+          "type": "object",
+          "description": "enabled current user members: all, admins, members",
+          "properties": {
+            "total": {
+              "$ref": "#/$defs/count"
+            },
+            "admins": {
+              "$ref": "#/$defs/count"
+            },
+            "members": {
+              "$ref": "#/$defs/count"
+            }
+          },
+          "required": [
+            "total",
+            "admins",
+            "members"
+          ],
+          "additionalProperties": false
+        },
+        "access": {
+          "type": "object",
+          "description": "the active access of the enabled accounts: permanent = passkeys + agents; sessions apart from it",
+          "properties": {
+            "permanent": {
+              "$ref": "#/$defs/count"
+            },
+            "passkeys": {
+              "$ref": "#/$defs/count"
+            },
+            "agents": {
+              "$ref": "#/$defs/count"
+            },
+            "sessions": {
+              "$ref": "#/$defs/count"
+            }
+          },
+          "required": [
+            "permanent",
+            "passkeys",
+            "agents",
+            "sessions"
+          ],
+          "additionalProperties": false
+        },
+        "inactive": {
+          "$ref": "#/$defs/inactive"
+        },
+        "devices": {
+          "type": "object",
+          "description": "the active device members of the organization by kind; workspace devices, never a person's access",
+          "properties": {
+            "org": {
+              "$ref": "#/$defs/count"
+            },
+            "platform": {
+              "$ref": "#/$defs/count"
+            }
+          },
+          "required": [
+            "org",
+            "platform"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "as_of",
+        "accounts",
+        "access",
+        "inactive",
+        "devices"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

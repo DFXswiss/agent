@@ -12,7 +12,10 @@
 // admin), grant workgroup access (optionally with history), remove an explicit access, remove the member - is an item of the row
 // menu and runs through the confirmation dialog ("Saving …", `submitBatch`). Every member can leave (not the last
 // admin). Controls the user's verified rights do not allow are not rendered (section 1.2). The rows are windowed
-// (ADR-086 section 1: at most `MEMBER_MAX_ROWS` rendered, `useRowWindow`).
+// (ADR-086 section 1: at most `MEMBER_MAX_ROWS` rendered, `useRowWindow`). An admin also sees the accounts and access
+// of the members (ADR-1811, `AccessParts.tsx`): the summary "Konten und Zugänge" above the member card, the hub's
+// figures of each person's permanent access and sessions as columns of the same table and each person's details in a
+// read-only dialog from its row menu's "Show access"; a member who is no admin sees none of it and the page asks the hub for none of it.
 import '../../../core/i18n/lazy/members';
 import { type ReactNode, useCallback, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
@@ -53,6 +56,10 @@ import { conversationPath } from '../messages/paths';
 import { PAGE, useRowWindow } from './lists';
 import { WindowMoves } from './WindowMoves';
 import { Card } from '../../calm/Card';
+import { CLOCK_MS } from '../../calm/TimeLabel';
+import { useNow } from '../../countdown/useNow';
+import type { AccessOverview } from '../../../core/org/access';
+import { AccessDialog, AccessSummary, accessColumns, useAccess } from './AccessParts';
 import { Page, PageHead } from '../../calm/Page';
 import { type Column, ResponsiveTable, ROW_HIT } from '../../calm/ResponsiveTable';
 import { RowMenu, type RowMenuItem } from '../../calm/RowMenu';
@@ -67,7 +74,8 @@ export type Open =
   | { readonly kind: 'grant'; readonly member: MemberRow }
   | { readonly kind: 'name'; readonly member: MemberRow }
   | { readonly kind: 'leave' }
-  | { readonly kind: 'add' };
+  | { readonly kind: 'add' }
+  | { readonly kind: 'access'; readonly member: MemberRow };
 
 /** A member's name as text: the own name, "<name> (provisional)", or "Name not known yet" (never an ID). */
 export function memberName(
@@ -169,6 +177,8 @@ export interface MemberTableProps {
   readonly tasksOf?: (member: string) => string;
   /** The tools of the card's head (the admin's "+", as the prototype puts it). */
   readonly tools?: ReactNode;
+  /** The hub's accounts and access of the members (an admin's, ADR-1811); absent or null: no such columns. */
+  readonly access?: AccessOverview | null;
 }
 
 const memberKey = (row: MemberRow) => row.id;
@@ -178,6 +188,7 @@ const clipboardWrite = (text: string) => navigator.clipboard.writeText(text);
 /** The members as the design's card table: sortable heads, the role as a word, the actions in the row menu. */
 export function MemberList(props: MemberTableProps) {
   const { rows, admin, directory, onOpen, messagesOrg = null, people = null, onWrite, tasksOf } = props;
+  const { access = null } = props;
   const { t, locale } = useI18n();
   const columns = useMemo((): readonly Column<MemberRow>[] => {
     const wgName = (wg: string) => directory.workgroups.get(wg) ?? t('members.wg.unnamed');
@@ -258,6 +269,8 @@ export function MemberList(props: MemberTableProps) {
         ),
       },
     ];
+    // an admin's accounts and access (ADR-1811): the hub's figures of each person, right after the role
+    if (access !== null) list.push(...accessColumns(t, access));
     if (people !== null) {
       list.push(
         {
@@ -359,6 +372,15 @@ export function MemberList(props: MemberTableProps) {
               testId: 'members.item.grant',
             });
           }
+          // the person's accounts and access (ADR-1811), for an admin, when the hub sent the person
+          if (access?.members.has(row.id) === true) {
+            items.push({
+              id: 'access',
+              label: t('members.accounts.show'),
+              onSelect: () => onOpen({ kind: 'access', member: row }),
+              testId: 'members.item.access-open',
+            });
+          }
           items.push({
             id: 'copy-id',
             label: t('calm.copy-id'),
@@ -391,7 +413,7 @@ export function MemberList(props: MemberTableProps) {
       },
     );
     return list;
-  }, [t, locale, directory, admin, messagesOrg, people, onOpen, onWrite, tasksOf]);
+  }, [t, locale, directory, admin, messagesOrg, people, onOpen, onWrite, tasksOf, access]);
   const sorted = useTableSort(columns, rows, { locale });
   const window = useRowWindow(sorted.rows, MEMBER_MAX_ROWS);
   return (
@@ -449,6 +471,10 @@ export function MembersScreen() {
     (member: string) => `/o/${encodeURIComponent(org)}/tasks/all?${ASSIGNEE}=${encodeURIComponent(member)}`,
     [org],
   );
+  // the accounts and access of the members, for an admin only (ADR-1811): read again whenever the log changes
+  const isAdmin = state !== null && userId !== null && state.member(userId) !== null && canManage(state, userId);
+  const access = useAccess(org, isAdmin, state);
+  const now = useNow(isAdmin, CLOCK_MS);
   if (state === null) {
     return (
       <p className="p-4" data-testid="members.loading">
@@ -505,9 +531,11 @@ export function MembersScreen() {
           {!admitted.named && ` ${t('members.admit.unnamed')}`}
         </p>
       )}
+      {admin && <AccessSummary org={org} read={access} now={now} />}
       <MemberList
         rows={rows}
         admin={admin}
+        access={admin ? access.value : null}
         directory={directory}
         onOpen={setOpen}
         messagesOrg={messages ? org : null}
@@ -576,6 +604,14 @@ export function MembersScreen() {
       )}
       {open?.kind === 'grant' && (
         <GrantDialog org={org} member={open.member} state={state} directory={directory} onClose={close} />
+      )}
+      {open?.kind === 'access' && access.value?.members.get(open.member.id) !== undefined && (
+        <AccessDialog
+          info={access.value.members.get(open.member.id)!}
+          name={memberName(t, open.member)}
+          now={now}
+          onClose={close}
+        />
       )}
       {open?.kind === 'leave' && (
         <ActionDialog

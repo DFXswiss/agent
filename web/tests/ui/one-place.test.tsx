@@ -82,6 +82,10 @@ const VIEWS: Readonly<Record<string, string>> = {
   // (owner decision of 2026-12-18) -, and the setting on its page of the category "Organization"
   OpenPullsScreen: 'src/ui/screens/open-pulls/routes.tsx',
   PullOverviewScreen: 'src/ui/screens/pull-overview/routes.tsx',
+  // ADR-1811: the accounts and access of the members (`screens/members/AccessParts.tsx`), on the members page only - the
+  // summary above the member card and a person's details in the dialog of its row's menu, no second list
+  AccessSummary: 'src/ui/screens/members/MembersScreen.tsx',
+  AccessDialog: 'src/ui/screens/members/MembersScreen.tsx',
   // ADR-775: the release of a workgroup for production logs and the record of its log queries
   ProductionLogsSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
   // ADR-1660: asking the hub to merge one pull request, on that pull request's page only, and the merge grants, the
@@ -540,6 +544,8 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   // the account menu of the header (the DFX Work design's shell) names the devices of the active organization; the
   // monitoring page, which shows no device (ADR-760), links there from its head
   '/o/:org/devices': [
+    // the accounts and access of the members count the workspace's devices apart and lead to their details (ADR-1811)
+    'src/ui/screens/members/AccessParts.tsx',
     'src/ui/screens/home/Actions.tsx',
     'src/ui/screens/monitoring/MonitoringScreen.tsx',
     'src/ui/shell/AccountMenu.tsx',

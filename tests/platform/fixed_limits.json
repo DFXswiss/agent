@@ -711,6 +711,9 @@
   "src/agent_hub/operations/remote.py": {
    "LIST_MAX": "answer"
   },
+  "src/agent_hub/orgs/access.py": {
+   "PAGE_MAX": "page"
+  },
   "src/agent_hub/orgs/admit.py": {
    "MAX_DETAIL_DEVICES": "answer"
   },
@@ -3264,6 +3267,10 @@
   },
   "contracts/api/org-invites-list.response.json": {
    "/properties/invites/maxItems": "answer"
+  },
+  "contracts/api/org-access.response.json": {
+   "/$defs/passkey/properties/session_list/maxItems": "answer",
+   "/properties/members/maxItems": "page"
   },
   "contracts/api/org-log-append.request.json": {
    "/properties/entries/maxItems": "answer",

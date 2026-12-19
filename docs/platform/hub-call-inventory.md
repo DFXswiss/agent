@@ -1679,6 +1679,17 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Measured: 2026-12-19 by #1751 at the hub, from the request handed to the application to the last byte, in `tests/platform/hub/merging/test_merge_constraints_timing.py` on a work VM with 4 cores (aarch64) and PostgreSQL 16 in Docker; CI has not reported a figure of them.
 - #1751 named it M56, which #1745 had given to the task counters first, then M58, which #1768 gave to [M58](#m58), then M59, which #1759 took on develop first; the ID is M60.
 
+### M61
+
+- Call: `GET /v1/orgs/{org}/access` (ADR-1811, #1811, `agent_hub.orgs.access`), the first page of 200 members (which asks the job for the totals and reads them) and the next page, 100 requests each after 10 warm ones, slowest / p99 / median in ms; 0 of 200 over 100 ms.
+- Volume: 1,000 members (and 3,000 accounts of other organizations), each with 3 passkeys and 1 removed, 4 valid and 150 ended or expired browser sessions, 2 active and 40 revoked agent pairings.
+- Calls: first page 18.0 / 18.0 / 11.5, next page 17.2 / 17.2 / 11.3 (the largest of two runs).
+- Statements, the hub's own figures under the route: at most 3.3 ms; the members of the page by `org_member`'s key, their passkeys by `passkey_user`, their valid sessions by `browser_session_live` (`user_id`, `expires_at`) `WHERE ended_at IS NULL` (hub migration `20261219151152_browser_session_live`), their agents by `agent_user`, the stored totals by the key of `org_access_totals`.
+- The totals of the organization are no work of the request: the job `orgs.access_totals` counts them in steps of at most 200 members (hub migration `20261219165512_org_access_totals`); one step at most 10.6 ms, median 6.8, measured on its own in the same test, so neither the call nor a step grows with the organization.
+- Before (head 4edeea83, the totals counted in the request): 57.4 ms at the same volume, its totals statement 43.5 ms and growing with the members.
+- Measured: 2026-12-19 by #1811 at the hub, from the request handed to the application to the last byte (ADR-1191 section 2), in `tests/platform/hub/orgs/test_access_timing.py` on a work VM with 4 cores and PostgreSQL 16.
+- #1811 named it M60, which #1751 took on develop first; the ID is M61.
+
 ## Partly measured
 
 A call measured per request only on an older version of its code, only on a small scene, or only as a percentile, with no request or statement over 100 ms recorded: not held at a volume like production's; a recorded request or statement over 100 ms makes it a violation instead (owner order of 2026-12-19).
@@ -2163,6 +2174,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/operations/{id}` | browser | plain | not measured |
 | POST | `/v1/orgs` | browser | plain | open, section 5 |
 | GET | `/v1/orgs/{org}` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/access` | browser | plain | holds [M61](#m61) |
 | DELETE | `/v1/orgs/{org}/agent-profiles/{name}` | browser | plain | not measured |
 | PUT | `/v1/orgs/{org}/agent-profiles/{name}` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/attention` | browser | plain | not measured |

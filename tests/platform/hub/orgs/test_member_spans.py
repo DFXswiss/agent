@@ -253,5 +253,7 @@ def test_a_stop_after_a_recorded_org_restarts_after_it(world: World) -> None:
 
 
 def test_the_fill_is_a_job_at_start() -> None:
-    (job,) = jobs.JOBS
+    job, totals = jobs.JOBS
     assert (job.name, job.interval_seconds, job.at_start) == ("orgs.fill_member_spans", 3600.0, True)
+    # the area's second job: the totals of the accounts and access (ADR-1811 section 5), periodic, not at start
+    assert (totals.name, totals.interval_seconds, totals.at_start) == ("orgs.access_totals", 10.0, False)

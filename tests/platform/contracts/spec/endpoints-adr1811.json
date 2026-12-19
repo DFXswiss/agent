@@ -1,0 +1,19 @@
+{
+  "description": "Endpoints of the accounts and access of an organization's members (ADR-1811): the read of an admin of the organization.",
+  "rights": [
+    "org:admin"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/access",
+      "rights": [
+        "org:admin"
+      ],
+      "section": "4.3"
+    }
+  ]
+}

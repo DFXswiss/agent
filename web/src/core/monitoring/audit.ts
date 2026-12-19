@@ -301,6 +301,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.notifications',
   'read.operation',
   'read.org',
+  'read.org.access',
   'read.org.attention',
   'read.org.attention.summary',
   'read.org.audit',
