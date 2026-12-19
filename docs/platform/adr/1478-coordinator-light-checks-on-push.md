@@ -61,11 +61,11 @@ The decision text for this ADR, one sentence per line:
 ### 3. The gate after Review 1
 
 - Heavy suites start only after Review 1, by hand (ADR-655, ADR-863).
-- Outside coordinator mode the gate waits for Review 1 on branches of this repository and never dispatches a fork's branch (ADR-902).
+- The gate itself always waits for Review 1 and never dispatches a fork's branch (ADR-902).
 - After Review 1 the gate starts only the missing light workflows (ADR-902, default CI budget).
   It reuses a dispatch for the same repository, workflow and branch when both the requested and actual commit match the head, even if that run is still going.
   An incomplete dispatch history fails the gate.
-  A failed check still needs a manual retry.
+  On DFXswiss/agent a failed check goes to `fix_checks` and any retry of the same head is manual (ADR-1467 section 2).
 - A pull request that changes a light workflow file has it dispatched by the gate only, after Review 1: the operation refuses a workflow file the branch changed (ADR-1259).
 
 ### 4. Releases and versions

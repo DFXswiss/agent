@@ -367,9 +367,12 @@ MANDATORY = [
     "Push the finished head and wait for the checks of the pull request: `github.get_checks` with the head SHA",
     "Never run them in a work VM instead.",
     "This is for private repositories only",
-    "Read why a check failed with `github.get_job_logs` (the logs of the failed jobs, cut to the places of failure),"
-    " and re-run a run of your pull request with `github.rerun`",
-    "the logs and the re-run need a sign-in at GitHub, so never ask a person for them.",
+    "Read why a check failed with `github.get_job_logs` (the logs of the failed jobs, cut to the places of failure).",
+    "Never ask a person for logs.",
+    "In DFXswiss/agent never retry CI automatically (the ten-minute budget in CONTRIBUTING.md).",
+    "Fix the cause or report an unrelated failure and leave the retry to a person.",
+    "In other repositories re-run a run of your pull request with `github.rerun` when the change did not cause the"
+    " failure and the repository permits a retry.",
     # ADR-1259: an artefact only a workflow produces comes from an allowed workflow on the pull request's branch
     "started with `github.workflow_dispatch` on your pull request's branch, never from a work VM",
     "never one whose name holds deploy, release, prd, prod, production or publish, and never a dispatch on develop,"

@@ -601,7 +601,7 @@ The following allocations are upper bounds in runner-minutes, including the upda
 The review gate requests the same `check` for a documentation-only change as for a code change.
 The coordinator can start the same light jobs before Review 1 (ADR-1478).
 The gate matches the repository, workflow, branch, requested commit in the run title and actual commit before skipping a duplicate dispatch.
-A failed job still requires a manual retry.
+On DFXswiss/agent the hub sends a failed check directly to investigation and leaves any retry on the same head to a person (ADR-1467 section 2).
 The fast UI tests in `scripts/light_consistency.py` cover the PR overview and release approval screens for any web change and on every combined release head.
 On `develop` a burst of merges can replace waiting light runs without interrupting the running ones or serializing merges.
 The release PR takes both results from its current head.
