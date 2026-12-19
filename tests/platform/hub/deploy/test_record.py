@@ -32,10 +32,10 @@ TS = "2026-12-19T12:00:00.000Z"
 def _body(**changes: Any) -> dict[str, Any]:
     body: dict[str, Any] = {
         "label": "Backend PRD",
-        "repository": "DFXswiss/backend",
+        "repository": "example-org/service",
         "environment": "prd",
         "branch": "main",
-        "target": "prd-host/api/dfx-api",
+        "target": "host-a/api/service",
         "reader_sk": b64u_encode(secrets.token_bytes(32)),
     }
     for key, value in changes.items():

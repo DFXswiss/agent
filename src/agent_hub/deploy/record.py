@@ -37,13 +37,13 @@ MAX_CT_BYTES = 4096
 BODY_KEYS = frozenset({"label", "repository", "environment", "branch", "target", "reader_sk"})
 OPTIONAL_BODY_KEYS = frozenset({"release"})
 REPOSITORY_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}")
-"""The gate's `REPO_RE` (DFXServer/server `infrastructure/deploy-gate/deploy_gate.py`)."""
+"""The form of a repository the receiving device's gate accepts (ADR-849's device protocol)."""
 TARGET_RE = re.compile(r"[a-z0-9][a-z0-9.-]{0,62}(/[a-z0-9@][a-z0-9.@-]{0,62}){1,3}")
-"""The gate's `TARGET_RE`."""
+"""The form of a target string the receiving device's gate accepts (ADR-849 section 4)."""
 MAX_LABEL = 100
 RELEASE_REPOSITORY = "DFXswiss/agent"
 RELEASE_TARGET = "agent-core/agent-hub"
-"""The one target whose gate may run the one-step release (`dfx-agent-release-v1`, the gate's `RELEASE_*`)."""
+"""The one target whose gate may run the one-step release (`dfx-agent-release-v1`, ADR-1821)."""
 
 
 def target_key(workgroup_key: bytes, salt: bytes) -> bytes:

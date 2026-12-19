@@ -90,10 +90,10 @@ class Bench:
         )
         body = {
             "label": BODY_LABEL,
-            "repository": "DFXswiss/backend",
+            "repository": "example-org/service",
             "environment": "prd",
             "branch": "main",
-            "target": "prd-host/api/dfx-api",
+            "target": "host-a/api/service",
             "reader_sk": b64u_encode(secrets.token_bytes(32)),
         }
         return record.seal_target(WK, fields, json.dumps(body).encode(), author.identity.sig)
