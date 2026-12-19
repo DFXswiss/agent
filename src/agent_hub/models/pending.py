@@ -153,8 +153,6 @@ def _write(  # noqa: PLR0917 - the columns of one row
     removed: bool = False,
 ) -> None:
     """Write the open rows of `subjects` in the caller's transaction and record the signal once per `Effects`."""
-    if not subjects:
-        return
     connection.execute(_UPSERT, (occasion, trigger, user, kind, record, removed, at, sorted(set(subjects))))
     _signal(effects)
 
