@@ -2418,6 +2418,9 @@
   "src/agent_hub/prflow/store.py": {
    "KEYS_LIMIT": "page"
   },
+  "src/agent_hub/prflow/view.py": {
+   "CODE_MAX": "size"
+  },
   "src/agent_hub/prflow/triggers.py": {
    "MAX_SCAN_CHARS": "external"
   },
@@ -4771,6 +4774,10 @@
   },
   "contracts/api/org-merge-managers.response.json": {
    "/properties/managers/maxItems": "page"
+  },
+  "contracts/api/org-pr-intents.response.json": {
+   "/properties/intents/maxItems": "page",
+   "/properties/intents/items/properties/number/maximum": "integer"
   },
   "contracts/audit/pr.merge_request.json": {
    "/properties/attempts/maximum": "retry"

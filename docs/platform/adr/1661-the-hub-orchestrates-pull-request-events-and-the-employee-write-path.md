@@ -252,6 +252,11 @@ The second review of this ADR's first pull request found seven defects, and the 
 - A merge is never written by this job: a merge request goes to the single merge executor of ADR-1660 (step 4).
 - Every statement of the live job, of the assessor's facts and of the handoff's workgroup is measured within 100 ms on every call over 100,000 older intents and their runs (`tests/platform/hub/prflow/test_live_timing.py`).
 
+## Addendum: the Agent shows the shadow (pull request #1754)
+
+- The Agent shows the shadow read-only through the Agent API: `GET /v1/orgs/{org}/pr-intents` (`org:member`, behind `hub_pr_orchestration`, `agent_hub.prflow.view`) answers an organization's newest 200 recorded intents with their runs' outcomes, counts per kind and mode, and `cut`, as codes only (KONZEPT E-67).
+- It reads with one statement along the index `core_pull_intent_org_recorded` (hub migration `20261219082502_core_pull_intent_org_recorded`), measured within 100 ms on every call (`tests/platform/hub/merging/test_pr_intents_timing.py`, hub-call inventory M57).
+
 ## Consequences
 
 - No GitHub command, label or bot comment starts or permits anything in a migrated repository; the hub alone decides from validated facts.

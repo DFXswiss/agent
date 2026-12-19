@@ -4194,6 +4194,14 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - Auth, right: browser, `org:admin`
   - Answer: `{repos}` the whole list → the answer of `GET`; more than 50 entries `400 request_invalid` (the request's shape); an entry that is no `owner/name` or names a repository an earlier one names (any case) `400 params_invalid` at its pointer `/repos/<index>`; an unchanged list writes nothing; audit `org.pull_overview` (`before_count`, `count`).
   - A change of the core organization's list writes the reader's list in the same transaction (ADR-1516 section 2); every change sends the frame `pulls` of the organization after the commit.
+- Method and path: `GET /v1/orgs/{org}/pr-intents` **(ADR-1661, only while the switch `hub_pr_orchestration` is on)**
+  - Auth, right: browser, `org:member`; a non-member or an unknown organization `404 not_found`
+  - Answer: `{intents:[{id, repo, number, head_sha, kind, mode, detail, recorded_at, outcome}], summary:{kinds, modes}, cut}` (read resource `org.pr_intents`)
+  - The organization's newest 200 intents of the hub's pull request orchestration (`hub.core_pull_intent`, `agent_hub.prflow.view`), newest first; `cut` is true when older ones were left out (they stay, E-66).
+  - `repo` is `owner/name` (null while the hub holds no name for the row), `detail` only the planner's codes (`cycle`, `description`, `needs_person`, `reason`, `route`), never a text (KONZEPT E-67).
+  - `outcome` is the outcome of the intent's run (`hub.core_pull_intent_run`): `done`, `stale`, `failed` or `refused:<code>`, `claimed` while the run has only its claim, null for an intent that never ran (every `shadow` one).
+  - `summary` counts the listed intents per kind and per mode.
+  - One statement after the right's check, along the index `core_pull_intent_org_recorded` (hub-call inventory [M57](../hub-call-inventory.md#m57)).
 
 ## 5. Browser live channel
 

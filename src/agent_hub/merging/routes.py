@@ -10,6 +10,9 @@
 - `GET /v1/orgs/{org}/merge-managers` (`org:member`), `POST /v1/orgs/{org}/merge-managers` and
   `POST /v1/orgs/{org}/merge-managers/{manager}/end` (`org:admin`, never a session): `managers` (owner decision of
   2026-12-18: a dedicated right to set grants and freeze merges).
+- `GET /v1/orgs/{org}/pr-intents` (`org:member`, feature `hub_pr_orchestration`, ADR-1661): the read-only view of the
+  intents the hub's pull request orchestration recorded and their runs (`agent_hub.prflow.view`). It is served here
+  because `agent_hub/prflow/routes.py` is the release chain the planner imports, not a router.
 
 An agent that acts as a session (`modes.choice.session_agent`) is refused `403 mode_needs_instruction` on every write;
 the user's hosted orchestrator acts for its user (ADR-1528). Every route reads and writes the hub's own tables only.
@@ -23,12 +26,13 @@ from uuid import UUID
 
 from agent_hub.auth.keys import Principal
 from agent_hub.crypto.encoding import parse_time
-from agent_hub.features import MERGE_REQUESTS
+from agent_hub.features import HUB_PR_ORCHESTRATION, MERGE_REQUESTS
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.merging import freeze, grants, managers, requests
 from agent_hub.merging.models import FreezeRequest, GrantRequest, ManagerRequest, MergeRequestBody
 from agent_hub.modes.choice import session_agent
+from agent_hub.prflow import view
 from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
@@ -36,6 +40,7 @@ GRANTS = "/v1/workgroups/{wg}/merge-grants"
 REQUESTS = "/v1/workgroups/{wg}/merge-requests"
 FREEZE = "/v1/orgs/{org}/merge-freeze"
 MANAGERS = "/v1/orgs/{org}/merge-managers"
+INTENTS = "/v1/orgs/{org}/pr-intents"
 
 
 def _grants(context: HubContext, user: UUID, wg: UUID) -> dict[str, Any]:
@@ -203,3 +208,13 @@ async def post_merge_manager_end(
     context: Context, principal: CurrentPrincipal, org: str, manager: str
 ) -> dict[str, Any]:
     return await asyncio.to_thread(_end_manager, context, principal, path_id(org), path_id(manager))
+
+
+def _intents(context: HubContext, user: UUID, org: UUID) -> dict[str, Any]:
+    with context.pool.connection() as connection:
+        return view.list_intents(connection, user, org)
+
+
+@router.get(INTENTS, auth="browser", right="org:member", read_resource="org.pr_intents", feature=HUB_PR_ORCHESTRATION)
+async def get_pr_intents(context: Context, principal: CurrentPrincipal, org: str) -> dict[str, Any]:
+    return await asyncio.to_thread(_intents, context, cast(UUID, principal.principal_id), path_id(org))
