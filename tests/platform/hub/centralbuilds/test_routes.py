@@ -88,6 +88,39 @@ def test_the_device_reports_its_build(desk: Desk, executor: Actor) -> None:
     assert desk.client(executor).post(REPORTS, json={"build_id": build, "outcome": "started"}).status_code == 404
 
 
+def test_the_device_reports_a_refused_vm_with_its_placement(desk: Desk, executor: Actor) -> None:
+    """ADR-1774 section 1.4 through the route: `refused` only with the placement and the placement only with `refused`;
+    the order offers it (`replace_refused`), a refusal of another placement or a duplicate changes nothing."""
+    runner: Actor = desk.fleet.platform_device()[0]
+    features(desk, runner, store.DEVICE_FEATURE)
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        _fixed_task(connection)
+    build = _waiting(desk, executor, state=loop.BUILDING, device=runner.id)
+    client = desk.client(runner)
+    [order] = client.get("/v1/device/state").json()["central_builds"]
+    assert (order["placement"], order[store.REPLACES]) == (1, True)
+    for body in (
+        {"build_id": build, "outcome": "failed", "reason": "refused"},  # without its placement
+        {"build_id": build, "outcome": "failed", "reason": "error", "placement": 1},  # a placement without refused
+        {"build_id": build, "outcome": "failed", "reason": "refused", "placement": 0},
+        {"build_id": build, "outcome": "failed", "reason": "refused", "placement": 5},
+        {"build_id": build, "outcome": "failed", "reason": "refused", "placement": "1"},
+    ):
+        assert client.post(REPORTS, json=body).status_code == 400, body
+    stale = {"build_id": build, "outcome": "failed", "reason": "refused", "placement": 2}
+    assert client.post(REPORTS, json=stale).json() == {"state": "building"}  # another placement: nothing
+    refused = {**stale, "placement": 1}
+    assert client.post(REPORTS, json=refused).json() == {"state": "placing"}
+    assert client.post(REPORTS, json=refused).json() == {"state": "placing"}  # sent again after a lost answer
+    # the refusing device is ordered nothing any more: it forgets the placement (`central_build._forget`)
+    assert client.get("/v1/device/state").json().get("central_builds", []) == []
+    with desk.hub.pool.connection() as connection:
+        rows = connection.execute(
+            "SELECT state, reason, device_id::text FROM hub.central_build WHERE id = %s ORDER BY seq", (build,)
+        ).fetchall()
+    assert [tuple(row) for row in rows] == [("building", None, runner.id), ("placing", "refused", runner.id)]
+
+
 class App:
     """The read-only App of the job: the head of a branch, or GitHub's refusal."""
 

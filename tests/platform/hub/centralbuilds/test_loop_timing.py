@@ -12,7 +12,9 @@ pass at the hub's connection pool from the first statement to the commit (`time.
 
 - `new heads`: every rule read a new head, so each gets a new build that goes to `judge` at once (the heaviest pass,
   `CHANGED` rules at a time, as many as change in one minute at the most in production's handful of rules);
-- `steady`: the same heads again, nothing to write (the pass of nearly every minute).
+- `steady`: the same heads again, nothing to write (the pass of nearly every minute);
+- `refused`: `CHANGED` builds placing again after their device refused the VM (ADR-1774 section 1.4), which every
+  pass reads in one statement (`store.still_refused`) and tries to place on another device while none can take them.
 
 The bound is asserted for every single pass; the figures are printed (`pytest -s`). Marked `timing`.
 """
@@ -120,6 +122,36 @@ def _pass(desk: Desk, heads: dict[str, store.Read]) -> tuple[float, int]:
     return time.perf_counter() - begun, changes.rows
 
 
+REFUSED_ROW = """
+INSERT INTO hub.central_build (id, seq, rule_id, version, label, image, head, state, reason, executor_id, device_id,
+  placements, retries, size, sha256, digest, tag, at)
+SELECT id, seq + 1, rule_id, version, label, image, head, 'placing', 'refused', %(executor)s, %(device)s, 1, 0,
+  NULL, NULL, NULL, NULL, now()
+FROM hub.central_build WHERE rule_id = %(rule)s ORDER BY n DESC LIMIT 1
+"""
+
+
+MAIN_SESSION = """
+INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth, state, created_at)
+VALUES (%(session)s, %(task)s, %(task)s, %(task)s, %(task)s, NULL, NULL, 0, 'stopped', now())
+"""
+
+
+def _refused(desk: Desk, executor: Actor, rules: list[str]) -> None:
+    """ADR-1774 section 1.4: the newest build of each of `rules` placing again after its device refused the VM - the
+    device online and reported before the refusal, so every pass reads the refusals (`store.still_refused`) and asks for
+    another device. The fixed task has a main session (no `no_owner`) but its workgroup no device, so the builds stay
+    placing in every measured pass: the steady cost of a VM that waits visibly for another device."""
+    device: Actor = desk.fleet.platform_device()[0]
+    features(desk, device, store.DEVICE_FEATURE)
+    online(desk, device, ago=30)
+    with desk.hub.pool.connection() as connection:
+        connection.autocommit = True
+        connection.execute(MAIN_SESSION, {"session": "01a27e33-0000-7000-8000-0000000000e5", "task": TASK_ID})
+        for rule in rules:
+            connection.execute(REFUSED_ROW, {"executor": executor.id, "device": device.id, "rule": rule})
+
+
 def _figures(name: str, seconds: list[float], rows: int) -> None:
     ordered = sorted(seconds)
     print(
@@ -149,7 +181,14 @@ def test_every_pass_of_the_build_loop_holds_the_bound(desk: Desk, migrated_db: H
         new_seconds.append(seconds)
         written += rows
     steady = [_pass(desk, heads)[0] for _ in range(RUNS)]
+    _refused(desk, executor, rules[:CHANGED])
+    refused = []  # every pass after the refusals is measured, the first one too
+    for _ in range(RUNS):
+        seconds, rows = _pass(desk, heads)
+        assert rows == 0  # they wait visibly: nothing is ended, nothing placed on the refusing device
+        refused.append(seconds)
     _figures(f"new heads ({CHANGED} rules)", new_seconds, written)
     _figures("steady", steady, 0)
-    over = [f"{value * 1000:.1f} ms" for value in new_seconds + steady if value > BOUND_S]
+    _figures(f"refused ({CHANGED} builds placing)", refused, 0)
+    over = [f"{value * 1000:.1f} ms" for value in new_seconds + steady + refused if value > BOUND_S]
     assert not over, f"passes over 100 ms: {over}"

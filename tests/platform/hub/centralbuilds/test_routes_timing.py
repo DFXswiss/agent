@@ -8,7 +8,9 @@ handful of rules), `hub.audit` with `AUDIT_ROWS` rows (every report that changes
 reads the chain's head); every `PUBLISHED_EVERY`-th build of every second rule is `published` with a digest and a
 revision tag (an external rule's, amendment of #1632). Then `RUNS` executor reports that move a build from `judge` to
 `fetch`, `RUNS` executor reports `published` of an external rule with its digest and revision tag (from `publish`, the
-row keeps both), and `RUNS` device reports (each one moves a build from `building` to `upload`) run, each request
+row keeps both), `RUNS` device reports (each one moves a build from `building` to `upload`) and `RUNS` refusals of a VM
+before it existed, each sent twice (the first moves a build from `building` back to `placing`, ADR-1774 section 1.4;
+the second, as after a lost answer, changes nothing) run, each request
 measured as ADR-1191 section 2 says, at the hub: from the request handed to the application (the outermost ASGI layer,
 `HubTime`) to the last byte of the answer handed to the transport. The bound is asserted for every single request; the
 figures are printed (`pytest -s`). The seeded tables are quieted before the first timed call
@@ -121,7 +123,7 @@ class HubTime:
         await self.app(scope, receive, timed_send)
 
 
-def _seed(desk: Desk, executor: Actor, device: Actor) -> tuple[list[str], list[str], list[str]]:
+def _seed(desk: Desk, executor: Actor, device: Actor) -> tuple[list[str], list[str], list[str], list[str]]:
     with desk.hub.pool.connection() as connection:
         connection.autocommit = True
         connection.execute(SEED_RULES, {"task": TASK_ID, "rules": RULES, "versions": VERSIONS})
@@ -134,12 +136,14 @@ def _seed(desk: Desk, executor: Actor, device: Actor) -> tuple[list[str], list[s
     judged: list[str] = []
     built: list[str] = []
     publishing: list[str] = []
+    refusing: list[str] = []
     with desk.hub.pool.connection() as connection, connection.transaction():
         for number in range(RUNS):
             for state, ids, variant in (
                 (loop.JUDGE, judged, "8"),
                 (loop.BUILDING, built, "9"),
                 (loop.PUBLISH, publishing, "a"),
+                (loop.BUILDING, refusing, "b"),  # ADR-1774 section 1.4: refused before its VM existed
             ):
                 build = loop.Build(
                     f"01a27e33-0000-7000-{variant}000-{number:012d}",
@@ -157,7 +161,7 @@ def _seed(desk: Desk, executor: Actor, device: Actor) -> tuple[list[str], list[s
                 ids.append(build.id)
                 if state == loop.PUBLISH:  # its rule is an external rule: only its `published` names a digest
                     connection.execute(SEED_EXTERNAL_RULE, {"id": build.rule_id, "label": f"measured-{number}"})
-    return judged, built, publishing
+    return judged, built, publishing, refusing
 
 
 def _figures(name: str, seconds: list[float]) -> None:
@@ -181,7 +185,7 @@ def test_the_reports_of_the_builds_hold_the_bound(
     online(desk, executor)
     device: Actor = desk.fleet.platform_device()[0]
     features(desk, device, store.DEVICE_FEATURE)
-    judged, built, publishing = _seed(desk, executor, device)
+    judged, built, publishing, refusing = _seed(desk, executor, device)
     quiet(migrated_db, *SEEDED)  # the seed's checkpoint and autovacuum before the first timed call
     stack = desk.hub.app.middleware_stack
     assert stack is not None
@@ -204,9 +208,14 @@ def test_the_reports_of_the_builds_hold_the_bound(
         body = {"build_id": build, "outcome": "built", "size": 9, "sha256": "c" * 64}
         answer = desk.client(device).post(REPORTS, json=body)
         assert answer.json() == {"state": "upload"}, answer.text
+    for build in refusing:  # the refusal, and the same report again after a lost answer (no row)
+        body = {"build_id": build, "outcome": "failed", "reason": "refused", "placement": 1}
+        for _ in range(2):
+            answer = desk.client(device).post(REPORTS, json=body)
+            assert answer.json() == {"state": "placing"}, answer.text
     for path in MEASURED:
         seconds = hub_time.seconds[path]
         _figures(f"POST {path}", seconds)
-        assert len(seconds) == (2 * RUNS if path == STEPS else RUNS)
+        assert len(seconds) == 2 * RUNS if path == STEPS else 3 * RUNS
         over = [f"{value * 1000:.1f} ms" for value in seconds if value > BOUND_S]
         assert not over, f"POST {path}: {len(over)} requests over 100 ms: {over}"

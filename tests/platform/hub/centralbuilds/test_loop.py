@@ -142,6 +142,67 @@ def test_a_lost_build_is_placed_again_at_most_four_times() -> None:
     assert (ended.state, ended.reason) == (loop.ERROR, loop.LOST)
 
 
+OTHER_DEVICE = "01a27e33-0000-7000-8000-0000000000f3"
+
+
+def test_a_refused_vm_is_placed_again_on_another_device_at_most_four_times() -> None:
+    """ADR-1774 section 1.4: the device refused the VM before it existed, so nothing ran - the build is `placing` again
+    with the refusing device kept for the next placement to leave out; after the fourth placement it ends `error`."""
+    current = loop.place(build(loop.PLACING, executor=EXECUTOR), DEVICE)
+    assert current is not None
+    devices = [DEVICE, OTHER_DEVICE]
+    for placement in range(1, loop.MAX_PLACEMENTS):
+        refused = loop.on_device(current, devices[0], "failed", reason=loop.REFUSED, placement=placement)
+        assert refused is not None
+        assert (refused.state, refused.reason, refused.device, refused.placements) == (
+            loop.PLACING,
+            loop.REFUSED,
+            devices[0],  # kept: the next placement leaves it out
+            placement,
+        )
+        assert loop.refused_by(refused) == devices[0]
+        assert refused.step is None  # the executor orders nothing new while it is placed again
+        devices.reverse()
+        placed = loop.place(refused, devices[0])  # A -> B -> A ... (`store.still_refused` decides who is eligible)
+        assert placed is not None
+        assert (placed.state, placed.device, placed.reason, loop.refused_by(placed)) == (
+            loop.BUILDING,
+            devices[0],
+            None,
+            None,
+        )
+        current = placed
+    last = loop.on_device(current, devices[0], "failed", reason=loop.REFUSED, placement=loop.MAX_PLACEMENTS)
+    assert last is not None
+    assert (last.state, last.reason) == (loop.ERROR, loop.REFUSED)
+    assert not loop.on_head(RULE, HEAD, None, last, "new")  # judged again only on a new head, like `lost`
+
+
+def test_a_refusal_of_another_placement_or_without_one_changes_nothing() -> None:
+    """A stale, duplicate or late refusal (a lost answer sent again) never moves the current placement."""
+    placed = build(loop.BUILDING, executor=EXECUTOR, device=DEVICE, placements=2)
+    for placement in (None, 1, 3):
+        assert loop.on_device(placed, DEVICE, "failed", reason=loop.REFUSED, placement=placement) is None
+    assert loop.on_device(placed, OTHER_DEVICE, "failed", reason=loop.REFUSED, placement=2) is None  # another device
+    refused = loop.on_device(placed, DEVICE, "failed", reason=loop.REFUSED, placement=2)
+    assert refused is not None
+    assert loop.on_device(refused, DEVICE, "failed", reason=loop.REFUSED, placement=2) is None  # the duplicate
+    uploading = build(loop.UPLOAD, executor=EXECUTOR, device=DEVICE, placements=2, size=7, sha256="c" * 64)
+    assert loop.on_device(uploading, DEVICE, "failed", reason=loop.REFUSED, placement=2) is None  # it built already
+
+
+@pytest.mark.parametrize("reason", ["exit", "timeout", "oversized", "error"])
+def test_every_other_failure_still_ends_the_build(reason: str) -> None:
+    """A real command failure, the limits and every `error` (credit, rights, a lost VM, an ambiguous end) stay final:
+    no retry, whatever placement they name."""
+    placed = build(loop.BUILDING, executor=EXECUTOR, device=DEVICE, placements=1)
+    for placement in (None, 1):
+        ended = loop.on_device(placed, DEVICE, "failed", reason=reason, placement=placement)
+        assert ended is not None
+        assert (ended.state, ended.reason) == (loop.FAILED, reason)
+    assert loop.refused_by(build(loop.PLACING, device=DEVICE, reason=loop.LOST)) is None
+
+
 def test_a_lost_executor_ends_every_running_build() -> None:
     for state in loop.RUNNING:
         ended = loop.on_executor_lost(build(state, executor=EXECUTOR))
