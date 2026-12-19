@@ -178,7 +178,8 @@ D-1 was left open by that mandate (it touches a secret); the owner decided it on
   Checks write, commit statuses write and actions write (P10, P11a) are not part of it and still wait for the owner.
   Merge, ready marking and gate dispatch need a GitHub credential that can write, and so do check runs and commit statuses: the approval gate writes the check run `agent/approval`, and the CI controller writes statuses and check runs and dispatches the gate (`src/agent_runner/ci/github.py` lines 22, 79 and 83).
   P6, P10 and P11a need it; P10 and P11a wait for the owner's decision on their permissions, and no code, App or key is built for them until then.
-  Recommendation: a second GitHub App held only by the hub, beside the read-only App of ADR-1137, as a further exception to [E-62](../KONZEPT.md#e-62) and KM-36.
+  Superseded by the owner's decision of 2026-12-19 (one App of DFX Agent through the hub's shared credential provider, no second App); kept as the record of 2026-12-15.
+  Recommendation of 2026-12-15: a second GitHub App held only by the hub, beside the read-only App of ADR-1137, as a further exception to [E-62](../KONZEPT.md#e-62) and KM-36.
   It would have exactly the write permissions needed: contents and pull requests write for the merge and the ready marking, actions write for the gate dispatch, checks write and commit statuses write.
   Its key would live in the hub's service environment like the key of the reader App, and creating and installing it would be an operator step.
 - **D-2 Repositories that are not core repositories.**
