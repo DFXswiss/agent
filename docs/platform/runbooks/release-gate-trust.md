@@ -11,6 +11,7 @@ This runbook names the files and how an operator sets and changes them; it chang
 - The hub does not check the directory at start; the job `release.trust` reads it every 30 seconds into memory, and a request never reads it.
 - The hub has no default path: it never reads a directory the setting does not name.
 - `AGENT_HUB_RELEASE_TRUST_FIXTURE=1` is for a test hub only (the browser regression of the release gate): the directory and files its test wrote into a temporary directory are then owned by the hub process's own user instead of `root`; every other check stays, and the production hub refuses to start with it.
+- The web suite's test hub gets both settings only from `scripts/hub_test_server.py --release-trust-fixture-dir <absolute directory>`, an existing directory made for that run; it never passes an inherited `AGENT_HUB_*` variable on.
 
 ## The files
 
