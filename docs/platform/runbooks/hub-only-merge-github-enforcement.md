@@ -10,7 +10,8 @@ The internal repository stays outside hub-only merges: it works with direct push
 This public text names the private repositories only by their role.
 It builds on [ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) (D-1, the hub's write credential) and [ADR-1433](../adr/1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) (merging is the hub's work).
 It also builds on [ADR-1660](../adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) (the merge executor) and [ADR-1688](../adr/1688-the-merge-executor-decides-with-the-merge-assessment.md) (the release gate as a fact of the hub).
-It changes none of their decisions; ADR-1658 and ADR-1661 carry a dated note that people keep their GitHub roles.
+It changes none of their decisions, except where the owner's decision of 2026-12-19 settles ADR-1316 D-1 and drops the separate merge App of ADR-1660 section 7; those ADRs carry a dated note of it (section "Coordination").
+ADR-1658 and ADR-1661 also carry a dated note that people keep their GitHub roles.
 
 ## The read-only inventory
 
