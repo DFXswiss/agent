@@ -41,17 +41,24 @@ async function saveLanguage(page: Page, locale: string): Promise<void> {
 }
 
 // the Review 2 defect of #1622: on a phone the collection select shrank beside its name and cut the chosen collection;
-// it keeps its content width and wraps below the name instead, in both languages, on a phone and on the desktop
+// it keeps its content width and wraps below the name instead, in both languages, on a phone and on the desktop.
+// `volume.page` is read after every `open`: a frozen tab is replaced there (`fixtures.ts`).
 test('the vault collection select shows the chosen collection in full', async ({ volume }) => {
-  const page = volume.page;
-  const own = page.viewportSize();
+  const own = volume.page.viewportSize();
   await volume.open('/settings/preferences');
-  const before = await page.getByTestId('settings.language.select').inputValue({ timeout: 60_000 });
+  const before = await volume.page.getByTestId('settings.language.select').inputValue({ timeout: 60_000 });
+  // the worker's later views keep their viewport and language
+  const restore = async () => {
+    if (own) await volume.page.setViewportSize(own);
+    await volume.open('/settings/preferences');
+    await saveLanguage(volume.page, before);
+  };
   try {
     for (const locale of ['de', 'en']) {
       await volume.open('/settings/preferences');
-      await saveLanguage(page, locale);
+      await saveLanguage(volume.page, locale);
       await volume.open('/settings/connections');
+      const page = volume.page;
       const select = page.getByTestId('vault.collection');
       await select.waitFor({ timeout: 60_000 });
       expect(await page.evaluate(() => document.documentElement.lang)).toBe(locale);
@@ -62,12 +69,11 @@ test('the vault collection select shows the chosen collection in full', async ({
         expect(shown, `${locale} at ${size.width} px: "${text}" needs ${needed} px`).toBeGreaterThanOrEqual(needed);
       }
     }
-  } finally {
-    // the worker's later views keep their viewport and language
-    if (own) await page.setViewportSize(own);
-    await volume
-      .open('/settings/preferences')
-      .then(() => saveLanguage(page, before))
-      .catch(() => undefined);
+  } catch (error) {
+    // the test's own failure is the one reported; the restore is tried as far as it goes
+    await restore().catch(() => undefined);
+    throw error;
   }
+  // after a pass a restore that fails fails the test: the later views would run in another language
+  await restore();
 });
