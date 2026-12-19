@@ -1180,6 +1180,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("reason_detail", J),  # 20261215194512_auto_merge_read_reasons (ADR-1316 P5)
         ("head_sha", T),  # 20261215213012_core_pull_facts (ADR-1316 P5): the head of the hub's own facts
         ("class_reason", T),  # 20261216021500_auto_merge_class_reason
+        ("handed", U),  # 20261219082642_auto_merge_handed (ADR-1660 section 3)
     ],
     # the merge orders of a person (ADR-1433, migration 20261216200512_auto_merge_orders): ended, never deleted
     "auto_merge_order": [

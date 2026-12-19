@@ -38,6 +38,7 @@ from agent_hub.clock import Clock, system_clock
 from agent_hub.config import HubConfig
 from agent_hub.db.pool import GENERAL_POOL_MAX, open_pool
 from agent_hub.events import store as event_store
+from agent_hub.features import MERGE_CRITERIA_HUB, MERGE_EXECUTOR
 from agent_hub.http import handlers, timing
 from agent_hub.http.context import HubContext
 from agent_hub.http.headers import SecurityHeaders
@@ -47,6 +48,8 @@ from agent_hub.http.readlog import READ_WINDOW_SECONDS, ReadLog
 from agent_hub.http.routing import HubRouter, route_spec, served_routes
 from agent_hub.jobs import Job, JobRunner, check_jobs
 from agent_hub.mergepolicy import engine as merge_engine
+from agent_hub.merging import jobs as merging_jobs
+from agent_hub.merging import policy as merging_policy
 from agent_hub.notifications import kinds as notification_kinds
 from agent_hub.notifications import preferences
 from agent_hub.orgs import logs as org_logs
@@ -138,6 +141,29 @@ def attributed_lifespan(
     return lifespan
 
 
+def _merging_started(context: Any, config: HubConfig, *, run_jobs: bool) -> bool:
+    """The merge pieces at the hub's start: the executor's job decides with the merge assessment while its switch is on
+    (ADR-1688), and auto-merge hands its orders to the executor in every process alike (ADR-1660 section 3); whether
+    the assessor was put in place."""
+    features = config.features
+    merging_policy.set_hand_over(
+        features.enabled(MERGE_EXECUTOR)
+        and features.enabled(MERGE_CRITERIA_HUB)
+        # the shared credential provider of the one App of DFX Agent, the writer's only way to a token
+        and merging_jobs.tokens_of(context) is not None
+        # without the workgroups' own constraints kept the executor refuses every request (ADR-1316 D-7): the device
+        # keeps carrying auto-merge out instead
+        and merge_engine.keeps_criteria()
+    )
+    return run_jobs and merge_engine.install(context)
+
+
+def _merging_stopped(*, installed: bool) -> None:
+    if installed:
+        merge_engine.uninstall()
+    merging_policy.set_hand_over(False)
+
+
 def create_app(
     config: HubConfig,
     *,
@@ -195,8 +221,7 @@ def create_app(
         app.state.stream = stream
         await read_log.start()
         await stream.start()
-        # the merge executor's job decides with the merge assessment while its switch is on (ADR-1688)
-        installed = run_jobs and merge_engine.install(context)
+        installed = _merging_started(context, config, run_jobs=run_jobs)
         if run_jobs:
             runner.start()
         if freeze_heap:
@@ -206,8 +231,7 @@ def create_app(
         finally:
             await stream.stop()
             await runner.stop()
-            if installed:
-                merge_engine.uninstall()
+            _merging_stopped(installed=installed)
             await read_log.stop()
             if own_pool:
                 await asyncio.to_thread(active.close)

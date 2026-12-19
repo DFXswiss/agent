@@ -4552,6 +4552,8 @@ person's setting) the hub sends `attempt` null with the attempt's ID in `pending
 while the workgroup holds it): the device carries nothing out and reads nothing, reports the outcome it stored for that
 ID, and writes an ID it has no row for as `outdated` (it never began it; the row keeps a later order of the ID from
 being carried out) and reports that; an item without it is read and reported exactly as before.
+A link whose attempt the hub's merge executor carries out (ADR-1660 section 3) comes with `attempt` null and no
+`pending_attempt`: the device carries nothing out and reports no outcome for it; the hub takes the executor's.
 A link the device
 cannot open (no record of its session, no key of its epoch) is reported `checking`; with an `auto_merge` in its form it
 carries nothing out and reads nothing, and the attempt it names (`attempt` or `pending_attempt`) is reported like a
