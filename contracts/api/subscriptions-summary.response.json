@@ -33,7 +33,7 @@
       "additionalProperties": false
     },
     "course": {
-      "description": "SUB-COURSE (ADR-091 section 3c as amended 2026-12-19): the status of the course of the range asked for (`range`, or the range an older client's span names), once for both variants: `as_of` the hub's time the stored course was computed at (null: none stored yet - the hub computes it outside the request, and the `history` of each variant is null until then), `current` whether it is the course of the window that holds the hub's now and of the rows of this answer (false: the read asked the hub for a new one, which a later read gives); null without a course asked for; an older hub sends none",
+      "description": "SUB-COURSE (ADR-091 section 3c as amended 2026-12-19): the status of the course of the range asked for (`range`, or the range an older client's span names), once for both variants: `as_of` the hub's time the stored course was computed at (null: none stored yet - the hub computes it outside the request, and the `history` of each variant is null until then), `current` whether it is the course of the window that holds the hub's now and of the rows of this answer (false: the read asked the hub for a new one, which a later read gives; without a newer reading a course stays current up to the end of the step that holds now), `failed` whether the computation of a newer one failed since (the hub tries again after a wait); null without a course asked for; an older hub sends none",
       "anyOf": [
         {
           "type": "object",
@@ -54,12 +54,17 @@
             },
             "current": {
               "type": "boolean"
+            },
+            "failed": {
+              "description": "the computation of a newer course failed since the last one was stored; the hub tries again after a wait that grows with each failure",
+              "type": "boolean"
             }
           },
           "required": [
             "range",
             "as_of",
-            "current"
+            "current",
+            "failed"
           ],
           "additionalProperties": false
         },

@@ -231,12 +231,12 @@ def test_the_summary_of_the_fixed_readings_is_the_shared_fixture(keys: Keys) -> 
     _operator(keys, writer.id)
     # the first read has no stored course yet: it asks the job for it and says so
     first = _summary(writer, **query).json()
-    assert first["course"] == {"range": "1h", "as_of": None, "current": False}
+    assert first["course"] == {"range": "1h", "as_of": None, "current": False, "failed": False}
     assert (first["general"]["history"], first["fable"]["history"]) == (None, None)
     response = _with_course(keys, writer, **query)
     answer = response.json()
     assert answer["at"] == format_time(keys.hub.clock())
-    assert answer["course"] == {"range": "1h", "as_of": answer["at"], "current": True}
+    assert answer["course"] == {"range": "1h", "as_of": answer["at"], "current": True, "failed": False}
     general = answer["general"]
     by_key = {item["key"]: item for item in general["subscriptions"]}
     # the records in the hub's order, then the token file that is no record (Seat-A is the record named seat-a)

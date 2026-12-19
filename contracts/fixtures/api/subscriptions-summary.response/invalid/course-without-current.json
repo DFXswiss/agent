@@ -2,7 +2,8 @@
   "at": "2026-12-02T12:07:00.000Z",
   "course": {
     "range": "24h",
-    "as_of": null
+    "as_of": null,
+    "failed": false
   },
   "general": null,
   "fable": null

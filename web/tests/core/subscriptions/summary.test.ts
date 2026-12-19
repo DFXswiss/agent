@@ -140,22 +140,23 @@ describe('the query', () => {
 
   it('reads the status of the stored course, and none from an older hub or a malformed one (SUB-COURSE)', () => {
     const base = answer(NOW, variant(NOW, [])) as Record<string, unknown>;
-    expect(parseSummary({ ...base, course: { range: '24h', as_of: iso(NOW), current: true } }).course).toEqual({
+    const stored = { range: '24h', as_of: iso(NOW), current: true, failed: false };
+    expect(parseSummary({ ...base, course: stored }).course).toEqual({
       range: '24h',
       asOf: NOW,
       current: true,
+      failed: false,
     });
-    expect(parseSummary({ ...base, course: { range: '1h', as_of: null, current: false } }).course).toEqual({
-      range: '1h',
-      asOf: null,
-      current: false,
-    });
+    expect(
+      parseSummary({ ...base, course: { range: '1h', as_of: null, current: false, failed: true } }).course,
+    ).toEqual({ range: '1h', asOf: null, current: false, failed: true });
     for (const course of [
       undefined,
       null,
-      { range: '1h', as_of: 'yesterday', current: true },
-      { range: '1h', as_of: null, current: 'no' },
-      { range: 1, as_of: null, current: false },
+      { ...stored, as_of: 'yesterday' },
+      { ...stored, current: 'no' },
+      { ...stored, range: 1 },
+      { range: '24h', as_of: null, current: false },
     ])
       expect(parseSummary({ ...base, course }).course).toBeNull();
   });

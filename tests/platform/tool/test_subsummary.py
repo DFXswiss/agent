@@ -273,16 +273,18 @@ def test_a_course_the_hub_has_not_stored_yet_has_no_lines_and_says_so(tool: Tool
     seed(hub, account)
     state_of(hub).summary = {
         **ANSWER,
-        "course": {"range": "24h", "as_of": None, "current": False},
+        "course": {"range": "24h", "as_of": None, "current": False, "failed": True},
         "general": {**ANSWER["general"], "history": None},
     }
     code, found = tool.run("subscriptions", "history")
     assert code == 0, found
-    assert (found["since"], found["until"], found["as_of"], found["current"], found["lines"]) == (
+    # its computation failed: the hub says so, and the tool too
+    assert (found["since"], found["until"], found["as_of"], found["current"], found["failed"], found["lines"]) == (
         None,
         None,
         None,
         False,
+        True,
         [],
     )
     for broken in (
@@ -303,7 +305,11 @@ def test_the_course_and_its_preview_are_the_hubs(tool: Tool, hub: HubFake, accou
     # the range of the page (24 hours in 5-minute steps): the hub's stored course of it, with its time and status
     assert query["range"] == "24h"
     assert not {"since", "until", "step"} & set(query)
-    assert (found["as_of"], found["current"]) == (ANSWER["course"]["as_of"], ANSWER["course"]["current"])
+    assert (found["as_of"], found["current"], found["failed"]) == (
+        ANSWER["course"]["as_of"],
+        ANSWER["course"]["current"],
+        False,
+    )
     course = ANSWER["general"]["history"]
     # the steps of the range, without the lead step the page draws cut at its left end
     assert (found["since"], found["until"], found["step"]) == (course["x"][1], course["until"], 300)

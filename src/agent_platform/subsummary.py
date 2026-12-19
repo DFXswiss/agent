@@ -39,9 +39,10 @@ tool's.
 - `subscriptions history [--range 1h|5h|24h|7d|30d|90d] [--fable] [--preview]`: the course of "net x% free" per category
   and provider (the chart of the page, ADR-091 section 3c) in the steps of the web (1, 5, 24 h in 5 min, 7 days in 30
   min, 30 days in 2 h, 90 days in 6 h; the window ends with the step that held the hub's time of the course), `null`
-  for a step without a measurement: the course the hub stored for the range, with its time `as_of` and whether it is
-  `current` (since 2026-12-19 the hub computes it outside the request, ADR-091 section 3c; the first read of a range
-  asks for it, so its `lines` are empty until the hub stored it); with `--preview` also the next 7 days without further
+  for a step without a measurement: the course the hub stored for the range, with its time `as_of`, whether it is
+  `current` and whether the computation of a newer one `failed` (since 2026-12-19 the hub computes it outside the
+  request, ADR-091 section 3c; the first read of a range asks for it, so its `lines` are empty until the hub stored
+  it); with `--preview` also the next 7 days without further
   use and when each line is 50, 75 and 100 % free
   (ADR-091 section 3d), with the subscriptions that do not recover without an action per reason (`held`, named as
   `not_recovering` of `summary` names them; in `summary` each category's `not_recovering` and the end of its line).
@@ -513,6 +514,7 @@ def history(account: Account, range_id: str, fable: bool, ahead: bool) -> dict[s
         "step": step,
         "as_of": status.get("as_of"),
         "current": status.get("current") is True,
+        "failed": status.get("failed") is True,
         "fable": fable,
         "lines": [],
     }

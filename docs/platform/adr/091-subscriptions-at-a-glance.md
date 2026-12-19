@@ -345,7 +345,9 @@ subscriptions of the operator, records measured by the central executor, and end
      A read whose course is missing or not current asks the job for it (`hub.subscription_course_ask`, with the keys of the names that read sent, §3e, kept only until the job handled the ask), so a later read gives the new one; the page reads it again after 15 seconds while it waits and says that the course is being computed, and below the chart names the time of the course it shows.
      The job computes in the hub's process and leaves the interpreter to the requests now and then (`agent_hub.subscriptions.jobs.Pace`).
      For the same rows, samples and time the stored course is the course the request computed before (a test compares both for every range).
-     What changes: the course is that of the job's time, at most one job pass and one read old while it is current; the point of the step that holds now is the figure of that time, not of the answer's.
+     What changes: the course is that of the job's time (`as_of`), and the point of the step that holds now is the figure of that time, not of the answer's.
+     A course counts as current while its window holds now and no row of the answer got a newer reading since, so without new readings up to the end of that step (5 minutes for 1, 5 and 24 hours, 30 minutes for 7 days, 2 hours for 30 days, 6 hours for 90 days); a reset or release in that time shows in the list's figures at once and in the course from its next computation.
+     When a computation fails the answer says so (`failed`), the page names it, and the job tries again after a wait of a minute that doubles with each failure, at most an hour.
      "No figure is stored" above now holds for the samples: the stored course is derived from them and computed again, so a change of the rule applies to every course at its next computation.
      The preview (§3d), the list and every other figure stay computed at the request.
      3d.

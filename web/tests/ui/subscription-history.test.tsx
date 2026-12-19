@@ -618,10 +618,11 @@ describe('the stored course (SUB-COURSE)', () => {
     const t = await world();
     const served = t.client.routes.get(SUMMARY)!;
     // the hub's status of the course of the range: none stored yet, then a stored one not current, then a current one
-    let status: { range: string; as_of: string | null; current: boolean } = {
+    let status: { range: string; as_of: string | null; current: boolean; failed: boolean } = {
       range: '24h',
       as_of: null,
       current: false,
+      failed: false,
     };
     const withoutCourse = (found: unknown) => (found === null ? null : { ...(found as object), history: null });
     t.client.on(SUMMARY, async (body, target) => {
@@ -638,7 +639,7 @@ describe('the stored course (SUB-COURSE)', () => {
     expect(within(section_).queryByTestId('uplot')).toBeNull();
     // read again after `COURSE_WAIT_MS`, not only with the next minute
     const reads = t.client.of(SUMMARY).length;
-    status = { range: '24h', as_of: iso(NOW - 60_000), current: false };
+    status = { range: '24h', as_of: iso(NOW - 60_000), current: false, failed: false };
     await act(async () => {
       await vi.advanceTimersByTimeAsync(COURSE_WAIT_MS);
     });
@@ -647,7 +648,7 @@ describe('the stored course (SUB-COURSE)', () => {
     expect(within(section_).getByTestId('uplot')).toBeVisible();
     expect(asOf).toHaveAttribute('data-current', 'false');
     expect(asOf).toHaveTextContent(/^Course as of .+ – a newer one is being computed$/);
-    status = { range: '24h', as_of: iso(NOW), current: true };
+    status = { range: '24h', as_of: iso(NOW), current: true, failed: false };
     await act(async () => {
       await vi.advanceTimersByTimeAsync(COURSE_WAIT_MS);
     });
@@ -661,5 +662,38 @@ describe('the stored course (SUB-COURSE)', () => {
       await vi.advanceTimersByTimeAsync(COURSE_WAIT_MS);
     });
     expect(t.client.of(SUMMARY)).toHaveLength(current);
+  });
+
+  it('says when the computation failed and leaves the next read to the minute of the page', async () => {
+    vi.useFakeTimers({ now: NOW, toFake: ['Date', 'setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+    const t = await world();
+    const served = t.client.routes.get(SUMMARY)!;
+    let status = { range: '24h', as_of: null as string | null, current: false, failed: true };
+    t.client.on(SUMMARY, async (body, target) => {
+      const found = (await served(body, target)) as Record<string, unknown>;
+      const without = (value: unknown) => (value === null ? null : { ...(value as object), history: null });
+      const stored = status.as_of === null ? { general: without(found.general), fable: without(found.fable) } : {};
+      return { ...found, ...stored, course: status };
+    });
+    page(t);
+    const section_ = await screen.findByTestId('subscriptions.history');
+    const failed = await within(section_).findByTestId('subscriptions.history.pending');
+    expect(failed).toHaveAttribute('data-failed', 'true');
+    expect(failed).toHaveTextContent('The course of this range could not be computed – the hub tries again shortly.');
+    // no early read while the hub waits after the failure
+    const reads = t.client.of(SUMMARY).length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(COURSE_WAIT_MS);
+    });
+    expect(t.client.of(SUMMARY)).toHaveLength(reads);
+    // an older stored course whose newer one failed: shown with its time and the failure
+    status = { range: '24h', as_of: iso(NOW - 3_600_000), current: false, failed: true };
+    fireEvent.click(screen.getByTestId('subscriptions.history.range.1h'));
+    fireEvent.click(screen.getByTestId('subscriptions.history.range.24h'));
+    const asOf = await within(section_).findByTestId('subscriptions.history.asof');
+    expect(asOf).toHaveAttribute('data-failed', 'true');
+    expect(asOf).toHaveTextContent(
+      /^Course as of .+ – a newer one could not be computed, the hub tries again shortly$/,
+    );
   });
 });

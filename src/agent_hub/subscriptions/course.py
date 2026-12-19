@@ -20,7 +20,11 @@ within 100 ms; longer work leaves the request path and its status is shown throu
 - `status(connection, user, range, names, rows, now)`: the stored course of the caller and range with whether it is
   current: its window is the one that holds now and its digest that of the rows of this read. A read whose course is
   missing or not current asks the job for it (`ASK`, the keys of the names it sent with it), unless an ask with the
-  same keys still waits; so a page that is read again while nothing changed writes nothing.
+  same keys still waits; so a page that is read again while nothing changed writes nothing. A course is current from
+  the read after its computation until a row of the read gets a newer reading or the step that holds now ends, so
+  without new readings up to one step (5 minutes for 1, 5 and 24 hours, 30 minutes for 7 days, 2 hours for 30 days,
+  6 hours for 90 days). `failed`: the computation of a newer course failed since the last one was stored (the job tries
+  again after a wait, `DUE`).
 - `due(connection, limit, now)`, `store(connection, ...)`, `failed(connection, ask, at)`: the asks the job has not
   handled since they were made (the ones that did not fail first, oldest first; one that failed waits `RETRY_SECONDS`,
   twice as long after each further failure, at most `RETRY_MAX_SECONDS`), the stored course with the ask marked handled
@@ -31,8 +35,8 @@ within 100 ms; longer work leaves the request path and its status is shown throu
   without a line (its tool refused an answer without a course).
 
 The answer gives the stored course as it is (`general` and `fable` are the charts `course_charts` gave at
-`computed_at`) and its status in `course {range, as_of, current}`: the page shows what the database holds, with its
-time, never a course of its own.
+`computed_at`) and its status in `course {range, as_of, current, failed}`: the page shows what the database holds, with
+its time, never a course of its own.
 """
 
 from __future__ import annotations
@@ -184,30 +188,43 @@ class Status:
     range: Range
     stored: Stored | None
     current: bool
+    failed: bool = False
+    """The computation of a newer course failed since the last course was stored; the job tries again after a wait
+    (`DUE`)."""
 
     def answer(self) -> dict[str, Any]:
-        """`course` of the answer: the range, the time of the stored course (null: none yet) and whether it is
-        current."""
+        """`course` of the answer: the range, the time of the stored course (null: none yet), whether it is current and
+        whether the computation of a newer one failed."""
         return {
             "range": self.range.id,
             "as_of": None if self.stored is None else format_time(self.stored.computed_at),
             "current": self.current,
+            "failed": self.failed,
         }
 
 
 READ = (
     "SELECT c.since, c.until, c.step, c.computed_at, c.rows_digest, c.general, c.fable, a.names, a.asked_at,"
-    " a.handled_at FROM (SELECT %(user)s::uuid AS user_id, %(range)s::text AS range_id) k"
+    " a.handled_at, a.failures FROM (SELECT %(user)s::uuid AS user_id, %(range)s::text AS range_id) k"
     " LEFT JOIN hub.subscription_course c ON c.user_id = k.user_id AND c.range_id = k.range_id"
     " LEFT JOIN hub.subscription_course_ask a ON a.user_id = k.user_id AND a.range_id = k.range_id"
 )
 """The stored course of a user and range and the newest ask for it, through both primary keys."""
+NO_FLUSH = "(SELECT pg_catalog.set_config('synchronous_commit', 'off', true) OFFSET 0) s"
+"""`synchronous_commit` off for the transaction of the statement only (as `agent_hub.http.nonces.INSERT`): its commit
+does not wait until PostgreSQL has flushed it to the disk (a commit of the route that waited for a flush took 284 ms on
+a work VM while the disk was busy). An ask and a stored course are passing and derived: a crash of the database within
+the next flush of the log writer (at most three times `wal_writer_delay`) forgets them, and the next read asks again
+and the job computes again; nothing else is lost."""
 ASK = (
-    "INSERT INTO hub.subscription_course_ask (user_id, range_id, names, asked_at) VALUES (%(user)s, %(range)s,"
-    " %(names)s, %(at)s) ON CONFLICT (user_id, range_id) DO UPDATE SET names = EXCLUDED.names,"
-    " asked_at = EXCLUDED.asked_at"
+    "INSERT INTO hub.subscription_course_ask (user_id, range_id, names, asked_at) SELECT %(user)s, %(range)s,"
+    f" %(names)s, %(at)s FROM {NO_FLUSH} ON CONFLICT (user_id, range_id) DO UPDATE SET names = EXCLUDED.names,"
+    " asked_at = EXCLUDED.asked_at, handled_at = NULL"
 )
-"""A read asks the job for the course of its range with the keys of the names it sent."""
+"""A read asks the job for the course of its range with the keys of the names it sent; the ask is due whatever time the
+job stored a course at meanwhile (a course stored after the read began, which the read did not find current, handles no
+later ask). Its failures stay: it keeps its wait. The read's transaction writes nothing else, and its commit waits for
+no flush (`NO_FLUSH`)."""
 RETRY_SECONDS = 60
 """The wait of an ask after its first failure; it doubles with every further failure up to `RETRY_MAX_SECONDS`."""
 RETRY_MAX_SECONDS = 3600
@@ -224,20 +241,21 @@ DUE = (
 """The asks not handled since they were made, from the partial index `subscription_course_ask_due`: the ones that did
 not fail first, oldest first; one that failed only once its wait since the failure has passed."""
 FAILED = (
-    "UPDATE hub.subscription_course_ask SET failed_at = %(at)s, failures = failures + 1"
-    " WHERE user_id = %(user)s AND range_id = %(range)s"
+    "UPDATE hub.subscription_course_ask a SET failed_at = %(at)s, failures = a.failures + 1"
+    f" FROM {NO_FLUSH} WHERE a.user_id = %(user)s AND a.range_id = %(range)s"
 )
 """The computation of the ask failed at `at`: it waits longer before the next try (`DUE`)."""
 STORE = (
     "INSERT INTO hub.subscription_course (user_id, range_id, since, until, step, computed_at, rows_digest, general,"
     " fable) SELECT a.user_id, a.range_id, %(since)s, %(until)s, %(step)s, %(at)s, %(digest)s, %(general)s, %(fable)s"
-    " FROM hub.subscription_course_ask a WHERE a.user_id = %(user)s AND a.range_id = %(range)s"
+    f" FROM hub.subscription_course_ask a, {NO_FLUSH} WHERE a.user_id = %(user)s AND a.range_id = %(range)s"
     " ON CONFLICT (user_id, range_id) DO UPDATE SET since = EXCLUDED.since, until = EXCLUDED.until,"
     " step = EXCLUDED.step, computed_at = EXCLUDED.computed_at, rows_digest = EXCLUDED.rows_digest,"
     " general = EXCLUDED.general, fable = EXCLUDED.fable"
 )
 """The course the job computed replaces the stored one of the user and range - only while the ask is there: an account
-removed while the job computed its course (`agent_hub.auth.jobs.USER_ROWS`, which removes the asks too) gets no row."""
+removed while the job computed its course (`agent_hub.auth.jobs.USER_ROWS`, which removes the asks too) gets no row.
+Its transaction (with `HANDLED`) waits for no flush (`NO_FLUSH`)."""
 HANDLED = (
     "UPDATE hub.subscription_course_ask SET handled_at = %(at)s, failed_at = NULL, failures = 0,"
     " names = CASE WHEN asked_at <= %(at)s THEN '{}'::jsonb ELSE names END"
@@ -255,7 +273,7 @@ def status(
     job for it (module docstring)."""
     # the left joins give exactly one row
     [row] = connection.execute(READ, {"user": user, "range": found.id}).fetchall()
-    since, until, step, computed_at, rows_digest, general, fable, asked_names, asked_at, handled_at = row
+    since, until, step, computed_at, rows_digest, general, fable, asked_names, asked_at, handled_at, failures = row
     stored = (
         None
         if since is None
@@ -265,7 +283,8 @@ def status(
     waiting = asked_at is not None and (handled_at is None or handled_at < asked_at) and asked_names == dict(names)
     if not current and not waiting:
         connection.execute(ASK, {"user": user, "range": found.id, "names": Jsonb(dict(names)), "at": now})
-    return Status(found, stored, current)
+    # the failures are counted since the last course and kept by a new ask (`FAILED`, `HANDLED`)
+    return Status(found, stored, current, failed=not current and bool(failures))
 
 
 @dataclass(frozen=True)

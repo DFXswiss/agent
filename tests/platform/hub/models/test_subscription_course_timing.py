@@ -183,7 +183,7 @@ def test_the_summary_of_200_subscriptions_answers_within_100_ms_with_the_stored_
         """The page's reads of one range: the first asks, the job computes, the following give the stored course."""
         query = {"range": found.id, "ahead": str(found.seconds), "variant": "general"}
         first = read(**query)
-        assert first["course"] == {"range": found.id, "as_of": None, "current": False}
+        assert first["course"] == {"range": found.id, "as_of": None, "current": False, "failed": False}
         with timing.attributed("subscriptions.courses"):
             assert jobs.courses(keys.hub) == 1
         answers: list[Any] = []

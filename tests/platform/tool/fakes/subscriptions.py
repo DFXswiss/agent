@@ -264,7 +264,9 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
         if found.summary is None:
             # a user without any subscription: the hub's course of the range is empty, and stored at its first read
             course = (
-                None if "range" not in query else {"range": query["range"], "as_of": now_ms_text(), "current": True}
+                None
+                if "range" not in query
+                else {"range": query["range"], "as_of": now_ms_text(), "current": True, "failed": False}
             )
             return 200, {
                 "at": now_ms_text(),

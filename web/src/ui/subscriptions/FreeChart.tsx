@@ -165,8 +165,12 @@ export function FreeChart({
   return (
     <section className="flex min-w-0 flex-col gap-2" data-testid="subscriptions.history" data-range={range.id}>
       {pending ? (
-        <p className="text-sm text-gray-600" data-testid="subscriptions.history.pending">
-          {t('subscriptions.history.pending')}
+        <p
+          className="text-sm text-gray-600"
+          data-testid="subscriptions.history.pending"
+          data-failed={status !== null && status.failed}
+        >
+          {t(status !== null && status.failed ? 'subscriptions.history.failed' : 'subscriptions.history.pending')}
         </p>
       ) : data === null ? (
         // the loading text of the monitoring charts (`EntityCharts`)
@@ -195,10 +199,20 @@ export function FreeChart({
         />
       )}
       {!pending && data !== null && asOf !== null && status !== null && (
-        <p className="text-xs text-gray-600" data-testid="subscriptions.history.asof" data-current={status.current}>
-          {t(status.current ? 'subscriptions.history.asof' : 'subscriptions.history.asof.updating', {
-            at: clock(asOf),
-          })}
+        <p
+          className="text-xs text-gray-600"
+          data-testid="subscriptions.history.asof"
+          data-current={status.current}
+          data-failed={status.failed}
+        >
+          {t(
+            status.current
+              ? 'subscriptions.history.asof'
+              : status.failed
+                ? 'subscriptions.history.asof.failed'
+                : 'subscriptions.history.asof.updating',
+            { at: clock(asOf) },
+          )}
         </p>
       )}
     </section>

@@ -176,8 +176,10 @@ export function useSummary(
     };
   }, [app, basis, rangeId, round, trigger, only]);
   // a course the hub is still computing (SUB-COURSE: none stored yet, or not current) is read again soon, not only
-  // with the next `REFRESH_MS`: the hub's job computes it within seconds of the ask the read made
-  const waiting = found?.summary.course?.current === false;
+  // with the next `REFRESH_MS`: the hub's job computes it within seconds of the ask the read made; one whose
+  // computation failed waits for the hub's next try (a minute or more), so the page reads it with its minute
+  const course = found?.summary.course;
+  const waiting = course !== undefined && course !== null && !course.current && !course.failed;
   useEffect(() => {
     if (!waiting) return;
     const timer = setTimeout(reload, COURSE_WAIT_MS);

@@ -224,7 +224,7 @@ def test_the_stored_course_is_the_course_of_the_base_for_every_range(keys: Keys)
     for range_id, found in course.RANGES.items():
         asked = {**query, "range": range_id, "ahead": str(found.seconds)}
         first = _summary(writer, **asked).json()
-        assert first["course"] == {"range": range_id, "as_of": None, "current": False}
+        assert first["course"] == {"range": range_id, "as_of": None, "current": False, "failed": False}
         expected = _reference(keys, user, names, found)
         assert jobs.courses(keys.hub) == 1
         since, until, step, computed_at, _digest, general, fable = _stored(keys, writer.id, range_id)
@@ -235,7 +235,7 @@ def test_the_stored_course_is_the_course_of_the_base_for_every_range(keys: Keys)
         assert lines >= {("workspace", "claude"), ("view", "claude")}, lines
         assert any(value is not None for line in general["lines"] for value in line["values"])
         answer = _summary(writer, **asked).json()
-        assert answer["course"] == {"range": range_id, "as_of": format_time(clock), "current": True}
+        assert answer["course"] == {"range": range_id, "as_of": format_time(clock), "current": True, "failed": False}
         assert (answer["general"]["history"], answer["fable"]["history"]) == (expected[False], expected[True])
 
 
@@ -342,7 +342,7 @@ def test_a_client_of_an_older_release_asks_with_its_span_and_always_gets_a_cours
     web = {**tool, "since": format_time(span.since), "ahead": "7776000"}
     for query in (tool, web):
         answer = _summary(writer, **query).json()
-        assert answer["course"] == {"range": "90d", "as_of": None, "current": False}
+        assert answer["course"] == {"range": "90d", "as_of": None, "current": False, "failed": False}
         for variant in ("general", "fable"):
             empty = answer[variant]["history"]
             assert (empty["since"], empty["until"], empty["step"], empty["lines"]) == (
@@ -420,6 +420,13 @@ def test_an_ask_whose_course_fails_stays_due_and_holds_up_no_other(
     assert "the course of an ask failed" in caplog.text
     assert keys.rows("SELECT user_id::text FROM hub.subscription_course") == [(reader.id,)]
     assert keys.rows("SELECT failures FROM hub.subscription_course_ask WHERE user_id = %s", writer.id) == [(1,)]
+    # the answer says so: no course and its computation failed (the page stops reading every 15 s)
+    assert _summary(writer, range="7d").json()["course"] == {
+        "range": "7d",
+        "as_of": None,
+        "current": False,
+        "failed": True,
+    }
     # within its wait the failed ask is not tried; a newer ask that did not fail is
     keys.hub.clock.advance(course.RETRY_SECONDS - 1)
     _summary(stranger, range="7d")
@@ -455,6 +462,54 @@ def test_an_ask_whose_course_fails_stays_due_and_holds_up_no_other(
         assert course.due(connection, 10, keys.hub.clock()) == []
         later = keys.hub.clock() + timedelta(seconds=1)
         assert [str(ask.user) for ask in course.due(connection, 10, later)] == [writer.id]
+
+
+def test_an_ask_after_a_course_stored_during_its_read_is_due(keys: Keys) -> None:
+    """A course stored with a later time while a read ran, which that read did not find current, handles no later ask:
+    the read's ask is due again (`ASK` clears `handled_at`), and its keys of the names stay until it is handled."""
+    writer = keys.bill.meter.scene.writer
+    _summary(writer, range="1h")
+    # the job handled the ask at a time after the read that asks next began
+    keys.execute(
+        "UPDATE hub.subscription_course_ask SET handled_at = asked_at + interval '1 second', names = '{}'::jsonb"
+        " WHERE user_id = %s",
+        writer.id,
+    )
+    with keys.hub.pool.connection() as connection:
+        assert course.due(connection, 10, keys.hub.clock()) == []
+    _summary(writer, range="1h")
+    with keys.hub.pool.connection() as connection:
+        assert [str(ask.user) for ask in course.due(connection, 10, keys.hub.clock())] == [writer.id]
+    assert (_ask(keys, writer.id, "1h") or ())[2] is None
+
+
+def test_an_ask_and_a_stored_course_wait_for_no_flush_of_the_log(keys: Keys) -> None:
+    """The transaction that writes an ask (a read whose course is not current) or a stored course commits with
+    `synchronous_commit` off for that transaction only (`course.NO_FLUSH`): its commit waits for no flush of the
+    write-ahead log; a read of a current course writes nothing and keeps the setting."""
+
+    def setting(connection: Any) -> str:
+        return str(connection.execute("SELECT pg_catalog.current_setting('synchronous_commit')").fetchone()[0])
+
+    writer = keys.bill.meter.scene.writer
+    user, now, found = UUID(writer.id), keys.hub.clock(), course.RANGES["1h"]
+    # each in a transaction of its own, as the route and the job run them
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        rows, _orgs = summary.rows_of(connection, user, {}, None, now)
+        assert course.status(connection, user, found, names={}, rows=rows, now=now).current is False
+        assert setting(connection) == "off"
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        [ask] = course.due(connection, 10, now)
+        charts = {False: course.empty(found, now), True: course.empty(found, now)}
+        span = course.window(found, now)
+        course.store(connection, ask, span, computed_at=now, rows_digest=course.digest(rows), charts=charts)
+        assert setting(connection) == "off"
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        assert course.status(connection, user, found, names={}, rows=rows, now=now).current is True
+        assert setting(connection) == "on"
+    # the setting ends with its transaction
+    with keys.hub.pool.connection() as connection:
+        assert setting(connection) == "on"
 
 
 def test_the_job_rests_after_each_bit_of_work() -> None:
@@ -559,7 +614,10 @@ def test_a_course_is_the_callers_own_and_the_table_takes_only_a_range_of_the_pag
     _summary(writer, range="24h")
     assert jobs.courses(keys.hub) == 1
     answer = _summary(reader, range="24h").json()
-    assert (answer["course"], answer["general"]["history"]) == ({"range": "24h", "as_of": None, "current": False}, None)
+    assert (answer["course"], answer["general"]["history"]) == (
+        {"range": "24h", "as_of": None, "current": False, "failed": False},
+        None,
+    )
     with keys.hub.pool.connection() as connection:
         rows, _orgs = summary.rows_of(connection, UUID(reader.id), {}, None, keys.hub.clock())
         status = course.status(

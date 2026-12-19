@@ -96,6 +96,8 @@ export interface CourseStatus {
   readonly range: string;
   readonly asOf: number | null;
   readonly current: boolean;
+  /** The computation of a newer course failed since the stored one; the hub tries again after a growing wait. */
+  readonly failed: boolean;
 }
 
 /** The one figure of a subscription: what is left (0 % while it is not usable), usable now, and when it is usable
@@ -604,9 +606,10 @@ function asking(value: unknown): string[] | null {
 /** `course` of the answer (`CourseStatus`): null when it is absent (no range asked for, an older hub) or malformed. */
 function courseStatus(value: unknown): CourseStatus | null {
   if (!isRecord(value) || typeof value.range !== 'string' || typeof value.current !== 'boolean') return null;
+  if (typeof value.failed !== 'boolean') return null;
   const asOf = value.as_of === null ? null : time(value.as_of);
   if (asOf === null && value.as_of !== null) return null;
-  return { range: value.range, asOf, current: value.current };
+  return { range: value.range, asOf, current: value.current, failed: value.failed };
 }
 
 /** The answer of `GET /v1/me/subscriptions/summary` (module comment). */

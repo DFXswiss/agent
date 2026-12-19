@@ -12,7 +12,9 @@ ADR-091 section 3c as amended 2026-12-19: the job `subscriptions.courses` comput
 - `since`, `until` and `step` stay for clients of an older release: they name the range of the same step and the same length, with or without its lead step, and the answer is that range's stored course; another span is `400 request_invalid` at `/step`, and `range` together with them at `/range`.
   While no course of that range is stored, such a request gets in `history` the steps of the window without a line (`x` and `lines: []`), never null: the agent tool of an older release refused an answer without a course.
 - `ahead` comes with `range` (or with such a span), as before with the span.
-- `api/subscriptions-summary.response.json`: the optional `course {range, as_of, current}`, once for both variants: `as_of` the time of the stored course (null: none stored yet, and `history` is null), `current` whether it is the course of the window that holds the hub's now and of the rows of this answer.
+- `api/subscriptions-summary.response.json`: the optional `course {range, as_of, current, failed}`, once for both variants: `as_of` the time of the stored course (null:
+  none stored yet, and `history` is null), `current` whether it is the course of the window that holds the hub's now and of the rows of this answer (without a newer reading a course stays current up to the end of the step that holds now:
+  5 minutes for 1, 5 and 24 hours, up to 6 hours for 90 days), `failed` whether the computation of a newer one failed since the last one was stored (the hub tries again after a wait of 1 minute, doubling with each failure, at most an hour).
   A read whose course is missing or not current asks the job for it, so a later read gives the new one; the page reads every minute.
   `course` is null without a range; an older hub sends none.
   Fixture `invalid/course-without-current.json` of the response; `valid/fixed-readings.json` is written again by the hub's test (the course of the range `1h`, with its status).

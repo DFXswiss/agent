@@ -824,11 +824,11 @@ def test_the_course_from_the_database_rows_is_the_one_from_the_samples() -> None
     status = courses.Status(courses.RANGES["24h"], stored, True)
     answer = summary.compute(summary.Inputs(rows, status), query, now)
     assert (answer["general"]["history"], answer["fable"]["history"]) == (charts[False], charts[True])
-    assert answer["course"] == {"range": "24h", "as_of": summary.when(NOW), "current": True}
+    assert answer["course"] == {"range": "24h", "as_of": summary.when(NOW), "current": True, "failed": False}
     pending = summary.compute(summary.Inputs(rows, courses.Status(courses.RANGES["24h"], None, False)), query, now)
     assert (pending["general"]["history"], pending["course"]) == (
         None,
-        {"range": "24h", "as_of": None, "current": False},
+        {"range": "24h", "as_of": None, "current": False, "failed": False},
     )
     plain = summary.compute(summary.Inputs(rows), summary.checked({}, now), now)
     assert (plain["general"]["history"], plain["course"]) == (None, None)
