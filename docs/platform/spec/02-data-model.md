@@ -1282,7 +1282,7 @@ board).
 - Table: `core_pull_open_snapshot` **(new, ADR-1516 section 8)**
   - Columns: `id` PK, `org_id` (no FK), `slot` (the start of its 30 minutes), `at`, `repos` text[] (the setting at that time), `total` NULL, `uncounted`, `complete`, `unattributed` NULL (set exactly for a complete row); writer grants SELECT, INSERT; append-only (`hub.refuse_change()`)
   - Keys: UNIQUE (`org_id`, `slot`)
-  - Notes: the open pull requests of the setting at one slot, from the counts of `GET /v1/orgs/{org}/pulls/open-counts` in one transaction of REPEATABLE READ, written by the job `pulls.open_history` (hub migration `20261219171500_core_pull_open_history`).
+  - Notes: the open pull requests of the setting at one slot, from the counts of `GET /v1/orgs/{org}/pulls/open-counts` in one transaction of REPEATABLE READ, written by the job `pulls.open_history` (hub migration `20261219191842_core_pull_open_history`).
 - Table: `core_pull_open_person` **(new, ADR-1516 section 8)**
   - Columns: `snapshot_id` → `core_pull_open_snapshot`, `org_id`, `slot`, `person_id`, `wg_id` (no FK), `open` (above 0); PK (`snapshot_id`, `person_id`, `wg_id`); writer grants SELECT, INSERT; append-only (`hub.refuse_change()`)
   - Keys: index (`org_id`, `person_id`, `slot`) INCLUDE (`wg_id`, `open`)

@@ -13,7 +13,7 @@ Additive contract change (ADR-027 section 3); the web client comes with the hub.
 
 ## Data
 
-- Migration `20261219171500_core_pull_open_history`: the append-only tables `hub.core_pull_open_snapshot` and `hub.core_pull_open_person`, written by the job `pulls.open_history`.
+- Migration `20261219191842_core_pull_open_history`: the append-only tables `hub.core_pull_open_snapshot` and `hub.core_pull_open_person`, written by the job `pulls.open_history`.
 
 ## Fixtures
 

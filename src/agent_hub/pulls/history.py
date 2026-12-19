@@ -5,7 +5,7 @@ never creations, merges, throughput or net changes - over exactly the repositori
 `GET /v1/orgs/{org}/pulls/open-counts` counts (ADR-1516 section 3, `agent_hub.pulls.overview.counts`), for everyone or
 for the responsible person a reader chose.
 
-The hub holds no reliable history of that stock (migration `20261219171500_core_pull_open_history`), so it is taken from
+The hub holds no reliable history of that stock (migration `20261219191842_core_pull_open_history`), so it is taken from
 the activation on and never rebuilt from the past:
 
 - `snapshot(connection, org, now)`, run by the job `pulls.open_history` (`run_job`) every `PASS_SECONDS` for every
