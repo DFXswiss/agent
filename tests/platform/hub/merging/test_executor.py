@@ -823,7 +823,7 @@ def test_the_job_wires_the_shared_provider_once_and_stays_fail_closed_without_it
     hub = checkpoints.outbox.hub
     engine = Engine()
     policy.configure(assessor=engine)
-    features = Switches("local", frozenset({MERGE_EXECUTOR}))
+    features = Switches("prd", frozenset({MERGE_EXECUTOR}))
     bare = SimpleNamespace(pool=hub.pool, clock=hub.clock, config=SimpleNamespace(features=features))
     assert jobs.tokens_of(bare) is None
     assert jobs.wire(bare) is False

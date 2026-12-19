@@ -65,7 +65,7 @@ class GitHub:
 
 
 def writer(github: GitHub, tokens: Tokens | None = None) -> AppWriter:
-    return AppWriter(Tokens() if tokens is None else tokens, transport=httpx.MockTransport(github))
+    return AppWriter(Tokens() if tokens is None else tokens, transport=httpx.MockTransport(github), environment="prd")
 
 
 MERGE = "/repos/dfxswiss/agent/pulls/7/merge"

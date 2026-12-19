@@ -58,6 +58,7 @@ from datetime import datetime
 from typing import Any, Protocol, cast
 from uuid import UUID
 
+from agent_hub import containment
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.features import HUB_PR_LIVE, HUB_PR_ORCHESTRATION
@@ -188,6 +189,8 @@ _DRAFT = "mutation($id: ID!) { convertPullRequestToDraft(input: {pullRequestId: 
 _ENDED = 409
 """GitHub's answer to a cancellation or re-run of a run that already ended or already runs again: nothing left to do."""
 _PER_PAGE = 100
+API_URL = "https://api.github.com"
+"""The address every `Call` goes to; the guard of ADR-1778 judges it (`GitHubWriter._contained`)."""
 
 
 class GitHubWriter:
@@ -198,12 +201,29 @@ class GitHubWriter:
     after a refusal, takes GitHub's `409` (the run already ended) as done, and raises the first other refusal after the
     last one; the runs of a head are read in pages of 100, at most `RUN_PAGES`."""
 
-    def __init__(self, call: Call, light: Mapping[str, Sequence[str]]) -> None:
-        self._call = call
+    def __init__(self, call: Call, light: Mapping[str, Sequence[str]], *, environment: str | None = None) -> None:
+        self._environment = environment
+        """The hub's environment (`agent_hub.containment`): outside `prd` - also when none is named - the writer is not
+        available and its call is never made (ADR-1778)."""
+        self._call = self._contained(call)
         self._light = {repo.lower(): tuple(files) for repo, files in light.items()}
 
+    def _contained(self, call: Call) -> Call:
+        """`call` behind the guard: every call goes to `https://api.github.com` (`Call`), so outside `prd` each one is
+        refused `real_github_refused` before the call is made (`agent_hub.containment.check`)."""
+
+        def guarded(method: str, path: str, body: Mapping[str, Any] | None) -> tuple[int, Any]:
+            try:
+                containment.check(self._environment, API_URL + path)
+            except containment.RealGitHubRefused:
+                raise WriteRefused(containment.REFUSED) from None
+            return call(method, path, body)
+
+        return guarded
+
     def available(self) -> bool:
-        return True
+        """Only in `prd` (ADR-1778)."""
+        return containment.real_github_allowed(self._environment)
 
     def _ok(self, method: str, path: str, body: Mapping[str, Any] | None = None) -> Any:
         status, answer = self._call(method, path, body)
@@ -407,6 +427,8 @@ def sweep(context: Any) -> dict[str, int]:
     """The job: one pass while both switches are on (module docstring), with the shadow job's assessor."""
     from .jobs import ASSESSOR  # noqa: PLC0415 - `jobs` imports this module for its job list
 
+    if not containment.allowed(context):  # DEV and STG write nothing on GitHub (ADR-1778)
+        return {}
     switches = context.config.features
     if not (switches.enabled(HUB_PR_ORCHESTRATION) and switches.enabled(HUB_PR_LIVE)):
         return {}

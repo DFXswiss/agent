@@ -37,6 +37,7 @@ from typing import Any
 
 import httpx
 
+from agent_hub import containment
 from agent_hub.merging.policy import ANSWER_SECONDS, Pinned, TokenSource, TokenUnavailable, Written
 from agent_hub.pulls.github_app import API_URL, API_VERSION, TIMEOUT_SECONDS
 
@@ -81,7 +82,12 @@ class WriterError(Exception):
 class AppWriter:
     """The writer of the executor with the one App of DFX Agent through the shared provider (module docstring)."""
 
-    def __init__(self, tokens: TokenSource, *, transport: httpx.BaseTransport | None = None) -> None:
+    def __init__(
+        self, tokens: TokenSource, *, transport: httpx.BaseTransport | None = None, environment: str | None = None
+    ) -> None:
+        self._environment = environment
+        """The hub's environment (`agent_hub.containment`): outside `prd` - also when none is named - the writer asks
+        the provider for no token and sends nothing (ADR-1778)."""
         self._tokens = tokens
         self._client = httpx.Client(
             base_url=API_URL,
@@ -99,12 +105,18 @@ class AppWriter:
         return "AppWriter(shared provider)"
 
     def available(self) -> bool:
-        return True
+        """Only in `prd` (`agent_hub.containment`, ADR-1778)."""
+        return containment.real_github_allowed(self._environment)
 
     # --- the token -------------------------------------------------------------------------------------------------
 
     def _token(self, repo: str, scope: Mapping[str, str]) -> str:
-        """A token of exactly `repo` and `scope` from the shared provider (module docstring)."""
+        """A token of exactly `repo` and `scope` from the shared provider (module docstring). Outside `prd` the provider
+        is never asked: `WriterError` `real_github_refused` before anything (`agent_hub.containment.check`)."""
+        try:
+            containment.check(self._environment, API_URL)
+        except containment.RealGitHubRefused:
+            raise WriterError(containment.REFUSED) from None
         try:
             return self._tokens.token(repo, scope)
         except TokenUnavailable as refused:

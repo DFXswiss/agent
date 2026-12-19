@@ -1004,10 +1004,15 @@ def test_the_job_makes_one_reader_from_the_configuration(
         assert first.app is None
         assert reader.reader_of(context) is first
         reader._state["reader"] = None
-        configured = SimpleNamespace(github_app=AppCredentials(app_id=42, installation_id=77, key=key))
+        credentials = AppCredentials(app_id=42, installation_id=77, key=key)
+        configured = SimpleNamespace(github_app=credentials, features=features.Switches("prd"))
         made = reader.reader_of(SimpleNamespace(config=configured))
         assert made.app is not None
         assert repr(made.app) == "GitHubApp(app_id=42, installation_id=77)"
+        for environment in ("dev", "stg", "local"):  # ADR-1778: outside `prd` no client, so the reader reads nothing
+            reader._state["reader"] = None
+            contained = SimpleNamespace(github_app=credentials, features=features.Switches(environment))
+            assert reader.reader_of(SimpleNamespace(config=contained)).app is None
     finally:
         reader._state["reader"] = None
     [job] = [job for job in check_jobs(concat_sequences(JOBS)) if job.name == "pulls.read"]

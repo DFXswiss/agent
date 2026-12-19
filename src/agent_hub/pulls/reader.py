@@ -62,7 +62,7 @@ from uuid import UUID
 
 from agent_hub.db.pool import transaction
 from agent_hub.pulls import core_repos, derive, frames, metrics, rules, store
-from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
+from agent_hub.pulls.github_app import GitHubApp, GitHubAppError, client_of
 from agent_hub.pulls.graphql import (
     GUARD_FILE,
     PULL_QUERY,
@@ -443,11 +443,11 @@ _state: dict[str, Reader | None] = {"reader": None}
 
 
 def reader_of(context: Any) -> Reader:
-    """The reader of this hub process, made on the first pass from the App credentials of the configuration."""
+    """The reader of this hub process, made on the first pass from the App credentials of the configuration; outside
+    `prd` without a client, so it reads nothing (`github_app.client_of`, ADR-1778)."""
     found = _state["reader"]
     if found is None:
-        credentials = context.config.github_app
-        found = Reader(None if credentials is None else GitHubApp(credentials))
+        found = Reader(client_of(context))
         _state["reader"] = found
     return found
 

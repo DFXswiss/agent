@@ -23,6 +23,7 @@ from urllib.parse import urlsplit
 
 from agent_core.record.connection import ConnectionString, ConnectionStringError, parse_connection_string
 from agent_core.signing import SEED_RE, HubSigner, b64url_decode, ed25519_public_key_valid, valid_key_id
+from agent_hub import containment
 from agent_hub import features as feature_file
 from agent_hub.http.forwarded import HEADERS as FORWARDING_HEADERS
 from agent_hub.http.forwarded import X_FORWARDED_FOR, Network
@@ -85,6 +86,8 @@ GITHUB_APP_ID = "AGENT_HUB_GITHUB_APP_ID"
 GITHUB_APP_INSTALLATION_ID = "AGENT_HUB_GITHUB_APP_INSTALLATION_ID"
 GITHUB_APP_KEY = "AGENT_HUB_GITHUB_APP_KEY"
 """The hub's read-only GitHub App of ADR-1137 section 2; read by `agent_hub.pulls.github_app.credentials`."""
+GITHUB_CREDENTIAL_VARIABLES = (GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID, GITHUB_APP_KEY)
+"""The hub's GitHub credential variables: read only in `prd`, never elsewhere (`agent_hub.containment`, ADR-1778)."""
 SLOW_REQUEST_MS = "AGENT_HUB_SLOW_REQUEST_MS"
 """The bound of a slow request's line `hub.slow` and of a stalled event loop's line `hub.stall`."""
 
@@ -430,7 +433,11 @@ class HubConfig:
     github_app: AppCredentials | None = field(default=None, repr=False)
     """`AGENT_HUB_GITHUB_APP_ID`, `…_INSTALLATION_ID` and `…_KEY`: the hub's read-only GitHub App (ADR-1137 section 2),
     checked at the start (`agent_hub.pulls.github_app.credentials`: all three or none, a malformed value stops the
-    start without naming it); None = the pull reader does not run and every repository says `not_configured`."""
+    start without naming it); None = the pull reader does not run and every repository says `not_configured`. Outside
+    `prd` always None: the variables are never read, also not checked (`agent_hub.containment`, ADR-1778)."""
+    github_ignored: tuple[str, ...] = ()
+    """The names of `GITHUB_CREDENTIAL_VARIABLES` set in the environment of a hub outside `prd`: ignored, never read,
+    named once at the start (`agent_hub.containment.start_line`, ADR-1778)."""
     slow_request_ms: int = DEFAULT_SLOW_REQUEST_MS
     """`AGENT_HUB_SLOW_REQUEST_MS`: the bound of a slow request's line `hub.slow` and of a stalled event loop's line
     `hub.stall` (1 to 600000 ms; default 1000)."""
@@ -910,6 +917,8 @@ def load_config(
     if root is None or not ed25519_public_key_valid(root):
         raise ConfigError(f"{PLATFORM_ROOT_KEY} must be the b64u text of a valid Ed25519 public key")
     trusted = _trusted_proxies(environ)
+    features = _features(public, features_path)
+    real_github = containment.real_github_allowed(features.environment)
     return HubConfig(
         public=public,
         database=database,
@@ -971,13 +980,15 @@ def load_config(
         ),
         modes_test=_switch(environ, MODES_TEST),
         loki=_loki(environ),
-        features=_features(public, features_path),
+        features=features,
         commit=parse_commit(environ.get(COMMIT)),
         core_repos_org=parse_core_repos_org(_value(environ, CORE_REPOS_ORG)),
         core_repo_aliases=parse_core_repo_aliases(
             _value(environ, CORE_REPO_ALIASES), _core_repo_names(core_repos_path)
         ),
-        github_app=_github_app(environ),
+        # outside `prd` the GitHub credential is never read, also not checked (ADR-1778)
+        github_app=_github_app(environ) if real_github else None,
+        github_ignored=() if real_github else _github_set(environ),
         slow_request_ms=_bounded_int(
             environ, SLOW_REQUEST_MS, DEFAULT_SLOW_REQUEST_MS, _SECONDS_RE, MAX_SLOW_REQUEST_MS
         ),
@@ -990,3 +1001,8 @@ def _github_app(environ: Mapping[str, str]) -> AppCredentials | None:
     from agent_hub.pulls.github_app import credentials  # noqa: PLC0415
 
     return credentials(environ)
+
+
+def _github_set(environ: Mapping[str, str]) -> tuple[str, ...]:
+    """The names of the GitHub credential variables set (not empty) in the environment; their values are not read."""
+    return tuple(name for name in GITHUB_CREDENTIAL_VARIABLES if environ.get(name))

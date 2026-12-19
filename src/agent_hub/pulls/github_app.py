@@ -50,6 +50,7 @@ from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
+from agent_hub import containment
 from agent_hub.config import GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID, GITHUB_APP_KEY, ConfigError
 from agent_hub.http import timing
 
@@ -388,7 +389,11 @@ class GitHubApp:
         transport: httpx.AsyncBaseTransport | None = None,
         clock: Callable[[], float] = time.time,
         api_url: str = API_URL,
+        environment: str | None = None,
     ) -> None:
+        self._environment = environment
+        """The hub's environment (`agent_hub.containment`): outside `prd` - also when none is named - no request to the
+        real GitHub leaves the client (ADR-1778)."""
         self._app = app
         self._transport = transport
         self._clock = clock
@@ -430,6 +435,7 @@ class GitHubApp:
         if etag is not None:
             headers["If-None-Match"] = etag
         url = f"{self._api_url}{path}"
+        self._contained()
         body = payload if method == "POST" else None
         try:
             with timing.outbound_call():  # its time counts as an outbound call of the request or job
@@ -477,11 +483,21 @@ class GitHubApp:
     async def token(self) -> str:
         """The installation token, taken or renewed when due; one exchange at a time. A call that waited for the lock
         while another one's exchange was refused with a rate limit sends nothing: it is refused `throttled`."""
+        self._contained()  # outside `prd` no JWT is signed and no token asked for (ADR-1778)
         async with self._lock:
             if self._token is None or self._clock() >= self._token.renew_at:
                 self._admitted()
                 self._token = await self._exchange()
             return self._token.value
+
+    def _contained(self) -> None:
+        """Refuse `real_github_refused` outside `prd` when the client's address is the real GitHub
+        (`agent_hub.containment.check`, ADR-1778): the defence in depth behind the configuration, which loads no
+        credential there."""
+        try:
+            containment.check(self._environment, self._api_url)
+        except containment.RealGitHubRefused:
+            raise GitHubAppError(containment.REFUSED) from None
 
     def _admitted(self) -> None:
         """Refuse `throttled` while the guard holds every query (the last check before a request is sent)."""
@@ -602,8 +618,24 @@ def reader_status(app: GitHubApp | None) -> dict[str, Any]:
     return {"reader": "not_configured"} if app is None else app.status()
 
 
-def from_environ(environ: Mapping[str, str], *, transport: httpx.AsyncBaseTransport | None = None) -> GitHubApp | None:
+def from_environ(
+    environ: Mapping[str, str],
+    *,
+    transport: httpx.AsyncBaseTransport | None = None,
+    environment: str | None = None,
+) -> GitHubApp | None:
     """The hub's App client, or None (`not_configured`) without the variables; `ConfigError` when they are out of
-    form."""
+    form. Outside `prd` always None: the variables are not read (ADR-1778)."""
+    if not containment.real_github_allowed(environment):
+        return None
     found = credentials(environ)
-    return None if found is None else GitHubApp(found, transport=transport)
+    return None if found is None else GitHubApp(found, transport=transport, environment=environment)
+
+
+def client_of(context: Any) -> GitHubApp | None:
+    """The App client of a job's context (`HubConfig.github_app`) in the hub's environment: None outside `prd`
+    whatever the configuration holds (`agent_hub.containment`, ADR-1778), and without credentials."""
+    if not containment.allowed(context):
+        return None
+    found = getattr(context.config, "github_app", None)
+    return None if found is None else GitHubApp(found, environment=containment.environment_of(context))

@@ -7,6 +7,9 @@ first pass wires the writer once (`wire`): when the hub's start put the shared c
 DFX Agent in place (`context.github_tokens`, a `policy.TokenSource`, task #2218) the writer is
 `github_writer.AppWriter` with it; without it the writer stays fail-closed (`policy.Unconfigured`) and the executor
 claims nothing. There is no other way to a token: no variable of a separate App, no installation-wide token.
+
+Outside `prd` (`agent_hub.containment`, ADR-1778) the job returns before anything, the provider is never asked
+(`tokens_of` is None there) and the writer refuses every call: DEV and STG never merge, read or write a real repository.
 """
 
 from __future__ import annotations
@@ -14,6 +17,7 @@ from __future__ import annotations
 import logging
 from typing import Any, cast
 
+from agent_hub import containment
 from agent_hub.features import MERGE_EXECUTOR
 from agent_hub.jobs import Job
 from agent_hub.merging import executor, policy
@@ -31,23 +35,31 @@ class _Wired:
 
 
 def tokens_of(context: Any) -> policy.TokenSource | None:
-    """The hub's shared credential provider (module docstring), None while the hub's start has none."""
+    """The hub's shared credential provider (module docstring), None while the hub's start has none - and always
+    outside `prd`, whatever the start put in place: there the provider is never asked (`agent_hub.containment`,
+    ADR-1778)."""
+    if not containment.allowed(context):
+        return None
     return cast(policy.TokenSource | None, getattr(context, "github_tokens", None))
 
 
 def wire(context: Any) -> bool:
     """Set the writer on the shared credential provider (module docstring), keeping the assessor in place; whether the
-    hub has one."""
+    hub has one (never outside `prd`)."""
     tokens = tokens_of(context)
     if tokens is None:
         return False
-    policy.configure(assessor=policy.current(), writer_=AppWriter(tokens))
+    writer = AppWriter(tokens, environment=containment.environment_of(context))
+    policy.configure(assessor=policy.current(), writer_=writer)
     LOG.info("merging.execute wired the shared provider")
     return True
 
 
 def execute(context: Any) -> int:
-    """One pass; the number of requests moved (logged when there were some), 0 while the feature is off."""
+    """One pass; the number of requests moved (logged when there were some), 0 while the feature is off and always
+    outside `prd`, before anything is read (ADR-1778)."""
+    if not containment.allowed(context):
+        return 0
     if not context.config.features.enabled(MERGE_EXECUTOR):
         return 0
     if not _Wired.done:

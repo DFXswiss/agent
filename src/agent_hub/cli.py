@@ -37,7 +37,7 @@ import uvicorn
 from fastapi import FastAPI
 from uvicorn.config import LOGGING_CONFIG
 
-from agent_hub import __version__
+from agent_hub import __version__, containment
 from agent_hub.app import Pool, create_app
 from agent_hub.config import ConfigError, HubConfig, load_config
 from agent_hub.http import timing
@@ -155,6 +155,9 @@ def serve_command(_args: argparse.Namespace) -> int:
     for name in config.retired:
         reason = "switch_removed" if name == "AGENT_HUB_CAPACITY_MOVE" else "fixed_limit_removed"  # ADR-1284
         print(f"agent-hub: config.ignored name={name} reason={reason}", file=sys.stderr)
+    contained = containment.start_line(config.features.environment, config.github_ignored)
+    if contained is not None:  # outside `prd` GitHub access is disabled (ADR-1778): one line, never a value
+        print(contained, file=sys.stderr)
     return serve(config)
 
 

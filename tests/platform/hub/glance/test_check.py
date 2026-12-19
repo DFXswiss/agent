@@ -485,7 +485,13 @@ def test_the_app_is_made_once_from_the_configuration() -> None:
     assert check.app_of(SimpleNamespace(config=SimpleNamespace())) is None
     check.STATE.made = False
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    made = check.app_of(SimpleNamespace(config=SimpleNamespace(github_app=AppCredentials(1, 2, key))))
+    credentials = AppCredentials(1, 2, key)
+    for environment in ("dev", "stg", "local"):  # ADR-1778: outside `prd` no client, so no stage is read at GitHub
+        check.STATE.made = False
+        contained = SimpleNamespace(github_app=credentials, features=Switches(environment))
+        assert check.app_of(SimpleNamespace(config=contained)) is None
+    check.STATE.made = False
+    made = check.app_of(SimpleNamespace(config=SimpleNamespace(github_app=credentials, features=Switches("prd"))))
     assert isinstance(made, GitHubApp)
     assert check.app_of(SimpleNamespace(config=SimpleNamespace())) is made
 

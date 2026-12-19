@@ -550,15 +550,19 @@ def test_the_hand_over_waits_for_the_workgroups_kept_constraints(monkeypatch: py
     its executor while it keeps no workgroup constraints (the executor would refuse every request), so the device keeps
     carrying auto-merge out; once a check of the kept constraints is in place, it hands over; without the shared
     provider it never does."""
-    on = SimpleNamespace(features=Switches("dev", frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB})))
-    with_tokens = SimpleNamespace(github_tokens=object())
+    on = SimpleNamespace(features=Switches("prd", frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB})))
+    with_tokens = SimpleNamespace(github_tokens=object(), config=on)
     assert app._merging_started(with_tokens, cast(Any, on), run_jobs=False) is False
     assert policy.hands_over() is False
     monkeypatch.setattr(merge_engine, "WORKGROUP_CRITERIA", lambda _connection, _request: None)
     app._merging_started(with_tokens, cast(Any, on), run_jobs=False)
     assert policy.hands_over() is True
-    app._merging_started(SimpleNamespace(), cast(Any, on), run_jobs=False)
+    app._merging_started(SimpleNamespace(config=on), cast(Any, on), run_jobs=False)
     assert policy.hands_over() is False
+    for environment in ("dev", "stg", "local"):  # ADR-1778: outside `prd` the provider is never asked, nothing handed
+        off = SimpleNamespace(features=Switches(environment, frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB})))
+        app._merging_started(SimpleNamespace(github_tokens=object(), config=off), cast(Any, off), run_jobs=False)
+        assert policy.hands_over() is False
     app._merging_stopped(installed=False)
     assert policy.hands_over() is False
 

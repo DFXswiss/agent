@@ -11,6 +11,9 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from agent_hub.config import ConfigError, load_config
 from tests.platform.hub.conftest import hub_environ
 
+PRD_URL = "https://agent.example.com"
+"""A hub in `prd`, the only environment that reads the App variables (ADR-1778)."""
+
 
 @pytest.fixture(scope="module")
 def key_b64() -> str:
@@ -28,6 +31,7 @@ def test_without_the_app_variables_the_reader_is_not_configured() -> None:
 def test_the_app_variables_give_the_credentials(key_b64: str) -> None:
     loaded = load_config(
         hub_environ(
+            AGENT_HUB_PUBLIC_URL=PRD_URL,
             AGENT_HUB_GITHUB_APP_ID="42",
             AGENT_HUB_GITHUB_APP_INSTALLATION_ID="77",
             AGENT_HUB_GITHUB_APP_KEY=key_b64,
@@ -62,5 +66,5 @@ def test_the_app_variables_give_the_credentials(key_b64: str) -> None:
 )
 def test_a_partial_or_malformed_set_refuses_the_start(overrides: dict[str, str], message: str) -> None:
     with pytest.raises(ConfigError, match=message) as raised:
-        load_config(hub_environ(None, **overrides))
+        load_config(hub_environ(None, AGENT_HUB_PUBLIC_URL=PRD_URL, **overrides))
     assert "a2V5" not in str(raised.value)

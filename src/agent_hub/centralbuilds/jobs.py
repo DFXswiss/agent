@@ -20,10 +20,11 @@ from typing import Any
 from urllib.parse import quote
 from uuid import UUID
 
+from agent_hub import containment
 from agent_hub.centralbuilds import store
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
-from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
+from agent_hub.pulls.github_app import GitHubApp, GitHubAppError, client_of
 from agent_hub.stream.publish import hint
 
 LOG = logging.getLogger("agent_hub.centralbuilds")
@@ -76,14 +77,16 @@ def heads_of(context: Any) -> Heads:
     """The head reads of this hub process, made on the first pass from the App credentials of the configuration."""
     found = _state["heads"]
     if found is None:
-        credentials = context.config.github_app
-        found = Heads(None if credentials is None else GitHubApp(credentials))
+        found = Heads(client_of(context))
         _state["heads"] = found
     return found
 
 
 def run(context: Any) -> int:
-    """One pass (module docstring); the number of rows written."""
+    """One pass (module docstring); the number of rows written. Outside `prd` the pass returns before any read: no
+    head is read, no build decided and no executor or device told of a build of a real repository (ADR-1778)."""
+    if not containment.allowed(context):
+        return 0
     root = context.config.platform_root_key
     if root is None:
         return 0

@@ -57,7 +57,7 @@ from agent_hub.features import TASK_GLANCE
 from agent_hub.glance import stages
 from agent_hub.glance.github import AppSource, GraphQL
 from agent_hub.pulls import core_repos
-from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
+from agent_hub.pulls.github_app import GitHubApp, GitHubAppError, client_of
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
 
@@ -124,10 +124,10 @@ STATE = _State()
 
 
 def app_of(context: Any) -> GitHubApp | None:
-    """The App client of this process, made once from the configuration's credentials (module docstring)."""
+    """The App client of this process, made once from the configuration's credentials (module docstring); none outside
+    `prd`, so the job checks no stage at GitHub there (`github_app.client_of`, ADR-1778)."""
     if not STATE.made:
-        credentials = getattr(context.config, "github_app", None)
-        STATE.app = None if credentials is None else GitHubApp(credentials)
+        STATE.app = client_of(context)
         STATE.made = True
     return STATE.app
 
