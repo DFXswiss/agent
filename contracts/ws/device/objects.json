@@ -686,7 +686,7 @@
       "additionalProperties": false
     },
     "run_closed": {
-      "description": "hub to device: the phase ended for this end (not_found, role_taken, unpaired, source_left, target_left, flow, expired)",
+      "description": "hub to device: the phase ended for this end (not_found, role_taken, busy, unpaired, source_left, target_left, flow, expired)",
       "type": "object",
       "properties": {
         "type": {

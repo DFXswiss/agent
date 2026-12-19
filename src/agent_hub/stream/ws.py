@@ -45,9 +45,11 @@ from agent_hub.scheduler.core import LOAD_FULL_PCT, LOAD_KEYS
 LOG = logging.getLogger("agent_hub.stream")
 HINT_BUFFER = 256
 MAX_FRAME_BYTES = 64 * 1024
-DATA_BUFFER = 64
-"""The most frames of placed runs' streams that wait on one socket (`DeviceSocket.offer_data`): a transfer's credit
-bounds its own share (`agent_hub.runplace.stream.WINDOW`); this bounds the socket's whole queue."""
+DATA_BUFFER = 136
+"""The most frames of placed runs' streams that wait on one socket (`DeviceSocket.offer_data`): room for every frame
+the hub may hand to the socket's ends - at most `agent_hub.runplace.stream.ENDS_PER_SOCKET` ends, each with at most a
+window of data and a window of credit (`WINDOW`) and its pairing and closing frames, 4 x (2 x 16 + 2) - so a sender that
+keeps to its credit never meets a full queue; only a sender beyond its credit does, and its transfer ends."""
 RUN_FRAME = '{"type":"run.'
 """The start of every frame of a placed run's stream (the device's side writes its frames compactly, type first)."""
 MAX_SAFE_INTEGER = 2**53 - 1

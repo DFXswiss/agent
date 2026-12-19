@@ -10,8 +10,8 @@
 -- attempt; the next poll of the source places the start again, the refused device left out.
 --
 -- Only metadata: the IDs, the devices, the size, the states and their times. The order, the workspace parts and the
--- result stream between the two devices through the hub's paired tunnel (`agent_hub.runplace.stream`), one record in
--- flight at a time, as ciphertext; the hub keeps no copy of them anywhere (rule E-67). The hub deletes no row (E-66):
+-- result pass between the two devices as frames on their device sockets (`agent_hub.runplace.stream`), handed on in
+-- flight against the receiver's credit, as ciphertext; the hub keeps no copy of them anywhere (rule E-67). The hub deletes no row (E-66):
 -- `run_placement` has no DELETE grant, and a history trigger keeps every change of `state` and `target` in
 -- `hub.row_history`.
 --

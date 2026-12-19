@@ -2610,7 +2610,7 @@
         "run_placements": {
           "type": "array",
           "maxItems": 256,
-          "description": "Rule E-92, ADR-1776: the live attempts of placed test runs the hub placed on this device, sent only to a device whose runner announced run.placed. The device carries each out (the sealed order, the workspace and the result travel over the stream of /v1/device/run-placements/{placement}/stream/{phase}/{role}) and stops one the list no longer names. Never a command, a workspace or a credential. Absent otherwise",
+          "description": "Rule E-92, ADR-1776: the live attempts of placed test runs the hub placed on this device, sent to every device whose runner announced run.placed, also empty (its presence is the hub's word that it places the device's test runs). The device carries each out (the sealed order, the workspace and the result travel as run.* frames on the device socket GET /v1/device/ws) and stops one the list no longer names. Never a command, a workspace or a credential. Absent otherwise",
           "items": {
             "type": "object",
             "properties": {
