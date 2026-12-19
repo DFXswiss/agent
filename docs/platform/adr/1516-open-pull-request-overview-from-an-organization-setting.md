@@ -91,6 +91,23 @@ This section as the owner's decision of 2026-12-18 amends it; until then it held
 - The count "Open" of the repositories page of ADR-1137 is another figure (the pull requests from a feature branch into the counting base, without release pull requests and without those the reader ignores) of another list of repositories; neither page shows the other's figure, and the sentence of each page names what it counts.
 - The setting stays the one place of the list of repositories (section 1), and the counts stay the organization's own rows (section 3).
 
+### 8. The open pull requests over time
+
+The owner's order of 2026-12-19 adds a line chart at the very top of the Pull Requests page: how many pull requests were open at each time.
+
+- The figure is an absolute stock: the count of section 3 at that time, never creations, merges, throughput or net changes.
+- The hub holds no reliable history of that stock: it reads a repository only from its listing on, so a pull request closed before that is unknown, and `hub.core_pull` keeps only the newest `closed_at`, so the closed spans of a reopened pull request are lost.
+- So the history starts at the activation and is never rebuilt: the job `pulls.open_history` (`agent_hub.pulls.history`) writes at most one snapshot per organization and slot of 30 minutes into the append-only `hub.core_pull_open_snapshot`.
+- One transaction of REPEATABLE READ reads the counts with the function of `GET /v1/orgs/{org}/pulls/open-counts`, so a complete snapshot equals the page's total at the same database state.
+- A snapshot is complete when the setting names a repository and every count is current; otherwise it is partial, written only in the last minutes of its slot, so a later pass of the slot may still find every count.
+- For a complete snapshot the job also writes the open pull requests per responsible person and workgroup into `hub.core_pull_open_person`: the person of the responsible task of ADR-1137 section 6 (its `assignee_id`, else its owner) at that time, never GitHub's author and never a person of a later time.
+- The rest, the pull requests without a responsible task, is `unattributed` of the snapshot; the job writes no snapshot where the rows read differ from the count.
+- `GET /v1/orgs/{org}/pulls/open-history` answers one point per slot of the window (24 hours, 7 or 30 days): `complete` with its count, `partial` or `missing` without one.
+- Without a person the count is the total; with one, the sum of that person's rows in the workgroups the reader reads, so a reader never sees a figure of a workgroup they do not read.
+- The chart draws a partial or missing slot as a gap, never as a zero and never as a line across it, and says when there is no snapshot yet, only one, or none complete in the window, how fresh the newest snapshot is and since when the hub takes them.
+- The read is two or three bounded range reads by index, at most 1,440 rows each; the request reads nothing from GitHub and computes no history.
+- The person filter follows the responsible-person filter of the unified page (`?person=<id>`); the attribution by the responsible task is the hub's own, because the person a member sets on a sealed link of ADR-608 is not readable by the hub.
+
 ## Rejected alternatives
 
 - The setting as the reader's only list, without `core_repos.json`: it would switch off A38 coordination for every core repository the setting leaves out.
@@ -99,6 +116,8 @@ This section as the owner's decision of 2026-12-18 amends it; until then it held
 - The page as only the table of every repository, with exceptions to C2, C3, C14 and E-61 (this ADR until 2026-12-18): the owner decided against any exception.
 - A column of GitHub's count on the repositories page instead of a page of its own: that page lists the core repositories of `core_repos.json`, not the setting's, and a second count of open pull requests beside its "Open" would be two figures of one name on one page.
 - The sum of the counts computed in the web client: the page computes no figure (E-58), so the hub answers it.
+- A history rebuilt from `created_at`, `closed_at` and the change feed: it would miss every pull request closed before the listing and count a reopened one as open across its closed spans.
+- Gaps filled by the neighbours or drawn as zero: a figure the hub never counted would look like a count.
 
 ## Consequences
 

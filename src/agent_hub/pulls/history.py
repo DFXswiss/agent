@@ -12,7 +12,7 @@ the activation on and never rebuilt from the past:
   organization with a setting: at most one row per organization and slot of `SLOT_SECONDS`. One transaction of
   REPEATABLE READ reads the counts with `overview.counts` - the same function and statement as the endpoint, so a
   complete row equals the page's total at the same database state - and, for a complete row only, the open pull
-  requests per responsible person and workgroup, one bounded statement per counted repository (`PERSONS`). The person
+  requests per responsible person and workgroup, page by page of `PAGE` open pull requests per repository (`PERSONS`). The person
   is the one of the pull request's responsible task (ADR-1137 section 6, `agent_hub.pulls.tasks.responsible_join`): the
   task's `assignee_id`, else its owner, in the task's workgroup - at the time of the row, so a later change never
   rewrites a point; never GitHub's author. The pull requests without a responsible task are `unattributed`. A row is
