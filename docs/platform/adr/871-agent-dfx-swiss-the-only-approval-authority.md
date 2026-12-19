@@ -5,7 +5,7 @@ Amended 2026-12-16 by [ADR-538](538-a-runner-is-only-hardware.md) section 4c (pu
 "DFX Agent" stays the App of the gate, the CI results and the company identity, and the reader App of [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) exists beside it as well.
 Amended on 2026-12-19 by the owner's decision that every GitHub function of the Agent runs under "DFX Agent" alone ([hub-only-merge-github-enforcement.md](../runbooks/hub-only-merge-github-enforcement.md)): the hub's merges and pull request writes use it too, and each host that signs for it holds a private key of its own.
 The key of the company record (section 1) and the CI controller's copy are never copied, and the further Apps named above are retired by the single-App work.
-Amended on 2026-12-19 by the owner's rule that DEV and STG never reach a real DFX repository ([addendum](#addendum-2026-12-19-no-real-dfx-repository-outside-production)): access is decided by the organization records an environment's hub holds, never by a name in code; the switch of `dev` stays off until that isolation is verified.
+Amended on 2026-12-19 by the owner's rule that DEV and STG never reach a real DFX repository ([addendum](#addendum-2026-12-19-no-real-dfx-repository-outside-production)): access is decided by the organization records an environment's hub holds, never by a name in code; turning `environments.dev` on is task #2184's step once that isolation is verified.
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-62](../KONZEPT.md#e-62), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
@@ -503,9 +503,8 @@ The release pull requests stay `agent CI`'s and the release workflows' (opening 
    section 7) and the active webhook of section 10 (ADR-798 A1.7; until then no GitHub event reaches the gate).
 3. **DEV** (amended on 2026-12-19: DEV holds no record of a real DFX organization and judges only the repositories of the organizations whose records its hub holds, see the addendum of that day).
    The operator sets `AGENT_RUNNER_APPROVAL_GATE=on` on the DEV central executor; the gate then judges in
-   DEV only; its check runs appear on the pull requests of DFXswiss but nothing requires them yet.
-   Compare its
-   verdicts with the guard's Ready for a week.
+   DEV the pull requests of the test organizations whose records DEV's hub holds, with their authorized fixture
+   repositories, and its verdicts are compared there.
 4. **Rulesets** (owner's admin account, per repository, the table of section 2): add the required check
    `agent/approval` from `integration_id` 6080269 and the admin bypass to `develop`, `staging`, `main`; then the `main`
    update restriction; then the organization settings of section 2 (Actions may not approve pull requests; default
@@ -909,8 +908,8 @@ The owner's clarification of the same day: features keep working in every enviro
   So DEV and STG are isolated by separate organization configuration and identities: their hubs hold no record of a real DFX organization, only those of test organizations with authorized fixture repositories.
 - No name in code decides access: `repositories` and the `a38` lists describe which repositories the rule covers (inventory); no owner, tenant or host name refuses or allows a gate.
   The refusal of `dev` and `stg` against `DFXswiss` that #1781 added to `approval_policy.parse` and `Policy.enabled` (`REAL_OWNERS`) is removed again (#1792).
-- Switch: `environments.dev` stays false, as `environments.stg` already was, until the isolation of DEV and STG is verified; turning it on again is a switch of task #2184, which owns the switches and their verification.
-  Whether `environments.prd` is on is the owner's separate step and stays as it was.
+- Switch: this addendum changes no switch of `environments` in `src/agent_runner/github/approval-policy.json`; turning `environments.dev` or `environments.stg` on is a step of task #2184, which owns the switches, once the isolation of that environment is verified.
+  `environments.prd` is the owner's separate step.
 - Section 8 step 3 ("DEV") holds again once DEV's isolation is verified: the gate judges the repositories of the organizations whose records DEV's hub holds.
 - The hub's copy of the policy (`agent_hub.automerge.rules.policy`) leaves `environments` out and reads no switch, so it does not change.
 - Every other path that can reach a repository from DEV or STG acts through the records and credentials of that environment's hub; pull request #1781 lists them, and their configuration, credentials and deployments are the owner's to change (task #2184); this addendum changes none of them.
