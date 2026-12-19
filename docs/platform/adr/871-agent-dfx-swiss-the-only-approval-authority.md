@@ -726,9 +726,11 @@ every A38 rule holds, so the separate A38 run in GitHub Actions is no longer nee
   of the judged base: when `develop` adds or removes a classified workflow job after the branch point, the head fails
   closed ("policy classifies workflow jobs absent from the current head", or an unclassified job) until it takes
   `develop`; the report could not have run that job anyway.
-  CONTRIBUTING allows taking `develop` only for a conflict,
-  a migration number the platform names or the owner's order, so this is a known limit that waits for the owner's
-  decision: add the case to CONTRIBUTING, or have the gate classify the tree the merge would hold. (2) "Now" is the moment of judgment: a push to the base wakes the gate for no pull request, so a green
+  (Until 2026-12-19 CONTRIBUTING allowed taking `develop` only for a conflict, a migration number the platform names
+  or the owner's order, so this was a known limit for the owner's decision; the owner's correction of 2026-12-19,
+  [ADR-497 amendment](497-a-moved-target-branch-is-never-a-reason-to-wait.md#amendment-2026-12-19-the-merge-restriction-is-deleted),
+  deleted that restriction, so the branch may take `develop` when the gate fails closed for this reason.)
+  (2) "Now" is the moment of judgment: a push to the base wakes the gate for no pull request, so a green
   verdict stays until the next judgment of that pull request (an event of it, at the latest the sweep's re-judgment
   after `REJUDGE_S`, an hour) after `develop` tightened its policy.
   The guard never re-judges for a moved base at all.
