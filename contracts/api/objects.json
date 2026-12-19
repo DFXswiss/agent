@@ -11332,6 +11332,38 @@
               "type": "null"
             }
           ]
+        },
+        "blockers": {
+          "description": "ADR-1822: every rule that blocked a refused request, in the order of the assessment, one line each (code and one sentence for a person); null when the request was not refused or was refused before the hub kept them",
+          "anyOf": [
+            {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 20,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,39}$"
+                  },
+                  "text": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                },
+                "required": [
+                  "code",
+                  "text"
+                ],
+                "additionalProperties": false
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [

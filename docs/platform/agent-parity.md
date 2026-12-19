@@ -927,6 +927,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: screens/github-pull (ask the hub to merge exactly the confirmed head into the confirmed base, a release base confirmed once more, ADR-1660 section 2)
   - Command: `merge request --wg --base --head --release --key`
   - State: done
+- Action: merge-now
+  - Screen: screens/github-pull (the section "Merge through the hub" asks the same route for the head the hub keeps and shows the request's state and reason; the tool asks and follows in one step and prints the merge commit or every blocker the hub kept, one line each, ADR-1822)
+  - Command: `pr merge --wg --wait`, `pr merge --all --repo --wg --wait`
+  - State: done
 - Action: merge-request-view
   - Screen: screens/github-pull (the request of the pull request: its state, reason, origin, live progress and decision history from the audit `pr.merge_request`, ADR-1660 sections 2 and 4)
   - Command: `merge list --wg`, `merge show --wg --follow --timeout`
