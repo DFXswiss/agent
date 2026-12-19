@@ -259,8 +259,8 @@ def start(connection: Connection, task: TaskRow, plan: Plan, now: datetime, effe
 def parent_device(connection: Connection, session_id: UUID | str) -> str | None:
     """The device a waiting child is never placed on (`agent_hub.scheduler.reschedule`): its parent's device (the
     parent requested it, so it has one); None for a session that is no child."""
-    found = _waiting(connection, session_id)
-    return None if found is None else found[0]
+    found = waiting(connection, session_id)
+    return None if found is None else found.parent_device
 
 
 WAITING_SQL = (
@@ -269,37 +269,43 @@ WAITING_SQL = (
     " JOIN hub.operation o ON o.id = c.origin_operation_id WHERE c.id = %s"
 )
 """A child's parent's device, whether it is an attempt, whether it took the subagent setting and whether its
-`subagent.request` still lives - one statement by primary keys (`candidates`)."""
+`subagent.request` still lives - one statement by primary keys (`waiting`)."""
 
 
-def _waiting(connection: Connection, session_id: UUID | str) -> tuple[str, bool, bool, bool] | None:
+@dataclass(frozen=True)
+class Waiting:
+    """What the sweep needs of a waiting child (`waiting`), read once per child and pass."""
+
+    parent_device: str
+    attempt: bool
+    """The hub's next attempt after a refusal (`retry_of`), else a first child that waits since its registration."""
+    setting: bool
+    live: bool
+    """Its `subagent.request` is still `accepted` or `executing`."""
+
+    @property
+    def orphaned(self) -> bool:
+        """A first child whose `subagent.request` ended: its parent's device no longer waits for it and nothing would
+        start it, so the sweep ends it (`agent_hub.scheduler.reschedule`) instead of leaving it `requested` - which
+        would keep its parent's task busy (`agent_hub.operations.remote.busy`) and list it to the parent's device for a
+        request that is gone. An attempt's request was completed by its parent's device on purpose (module
+        docstring), so this never ends an attempt."""
+        return not self.attempt and not self.live
+
+
+def waiting(connection: Connection, session_id: UUID | str) -> Waiting | None:
+    """The waiting child `session_id` (`Waiting`, one statement, `WAITING_SQL`); None for a session that is no child."""
     row = connection.execute(WAITING_SQL, (session_id,)).fetchone()
-    return None if row is None else (str(row[0]), bool(row[1]), bool(row[2]), bool(row[3]))
-
-
-def orphaned(connection: Connection, session_id: UUID | str) -> bool:
-    """A first child that waits since its registration (no attempt) whose `subagent.request` is no longer `accepted`
-    or `executing`: its parent's device no longer waits for it and nothing would start it, so the sweep ends it
-    (`agent_hub.scheduler.reschedule`) instead of leaving it `requested` - which would keep its parent's task busy
-    (`agent_hub.operations.remote.busy`) and list it to the parent's device for a request that is gone."""
-    found = _waiting(connection, session_id)
-    return found is not None and not found[1] and not found[3]
+    return None if row is None else Waiting(str(row[0]), bool(row[1]), bool(row[2]), bool(row[3]))
 
 
 def candidates(
-    connection: Connection, session_id: UUID | str, found: list[Candidate], now: datetime
-) -> list[Candidate] | None:
-    """The candidates of a waiting child (`agent_hub.scheduler.reschedule`) - an attempt after a refusal, or a first
-    child that waits since its registration (`agent_hub.operations.placement.Waits`) - by the same filter as at its
-    creation (`fitting`); none for a first child whose `subagent.request` ended meanwhile (its parent's device no longer
-    waits for it: no start without its request); None for a session that is no child."""
-    found_child = _waiting(connection, session_id)
-    if found_child is None:
-        return None
-    parent, attempt, setting, live = found_child
-    if not attempt and not live:
-        return []
-    return fitting(connection, found, parent, now, setting=setting, attempt=attempt)
+    connection: Connection, child: Waiting, found: list[Candidate], now: datetime
+) -> list[Candidate]:
+    """The candidates of a waiting child that is not orphaned (`agent_hub.scheduler.reschedule`) - an attempt after a
+    refusal, or a first child that waits since its registration (`agent_hub.operations.placement.Waits`) - by the same
+    filter as at its creation (`fitting`)."""
+    return fitting(connection, found, child.parent_device, now, setting=child.setting, attempt=child.attempt)
 
 
 def place(

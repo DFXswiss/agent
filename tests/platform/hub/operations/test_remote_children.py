@@ -302,16 +302,37 @@ def test_a_parent_on_an_older_runner_gets_no_child_elsewhere_and_no_capacity_mov
 
 def test_a_child_never_goes_to_an_older_runner(ops: Ops) -> None:
     """The only device with room has not announced `capacity.move` (it would not take a remote child): the child is
-    not placed there and not on its parent's short device - it waits without a device (rule E-92)."""
+    not placed there and not on its parent's short device (rule E-92), and since no device could ever start it, it
+    does not wait either - the request is denied `workvm_unavailable` (Review 2 of #1845)."""
     _task, parent = ops.session()
     _short(ops, ops.device)
     _capacity(ops, ops.scene.other_device, children=3)
     _older(ops, ops.scene.other_device)
-    _operation, answer = ops.decide(parent, SUBAGENT)
-    assert answer.get("child_elsewhere") is True
-    assert _waiting(ops, answer["child_session_id"])[0] is None
-    jobs.sweep(ops.hub.app.state.hub)
-    assert _waiting(ops, answer["child_session_id"])[0] is None  # nor by the sweep
+    operation, answer = ops.decide(parent, SUBAGENT)
+    assert (answer["state"], answer["error_code"]) == ("denied", "workvm_unavailable")
+    assert ops.desk.rows("SELECT count(*) FROM hub.session WHERE origin_operation_id = %s", operation) == [(0,)]
+
+
+def test_a_workgroup_of_one_full_device_denies_the_request_instead_of_waiting_for_good(ops: Ops) -> None:
+    """Review 2 of #1845, defect 1: the parent's device is the only device of the workgroup and it is full. A waiting
+    child could never start (the parent's device takes no child placed later), so the request is denied with the
+    existing code `workvm_unavailable` and no child exists; with room there the child starts on that device; below the
+    minimum runner version the denial names the version (`CHILD_VERSION_REFUSAL`, the same code)."""
+    _task, parent = ops.session()
+    ops.desk.execute(
+        "UPDATE hub.wg_device SET unassigned_seq = 1 WHERE device_id = %s AND wg_id = %s",
+        ops.scene.other_device.id,
+        ops.desk.wg,
+    )
+    _short(ops, ops.device)
+    operation, answer = ops.decide(parent, SUBAGENT)
+    assert (answer["state"], answer["error_code"]) == ("denied", "workvm_unavailable")
+    assert ops.desk.rows("SELECT count(*) FROM hub.session WHERE origin_operation_id = %s", operation) == [(0,)]
+    ops.desk.execute("DELETE FROM hub.device_vm_queue")
+    _capacity(ops, ops.device, children=3)
+    answer = ops.decide(parent, SUBAGENT)[1]
+    assert "child_elsewhere" not in answer
+    assert _device_of(ops, answer["child_session_id"]) == ops.device.id
 
 
 def test_a_child_stays_on_its_parents_device_while_it_has_room(ops: Ops) -> None:

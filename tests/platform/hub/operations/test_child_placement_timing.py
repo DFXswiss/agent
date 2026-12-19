@@ -15,8 +15,9 @@ Measured (each of `TRIES` calls on its own, the slowest held to the bound):
   the child's registration and held to the bound as well;
 - then with every device full (`_full_phase`, rule E-92: no device is named, the child waits): `device_for`, the
   registration of a waiting child, the sweep's filter of a waiting child (`child_retry.candidates`), the parent's
-  `remote_children` (`remote.listing`, whose statement now reads the reason of a waiting child) and - for the record,
-  violation V1 - the parent's `GET /v1/device/state`.
+  `remote_children` (`remote.listing`, whose statement now reads the reason of a waiting child), the parent's
+  `GET /v1/device/state` and `PUT /v1/tasks/{task}/placement`, which re-runs the scheduler for the workgroup inside the
+  request while `TRIES` children wait - every one held to the bound.
 
 The file runs unchanged on the base of the pull request (`develop`): both functions keep their signatures, so the
 figures before and after come from the same scene.
@@ -160,9 +161,14 @@ def _full_phase(
     now = hub.clock()
     with hub.pool.connection() as connection:
         found = load.candidates(connection, ops.desk.wg, now, online)
-        figures["child_retry.candidates (waiting child)"] = _slowest(
-            lambda: child_retry.candidates(connection, children[-1], found, now)
-        )
+        def candidates() -> object:
+            """The sweep's read and filter of one waiting child; on the base (no `waiting`) its former call."""
+            if not hasattr(child_retry, "waiting"):
+                return child_retry.candidates(connection, children[-1], found, now)  # type: ignore[arg-type]
+            child = child_retry.waiting(connection, children[-1])
+            return None if child is None else child_retry.candidates(connection, child, found, now)
+
+        figures["child_retry.waiting + candidates (waiting child)"] = _slowest(candidates)
         figures["remote.listing (parent's device)"] = _slowest(
             lambda: remote.listing(connection, UUID(ops.device.id), now)
         )
@@ -173,13 +179,18 @@ def _full_phase(
         assert response.status_code == 200, response.text
         state.append(hub_time.seconds[-1])
         assert len(hub_time.seconds) == before + 1
-    # violation V1 of the hub call inventory (before this change): measured for the record, not held here
-    figures["GET /v1/device/state (parent's device, V1)"] = state
-
-
-UNBOUNDED = frozenset({"GET /v1/device/state (parent's device, V1)"})
-"""Measured for the record: the known violation V1 of `docs/platform/hub-call-inventory.md`, held to the bound by
-its own repair (ADR-1191 section 6)."""
+    figures["GET /v1/device/state (parent's device)"] = state
+    # the request that re-runs the scheduler for the workgroup while its children wait (Review 2 of #1845, defect 2)
+    chosen: list[float] = []
+    browser = ops.scene.writer.browser
+    for index in range(TRIES):
+        before = len(hub_time.seconds)
+        device = ops.device.id if index % 2 == 0 else None
+        response = browser.put(f"/v1/tasks/{task}/placement", json={"device_id": device, "vm_id": None})
+        assert response.status_code == 200, response.text
+        chosen.append(hub_time.seconds[-1])
+        assert len(hub_time.seconds) == before + 1
+    figures[f"PUT /v1/tasks/{{task}}/placement ({TRIES} children waiting)"] = chosen
 
 
 @pytest.mark.timing
@@ -235,4 +246,4 @@ def test_the_placement_of_a_child_answers_within_100_ms_at_production_volume(
             for name, found in figures.items()
         )
     )
-    assert all(max(found) < BOUND for name, found in figures.items() if name not in UNBOUNDED), figures
+    assert all(max(found) < BOUND for found in figures.values()), figures

@@ -47,6 +47,14 @@ def placed(monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(load, "refreshed", lambda _connection, candidates: candidates)
     monkeypatch.setattr(load, "task_model", lambda *_args: False)
     monkeypatch.setattr(placement, "room", lambda _connection, item, _now: not item.capacity.low)
+    # the scene's candidates are the workgroup's devices: another one with `capacity.move` lets a child wait
+    monkeypatch.setattr(
+        placement,
+        "other_mover",
+        lambda _connection, _wg, parent: any(
+            item.device_id != str(parent) and item.device_id not in older for item in found
+        ),
+    )
 
     def run(
         parent: str, *candidates: Candidate, outdated: tuple[str, ...] = (), below: tuple[str, ...] = ()
@@ -134,12 +142,29 @@ def test_fewer_eligible_devices(placed: Any) -> None:
     assert placed(STUDIO, stale, free) == UUID(ULTRA)
     assert placed(ULTRA, stale, free) == UUID(ULTRA)
     assert placed(ULTRA, free) == UUID(ULTRA)
-    # zero eligible: the reason is the scheduler's own (`load_unknown` for a device without a score)
-    assert placed(STUDIO, stale) == placement.Waits("load_unknown", routable=True)
-    assert placed(STUDIO, stale, below=(STUDIO,)) == placement.Waits("load_unknown", routable=True)
+    # zero eligible: the reason is the scheduler's own (`load_unknown` for devices without a score); the child may
+    # wait only while another device of the workgroup could ever take it
+    stale_other = replace(device(ULTRA, studio(), 10), load=None)
+    assert placed(STUDIO, stale, stale_other) == placement.Waits("load_unknown", routable=True)
+    assert placed(STUDIO, stale, stale_other, below=(STUDIO,)) == placement.Waits("load_unknown", routable=True)
     offline = replace(device(STUDIO, studio(), 10), online=False)
-    assert placed(STUDIO, offline) == placement.Waits("device_offline", routable=True)
-    assert placed(STUDIO) == placement.Waits("device_offline", routable=True)
+    offline_other = replace(device(ULTRA, studio(), 10), online=False)
+    assert placed(STUDIO, offline, offline_other) == placement.Waits("device_offline", routable=True)
+
+
+def test_a_workgroup_of_one_device_never_lets_a_child_wait(placed: Any) -> None:
+    """Review 2 of #1845, defect 1: with no other device of the workgroup that takes a remote child, nothing could ever
+    start a waiting child (the parent's device takes no child placed later), so the answer is not routable and the
+    registration denies the request instead of leaving the parent's `subagent.request` waiting for good."""
+    stale = replace(device(STUDIO, studio(), 10), load=None)
+    full = device(STUDIO, studio(memory_free_mib=1024, memory_measured_free_mib=1024), 10)
+    assert placed(STUDIO, stale) == placement.Waits("load_unknown", routable=False)
+    assert placed(STUDIO, full) == placement.Waits("capacity_exhausted", routable=False)
+    assert placed(STUDIO) == placement.Waits("device_offline", routable=False)
+    # the only other device takes no remote child: the same
+    other = device(ULTRA, studio(memory_free_mib=1024, memory_measured_free_mib=1024), 10)
+    assert placed(STUDIO, full, other, outdated=(ULTRA,)) == placement.Waits("capacity_exhausted", routable=False)
+    assert placed(STUDIO, full, other) == placement.Waits("capacity_exhausted", routable=True)
 
 
 def test_eligible_devices_that_take_no_remote_child_are_named_as_the_reason(placed: Any) -> None:
@@ -172,7 +197,8 @@ def test_a_parent_below_the_minimum_runner_version_is_never_chosen(placed: Any) 
     old = replace(device(MINI, studio(), 1), below_minimum=True)
     other = device(ULTRA, studio(), 90)
     assert placed(MINI, old, other, below=(MINI,)) == UUID(ULTRA)
-    assert placed(MINI, old, below=(MINI,)) == placement.Waits("device_outdated", routable=True)
+    # alone: no other device could take it - not routable, denied (`CHILD_VERSION_REFUSAL`)
+    assert placed(MINI, old, below=(MINI,)) == placement.Waits("device_outdated", routable=False)
     assert placed(MINI, old, other, below=(MINI,), outdated=(MINI,)) == placement.Waits(
         "device_outdated", routable=False
     )

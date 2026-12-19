@@ -47,6 +47,14 @@ def placed(monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(load, "refreshed", lambda _connection, candidates: candidates)
     monkeypatch.setattr(load, "task_model", lambda *_args: False)
     monkeypatch.setattr(placement, "room", lambda _connection, item, _now: not item.capacity.low)
+    # the scene's candidates are the workgroup's devices: another one with `capacity.move` lets a child wait
+    monkeypatch.setattr(
+        placement,
+        "other_mover",
+        lambda _connection, _wg, parent: any(
+            item.device_id != str(parent) and item.device_id not in older for item in found
+        ),
+    )
 
     def run(
         parent: str, *candidates: Candidate, outdated: tuple[str, ...] = (), below: tuple[str, ...] = ()
@@ -108,16 +116,17 @@ def test_a_parent_on_an_older_runner_takes_its_child_only_with_room(placed: Any)
 
 def test_a_parent_below_the_minimum_runner_version_never_keeps_its_child(placed: Any) -> None:
     """KONZEPT E-89: a parent device below the minimum runner version (no candidate, point 1a of the scheduler) keeps no
-    child - with `capacity.move` the child goes to another device with room or waits for one, without it the request
-    is denied (`routable` False), never the parent's device."""
+    child - with `capacity.move` the child goes to another device with room or waits for one that could take it,
+    else the request is denied (`routable` False), never the parent's device."""
     old = replace(device(MINI, m6_mini(), 70), below_minimum=True)
     candidates = (old, device(ULTRA, m5_ultra(), 60))
     assert placed(MINI, *candidates, below=(MINI,)) == UUID(ULTRA)
     assert placed(MINI, *candidates, below=(MINI,), outdated=(MINI,)) == placement.Waits(
         "device_outdated", routable=False
     )
+    # the only other device takes no remote child: nothing could ever start the child, so it is denied (not routable)
     assert placed(MINI, *candidates, below=(MINI,), outdated=(ULTRA,)) == placement.Waits(
-        "device_outdated", routable=True
+        "device_outdated", routable=False
     )
     # another eligible device without room: nothing named, the child waits - never the old parent
     waits = placed(MINI, old, device(ULTRA, m6_mini(), 60, vm=True), below=(MINI,))

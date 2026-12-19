@@ -63,8 +63,16 @@ def booked(found: list[Candidate], device_id: str) -> list[Candidate]:
     return [item if item.device_id != device_id else replace(item, pending=item.pending + 1) for item in found]
 
 
-def reschedule(context: Any, wg_ids: Iterable[UUID]) -> int:
-    """Place the waiting sessions of the workgroups (module docstring); the number of sessions placed."""
+MAINS = " AND s.parent_session_id IS NULL"
+"""Restriction of `reschedule` to main sessions (`children` False): the waiting children - attempts after a refusal
+and first children that wait since their registration - are left to the job and the signal thread."""
+
+
+def reschedule(context: Any, wg_ids: Iterable[UUID], *, children: bool = True) -> int:
+    """Place the waiting sessions of the workgroups (module docstring); the number of sessions placed. `children` False:
+    only main sessions (`MAINS`) - for a caller inside a request (`PUT /v1/tasks/{task}/placement`), whose time must not
+    grow with the waiting children of its workgroup, each of which judges every candidate's room (ADR-1191 section 6);
+    a device chosen for a task binds no child (rule E-78 point 6), and the 15 s job places them."""
     placed = 0
     online_seconds = context.config.device_online_seconds
     groups = sorted(set(wg_ids))
@@ -74,6 +82,7 @@ def reschedule(context: Any, wg_ids: Iterable[UUID]) -> int:
         waiting = connection.execute(
             "SELECT s.id, s.task_id, s.wg_id"
             + _WAITING_FROM
+            + ("" if children else MAINS)
             + " AND s.wg_id = ANY(%s::uuid[]) ORDER BY s.created_at, s.id",
             (context.clock(), groups),
         ).fetchall()
@@ -85,14 +94,15 @@ def reschedule(context: Any, wg_ids: Iterable[UUID]) -> int:
             session = cast(SessionRow, lock_session(connection, session_id))
             if task.state == "closed" or session.device_id is not None or session.state != "requested":
                 continue
-            if child_retry.orphaned(connection, session_id):
-                # a first child that waited for a device and whose `subagent.request` ended meanwhile: no device will
-                # ever start it, so the hub ends it, as a waiting child of an ended parent (rule E-92,
-                # `agent_hub.sessions.child_retry.orphaned`)
+            # a waiting child (an attempt, or a first child that waits since its registration), read once
+            child = child_retry.waiting(connection, session_id)
+            if child is not None and child.orphaned:
+                # a first child whose `subagent.request` ended meanwhile: no device will ever start it, so the hub
+                # ends it, as a waiting child of an ended parent (rule E-92, `child_retry.Waiting.orphaned`)
                 hub_transition(connection, task, session, STOPPED, now, actor=HUB, effects=effects)
             else:
                 placed += _one(
-                    connection, task, session_id, wg, now=now, online_seconds=online_seconds, effects=effects
+                    connection, task, (session_id, wg, child), now=now, online_seconds=online_seconds, effects=effects
                 )
         effects.flush()
     return placed
@@ -101,15 +111,15 @@ def reschedule(context: Any, wg_ids: Iterable[UUID]) -> int:
 def _one(
     connection: Any,
     task: TaskRow,
-    session_id: UUID,
-    wg: UUID,
+    waiting: tuple[UUID, UUID, child_retry.Waiting | None],
     *,
     now: datetime,
     online_seconds: int,
     effects: Effects,
 ) -> int:
-    """Place one waiting session whose task and session rows the caller holds (module docstring); 1 when it got a
-    device."""
+    """Place one waiting session whose task and session rows the caller holds (module docstring): `waiting` is its
+    ID, its workgroup and, for a child, what `child_retry.waiting` read of it; 1 when it got a device."""
+    session_id, wg, waiting_child = waiting
     task_id = task.id
     # ADR-1452: the occupancy of now, after the placement lock (the task and session rows are held)
     occupancy.lock(connection)
@@ -122,7 +132,7 @@ def _one(
     running = load.with_model(connection, running, load.task_model(connection, task_id))
     # a child's attempt after a refusal for capacity, or a first child that waits since its registration: never on its
     # parent's device, and only a placement (`agent_hub.sessions.child_retry`); waiting changes nothing of its task
-    child = child_retry.candidates(connection, session_id, running, now)
+    child = None if waiting_child is None else child_retry.candidates(connection, waiting_child, running, now)
     decision: Decision
     if child is not None:
         decision = choose(child, now=now) if child else load.without_device(connection, wg)
