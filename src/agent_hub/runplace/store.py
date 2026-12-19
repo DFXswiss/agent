@@ -296,6 +296,16 @@ def of_target(connection: Connection, device: UUID, attempt_id: UUID) -> Attempt
     return found
 
 
+def of_target_or_source(connection: Connection, device: UUID, attempt_id: UUID) -> Attempt:
+    """The attempt of which the asking device is the source or the target (unlocked, one statement); `404 not_found`
+    for every other device."""
+    row = connection.execute(f"SELECT {_COLUMNS} FROM hub.run_placement WHERE id = %s", (attempt_id,)).fetchone()
+    found = None if row is None else _attempt(row)
+    if found is None or device not in (found.source, found.target):
+        raise HubError("not_found")
+    return found
+
+
 def of_source(connection: Connection, device: UUID, attempt_id: UUID) -> Attempt:
     """The attempt whose session's device asks; `404 not_found` for every other device."""
     found = _locked(connection, attempt_id)

@@ -42,6 +42,9 @@ RECORD_MAX = 4 + PART_CT_BYTES
 """The largest record: a 4-byte frame header (`agent_runner.runplace.stream`) and one sealed part."""
 PAIR_SECONDS = 60.0
 """How long one end waits for the other (the source polls the attempt's state every few seconds and joins at once)."""
+STREAM_SECONDS = 3600.0
+"""The longest one stream stays open (a workspace of the largest size at a modest rate; a broken stream is begun
+again, nothing ran)."""
 _NAMESPACE = UUID("0193b6a1-7e00-7000-8000-000000001776")
 
 
