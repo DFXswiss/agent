@@ -529,7 +529,8 @@ const LABEL_COLOR: Readonly<Record<string, string>> = {
 export const labelClass = (label: Label | undefined): string =>
   `rounded border px-2 text-xs ${LABEL_COLOR[label?.color ?? 'gray']}`;
 
-/** The chips of label IDs (an unknown label as "Label", an archived one marked). */
+/** The labels of label IDs in words, one after the other (an unknown label as "Label", an archived one marked): the
+ *  DFX Work design shows no chips (06-web.md section 12.3a); a label's colour is shown where it is chosen. */
 export function LabelChips({
   ids,
   labels,
@@ -542,11 +543,17 @@ export function LabelChips({
   const { t } = useI18n();
   if (ids.length === 0) return null;
   return (
-    <span className="flex flex-wrap gap-1" data-testid={testId}>
+    <span className="flex min-w-0 flex-wrap gap-x-2 text-sm text-gray-700" data-testid={testId}>
       {ids.map((id) => {
         const label = labels.find((item) => item.id === id);
         return (
-          <span key={id} className={labelClass(label)} data-testid={`${testId}.chip`} data-label={id}>
+          // the words stand one after the other, a comma after each but the last (drawn, not part of the word)
+          <span
+            key={id}
+            className="min-w-0 [overflow-wrap:anywhere] after:content-[','] last:after:content-none"
+            data-testid={`${testId}.chip`}
+            data-label={id}
+          >
             {label === undefined
               ? t('ticketing.label.unknown')
               : label.archived

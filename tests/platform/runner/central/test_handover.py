@@ -801,3 +801,33 @@ def test_the_tool_writes_both_files(tmp_path: Path) -> None:
         assert (tmp_path / f"{name}.json").read_text("utf-8") == (CONTRACTS / "vectors" / f"{name}.json").read_text(
             "utf-8"
         )
+
+
+def test_a_part_is_sealed_and_opened_one_at_a_time() -> None:
+    """The archive channel of the image builds takes a transfer part by part (`seal_part`, `open_part`): each part is
+    bound to its index, and the whole matches the descriptor only after the last."""
+    data = os.urandom(handover.PART_BYTES + 5)
+    header = handover.transfer_header(
+        direction="down",
+        kind="ci_head",
+        operation_id=OPERATION,
+        session_id=SESSION,
+        size=len(data),
+        parts=2,
+        sha256=handover.digest(data),
+    )
+    key = handover.new_key()
+    pieces = handover.split(data)
+    parts = [handover.seal_part(key, header, index, piece) for index, piece in enumerate(pieces)]
+    assert parts[0] != handover.seal_parts(key, header, pieces)[0]  # a fresh nonce each time
+    assert b"".join(handover.open_part(key, header, index, part) for index, part in enumerate(parts)) == data
+    assert handover.open_parts(key, header, parts) == data
+    with pytest.raises(CryptoError, match="decrypt_failed"):
+        handover.open_part(key, header, 1, parts[0])  # another index
+    for index, piece in ((2, b"x"), (-1, b"x"), (0, b"")):
+        with pytest.raises(CryptoError, match="header_invalid"):
+            handover.seal_part(key, header, index, piece)
+    with pytest.raises(CryptoError, match="header_invalid"):
+        handover.open_part(key, header, 2, parts[0])
+    with pytest.raises(CryptoError, match="size_exceeded"):
+        handover.open_part(key, header, 0, b"x" * (handover.PART_CT_BYTES + 1))

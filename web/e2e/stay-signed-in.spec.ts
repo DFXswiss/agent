@@ -121,6 +121,7 @@ test('signed in, a reload, a new tab and a closed and reopened tab open unlocked
   await reopened.goto(`/o/${done.org}`);
   await expectUnlocked(reopened, done.org);
   await reopened.getByTestId('shell.settings').click();
+  await reopened.getByTestId('shell.account.profile').click();
   await expect(reopened.getByTestId('passkeys.browser.remembered')).toBeVisible();
   await expect(reopened.getByTestId('passkeys.browser.forget')).toHaveText('Forget on this browser');
 });
@@ -179,6 +180,7 @@ test('with "Stay signed in" off a reload is locked as before', async ({ page, ba
   await addAuthenticator(page);
   const done = await onboard(page, { origin: baseURL!, code: false });
   await page.getByTestId('shell.settings').click();
+  await page.getByTestId('shell.account.profile').click();
   await page.getByTestId('settings.sign-out').click();
   await expect(page).toHaveURL(/\/login$/);
   await expect(page.getByTestId('login.stay')).toBeChecked();
@@ -192,6 +194,7 @@ test('with "Stay signed in" off a reload is locked as before', async ({ page, ba
   await expect(page.getByTestId('login.stay')).not.toBeChecked();
   await page.getByTestId('login.submit').click();
   await page.getByTestId('shell.settings').click();
+  await page.getByTestId('shell.account.profile').click();
   await expect(page.getByTestId('passkeys.browser.none')).toBeVisible();
   // "Stay signed in on this browser" in the settings turns it on again
   await page.getByTestId('passkeys.browser.remember').click();
@@ -211,6 +214,7 @@ test('signing out removes the session and this browser device-key entry', async 
   const { userId } = (await storedSession(page))!;
   expect(await deviceEntries(page)).toEqual([userId]);
   await page.getByTestId('shell.settings').click();
+  await page.getByTestId('shell.account.profile').click();
   await page.getByTestId('settings.sign-out').click();
   await expect(page).toHaveURL(/\/login$/);
   expect(await storedSession(page)).toBeNull();

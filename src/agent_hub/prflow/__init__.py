@@ -16,6 +16,17 @@ executor): it consumes the one and hands intents to the other.
 - `writepath`: the policy of the employee write path: a Triage employee creates a signed draft and updates a feature
   branch through the Agent, never with a write token of their own and never on a protected ref.
 
-Everything here is pure: no database, no GitHub call, no clock of its own. Nothing calls it yet; the hub reaches it
-only through the switch `hub_pr_orchestration` once the shadow comparison of ADR-1661 section 6 shows parity.
+These five are pure: no database, no GitHub call, no clock of its own.
+
+- `store`, `assessors`, `jobs`: the shadow of ADR-1661 step 2. The job `prflow.shadow` runs only while the switch
+  `hub_pr_orchestration` is on; it reads the hub's own tables, plans with the modules above and records the intents in
+  `hub.core_pull_intent`. It writes nothing on GitHub itself, tells no device and starts no session.
+- `facts`: step 3, the shipped assessor (`FactsAssessor`): the assessment of a head from the hub's own facts of it,
+  decided as auto-merge decides.
+- `handoff`: step 4. While the switch `hub_pr_merge_handoff` is on as well, a merge request the job has just recorded
+  enters the hub's merge queue of ADR-1660 with the origin `coordinator`; the queue's executor revalidates it.
+- `live`: step 5. While the switch `hub_pr_live` is on as well and the hub holds its merge App installation (#1682,
+  its only GitHub write credential), the job `prflow.live` carries out each recorded GitHub write at most once (a
+  claim before the call, the outcome after it), revalidated against the reader's newest row and the assessment of the
+  head right before the call.
 """

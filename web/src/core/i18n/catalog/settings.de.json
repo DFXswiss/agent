@@ -1,5 +1,6 @@
 {
   "sign-out": "Abmelden",
+  "security": "Sicherheit",
   "language.title": "Sprache",
   "language.label": "Sprache der Oberfläche",
   "language.de": "Deutsch",
@@ -7,7 +8,7 @@
   "language.saved": "Gespeichert",
   "appearance.title": "Darstellung",
   "appearance.label": "Design der Oberfläche",
-  "appearance.system": "Wie das Gerät",
+  "appearance.system": "System",
   "appearance.light": "Hell",
   "appearance.dark": "Dunkel",
   "appearance.hint": "«Wie das Gerät» folgt dem hellen oder dunklen Modus des Geräts, das du gerade benutzt. Deine Wahl wird mit deinem Konto gespeichert und gilt in jedem Browser.",
@@ -31,5 +32,7 @@
   "rules.remove-failed": "Entfernen fehlgeschlagen: {reason}",
   "rules.version": "Version {version}",
   "skills.title": "Skills der Organisation",
-  "telegram.title": "Telegram"
+  "telegram.title": "Telegram",
+  "interface.title": "Oberfläche",
+  "appearance.theme": "Design"
 }

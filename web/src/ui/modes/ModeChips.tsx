@@ -18,7 +18,7 @@ export function ModeChips({ row, testId }: { readonly row: TaskRow; readonly tes
         <span
           key={item.mode}
           role="listitem"
-          className="rounded-full bg-indigo-50 px-2 text-xs text-indigo-900"
+          className="text-xs font-medium text-gray-700"
           data-testid={`${testId}.mode`}
           data-mode={item.mode}
         >

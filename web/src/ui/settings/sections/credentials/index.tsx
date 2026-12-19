@@ -132,7 +132,6 @@ export function CredentialsSection() {
       <ApiKey stored={stored('anthropic_api_key')} onSaved={load} />
       <div className="flex flex-col gap-2" data-testid="claude">
         <h3 className="font-semibold">{t('credentials.claude.title')}</h3>
-        <p className="text-sm text-gray-600">{t('credentials.claude.intro')}</p>
         {connected !== null && (
           <p role="status" data-testid="claude.connected">
             {connected.email === null

@@ -1,5 +1,5 @@
-// U-WEB-ui-workvm: the work VM runtime of the session header (`WorkvmRuntime`, sums over the session's and the task's
-// work VMs, ticking while one is created) and every branch of the chat items `workvm.run` and `workvm.state`, rendered
+// U-WEB-ui-workvm: the work VM time of the session page's overview (`useWorkvmTimes` of `WorkvmRuntime.tsx`, sums over
+// the session's and the task's work VMs, ticking while one is created) and every branch of the chat items `workvm.run` and `workvm.state`, rendered
 // on their own, and the session's work VM panel (`WorkvmPanel`: none, starting with countdown, running, deleted; its
 // runs are the chat items since ADR-642).
 // The chat timeline with these items is covered by `chat.test.tsx`.
@@ -12,7 +12,8 @@ import { chatItem as runItem } from '../../src/ui/chat-items/workvm.run';
 import { chatItem as stateItem } from '../../src/ui/chat-items/workvm.state';
 import { I18nProvider } from '../../src/ui/i18n';
 import { WorkvmPanel } from '../../src/ui/screens/session/WorkvmPanel';
-import { WorkvmRuntime } from '../../src/ui/screens/session/WorkvmRuntime';
+import { useWorkvmTimes } from '../../src/ui/screens/session/WorkvmRuntime';
+import { formatRuntime } from '../../src/core/chat/workvm';
 import { type TaskWorld, taskWorld } from '../core/tasks/world';
 import { MAIN, mount, TASK, verified } from './chat-world';
 
@@ -52,15 +53,26 @@ const job = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
+/** The figures of the tile "Work VM time" of the session page's overview, as one line. */
+function Times({ wg }: { readonly wg: string }) {
+  const times = useWorkvmTimes(wg, TASK, MAIN);
+  if (times === null) return null;
+  return (
+    <span data-testid="session.workvm-runtime" data-running={times.running}>
+      {`${formatRuntime(times.sessionMs)} | ${formatRuntime(times.taskMs)}`}
+    </span>
+  );
+}
+
 async function header() {
   const t = await taskWorld();
-  mount(t, [{ path: '/s', element: <WorkvmRuntime wg={t.wg} task={TASK} session={MAIN} /> }], '/s');
+  mount(t, [{ path: '/s', element: <Times wg={t.wg} /> }], '/s');
   return t;
 }
 
 const put = (t: TaskWorld, ...entries: EventEntry[]) => act(() => putEvents(t.store, t.wg, entries));
 
-describe('work VM runtime in the session header', () => {
+describe('work VM time of the session page (the tile of its overview)', () => {
   it('shows nothing while the task had no work VM', async () => {
     const t = await header();
     expect(screen.queryByTestId('session.workvm-runtime')).toBeNull();
@@ -99,7 +111,7 @@ describe('work VM runtime in the session header', () => {
     );
     const runtime = screen.getByTestId('session.workvm-runtime');
     expect(runtime).toHaveAttribute('data-running', 'false');
-    expect(runtime.textContent).toBe('Work VM: 1 h 2 min 3 s in this session, 1 h 7 min 3 s in the task');
+    expect(runtime.textContent).toBe('1 h 2 min 3 s | 1 h 7 min 3 s');
   });
 
   it('ticks every second while a VM is created and not deleted', async () => {
@@ -116,9 +128,9 @@ describe('work VM runtime in the session header', () => {
     act(() => vi.advanceTimersByTime(1000));
     const runtime = screen.getByTestId('session.workvm-runtime');
     expect(runtime).toHaveAttribute('data-running', 'true');
-    expect(runtime.textContent).toBe('Work VM: 1 min 6 s in this session, 1 min 10 s in the task (running)');
+    expect(runtime.textContent).toBe('1 min 6 s | 1 min 10 s');
     act(() => vi.advanceTimersByTime(2000));
-    expect(runtime.textContent).toBe('Work VM: 1 min 8 s in this session, 1 min 12 s in the task (running)');
+    expect(runtime.textContent).toBe('1 min 8 s | 1 min 12 s');
   });
 });
 

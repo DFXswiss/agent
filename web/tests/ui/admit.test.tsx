@@ -24,12 +24,18 @@ const members = (path: string) => [
   { path, element: <p /> },
 ];
 
+/** Opens the member dialog of the "+" and chooses "Add existing account". */
+function openAdmit(): void {
+  fireEvent.click(screen.getByTestId('members.invite.open'));
+  fireEvent.click(screen.getByTestId('members.add.mode.admit'));
+}
+
 describe('add an existing account', () => {
   it('is offered to admins only', async () => {
     const { w } = await world('cy');
     mount(w, members('/x'), `/o/${w.org}/members`);
     await screen.findAllByTestId('members.item');
-    expect(screen.queryByTestId('members.admit.open')).toBeNull();
+    expect(screen.queryByTestId('members.invite.open')).toBeNull();
   });
 
   it('picks an invitee, chooses role and workgroups and admits; opening again clears the message', async () => {
@@ -42,9 +48,11 @@ describe('add an existing account', () => {
     );
     names(w, {}, { [w.world.defaultWg]: 'Standard', [one]: 'One' });
     mount(w, members('/x'), `/o/${w.org}/members`);
-    fireEvent.click(screen.getByTestId('members.admit.open'));
-    expect(screen.getByTestId('members.admit.form')).toHaveTextContent('Add an existing account');
-    expect(screen.getByTestId('members.admit.form')).toHaveTextContent('Standard');
+    openAdmit();
+    // one dialog: the segment "Add existing account" is chosen, "Invite by link" beside it
+    expect(screen.getByTestId('members.add.mode.admit')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('members.add.mode.invite')).toHaveTextContent('Invite by link');
+    expect(screen.queryByTestId('members.invite.form')).toBeNull();
     // only bob: cy is a member, dev2 has no proven identity
     const picks = await screen.findAllByTestId('members.admit.invitee');
     const code = formatAccountCode(answer(bob).account_code);
@@ -79,7 +87,7 @@ describe('add an existing account', () => {
     expect(w.world.state.wgAccess(bob.id, one)).toBe('write');
     expect(w.world.state.explicitAccess(bob.id, two)).toBeNull();
     expect(w.world.state.wgAccess(bob.id, two)).toBe('read'); // an admitted admin inherits read (ADR-058)
-    fireEvent.click(screen.getByTestId('members.admit.open'));
+    openAdmit();
     expect(screen.queryByTestId('members.admit.done')).toBeNull();
   });
 
@@ -88,7 +96,7 @@ describe('add an existing account', () => {
     const { bob, cy } = w.others;
     invitees.push({ user_id: cy.id, invite_id: 'i1', registered_at: 'r1', identity: answer(cy) });
     mount(w, members('/x'), `/o/${w.org}/members`);
-    fireEvent.click(screen.getByTestId('members.admit.open'));
+    openAdmit();
     const type = (text: string) => {
       fireEvent.change(screen.getByTestId('members.admit.code'), { target: { value: text } });
       fireEvent.click(screen.getByTestId('members.admit.find'));
@@ -126,7 +134,7 @@ describe('add an existing account', () => {
       throw new HubError('unavailable', 503);
     });
     mount(w, members('/x'), `/o/${w.org}/members`);
-    fireEvent.click(screen.getByTestId('members.admit.open'));
+    openAdmit();
     fireEvent.change(screen.getByTestId('members.admit.code'), { target: { value: answer(bob).account_code } });
     fireEvent.click(screen.getByTestId('members.admit.find'));
     await screen.findByTestId('members.admit.found');
@@ -145,7 +153,7 @@ describe('add an existing account', () => {
       throw new HubError('forbidden', 403);
     });
     mount(w, members('/x'), `/o/${w.org}/members`);
-    fireEvent.click(screen.getByTestId('members.admit.open'));
+    openAdmit();
     fireEvent.change(screen.getByTestId('members.admit.code'), {
       target: { value: answer(bob).account_code },
     });
@@ -165,7 +173,7 @@ describe('add an existing account', () => {
     const { w, answer } = await world();
     w.store.update('orgs', (orgs) => ({ ...orgs, platform: null }));
     mount(w, members('/x'), `/o/${w.org}/members`);
-    fireEvent.click(screen.getByTestId('members.admit.open'));
+    openAdmit();
     fireEvent.change(screen.getByTestId('members.admit.code'), {
       target: { value: answer(w.others.bob).account_code },
     });

@@ -126,6 +126,8 @@ AUDIT_ACTIONS = frozenset(
         "workgroup.merge_grant",  # ADR-1660
         "workgroup.merge_grant_revoke",  # ADR-1660
         "org.merge_freeze",  # ADR-1660
+        "org.merge_manager",  # ADR-1660, owner decision of 2026-12-18
+        "org.merge_manager_end",  # ADR-1660, owner decision of 2026-12-18
         "mac_booking.book",
         "mac_booking.assign",
         "mac_booking.end",
@@ -493,6 +495,7 @@ AUDIT_ACTIONS = frozenset(
         "read.workgroup.merge_grants",  # ADR-1660
         "read.workgroup.merge_requests",  # ADR-1660
         "read.org.merge_freeze",  # ADR-1660
+        "read.org.merge_managers",  # ADR-1660, owner decision of 2026-12-18
         "read.workgroup.mac_booking",
         "read.workgroup.pr_link",
         "read.workgroup.pr_involvement",

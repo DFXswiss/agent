@@ -75,6 +75,7 @@ export function HandlingChoice({
   onRetry,
   capture = false,
   unavailable,
+  select = false,
 }: {
   /** An option that cannot be chosen, with the sentence why (the task page: `orchestrator` for a task on another agent
    *  program, ADR-1012 section 7). */
@@ -92,9 +93,36 @@ export function HandlingChoice({
   /** The capture form: without a choice it captures a plain to-do, which the failed read says (not the hub's
    *  preselection, which applies only to a task sent with its prompt). */
   readonly capture?: boolean;
+  /** The design's select of one value (the settings page "Task handling" of the DFX Work design): the label above a
+   *  select of the three options in their words, the field `testId` with its `data-value`. */
+  readonly select?: boolean;
 }) {
   const { t, error } = useI18n();
   const name = useId();
+  if (select) {
+    return (
+      <div className="flex min-w-0 flex-col gap-1">
+        <label htmlFor={name} className="text-xs text-gray-500">
+          {label ?? t('handling.choice.label')}
+        </label>
+        <select
+          id={name}
+          className="min-h-11 w-full min-w-0 max-w-[560px] rounded-[10px] border border-gray-300 bg-white px-4 text-sm text-gray-900 disabled:opacity-60"
+          value={value ?? ''}
+          disabled={disabled}
+          onChange={(event) => onChange(event.target.value as Handling)}
+          data-testid={testId}
+          data-value={value ?? undefined}
+        >
+          {HANDLINGS.map((option) => (
+            <option key={option} value={option} disabled={unavailable?.option === option}>
+              {t(`handling.value.${option}`)}
+            </option>
+          ))}
+        </select>
+      </div>
+    );
+  }
   return (
     <fieldset className="flex min-w-0 flex-col gap-2" data-testid={testId} data-value={value ?? undefined}>
       <legend className="mb-1 text-sm font-medium">{label ?? t('handling.choice.label')}</legend>

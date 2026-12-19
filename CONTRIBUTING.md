@@ -463,6 +463,9 @@ Coverage tracing slows the measured code, so CI runs them in a separate step wit
 The platform suite runs them in the job `timing` of `platform-runner`, one at a time (`-n 0`) and never next to the four workers of a shard; their calls run without the tracer there (`tests/platform/conftest.py`).
 A hub test that seeds a volume calls `quiet` of `tests/platform/hub/quiet.py` after its seed and before its first timed call (`VACUUM (ANALYZE)` of the seeded tables, a wait for autovacuum, `CHECKPOINT`), so the server's checkpoints and autovacuum of the seed do not fall into the measurement.
 A hub test marked `timing` reports the server's WAL, I/O and checkpoint figures of its measurement (since `quiet`, else since its start) in the section `io figures` of a failure (`tests/platform/hub/io_figures.py`); the CI jobs let the server record their flush times (`scripts/ci_postgres_observe.sql`, observability only, no durability option).
+A backend adds its counters to the server's statistics at most once per second, an idle one up to 10 s later, so the report of a failed call waits until the figures stayed the same for 11 s (at most 30 s per test, 90 s per test process and until 19.5 s before the test's hard limit, one more reading and the teardown, else the section says so).
+The last line of that section says how long after the call its end was taken, since what the server did until then is counted too.
+The beginning waits for nothing, so up to the last second of each backend's work before it is counted into the measurement; the record of a single slow statement is the server's log (`log_min_duration_statement`).
 Run the same measurement locally with:
 
 ```sh
@@ -535,7 +538,7 @@ The runbook `docs/platform/runbooks/ci-controller.md` describes it.
   - What it is: The web client's release checks, lint, types, Vitest with its coverage thresholds and the build (4 to 7 minutes, so heavy).
   - Start by hand: `gh workflow run platform-web.yml --ref <branch>` (Actions -> platform-web -> Run workflow)
 - Suite: `platform-web-e2e`
-  - What it is: The Playwright suite of the web client against the real hub with the merged browser coverage gate (up to 90 minutes).
+  - What it is: The Playwright suite of the web client against the real hub in parallel shard jobs (up to 60 minutes each), then one job that checks the complete test inventory and runs the merged browser coverage gate and the volume gate.
   - Start by hand: `gh workflow run platform-web-e2e.yml --ref <branch>` (Actions -> platform-web-e2e -> Run workflow)
 
 ### Default CI budget

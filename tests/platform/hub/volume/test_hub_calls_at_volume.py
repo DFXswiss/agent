@@ -51,7 +51,7 @@ request each, `agent_hub.http.timing`, probed on 2026-12-16), in the order the c
 | V8 | prompts of `Own.v8_task` (a template, `other_device`), withdrawn | that task's queue | - |
 | V12 | - | as `reader`: `wg`'s tasks by newest activity | `restore_activity`, page |
 | V16 | - | `wg`'s newest tasks (`WG_PAGE`) | `assert_created_page`: copies with histories |
-| M8 | - | the writer's host bridge | - |
+| V27 | - | the writer's host bridge | - |
 | V7 | tasks and sessions in `wg` (`LAST`) | `wg` and its devices | - |
 | all | the presence of every device (`online`) | - | `assert_online` |
 
@@ -72,7 +72,7 @@ of read in `scene.py`, "The copy and how it differs"):
 - V8: its task's queue and sessions; `wg` for the writer's rights; on no rows one point lookup (`agent`).
 - V12 and V16: `wg`'s tasks (their pages); on no rows per-task probes for each listed task (`pr_link`, `task_key`,
   `task_mode`, `monitor`, `work_log`; V12 also `task_pin`, and point lookups of `operation` and `agent`).
-- M8: its user; on no rows `host_bridge` and `host_release` per user.
+- V27: its user; on no rows `host_bridge` and `host_release` per user.
 - V7: `wg` - every device of it (42: the scene's two and the 40 of `scene.fleet`, which carry every session of the
   scene, asserted) with its sessions, its failed starts and the workgroup's VMs (the scheduler,
   `agent_hub.scheduler.load.decide`), the writer's rights; on no rows 20 tables, among them ranges over the
@@ -522,7 +522,7 @@ class Bench:
         assert found == WG_PAGE, f"V16 listed {found} tasks, not {WG_PAGE}"
 
     def check_host(self, _prepared: Any, response: httpx.Response) -> None:
-        assert isinstance(response.json(), dict), "M8's answer is no object"
+        assert isinstance(response.json(), dict), "V27's answer is no object"
 
     def check_new_task(self, _prepared: Any, response: httpx.Response) -> None:
         body = response.json()
@@ -584,7 +584,7 @@ CALLS = (
         ready=Bench.assert_created_page,
         check=Bench.check_tasks,
     ),
-    Call("M8", "GET", "/v1/me/host", Bench.host, check=Bench.check_host),
+    Call("V27", "GET", "/v1/me/host", Bench.host, check=Bench.check_host),
     Call("V7", "POST", "/v1/tasks", Bench.new_task, check=Bench.check_new_task),
 )
 """The calls in the order they are measured (`measured_in_order`); V7 is the last row (`LAST`)."""

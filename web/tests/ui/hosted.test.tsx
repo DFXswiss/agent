@@ -26,6 +26,12 @@ vi.mock('../../src/core/agents/hosted', async (original) => ({
 vi.mock('../../src/ui/screens/task/TaskScreen', () => ({
   TaskScreen: ({ taskId }: { taskId?: string }) => <div data-testid="hosted.task" data-task={taskId} />,
 }));
+// the running orchestrator's conversation is the task's chat (tested with the task's tabs): which task it shows
+vi.mock('../../src/ui/task-tabs/chat/ChatTab', () => ({
+  ChatTab: ({ orgId, taskId }: { orgId: string; taskId: string }) => (
+    <div data-testid="hosted.chat" data-org={orgId} data-task={taskId} />
+  ),
+}));
 
 const TASK = '01a22cd6-b129-723e-b1b6-1149bfc846bc';
 const SESSION = '01a22cdd-9c7d-774b-b550-7da7c7bb9bee';
@@ -95,13 +101,18 @@ describe('OrchestratorScreen starts', () => {
     expect(router.state.location.search).toBe('');
     expect(screen.queryByTestId('hosted.task')).toBeNull();
     expect(show).not.toHaveBeenCalled();
-    // the newest one does: the orchestrator's task opens at the page's own address (OrchestratorScreen, ADR-763)
+    // the newest one does: the running orchestrator shows at the page's own address (OrchestratorScreen, ADR-763) in the
+    // DFX Work design's frame, its conversation the task's chat, without a tab of the task page
     act(() => newest!.progress('resume', TASK, ENDED));
     expect(screen.getByTestId('hosted.step')).toHaveTextContent('Continuing the orchestrator');
     await act(async () => newest!.settle.resolve({ orgId: t.org, taskId: TASK, sessionId: SESSION }));
-    await waitFor(() => expect(screen.getByTestId('hosted.task')).toHaveAttribute('data-task', TASK));
+    await waitFor(() => expect(screen.getByTestId('hosted.task-frame')).toBeInTheDocument());
+    expect(screen.getByTestId('hosted.chat')).toHaveAttribute('data-task', TASK);
+    expect(screen.getByTestId('hosted.chat')).toHaveAttribute('data-org', t.org);
+    expect(screen.getByTestId('hosted.terminal')).toBeInTheDocument();
+    expect(screen.queryByTestId('hosted.task')).toBeNull();
     expect(router.state.location.pathname).toBe('/orchestrator');
-    expect(router.state.location.search).toBe('?tab=terminal');
+    expect(router.state.location.search).toBe('');
     expect(screen.queryByTestId('task.page')).toBeNull();
     expect(show).toHaveBeenCalledWith(t.org);
   });

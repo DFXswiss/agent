@@ -999,6 +999,16 @@ def test_the_state_of_checks() -> None:
     assert checks_state([], [{"context": "x", "state": "error"}]) == "failure"
 
 
+@pytest.mark.parametrize("state", ["pending", "failure", "error"])
+def test_the_hub_s_explaining_status_is_no_check(state: str) -> None:
+    """ADR-1661 step 5: the status `agent/hub` explains the head; the state of its checks never counts it."""
+    run = {"name": "ci", "status": "completed", "conclusion": "success"}
+    hub = {"context": "agent/hub", "state": state}
+    assert checks_state([run], [hub]) == "success"
+    assert checks_state([], [hub]) == "none"
+    assert checks_state([], [hub, {"context": "x", "state": "pending"}]) == "pending"
+
+
 def test_the_merge_gate_requires_a_check_of_16_cores(monkeypatch: pytest.MonkeyPatch) -> None:
     """Review 2 of 856ae74 (ADR-1085 D10): the merge gate reads `.agent/ci.json` for no particular device, so a check
     of 16 cores (a size of M5 only) is required like every other; only a size of no class makes the

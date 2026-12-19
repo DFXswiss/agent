@@ -163,6 +163,186 @@ describe('batched writes', () => {
   });
 });
 
+describe('slices of a long read (KOR-35)', () => {
+  /** A read that takes `ms` of the clock, as checking an event takes time of the main thread. */
+  const taking = (ms: number) =>
+    vi.mocked(reader.read).mockImplementation(async (entry: EventEntry) => {
+      clock.time += ms;
+      return { ...entry, status: 'verified', header: { id: `id-${entry.scopeSeq}` }, body: {} };
+    });
+  /** Lets the reader run until it waits for the clock (a pending pause), or ends. */
+  const settle = async () => {
+    for (let round = 0; round < 20; round += 1) await Promise.resolve();
+  };
+
+  it('hands the main thread back once a frame has passed and writes a pulled page once, when it ends', async () => {
+    taking(10);
+    let done = false;
+    const read = reader.ingest(ORG, SCOPE, [1, 2, 3, 4, 5].map(stored)).then(() => (done = true));
+    await settle();
+    // two events took 20 ms: the reader waits for a timer before the third
+    expect(vi.mocked(reader.read)).toHaveBeenCalledTimes(2);
+    expect(clock.timers.map((timer) => timer.at - clock.time)).toEqual([0]);
+    expect(done).toBe(false);
+    clock.advance(0);
+    await settle();
+    expect(vi.mocked(reader.read)).toHaveBeenCalledTimes(4);
+    clock.advance(0);
+    await read;
+    expect(statuses()).toEqual([1, 2, 3, 4, 5].map((seq) => [seq, 'verified']));
+    // the pending entries and the settled ones: two writes, as without the slices
+    expect(updates).toBe(2);
+    expect(clock.timers).toEqual([]);
+  });
+
+  it('writes live entries by their frame timer while a direct read still runs (HOT-05)', async () => {
+    taking(10);
+    const read = reader.ingest(ORG, SCOPE, [1, 2, 3].map(stored));
+    await settle();
+    // a live delivery while the pull waits between two slices: its own frame timer writes it, the pull's
+    // settled entries stay pending until the pull ends
+    vi.mocked(reader.read).mockImplementationOnce(async (entry: EventEntry) => ({
+      ...entry,
+      status: 'verified',
+      header: { id: `id-${entry.scopeSeq}` },
+      body: {},
+    }));
+    await reader.ingest(ORG, SCOPE, [stored(9)], { defer: true });
+    expect(clock.timers).toHaveLength(2);
+    // the frame passes: the live entry's timer writes it at once, the pull goes on with its next slice afterwards
+    clock.advance(FRAME_MS);
+    const byStatus = () => Object.fromEntries(statuses());
+    expect(byStatus()).toEqual({ 1: 'pending', 2: 'pending', 3: 'pending', 9: 'verified' });
+    await read;
+    expect(byStatus()).toEqual({ 1: 'verified', 2: 'verified', 3: 'verified', 9: 'verified' });
+    expect(clock.timers).toEqual([]);
+    // the retry of a long read slices and holds the same way
+    vi.mocked(reader.read).mockImplementation(async (entry: EventEntry) => entry);
+    await reader.ingest(ORG, SCOPE, [10, 11, 12].map(stored));
+    taking(10).mockClear();
+    const again = reader.retry(ORG);
+    await settle();
+    expect(vi.mocked(reader.read)).toHaveBeenCalledTimes(2);
+    clock.advance(0);
+    await again;
+    expect(statuses().slice(-3)).toEqual([10, 11, 12].map((seq) => [seq, 'verified']));
+    await reader.ingest(ORG, SCOPE, [stored(13)], { defer: true });
+    expect(clock.timers).toHaveLength(1);
+  });
+});
+
+it('keeps a newer result a retry wrote during a direct read instead of the older one of the read', async () => {
+  // the pull reads events 1 and 2 before the epoch key is there (locked) and then waits for the next slice; the key
+  // arrives, the retry reads them again and writes them verified; the pull's older results must not overwrite that
+  let keys = false;
+  vi.mocked(reader.read).mockImplementation(async (entry: EventEntry) => {
+    // without the key a read takes 10 ms of the clock, so the pull waits for a slice after two of them
+    if (!keys) clock.time += 10;
+    const header = { id: `id-${entry.scopeSeq}` };
+    return keys ? { ...entry, status: 'verified', header, body: {} } : { ...entry, status: 'locked', header };
+  });
+  const pull = reader.ingest(ORG, SCOPE, [1, 2, 3].map(stored));
+  for (let round = 0; round < 20; round += 1) await Promise.resolve();
+  expect(vi.mocked(reader.read)).toHaveBeenCalledTimes(2);
+  keys = true;
+  // the retry reads every pending or locked entry the store holds: the pull's three, still pending there
+  await reader.retry(ORG);
+  expect(Object.fromEntries(statuses())).toEqual({ 1: 'verified', 2: 'verified', 3: 'verified' });
+  clock.advance(0);
+  await pull;
+  expect(Object.fromEntries(statuses())).toEqual({ 1: 'verified', 2: 'verified', 3: 'verified' });
+});
+
+it('keeps the result of a retry that began after a direct read and ends after it', async () => {
+  // the pull reads events 1 and 2 without the key (locked) and waits for its next slice; the key arrives and a retry
+  // reads 1 and 2 again (verified) and then waits for its own next slice; the pull ends first and writes its older
+  // results; the retry's newer ones must still be written when it ends
+  let keys = false;
+  vi.mocked(reader.read).mockImplementation(async (entry: EventEntry) => {
+    clock.time += 10;
+    const header = { id: `id-${entry.scopeSeq}` };
+    return keys ? { ...entry, status: 'verified', header, body: {} } : { ...entry, status: 'locked', header };
+  });
+  const pull = reader.ingest(ORG, SCOPE, [1, 2, 3].map(stored));
+  for (let round = 0; round < 20; round += 1) await Promise.resolve();
+  keys = true;
+  const retry = reader.retry(ORG);
+  for (let round = 0; round < 20; round += 1) await Promise.resolve();
+  expect(clock.timers).toHaveLength(2);
+  // both slices may go on: the pull's comes first and the pull ends before the retry
+  clock.advance(0);
+  await pull;
+  await retry;
+  expect(Object.fromEntries(statuses())).toEqual({ 1: 'verified', 2: 'verified', 3: 'verified' });
+});
+
+it('keeps the result of a retry over a live read that began before it and ends after it', async () => {
+  // a pull leaves event 1 pending (no log yet); the live channel delivers it again and its read waits; the key arrives
+  // and a retry reads it verified; the live read ends later with its older result (locked), which must not win
+  vi.mocked(reader.read).mockImplementationOnce(async (entry: EventEntry) => entry);
+  await reader.ingest(ORG, SCOPE, [stored(1)]);
+  let release = () => {};
+  vi.mocked(reader.read).mockImplementationOnce(async (entry: EventEntry) => {
+    await new Promise<void>((resolve) => (release = resolve));
+    return { ...entry, status: 'locked', header: { id: `id-${entry.scopeSeq}` } };
+  });
+  const live = reader.ingest(ORG, SCOPE, [stored(1)], { defer: true });
+  await Promise.resolve();
+  await reader.retry(ORG);
+  expect(statuses()).toEqual([[1, 'verified']]);
+  release();
+  await live;
+  clock.advance(FRAME_MS);
+  expect(statuses()).toEqual([[1, 'verified']]);
+  expect(clock.timers).toEqual([]);
+});
+
+it('keeps a newer result of the live channel that still waits for its frame instead of the older one of a read', async () => {
+  let keys = false;
+  vi.mocked(reader.read).mockImplementation(async (entry: EventEntry) => {
+    const header = { id: `id-${entry.scopeSeq}` };
+    if (entry.scopeSeq > 3) return { ...entry, status: 'verified', header, body: {} };
+    if (!keys) clock.time += 10;
+    return keys ? { ...entry, status: 'verified', header, body: {} } : { ...entry, status: 'locked', header };
+  });
+  // the pull reads events 1 and 2 without the key (locked) and waits for its next slice
+  const pull = reader.ingest(ORG, SCOPE, [1, 2, 3].map(stored));
+  for (let round = 0; round < 20; round += 1) await Promise.resolve();
+  // a live event is written now, so the next frame of the live channel is 16 ms away
+  await reader.ingest(ORG, SCOPE, [stored(8)], { defer: true });
+  reader.flush();
+  // the key arrives and the live channel delivers event 1 again: verified, waiting in the buffer for its frame
+  keys = true;
+  await reader.ingest(ORG, SCOPE, [stored(1)], { defer: true });
+  expect(Object.fromEntries(statuses())).toMatchObject({ 1: 'pending', 8: 'verified' });
+  // the pull ends before that frame: its older result of event 1 must not replace the buffered newer one
+  clock.advance(0);
+  await pull;
+  expect(Object.fromEntries(statuses())).toEqual({ 1: 'verified', 2: 'locked', 3: 'verified', 8: 'verified' });
+  expect(clock.timers).toEqual([]);
+});
+
+it('reads directly after a sign-out with the buffer of the earlier session dropped', async () => {
+  await reader.ingest(ORG, SCOPE, [stored(1)], { defer: true });
+  store.reset();
+  await reader.ingest(ORG, SCOPE, [stored(2)]);
+  expect(statuses()).toEqual([[2, 'verified']]);
+});
+
+it('drops what a direct read read when the store was signed out during it', async () => {
+  vi.mocked(reader.read).mockImplementation(async (entry: EventEntry) => {
+    clock.time += 10;
+    return { ...entry, status: 'verified', header: { id: `id-${entry.scopeSeq}` }, body: {} };
+  });
+  const read = reader.ingest(ORG, SCOPE, [1, 2, 3].map(stored));
+  for (let round = 0; round < 20; round += 1) await Promise.resolve();
+  store.reset();
+  clock.advance(0);
+  await read;
+  expect(store.getState().events).toEqual({});
+  expect(clock.timers).toEqual([]);
+});
+
 describe('live bulk events no view shows (ADR-086)', () => {
   const live = (seq: number, kind: string, task: string | null, session: string | null): StoredEvent => ({
     scope_seq: seq,

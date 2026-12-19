@@ -12,20 +12,35 @@ an event alone: `fold` takes one event into a `View` and says what it did, and `
 - **old_head**: a check, status, workflow run or comment of another head than the view's changes nothing; it only
   belonged to a head the pull request left.
 - **head_moved**: a newer pull request event with another head; the view keeps the head it left (`previous_head`),
-  so the planner cancels that head's runs.
+  so the planner cancels that head's runs, and counts it in `left`, so a head the branch returns to and leaves again
+  gets a new cancel.
 - **tied**: a pull request event with exactly the view's time whose state differs from the view's (another head, or
   the same head with another draft state, labels or base) changes no field and marks the view `tied`. GitHub's
   `updated_at` counts whole seconds, so the order of the two is unknown; the planner plans nothing for a tied view
   (`plan.plan`), and the next reconciliation or a newer event decides. The view never acts on a guess.
 - **recovered**: a snapshot newer than the view that differs from it - events were lost, and the snapshot repairs the
   view. A snapshot older than the view is `ahead` (the event was newer than the last read) and changes nothing. A
-  snapshot of at least the view's time clears `tied`.
+  snapshot of exactly the view's second is no proof by its time alone: it repairs the view or clears `tied` only when
+  its read began (`View.read_at`) after the newest pull request event of the view arrived at the hub
+  (`View.arrived_at`). An earlier read (or one at an unknown time) may hold the state before that event, so it never
+  changes the state or its time and never clears `tied`: one that agrees with the view is `in_sync` and takes only the
+  snapshot's `conflict`, which only a snapshot carries and which GitHub judged for exactly this head; one that differs
+  is `tied` and marks the view `tied`. A snapshot of a later second always decides and clears `tied`.
+- **arrival**: a pull request event of a later second than the view takes its own receipt as the view's arrival
+  (`View.arrived_at`), also when the view's arrival was unknown; one of the view's second keeps the later of both,
+  and an unknown receipt of either makes it unknown.
+- **reopened**: a pull request event or snapshot that shows an open pull request the view held closed starts a new
+  open cycle (`View.cycle`), so the planner gives the reopened pull request new CI attempts on the same head.
+
+Labels are compared as a set: GitHub lists them in no fixed order, so another order is the same state.
 
 A pull request event carries the whole state (`parse` requires every field of it). So the final views of the same
-deliveries in any order either agree in every field but `seen`, `version`, `touched` and `previous_head`, or are both
-`tied` and plan nothing until the reconciliation. `previous_head` names the head the view left last in arrival order:
-which intermediate head gets a `ci_cancel` may differ, never the head the view ends on, and GitHub's canceller ends the
-runs of an older head on every push anyway.
+deliveries in any order either agree in every field but `seen`, `version`, `touched`, `previous_head`, `left`,
+`arrived_at`, `cycle` and the order of `labels`, or are both `tied` and plan nothing until the reconciliation.
+`previous_head` names the head the view left last in arrival order: which intermediate head gets a `ci_cancel` may
+differ, never the head the view ends on, and GitHub's canceller ends the runs of an older head on every push anyway.
+`cycle` counts the reopens the view saw: a close that arrived after its reopen is stale, so the view never held it
+closed, and the planner neither cancelled for it nor needs a new attempt.
 
 `parse` checks every field of an event before it enters a view (hostile input); a field out of form refuses the whole
 event with `OutOfForm`, which names the field, so nothing of it is folded. Times must carry a time zone and may lie at
@@ -45,6 +60,9 @@ KINDS = frozenset({"pull_request", "issue_comment", "check_run", "check_suite", 
 STATES = frozenset({"open", "closed", "merged"})
 SEEN_LIMIT = 256
 """How many delivery IDs a view keeps for the duplicate rule; GitHub's redeliveries come within hours."""
+LEFT_LIMIT = 256
+"""How many left heads a view keeps (`View.left`); a pull request that moves its head more often may miss the cancel
+of a head it returns to after that many moves, which GitHub's canceller of an older head covers anyway."""
 MAX_SKEW = timedelta(minutes=5)
 MAX_LABELS = 100
 MAX_LABEL_CHARS = 50
@@ -86,6 +104,9 @@ class Event:
     head_ref: str | None = None
     fork: bool | None = None
     labels: tuple[str, ...] | None = None
+    received_at: datetime | None = None
+    """When the delivery arrived at the hub (the hub's clock); None: unknown, so no snapshot of the event's second can
+    prove that it was read after the event."""
 
 
 @dataclass(frozen=True)
@@ -114,6 +135,18 @@ class View:
     """GitHub reports a merge conflict for exactly this head (the reader's `mergeable` `conflict` while
     `mergeable_current`, ADR-1137 section 3); only a snapshot carries it, an event never does, and an event that moves
     the head or changes the base clears it, since GitHub has not judged the new pair yet."""
+    read_at: datetime | None = None
+    """For a snapshot: when the reader's read of it began (the hub's clock); None: unknown."""
+    arrived_at: datetime | None = None
+    """When the newest state the view took in arrived at the hub: the receipt of its newest pull request event
+    (applied, moved or tied), or the start of the read of the snapshot that decided it; None: unknown, so no snapshot
+    of the view's second can prove that it is newer (module docstring, **recovered**)."""
+    cycle: int = 0
+    """How often the view saw the pull request reopened (module docstring, **reopened**): the open cycle the planner
+    keys its CI attempts with."""
+    left: tuple[str, ...] = ()
+    """The heads the view left, in arrival order (the newest `LEFT_LIMIT`; `previous_head` is the last): how often the
+    branch left a head, so the planner gives a head it returned to and left again a new cancel."""
 
 
 @dataclass(frozen=True)
@@ -131,6 +164,16 @@ def _text(fields: Mapping[str, Any], key: str, pattern: re.Pattern[str], *, requ
     return value
 
 
+def _time(fields: Mapping[str, Any], key: str, *, now: datetime, required: bool) -> datetime | None:
+    """A time with a time zone, at most `MAX_SKEW` in the future."""
+    value = fields.get(key)
+    if value is None and not required:
+        return None
+    if not isinstance(value, datetime) or value.tzinfo is None or value > now + MAX_SKEW:
+        raise OutOfForm(key)
+    return value
+
+
 def parse(fields: Mapping[str, Any], *, now: datetime) -> Event:
     """One event from its routed fields, every field checked (module docstring)."""
     delivery = _text(fields, "delivery", DELIVERY_RE, required=True)
@@ -141,9 +184,9 @@ def parse(fields: Mapping[str, Any], *, now: datetime) -> Event:
     number = fields.get("number")
     if type(number) is not int or not 0 < number < 2**31:
         raise OutOfForm("number")
-    at = fields.get("at")
-    if not isinstance(at, datetime) or at.tzinfo is None or at > now + MAX_SKEW:
-        raise OutOfForm("at")
+    at = _time(fields, "at", now=now, required=True)
+    received_at = _time(fields, "received_at", now=now, required=False)
+    assert at is not None  # required above
     state = fields.get("state")
     if state is not None and state not in STATES:
         raise OutOfForm("state")
@@ -175,6 +218,7 @@ def parse(fields: Mapping[str, Any], *, now: datetime) -> Event:
         head_ref=_text(fields, "head_ref", REF_RE, required=False),
         fork=fork,
         labels=labels,
+        received_at=received_at,
     )
     if kind == "pull_request":
         for name in PULL_FIELDS:
@@ -218,43 +262,88 @@ def fold(view: View, event: Event) -> Folded:
         fork=view.fork if event.fork is None else event.fork,
         labels=view.labels if event.labels is None else event.labels,
     )
+    arrived = event.received_at if event.at > view.at else _later(view.arrived_at, event.received_at)
     if event.at == view.at and not _same(view, candidate):
-        return Folded(replace(view, seen=seen, tied=True), "tied")
+        return Folded(replace(view, seen=seen, tied=True, arrived_at=arrived), "tied")
     updated = replace(
         candidate,
         previous_head=view.head_sha if moved else view.previous_head,
+        left=_left(view, moved),
         at=event.at,
         seen=seen,
         touched=None if moved else view.touched,
         tied=view.tied and event.at == view.at,
         conflict=view.conflict and not moved and candidate.base == view.base,
         version=view.version + 1,
+        arrived_at=arrived,
+        cycle=_cycle(view, candidate.state),
     )
     return Folded(updated, "head_moved" if moved else "applied")
 
 
+def _left(view: View, moved: bool) -> tuple[str, ...]:
+    """`View.left` after the view leaves its head (`moved`), bounded by `LEFT_LIMIT`."""
+    return (*view.left, view.head_sha)[-LEFT_LIMIT:] if moved else view.left
+
+
+def _later(known: datetime | None, new: datetime | None) -> datetime | None:
+    """The newer of two arrival times of one second; an unknown one makes the result unknown, so it never proves an
+    order. An event of a later second takes its own receipt instead (`fold`, module docstring **arrival**)."""
+    if known is None or new is None:
+        return None
+    return max(known, new)
+
+
+def _cycle(view: View, state: str) -> int:
+    """The open cycle after `view` takes in `state`: a reopen starts the next one."""
+    return view.cycle + 1 if view.state != "open" and state == "open" else view.cycle
+
+
 def _same(left: View, right: View) -> bool:
-    keys = ("head_sha", "base", "head_ref", "state", "draft", "fork", "labels")
-    return all(getattr(left, key) == getattr(right, key) for key in keys)
+    keys = ("head_sha", "base", "head_ref", "state", "draft", "fork")
+    return all(getattr(left, key) == getattr(right, key) for key in keys) and set(left.labels) == set(right.labels)
+
+
+def _read_after(view: View, snapshot: View) -> bool:
+    """The snapshot's read began after the newest state of the view arrived; unknown times prove nothing."""
+    return snapshot.read_at is not None and view.arrived_at is not None and snapshot.read_at > view.arrived_at
+
+
+def _undecided(view: View, snapshot: View) -> Folded:
+    """A snapshot of the view's second read before the view's newest state arrived (or at an unknown time): it may
+    hold the state before that one, so it changes no field of the state or its time and never clears `tied`. One that
+    agrees is `in_sync` and takes the snapshot's `conflict` (GitHub's judgement of exactly this head, which no event
+    carries); one that differs is `tied` and ties the view."""
+    if _same(view, snapshot):
+        return Folded(replace(view, conflict=snapshot.conflict), "in_sync")
+    return Folded(replace(view, tied=True), "tied")
 
 
 def reconcile(view: View | None, snapshot: View) -> Folded:
-    """The reader's `snapshot` against the view: a newer snapshot that differs repairs the view (`recovered`)."""
+    """The reader's `snapshot` against the view: a newer snapshot that differs repairs the view (`recovered`); one of
+    the view's second decides only when it was read after the view's newest state arrived (module docstring)."""
     if view is None:
-        return Folded(snapshot, "recovered")
+        return Folded(replace(snapshot, arrived_at=snapshot.read_at), "recovered")
     if (snapshot.repo, snapshot.number) != (view.repo, view.number):
         return Folded(view, "foreign")
     if snapshot.at < view.at:
         return Folded(view, "ahead")
+    if snapshot.at == view.at and not _read_after(view, snapshot):
+        return _undecided(view, snapshot)
+    arrived = snapshot.read_at if snapshot.at > view.at else _later(view.arrived_at, snapshot.read_at)
     if _same(view, snapshot):
-        return Folded(replace(view, at=snapshot.at, tied=False, conflict=snapshot.conflict), "in_sync")
+        synced = replace(view, at=snapshot.at, tied=False, conflict=snapshot.conflict, arrived_at=arrived)
+        return Folded(synced, "in_sync")
     moved = snapshot.head_sha != view.head_sha
     repaired = replace(
         snapshot,
         previous_head=view.head_sha if moved else view.previous_head,
+        left=_left(view, moved),
         seen=view.seen,
         touched=None if moved else view.touched,
         version=view.version + 1,
         tied=False,
+        arrived_at=arrived,
+        cycle=_cycle(view, snapshot.state),
     )
     return Folded(repaired, "recovered")

@@ -62,6 +62,7 @@ export async function team(page: Page, newContext: () => Promise<BrowserContext>
   await joinWithCode(bob.user, origin, code, 'Bob Member');
   // Ada grants Bob read access to Research through the member screen
   const row = page.getByTestId('members.item').filter({ hasText: 'Bob Member' });
+  await row.getByTestId('members.item.menu.more').click();
   await row.getByTestId('members.item.grant').click();
   await page.getByTestId('members.grant.access').selectOption('read');
   await page.getByTestId('members.grant.confirm').click();

@@ -160,46 +160,47 @@ describe('member list names', () => {
     mount(w, screens, `/o/${w.org}/members`);
     await screen.findAllByTestId('members.item');
     const name = (id: string) => within(item(id)).getByTestId('members.item.name');
-    // own names: as they are, no "given by", no button (and none for oneself)
+    const menu = (id: string) => fireEvent.click(within(item(id)).getByTestId('members.item.menu.more'));
+    // own names: as they are, nothing about who gave them, no "Enter name" (and none for oneself)
     expect(name(bob.id)).toHaveTextContent(/^Bob$/);
     expect(name(bob.id)).toHaveAttribute('data-source', 'own');
-    expect(within(item(bob.id)).queryByTestId('members.item.given')).toBeNull();
+    expect(name(bob.id)).not.toHaveAttribute('title');
+    menu(bob.id);
     expect(within(item(bob.id)).queryByTestId('members.item.give-name')).toBeNull();
+    menu(ada.id);
     expect(within(item(ada.id)).queryByTestId('members.item.give-name')).toBeNull();
-    // provisional names: who gave them
-    expect(name(cy.id)).toHaveTextContent(/^Cyrus$/);
+    // provisional names: marked, who gave them is the name's tooltip
+    expect(name(cy.id)).toHaveTextContent(/^Cyrus \(provisional\)$/);
     expect(name(cy.id)).toHaveAttribute('data-source', 'admin');
-    expect(name(cy.id)).toHaveAttribute('title', `ID: ${cy.id}`);
-    expect(within(item(cy.id)).getByTestId('members.item.given')).toHaveTextContent(
-      'Provisional name, entered by Ada.',
-    );
+    expect(name(cy.id).getAttribute('title')).toMatch(/^Provisional name, entered by Ada\./);
     expect(name(dev1.id)).toHaveAttribute('data-source', 'invitation');
-    expect(within(item(dev1.id)).getByTestId('members.item.given')).toHaveTextContent(
-      'Name from the invitation by Cyrus.',
-    );
-    // no name: a sentence, what happens next, and that the admin can enter it
+    expect(name(dev1.id).getAttribute('title')).toMatch(/^Name from the invitation by Cyrus\./);
+    // no name: a sentence; what happens next, and that the admin can enter it, is its tooltip
     expect(name(dev2.id)).toHaveTextContent('Name not known yet');
-    expect(within(item(dev2.id)).getByTestId('members.item.unnamed')).toHaveTextContent('You can also enter it now.');
-    expect(within(item(dev2.id)).queryByTestId('members.item.given')).toBeNull();
+    expect(name(dev2.id).getAttribute('title')).toContain('You can also enter it now.');
 
     // the dialogs about a member call it by its marked name
+    menu(cy.id);
     fireEvent.click(within(item(cy.id)).getByTestId('members.item.role-change'));
     expect(screen.getByTestId('members.role')).toHaveTextContent('Change the role of Cyrus (provisional)');
     fireEvent.click(screen.getByTestId('members.role.cancel'));
+    menu(bob.id);
     fireEvent.click(within(item(bob.id)).getByTestId('members.item.role-change'));
     expect(screen.getByTestId('members.role')).toHaveTextContent('Change the role of Bob');
     expect(screen.getByTestId('members.role')).not.toHaveTextContent('provisional');
     fireEvent.click(screen.getByTestId('members.role.cancel'));
 
     // change a provisional name: the dialog starts with it
-    fireEvent.click(within(item(cy.id)).getByTestId('members.item.give-name'));
+    menu(cy.id);
     expect(within(item(cy.id)).getByTestId('members.item.give-name')).toHaveTextContent('Change name');
+    fireEvent.click(within(item(cy.id)).getByTestId('members.item.give-name'));
     expect(screen.getByTestId('members.name')).toHaveTextContent('Name for this member');
     expect(screen.getByTestId('members.name.input')).toHaveValue('Cyrus');
     fireEvent.click(screen.getByTestId('members.name.cancel'));
     expect(screen.queryByTestId('members.name')).toBeNull();
 
     // enter a name: refused while not valid, then sent as a sealed member.name about the member
+    menu(dev2.id);
     const open = within(item(dev2.id)).getByTestId('members.item.give-name');
     expect(open).toHaveTextContent('Enter name');
     fireEvent.click(open);
@@ -224,10 +225,11 @@ describe('member list names', () => {
     const { cy, dev2 } = w.others;
     mount(w, screens, `/o/${w.org}/members`);
     await screen.findAllByTestId('members.item');
-    const hint = within(item(dev2.id)).getByTestId('members.item.unnamed');
-    expect(hint).toHaveTextContent('The name appears by itself as soon as the person opens this organization.');
-    expect(hint).not.toHaveTextContent('You can also enter it now.');
-    expect(within(item(cy.id)).getByTestId('members.item.given')).toHaveTextContent('entered by Ada');
+    const hint = within(item(dev2.id)).getByTestId('members.item.name').getAttribute('title');
+    expect(hint).toContain('The name appears by itself as soon as the person opens this organization.');
+    expect(hint).not.toContain('You can also enter it now.');
+    expect(within(item(cy.id)).getByTestId('members.item.name').getAttribute('title')).toContain('entered by Ada');
+    fireEvent.click(within(item(dev2.id)).getByTestId('members.item.menu.more'));
     expect(screen.queryByTestId('members.item.give-name')).toBeNull();
   });
 });
@@ -250,8 +252,9 @@ describe('invitation names', () => {
     fireEvent.click(await screen.findByTestId('members.invite.done'));
     const row = await screen.findByTestId('members.invites.item');
     expect(within(row).getByTestId('members.invites.for')).toHaveTextContent('Invitation without a name');
+    expect(within(row).getByTestId('members.invites.expires')).toBeInTheDocument();
+    fireEvent.click(within(row).getByTestId('members.invites.menu.more'));
     expect(within(row).getByTestId('members.invites.revoke')).toHaveTextContent('Revoke');
-    expect(row).toHaveTextContent('Expires');
     // name it from the list
     w.client.on('POST /v1/events', events);
     fireEvent.click(within(row).getByTestId('members.invites.give-name'));
@@ -317,7 +320,8 @@ describe('invitation names', () => {
     expect(status(forDee)).toHaveTextContent(/^Dee is a member now/);
     expect(status(forCy)).toHaveTextContent(/^the invited person is a member now/);
     expect(within(row(forDee)).getByTestId('members.invites.for')).toHaveTextContent('Invitation for Dee');
-    expect(row(forBob)).not.toHaveTextContent('Expires');
+    expect(within(row(forBob)).queryByTestId('members.invites.expires')).toBeNull();
+    fireEvent.click(within(row(forBob)).getByTestId('members.invites.menu.more'));
     expect(within(row(forBob)).queryByTestId('members.invites.give-name')).toBeNull();
     expect(within(row(forBob)).getByTestId('members.invites.revoke')).toHaveTextContent('Close invitation');
     fireEvent.click(within(row(forBob)).getByTestId('members.invites.revoke'));

@@ -74,7 +74,7 @@ test('a reader sees the settings without controls; an unknown workgroup is not f
   await expect(page.getByTestId('wg-settings.view.draft')).toHaveText('Pull requests are drafts by default.');
   await expect(page.getByTestId('wg-settings.form')).toHaveCount(0);
   await expect(page.locator('textarea')).toHaveCount(0);
-  await page.getByTestId('wg-settings.back').click();
+  await page.getByTestId('workgroup.tabs.tasks').click();
   await expect(page).toHaveURL(new RegExp(`/o/${ada.org}/w/${wg}$`));
   await page.goto(`/o/${ada.org}/w/0190f000-0000-7000-8000-00000000ffff/settings`);
   await page.getByTestId('login.submit').click();

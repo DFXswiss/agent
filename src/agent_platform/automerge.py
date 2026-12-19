@@ -276,7 +276,7 @@ def register(tree: Tree) -> None:
         " merges every pull request of a person in a repository into develop once both reviews and the checks pass",
         writes=True,
         example="agent-platform wg merge-orders --wg <wg_id> --person <user_id> --repo <owner>/<name>",
-        words="mergeauftrag merge order zentral hub mergen alle pull requests einer person merge orders",
+        words="mergeauftrag zentral merge order hub mergen alle pull requests einer person merge orders",
         then="agent-platform wg merge-orders --wg <wg_id>",
     )
     sub.add_argument("--wg", required=True)

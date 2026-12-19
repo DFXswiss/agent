@@ -9,7 +9,8 @@
   `delivered` by the device, in whatever state the session is by then (it starts its turn with the prompt); `held` and
   `refused` change nothing - the order stays listed while it holds. An order that is not of the session and device,
   or whose session is no longer its open task's newest main session, is `404 not_found`; a repeated `delivered` of a
-  delivered one changes nothing.
+  delivered one changes nothing. Only the first `delivered` takes the order's row: an outcome that changes nothing
+  writes nothing, so its commit waits for no flush of the write-ahead log (ADR-1191).
 """
 
 from __future__ import annotations
@@ -61,12 +62,16 @@ _HANDED = (
     "SELECT o.delivered_at IS NOT NULL FROM hub.core_pull_order o JOIN hub.task t ON t.id = o.task_id"
     " JOIN hub.session s ON s.id = o.session_id WHERE o.id = %s AND o.session_id = %s AND o.kind IN ('notice', 'start')"
     " AND s.device_id = %s AND t.state <> 'closed' AND s.id = (SELECT n.id FROM hub.session n"
-    " WHERE n.task_id = s.task_id AND n.depth = 0 ORDER BY n.created_at DESC, n.id DESC LIMIT 1) FOR UPDATE OF o"
+    " WHERE n.task_id = s.task_id AND n.depth = 0 ORDER BY n.created_at DESC, n.id DESC LIMIT 1)"
 )
 """The order of an outcome: of the session it was handed to, run on the reporting device and still its open task's
 newest main session - in any state, since the session starts its turn with the prompt before the device reports, and
-whatever changed of the pull request since it was handed. It takes the order's row (`FOR UPDATE OF o`): a second
-report of the same order waits for the first and then finds it delivered."""
+whatever changed of the pull request since it was handed. Read without a lock: an outcome that changes nothing (`held`,
+`refused`, a repeated `delivered`) takes no row lock, so its transaction gets no transaction ID and its commit waits
+for no flush of the write-ahead log (ADR-1191)."""
+_HANDED_LOCKED = _HANDED + " FOR UPDATE OF o"
+"""`_HANDED` with the order's row taken, read again by the first `delivered` before it writes: a second report of the
+same order waits for the first and then finds it delivered."""
 
 
 def text(kind: str, repo: str, number: int, head_sha: str) -> str:
@@ -112,22 +117,31 @@ def listed(connection: Any, device: UUID, limit: int, switches: Switches) -> lis
     ]
 
 
+def _delivered(connection: Any, statement: str, key: UUID, session: UUID, device: UUID) -> bool:
+    """Whether the order `key` of the outcome (`_HANDED` or `_HANDED_LOCKED`) is delivered; `404 not_found` when it is
+    not of the session and device or its session is no longer its open task's newest main session."""
+    handed = connection.execute(statement, (key, session, device)).fetchone()
+    if handed is None:
+        raise HubError("not_found")
+    return bool(handed[0])
+
+
 def outcome(
     connection: Any, device: UUID, key: UUID, outcome: str, *, session: UUID, covers: list[UUID], now: datetime
 ) -> dict[str, Any]:
     """The device's outcome of the order `key` handed to `session` (module docstring)."""
     if covers != [key]:
         raise HubError("request_invalid", detail={"pointers": ["/covers"]})
-    handed = connection.execute(_HANDED, (key, session, device)).fetchone()
-    if handed is None:
-        raise HubError("not_found")
-    if handed[0]:
+    if _delivered(connection, _HANDED, key, session, device):
         unchanged()  # a repeated report of a delivered order
         return {"state": "delivered"}
     if outcome != "delivered":
         unchanged()
         return {"state": "open"}
-    # the order's row is held and undelivered (`_HANDED`): the update finds it
+    if _delivered(connection, _HANDED_LOCKED, key, session, device):
+        unchanged()  # a report of the same order that took the row first has delivered it
+        return {"state": "delivered"}
+    # the order's row is held and undelivered (`_HANDED_LOCKED`): the update finds it
     org_id, wg_id, task_id, pull_id, number = connection.execute(_DELIVER, (now, device, key)).fetchone()
     append_audit(
         connection,

@@ -58,6 +58,14 @@ export const SITUATIONS = [
 ] as const;
 export type Situation = (typeof SITUATIONS)[number];
 
+/**
+ * The five task states of the design DFX Work (contracts/changes/DFX-WORK-STATES.md), in its order: "Waiting for
+ * merge", "Waiting", "Running", "No agent" and "Finished". The hub names the state of every record (`work_state`) and
+ * counts them (`by_work_state` of the task counters); the client derives none of them.
+ */
+export const WORK_STATES = ['merge', 'waiting', 'working', 'noagent', 'done'] as const;
+export type WorkState = (typeof WORK_STATES)[number];
+
 /** The situations whose list is ordered like `needs_decision` (longest waiting first; the hub's list order). */
 const WAITING_SITUATIONS: ReadonlySet<Situation> = new Set(['answer', 'person', 'merge', 'decision']);
 
@@ -168,6 +176,8 @@ export interface AttentionRow {
   readonly since_kind: SinceKind;
   readonly overview: Overview | null;
   readonly situation: Situation | null;
+  /** The task state of the design DFX Work (null: a category the hub does not know); absent from an older hub. */
+  readonly work_state?: WorkState | null;
   readonly next_action: NextAction | null;
   readonly waits_for: string | null;
 }
@@ -304,6 +314,7 @@ export function isAttentionRow(value: unknown): value is AttentionRow {
     oneOf(SINCE_KINDS, value.since_kind) &&
     (value.overview === null || oneOf(OVERVIEWS, value.overview)) &&
     (value.situation === null || oneOf(SITUATIONS, value.situation)) &&
+    (value.work_state === undefined || value.work_state === null || oneOf(WORK_STATES, value.work_state)) &&
     (value.next_action === null || oneOf(NEXT_ACTIONS, value.next_action)) &&
     (value.waits_for === null || isText(value.waits_for))
   );

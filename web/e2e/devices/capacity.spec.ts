@@ -13,8 +13,7 @@ import { openSection } from '../helpers/collapse.ts';
 import { freshUser } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
 import { navigateInApp } from '../helpers/whiteboard.ts';
-
-const device = (page: Page, id: string) => page.locator(`[data-testid="devices.item"][data-device="${id}"]`);
+import { device, openDevice } from '../helpers/device-detail.ts';
 
 /** A fresh user whose new platform device (the double's `options`) is assigned to the default workgroup; its card. */
 async function assigned(page: Page, origin: string, options: Parameters<typeof freshUser>[2]) {
@@ -29,7 +28,7 @@ async function assigned(page: Page, origin: string, options: Parameters<typeof f
   await page.getByTestId('devices.assign.confirm').click();
   await expect(page.getByTestId('devices.assign')).toHaveCount(0);
   // the measured values are a section of the card, closed while the card shows no warning
-  await openSection(device(page, ada.device), 'devices.item.values');
+  await openSection(await openDevice(page, ada.device), 'devices.item.values');
   return device(page, ada.device);
 }
 

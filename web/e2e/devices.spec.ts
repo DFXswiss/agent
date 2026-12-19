@@ -14,8 +14,7 @@ import { onboard } from './helpers/onboard.ts';
 import { PageUser } from './helpers/user.ts';
 import { openPage } from './helpers/nav.ts';
 import { openSection } from './helpers/collapse.ts';
-
-const device = (page: Page, id: string) => page.locator(`[data-testid="devices.item"][data-device="${id}"]`);
+import { device, deviceRow, openDevice } from './helpers/device-detail.ts';
 
 /** Creates a device invitation through the screen; returns the code shown once. */
 async function addDevice(page: Page): Promise<string> {
@@ -55,47 +54,52 @@ test('an org device enrolls live, is renamed, assigned, unassigned and unpaired 
   const enrolled = await enrollOrgDevice(baseURL!, code);
   expect(await deviceStateStatus(baseURL!, enrolled)).toBe(200);
   await expect(page.getByTestId('devices.add.status')).toHaveAttribute('data-enrolled', 'true');
-  await expect(device(page, enrolled.deviceId)).toBeVisible();
-  await expect(device(page, enrolled.deviceId).getByTestId('devices.item.kind')).toHaveText('Own device');
-  await expect(page.getByTestId('devices.invites.empty')).toBeVisible();
+  await expect(deviceRow(page, enrolled.deviceId)).toBeVisible();
   await page.getByTestId('devices.add.done').click();
+  await expect((await openDevice(page, enrolled.deviceId)).getByTestId('devices.item.kind')).toHaveText('Own device');
+  await page.getByTestId('devices.detail.dismiss').click();
+  await expect(page.getByTestId('devices.invites.empty')).toBeVisible();
   // the used code enrolls nothing
   expect(await enrollRefusal(baseURL!, code)).toBe('invite_unknown');
 
   // presence and version come from the hub (read again on the next log change)
   await setOnline(enrolled.deviceId, true);
   const wg = await user.createWorkgroup(ada.org, 'Research');
-  const item = device(page, enrolled.deviceId);
+  const item = await openDevice(page, enrolled.deviceId);
   await expect(item.getByTestId('devices.item.online')).toHaveText('Online');
   await expect(item.getByTestId('devices.item.version')).toHaveText('Version 0.1.0');
   await openSection(item, 'devices.item.values');
   await expect(item.getByTestId('devices.item.capacity')).toContainText('8 of 64 GiB memory in use');
 
   // rename
+  await item.getByTestId('devices.item.menu.more').click();
   await item.getByTestId('devices.item.rename').click();
   await page.getByTestId('devices.rename.input').fill('Build box');
   await page.getByTestId('devices.rename.confirm').click();
-  await expect(item.getByTestId('devices.item.name')).toHaveText('Build box');
+  await expect(deviceRow(page, enrolled.deviceId).getByTestId('devices.item.name')).toHaveText('Build box');
 
   // assign to the new workgroup (WK of Research wrapped for the device)
+  await item.getByTestId('devices.item.menu.more').click();
   await item.getByTestId('devices.item.to-wg').click();
   await page.getByTestId('devices.to-wg.wg').selectOption(wg);
   await page.getByTestId('devices.to-wg.confirm').click();
-  await expect(item.locator(`[data-wg="${wg}"]`)).toContainText('Research');
+  await expect(item.getByTestId('devices.item.wgs')).toContainText('Research');
   let log = await user.log(ada.org);
   expect(log.state.assigned(enrolled.deviceId, wg)).toBe(true);
 
   // unassign: the workgroup key rotates in the same batch
   const before = log.state.epoch(WG, wg);
-  await item.locator(`[data-wg="${wg}"]`).getByTestId('devices.item.unassign').click();
+  await item.getByTestId('devices.item.menu.more').click();
+  await item.getByTestId('devices.item.unassign').filter({ hasText: 'Research' }).click();
   await page.getByTestId('devices.unassign.confirm').click();
-  await expect(item.locator(`[data-wg="${wg}"]`)).toHaveCount(0);
+  await expect(item.getByTestId('devices.item.wgs')).not.toContainText('Research');
   log = await user.log(ada.org);
   expect(log.state.assigned(enrolled.deviceId, wg)).toBe(false);
   expect(log.state.epoch(WG, wg)).toBe(before + 1);
 
   // unpair: the device leaves, the org key and the default workgroup key rotate, the hub refuses the device
   const orgEpoch = log.state.epoch(ORG, ada.org);
+  await item.getByTestId('devices.item.menu.more').click();
   await item.getByTestId('devices.item.unpair').click();
   await page.getByTestId('devices.unpair.confirm').click();
   await expect(item).toHaveCount(0);
@@ -117,12 +121,13 @@ test('a revoked device invitation enrolls nothing; a member sees the devices wit
   await openPage(page, 'devices');
   const revoked = await addDevice(page);
   await page.getByTestId('devices.add.done').click();
+  await page.getByTestId('devices.invites.menu.more').click();
   await page.getByTestId('devices.invites.revoke').click();
   await expect(page.getByTestId('devices.invites.empty')).toBeVisible();
   expect(await enrollRefusal(baseURL!, revoked)).toBe('invite_unknown');
   const code = await addDevice(page);
   const enrolled = await enrollOrgDevice(baseURL!, code);
-  await expect(device(page, enrolled.deviceId)).toBeVisible();
+  await expect(deviceRow(page, enrolled.deviceId)).toBeVisible();
 
   // Bob joins as a member and opens the device screen
   await openPage(page, 'members');

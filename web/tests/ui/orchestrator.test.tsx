@@ -30,6 +30,12 @@ import { AgentsSection } from '../../src/ui/settings/sections/agents';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { MAIN } from './chat-world';
+
+/** "Make this session an orchestrator": the entry of the row menu of the session page's head. */
+async function makeEntry(): Promise<HTMLElement> {
+  fireEvent.click(await screen.findByTestId('session.menu.more'));
+  return screen.getByTestId('orchestrator.make');
+}
 import { type AppParts, appStandIn } from './app-stand-in';
 
 configure({ asyncUtilTimeout: 10_000 });
@@ -157,7 +163,7 @@ function hub(s: Scene, agents: unknown[] = []) {
 }
 
 async function openDialog() {
-  fireEvent.click(await screen.findByTestId('orchestrator.make'));
+  fireEvent.click(await makeEntry());
   await waitFor(() => expect(screen.getByTestId('orchestrator.confirm')).toBeEnabled());
 }
 
@@ -166,7 +172,7 @@ describe('OrchestratorAction', () => {
     const s = await scene();
     hub(s);
     mount(s, <OrchestratorAction entry={s.entry} depth={0} />);
-    expect(await screen.findByTestId('orchestrator.make')).toHaveTextContent('Make this session an orchestrator');
+    expect(await makeEntry()).toHaveTextContent('Make this session an orchestrator');
     expect(s.t.client.of(`GET ${PATH}`)).toHaveLength(1);
   });
 
@@ -174,7 +180,7 @@ describe('OrchestratorAction', () => {
     const s = await scene();
     hub(s);
     mount(s, <OrchestratorAction entry={s.entry} depth={0} />, 'de');
-    expect(await screen.findByTestId('orchestrator.make')).toHaveTextContent('Diese Session als Orchestrator');
+    expect(await makeEntry()).toHaveTextContent('Diese Session als Orchestrator');
   });
 
   it('is not offered for a suspended session: the hub refuses it', async () => {
@@ -184,7 +190,7 @@ describe('OrchestratorAction', () => {
     mount(s, <OrchestratorAction entry={s.entry} depth={0} />);
     await waitFor(() => expect(s.t.client.of(`GET ${PATH}`)).toHaveLength(1));
     expect(s.entry.row.running).toBe(true);
-    expect(screen.queryByTestId('orchestrator.make')).toBeNull();
+    expect(screen.queryByTestId('session.menu.more')).toBeNull();
   });
 
   it("reads the hub's view again when the session's state changes", async () => {
@@ -203,17 +209,17 @@ describe('OrchestratorAction', () => {
     }
     mount(s, <LiveAction />);
     await waitFor(() => expect(s.t.client.of(`GET ${PATH}`)).toHaveLength(1));
-    expect(screen.queryByTestId('orchestrator.make')).toBeNull();
+    expect(screen.queryByTestId('session.menu.more')).toBeNull();
     const move = (state: string) => {
       act(() => {
         putSession(s.t.store, sessionRow(s.t, { ...s.entry.row, state }) as never, [], 0);
       });
     };
     move('working');
-    expect(await screen.findByTestId('orchestrator.make')).toBeInTheDocument();
+    expect(await makeEntry()).toBeInTheDocument();
     expect(s.t.client.of(`GET ${PATH}`)).toHaveLength(2);
     move('suspended');
-    await waitFor(() => expect(screen.queryByTestId('orchestrator.make')).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId('session.menu.more')).toBeNull());
     expect(s.t.client.of(`GET ${PATH}`)).toHaveLength(3);
   });
 
@@ -229,7 +235,7 @@ describe('OrchestratorAction', () => {
       hub(s);
       mount(s, <OrchestratorAction entry={s.entry} depth={depth} />);
       await act(async () => undefined);
-      expect(screen.queryByTestId('orchestrator.make')).toBeNull();
+      expect(screen.queryByTestId('session.menu.more')).toBeNull();
       expect(s.t.client.of(`GET ${PATH}`)).toHaveLength(0);
       document.body.innerHTML = '';
     }
@@ -239,14 +245,14 @@ describe('OrchestratorAction', () => {
     const stray = { ...unknown.entry, row: { ...unknown.entry.row, task_id: OLD } } as SessionEntry;
     mount(unknown, <OrchestratorAction entry={stray} depth={0} />);
     await act(async () => undefined);
-    expect(screen.queryByTestId('orchestrator.make')).toBeNull();
+    expect(screen.queryByTestId('session.menu.more')).toBeNull();
     expect(unknown.t.client.of(`GET ${PATH}`)).toHaveLength(0);
     document.body.innerHTML = '';
     const refused = await scene();
     refused.t.client.on(`GET ${PATH}`, () => ({ ...refused.view, available: false, reason: 'not_private' }));
     mount(refused, <OrchestratorAction entry={refused.entry} depth={0} />);
     await waitFor(() => expect(refused.t.client.of(`GET ${PATH}`)).toHaveLength(1));
-    expect(screen.queryByTestId('orchestrator.make')).toBeNull();
+    expect(screen.queryByTestId('session.menu.more')).toBeNull();
     document.body.innerHTML = '';
     const failing = await scene();
     failing.t.client.on(`GET ${PATH}`, () => {
@@ -254,7 +260,7 @@ describe('OrchestratorAction', () => {
     });
     mount(failing, <OrchestratorAction entry={failing.entry} depth={0} />);
     await waitFor(() => expect(failing.t.client.of(`GET ${PATH}`)).toHaveLength(1));
-    expect(screen.queryByTestId('orchestrator.make')).toBeNull();
+    expect(screen.queryByTestId('session.menu.more')).toBeNull();
   });
 
   it('says so when the session is one of the orchestrators already', async () => {
@@ -311,7 +317,7 @@ describe('OrchestratorDialog', { timeout: 20_000 }, () => {
     hub(s, [await agentRow(s, OLD, 'active', { label_ct: unreadable })]);
     const entry = { ...s.entry, row: { ...s.entry.row, device_id: null } } as SessionEntry;
     mount(s, <OrchestratorAction entry={entry} depth={0} />);
-    fireEvent.click(await screen.findByTestId('orchestrator.make'));
+    fireEvent.click(await makeEntry());
     expect(screen.getByTestId('orchestrator.device')).toHaveTextContent('No device');
     await waitFor(() => expect(screen.getByTestId('orchestrator.confirm')).toBeEnabled());
     expect(screen.queryByTestId('orchestrator.replaces')).toBeNull();
@@ -371,7 +377,7 @@ describe('OrchestratorDialog', { timeout: 20_000 }, () => {
     const s = await scene({ signer: await Identity.generate() });
     hub(s);
     mount(s, <OrchestratorAction entry={s.entry} depth={0} />);
-    fireEvent.click(await screen.findByTestId('orchestrator.make'));
+    fireEvent.click(await makeEntry());
     expect(await screen.findByTestId('orchestrator.error')).toHaveAttribute('data-code', 'pairing_mismatch');
     expect(screen.queryByTestId('orchestrator.confirm')).toBeNull();
     expect(mocks.signIn).not.toHaveBeenCalled();
@@ -382,7 +388,7 @@ describe('OrchestratorDialog', { timeout: 20_000 }, () => {
       throw new HubError('orchestrator_unavailable', 409, { reason: 'not_running' });
     });
     mount(refused, <OrchestratorAction entry={refused.entry} depth={0} />);
-    fireEvent.click(await screen.findByTestId('orchestrator.make'));
+    fireEvent.click(await makeEntry());
     const alert = await screen.findByTestId('orchestrator.error');
     expect(alert).toHaveAttribute('data-code', 'orchestrator_unavailable');
     expect(alert).toHaveTextContent('Not possible for this session');
@@ -408,7 +414,7 @@ describe('OrchestratorDialog', { timeout: 20_000 }, () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       mount(s, <OrchestratorAction entry={s.entry} depth={0} />);
-      fireEvent.click(await screen.findByTestId('orchestrator.make'));
+      fireEvent.click(await makeEntry());
       expect(await screen.findByTestId('orchestrator.preparing')).toBeInTheDocument();
       await act(async () => {
         await vi.advanceTimersByTimeAsync(WAIT_MS + 2_000);
@@ -440,7 +446,7 @@ describe('OrchestratorDialog', { timeout: 20_000 }, () => {
       throw new HubError('unavailable', 0);
     });
     mount(s, <OrchestratorAction entry={s.entry} depth={0} />);
-    fireEvent.click(await screen.findByTestId('orchestrator.make'));
+    fireEvent.click(await makeEntry());
     const alert = await screen.findByTestId('orchestrator.error');
     expect(alert).toHaveAttribute('role', 'alert');
     expect(alert).not.toHaveAttribute('data-stop');
@@ -454,7 +460,7 @@ describe('OrchestratorDialog', { timeout: 20_000 }, () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       mount(s, <OrchestratorAction entry={s.entry} depth={0} />);
-      fireEvent.click(await screen.findByTestId('orchestrator.make'));
+      fireEvent.click(await makeEntry());
       expect(await screen.findByTestId('orchestrator.preparing')).toBeInTheDocument();
       fireEvent.click(screen.getByTestId('orchestrator.close'));
       await act(async () => {
@@ -473,7 +479,7 @@ describe('OrchestratorDialog checks', { timeout: 20_000 }, () => {
     (s.view as Record<string, unknown>).device_id = null;
     hub(s);
     mount(s, <OrchestratorAction entry={s.entry} depth={0} />);
-    fireEvent.click(await screen.findByTestId('orchestrator.make'));
+    fireEvent.click(await makeEntry());
     expect(await screen.findByTestId('orchestrator.error')).toHaveAttribute('data-code', 'pairing_mismatch');
     expect(screen.getByTestId('orchestrator.device')).toHaveTextContent('No device');
   });
@@ -482,7 +488,7 @@ describe('OrchestratorDialog checks', { timeout: 20_000 }, () => {
     const s = await scene({ row: { org_id: '01a1ee56-5e00-7000-8000-00000000abcd' } });
     hub(s);
     mount(s, <OrchestratorAction entry={s.entry} depth={0} />);
-    fireEvent.click(await screen.findByTestId('orchestrator.make'));
+    fireEvent.click(await makeEntry());
     expect(await screen.findByTestId('orchestrator.error')).toHaveAttribute('data-code', 'orchestrator_unavailable');
   });
 });

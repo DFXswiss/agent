@@ -540,7 +540,19 @@ def test_two_first_asks_at_once_hold_the_send_once(desk: Desk) -> None:
         blocker.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"vault_send:{mailbox}",))
         for thread in threads:
             thread.start()
-        time.sleep(1.0)
+        # released as soon as both asks wait for the blocker's own lock (`pg_locks`, never a lock of another test's
+        # database on the same server), not after a fixed sleep that made each wait a hub statement over the budget
+        # (`tests/platform/hub/statement_budget.py`)
+        waits = (
+            "SELECT count(*) FROM pg_locks w JOIN pg_locks h ON h.pid = %s AND h.granted AND h.locktype = 'advisory'"
+            " AND (w.database, w.classid, w.objid, w.objsubid) = (h.database, h.classid, h.objid, h.objsubid)"
+            " WHERE NOT w.granted"
+        )
+        deadline = time.monotonic() + 10
+        with desk.hub.pool.connection() as probe:
+            while (probe.execute(waits, (blocker.info.backend_pid,)).fetchone() or (0,))[0] < len(threads):
+                assert time.monotonic() < deadline, "the two asks never both waited for the hold's lock"
+                time.sleep(0.002)
     for thread in threads:
         thread.join(timeout=30)
     assert [answer.status_code for answer in answers] == [200, 200], [answer.text for answer in answers]

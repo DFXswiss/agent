@@ -14,11 +14,17 @@ them:
   a guess; the reconciliation or a newer event decides.
 - `ci_cancel`: the runs of the head the pull request left (`View.previous_head`), and of the head of a closed or
   merged pull request. Never for the push runs of a branch of the chain (they are the light checks themselves), and
-  never for a fork's head, whose runs the hub never started (it dispatches nothing for a fork).
+  never for a fork's head, whose runs the hub never started (it dispatches nothing for a fork). The attempt names the
+  reason: a cancel for a moved head keeps the plain attempt (the open cycle alone), the cancel of a closed or merged
+  pull request adds `pull_closed` or `pull_merged`, so the two cancels of one head are two records. Both add
+  `return<n>` for a head the branch left `n` times before (`View.left`), so a head the branch returns to and leaves
+  again (A, B, A, C), or closes on (A, B, A, closed), gets a new cancel.
 - `conflict`: GitHub reports a merge conflict for exactly the head (`View.conflict`): the base merge job of the
   coordinator (ADR-1417, ADR-1469), once per head; nothing else is planned for that head.
 - `draft_hold`: a Ready pull request whose assessment holds it (`Assessment.holds`) goes back to draft, as the guard
-  returns a pull request to draft on a blocking failure today.
+  returns a pull request to draft on a blocking failure today. A recorded hold is not repeated while the view has not
+  shown its draft yet (`Done.transition_shown`); once it has, a person's next Ready click on the same held head is
+  returned to draft again, with the next attempt.
 - `status`: the hub's explaining status `CONTEXT` on the head, with the planner's explanation, whenever it differs
   from the one the head carries (`Done.status`); its attempt counts the head's statuses, so an explanation that
   returns to an earlier text is a new record, and an unchanged one none.
@@ -26,8 +32,13 @@ them:
   ADR-1417 section 5); the session or the hub's review runner carries them out.
 - `ci_dispatch`: the light checks of the head after a clean Review 1 (ADR-902), once per head, never for a fork's
   head (its workflow files would run with this repository's secrets) and never for a head of the chain.
-- `ci_recover`: no light check run seen `CI_WAIT_SECONDS` after the dispatch: one dispatch more. A second wait without
-  a run asks a person (`ask`, `ci_lost`) instead of dispatching again.
+- `ci_recover`: the assessment still reports no light check run (`missing`) `CI_WAIT_SECONDS` after the dispatch was
+  carried out: one dispatch more, also when a run of the head was seen before and is gone (cancelled or deleted). A
+  second wait of `CI_WAIT_SECONDS` after the recovery was carried out asks a person (`ask`, `ci_lost`) instead of
+  dispatching again; a recovery that is recorded but not carried out yet is waited for, never asked about.
+  `ci_cancel`, `ci_dispatch`, `ci_recover` and that `ask` carry the open cycle of the view (`View.cycle`) in their
+  attempt and in their detail `cycle`: a pull request closed (its runs cancelled) and reopened on the same head gets a
+  new dispatch, recovery and cancel.
 - `ci_rerun`, `fix_checks`: a red light check of the head is re-run once when it may be re-run (ADR-1467 §2,
   `Assessment.light_rerunnable`); `fix_checks` (the coordinator's job) follows only for a red attempt newer than that
   re-run (`Assessment.light_red_after_rerun`), `RERUN_WAIT_SECONDS` after the re-run was carried out
@@ -117,19 +128,29 @@ class Done:
 
     keys: frozenset[str] = frozenset()
     dispatched_at: datetime | None = None
-    """When the newest `ci_dispatch` or `ci_recover` of the view's head was carried out."""
+    """When the newest `ci_dispatch` or `ci_recover` of the view's head in the view's open cycle (the intent's detail
+    `cycle`) was carried out; None while none was carried out."""
     recovered: bool = False
-    """The head got its one `ci_recover`."""
+    """The `ci_recover` of the view's head in the view's open cycle was carried out (not only recorded), so
+    `dispatched_at` is its time; a recorded recovery that was not carried out yet leaves it False, and its key in
+    `keys` keeps the planner from recording it again."""
     light_seen: bool = False
-    """A light check run of the head exists (any state)."""
+    """A light check run of the head exists (any state). The planner does not read it for the recovery: the
+    assessment's `light` decides, and a run that was seen and is gone is recovered like one that never came."""
     rerun_at: datetime | None = None
     """When the executor carried out the `ci_rerun` of the view's head; None while it was not carried out."""
     transitions: int = 0
     """How many `ready` and `draft_hold` intents the view's head got: the attempt of the next one, so a pull request
     held back to draft and released again on the same head is marked Ready again."""
     last_transition: Literal["ready", "draft_hold"] | None = None
-    """The kind of the newest of those intents: the planner never plans the same kind twice in a row, so a view that
-    has not caught up with a recorded transition yet gets no second one."""
+    """The kind of the newest of those intents: the planner never plans the same kind twice in a row while the view
+    has not caught up with it (`transition_shown`), so a view that still shows the state before a recorded transition
+    gets no second one."""
+    transition_shown: bool = False
+    """A view of the head showed the result of `last_transition` after it was recorded (a draft after `draft_hold`,
+    Ready after `ready`); a new transition resets it. After a shown `draft_hold`, a view that is Ready again was made
+    Ready by a person, and a held head goes back to draft once more. A shown `ready` repeats nothing: a person who
+    returns a pull request to draft restricts, and the hub never overrides a restriction."""
     status: str | None = None
     """The explanation the newest `status` intent of the view's head carried."""
     status_writes: int = 0
@@ -203,11 +224,15 @@ def plan(
             wanted.append(Intent(kind, key, head, detail))
 
     own_branch = not view.fork and not chain.is_long_lived(view.head_ref)
+    cycle = cycle_attempt(view)
     if view.previous_head is not None and own_branch:
-        want("ci_cancel", view.previous_head, reason="head_moved")
+        attempt = cycle + _returned(view.left.count(view.previous_head) - 1)
+        want("ci_cancel", view.previous_head, attempt=attempt, reason="head_moved", cycle=str(view.cycle))
     if view.state != "open":
         if own_branch:
-            want("ci_cancel", reason=f"pull_{view.state}")
+            reason = f"pull_{view.state}"
+            attempt = f"{cycle}{reason}{_returned(view.left.count(view.head_sha))}"
+            want("ci_cancel", attempt=attempt, reason=reason, cycle=str(view.cycle))
         return _bounded(wanted, budget, explanation)
     if step.kind != "off_route" and assessment is not None and assessment.head_sha == view.head_sha:
         _transitions(view, assessment, step, done=done, now=now, want=want)
@@ -216,12 +241,24 @@ def plan(
     return _bounded(wanted, budget, explanation)
 
 
+def cycle_attempt(view: View) -> str:
+    """The attempt component of the open cycle (`View.cycle`): empty for the first cycle, so its keys stay those of a
+    pull request that was never reopened."""
+    return "" if view.cycle == 0 else f"cycle{view.cycle}"
+
+
+def _returned(returns: int) -> str:
+    """The attempt component of a head the branch returned to (`View.left`): empty for a head it never returned to, so
+    the cancel of a head left once keeps the key it always had."""
+    return "" if returns <= 0 else f"return{returns}"
+
+
 def _transitions(
     view: View, assessment: Assessment, step: routes.Step, *, done: Done, now: datetime, want: _Want
 ) -> None:
     """The intents of an open pull request on a route whose assessment names its head."""
     if assessment.holds:
-        if not view.draft and done.last_transition != "draft_hold":
+        if not view.draft and (done.last_transition != "draft_hold" or done.transition_shown):
             want("draft_hold", attempt=str(done.transitions), reason=",".join(sorted(assessment.holds)))
         return
     if view.conflict:
@@ -269,13 +306,14 @@ def _light(view: View, assessment: Assessment, done: Done, now: datetime, want: 
         return
     if assessment.light != "missing":
         return
+    cycle = cycle_attempt(view)
     if done.dispatched_at is None:
-        want("ci_dispatch")
-    elif not done.light_seen and now - done.dispatched_at >= timedelta(seconds=CI_WAIT_SECONDS):
+        want("ci_dispatch", attempt=cycle, cycle=str(view.cycle))
+    elif now - done.dispatched_at >= timedelta(seconds=CI_WAIT_SECONDS):
         if not done.recovered:
-            want("ci_recover")
+            want("ci_recover", attempt=cycle, cycle=str(view.cycle))
         else:
-            want("ask", attempt="ci_lost", reason="ci_lost")
+            want("ask", attempt=f"ci_lost{cycle}", reason="ci_lost", cycle=str(view.cycle))
 
 
 def _red(view: View, assessment: Assessment, done: Done, now: datetime, want: _Want) -> None:

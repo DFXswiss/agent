@@ -24,6 +24,18 @@ import { pushPage } from './push-page';
 
 const UNAVAILABLE = new HubFailure(503, 'unavailable');
 
+/** A button of "Add passkey", the dialog of the card's tool "Add a passkey" opened first when it is closed. */
+function addOn(place: 'this-device' | 'other-device'): HTMLElement {
+  if (screen.queryByTestId('passkeys.add.dialog') === null) fireEvent.click(screen.getByTestId('passkeys.add.open'));
+  return screen.getByTestId(`passkeys.add.${place}`);
+}
+
+/** "Remove" of a passkey's row: the row's menu opened first (the card table's row menu). */
+function removeIn(item: Element): Element {
+  fireEvent.click(item.querySelector('[data-testid="passkeys.row.more"]')!);
+  return item.querySelector('[data-testid="passkeys.remove"]')!;
+}
+
 afterEach(() => vi.unstubAllGlobals());
 
 async function settingsPage(options: { factory?: IDBFactory; withCode?: boolean } = {}) {
@@ -50,10 +62,10 @@ describe('passkeys section', () => {
   it('adds a passkey on this device; another passkey answering and refusals are reported', async () => {
     const { hub, auth, userId } = await settingsPage();
     hub.override.set('POST /v1/passkeys/register/begin', new HubFailure(503, 'unavailable'));
-    fireEvent.click(screen.getByTestId('passkeys.add.this-device'));
+    fireEvent.click(addOn('this-device'));
     expect(await screen.findByTestId('passkeys.add.notice')).toHaveTextContent('Service unavailable');
     hub.override.delete('POST /v1/passkeys/register/begin');
-    fireEvent.click(screen.getByTestId('passkeys.add.this-device'));
+    fireEvent.click(addOn('this-device'));
     await waitFor(() => expect(screen.getByTestId('passkeys.add')).toHaveAttribute('data-step', 'confirm'));
     expect(auth.lastCreate!.authenticatorSelection!.authenticatorAttachment).toBeUndefined();
     // the first passkey answers instead of the new one
@@ -79,7 +91,7 @@ describe('passkeys section', () => {
     fireEvent.click(screen.getByTestId('prf-required.retry'));
     auth.prf = true;
     hub.override.set('POST /v1/session/end', new HubFailure(503, 'unavailable'));
-    fireEvent.click(screen.getByTestId('passkeys.add.this-device'));
+    fireEvent.click(addOn('this-device'));
     fireEvent.click(await screen.findByTestId('passkeys.add.confirm'));
     expect(await screen.findByTestId('passkeys.add.notice')).toHaveTextContent('The passkey was added');
     expect(await screen.findAllByTestId('passkeys.item')).toHaveLength(2);
@@ -88,11 +100,11 @@ describe('passkeys section', () => {
   it('says why a passkey was not added: the gesture cancelled, or the authenticator already holds one', async () => {
     const { auth, userId, hub } = await settingsPage();
     auth.refuse = 'NotAllowedError';
-    fireEvent.click(screen.getByTestId('passkeys.add.this-device'));
+    fireEvent.click(addOn('this-device'));
     expect(await screen.findByTestId('passkeys.add.notice')).toHaveTextContent('The passkey ceremony was cancelled');
     // `excludeCredentials` names the passkeys of the account: the browser refuses an authenticator holding one
     auth.refuse = 'InvalidStateError';
-    fireEvent.click(screen.getByTestId('passkeys.add.this-device'));
+    fireEvent.click(addOn('this-device'));
     await waitFor(() =>
       expect(screen.getByTestId('passkeys.add.notice')).toHaveTextContent(
         'This authenticator already holds a passkey of your account',
@@ -103,7 +115,7 @@ describe('passkeys section', () => {
 
   it('asks for a roaming authenticator for a passkey on another device', async () => {
     const { auth } = await settingsPage();
-    fireEvent.click(screen.getByTestId('passkeys.add.other-device'));
+    fireEvent.click(addOn('other-device'));
     await waitFor(() => expect(screen.getByTestId('passkeys.add')).toHaveAttribute('data-step', 'confirm'));
     // the platform then offers its QR code and security keys, not the passkeys of this device
     expect(auth.lastCreate!.authenticatorSelection!.authenticatorAttachment).toBe('cross-platform');
@@ -111,10 +123,10 @@ describe('passkeys section', () => {
 
   it('keeps a passkey when its removal is cancelled', async () => {
     const { hub, userId } = await settingsPage();
-    fireEvent.click(screen.getByTestId('passkeys.add.this-device'));
+    fireEvent.click(addOn('this-device'));
     fireEvent.click(await screen.findByTestId('passkeys.add.confirm'));
     await waitFor(() => expect(screen.getAllByTestId('passkeys.item')).toHaveLength(2));
-    fireEvent.click(screen.getAllByTestId('passkeys.remove')[0]!);
+    fireEvent.click(removeIn(screen.getAllByTestId('passkeys.item')[0]!));
     fireEvent.click(await screen.findByTestId('passkeys.remove.cancel'));
     expect(screen.queryByTestId('passkeys.remove.confirm')).toBeNull();
     expect(screen.getAllByTestId('passkeys.item')).toHaveLength(2);
@@ -137,14 +149,21 @@ describe('passkeys section', () => {
       })),
     );
     const item = screen.getByTestId('passkeys.item');
-    expect(item).toHaveTextContent(/Last used /);
-    expect(item).not.toHaveTextContent('Not used for a sign-in yet');
+    // the column "Last used" holds the time, its full sentence is the cell's tooltip
+    expect(item.querySelector('[data-column="used"] [title]')).toHaveAttribute(
+      'title',
+      expect.stringMatching(/^Last used /),
+    );
+    expect(item.querySelector('[data-column="used"] [title]')).not.toHaveAttribute(
+      'title',
+      'Not used for a sign-in yet',
+    );
   });
 
   it('says so when a refused passkey cannot be removed from the account', async () => {
     const { hub, auth, userId } = await settingsPage();
     auth.prf = false;
-    fireEvent.click(screen.getByTestId('passkeys.add.this-device'));
+    fireEvent.click(addOn('this-device'));
     await waitFor(() => expect(screen.getByTestId('passkeys.add')).toHaveAttribute('data-step', 'confirm'));
     const id = b64uEncode(auth.credentials.at(-1)!.id);
     hub.override.set(`DELETE /v1/passkeys/${id}`, new HubFailure(503, 'unavailable'));
@@ -157,13 +176,13 @@ describe('passkeys section', () => {
     const { hub, router } = await settingsPage();
     const push = pushPage(hub);
     try {
-      fireEvent.click(screen.getByTestId('passkeys.add.this-device'));
+      fireEvent.click(addOn('this-device'));
       fireEvent.click(await screen.findByTestId('passkeys.add.confirm'));
       await waitFor(() => expect(screen.getAllByTestId('passkeys.item')).toHaveLength(2));
       const current = screen
         .getAllByTestId('passkeys.item')
         .find((item) => item.textContent!.includes('this sign-in'))!;
-      fireEvent.click(current.querySelector('[data-testid="passkeys.remove"]')!);
+      fireEvent.click(removeIn(current));
       fireEvent.click(await screen.findByTestId('passkeys.remove.confirm'));
       await waitFor(() => expect(router.state.location.pathname).toBe('/login'));
       expect(push.switchedOff()).toBe(true);
@@ -178,22 +197,22 @@ describe('passkeys section', () => {
 
   it('closes the removal dialog with Escape and reports a refused removal even when the reload fails', async () => {
     const { hub, auth, app } = await settingsPage();
-    fireEvent.click(screen.getByTestId('passkeys.add.this-device'));
+    fireEvent.click(addOn('this-device'));
     fireEvent.click(await screen.findByTestId('passkeys.add.confirm'));
     await waitFor(() => expect(screen.getAllByTestId('passkeys.item')).toHaveLength(2));
     const other = screen.getAllByTestId('passkeys.item').find((item) => !item.textContent!.includes('this sign-in'))!;
-    fireEvent.click(other.querySelector('[data-testid="passkeys.remove"]')!);
+    fireEvent.click(removeIn(other));
     fireEvent.keyDown(await screen.findByTestId('passkeys.remove-dialog'), { key: 'Escape' });
     expect(screen.queryByTestId('passkeys.remove-dialog')).toBeNull();
     const id = other.getAttribute('data-credential')!;
     hub.override.set(`DELETE /v1/passkeys/${id}`, new HubFailure(503, 'unavailable'));
     hub.override.set('GET /v1/me', new HubFailure(503, 'unavailable'));
-    fireEvent.click(other.querySelector('[data-testid="passkeys.remove"]')!);
+    fireEvent.click(removeIn(other));
     fireEvent.click(await screen.findByTestId('passkeys.remove.confirm'));
     expect(await screen.findByTestId('passkeys.notice')).toHaveTextContent('Service unavailable');
     // a removal whose reload fails keeps the screen
     hub.override.delete(`DELETE /v1/passkeys/${id}`);
-    fireEvent.click(other.querySelector('[data-testid="passkeys.remove"]')!);
+    fireEvent.click(removeIn(other));
     fireEvent.click(await screen.findByTestId('passkeys.remove.confirm'));
     await waitFor(() => expect(screen.getByTestId('passkeys.notice')).toHaveTextContent('The passkey was removed.'));
     expect(app.store.getState().session.phase).toBe('unlocked');

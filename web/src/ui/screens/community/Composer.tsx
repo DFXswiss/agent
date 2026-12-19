@@ -52,39 +52,44 @@ export function Composer({ engine, firstPost }: { readonly engine: Community; re
       testId="community.composer"
     >
       {showName ? (
-        <div
-          className="flex flex-col gap-2 rounded border border-amber-300 bg-amber-50 p-3"
-          data-testid="community.notice"
-        >
-          <p data-testid="community.notice.text">{t('community.name.notice')}</p>
-          <Link className="self-start text-sm underline" to="/security" data-testid="community.notice.security">
-            {t('community.name.more')}
-          </Link>
-          <label htmlFor={nameId} className="font-medium">
-            {t('community.name.label')}
+        // the name and the safety notice as one quiet line (the DFX Work design): the name field, the notice and its link
+        // to security beside it, wrapping on a narrow screen
+        <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2" data-testid="community.notice">
+          <label className="flex min-w-0 items-center gap-2">
+            <span className="whitespace-nowrap text-xs text-gray-500">{t('community.name.label')}</span>
+            <input
+              id={nameId}
+              className="min-h-11 w-56 min-w-0 rounded-[10px] border border-gray-300 bg-white px-4 text-sm md:min-h-9"
+              value={name}
+              maxLength={nameChars * 2}
+              autoComplete="name"
+              onChange={(event) => setTypedName(event.target.value)}
+              aria-invalid={!nameValid}
+              data-testid="community.name"
+            />
           </label>
-          <input
-            id={nameId}
-            className="min-h-11 rounded border border-gray-400 bg-white px-3"
-            value={name}
-            maxLength={nameChars * 2}
-            autoComplete="name"
-            onChange={(event) => setTypedName(event.target.value)}
-            aria-invalid={!nameValid}
-            data-testid="community.name"
-          />
+          <p className="min-w-0 flex-1 basis-80 text-xs text-gray-500">
+            <span data-testid="community.notice.text">{t('community.name.notice')}</span>{' '}
+            <Link
+              className="font-medium text-blue-800 hover:underline"
+              to="/security"
+              data-testid="community.notice.security"
+            >
+              {t('community.name.more')}
+            </Link>
+          </p>
           {!nameValid && (
-            <p className="text-sm text-red-800" data-testid="community.name.missing">
+            <p className="basis-full text-sm text-red-800" data-testid="community.name.missing">
               {t('community.name.missing')}
             </p>
           )}
         </div>
       ) : (
-        <p className="flex flex-wrap items-center gap-x-2 text-sm text-gray-700" data-testid="community.name.as">
+        <p className="flex flex-wrap items-center gap-x-2 text-sm text-gray-600" data-testid="community.name.as">
           <span>{t('community.name.as', { name: cleanedName })}</span>
           <button
             type="button"
-            className="min-h-11 underline"
+            className="min-h-11 font-medium text-gray-600 hover:text-gray-900 hover:underline md:min-h-8"
             onClick={() => setEditing(true)}
             data-testid="community.name.change"
           >

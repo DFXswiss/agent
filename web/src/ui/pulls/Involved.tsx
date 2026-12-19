@@ -34,6 +34,8 @@ import { useAppEnv } from '../shell/context';
 import { useTaskTitle } from './hooks';
 import { useKeyedText } from '../work/TaskName';
 import { ResponsibleAnswer } from './Responsible';
+import { FORM_FIELD, FORM_LABEL } from '../calm/Card';
+import { PRIMARY } from '../screens/members/ActionDialog';
 
 type Status =
   { kind: 'closed' } | { kind: 'loading' } | { kind: 'ready'; found: Involvement } | { kind: 'error'; code: string };
@@ -120,7 +122,7 @@ function Found({
           {t(found.older ? 'pulls.involved.older' : 'pulls.involved.none')}
         </p>
       )}
-      <ul className="flex flex-col gap-3">
+      <ul className="flex flex-col gap-4">
         {tasks.map((task) => (
           <li
             key={task.taskId}
@@ -239,21 +241,24 @@ export function InvolvedLookup({ org, wg }: { readonly org: string; readonly wg:
       }}
       data-testid="pulls.involved.lookup"
     >
-      <input
-        className="min-h-11 w-full min-w-0 rounded border border-gray-300 px-2"
-        aria-label={t('pulls.link.label')}
-        value={address}
-        placeholder={t('pulls.link.placeholder')}
-        onChange={(event) => setAddress(event.target.value)}
-        data-testid="pulls.involved.lookup.input"
-      />
+      {/* the design's form: the field with its label above, at most 560 px, the primary "Look up" left below it */}
+      <label className={`${FORM_LABEL} max-w-[560px]`}>
+        {t('pulls.link.label')}
+        <input
+          className={FORM_FIELD}
+          value={address}
+          placeholder={t('pulls.link.placeholder')}
+          onChange={(event) => setAddress(event.target.value)}
+          data-testid="pulls.involved.lookup.input"
+        />
+      </label>
       <button
         type="submit"
-        className="min-h-11 self-start rounded border border-gray-300 px-4 disabled:opacity-50"
+        className={`${PRIMARY} self-start`}
         disabled={address.trim() === '' || status.kind === 'loading'}
         data-testid="pulls.involved.lookup.submit"
       >
-        {t('pulls.involved.open')}
+        {t('pulls.involved.lookup.submit')}
       </button>
       {invalid && (
         <p role="alert" className="text-sm text-red-800" data-testid="pulls.involved.lookup.invalid">

@@ -53,8 +53,9 @@ export const C2_ACCEPTED: Readonly<Record<string, string>> = {
   'route:/subscriptions': 'ADR-796 section 8 point 6: the two charts stand one below the other in the full width',
   // the start page of net free (`NetFreeScreen`, shown while `start_net_free` is on; `home.spec.ts` measures it under
   // this id). The hubs of the volume suite have every feature on, so it shows the device capacity of ADR-1291 section
-  // 1 below the subscriptions' chart. The view `route:/o/:org` is measured with `start_net_free` off: it is the
-  // situation view (`HomeScreen`), which shows no chart, and C2 applies to it.
+  // 1 (its charts open) below the cards of Home. The view `route:/o/:org` is measured with `start_net_free` off: it is
+  // Home (`HomeScreen`) without the devices, and C2 applies to it. The sub-page of the situations
+  // (`route:/o/:org/situation`) is a full list (`FullListPage`, C4), which C2 and C3 do not judge.
   'route:/o/:org (start_net_free)':
     "ADR-1291 section 6: by the owner's order of 2026-12-15 the start page shows the charts of the subscriptions and of the devices open, one below the other",
 };

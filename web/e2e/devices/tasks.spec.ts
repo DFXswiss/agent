@@ -1,9 +1,9 @@
-// Task list of a workgroup (06-web.md section 5.1) against the real hub: newest first with decrypted titles, state,
-// owner and last activity; the state filter; endless scrolling over more than one page; a reader sees no composer;
+// Task list of a workgroup (06-web.md section 5.1) against the real hub: newest first with decrypted titles, state
+// and last activity; the state filter; endless scrolling over more than one page; a reader sees no composer;
 // an unknown workgroup is "not found".
 import { expect, test } from '../fixtures/test.ts';
 import { mainSession, walk } from '../helpers/director.ts';
-import { showTile } from '../helpers/home.ts';
+import { navigateInApp } from '../helpers/onboard.ts';
 import { freshUser, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
 
@@ -19,13 +19,14 @@ test('lists the tasks newest first with title, state, owner and activity, filter
   const session = await mainSession(first);
   await walk(session.session_id, [...START_STEPS, 'working']);
   await page.getByTestId('shell.nav.home').click();
-  // the organization has a task now: the composer stands behind "New task" (`sendPrompt` opens it)
+  // the organization has a task now: the composer stands behind "New task with agent" (`sendPrompt` opens it)
   await expect(page.getByTestId('home.new')).toHaveAttribute('data-open', 'false');
   await sendPrompt(page, 'Second question');
   await page.getByTestId('shell.nav.home').click();
-  // "Finished today" of the start page (behind "More situations") links the default workgroup's task list
-  await showTile(page, 'done');
-  await page.getByTestId('home.all-tasks').click();
+  // the default workgroup's task list
+  const api = await PageUser.open(page, user.recoveryCode);
+  const wg = ((await api.request('GET', `/v1/orgs/${user.org}`)) as { default_wg: string }).default_wg;
+  await navigateInApp(page, `/o/${user.org}/w/${wg}`);
   await expect(page).toHaveURL(new RegExp(`/o/${user.org}/w/[0-9a-f-]{36}$`));
   const landing = page.url();
   await expect(page.getByTestId('tasks.screen')).toBeVisible();
@@ -49,12 +50,14 @@ test('lists the tasks newest first with title, state, owner and activity, filter
   const secondRow = rows.filter({ hasText: 'Second question' });
   await expect(secondRow.getByTestId('tasks.row.state')).toHaveText('Running');
   await expect(firstRow.getByTestId('tasks.row.state')).toHaveText('Running');
-  await expect(rows.getByTestId('tasks.row.owner')).toHaveText(['Ada Lovelace', 'Ada Lovelace']);
+  // the rows carry the prototype's cells (title, workgroup, state, last activity): the person is a column of Home's
+  // lists only (`owner` of `TaskCardTable`)
+  await expect(rows.getByTestId('tasks.row.owner')).toHaveCount(0);
   // the last activity is a relative time without milliseconds; a press on it – it is a button beside the row's link,
   // reachable by keyboard and by touch – shows the exact local time (C7)
   const activity = secondRow.getByTestId('tasks.row.activity');
   const exactTime = activity.getByTestId('tasks.row.activity.toggle');
-  await expect(exactTime).toHaveText(/^(now|\d+ min\. ago)$/);
+  await expect(exactTime).toHaveText(/^(now|\d+ min ago)$/);
   await expect(activity.locator('time')).toHaveAttribute('datetime', /^\d{4}-\d{2}-\d{2}T/);
   await expect(secondRow.locator('a button')).toHaveCount(0);
   const box = (await exactTime.boundingBox())!;
@@ -71,7 +74,7 @@ test('lists the tasks newest first with title, state, owner and activity, filter
   await expect(secondRow.getByTestId('tasks.row.title')).toHaveText(SECOND);
   await expect(secondRow.getByTestId('tasks.row.key')).toHaveText('#2');
   await expect(secondRow.getByTestId('tasks.row.key')).toHaveAttribute('data-kind', 'handle');
-  await expect(secondRow.getByTestId('tasks.row.agent.name')).toHaveText('');
+  await expect(secondRow.getByTestId('tasks.row.agent.name')).toHaveCount(0);
   await expect(secondRow.getByTestId('tasks.row.agent.handle')).toHaveCount(0);
   // ten tasks or fewer: the landing page shows them all, so no "Show all {n}" - the plain link leads to the full list
   await expect(page.getByTestId('tasks.summary.show-all')).toHaveCount(0);
@@ -106,7 +109,9 @@ test('lists the tasks newest first with title, state, owner and activity, filter
   await page.getByTestId('tasks.all.back').click();
   await expect(page).toHaveURL(landing);
   await expect(page.getByTestId('tasks.screen')).toBeVisible();
-  await secondRow.getByRole('link').click();
+  // a row shows its task in the preview (beside the table from 1100 px, its dialog below), whose "Open task" leads to it
+  await secondRow.getByTestId('tasks.row.select').click();
+  await page.getByTestId('tasks.preview.open').click();
   await expect(page.getByTestId('task.title')).toHaveText(SECOND);
 });
 

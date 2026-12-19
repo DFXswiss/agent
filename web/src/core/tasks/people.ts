@@ -12,7 +12,8 @@
 // - The counts of a group are the hub's (`people=1` of the counters, `agent_hub.tasks.people`): the open tasks of the
 //   person that match every hub filter of the list, and how many of them work now, over the same organizations and
 //   workgroups as the counters (`countsTarget`) - complete, never the rows of the loaded pages (owner rule 2026-12-10:
-//   the client counts nothing). The rows below a group header are the loaded ones.
+//   the client counts nothing). The rows below a group header are the loaded ones. A hub of DFX-WORK-STATES also
+//   names those open tasks per task state of the design DFX Work (`byWorkState`, "Members": Open, Waiting, Running).
 // - An answer of another form, also an entry without a person, is `unavailable`: the screen shows that the counts
 //   failed instead of guessing a group.
 import { AGENT, DEVICE, USER } from '../log/state';
@@ -27,6 +28,7 @@ import { titleList } from './list';
 import { pagesKey } from './paged-list';
 import { pullEvents, type TasksContext } from './pull';
 import { taskAssignee } from './tickets';
+import { WORK_STATES, type WorkState } from './workStates';
 
 /** The grouping by responsible person (not a `view_group_by`: a saved view does not keep it). */
 export const PERSON = 'person';
@@ -35,6 +37,9 @@ export const PERSON = 'person';
 export interface PersonCount {
   readonly open: number;
   readonly active: number;
+  /** Those open tasks per task state of the design DFX Work (DFX-WORK-STATES; a task without an attention record yet
+   *  in none, so they add up to `open` at most); absent from an older hub. */
+  readonly byWorkState?: Readonly<Record<WorkState, number>>;
 }
 
 /** The hub's `people`: the counts by person in the hub's order (most open tasks first) and whether those are all. */
@@ -42,6 +47,9 @@ export interface PeopleCounts {
   readonly order: readonly string[];
   readonly counts: ReadonlyMap<string, PersonCount>;
   readonly complete: boolean;
+  /** Whether the hub counts the task states of DFX Work (DFX-WORK-STATES), read from the answer's form: its
+   *  `by_work_state` (also when nobody has an open task) or an entry's; absent from an older hub. */
+  readonly workStates?: true;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -68,9 +76,25 @@ export function parsePeople(body: unknown): PeopleCounts | null {
     if (!isRecord(item) || typeof item.person_id !== 'string' || !UUID.test(item.person_id)) return null;
     if (!isCount(item.open, 1) || !isCount(item.active, 0) || item.active > item.open) return null;
     if (counts.has(item.person_id)) return null;
-    counts.set(item.person_id, { open: item.open, active: item.active });
+    const byWorkState = personWorkStates(item.by_work_state, item.open);
+    if (byWorkState === null) return null;
+    const count = { open: item.open, active: item.active };
+    counts.set(item.person_id, byWorkState === undefined ? count : { ...count, byWorkState });
   }
-  return { order: [...counts.keys()], counts, complete: people.complete };
+  const workStates =
+    (isRecord(body) && isRecord(body.by_work_state)) ||
+    [...counts.values()].some((count) => count.byWorkState !== undefined);
+  return { order: [...counts.keys()], counts, complete: people.complete, ...(workStates && { workStates: true }) };
+}
+
+/** `by_work_state` of an entry of `people`: `undefined` when absent (an older hub), null for any other form - a
+ *  state missing or out of form, or more tasks than the entry's `open`. */
+function personWorkStates(value: unknown, open: number): Record<WorkState, number> | null | undefined {
+  if (value === undefined) return undefined;
+  if (!isRecord(value) || !WORK_STATES.every((state) => isCount(value[state], 0))) return null;
+  const found = Object.fromEntries(WORK_STATES.map((state) => [state, value[state] as number]));
+  const sum = WORK_STATES.reduce((total, state) => total + (value[state] as number), 0);
+  return sum > open ? null : (found as Record<WorkState, number>);
 }
 
 /** The open tasks per responsible person of the shown organizations (and chosen workgroups) for the list key `filter`,

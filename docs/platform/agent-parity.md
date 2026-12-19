@@ -96,7 +96,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `settings set --locale`
   - State: done
 - Action: settings-appearance
-  - Screen: settings/appearance (WM-04, ADR-906 §10: the theme of the web client – like the device, light or dark –, only on a hub with work management switched on)
+  - Screen: settings/appearance (WM-04, ADR-906 §10: the theme of the web client – like the device, light or dark –, on every hub whatever its switch `work_management` says)
   - Command: `settings set --theme`
   - State: done
 - Action: push-devices
@@ -456,11 +456,11 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `passkey remove --id`
   - State: done
 - Action: passkey-forget-browser
-  - Screen: settings/passkeys
+  - Screen: settings/recovery (the card "Sign-in and recovery" below "Passkeys")
   - Command: (forgets the unlock key this browser keeps without passkey PRF; an agent keeps no such key)
   - State: n/a
 - Action: recovery-new
-  - Screen: settings/passkeys
+  - Screen: settings/recovery (the card "Sign-in and recovery" below "Passkeys")
   - Command: `recovery new` (an agent with its own identity, ADR-082, holds no identity to seal: it opens the settings page in the user's browser, as passkey add does)
   - State: done
 - Action: agents-list
@@ -480,7 +480,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `agents revoke --id --all` (ADR-082 section 4: the hub refuses the key, the agent is removed from every log with its R and the user's credential key rotated; revoking itself leaves every log first)
   - State: done
 - Action: agents-activity
-  - Screen: settings/agents
+  - Screen: settings/activity (the card "Security activity" at the end of the page "Account")
   - Command: `audit`
   - State: done
 - Action: org-list
@@ -600,7 +600,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `org invitees --org`
   - State: done
 - Action: account-code
-  - Screen: settings/passkeys
+  - Screen: settings/recovery (the card "Sign-in and recovery" below "Passkeys")
   - Command: `status` (prints the account code)
   - State: done
 - Action: members-invite-revoke
@@ -939,6 +939,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Action: merge-freeze
   - Screen: screens/wg-settings (the merge freeze of the organization, shown to every reader, set as the hub allows, ADR-1660 section 6)
   - Command: `merge freeze --org --on|--off`
+  - State: done
+- Action: merge-managers
+  - Screen: screens/wg-settings (the section "Merge managers" of the organization: who sets merge grants and the freeze, a dedicated right; shown to every reader, appointed and ended by an admin as the hub allows, the owner's decision of 2026-12-18 amending ADR-1660)
+  - Command: `merge managers --org`, `merge manager-set --org --person`, `merge manager-end --org`
   - State: done
 - Action: whiteboard-list
   - Screen: screens/whiteboard
@@ -1855,6 +1859,12 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: merge-freeze
 - Route: `PUT /v1/orgs/{org}/merge-freeze`
   - Actions: merge-freeze
+- Route: `GET /v1/orgs/{org}/merge-managers`
+  - Actions: merge-managers
+- Route: `POST /v1/orgs/{org}/merge-managers`
+  - Actions: merge-managers
+- Route: `POST /v1/orgs/{org}/merge-managers/{manager}/end`
+  - Actions: merge-managers
 - Route: `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}`
   - Actions: pr-involved
 - Route: `GET /v1/me/pr-involvement`

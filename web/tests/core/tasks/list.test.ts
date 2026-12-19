@@ -13,6 +13,7 @@ import {
   listTarget,
   loadTasks,
   PAGE_SIZE,
+  pullMissing,
   selectListRows,
   TITLE_PAGES,
   titleList,
@@ -427,6 +428,32 @@ describe('directory and titles', () => {
     t.store.reset();
     await titles(t.context, rows);
     expect(targets).toEqual([eventsTarget(t.wg, { kinds: ['task.meta'] }, { before: NEWEST }, PAGE_MAX)]);
+  });
+
+  it('finds the workgroups with a missing row in one pass over the rows, not one pass per row (KOR-39)', async () => {
+    const t = await taskWorld();
+    // thousands of listed tasks in two workgroups: every title of the other workgroup is known, one of `t.wg` is not
+    const other = 'wg-other';
+    const rows = Array.from({ length: 1500 }, (_, index) =>
+      taskRow(t, { task_id: `t${index}`, wg_id: index % 2 === 0 ? t.wg : other }),
+    ) as TaskRow[];
+    const read: string[] = [];
+    for (const wg of [t.wg, other]) {
+      t.client.on(`GET /v1/scopes/${wg}/events`, (_body, target) => {
+        read.push(target);
+        return { events: [], next_before: null, head: 100 };
+      });
+    }
+    let checks = 0;
+    const isMissing = (row: Pick<TaskRow, 'task_id'>) => {
+      checks += 1;
+      return row.task_id === 't1498';
+    };
+    await pullMissing(t.context, rows, titleList, isMissing, TITLE_PAGES);
+    // only the workgroup with the missing title is read, once (its pages end at once)
+    expect(read).toEqual([eventsTarget(t.wg, { kinds: ['task.meta'] }, { before: NEWEST }, PAGE_MAX)]);
+    // one pass to find the workgroups and one per page read - asking per row was 1500 passes (over two million checks)
+    expect(checks).toBeLessThanOrEqual(2 * rows.length);
   });
 
   it('reads an evicted title again: the event store raises where the title pages go on', async () => {

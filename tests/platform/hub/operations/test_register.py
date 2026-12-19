@@ -16,6 +16,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.operations import register as register_module
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.conftest import contracts_registry
+from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.operations.support import NO_IDENTITY, NOT_CONTRACT, Ops, tag
 from tests.platform.hub.orgs.support import new_id
 
@@ -456,6 +457,10 @@ CORE_PULL_TABLES = (
     # ADR-1517 (migration `20261217203000_core_pull_orders`): the orders of the guard of open pull requests for a pull
     # request of a listed core repository (`repo_id` references `hub.core_repo`, `org_id` set)
     "core_pull_order",
+    # ADR-1661, built on ADR-1137 (migration `20261218175158_pr_flow_intent`): the intents the hub's pull request
+    # orchestration records for a pull request of a listed core repository (`repo_id` references `hub.core_repo`,
+    # `org_id` set), metadata only
+    "core_pull_intent",
 )
 """The only plaintext pull request tables of the hub: those of ADR-1137 (2026-12-14) and its follow-ups."""
 BOUND_BY_PULL = frozenset({"core_pull_ignore"})
@@ -610,7 +615,7 @@ def _parallel(
             answers["first"] = register(connection, first)
             thread = threading.Thread(target=run, args=("second", second))
             thread.start()
-            thread.join(0.5)
+            until_waiting(ops.hub.pool, what="the second registration")  # not a fixed sleep (`lock_waits`)
             assert thread.is_alive()
         thread.join(30)
     return [answers["first"], answers["second"]]

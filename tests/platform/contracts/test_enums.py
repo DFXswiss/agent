@@ -625,6 +625,9 @@ ADR1433_AUDIT = "workgroup.merge_order workgroup.merge_order_end"
 ADR1660_AUDIT = "workgroup.merge_grant workgroup.merge_grant_revoke org.merge_freeze pr.merge_request"
 """An admin sets or revokes a merge grant or freezes the organization's merges, and a merge request changes its state
 (ADR-1660, contracts/changes/ADR-1660.md)."""
+MERGE_MANAGER_AUDIT = "org.merge_manager org.merge_manager_end"
+"""An admin appoints or ends a merge manager, who alone sets merge grants and freezes merges (ADR-1660, owner decision
+of 2026-12-18, contracts/changes/ADR-1660.md)."""
 URGENCY_HOLD_AUDIT = "session.urgency_held session.urgency_released"
 """ADR-1148 section 8 (contracts/changes/URGENCY-HOLD.md): the hub held a main session by its task's urgency while
 the free subscription quota of its organization was low, and released it."""
@@ -777,8 +780,10 @@ def test_attention_categories(contracts: Contracts) -> None:
     assert [row["category"] for row in rows] == list(SPEC_ATTENTION)
     assert common_enum(contracts, "attention_category") == list(SPEC_ATTENTION)
     row_schema = contracts.schemas["api/objects.json"]["$defs"]["attention_row"]
-    # every field is required except `wait_until` (ADR-081 section 5: only quota records carry it, KOR-50)
-    assert row_schema["required"] == [name for name in row_schema["properties"] if name != "wait_until"]
+    # every field is required except `wait_until` (ADR-081 section 5: only quota records carry it, KOR-50) and
+    # `work_state` (DFX-WORK-STATES: additive, absent from an older hub)
+    optional = {"wait_until", "work_state"}
+    assert row_schema["required"] == [name for name in row_schema["properties"] if name not in optional]
     for row in rows:
         for reason in row["reasons"]:
             assert check_reason(contracts, reason), reason
