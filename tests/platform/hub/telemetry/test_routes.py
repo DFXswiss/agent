@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import timedelta
 from typing import Any
 
@@ -107,8 +109,8 @@ HELD_S = 5
 REPORTERS, EACH = 8, 10
 """Clients that report at once, and reports per client (`test_reports_of_a_day_at_once_lose_nothing`)."""
 CROWD = 10
-"""More clients at once than slots, as many as the hub's pool has connections (`agent_hub.db.pool.open_pool`): the
-reports beyond the slots add to the slot of their backend's process ID and wait there
+"""More clients at once than slots, as many as the hub's pool of this suite has connections (`conftest.HUB_POOL`):
+the reports beyond the 8 slots add to the slot of their backend's process ID and wait there
 (`test_more_reports_at_once_than_slots_lose_nothing`)."""
 
 
@@ -199,9 +201,18 @@ def test_reports_of_a_day_at_once_lose_nothing(hub: HubHarness, unlimited: None)
 
 
 def test_more_reports_at_once_than_slots_lose_nothing(hub: HubHarness, unlimited: None) -> None:
-    """More reporters than slots: the reports beyond the slots add to the slot of their process and wait there, and
-    still every count is added without a deadlock (their time: `test_ui_report_timing.py`)."""
+    """More reporters than slots, as many as the hub's pool has connections: every count is added without a deadlock
+    (their time: `test_ui_report_timing.py`)."""
+    assert hub.pool.max_size == CROWD
     assert [row[2] for row in at_once(hub, CROWD)] == ["home", "monitoring", "task.chat"]
+
+
+def test_reports_at_once_with_every_slot_taken_lose_nothing(hub: HubHarness, unlimited: None) -> None:
+    """Every slot taken: the reports at once all add to the slots of their processes and wait for each other there, and
+    still every count is added without a deadlock (their time: `test_ui_report_timing.py`)."""
+    with every_slot_taken(hub):
+        assert [row[2] for row in at_once(hub)] == ["home", "monitoring", "task.chat"]
+    assert {slot for _view, slot, _reports in slots(hub)} <= set(range(store.SLOTS))
 
 
 def beside_an_open_report(hub: HubHarness) -> None:
@@ -233,19 +244,26 @@ def test_a_report_waits_for_no_other_reports_commit(hub: HubHarness) -> None:
     assert slots(hub) == [("home", 0, 2), ("home", 1, 1)]
 
 
-def test_with_every_slot_taken_a_report_adds_to_the_slot_of_its_process(hub: HubHarness) -> None:
-    """More reports at once than `SLOTS`: the report gets no slot's lock and adds to the slot of its backend's process
-    ID, still counted once."""
+@contextmanager
+def every_slot_taken(hub: HubHarness) -> Iterator[None]:
+    """A session holds the lock of every slot (as `SLOTS` reports at once would), so each report meanwhile adds to the
+    slot of its backend's process ID and waits for that slot's other writers until their commits."""
     with hub.pool.connection() as holder:
         holder.execute(
             "SELECT pg_advisory_lock(%s, s) FROM generate_series(0, %s - 1) s", (store.SLOT_LOCK, store.SLOTS)
         )
         try:
-            with hub.pool.connection() as connection, connection.transaction():
-                store.record(connection, hub.clock().date(), "0.1.0", {"home": store.Counts(1, 300, 1)})
-                [(pid,)] = connection.execute("SELECT pg_backend_pid()").fetchall()
+            yield
         finally:
             holder.execute("SELECT pg_advisory_unlock_all()")
+
+
+def test_with_every_slot_taken_a_report_adds_to_the_slot_of_its_process(hub: HubHarness) -> None:
+    """More reports at once than `SLOTS`: the report gets no slot's lock and adds to the slot of its backend's process
+    ID, still counted once."""
+    with every_slot_taken(hub), hub.pool.connection() as connection, connection.transaction():
+        store.record(connection, hub.clock().date(), "0.1.0", {"home": store.Counts(1, 300, 1)})
+        [(pid,)] = connection.execute("SELECT pg_backend_pid()").fetchall()
     assert slots(hub) == [("home", int(pid) % store.SLOTS, 1)]
     assert stored(hub) == [(hub.clock().date().isoformat(), "0.1.0", "home", 1, 1, 300, 1)]
 

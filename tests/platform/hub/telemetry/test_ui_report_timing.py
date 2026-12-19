@@ -35,6 +35,7 @@ from tests.platform.hub.telemetry.test_routes import (
     at_once,
     beside_an_open_report,
     beside_the_former_lock,
+    every_slot_taken,
     inviter,
 )
 
@@ -152,8 +153,24 @@ def test_more_reports_at_once_than_slots_within_100_ms(
     the slots add to the slot of their process and wait for its holder, and every report holds the bound all the
     same."""
     assert seeded == SEEDED
+    assert hub.pool.max_size == CROWD
     caplog.set_level(logging.WARNING, logger=timing.LOGGER)
     timer = _timed(hub, monkeypatch)
     rows = at_once(hub, CROWD)
     assert [row[2] for row in rows] == ["home", "monitoring", "task.chat"]
     _held(timer, caplog, f"POST /v1/telemetry/ui {CROWD} at once", CROWD * EACH)
+
+
+def test_reports_at_once_with_every_slot_taken_within_100_ms(
+    hub: HubHarness, seeded: int, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """`REPORTERS` clients at once while a session holds every slot's lock: each report adds to the slot of its
+    backend's process ID and waits for that slot's other writers until their commits (the path beyond `SLOTS` reports
+    at once), and every report holds the bound all the same."""
+    assert seeded == SEEDED
+    caplog.set_level(logging.WARNING, logger=timing.LOGGER)
+    timer = _timed(hub, monkeypatch)
+    with every_slot_taken(hub):
+        rows = at_once(hub)
+    assert [row[2] for row in rows] == ["home", "monitoring", "task.chat"]
+    _held(timer, caplog, "POST /v1/telemetry/ui at once with every slot taken", REPORTERS * EACH)
