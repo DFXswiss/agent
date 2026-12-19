@@ -21,6 +21,9 @@
   "src/agent_hub/autofix/routes.py": {
    "PULLS_MAX": "answer"
   },
+  "src/agent_hub/merging/requests.py": {
+   "BLOCKERS_MAX": "answer"
+  },
   "src/agent_hub/coordinator/jobs.py": {
    "SWEEP_LIMIT": "page"
   },
@@ -2334,6 +2337,9 @@
   "src/agent_hub/automerge/rules/guard_copy.py": {
    "MAX_FILES": "external"
   },
+  "src/agent_hub/automerge/rules/guard_reviews.py": {
+   "VERDICTS_MAX": "size"
+  },
   "src/agent_hub/automerge/rules/visual_copy.py": {
    "MAX_BASELINES": "answer",
    "MAX_BLOB_BYTES": "size",
@@ -3157,6 +3163,7 @@
    "/$defs/merge_criteria_values/properties/github_approvals/maximum": "integer",
    "/$defs/merge_criteria_values/properties/passed_verdicts/maximum": "integer",
    "/$defs/merge_request/properties/attempts/maximum": "retry",
+   "/$defs/merge_request/properties/blockers/anyOf/0/maxItems": "answer",
    "/$defs/metric_sample/properties/cpu_busy_ratio/anyOf/0/maximum": "integer",
    "/$defs/metric_sample/properties/cpu_job_busy_ratio/anyOf/0/maximum": "integer",
    "/$defs/metric_sample/properties/cpu_psi_some_avg10/anyOf/0/maximum": "integer",
@@ -4535,6 +4542,7 @@
    "/properties/version/maximum": "integer"
   },
   "contracts/api/device-central-builds-reports-post.request.json": {
+   "/properties/placement/anyOf/0/maximum": "retry",
    "/properties/size/anyOf/0/maximum": "size"
   },
   "contracts/api/device-relay-grants-post.request.json": {

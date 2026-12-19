@@ -28,8 +28,8 @@ REPOS, PULLS, CALLS = 50, 1000, 200
 P95_SECONDS = 0.100
 V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
 SEED = f"""
-INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, read_at, reader, reconcile_seconds)
-SELECT {V7}, %(org)s, 'example-org/repo-' || r, %(now)s, %(now)s, 'ok', 60 FROM generate_series(1, {REPOS}) r;
+INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, read_at, reconciled_at, reader, reconcile_seconds)
+SELECT {V7}, %(org)s, 'example-org/repo-' || r, %(now)s, %(now)s, %(now)s, 'ok', 60 FROM generate_series(1, {REPOS}) r;
 INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, labels, state, base, head, head_sha,
   created_at, updated_at, ci, class, counted, merge_ready, release, read_at, written_by)
 SELECT {V7}, %(org)s, r.id, n, 'Pull ' || n, 'author-' || (n %% 20), n %% 5 = 0, ARRAY['label'],

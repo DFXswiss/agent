@@ -48,6 +48,7 @@ index (`20261218170000_merge_requests`).
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -83,6 +84,8 @@ RECHECK_SECONDS = 60
 """How long an enqueued request waits between two looks at GitHub's merge queue, unless a cancel was asked."""
 READ_FAILED = "read_failed"
 """The reason of a retried request whose read of GitHub keeps failing (`_unread`)."""
+BLOCKER = re.compile(r"[a-z][a-z0-9_]{0,39}")
+"""The form of one code of `blockers` (migration `20261219171500_merge_request_blockers`)."""
 UNWRITTEN = "writer_unavailable"
 """The reason of a request the writer could not even begin (its token did not come): back without an attempt."""
 _EXPIRED = (
@@ -143,25 +146,40 @@ def pinned(row: tuple[Any, ...]) -> Pinned:
     )
 
 
+_UPDATE = "UPDATE hub.merge_request SET {sets} WHERE id = %s AND state = 'running' AND claim_id = %s RETURNING " + C
+"""The change of a running request of one claim, by its key (`_update`)."""
+END_SETS = "state = %s, reason = %s, blockers = %s, lease_until = NULL, claim_id = NULL, updated_at = %s, ended_at = %s"
+"""What `_end` sets (with `blockers`, ADR-1822): measured in `test_merging_timing.py`."""
+
+
 def _update(connection: Connection, row: tuple[Any, ...], sets: str, params: tuple[Any, ...]) -> tuple[Any, ...] | None:
     """Change the running request of the claim `row` holds; None when that claim no longer runs it (fenced)."""
     return cast(
         tuple[Any, ...] | None,
-        connection.execute(
-            f"UPDATE hub.merge_request SET {sets} WHERE id = %s AND state = 'running' AND claim_id = %s RETURNING {C}",
-            (*params, row[ID], row[CLAIM]),
-        ).fetchone(),
+        connection.execute(_UPDATE.format(sets=sets), (*params, row[ID], row[CLAIM])).fetchone(),
     )
 
 
-def _end(connection: Connection, row: tuple[Any, ...], state: str, reason: str | None, now: datetime) -> bool:
-    """End the claimed request; False when its claim no longer runs it (fenced: nothing written, nothing audited)."""
-    done = _update(
-        connection,
-        row,
-        "state = %s, reason = %s, lease_until = NULL, claim_id = NULL, updated_at = %s, ended_at = %s",
-        (state, reason, now, now),
-    )
+def blockers_of(reason: str | None, reasons: tuple[str, ...] = ()) -> list[str] | None:
+    """The codes a refused request keeps as `blockers` (ADR-1822): every failing rule the assessment named, in its
+    order, else the one reason; at most `requests.BLOCKERS_MAX`, only codes of the column's form."""
+    found = [code for code in dict.fromkeys(reasons or ((reason,) if reason else ())) if BLOCKER.fullmatch(code)]
+    return found[: requests.BLOCKERS_MAX] or None
+
+
+def _end(
+    connection: Connection,
+    row: tuple[Any, ...],
+    state: str,
+    reason: str | None,
+    now: datetime,
+    *,
+    reasons: tuple[str, ...] = (),
+) -> bool:
+    """End the claimed request; False when its claim no longer runs it (fenced: nothing written, nothing audited). A
+    refused request keeps every blocker (`blockers_of`): `reasons`, the assessment's failing rules, else `reason`."""
+    blockers = blockers_of(reason, reasons) if state == "refused" else None
+    done = _update(connection, row, END_SETS, (state, reason, blockers, now, now))
     if done is None:
         return False
     requests.audit(connection, done, state, now=now, actor=None, result="ok" if state == "merged" else "denied")
@@ -234,13 +252,15 @@ def revalidate(connection: Connection, row: tuple[Any, ...], now: datetime, asse
     return None
 
 
-def _settle(connection: Connection, row: tuple[Any, ...], reason: str, now: datetime) -> None:
+def _settle(
+    connection: Connection, row: tuple[Any, ...], reason: str, now: datetime, reasons: tuple[str, ...] = ()
+) -> None:
     if reason == REQUEUED:
         _requeue(connection, row, reason, now, attempt=False)
     elif reason == "cancelled":
         _end(connection, row, "cancelled", reason, now)
     else:
-        _end(connection, row, "refused", reason, now)
+        _end(connection, row, "refused", reason, now, reasons=reasons)
 
 
 def _lock_base(connection: Connection, org: Any, repo: str, base: str) -> bool:
@@ -355,10 +375,12 @@ def _cleared(
         if fresh is None or (assessment is not None and fresh[LEASE] <= now):
             return "lost"  # the lease ran out: another pass may hold the request; this one writes nothing
         reason = revalidate(connection, fresh, now, assessor)
+        reasons: tuple[str, ...] = ()
         if reason is None and assessment is not None and not _passes(assessment, pinned(fresh)):
             reason = _failed(assessment)
+            reasons = () if assessment.passes else (assessment.blockers or assessment.reasons)
         if reason is not None:
-            _settle(connection, fresh, reason, now)
+            _settle(connection, fresh, reason, now, reasons)
             return reason
         if assessment is not None:
             _update(connection, fresh, "lease_until = %s", (now + timedelta(seconds=LEASE_SECONDS),))
