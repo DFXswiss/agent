@@ -8,6 +8,9 @@
   the hub's start (`agent_hub.config`). The key must be a key of its own: the start refuses a key whose public key
   equals the reader App's (`AGENT_HUB_GITHUB_APP_KEY`), so no key of the reader is repurposed (ADR-1759 section 5).
   Without both the provider does not exist and every user of it stays fail-closed (`not_configured`).
+  With both, the core pull reader reads through the provider (`reader_app`), so the reader App's settings
+  (`AGENT_HUB_GITHUB_APP_*`) must be gone: the start refuses both at once (no parallel credentials, ADR-1759 section 7).
+- `reader_app`: the core pull reader's client over the provider's role `reader`.
 """
 
 from __future__ import annotations
@@ -23,6 +26,8 @@ from agent_hub.config import (
     CORE_REPOS_ORG,
     DFX_APP_INSTALLATION_ID,
     DFX_APP_KEY,
+    GITHUB_APP_ID,
+    GITHUB_APP_INSTALLATION_ID,
     GITHUB_APP_KEY,
     ConfigError,
 )
@@ -74,4 +79,9 @@ def credentials(environ: Mapping[str, str]) -> DfxAppCredentials | None:
     parsed = _key(DFX_APP_KEY, key)
     if _same_key(parsed, _value(environ, GITHUB_APP_KEY)):
         raise ConfigError(f"{DFX_APP_KEY} must be a key of its own, never the key of {GITHUB_APP_KEY}")
+    if any(_value(environ, name) is not None for name in (GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID, GITHUB_APP_KEY)):
+        raise ConfigError(
+            f"{GITHUB_APP_ID}, {GITHUB_APP_INSTALLATION_ID} and {GITHUB_APP_KEY} must be unset with {DFX_APP_KEY}:"
+            " the pull reader reads with the one App (no parallel credentials)"
+        )
     return DfxAppCredentials(installation_id=int(installation), key=parsed)

@@ -108,7 +108,20 @@ def test_the_readers_key_is_never_repurposed(key: rsa.RSAPrivateKey, other_key: 
     }
     with pytest.raises(ConfigError, match="must be a key of its own"):
         load_config(_environ(key, AGENT_HUB_GITHUB_APP_KEY=_b64(key), **reader))
-    assert load_config(_environ(key, AGENT_HUB_GITHUB_APP_KEY=_b64(other_key), **reader)).dfx_app is not None
+
+
+def test_the_reader_app_and_the_one_app_are_never_configured_together(
+    key: rsa.RSAPrivateKey, other_key: rsa.RSAPrivateKey
+) -> None:
+    environ = _environ(
+        key,
+        AGENT_HUB_GITHUB_APP_ID="42",
+        AGENT_HUB_GITHUB_APP_INSTALLATION_ID="77",
+        AGENT_HUB_GITHUB_APP_KEY=_b64(other_key),
+    )
+    with pytest.raises(ConfigError, match="no parallel credentials") as raised:
+        load_config(environ)
+    assert _b64(other_key)[60:120] not in str(raised.value)
 
 
 def test_the_scope_is_the_eight_core_repositories_with_their_aliases(key: rsa.RSAPrivateKey) -> None:

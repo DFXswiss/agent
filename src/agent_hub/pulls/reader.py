@@ -442,12 +442,29 @@ def _differs(stored: store.Stored | None, listed: Listed, counting_base: str | N
 _state: dict[str, Reader | None] = {"reader": None}
 
 
+def app_of(config: Any) -> GitHubApp | None:
+    """The reader's client from the configuration: with the hub's key of the one App of DFX Agent
+    (`AGENT_HUB_DFX_APP_*`) the provider's role `reader` (`agent_hub.dfx_app.reader_app`, ADR-1759 section 7), else the
+    reader App of ADR-1137 section 2, else None (`not_configured`). The hub never starts with both (no parallel
+    credentials)."""
+    if config.dfx_app is not None:
+        from agent_hub.dfx_app import shared  # noqa: PLC0415 - the provider imports this package's client
+        from agent_hub.dfx_app.reader_app import ReaderApp  # noqa: PLC0415
+
+        provider = shared.current()
+        if provider is None:
+            provider = shared.build(config)
+            shared.configure(provider)
+        return None if provider is None else ReaderApp(provider)
+    credentials = config.github_app
+    return None if credentials is None else GitHubApp(credentials)
+
+
 def reader_of(context: Any) -> Reader:
-    """The reader of this hub process, made on the first pass from the App credentials of the configuration."""
+    """The reader of this hub process, made on the first pass from the configuration (`app_of`)."""
     found = _state["reader"]
     if found is None:
-        credentials = context.config.github_app
-        found = Reader(None if credentials is None else GitHubApp(credentials))
+        found = Reader(app_of(context.config))
         _state["reader"] = found
     return found
 
