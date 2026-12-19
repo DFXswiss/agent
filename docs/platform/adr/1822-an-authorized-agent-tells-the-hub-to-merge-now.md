@@ -1,7 +1,8 @@
 # ADR-1822: An authorized agent tells the hub to merge now, and the answer names every blocker
 
 Status: Proposed (2026-12-19, on the owner's order of the same day).
-Builds on [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) (merge requests, grants, one executor), [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) (sessions never merge), [ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md) and [ADR-1750](1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) (the hosted orchestrator acts for its user).
+Builds on [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) (merge requests, grants, one executor) and [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) (sessions never merge).
+The hosted orchestrator acts for its user as [ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md) and [ADR-1750](1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) say.
 It weakens no condition of ADR-1660 sections 4 and 5, [ADR-1658](1658-one-merge-assessment-of-the-hub-compared-in-shadow.md), [ADR-1276](1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md) or [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md).
 
 - [KONZEPT](../KONZEPT.md): [E-58](../KONZEPT.md#e-58), [E-88](../KONZEPT.md#e-88)
@@ -25,7 +26,10 @@ A refused request named only its first reason.
 
 ### 1. `pr merge`: one step from the order to the answer
 
-- `agent-platform pr merge <pull> [--wg <wg>] [--wait <s>]` reads the pull request as the hub keeps it (ADR-1137), takes its workgroup from `--wg` or from the task the hub links to it, asks the hub for exactly its head into exactly its base (the route of ADR-1660 section 2, no second door), follows the request until it ended or `--wait` seconds passed (default 600, at most 3600, 0: do not wait), and answers `outcome` `merged` with `merge_sha`, `blocked` with `blockers`, `pending` (still queued when `--wait` ended), or `unclear` (the hub did not answer as expected: a request may exist and still merge, checked with `merge list` or `merge show --follow`), plus `lines`: one line per blocker.
+- `agent-platform pr merge <pull> [--wg <wg>] [--wait <s>]` reads the pull request as the hub keeps it (ADR-1137) and takes its workgroup from `--wg` or from the task the hub links to it.
+  It asks the hub for exactly its head into exactly its base (the route of ADR-1660 section 2, no second door) and follows the request until it ended or `--wait` seconds passed (default 600, at most 3600, 0: do not wait).
+  It answers `outcome` `merged` with `merge_sha`, `blocked` with `blockers`, or `pending` (still queued when `--wait` ended), plus `lines`: one line per blocker.
+  It answers `unclear` when the hub did not answer as expected: a request may exist and still merge, checked with `merge list` or `merge show --follow`.
 - `pr merge --all --repo <owner>/<name>` does the same for every open pull request of the repository the hub keeps and reports `merged`, `blocked`, `pending` and `unclear` (a request may exist; check with `merge list`) per pull request.
 - A pull request into `staging` or `main` is never asked (`release_pull`); a release stays `merge request --release` under a release grant.
 - A failure of one pull request is that pull request's line; the others go on.
