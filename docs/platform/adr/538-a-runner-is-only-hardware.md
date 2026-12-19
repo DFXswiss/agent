@@ -905,6 +905,7 @@ Until then they stay with the CI controller on the pool device, which takes no b
 - Every installation token the executor mints for these steps is narrowed at GitHub to the rule's repository and to the permission Contents read.
 - A GitHub or registry call that did not answer (`unreachable`, a server error) ends no head: the executor reports it, and the hub orders the same step again at its next poll, at most five times per head, then ends it `error`.
 - A head that ended with `failed` - the build's own exit, `timeout` or `oversized` - or with any other `error` is not built again until the branch has a new head; the hub shows the outcome.
+- Amendment of [ADR-1774](1774-every-vm-is-self-contained-and-placed-independently.md) section 1.4 (pull request #1847): a head that ended `error` with `refused` (the fourth placement of its build was refused before a VM existed, each earlier one refused or lost) is judged again at the next poll, like `executor_lost`, because its last placement ran nothing.
 - The operator has the hub judge the current head of a rule again by signing a new version of the rule with the same fields (`agent-hub platform build-rule`), for example after an outage of the registry on a branch that moves only with a release.
 
 **3. The hub orders the build VM.**
@@ -917,10 +918,14 @@ Until then they stay with the CI controller on the pool device, which takes no b
 - The build VM belongs to the rule's fixed task, as in ADR-865 §2 and §3: the hub attributes and bills it to that task's organization with the `ci.job` audit rows of today, and the organization's credit ends a build there as it ends one today; the order to the device names the task, never the repository.
 - The device runs the platform's fixed build command (`agent_runner.ci.build.command`) in a fresh CI VM of scope `ci`, as its CI area runs a build today: no credential enters the VM, base images are pulled anonymously, and the VM writes an OCI archive and nothing else.
 - It applies only the limits of the order and reports to the hub `started`, then `built` with the size and SHA-256 of the archive, or `failed` with its reason (the build's exit, `timeout`, `oversized`).
+- Amendment of ADR-1774 section 1.4 (pull request #1847): a device that refused the build's VM before it existed reports `failed` with `refused` and the placement it was ordered, only to a hub whose order names `replace_refused`.
+- The hub then places just that VM again on another eligible device and keeps every device that refused the head out of its placements for its refusal hold (`AGENT_HUB_REFUSAL_HOLD_SECONDS`, at least two intervals of the loop).
 - A build the hub no longer orders on the device is cancelled there and its VM deleted; its `ci.job` row ends `failed` with the reason `withdrawn`, its duration and the VM it had, and the device reports nothing more, because the hub moved the placement on already.
 - A build whose device goes offline before it reported `failed` or before the executor confirmed the complete upload of the image archive is `lost`, which the hub decides by its presence rule; the hub then places it again on another device, at most three times per head, and the executor gives the head archive to the new placement.
 - A head is so placed at most four times in all; after the fourth loss it ends `error` with the reason `lost`.
+- Amendment of ADR-1774 section 1.4 (pull request #1847): the bound of four placements holds per build; a refused placement counts, and after the fourth one the build ends `error` with `refused` and its head is judged again, so a head may get further builds.
 - A build whose central executor goes offline or is no valid central executor any more, by the hub's presence rule or its certificate, ends `error` with the reason `executor_lost`; unlike every other `error`, the hub judges the same head again at its next poll with another executor, from the step `judge`, so the rule does not stall.
+- Amendment of ADR-1774 section 1.4 (pull request #1847): `error` with `refused` is judged again in the same way.
 - Every such end is shown by the hub with its reason; no build waits without a state the hub decided (rule E-76).
 - The device decides nothing about a build: what, when and where come from the hub, and a build it cannot carry out fails visibly (rule E-76).
 

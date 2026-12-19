@@ -200,7 +200,7 @@ The contracts change additively (`contracts/changes/KOR-40.md`).
   Measured at the hub on a work VM: with four writers that keep the queue full (each waits about 25 ms), the read
   log's work and statements stay within 4 ms and the writers' waits are those of their own queue
   (`tests/platform/hub/core/test_read_log_wait.py`); figures beside the API writes are in `hub-call-inventory.md`
-  (V50, V51).
+  (V51, V52).
 
 ### 4. Events: the session's own output is summarised by a job
 `event.append` stays one row per event for every kind except the high-volume session kinds `session.output`,

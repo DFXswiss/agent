@@ -366,7 +366,7 @@ agent-hub platform build-rule --key-file <root key file> --hub <hub> --label <la
 - The executor refuses a build in the step `judge` or `fetch` with: `recipe_missing`, `build_conf_invalid` (a key missing or twice, a short SHA, a value out of form), `source_not_allowed` (`REPO` is no `--source`), `build_conf_image` (`IMAGE` is not `--image`), `from_unpinned`, `cargo_unlocked` (a cargo build without `--locked`).
   `from_unpinned` is an image of a `FROM`, `COPY --from`, `ADD --from`, `RUN --mount` or the frontend that is neither pinned by digest nor an earlier stage.
   A `RUN --mount` spec is read as BuildKit's CSV, with quoted fields and its keys in any case; a spec BuildKit could not read (a stray `"`) is `build_conf_invalid`.
-  A cargo build (the word `cargo` and later `build`, `install` or `b` in one command; commands end at `&&`, `||`, `;`, `|`, `&` and a newline) must prove its lock literally, in the shell and the exec form: plain words only (letters, digits, blanks and `-_./=:,+@%^~`), as `[NAME=value ...] cargo [options] build|install|b ... --locked ...`.
+  A cargo build (the word `cargo` and later `build`, `install` or `b` in one command; commands end at `&&`, `||`, `;`, `|`, `&` other than in `&>`, and a newline) must prove its lock literally, in the shell and the exec form: plain words only (letters, digits, blanks and `-_./=:,+@%^`), as `[NAME=value ...] cargo [options] build|install|b ... --locked ...`.
   A `SHELL` is `build_conf_invalid` unless it is `["/bin/sh", "-c"]` or alike: `/bin/` or `/usr/bin/` `sh`, `bash`, `ash` or `dash`, only `-e`, `-u`, `-x` or `-o pipefail`, and `-c` last (for example `["/bin/bash", "-o", "pipefail", "-c"]`).
   A quote, `$` (also `-j $(nproc)`), redirection, backtick, glob or comment in that command, or a shell or other program running cargo (`sh -c '...'`, `env cargo ...`, also an option word holding cargo such as `env -Scargo build`), is `cargo_unlocked`: write the build as a plain command.
   Fail closed, any command with the word `cargo` and such a character after it counts as a cargo build, also one without a build such as `echo "installing cargo"`: keep quotes and `$` out of commands that name cargo.
@@ -467,6 +467,8 @@ Checks after the hub release, each read-only:
 3. A build's states: the audit rows `central_build.state` with the build's ID, the rule's label, the state and its reason, one per state, and the log line `centralbuilds.loop rows=<n>` of every pass that wrote some.
 4. A build that waits names why by its newest row: `waiting` (no executor that announced `central.builds`, reported its channel and holds the rule's `registry_token` and `github_app` records), `placing` (no runner device of the platform with `ci.central_build` and room for the rule's cores), `error` with `unreachable`, `lost`, `executor_lost` or `no_owner`.
    `no_owner`: the rule's fixed task is gone or has no main session, so nobody would bear the build's VM.
+   `placing` with `refused`: a device refused the build's VM before it existed (ADR-1774 section 1.4); the hub places it on another eligible device and keeps the refusing one out for its refusal hold.
+   `error` with `refused`: the fourth placement of the build was refused (each earlier one refused or lost); the hub judges the same head again at its next poll.
 
 Way back of the hub part: a hub release without it; the tables stay and nothing reads them, and the hub orders no build any more.
 No device changes by it, and the channel tags stay on the last image pushed.
