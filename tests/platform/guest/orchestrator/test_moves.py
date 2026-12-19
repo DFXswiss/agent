@@ -496,6 +496,14 @@ def test_a_link_or_another_kind_inside_the_state_directory_fails_the_import(
     with pytest.raises(OSError):
         _fresh_tool(linked, []).import_state({"state.json": "e30"})
     assert target.read_bytes() == b"old"
+    monkeypatch.setattr(os, "open", original_open)
+    # another kind that opens (a pipe with a reader) is never written
+    real_fstat = os.fstat
+    monkeypatch.setattr(os, "fstat", lambda fd: os.stat_result((stat.S_IFIFO | 0o600, *real_fstat(fd)[1:])))
+    with pytest.raises(ToolFailed) as error:
+        _fresh_tool(tmp_path / "piped", []).import_state({"state.json": "e30"})
+    assert error.value.code == "state_invalid"
+    assert (tmp_path / "piped" / "state.json").read_bytes() == b""
 
 
 def test_the_state_directory_is_bounded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
