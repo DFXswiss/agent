@@ -120,5 +120,6 @@
   "open.repo.uncounted": "Der Agent hat keinen aktuellen Stand dieses Repositorys und zeigt darum keinen Pull Request.",
   "open.person": "Verantwortliche Person",
   "open.person.mine": "Meine",
-  "open.person.hint": "Nur die offenen Pull Requests, deren verantwortliche Aufgabe in einer Arbeitsgruppe, die du lesen kannst, dieser Person gehört."
+  "open.person.hint": "Nur die offenen Pull Requests, deren verantwortliche Aufgabe in einer Arbeitsgruppe, die du lesen kannst, dieser Person gehört.",
+  "open.repo.capped": "Nur die neuesten {count} offenen Pull Requests sind geladen; die Reihenfolge gilt für diese."
 }

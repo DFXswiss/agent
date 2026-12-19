@@ -120,5 +120,6 @@
   "open.repo.uncounted": "The Agent holds no current read of this repository, so it shows no pull request.",
   "open.person": "Responsible person",
   "open.person.mine": "Mine",
-  "open.person.hint": "Only the open pull requests whose responsible task, in a workgroup you can read, is this person's."
+  "open.person.hint": "Only the open pull requests whose responsible task, in a workgroup you can read, is this person's.",
+  "open.repo.capped": "Only the newest {count} open pull requests are loaded; the order covers those."
 }

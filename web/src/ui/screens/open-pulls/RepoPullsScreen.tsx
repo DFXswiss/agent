@@ -161,6 +161,9 @@ export function RepoPullsScreen() {
     [t],
   );
   const more = answer !== null && answer.next !== null && pages < MAX_PAGES;
+  // the most pages are read and the hub has more: the rows are the newest `MAX_PAGES` pages, and the page says so
+  // (the shell's partial list: no count of the whole, no "Load more")
+  const capped = answer !== null && answer.next !== null && pages >= MAX_PAGES && !loading;
   return (
     <FullListPage<Row>
       title={t('repos.open.repo.title', { repo })}
@@ -176,21 +179,30 @@ export function RepoPullsScreen() {
       filters={filters}
       intro={
         answer !== null && (
-          <p className="text-sm text-gray-700" data-testid="open-pulls.repo.open">
-            {t('repos.open.repo.count')}:{' '}
-            <span className="font-bold tabular-nums">
-              {answer.open === null ? t('repos.ci.absent') : formatNumber(answer.open, locale)}
-            </span>
-          </p>
+          <>
+            <p className="text-sm text-gray-700" data-testid="open-pulls.repo.open">
+              {t('repos.open.repo.count')}:{' '}
+              <span className="font-bold tabular-nums">
+                {answer.open === null ? t('repos.ci.absent') : formatNumber(answer.open, locale)}
+              </span>
+            </p>
+            {capped && (
+              <p className="text-sm text-gray-600" data-testid="open-pulls.repo.capped">
+                {t('repos.open.repo.capped', { count: formatNumber(answer.pulls.length, locale) })}
+              </p>
+            )}
+          </>
         )
       }
       // an order of the whole list waits for every page: never a sorted part that looks like the whole
       ready={answer !== null && !(whole && loading)}
-      hasMore={more}
+      hasMore={more || capped}
       loading={loading}
-      onLoadMore={() => {
-        if (!loading) setPages(String(pages + 1));
-      }}
+      {...(more && {
+        onLoadMore: () => {
+          if (!loading) setPages(String(pages + 1));
+        },
+      })}
       empty={
         answer === null || (whole && loading) ? (
           <ReadState

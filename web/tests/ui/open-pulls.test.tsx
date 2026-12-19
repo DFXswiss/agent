@@ -863,6 +863,28 @@ describe('one entry "Pull Requests"', () => {
     expect(document.activeElement).not.toBe(document.body);
   });
 
+  it('says when an order covers only the newest pages, beyond the most it reads', async () => {
+    const t = await taskWorld();
+    let reads = 0;
+    // 1,050 open pull requests: 21 pages of 50, one more than the page reads
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-list`, (_body: unknown, target: string) => {
+      reads += 1;
+      const after = Number(new URL(target, 'https://hub.example').searchParams.get('after') ?? 1051);
+      const pulls = Array.from({ length: 50 }, (_, index) => openPull(after - 1 - index));
+      const next = after - 50;
+      return { repo: 'example-org/app', open: 1050, pulls, more: next > 1, next: next > 1 ? next : null };
+    });
+    mount(t, PAGES, `/o/${t.org}/pulls/repos/example-org/app?sort=oldest`);
+    expect(await screen.findByTestId('open-pulls.repo.capped')).toHaveTextContent(
+      'Only the newest 1,000 open pull requests are loaded',
+    );
+    expect(reads).toBe(20);
+    // no count of the whole list and no "Load more"
+    expect(screen.queryByTestId('open-pulls.repo.count')).toBeNull();
+    expect(screen.queryByTestId('open-pulls.repo.rows.load-more')).toBeNull();
+    expect(screen.getAllByTestId('open-pulls.repo.row')[0]).toHaveAttribute('data-number', '51');
+  });
+
   it('sorts the whole list for "Oldest number first", reading every page first', async () => {
     const t = await taskWorld();
     const list = serveList(t, 'Example-Org/App');
