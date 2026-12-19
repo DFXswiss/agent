@@ -44,7 +44,7 @@ KIND = f"{FAMILY}_subscription"
 DEFERRED = ("device_request", "credential_notice")
 """The tables of `_estate` whose secondary indexes are built after its load (`deferred_indexes`)."""
 SEEDED = ("hub.device_request", "hub.credential", "hub.credential_notice", "hub.device")
-"""The tables `estate` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
+"""The tables `estate` fills or analyzes, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
 PLACED_SEEDED = tuple(dict.fromkeys((*VOLUME_TABLES.replace(" ", "").split(","), *SEEDED)))
 """The tables `placed` fills (the session volume, `VOLUME_TABLES`, and `estate`), quieted before the first timed call;
 `hub.device` is in both and is quieted once."""
