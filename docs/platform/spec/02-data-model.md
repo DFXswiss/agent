@@ -672,6 +672,7 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
   - Keys: UNIQUE (`org_id`, `key`) (`core_pull_intent_key`), index (`repo_id`, `number`, `head_sha`, `recorded_at`); and on `core_pull` the indexes (`closed_at`, `repo_id`, `number`) WHERE `state` <> 'open' (`core_pull_ended`) and (`repo_id`, `number`) WHERE `state` = 'open' (`core_pull_open_number`), both of hub migration `20261218175406_core_pull_ended`
   - Notes: the intents the hub's pull request orchestration recorded (ADR-1661 step 2, hub migration `20261218175158_pr_flow_intent`, `agent_hub.prflow.store`): once per key, metadata only; a `shadow` intent is never carried out, a `live` one at most once by `agent_hub.prflow.live` (step 5).
     The writer only reads and inserts; never changed or deleted (E-66), a change of the owner is kept by `hub.keep_row()`.
+    The index (`org_id`, `recorded_at` DESC, `id` DESC) (`core_pull_intent_org_recorded`, hub migration `20261219082502_core_pull_intent_org_recorded`) serves `GET /v1/orgs/{org}/pr-intents` (`agent_hub.prflow.view`).
 - Table: `core_pull_intent_run` **(new, ADR-1661)**
   - Columns: `id` uuid PK, `org_id`, `key` (the key of a `core_pull_intent` row, 64 lower-case hex), `outcome` (`claimed`, `done`, `stale`, `failed` or `refused:<code>`, the code of lower-case letters, digits and `_`), `ran_at`
   - Keys: UNIQUE (`org_id`, `key`, `outcome`) (`core_pull_intent_run_key`), UNIQUE (`org_id`, `key`) WHERE `outcome` <> `claimed` (`core_pull_intent_run_outcome`); and on `core_pull_intent` the index (`recorded_at`, `org_id`, `key`) (`core_pull_intent_recorded`, hub migration `20261218193541_core_pull_intent_recorded`)
@@ -1111,10 +1112,11 @@ board).
   - Columns: `id` PK, `org_id`, `wg_id`, `repo` text (one of the eight repositories of the mandate), `number` integer (> 0), `base` text (1-255 of `[A-Za-z0-9._/-]`), `head_sha` text (40 or 64 lower-case hex), `actor_kind` (`user`, `hub`), `actor_id` uuid NULL (a person's only),
     `origin` (`api`, `auto_merge`, `merge_order`, `coordinator`), `grant_id` uuid NULL (a person's), `order_id` uuid NULL, `policy_version` text NULL (1-128 octets), `idempotency_key` text (8-64 of `[A-Za-z0-9_-]`),
     `state` (`queued`, `running`, `merged`, `refused`, `cancelled`, `failed`), `reason` text NULL (1-40 of `[a-z_]`), `cancel_requested` boolean, `attempts` integer (0-10), `lease_until` and `claim_id` (both exactly while `running`),
-    `merge_sha` text NULL (40 or 64 lower-case hex, exactly when `merged`), `created_at`, `updated_at`, `ended_at` NULL (exactly when ended);
+    `merge_sha` text NULL (40 or 64 lower-case hex, exactly when `merged`), `created_at`, `updated_at`, `ended_at` NULL (exactly when ended),
+    `enqueued_at` timestamptz NULL (while it waits in its base's merge queue, ADR-1660 section 4), `looked_at` timestamptz NULL (the executor's last look at it there; a bump column of its row history);
     `actor_kind` is `user` exactly when `actor_id` is set, a person's request has a `grant_id` and the origin `api`, a request of the hub never the origin `api`;
     unique indexes of one live request per (`org_id`, `repo`, `number`), one running request per (`org_id`, `repo`, `base`) and one key per (`wg_id`, `actor_id`, `idempotency_key`) of a person and (`wg_id`, `origin`, `idempotency_key`) of the hub;
-    indexes (`wg_id`, `created_at` DESC, `id` DESC), the live ones of it, the queued ones per (`org_id`, `repo`, `base`, `created_at`, `id`) and (`lease_until`) of the running ones
+    indexes (`wg_id`, `created_at` DESC, `id` DESC), the live ones of it, the queued ones per (`org_id`, `repo`, `base`, `created_at`, `id`) and per (`org_id`, `repo`, `base`, whether enqueued, `created_at` or for an enqueued one `looked_at`, `id`), and (`lease_until`) of the running ones
   - Notes: one pinned merge (ADR-1660 sections 2 to 4, `agent_hub.merging.requests`, `agent_hub.merging.executor`): asked by a person under a grant or by the hub's own paths, carried out by the hub's single executor, which claims it under `claim_id` (its fencing token) and a lease; ended, never deleted (rule E-66), every update kept in `row_history`
 - Table: `merge_freeze`
   - Columns: `org_id` PK, `frozen` boolean, `set_by`, `set_at`
@@ -1244,6 +1246,7 @@ board).
     `cause` (`delivery`, `read`, `reconcile`), `delivery_seq` NULL (set exactly for `delivery`)
   - Keys: index (`at`, `id`), index (`repo_id`, `number`, `at`) WHERE `kind` = `merged` (TASK-GLANCE, migration `20261214225800_core_pull_change_merged`); index (`repo_id`, `number`, `at`, `id`) for the feed of a person's ignored pull requests (ADR-1035 amendment 1, migration `20261214222314_core_pull_ignore`)
     Also the index (`repo_id`, `number`, `kind`, `at`) INCLUDE (`to_value`) WHERE `kind` IN (`reopened`, `draft`) for the open cycle and the shown transition of the hub's pull request orchestration (ADR-1661 section 8, hub migration `20261218203050_core_pull_change_cycle`)
+    Also the index (`repo_id`, `number`, `at`, `id`) INCLUDE (`from_value`) WHERE `kind` = `head` for the heads a pull request left, read by the hub's pull request orchestration (ADR-1661 section 8, hub migration `20261219081756_core_pull_change_head`)
   - Notes: every change of a core pull request the hub writes, the change feed of ADR-1137 section 7; append-only (`hub.refuse_change()`, E-66).
     The job `glance.stages` reads the stored merges of the release pull requests through the second index.
 - Table: `core_pull_task` [AO] **(new, ADR-1137)**
@@ -1641,6 +1644,16 @@ may only read and insert; 08-monitoring.md section 4.1).
     only for a row of `read.session.get_operation` or `read.session.get_subagent_result` before 2026-12-14T07:04:42Z or of `read.device.pull` before 2026-12-14T23:32:57Z, and only while `audit_anchor` holds no row; every other change of `audit` or `audit_anchor` is refused.
     `hub.prune_audit_reads(seqs)` (owner rights, granted to nobody) sets the setting for its own DELETE and refuses to run once the anchor exists; the writer has no DELETE right on `audit`.
     From the anchor on the chain is gapless as above; before it the kept rows are those the anchor sealed (`agent_hub.audit.anchor`).
+- Table: `audit_read_wait`
+  - Columns: `id` bigint identity PK, the columns of `audit` without `seq`, `prev_hash` and `hash` (`action` only `read.*`), `chained_seq` bigint NULL UNIQUE
+  - Notes: the first row of a read's read-log key while another transaction holds the global audit lock (ADR-063 §3 amendment of 2026-12-18, ADR-1191, `agent_hub.audit.readwait`, migration `20261218173012_audit_read_wait`).
+    The read's own transaction stores the prepared row (acting agent and placement filled in) and commits before the answer leaves, so the read never waits for a writer of the chain; when the lock is free the read is appended to `audit` at once as before and no row is stored here.
+    The read log's sweeper of every hub process appends the waiting rows in `id` order under the audit lock, taken with `pg_try_advisory_xact_lock` (waiting only in the two background cases named below), reads them after the lock is held (no row is appended twice) and sets `chained_seq` once; the chained row is the same row (`at` the time of the read), only its `seq` is later.
+    A pass reads only rows whose action this release knows and checks each again (`validate_row`); a row of a known action whose form it does not accept is logged and stays waiting, a row of an action it does not know (of a newer release) is not read and stays waiting without a line in the log, neither holds up the rows after it, and nothing is marked for good.
+    The final flush of a stop and a sweep while more windows wait than the read log's `MAX_KEYS` wait for the lock (background work, never a request).
+    `GET /v1/orgs/{org}/audit/verify` names how many rows wait and since when (`reads_waiting`).
+    Class `kept` (§2.10), hub-wide and exported, so a restored hub appends the rows that still wait.
+    `agent-hub rebuild-projections` neither locks nor digests it (`agent_hub.backup.rebuild.NOT_PROJECTED`): no rebuilder touches it, and a lock would make reads wait for the rebuild.
 - Table: `audit_verify`
   - Columns: `id` smallint PK (= 1), `seq` bigint, `hash` NULL, `broken_seq` NULL, `checked_at`, `sweep_started_at` NULL, `sweep_seq` bigint, `sweep_hash` NULL, `sweep_broken_seq` NULL, `swept_started_at` NULL, `swept_seq` NULL
   - Notes: the stored verification of the chain that `GET /v1/orgs/{org}/audit/verify` answers (ADR-1191 §4, `agent_hub.audit.verification`, migration `20261215151724_audit_verify`).
@@ -1874,6 +1887,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
     `0105_handed_runs`), `central_certificate` (the writer may only insert, a new certificate adds a row; `20261210111730_central_executor`), `monitor_run` (the outcome, times, counts and sealed parts set once by the report or the sweep, `woke` once;
     `20261211141501_monitor`), `monitor_wake` (`delivered_at`, `delivered_by` or `cancelled_at` set once, `turn_session` with the delivery, `turn_ended_at` and `turn_end_reason` once, the order audited as `monitor.wake`; `20261211141501_monitor`, `20261212065926_monitor_turn_end`), `monitor_notice` (`delivered_at` and `delivered_by` set once, the delivery audited as `monitor.notice`;
     `20261211195311_monitor_notice`), `monitor_message` (`outcome`, `outcome_at` and `outcome_by` set once, the order and the outcome audited as `monitor.message`; `20261217171500_monitor_message`),
+    `audit_read_wait` (`chained_seq` set once when the row is appended to `audit`, no DELETE grant; `20261218173012_audit_read_wait`),
     `log_query` (`outcome`, `entries`, `finished_at` set once when the query ends, every attempt audited as `loki.read`; `0106_production_logs`), `job_memory` (the writer may only read and insert, a repeated item of the same job changes nothing, no job prunes a row;
     `20261210090918_cpu_health`), `access_decision` and `access_observation` (the writer may only read and insert; `20261210100509_access_decisions`, `20261210100510_access_limits`), `access_limit` (`ended_at` set once by a newer fact, a new limit adds a row; `20261210100510_access_limits`)
 

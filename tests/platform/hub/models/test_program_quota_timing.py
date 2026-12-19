@@ -114,8 +114,9 @@ def test_the_second_programs_quota_statements_answer_within_100_ms_at_production
 
     def used_up() -> None:
         # each push a newer reading at 100 % with a reset in the future: `limits.read` with `full=True`, the decision
-        # again for every session on the family's key (`_again`, `occasions.reported`) and `_serve` - all inside the
-        # request (`agent_hub.outbox.routes`), with the writer's pinned session of the volume on that key
+        # again for every session on the family's key (`_again`) and `_serve` - their open rows inside the request
+        # (`agent_hub.outbox.routes`), the decisions right after it (`agent_hub.models.pending`), with the writer's
+        # pinned session of the volume on that key
         assert meter.status("quota", _body(keys, -60 + next(counter) / 1000, 100), meter.low) == ("ok", None)
 
     with keys.hub.pool.connection() as connection:

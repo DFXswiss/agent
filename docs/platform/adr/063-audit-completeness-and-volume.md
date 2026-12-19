@@ -103,6 +103,7 @@ The contracts change additively (`contracts/changes/KOR-40.md`).
   Distinct keys are bounded
   (`MAX_KEYS`, 50 000): beyond that the oldest windows are closed early – nothing is dropped.
 - What can still be lost: the repeat count of windows open when the process is killed (not stopped).
+  Since the amendment of 2026-12-18 below, also at a clean stop the repeat count of a window whose first row began to wait after the final passes began; the hub's log names each such loss (`unplaced`).
   The fact that the
   actor read that target in that window is durable; documented as accepted.
   Also lost: a repeat of an outbox read
@@ -136,6 +137,35 @@ The contracts change additively (`contracts/changes/KOR-40.md`).
   watched session (its terminal output).
   The route declaration allows `read_resource` on streaming `GET` routes; the
   rows are written when the stream is accepted, before the first frame; the watched set is fixed for the stream.
+- Amendment of 2026-12-18 (task 01a28a00, pull request #1653, ADR-1191): a read never waits for a writer of the chain.
+  The first row of a read key took the global audit lock (`AUDIT_LOCK`), which every writer of the chain holds until
+  its commit; in production a `GET /v1/orgs/{org}/pulls/open-counts` waited 3558 ms for it in that one statement.
+  The first row of a read (`read.*`) is now appended at once only when the lock is free
+  (`agent_hub.audit.chain.try_append_audits`); while it is held, the prepared row - the same row, with the acting agent
+  and the placement filled in and `at` the time of the read - is stored in `hub.audit_read_wait` in the read's own
+  transaction, which commits before the answer leaves (`agent_hub.audit.readwait`).
+  The read log's sweeper of every hub process tries every 5 s to append the waiting rows to the chain, in their order,
+  at most 200 per pass and pass after pass while the lock stays free, and sets `chained_seq` once; these passes take
+  the lock only when it is free at that moment, except the two background cases below that wait for it.
+  The sweep's `audit.repeat` rows wait for the lock as they always did: background work, never a request.
+  So a waiting row reaches the chain at the first sweep of any process that finds the lock free, which under lasting
+  contention or a backlog can be many sweeps later; `reads_waiting` shows how long the oldest one has waited.
+  What holds as before: no read leaves without a committed record (a failed store is `503`); the chain stays gapless
+  and hash-linked, and every row in it is appended under the lock; the row is exactly the row the read would have
+  appended; a repeat row's `first_seq` names the first row's place (the window ends only once it has one).
+  What changes: under contention the row's place in the chain comes after rows of writers that committed meanwhile,
+  so its `seq` order can differ from its `at` order by as long as the row waited, and between the answer and that
+  pass the record is a committed row of `hub.audit_read_wait`, outside the hash chain.
+  `GET /v1/orgs/{org}/audit/verify` names those rows (`reads_waiting`: how many wait and since when).
+  At a stop the final flush waits for the lock, pass after pass, until every row that waited when its passes began is appended, as its repeat rows always waited for it;
+  the repeats of a read whose row began to wait after that are named as lost in the hub's log (`unplaced`), never dropped silently.
+  A sweep with more waiting windows than `MAX_KEYS` waits too, so the windows that wait stay bounded.
+  A pass reads only the rows whose action its release knows and checks each again: a row of a known action whose form
+  it does not accept is logged and stays waiting, and a row of an action it does not know (of a newer release before
+  a rollback) is not read at all and stays waiting for a release that knows it, in `reads_waiting` but without a line
+  in the log; neither holds up the rows after it, and nothing is marked for good.
+  The write log's rows (`request.write`, `request.refused`) and the first rows of the reads a runner reports through
+  its outbox are appended as before; an outbox read counts in a window whose first row waits, like in any other.
 
 ### 4. Events: the session's own output is summarised by a job
 `event.append` stays one row per event for every kind except the high-volume session kinds `session.output`,

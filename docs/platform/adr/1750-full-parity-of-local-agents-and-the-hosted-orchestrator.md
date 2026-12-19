@@ -71,6 +71,17 @@ Each item is a known difference between the two sides at `develop` d5b9c6c; it s
 - G6, no test holds this parity: a test like `tests/platform/test_agent_parity.py` that fails on a platform action one side has and the other lacks is open.
 - G7, `AGENTS.md` is a protected name that no platform session writes (ADR-045, ADR-1040); its paragraph on this rule is added by a person.
 
+### 5. Implementation status (2026-12-19)
+
+- G3: the inventory is done and finds no open action gap.
+  Some operation types the hosted orchestrator's profile refuses are reached by both sides through the same agent tool command: milestones, working modes, a task's title, a task for a person, a further task, prompt, stop or close of a task or session, the GitHub accounts and connection.
+  Every other refused type is an operation of a session's own work that no local agent has as a platform action: GitHub writes, mail, Telegram sends, `dfx.debug`, `loki.query`, `web.request`, the laptop bridge's operations, work VMs, Macs, questions to a person, reviews and deploys.
+  `tests/platform/hub/agents/test_local_hosted_parity.py` pins this classification, so a new operation type fails until it is classified.
+- G6: closed by that guard: it fails on every route of the gate, every refused command or option of the agent tool in a session and every operation type that differs between the two sides without an open gap or a reason of section 2, and on a gap that no longer differs.
+  For the handlers it is a net, not a proof: it fails on every new call of a predicate on the connection origin and every new SQL line that reads an agent's session, and the review finds the rest.
+- Merge controls: the hub already decided the merge requests, grants, managers and the freeze for the hosted orchestrator as for its user (ADR-1528), while the agent tool in a session refused them; the tool now leaves them to the hub, which still refuses an agent acting as a session.
+- Open: G1 (one requirement per step for both sides, waiting for the owner's choice of the confirmation), G2 (the staged file transport, its own change), G4, G5 and G7.
+
 ## Consequences
 
 - A difference between a locally connected agent and the hosted orchestrator of the same user is a defect of a change that adds it and a parity defect where it exists; `REVIEW.md` reports it.

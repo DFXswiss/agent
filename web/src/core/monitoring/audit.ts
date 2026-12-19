@@ -327,6 +327,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.org.merge_managers',
   'read.org.models',
   'read.org.people.agents',
+  'read.org.pr_intents',
   'read.org.pull',
   'read.org.pull_changes',
   'read.org.pull_ignores',
