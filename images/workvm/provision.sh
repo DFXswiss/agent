@@ -130,19 +130,35 @@ systemctl enable docker.service containerd.service
 # The toolchains of the repositories' CI (images/README.md, "CI toolchains"): installed once here, reused by the jobs
 # (scripts/agent_ci_check.py), never shared between them - every job is its own VM from this image.
 # PostgreSQL with contrib, without any cluster and without a running service: a job creates its own fresh cluster.
+# This step never removes a cluster or its data. It fails closed before the install when the build VM holds any
+# PostgreSQL configuration or data, tells postgresql-common before the package arrives not to create a cluster, and
+# fails the build when one exists afterwards all the same; a clean second run finds nothing and passes again.
+# BEGIN postgresql (tests/platform/images/test_workvm_postgresql.py runs this block with its constants replaced)
+PG_CONF_DIR=/etc/postgresql-common/createcluster.d
+PG_ETC_ROOT=/etc/postgresql
+PG_DATA_ROOT=/var/lib/postgresql
+PG_LIB_ROOT=/usr/lib/postgresql
 log "PostgreSQL $(version postgresql) (no cluster, no service)"
 pg_major=$(version postgresql)
-install -d -m 0755 /etc/postgresql-common/createcluster.d
-printf 'create_main_cluster = false\n' >/etc/postgresql-common/createcluster.d/90-workvm.conf
-apt-get install -y -q --no-install-recommends "postgresql-$pg_major" "postgresql-contrib" postgresql-common
-for cluster in $(pg_lsclusters -h | awk -v major="$pg_major" '$1 == major {print $2}'); do
-  pg_dropcluster --stop "$pg_major" "$cluster"
+for dir in "$PG_ETC_ROOT" "$PG_DATA_ROOT"; do
+  if [ -d "$dir" ] && [ -n "$(find "$dir" -mindepth 1 -maxdepth 2 -print -quit)" ]; then
+    # Only the empty version directories a removed cluster leaves are acceptable; any file below them is data.
+    [ -z "$(find "$dir" -mindepth 1 ! -type d -print -quit)" ] ||
+      die "the build VM holds PostgreSQL configuration or data in $dir; refusing to touch it"
+  fi
 done
+if command -v pg_lsclusters >/dev/null && [ -n "$(pg_lsclusters -h)" ]; then
+  die "the build VM holds a PostgreSQL cluster; refusing to touch it"
+fi
+install -d -m 0755 "$PG_CONF_DIR"
+printf 'create_main_cluster = false\n' >"$PG_CONF_DIR/90-workvm.conf"
+apt-get install -y -q --no-install-recommends "postgresql-$pg_major" postgresql-contrib postgresql-common
+[ -z "$(pg_lsclusters -h)" ] || die "the package created a PostgreSQL cluster despite $PG_CONF_DIR; the image must hold none"
 systemctl disable --now postgresql.service
 for tool in initdb postgres pg_ctl; do
-  [ -x "/usr/lib/postgresql/$pg_major/bin/$tool" ] || die "PostgreSQL $pg_major has no $tool"
+  [ -x "$PG_LIB_ROOT/$pg_major/bin/$tool" ] || die "PostgreSQL $pg_major has no $tool"
 done
-[ -z "$(pg_lsclusters -h)" ] || die "the image must hold no PostgreSQL cluster"
+# END postgresql
 
 # Rust: the pinned toolchain from rustup-init after its SHA-256 check (rustup checks every component against the
 # signed release manifest). Root's and read-only for everyone else; a job puts the toolchain's bin on PATH and keeps
