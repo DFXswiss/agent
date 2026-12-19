@@ -497,7 +497,10 @@ function Ready({
   // what the page sees itself while the hub still says open - a closed pull request, a request past its not-after -
   // withholds the approval with its reason; it never relabels the hub's state or count
   const withheld = state !== 'open' ? null : !open ? 'not_open' : proposal.expired ? 'expired' : null;
-  const offered = state === 'open' && withheld === null;
+  // open with two counting approvals but no merge order (a withdrawn key allowlisted again): the hub orders only with a
+  // new approval, so nothing more is asked of anyone here - only a fresh proposal of the device can be released
+  const stalled = state === 'open' && count >= REQUIRED_KEYS;
+  const offered = state === 'open' && withheld === null && !stalled;
   const unused = unusedKeys(keys, approval);
   const mine = (approval?.approvals ?? []).some((item) => item.personId === app.userId);
   const merge = approval?.mergeRequest ?? null;
@@ -540,7 +543,7 @@ function Ready({
           wrap
         />
         <p className="m-0 text-sm text-gray-800" data-testid="release.approve.state">
-          {t(`release.approve.state.${state}`)}
+          {t(stalled ? 'release.approve.state.stalled' : `release.approve.state.${state}`)}
         </p>
         {reason !== null && (
           <p className="m-0 text-sm text-amber-900" data-testid="release.approve.reason" data-reason={reason}>

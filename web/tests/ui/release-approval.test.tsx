@@ -596,6 +596,32 @@ describe('a lost reply', () => {
   });
 });
 
+describe('an open request with both approvals but no order', () => {
+  it('claims no merge, invites no further signature and says a fresh proposal is needed', async () => {
+    const made = await setup();
+    await made.propose();
+    const requestId = await requestIdOf(releaseText());
+    // a withdrawn key allowlisted again: the hub counts both stored approvals, but it orders only with a new approval
+    made.hub.approvals.push(
+      answer(requestId, [
+        { fingerprint: `SHA256:${'C'.repeat(43)}`, person_id: made.t.me.id },
+        { fingerprint: `SHA256:${'D'.repeat(43)}`, person_id: made.t.me.id },
+      ]),
+    );
+    inApp(made.t, made.auth.credentials, null);
+    await waitFor(() => expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-count', '2'));
+    expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-state', 'open');
+    expect(screen.getByTestId('release.approve.state')).toHaveTextContent(
+      'Both approvals are given, but this request was not ordered. The device must propose the release again.',
+    );
+    expect(screen.getByTestId('release.approve.flow')).not.toHaveTextContent('merges this pull request');
+    expect(screen.queryByTestId('release.approve.merge')).toBeNull();
+    expect(screen.queryByTestId('release.approve.give')).toBeNull();
+    expect(screen.queryByTestId('release.approve.resend')).toBeNull();
+    expect(made.t.client.of(`POST /v1/workgroups/${made.t.wg}/release-approvals`)).toHaveLength(0);
+  });
+});
+
 describe('a reason of the hub that is no refusal', () => {
   it('says that an approval whose key was retired no longer counts', async () => {
     const made = await setup();

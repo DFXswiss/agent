@@ -34,6 +34,7 @@
   "approve.count": "{count}/2 Freigaben",
   "approve.state.open": "Wartet auf Freigaben",
   "approve.state.ordered": "2/2: Der Hub mergt diesen Pull Request jetzt.",
+  "approve.state.stalled": "Beide Freigaben liegen vor, aber diese Anfrage wurde nicht beauftragt. Das Gerät muss das Release neu vorschlagen.",
   "approve.state.void": "Dieser Antrag ist ungültig (ein neuer Head, ein neuer Commit von main oder sein Ablauf). Das Ziel schlägt einen neuen vor, der zwei neue Freigaben braucht.",
   "approve.merge": "Merge: {state}",
   "approve.merge.waiting": "Merge: Der Hub startet ihn.",

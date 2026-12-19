@@ -295,6 +295,34 @@ test('two allowlisted approval keys release once; a refused key, a new head and 
     ).requests.filter((item) => item.number === PULL),
   ).toHaveLength(0);
 
+  // (6b) the operator allowlists the withdrawn key again, with no gesture of anyone: the hub counts both stored
+  // approvals, but restoring trust orders nothing and creates no approval - the request stays open at 2/2 with no merge
+  // request, and the page claims no merge, offers no approval and says that the device must propose anew
+  const restoredBefore = writes.length;
+  trust(trustDir, target, receiver.bareLine, [lineOf(first!), lineOf(second!)]);
+  await page.waitForTimeout(TRUST_RELOAD_MS);
+  expect(await stateOf(withdrawn.request_id)).toEqual(['open', null, 2, 2]);
+  await go(pullPage);
+  await expect(flow).toHaveAttribute('data-view', 'ready', { timeout: 60_000 });
+  await expect(count).toHaveAttribute('data-state', 'open');
+  await expect(count).toHaveAttribute('data-count', '2');
+  await expect(page.getByTestId('release.approve.state')).toHaveText(
+    'Both approvals are given, but this request was not ordered. The device must propose the release again.',
+  );
+  await expect(page.getByTestId('release.approve.merge')).toHaveCount(0);
+  await expect(give).toHaveCount(0);
+  await expect(page.getByTestId('release.approve.resend')).toHaveCount(0);
+  expect(writes).toHaveLength(restoredBefore);
+  expect(
+    (
+      (await api.request('GET', `/v1/workgroups/${wg}/merge-requests`)) as { requests: { number: number }[] }
+    ).requests.filter((item) => item.number === PULL),
+  ).toHaveLength(0);
+  // the operator withdraws it once more: back to 1/2, nothing ordered on the way
+  trust(trustDir, target, receiver.bareLine, [lineOf(second!)]);
+  await page.waitForTimeout(TRUST_RELOAD_MS);
+  expect(await stateOf(withdrawn.request_id)).toEqual(['open', 'key_not_allowlisted', 1, 2]);
+
   // (7) the pull request closes while that request collects: void `not_open`, shown without a write; reopened, it is
   // not revived
   const closedBefore = writes.length;
