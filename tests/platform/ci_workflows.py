@@ -310,12 +310,9 @@ SAMPLE_COUNTS = {
 # GitHub-managed workflows without a file that run today: the workflow cell and the branch cells of their row.
 DYNAMIC: dict[str, dict[str, str]] = {}
 
-# Dispatches of one workflow file by another (dispatcher, target, branch): the release gate starts release suites on
-# staging when no run of it shows at the staging head; release suites starts the release gate on main after each suite.
-DISPATCHES = (
-    ("platform-release-gate.yml", "platform-release-suites.yml", "staging"),
-    ("platform-release-suites.yml", "platform-release-gate.yml", "main"),
-)
+# Dispatches of one workflow file by another (dispatcher, target, branch): release suites starts the release gate on
+# main after each suite. The release gate starts no workflow (default CI budget, ADR-1065 section 11).
+DISPATCHES = (("platform-release-suites.yml", "platform-release-gate.yml", "main"),)
 
 
 def _cells(main: str, staging: str, develop: str) -> dict[str, str]:
@@ -323,7 +320,8 @@ def _cells(main: str, staging: str, develop: str) -> dict[str, str]:
 
 
 OFF = _cells(NONE, NONE, NONE)
-SUITE = _cells(NONE, "push + CI dispatch", NONE)
+# the heavy suites and the release suites start only by hand (ADR-1065 section 11): no automatic cell
+SUITE = OFF
 
 # The canonical branch cells and the digest (digest_of) of every workflow file.
 WORKFLOWS: dict[str, dict[str, str]] = {
@@ -337,10 +335,10 @@ WORKFLOWS: dict[str, dict[str, str]] = {
     "platform-pr-check.yml": {**_cells("push", "push", "push + PR after Review 1"), "digest": "ce00e1efb359cf56"},
     "platform-release-gate.yml": {
         **_cells("release PR + CI dispatch", NONE, "schedule + comment + CI run"),
-        "digest": "9302ea416ae77052",
+        "digest": "ba0615a5522d7f25",
     },
     "platform-release-source.yml": {**_cells("PR", "PR", NONE), "digest": "4bed79f870f699be"},
-    "platform-release-suites.yml": {**SUITE, "digest": "e628ae90b88797cf"},
+    "platform-release-suites.yml": {**SUITE, "digest": "48e73ae92d0c4cb4"},
     "platform-runner.yml": {**SUITE, "digest": "e447ff13d62041e5"},
     "platform-static.yml": {**_cells("push", "push", "push + PR after Review 1"), "digest": "4b8a06ddd82500ed"},
     "platform-web-e2e.yml": {**SUITE, "digest": "4dbc44c2d780180d"},
