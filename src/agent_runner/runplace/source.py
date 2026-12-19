@@ -7,11 +7,11 @@ follows the answer. One path for every placement, also one on this device itself
    every `QUEUE_POLL` seconds. `unplaced` waits (the hub names why); `impossible` ends the run with the hub's message;
    `placed` names the attempt and its target. A cancel of the run (its session ended, its task closed, the credit ran
    out) is told to the hub (`POST /v1/device/run-placements/cancel`) and ends the run `cancelled`.
-2. **Transfer** (`_transfer`), once the target accepted the attempt (it holds the VM) and while it waits for it: the order and the exported workspace are
-   sealed to the target's certified device key, which this runner reads from its own verified platform log - never
-   from the hub - and stream over `workspace` in the role `source`: the order, every part in order, `D`; the target
-   answers `S` once it holds the whole workspace and checked it. A broken stream is begun again from the order while the
-   attempt waits for it; nothing ran.
+2. **Transfer** (`_transfer`), once the target accepted the attempt (it holds the VM) and while it waits for it: the
+   order and the exported workspace are sealed to the target's certified device key, which this runner reads from its
+   own verified platform log - never from the hub - and stream over `workspace` in the role `source`: the order, every
+   part in order, `D`; the target answers `S` once it holds the whole workspace and checked it. A broken stream is begun
+   again from the order while the attempt waits for it; nothing ran.
 3. **Follow**: the attempt `running` means the target started the command once (`agent_hub.runplace.store`); the run
    waits for `ended`. An attempt that ends before its start (`refused`, `lost`) is placed again by the hub, and the
    next answer names the new attempt; one `lost` after its start ends the run `error` with `vm_lost` - it never runs
@@ -50,6 +50,11 @@ STORED_SECONDS = 120.0
 """How long the source waits for the target's `S` after its last part."""
 TRANSFERS = 5
 """How often one attempt's transfer is begun again before the source lets the attempt's lease decide."""
+RUN_MARGIN = 300.0
+"""Seconds an attempt may stay `running` past the run's time limit before the source ends the run (`vm_lost`); the
+target's own time limit and the hub's lease end it long before."""
+RESULT_WAIT = 300.0
+"""Seconds after the attempt ended within which the source must take the result, else `result_lost`."""
 WORK_START = "/v1/device/work-start"
 CANCEL = "/v1/device/run-placements/cancel"
 
@@ -103,10 +108,19 @@ class Source:
     """Called with the run ID and the attempt once the hub placed it (the run's row keeps it for a restart)."""
 
     async def run(
-        self, run_id: str, order: Order, exported: Path, *, stopped: Callable[[], str | None]
+        self,
+        run_id: str,
+        order: Order,
+        exported: Path,
+        *,
+        stopped: Callable[[], str | None],
+        record: Callable[[Mapping[str, Any]], Awaitable[None]] | None = None,
     ) -> dict[str, Any]:
         """The run's result as the target sealed it (`state`, `exit_code`, `duration_ms`, `summary`, `log`, `tail`,
-        `reason`, `ready_ms`, `resources`), or `OperationFailed` when it could not be placed; the caller records it."""
+        `reason`, `ready_ms`, `resources`), or `OperationFailed` when it could not be placed. `record` stores a target's
+        result durably on this device; only after it returned does the target learn that its copy may go (`T`), so a
+        restart or a lost answer between the two loses nothing - the target offers it again. A run that ended without
+        a target's result (cancelled, lost, its transfer or its result lost) is returned unrecorded."""
         ticket = secrets.token_hex(8)
         body = {
             "session_id": order.session_id,
@@ -115,8 +129,7 @@ class Source:
             "kind": "run",
             "operation_id": order.operation_id,
         }
-        transferred: set[str] = set()
-        tries: dict[str, int] = {}
+        follow = _Follow()
         deadline = self.clock() + self.queue_seconds
         attempt: Mapping[str, Any] | None = None
         while True:
@@ -128,7 +141,7 @@ class Source:
             state = str(answer.get("state"))
             if state == "placed":
                 attempt = answer
-                done = await self._step(run_id, order, exported, answer, transferred=transferred, tries=tries)
+                done = await self._step(run_id, order, exported, answer, follow=follow, record=record)
                 if done is not None:
                     return done
                 continue
@@ -145,40 +158,60 @@ class Source:
                 continue
             raise OperationFailed("upstream_error", retryable=True, message="The run's start was closed.")
 
-    async def _step(
+    async def _step(  # noqa: PLR0911, PLR0912 - each state of the attempt answers apart
         self,
         run_id: str,
         order: Order,
         exported: Path,
         answer: Mapping[str, Any],
         *,
-        transferred: set[str],
-        tries: dict[str, int],
+        follow: _Follow,
+        record: Callable[[Mapping[str, Any]], Awaitable[None]] | None,
     ) -> dict[str, Any] | None:
-        """One answer `placed`: transfer, wait, or take the result; a result ends the run."""
+        """One answer `placed`: transfer, wait, or take the result; a result ends the run. Every wait is bounded: a
+        transfer begun `TRANSFERS` times without the target's `S` ends the run (`transfer_failed`, the attempt
+        cancelled), an attempt that stays `running` `RUN_MARGIN` past the run's time limit ends it (`vm_lost`), and a
+        result not taken within `RESULT_WAIT` after the attempt ended ends it (`result_lost`) - never a wait without an
+        end, never a second execution."""
         placement, target = str(answer["placement_id"]), str(answer["device_id"])
         state = str(answer["placement_state"])
         if answer.get("duplicate"):
             raise OperationFailed(
                 "upstream_error", message="Another start of this test run carries it; it does not run twice."
             )
-        if self.placed is not None and placement not in tries:
-            await self.placed(run_id, placement)
-            tries.setdefault(placement, 0)
-        if state == "accepted" and placement not in transferred:
-            if tries.get(placement, 0) < TRANSFERS:
-                tries[placement] = tries.get(placement, 0) + 1
-                if await self._transfer(order, exported, placement, target):
-                    transferred.add(placement)
+        if placement not in follow.known:
+            follow.known.add(placement)
+            if self.placed is not None:
+                await self.placed(run_id, placement)
+        now = self.clock()
+        if state == "accepted" and placement not in follow.transferred:
+            if follow.tries.get(placement, 0) >= TRANSFERS:
+                await self._cancel(answer, "operation_ended")
+                return _ended("error", "transfer_failed")
+            follow.tries[placement] = follow.tries.get(placement, 0) + 1
+            if await self._transfer(order, exported, placement, target):
+                follow.transferred.add(placement)
             await self.sleep(self.poll)
             return None
+        if state == "running":
+            since = follow.running.setdefault(placement, now)
+            if now - since > order.timeout_seconds + RUN_MARGIN:
+                await self._cancel(answer, "operation_ended")
+                return _ended("error", "vm_lost")
         if state == "ended":
-            return await self._result(order, placement, target)
+            since = follow.ended.setdefault(placement, now)
+            result = await self._result(order, placement, target, record)
+            if result is not None:
+                return result
+            if now - since > RESULT_WAIT:
+                self.log(f"runner.runplace result_lost placement_id={placement}")
+                return _ended("error", "result_lost")
+            return None
         if state == "lost":
             self.log(f"runner.runplace lost placement_id={placement} device_id={target}")
             return _ended("error", "vm_lost")
         if state == "cancelled":
-            return _ended("cancelled", str(answer.get("reason") or "cancelled"))
+            return _ended("cancelled", "cancelled")
         await self.sleep(self.follow_poll if state == "running" else self.poll)
         return None
 
@@ -272,12 +305,14 @@ class Source:
                         part = seal.seal_part(key, fields, workspace, index, piece)
                         await socket.send(stream.part_record(index, part))
                 await socket.send(stream.DONE)
-                kind, body = await stream.receive(socket, STORED_SECONDS)
+                kind, _body = await stream.receive(socket, STORED_SECONDS)
         except stream.StreamBroken as broken:
             self.log(f"runner.runplace transfer_broken placement_id={placement} cause={broken}")
             return False
         if kind != stream.STORED:
-            self.log(f"runner.runplace transfer_refused placement_id={placement} cause={body[:64]!r}")
+            # the peer's reason is not logged: a log line carries only what this device knows (no peer text)
+            seen = "refused" if kind == stream.REFUSED else "other"
+            self.log(f"runner.runplace transfer_refused placement_id={placement} record={seen}")
             return False
         self.log(
             f"runner.runplace transferred placement_id={placement} device_id={target} bytes={size}"
@@ -285,8 +320,15 @@ class Source:
         )
         return True
 
-    async def _result(self, order: Order, placement: str, target: str) -> dict[str, Any] | None:
-        """Take the result over `result` (module docstring, step 4); None when the stream broke (asked again)."""
+    async def _result(
+        self,
+        order: Order,
+        placement: str,
+        target: str,
+        record: Callable[[Mapping[str, Any]], Awaitable[None]] | None,
+    ) -> dict[str, Any] | None:
+        """Take the result over `result` (module docstring, step 4); None when the stream broke (asked again). `T` goes
+        to the target only after `record` stored the result here."""
         keys = self.peer_keys(target)
         if keys is None:
             return _ended("error", "vm_lost")
@@ -303,12 +345,25 @@ class Source:
                 except CryptoError as refused:
                     self.log(f"runner.runplace result_refused placement_id={placement} code={refused.code}")
                     return _ended("error", "vm_lost")
+                if record is not None:
+                    await record(result)
                 await socket.send(stream.TAKEN)
         except stream.StreamBroken as broken:
             self.log(f"runner.runplace result_broken placement_id={placement} cause={broken}")
             await self.sleep(self.poll)
             return None
         return dict(result)
+
+
+@dataclass
+class _Follow:
+    """What the source knows of the attempts of one run."""
+
+    known: set[str] = field(default_factory=set)
+    transferred: set[str] = field(default_factory=set)
+    tries: dict[str, int] = field(default_factory=dict)
+    running: dict[str, float] = field(default_factory=dict)
+    ended: dict[str, float] = field(default_factory=dict)
 
 
 def _measure(path: Path) -> tuple[int, str]:

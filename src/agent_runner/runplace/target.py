@@ -20,11 +20,13 @@ of its own (`Target.carry`); an attempt the list no longer names (cancelled, los
    and execute bits, the vault items opened in the VM's turn through the platform's per-task release, the time limit,
    the output mirror, the cancel - by the same code (`TestRuns._execute_job`, `TestRuns.conclude`), so one device or two
    gives the same result. The device writes no row and no event of the run: those stay with the session's device.
-5. **Result**: sealed to the source's key and signed, reported `ended` with the run's state, and offered over the
-   stream `result` until the source took it (`T`) or `KEEP_SECONDS` passed; the copy lives in memory only.
+5. **Result**: sealed to the source's key and signed, kept in this device's store (`runner.placed_result`) before the
+   hub hears `ended`, and offered over the stream `result` until the source took it (`T`, sent only once the source
+   recorded it) or `KEEP_SECONDS` passed; then the kept copy is deleted.
 
-After a restart of this daemon nothing of an attempt survives: the VM goes with the work VM reconciliation, the hub's
-lease ends the attempt `lost`, and a started run is never started again.
+After a restart of this daemon: a run that had not ended is not resumed - its VM goes with the work VM reconciliation,
+the hub's lease ends the attempt `lost`, and a started run is never started again; a kept result is reported `ended`
+again and offered until taken (`resume`), so a lost answer or acknowledgement never makes a command run twice.
 """
 
 from __future__ import annotations
@@ -33,8 +35,9 @@ import asyncio
 import contextlib
 import secrets
 import time
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -78,12 +81,18 @@ class Target:
     """Seconds between two looks of a waiting step (a broken stream joined again, the cancel watch)."""
     tasks: dict[str, asyncio.Task[None]] = field(default_factory=dict)
     stops: dict[str, str] = field(default_factory=dict)
+    kept: set[str] = field(default_factory=set)
+    """The attempts whose sealed result this device keeps (`runner.placed_result`): never carried out again."""
+    resumed: asyncio.Future[None] | None = None
 
     # -- the reconcile pass --------------------------------------------------------------------------------------
 
-    def follow(self, orders: list[Mapping[str, Any]]) -> None:
-        """Start a task for every attempt the hub newly lists, stop every one it no longer lists."""
-        listed = {str(order["placement_id"]): order for order in orders}
+    def follow(self, orders: Sequence[Mapping[str, Any]]) -> None:
+        """Start a task for every attempt the hub newly lists, stop every one it no longer lists; the first pass of the
+        daemon also offers the results it kept before a restart (`resume`)."""
+        if self.resumed is None:
+            self.resumed = asyncio.ensure_future(self.resume())
+        listed = {str(order["placement_id"]): order for order in orders if str(order["placement_id"]) not in self.kept}
         for placement, task in list(self.tasks.items()):
             if task.done():
                 self.tasks.pop(placement)
@@ -184,6 +193,8 @@ class Target:
                 return
             sealed = seal.seal_result(keys.kem, fields, result)
             sig = seal.sign_result(self.signing, fields, sealed)
+            # kept before the hub hears of the end: a restart from here on offers it again and never runs anything
+            await self._keep(order, sealed, sig, str(result["state"]))
             await self._report(placement, "ended", outcome=str(result["state"]))
             await self._offer(placement, sealed, sig)
         finally:
@@ -321,18 +332,68 @@ class Target:
         self.log(f"runner.runplace ran placement_id={placement} state={result['state']}")
         return dict(result)
 
-    async def _offer(self, placement: str, sealed: bytes, sig: str) -> None:
-        """Offer the sealed result over `result` until the source took it (module docstring, step 5)."""
-        deadline = self.clock() + KEEP_SECONDS
+    async def _keep(self, order: Mapping[str, Any], sealed: bytes, sig: str, outcome: str) -> None:
+        placement = str(order["placement_id"])
+        self.kept.add(placement)
+        async with self.runs.store.db.connection() as conn:
+            await conn.execute(
+                "INSERT INTO runner.placed_result (placement_id, operation_id, session_id, source, sealed, sig,"
+                " outcome, kept_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (placement_id) DO NOTHING",
+                (
+                    placement,
+                    str(order["operation_id"]),
+                    str(order["session_id"]),
+                    str(order["source"]),
+                    sealed,
+                    sig,
+                    outcome,
+                    self.runs.store.now(),
+                ),
+            )
+
+    async def _drop(self, placement: str) -> None:
+        async with self.runs.store.db.connection() as conn:
+            await conn.execute("DELETE FROM runner.placed_result WHERE placement_id = %s", (placement,))
+        self.kept.discard(placement)
+
+    async def resume(self) -> None:
+        """After a start of the daemon: every result kept within `KEEP_SECONDS` is reported `ended` again (the report
+        may have been lost) and offered until taken; an older one is deleted (module docstring, step 5)."""
+        now = self.runs.store.now()
+        async with self.runs.store.db.connection() as conn:
+            await conn.execute(
+                "DELETE FROM runner.placed_result WHERE kept_at < %s", (now - timedelta(seconds=KEEP_SECONDS),)
+            )
+            cursor = await conn.execute(
+                "SELECT placement_id::text, sealed, sig, outcome, kept_at FROM runner.placed_result ORDER BY kept_at"
+            )
+            rows = await cursor.fetchall()
+        for placement, sealed, sig, outcome, kept_at in rows:
+            self.kept.add(placement)
+            left = KEEP_SECONDS - (now - kept_at).total_seconds()
+            self.tasks[placement] = asyncio.ensure_future(self._resumed(placement, bytes(sealed), sig, outcome, left))
+
+    async def _resumed(self, placement: str, sealed: bytes, sig: str, outcome: str, left: float) -> None:
+        await self._report(placement, "ended", outcome=outcome)
+        await self._offer(placement, sealed, sig, seconds=left)
+
+    async def _offer(self, placement: str, sealed: bytes, sig: str, *, seconds: float = KEEP_SECONDS) -> None:
+        """Offer the sealed result over `result` until the source took it (module docstring, step 5); the kept copy
+        goes once taken or once the time passed."""
+        deadline = self.clock() + seconds
         while self.clock() < deadline:
             try:
                 async with stream.opened(self.client, placement, "result", "target", connect=self.connect) as sock:
                     await sock.send(stream.sealed_record(stream.RESULT, sealed, sig))
                     kind, _body = await stream.receive(sock, stream.PAIR_SECONDS)
                     if kind == stream.TAKEN:
+                        await asyncio.shield(asyncio.ensure_future(self._drop(placement)))
                         return
             except stream.StreamBroken:
                 await asyncio.sleep(self.pause)
+        # the time passed: the copy goes (a cancel of the daemon keeps it for the next start, `resume`)
+        self.log(f"runner.runplace result_expired placement_id={placement}")
+        await asyncio.shield(asyncio.ensure_future(self._drop(placement)))
 
 
 async def _watch(stops: dict[str, str], placement: str, active: Any, pause: float) -> None:

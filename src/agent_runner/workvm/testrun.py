@@ -323,6 +323,8 @@ class TestRuns:
     locks: dict[str, asyncio.Lock] = field(default_factory=dict)
     reconcile_held: bool = False
     """`reconcile` waits for the volume of the slot homes; logged once per absence."""
+    cancel_placement: Callable[[str], Awaitable[None]] | None = None
+    """Tells the hub to end an attempt of a run that ended in a restart (`reconcile`); None without placed runs."""
     placed: Callable[[Any], Any] | None = None
     """The source of placed runs for a runner context (`agent_runner.runplace.wiring.source_for`), None where this
     runner does not take part in placed runs; it answers None while the device cannot (not enrolled, no keys)."""
@@ -344,8 +346,15 @@ class TestRuns:
     async def _execute(self, ctx: OperationContext, exported: Path) -> dict[str, Any]:
         session, params = ctx.session, ctx.params
         requested = requested_cpus(params)  # a size name or invalid cores: `vm_size_invalid` before anything runs
-        # only a declaration may name the cores: they are known after the export, and `obtain` checks them again
-        await self.workvms.check_new(session, cpus=requested or vm_size.MIN_CPUS)
+        source = self._source(ctx)
+        if source is not None:
+            # a placed run: the credit and a size some class offers; the target's class decides at the hub, never
+            # this device's class, its cores limit or its image (rule E-92, ADR-1776)
+            self.workvms.check_credit(session)
+            vm_size.cpus(requested or vm_size.MIN_CPUS, None)
+        else:
+            # only a declaration may name the cores: they are known after the export, and `obtain` checks them again
+            await self.workvms.check_new(session, cpus=requested or vm_size.MIN_CPUS)
         # one export and registration per session at a time: two identical requests arriving together join
         async with self.locks.setdefault(session.id, asyncio.Lock()):
             await self.export(ctx.env, session, exported)
@@ -356,7 +365,7 @@ class TestRuns:
                     {path: sync.mirror_value(entry) for path, entry in manifest.items()}, sort_keys=True
                 ).encode()
             ).hexdigest()
-            choice = await self._choice(exported, params, requested)
+            choice = await self._choice(exported, params, requested, placed=source is not None)
             key = (
                 session.id,
                 str(params["kind"]),
@@ -382,7 +391,7 @@ class TestRuns:
             self.store.log(f"runner.testrun joined run_id={joined.run_id} operation_id={ctx.operation.id}")
             return await asyncio.shield(joined.result)
         try:
-            result = await self._run(ctx, active, exported, digest, choice)
+            result = await self._run(ctx, active, exported, digest, choice, source=source)
         except BaseException as error:
             active.result.set_exception(error)
             active.result.exception()  # retrieved: a run nobody joined must not warn
@@ -392,7 +401,26 @@ class TestRuns:
         active.result.set_result(result)
         return result
 
-    async def _choice(self, exported: Path, params: Mapping[str, Any], requested: int | None) -> Choice:
+    def _source(self, ctx: OperationContext) -> Any:
+        """The session's side of a placed run, None where this runner does not take part (`placed` None: the built
+        path). Where it takes part and the side cannot be built now (no hub client, not enrolled, no identity), the run
+        fails retryable and nothing starts locally: there is no local fallback (rule E-92)."""
+        if self.placed is None:
+            return None
+        source = self.placed(ctx.context)
+        if source is None:
+            raise OperationFailed(
+                "workvm_unavailable",
+                retryable=True,
+                retry_after=60,
+                message="This device cannot take part in placed test runs right now (no hub connection or identity);"
+                " no test run starts on it outside the hub's placement.",
+            )
+        return source
+
+    async def _choice(
+        self, exported: Path, params: Mapping[str, Any], requested: int | None, *, placed: bool = False
+    ) -> Choice:
         """The cores of the run (ADR-390): the `requested` cores and what the resource declaration of the command's
         script in the exported workspace needs, the larger of both (`enlarged` when the request named fewer); neither:
         the default size the hub names (`WorkVms.default_cpus`, 1 core, KONZEPT E-84 point 2, `vm_size_invalid` while
@@ -407,20 +435,19 @@ class TestRuns:
             need = await resources.declared(str(params["command"]), str(params.get("cwd", WORKSPACE)), read)
         except resources.DeclarationError as error:
             raise OperationFailed(error.code, message=resources.printable(str(error))) from None
-        choice = self.workvms.size_for(need, requested)
+        choice = self.workvms.size_for(need, requested, any_class=placed)
         if choice is None:  # no size named: the hub's default (a named number of cores always gives a choice)
-            return cast(Choice, self.workvms.size_for(None, self.workvms.default_cpus()))
+            return cast(Choice, self.workvms.size_for(None, self.workvms.default_cpus(), any_class=placed))
         return choice
 
     async def _run(
-        self, ctx: OperationContext, active: Active, exported: Path, digest: str, choice: Choice
+        self, ctx: OperationContext, active: Active, exported: Path, digest: str, choice: Choice, *, source: Any
     ) -> dict[str, Any]:
         session, params = ctx.session, ctx.params
         cpus = choice.cpus
         vault: Sequence[Mapping[str, Any]] = params.get("vault") or []
         if vault:
             await self._vault_precheck(ctx, vault)
-        source = None if self.placed is None else self.placed(ctx.context)
         if source is not None:  # rule E-92, ADR-1776: the hub places the run's VM by itself, also on this device
             return await self._run_placed(ctx, active, digest, choice, source=source, exported=exported)
         begun = self.clock()
@@ -497,28 +524,47 @@ class TestRuns:
             digest=digest,
             vault=list(params.get("vault") or []),
         )
+        recorded: list[str] = []
+
+        async def attempt(run_id: str, placement: str) -> None:
+            """The attempt the hub placed the run on, kept with the run's row (a restart cancels it, `reconcile`)."""
+            async with self.store.db.connection() as conn:
+                await conn.execute(
+                    "UPDATE runner.test_run SET placement_id = %s WHERE run_id = %s", (placement, run_id)
+                )
+
+        source.placed = attempt
+
+        async def record(result: Mapping[str, Any]) -> None:
+            """The target's result, recorded durably on this device before the target may drop its copy (`T`)."""
+            run.result = {**result, "run_id": run.run_id, "resources": result.get("resources") or run.resources}
+            run.result["reason"] = _result_reason(run.result.get("reason"))
+            await self._end(run, str(run.result["state"]))
+            recorded.append(str(run.result["state"]))
+
         try:
-            result = await source.run(run.run_id, order, exported, stopped=lambda: self._stop_reason(active))
+            result = await source.run(
+                run.run_id, order, exported, stopped=lambda: self._stop_reason(active), record=record
+            )
         except BaseException:
-            run.result = {
-                "run_id": run.run_id,
-                "state": "error",
-                "exit_code": None,
-                "duration_ms": 0,
-                "ready_ms": 0,
-                "summary": None,
-                "log": None,
-                "tail": "",
-                "reason": "start_failed",
-                "resources": run.resources,
-            }
-            await asyncio.shield(asyncio.ensure_future(self._end(run, "error")))
+            if not recorded:
+                run.result = {
+                    "run_id": run.run_id,
+                    "state": "error",
+                    "exit_code": None,
+                    "duration_ms": 0,
+                    "ready_ms": 0,
+                    "summary": None,
+                    "log": None,
+                    "tail": "",
+                    "reason": "start_failed",
+                    "resources": run.resources,
+                }
+                await asyncio.shield(asyncio.ensure_future(self._end(run, "error")))
             raise
-        run.result = {**result, "run_id": run.run_id, "resources": result.get("resources") or run.resources}
-        run.result["reason"] = _result_reason(run.result.get("reason"))
-        state = str(run.result["state"])
-        await self._end(run, state)
-        self.store.log(f"runner.testrun ended run_id={run.run_id} state={state} placed=true")
+        if not recorded:  # ended without a result of its target: cancelled, lost, transfer or result lost
+            await record(result)
+        self.store.log(f"runner.testrun ended run_id={run.run_id} state={recorded[0]} placed=true")
         return run.result
 
     async def _vault_precheck(self, ctx: OperationContext, entries: Sequence[Mapping[str, Any]]) -> None:
@@ -822,7 +868,8 @@ class TestRuns:
         async with self.store.db.connection() as conn:
             cursor = await conn.execute(
                 "SELECT run_id, operation_id::text, session_id::text, task_id::text, org_id::text, wg_id::text, kind,"
-                " command, cwd, size, timeout_seconds, started_at, workvm_id, resources, cpus FROM runner.test_run"
+                " command, cwd, size, timeout_seconds, started_at, workvm_id, resources, cpus, placement_id::text"
+                " FROM runner.test_run"
                 " WHERE state = 'running' ORDER BY started_at, run_id"
             )
             rows = [row for row in await cursor.fetchall() if row[0] not in self.active]
@@ -846,6 +893,8 @@ class TestRuns:
                 resources=row[13],  # written when the run started (ADR-390); None for a run of an older runner
             )
             outcome = Outcome()
+            if row[15] is not None and self.cancel_placement is not None:
+                await self._cancel_placement(run_id, row[15])
             salvaged = await self._salvage(vm, run, outcome)
             if salvaged is None:  # held: the run stays `running` with its VM for the next round
                 held += 1
@@ -867,6 +916,15 @@ class TestRuns:
             await self._end(run, "error")
             self.store.log(f"runner.testrun ended run_id={run_id} state=error reason=restart")
         return None if held else len(rows)
+
+    async def _cancel_placement(self, run_id: str, placement: str) -> None:
+        """A placed run that ended in a restart: its VM is the target's; the hub ends the attempt, so nothing runs on
+        for this operation (the attempt's lease and the closed operation end it as well)."""
+        assert self.cancel_placement is not None
+        try:
+            await self.cancel_placement(placement)
+        except Exception as error:
+            self.store.log(f"runner.testrun placement_cancel_failed run_id={run_id} error={type(error).__name__}")
 
     async def _salvage(
         self, workvm_id: str | None, run: Run, outcome: Outcome

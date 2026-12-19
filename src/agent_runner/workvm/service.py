@@ -133,6 +133,7 @@ def runs_of(context: Any, workvms: WorkVms) -> TestRuns:
         store=Store(db=deps.db, emit=deps.emit, now=deps.now, log=deps.log),
         spool_keep=int(context.config.log_max_mib) * MIB,
         placed=_placed_source,
+        cancel_placement=_placement_cancel(context),
     )
     setattr(context, RUNS_ATTRIBUTE, runs)
     return runs
@@ -143,6 +144,17 @@ def _placed_source(context: Any) -> Any:
     from agent_runner.runplace.wiring import source_for  # noqa: PLC0415 - the placed runs import the work VMs
 
     return source_for(context)
+
+
+def _placement_cancel(context: Any) -> Any:
+    """Tell the hub to end the attempt of a placed run that ended in a restart (`TestRuns.reconcile`)."""
+
+    async def cancel(placement: str) -> None:
+        await HubLink(context).post(
+            "/v1/device/run-placements/cancel", {"placement_id": placement, "reason": "restart"}
+        )
+
+    return cancel
 
 
 def browsers_for(context: Any) -> Browsers | None:

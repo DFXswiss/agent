@@ -964,19 +964,22 @@ async def declared(command: str, cwd: str, read: Read) -> Need | None:
 
 
 def choose(
-    need: Need | None, requested: int | None, *, max_cpus: int, vm_class: str = vm_size.DEFAULT_CLASS
+    need: Need | None, requested: int | None, *, max_cpus: int, vm_class: str | None = vm_size.DEFAULT_CLASS
 ) -> Choice | None:
     """The cores for `need` and the cores a request names (`requested`, already checked as a size of some class): the
     larger of both, `declared` when the declaration chose them (also when both name the same), else `requested`; None
     when neither names any. The VM's RAM is the one of those cores on the device's class (`vm_class`).
     `vm_size.VmSizeInvalid` for cores, or a declared RAM or disk, that the table of the device's class does not hold;
-    `TooLarge` above `max_cpus`, the largest work VM of the device."""
+    `TooLarge` above `max_cpus`, the largest work VM of the device (of any class for a placed run)."""
     if need is None and requested is None:
         return None
     cpus = max(need.cpus if need is not None else 0, requested or 0)
     # the size, and a declared RAM or disk, must be those of the table of the device's class (ADR-1085 D15):
-    # `VmSizeInvalid` (12 cores only on M6, 16 only on M5)
+    # `VmSizeInvalid` (12 cores only on M6, 16 only on M5); `vm_class` None: a placed run (rule E-92, ADR-1776), judged
+    # by the first class that offers the size - the hub places it only on a device whose class offers it
     vm_size.cpus(cpus, vm_class)
+    if vm_class is None:
+        vm_class = next(name for name, found in vm_size.CLASSES.items() if cpus in found.cpus)
     if need is not None:
         vm_size.cpus(need.cpus, vm_class)
         if need.declared_memory_mib is not None:

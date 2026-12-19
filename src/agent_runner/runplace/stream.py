@@ -20,7 +20,7 @@ import asyncio
 import json
 import struct
 from collections.abc import AsyncIterator, Callable, Mapping
-from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager, suppress
 from typing import Any, Protocol
 
 from agent_runner.crypto.encoding import b64u_decode, b64u_encode, canonical
@@ -64,27 +64,66 @@ def websocket_connect(url: str, headers: Mapping[str, str]) -> AbstractAsyncCont
     )
 
 
+class Guarded:
+    """The stream's socket whose transport failures are `StreamBroken` (a closed connection, a silent peer): the caller
+    begins the phase again; nothing else it raises is touched."""
+
+    def __init__(self, raw: Socket) -> None:
+        self.raw = raw
+
+    async def send(self, message: bytes | str) -> None:
+        try:
+            await self.raw.send(message)
+        except StreamBroken:
+            raise
+        except Exception as error:
+            raise StreamBroken(type(error).__name__) from None
+
+    async def recv(self) -> bytes | str:
+        try:
+            return await self.raw.recv()
+        except StreamBroken:
+            raise
+        except Exception as error:
+            raise StreamBroken(type(error).__name__) from None
+
+
 @asynccontextmanager
 async def opened(
     client: Any, placement: str, phase: str, role: str, *, connect: Connect = websocket_connect
 ) -> AsyncIterator[Socket]:
     """The phase's stream in `role`, paired (`StreamBroken` when the other end does not join within `PAIR_SECONDS`,
-    the hub refuses the end, or the socket cannot be opened). `client` is the device's signed hub client
-    (`signer`, `origin.ws_base_url`)."""
+    the hub refuses the end, or the socket cannot be opened), as a `Guarded` socket. `client` is the device's signed
+    hub client (`signer`, `origin.ws_base_url`). Only the opening and the pairing are judged here: an error of the
+    caller's own work inside the block passes unchanged."""
     path = PATH.format(placement=placement, phase=phase, role=role)
     headers = client.signer.sign("GET", path, b"").headers
     try:
-        async with connect(client.origin.ws_base_url + path, headers) as socket:
-            first = await asyncio.wait_for(socket.recv(), PAIR_SECONDS)
-            if first != PAIRED:
-                raise StreamBroken("unpaired")
-            yield socket
-    except StreamBroken:
-        raise
-    except (OSError, TimeoutError, Exception) as error:
-        if isinstance(error, asyncio.CancelledError):
-            raise
+        manager = connect(client.origin.ws_base_url + path, headers)
+        socket = await manager.__aenter__()
+    except Exception as error:
         raise StreamBroken(type(error).__name__) from None
+    try:
+        guarded = Guarded(socket)
+        first = await asyncio.wait_for(guarded.recv(), PAIR_SECONDS)
+    except (StreamBroken, TimeoutError):
+        await _close(manager)
+        raise StreamBroken("unpaired") from None
+    except BaseException:
+        await _close(manager)
+        raise
+    if first != PAIRED:
+        await _close(manager)
+        raise StreamBroken("unpaired")
+    try:
+        yield guarded
+    finally:
+        await _close(manager)
+
+
+async def _close(manager: AbstractAsyncContextManager[Socket]) -> None:
+    with suppress(Exception):
+        await manager.__aexit__(None, None, None)
 
 
 def sealed_record(kind: bytes, sealed: bytes, sig: str) -> bytes:

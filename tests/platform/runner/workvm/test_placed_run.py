@@ -32,6 +32,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
+from agent_cli.pg import create_database, drop_database
 from agent_runner.crypto import ids
 from agent_runner.github import snapshot
 from agent_runner.operations.extensions import OperationContext
@@ -39,12 +40,12 @@ from agent_runner.runplace import stream
 from agent_runner.runplace.source import Keys, Source
 from agent_runner.runplace.target import Target
 from agent_runner.store.migrate import migrate
+from agent_runner.store.pool import open_pool
 from agent_runner.workvm.manager import WorkVms
 from agent_runner.workvm.testrun import Store
 from agent_runner.workvm.testrun import TestRuns as Runs
 
-from ..conftest import create_database, drop_database
-from .kit import START, World, open_pool, session
+from .kit import START, World, session
 
 OP = "0193000a-0000-7000-8000-0000000000f1"
 ACTOR = "0193000a-0000-7000-8000-0000000000f3"
@@ -101,6 +102,13 @@ class FakeHub:
     """The start token of each operation's one started attempt (exactly once)."""
     records: int = 0
     lose_after_start: set[str] = field(default_factory=set)
+    break_workspace: int = 0
+    """Break this many workspace streams after their third record (a dropped connection)."""
+    lose_results: bool = False
+    """Hand no result record on (a result that never reaches the source)."""
+    on_taken: Callable[[], None] | None = None
+    """Called when the source's `T` passes (the test checks what the source recorded by then)."""
+    cancels: list[str] = field(default_factory=list)
 
     def post_for(self, device: str) -> Callable[[str, Mapping[str, Any]], Any]:
         async def post(path: str, body: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -111,8 +119,10 @@ class FakeHub:
                 return self._report(device, body)
             if path == "/v1/device/run-placements/cancel":
                 attempt = self.attempts[str(body["placement_id"])]
-                attempt["state"] = "cancelled"
-                return {"state": "cancelled"}
+                self.cancels.append(str(body["reason"]))
+                if attempt["state"] in ("placed", "accepted", "running"):
+                    attempt["state"] = "cancelled"
+                return {"state": attempt["state"]}
             raise AssertionError(path)
 
         return post
@@ -120,7 +130,8 @@ class FakeHub:
     def _poll(self, device: str, body: Mapping[str, Any]) -> Mapping[str, Any]:
         operation = str(body["operation_id"])
         current = self.by_operation.get(operation)
-        if current is None or self.attempts[current]["state"] in ("refused", "lost") and operation not in self.started:
+        ended = current is not None and self.attempts[current]["state"] in ("refused", "lost")
+        if current is None or (ended and operation not in self.started):
             target = self.choose(self.refused.get(operation, set()))
             placement = ids.uuid7()
             self.attempts[placement] = {
@@ -171,8 +182,13 @@ class FakeHub:
 
     def orders(self, device: str) -> list[dict[str, Any]]:
         return [
-            {**attempt, "task_id": session().task_id, "org_id": session().org_id, "wg_id": session().wg_id,
-             "expires_at": "2026-12-19T12:00:00.000Z"}
+            {
+                **attempt,
+                "task_id": session().task_id,
+                "org_id": session().org_id,
+                "wg_id": session().wg_id,
+                "expires_at": "2026-12-19T12:00:00.000Z",
+            }
             for attempt in self.attempts.values()
             if attempt["target"] == device and attempt["state"] in ("placed", "accepted", "running")
         ]
@@ -198,10 +214,21 @@ class FakeHub:
 
             class End:
                 first = True
+                sent = 0
 
                 async def send(self, message: bytes | str) -> None:
-                    assert isinstance(message, bytes) and len(message) <= stream.RECORD_MAX
+                    assert isinstance(message, bytes)
+                    assert len(message) <= stream.RECORD_MAX
                     hub.records += 1
+                    self.sent += 1
+                    if phase == "workspace" and role == "source" and hub.break_workspace and self.sent == 3:
+                        hub.break_workspace -= 1
+                        await ends.queues[other].put("")  # the target's socket ends
+                        raise ConnectionError("dropped")
+                    if message[:1] == stream.RESULT and hub.lose_results:
+                        return
+                    if message[:1] == stream.TAKEN and hub.on_taken is not None:
+                        hub.on_taken()
                     await ends.queues[other].put(message)
 
                 async def recv(self) -> bytes | str:
@@ -251,10 +278,17 @@ def scene(runner_pg_admin: str, runner_dsn: str, tmp_path: Path, monkeypatch: py
     drop_database(runner_pg_admin, second)
 
 
-def ctx(operation: str = OP) -> OperationContext:
+def ctx(operation: str = OP, params: Mapping[str, Any] | None = None) -> OperationContext:
     op: Any = SimpleNamespace(id=operation, actor_id=ACTOR)
-    return OperationContext(context=None, operation=op, session=session(), params=dict(PARAMS), data={}, attempt=1,
-                            env="env")
+    return OperationContext(
+        context=None,
+        operation=op,
+        session=session(),
+        params=dict(params or PARAMS),
+        data={},
+        attempt=1,
+        env="env",
+    )
 
 
 def runs_of(device: Device, placed: Callable[[Any], Any] | None = None) -> Runs:
@@ -269,7 +303,14 @@ def runs_of(device: Device, placed: Callable[[Any], Any] | None = None) -> Runs:
 
 
 def play(
-    devices: dict[str, Device], hub: FakeHub | None, *, source: str = DEVICE_A, operation: str = OP
+    devices: dict[str, Device],
+    hub: FakeHub | None,
+    *,
+    source: str = DEVICE_A,
+    operation: str = OP,
+    cancel_after: float | None = None,
+    no_source: bool = False,
+    params: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run the scene's `test.run` once from `A`: placed through `hub`, or on `A` as built when `hub` is None."""
 
@@ -287,8 +328,10 @@ def play(
             device.vms = WorkVms(device.world.deps(db))
         try:
             keys = {device_id: device.keys() for device_id, device in devices.items()}
+            if no_source:
+                return await runs_of(devices[source], lambda _context: None).execute(ctx(operation, params))
             if hub is None:
-                return await runs_of(devices[source]).execute(ctx(operation))
+                return await runs_of(devices[source]).execute(ctx(operation, params))
             targets = {
                 device_id: Target(
                     device=device_id,
@@ -327,10 +370,20 @@ def play(
                     await asyncio.sleep(0.01)
 
             loop = asyncio.ensure_future(reconcile())
+            runs = runs_of(origin, lambda _context: placed)
+
+            async def cancel() -> None:
+                assert cancel_after is not None
+                await asyncio.sleep(cancel_after)
+                runs.cancel(reason="session_ended", session_id=session().id)
+
+            canceller = None if cancel_after is None else asyncio.ensure_future(cancel())
             try:
-                return await asyncio.wait_for(runs_of(origin, lambda _context: placed).execute(ctx(operation)), 60)
+                return await asyncio.wait_for(runs.execute(ctx(operation, params)), 60)
             finally:
                 loop.cancel()
+                if canceller is not None:
+                    canceller.cancel()
                 for target in targets.values():
                     for task in target.tasks.values():
                         task.cancel()
@@ -340,6 +393,22 @@ def play(
                 await db.close()
 
     return asyncio.run(main())
+
+
+def members(applied: list[tuple[str, Any]]) -> list[tuple[str, int, bytes]]:
+    """The files the mirror applied in the VM: name, mode and content of every member (the archive's header times
+    are not compared)."""
+    import io  # noqa: PLC0415
+    import tarfile  # noqa: PLC0415
+
+    found = []
+    for _root, packed in applied:
+        raw = packed.read_bytes() if isinstance(packed, Path) else bytes(packed)
+        with tarfile.open(fileobj=io.BytesIO(raw)) as archive:
+            for member in archive.getmembers():
+                data = archive.extractfile(member)
+                found.append((member.name, member.mode & 0o777, b"" if data is None else data.read()))
+    return sorted(found)
 
 
 def same(result: Mapping[str, Any]) -> dict[str, Any]:
@@ -352,10 +421,10 @@ def vm_runs(world: World) -> list[tuple[str, str]]:
 
 
 def test_two_devices_one_device_and_the_built_path_give_the_same_run(scene: dict[str, Device]) -> None:
-    """V9: the same run on `B`, on `A` by the placed path and on `A` as built: the same result; the same workspace in the
-    VM (every file, the uncommitted one included, and the executable bit); the row and the events only on `A`."""
+    """V9: the same run on `B`, on `A` by the placed path and on `A` as built: the same result; the same workspace in
+    the VM (every file, the uncommitted one included, and the executable bit); the row and the events only on `A`."""
     built = play(scene, None)
-    applied_built = [entry for entry in scene[DEVICE_A].world.helper.applied]
+    applied_built = list(scene[DEVICE_A].world.helper.applied)
     for device in scene.values():
         device.world.helper.applied.clear()
     two = play(scene, FakeHub(choose=lambda refused: DEVICE_B), operation=OP_TWO)
@@ -367,7 +436,9 @@ def test_two_devices_one_device_and_the_built_path_give_the_same_run(scene: dict
     applied_one = list(scene[DEVICE_A].world.helper.applied)
     assert same(two) == same(one) == same(built)
     assert two["state"] == "passed"
-    assert applied_two == applied_one == applied_built
+    assert members(applied_two) == members(applied_one) == members(applied_built)
+    files = {name: (mode, data) for name, mode, data in members(applied_two) if name in WORKSPACE}
+    assert files == {name: (0o755 if name in EXECUTABLE else 0o644, data) for name, data in WORKSPACE.items()}
     run_events = [body["state"] for _i, kind, body in scene[DEVICE_A].world.events if kind == "test.run"]
     assert run_events == ["running", "passed"] * 3
     assert not [kind for _i, kind, _b in scene[DEVICE_B].world.events if kind == "test.run"]
@@ -413,3 +484,111 @@ def test_an_order_that_does_not_open_is_refused_and_nothing_runs(scene: dict[str
     assert result["state"] == "passed"
     assert [attempt["state"] for attempt in hub.attempts.values()] == ["refused", "ended"]
     assert scene[DEVICE_B].world.started == []
+
+
+def rows(device: Device, query: str) -> list[tuple[Any, ...]]:
+    import psycopg  # noqa: PLC0415
+
+    with psycopg.connect(device.world.dsn, autocommit=True) as conn:
+        return list(conn.execute(query))
+
+
+def test_the_guest_session_s_vm_on_b_is_billed_to_it_and_goes_without_a_session_row(scene: dict[str, Device]) -> None:
+    """B holds no row of A's session: the run VM on B is a `run` VM of that session and task (its billing key, as for a
+    run on A), deleted `run_ended`; B keeps no run row, no event and no result once taken."""
+    result = play(scene, FakeHub(choose=lambda refused: DEVICE_B))
+    assert result["state"] == "passed"
+    b = scene[DEVICE_B]
+    assert rows(b, "SELECT count(*) FROM runner.session") == [(0,)]
+    assert rows(b, "SELECT scope, session_id::text, task_id::text, state, delete_reason FROM runner.workvm") == [
+        ("run", session().id, session().task_id, "deleted", "run_ended")
+    ]
+    assert rows(b, "SELECT count(*) FROM runner.test_run") == [(0,)]
+    assert rows(b, "SELECT count(*) FROM runner.placed_result") == [(0,)]
+    assert rows(scene[DEVICE_A], "SELECT count(*) FROM runner.workvm") == [(0,)]
+    ((placement,),) = rows(scene[DEVICE_A], "SELECT placement_id::text FROM runner.test_run")
+    assert placement is not None
+
+
+def test_no_local_run_when_the_device_cannot_take_part(scene: dict[str, Device]) -> None:
+    """The placed side cannot be built (no hub client, no identity): the run fails retryable, no VM starts on A."""
+    from agent_runner.operations.extensions import OperationFailed  # noqa: PLC0415
+
+    with pytest.raises(OperationFailed) as failed:
+        play(scene, None, no_source=True)
+    assert (failed.value.code, failed.value.retryable) == ("workvm_unavailable", True)
+    assert rows(scene[DEVICE_A], "SELECT count(*) FROM runner.workvm") == [(0,)]
+    assert scene[DEVICE_A].world.started == []
+
+
+def test_a_size_the_source_cannot_hold_runs_on_a_target_that_can(scene: dict[str, Device]) -> None:
+    """A's own limit is 2 cores: the built path refuses 8 cores, the placed path runs them on B (the hub judges B)."""
+    import dataclasses  # noqa: PLC0415
+
+    from agent_runner.operations.extensions import OperationFailed  # noqa: PLC0415
+
+    a = scene[DEVICE_A].world
+    a.settings = dataclasses.replace(a.settings, max_cpus=2)
+    big = {**PARAMS, "cpus": 8}
+    with pytest.raises(OperationFailed) as refused:
+        play(scene, None, params=big)
+    assert refused.value.code == "limit_exceeded"
+    result = play(scene, FakeHub(choose=lambda refused: DEVICE_B), operation=OP_TWO, params=big)
+    assert result["state"] == "passed"
+    assert result["resources"]["cpus"] == 8
+
+
+def test_a_dropped_workspace_stream_is_begun_again_and_runs_once(scene: dict[str, Device]) -> None:
+    hub = FakeHub(choose=lambda refused: DEVICE_B, break_workspace=2)
+    result = play(scene, hub)
+    assert result["state"] == "passed"
+    assert len(scene[DEVICE_B].world.started) == 1
+    assert any("transfer_broken" in line for line in scene[DEVICE_A].world.logs)
+
+
+def test_the_target_drops_its_copy_only_after_the_source_recorded_the_result(scene: dict[str, Device]) -> None:
+    """When `T` passes, A's run row holds the final result already: a restart after it loses nothing."""
+    seen: list[list[tuple[Any, ...]]] = []
+    hub = FakeHub(choose=lambda refused: DEVICE_B)
+    hub.on_taken = lambda: seen.append(rows(scene[DEVICE_A], "SELECT state FROM runner.test_run"))
+    assert play(scene, hub)["state"] == "passed"
+    assert seen == [[("passed",)]]
+
+
+def test_a_cancel_while_the_run_runs_on_b_stops_it_there(scene: dict[str, Device]) -> None:
+    """The session ends while the command runs on B: the hub hears it, B kills the job and its VM goes."""
+    for device in scene.values():
+        device.world.scripts["pytest -q"] = (b"running ...\n", "running", None)
+    hub = FakeHub(choose=lambda refused: DEVICE_B)
+    result = play(scene, hub, cancel_after=0.5)
+    assert (result["state"], result["reason"]) == ("cancelled", "cancelled")
+    assert hub.cancels == ["session_ended"]
+    assert rows(scene[DEVICE_B], "SELECT state, delete_reason FROM runner.workvm") == [("deleted", "run_ended")]
+
+
+def test_a_result_that_never_arrives_ends_the_run_visibly(
+    scene: dict[str, Device], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The result never reaches A: after `RESULT_WAIT` the run ends `error`/`result_lost`, never a wait without end;
+    the command ran once."""
+    from agent_runner.runplace import source as source_module  # noqa: PLC0415
+
+    monkeypatch.setattr(source_module, "RESULT_WAIT", 0.5)
+    monkeypatch.setattr(stream, "PAIR_SECONDS", 0.5)
+    hub = FakeHub(choose=lambda refused: DEVICE_B, lose_results=True)
+    result = play(scene, hub)
+    assert (result["state"], result["reason"]) == ("error", "result_lost")
+    assert len(scene[DEVICE_B].world.started) == 1
+
+
+def test_no_peer_text_reaches_a_log(scene: dict[str, Device]) -> None:
+    """A refusal's text from the peer is not logged by the source (only that it was a refusal)."""
+    hub = FakeHub(choose=lambda refused: DEVICE_A if DEVICE_B in refused else DEVICE_B)
+    stranger = X25519PrivateKey.generate().public_key().public_bytes_raw()
+    real = scene[DEVICE_B].keys
+    scene[DEVICE_B].keys = lambda: Keys(kem=stranger, sig=real().sig)  # type: ignore[method-assign]
+    play(scene, hub)
+    lines = [line for line in scene[DEVICE_A].world.logs if "transfer_refused" in line]
+    assert lines
+    assert all(line.endswith("record=refused") for line in lines)
+    assert not any("decrypt_failed" in line for line in scene[DEVICE_A].world.logs)
