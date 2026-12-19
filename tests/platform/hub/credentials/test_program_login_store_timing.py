@@ -44,7 +44,8 @@ def test_the_routes_that_store_the_second_programs_subscription_answer_within_10
     """The owner's `PUT /v1/me/credentials/openai_subscription` and the device's
     `PUT /v1/device/credentials/{owner}/openai_subscription` while it answers the owner's `program.login`, each through
     the hub's application from the request to the last byte: every call stores the next version of the record, and the
-    decision after its commit (`occasions.credential_stored`) ends the open block of the family's own key that was made
+    decision right after its answer (`agent_hub.models.pending`, decided in the test at once after the call) ends the
+    open block of the family's own key that was made
     before the call, outside the measure, and decides again for the owner's two live sessions (`placed`) - over the
     session volume and the requests, records and notices of the other cases."""
     writer, device = desk.scene.writer, desk.scene.device

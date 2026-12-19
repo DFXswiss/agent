@@ -2,9 +2,9 @@
 
 With the hub-only merge a person on GitHub holds the role Triage: no push, no merge, no write token. The two writes an
 employee still needs - publishing a signed draft and updating its feature branch - go through the Agent, which checks
-the request here and hands an allowed one to the hub's isolated installation, the only holder of the write
-credential (the single merge executor's installation, ADR-1661 §7). The employee never receives a token, and the
-installation writes only the one ref this check allowed, as a fast-forward to exactly the checked commit.
+the request here and hands an allowed one to the hub, which writes it with its own operation scope of the agent's one
+existing GitHub App installation (`dfx-agent`, ADR-1661 §7). The employee never receives a token, and the hub writes
+only the one ref this check allowed, as a fast-forward to exactly the checked commit.
 
 `check` is deny-by-default and pure. It refuses, in this order, with the first code that applies:
 

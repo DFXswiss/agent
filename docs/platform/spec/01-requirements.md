@@ -1819,6 +1819,11 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Rule (short): Four separate environments: the session (control), the Ubuntu development VM of `workvm_exec` (1 core without a size), short-lived test VMs of `test.run` for every agent test of a private repository, and independent CI; a `workvm_exec` of a test program the hub names is refused and names `test.run`.
   - Status: gebaut
   - Where: [ADR-1594](../adr/1594-agent-tests-run-in-test-vms.md): `agent_hub.sessions.test_rule`, device-state field `test_rule`, `agent_runner.workvm.test_rule`, `WorkVms._test_vm_only`, `images/harness/RULES.md`; switch `tests_in_run_vm` (`src/agent_hub/features.json`)
+- ID: E-91
+  - Ref: [E-91](../KONZEPT.md#e-91)
+  - Rule (short): For the same user, every platform action on agent.dfx.swiss is available alike to a locally connected agent (Claude Code, Codex or another program) and to the hosted orchestrator, with the same capabilities, scope, approvals and results; the connection origin alone never grants or denies one, and personal confirmations and hardware-backed proofs stay required of both alike.
+  - Status: offen
+  - Where: [ADR-1750](../adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) (rule, scope, gaps G1 to G7 in section 4); the gaps in [KONZEPT part D](../KONZEPT.md#d-offen)
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 

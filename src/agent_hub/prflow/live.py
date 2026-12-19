@@ -38,11 +38,12 @@ guard's lifecycle (`agent_cli.pr_lifecycle`), the hub's derived class of a pull 
 the merge and approval gates of older runners - so a pending or failed explanation would hold a pull request or send it
 back to draft. `state_of` is the state each explanation is to carry once that holds no more; it is not posted yet.
 
-The hub has exactly one GitHub App credential for its writes: the merge App installation of the merge executor
-(ADR-1316 decision D-1, the owner's decision; ADR-1660 section 7), which #1682 brings as `HubConfig.merge_app`
-(`AGENT_HUB_MERGE_APP_ID`, `AGENT_HUB_MERGE_APP_INSTALLATION_ID`, `AGENT_HUB_MERGE_APP_KEY`). `GitHubWriter`'s one
-authenticated call (`Call`) is built from that same installation once #1682 is on `develop`; this module adds no
-configuration key, environment variable or secret of its own and never a second credential. Until then the writer is
+All GitHub functions of the agent run under one existing GitHub App, the DFX Agent App `dfx-agent` (the owner's
+decision of 2026-12-19, which supersedes a separate merge App), each with its own least-privilege operation scope; no
+new App or installation and no copied key. `GitHubWriter`'s one authenticated call (`Call`) is handed to it by the
+hub's start from that App's existing installation, scoped to the writes of this module (commit statuses, Ready and
+draft, the dispatch, re-run and cancel of the light workflows); this module adds no configuration key, environment
+variable or secret of its own and never a second credential. Until the hub's start hands it that call the writer is
 `Unconfigured`: the job reads nothing and writes nothing, and every recorded intent stays as it is. `GitHubWriter`
 never holds a token itself, and no token reaches a device, a session or a work VM. A merge is never written here: a
 `merge_request` goes to the single merge executor (`handoff`, ADR-1660).
@@ -144,15 +145,15 @@ class Write:
 
 class Writer(Protocol):
     def available(self) -> bool:
-        """The writer holds the hub's merge App installation (module docstring)."""
+        """The writer holds the call of the agent's one GitHub App installation (module docstring)."""
 
     def write(self, write: Write) -> None:
         """Carry the write out; `WriteRefused` with a code when it cannot."""
 
 
 class Unconfigured:
-    """The writer until the hub builds its call from the merge App installation of #1682 (module docstring): never
-    available."""
+    """The writer until the hub's start hands it the call of the agent's one GitHub App installation (module
+    docstring): never available."""
 
     def available(self) -> bool:
         return False
@@ -162,13 +163,12 @@ class Unconfigured:
 
 
 WRITER: list[Writer] = [Unconfigured()]
-"""The writer of the passes: `Unconfigured` until the hub's start sets a `GitHubWriter` over the merge App installation
-(`HubConfig.merge_app` of #1682, module docstring); no other credential is ever set here."""
+"""The writer of the passes: `Unconfigured` until the hub's start sets a `GitHubWriter` over the call of the agent's one
+GitHub App installation (`dfx-agent`, module docstring); no other credential is ever set here."""
 
 Call = Callable[[str, str, Mapping[str, Any] | None], tuple[int, Any]]
-"""One authenticated call of the hub's merge App installation (`HubConfig.merge_app` of #1682, the hub's only GitHub
-App credential for writes): method, path below `https://api.github.com`, JSON body; the status and the parsed
-answer."""
+"""One authenticated call of the agent's one GitHub App installation (`dfx-agent`, scoped to this module's writes):
+method, path below `https://api.github.com`, JSON body; the status and the parsed answer."""
 
 
 def state_of(explanation: str) -> str:
@@ -191,7 +191,7 @@ _PER_PAGE = 100
 
 
 class GitHubWriter:
-    """The writer over the hub's merge App installation (module docstring). `light` names the light workflow files of
+    """The writer over the agent's App installation (module docstring). `light` names the light workflow files of
     each repository (`owner/name` in lower case) that a dispatch starts with the inputs `head` and `pr`, as the CI gate
     of ADR-902 dispatches them, and the only runs a re-run starts again; a repository it does not name refuses both
     (`no_light_workflows`). A cancellation, re-run or dispatch of several runs or workflows goes on over all of them

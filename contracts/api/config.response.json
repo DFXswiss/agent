@@ -285,7 +285,7 @@
         },
         "hub_pr_live": {
           "type": "boolean",
-          "description": "ADR-1661 step 5: the job prflow.live carries out the recorded GitHub writes of the orchestration through the hub's own write installation, which does nothing until the hub holds it; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+          "description": "ADR-1661 step 5: the job prflow.live carries out the recorded GitHub writes of the orchestration over a scoped call of the agent's one existing GitHub App installation (dfx-agent), and writes nothing until the hub's start hands it that call; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         },
         "merge_criteria_hub": {
           "type": "boolean",
