@@ -17,6 +17,11 @@
 //   shows its state in words, size (vCPU / RAM / disk), actual CPU and memory, uptime, organization and workgroup,
 //   its sessions or, for a work VM, its session.
 //
+// A device whose runner the hub judged below the minimum runner version (KONZEPT E-89, ADR-1299, `runner_version`) is
+// marked "Outdated" ("Veraltet") beside its presence on every page, with its running and its minimum version, or
+// "unknown" where its runner reported none of the form - also while it is online; the hub gives it no new work. The
+// page of one device names the runner version of every device. The client compares no numbers: the state is the hub's.
+//
 // Device monitoring judges the physical host only (08-monitoring.md section 1.2): what these pages say about a device -
 // its figures, notice, bars, "needs attention", order and filters - comes from its host. A VM's memory light and alarms
 // and a VM set aside are VM monitoring: they show only on the page of one device, in the VM's group and line (the
@@ -69,6 +74,7 @@ import {
   type Retired,
   retireDevice,
   retireReasonValid,
+  runnerOutdated,
   type VmGroupEntry,
 } from '../../../core/platform/fleet';
 import { selectKnownNames } from '../../../core/platform/fleet-names';
@@ -387,8 +393,57 @@ function HostValue(props: {
 
 const DEVICE_STATES: readonly string[] = ['pending_certification', 'active', 'decertified'];
 
+/** KONZEPT E-89: "Outdated" for a device whose runner the hub judged below the minimum runner version, with the
+ *  running and the minimum version in words ("unknown" for a runner that reported none of the form), read together by
+ *  a screen reader; nothing for any other device. */
+function RunnerOutdated({ device }: { readonly device: FleetDevice }) {
+  const { t } = useI18n();
+  const below = runnerOutdated(device);
+  if (below === null) return null;
+  return (
+    <span
+      className="flex min-w-0 flex-wrap items-center gap-x-2"
+      data-testid="platform-fleet.device.outdated"
+      data-running={String(below.running ?? '')}
+      data-expected={String(below.expected)}
+    >
+      <StateLabel
+        label={t('platform-fleet.runner.outdated')}
+        tone="bad"
+        code={below.state}
+        testId="platform-fleet.device.outdated.state"
+      />
+      <span className="min-w-0 text-sm text-gray-700 [overflow-wrap:anywhere]">
+        {below.running === null
+          ? t('platform-fleet.runner.outdated.unknown', { expected: String(below.expected) })
+          : t('platform-fleet.runner.outdated.detail', {
+              running: String(below.running),
+              expected: String(below.expected),
+            })}
+      </span>
+    </span>
+  );
+}
+
+/** The runner version of a device in words (the page of one device): the running and the minimum version as the hub
+ *  judged them, "unknown" for a runner that reported none of the form, "not known" when the hub sent none. */
+function RunnerVersion({ device }: { readonly device: FleetDevice }) {
+  const { t } = useI18n();
+  const found = device.runner_version;
+  if (found === null) return <>{t('platform-fleet.runner.version.not-reported')}</>;
+  const expected = String(found.expected);
+  return (
+    <>
+      {found.running === null
+        ? t('platform-fleet.runner.version.unknown', { expected })
+        : t('platform-fleet.runner.version.value', { running: String(found.running), expected })}
+    </>
+  );
+}
+
 /** The state of a device in words: online or offline, paused for new sessions (beside its presence: a paused device
- *  still runs what it has), and – unless it is active – its certification state. */
+ *  still runs what it has), outdated (its runner is below the minimum runner version) and – unless it is active – its
+ *  certification state. */
 function DeviceState({ device }: { readonly device: FleetDevice }) {
   const { t } = useI18n();
   return (
@@ -401,6 +456,7 @@ function DeviceState({ device }: { readonly device: FleetDevice }) {
       {device.pause !== null && (
         <StateLabel label={t('platform-fleet.paused')} tone="warn" testId="platform-fleet.device.paused" />
       )}
+      <RunnerOutdated device={device} />
       {device.state !== 'active' && (
         <StateLabel
           label={t(
@@ -484,6 +540,7 @@ const deviceAttributes = (item: DeviceItem) => ({
   'data-kind': item.device.kind,
   'data-online': String(item.device.online),
   'data-paused': String(item.device.pause !== null),
+  'data-outdated': String(runnerOutdated(item.device) !== null),
 });
 
 /** The devices of the overview with their shown names: computed over every listed device, so the same device reads the
@@ -811,6 +868,7 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
             {item.device.pause !== null && (
               <StateLabel label={t('platform-fleet.paused')} tone="warn" testId="platform-fleet.device.paused" />
             )}
+            <RunnerOutdated device={item.device} />
             {item.device.state !== 'active' && (
               <StateLabel
                 label={t(
@@ -1841,6 +1899,9 @@ function DeviceDetail({
             )}
             <Metric label={t('platform-fleet.version')} testId="platform-fleet.device.version">
               {device.agent_version}
+            </Metric>
+            <Metric label={t('platform-fleet.runner.version')} testId="platform-fleet.device.runner-version">
+              <RunnerVersion device={device} />
             </Metric>
             <Metric label={t('monitoring.uptime')} testId="platform-fleet.device.uptime">
               <HostValue device={device} shown={latest?.uptime_seconds != null}>

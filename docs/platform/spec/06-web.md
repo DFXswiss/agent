@@ -3878,6 +3878,9 @@ all still shown, in these places:
   The select "State" of the filter card shows only the listed devices online, limited or offline, without a number.
   The figure active sessions is the hub's `summary.active_sessions`, with `summary.active_vms` below it as "n active VMs" (agent VMs with a session and running work VMs, which run no session of their own).
   Beside online or offline a row says "Paused" for a device with a `pause`.
+  Beside them a row says "Outdated" / "Veraltet" in red for a device whose `runner_version` the hub judged `below_minimum_version` (KONZEPT E-89, ADR-1299), also while it is online, followed by the running and the minimum version: "Runner 4, minimum version 5 – gets no new work" / "Runner 4, Mindestversion 5 – bekommt keine neuen Aufträge".
+  A runner that reported no valid version reads "Runner version unknown, minimum version 5 – gets no new work" / "Runner-Version unbekannt, Mindestversion 5 – bekommt keine neuen Aufträge".
+  The page compares no numbers: the state is the hub's, and a device whose `runner_version` is missing (an older hub) or malformed shows no badge.
   Each row also shows its active work, the hub's `active` as "n sessions" and "n active VMs", and a dash where the hub sent none.
   A row of the full list names its VMs as the hub counts them per group (`group_counts`), the groups that hold any in words, for example "1 agent VM · 4 reserve VMs · 2 stopped", and "No VMs" while none does.
   No page adds the groups of a device up (rule E-58): the hub sends no total of VMs per device, so there is no column, order or figure of it.
@@ -3916,7 +3919,7 @@ all still shown, in these places:
   hub's order, the newest enrolment first (the default, "newest first"), with a search by name, the further orders
   "needs attention first", name, highest CPU use, highest memory use and highest disk use, and the filters state (visible),
   kind and "needs attention" (behind "More filters").
-  A device needs attention only for its host: offline, a certification state other than active, unreachable, or the capacity-low badge; a VM set aside or a VM's memory alarm does not make its device need attention (`08-monitoring.md` §1.2).
+  A device needs attention only for its host: offline, a certification state other than active, unreachable, the capacity-low badge, or "Outdated" (its runner below the minimum runner version); a VM set aside or a VM's memory alarm does not make its device need attention (`08-monitoring.md` §1.2).
   The rows of the full list follow the landing page: no guest memory alarm, no VM attention and no warning tone for set-aside VMs.
   The sentence of the landing page that names the source of the rows stands above the list as well.
   The search also finds the hardware name and the ID of a device (pasted from its copy control); the order "most active sessions" follows the hub's `active`, and the filter state also offers "Paused".
@@ -3931,6 +3934,7 @@ all still shown, in these places:
   A group that opens for a VM's attention is the drill-down of VM monitoring: it changes neither the device's values nor its badge.
   This page is the place of the platform overview where a VM's memory alarm and a set-aside VM are shown as such: in the group, in the VM's line with its light, and in the note of a set-aside VM.
   Its values also show its active work, the number of all its VMs (without the groups, which its disclosures count), the runner's hardware name ("Hardware") for a device named by its label, and for a paused device since when and the reason the operator wrote (never the operator's ID).
+  They also show the "Runner version" of every device as the hub judged it: "Runs 6, minimum version 5", "Unknown (the runner reported no valid version), minimum version 5", or "Not known (the hub sent no runner version)" for a missing or malformed `runner_version`; the badge "Outdated" stands beside its states as on the landing page.
   The values are those of the host (`08-monitoring.md` §1.2), and a sentence above them says so: values of the physical host, measured by its runner, while the VMs below have their own.
   Beside CPU, memory and disk they show the macOS memory pressure and the host's swap as "Not measured", since no runner reports them; never a value of a VM in their place.
   The free disk of the VM volume (`capacity.disk_free_mib`) stands only while the sample names no disk, so the volume shows once (§12.3b), as on the device card.

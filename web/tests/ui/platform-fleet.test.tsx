@@ -2292,3 +2292,160 @@ describe('platform overview: device monitoring judges the physical host only (08
     );
   });
 });
+
+describe('platform overview: the minimum runner version (KONZEPT E-89, ADR-1299)', () => {
+  // every device online: "Outdated" stands beside the presence, never instead of it
+  const EQUAL = DEVICE;
+  const GREATER = OTHER_DEVICE;
+  const LOWER = '01930014-0000-7000-8000-000000000016';
+  const UNKNOWN = '01930014-0000-7000-8000-000000000017';
+  const OLDER_HUB = '01930014-0000-7000-8000-000000000018';
+  const MALFORMED = '01930014-0000-7000-8000-000000000019';
+
+  /** The hub's judgement of each device (the client compares no numbers): equal to, above and below the minimum, a
+   *  runner that reported no valid version (unknown, below), a hub that sent none and a malformed value. */
+  function versions(w: OrgWorld) {
+    return fleetBody(w, {
+      devices: [
+        deviceJson({ name_hint: 'Mac mini M4', runner_version: { state: 'ok', running: 5, expected: 5 } }),
+        deviceJson({
+          device_id: GREATER,
+          name_hint: 'Mac mini M5',
+          runner_version: { state: 'ok', running: 6, expected: 5 },
+        }),
+        deviceJson({
+          device_id: LOWER,
+          name_hint: 'Mac mini M6',
+          runner_version: { state: 'below_minimum_version', running: 4, expected: 5 },
+        }),
+        deviceJson({
+          device_id: UNKNOWN,
+          name_hint: 'Mac Studio M4',
+          runner_version: { state: 'below_minimum_version', running: null, expected: 5 },
+        }),
+        deviceJson({ device_id: OLDER_HUB, name_hint: 'Mac Studio M5' }),
+        deviceJson({
+          device_id: MALFORMED,
+          name_hint: 'Mac Studio M6',
+          runner_version: { state: 'unknown', running: 4, expected: 5 },
+        }),
+      ],
+      vms: [],
+      summary: { devices: 6, online: 6, paused: 0, vms: 0, memory_alarms: 0, active_vms: 0, active_sessions: 0 },
+    });
+  }
+
+  const row = (device: string) => devices().find((item) => item.dataset.device === device)!;
+  const outdated = (device: string) => within(row(device)).queryByTestId('platform-fleet.device.outdated');
+
+  it('marks every device below the minimum "Outdated" with its running and minimum version, also while online', async () => {
+    for (const path of ['/platform/fleet', '/platform/fleet/all']) {
+      const w = await adminWorld();
+      w.client.on(GET, () => versions(w));
+      mount(w, at, path);
+      await waitFor(() => expect(devices()).toHaveLength(6));
+      // lower: the badge in words with both versions, read together, beside "Online"
+      const lower = outdated(LOWER)!;
+      expect(lower).toHaveTextContent(/^OutdatedRunner 4, minimum version 5 – gets no new work$/);
+      expect(lower).toHaveAttribute('data-running', '4');
+      expect(lower).toHaveAttribute('data-expected', '5');
+      const state = within(lower).getByTestId('platform-fleet.device.outdated.state');
+      expect(state).toHaveAttribute('data-tone', 'bad');
+      expect(state).toHaveAttribute('data-state', 'below_minimum_version');
+      expect(within(row(LOWER)).getByTestId('platform-fleet.device.online')).toHaveTextContent(/^Online$/);
+      expect(row(LOWER)).toHaveAttribute('data-outdated', 'true');
+      // a runner that reported no valid version: unknown, outdated, while online
+      expect(outdated(UNKNOWN)).toHaveTextContent(
+        /^OutdatedRunner version unknown, minimum version 5 – gets no new work$/,
+      );
+      expect(outdated(UNKNOWN)).toHaveAttribute('data-running', '');
+      expect(within(row(UNKNOWN)).getByTestId('platform-fleet.device.online')).toHaveTextContent(/^Online$/);
+      // equal and greater meet the minimum; a hub that sent none and a malformed value make no judgement here
+      for (const device of [EQUAL, GREATER, OLDER_HUB, MALFORMED]) {
+        expect(outdated(device)).toBeNull();
+        expect(row(device)).toHaveAttribute('data-outdated', 'false');
+      }
+      cleanup();
+    }
+  });
+
+  it('puts an outdated device among those that need attention and orders it first by its state', async () => {
+    const w = await adminWorld();
+    w.client.on(GET, () => versions(w));
+    mount(w, at, '/platform/fleet/all');
+    await waitFor(() => expect(devices()).toHaveLength(6));
+    fireEvent.change(screen.getByTestId('platform-fleet.all.sort'), { target: { value: 'state' } });
+    expect(
+      devices()
+        .map((item) => item.dataset.device)
+        .slice(0, 2),
+    ).toEqual([LOWER, UNKNOWN]);
+  });
+
+  it('names the runner version on the page of every device', async () => {
+    const cases: readonly (readonly [string, RegExp])[] = [
+      [EQUAL, /^Runner versionRuns 5, minimum version 5$/],
+      [GREATER, /^Runner versionRuns 6, minimum version 5$/],
+      [LOWER, /^Runner versionRuns 4, minimum version 5$/],
+      [UNKNOWN, /^Runner versionUnknown \(the runner reported no valid version\), minimum version 5$/],
+      [OLDER_HUB, /^Runner versionNot known \(the hub sent no runner version\)$/],
+      [MALFORMED, /^Runner versionNot known \(the hub sent no runner version\)$/],
+    ];
+    for (const [device, shown] of cases) {
+      const w = await adminWorld();
+      w.client.on(GET, () => versions(w));
+      mount(w, at, `/platform/fleet/${device}`);
+      await screen.findByTestId('platform-fleet.device.title');
+      // an outdated device needs attention: its values open by themselves
+      if (device === LOWER || device === UNKNOWN) {
+        expect(valuesToggle()).toHaveAttribute('aria-expanded', 'true');
+        expect(screen.getByTestId('platform-fleet.device.outdated')).toBeVisible();
+      }
+      openDeviceValues();
+      expect(screen.getByTestId('platform-fleet.device.runner-version')).toHaveTextContent(shown);
+      cleanup();
+    }
+  });
+
+  it('speaks German: "Veraltet" with both versions, and the runner version on the page of the device', async () => {
+    const w = await adminWorld();
+    w.client.on(GET, () => versions(w));
+    mount(w, at, '/platform/fleet', {}, 'de');
+    await waitFor(() => expect(devices()).toHaveLength(6));
+    expect(outdated(LOWER)).toHaveTextContent(/^VeraltetRunner 4, Mindestversion 5 – bekommt keine neuen Aufträge$/);
+    expect(outdated(UNKNOWN)).toHaveTextContent(
+      /^VeraltetRunner-Version unbekannt, Mindestversion 5 – bekommt keine neuen Aufträge$/,
+    );
+    cleanup();
+    const page = await adminWorld();
+    page.client.on(GET, () => versions(page));
+    mount(page, at, `/platform/fleet/${UNKNOWN}`, {}, 'de');
+    await screen.findByTestId('platform-fleet.device.title');
+    openDeviceValues();
+    expect(screen.getByTestId('platform-fleet.device.runner-version')).toHaveTextContent(
+      /^Runner-VersionUnbekannt \(der Runner hat keine gültige Version gemeldet\), Mindestversion 5$/,
+    );
+  });
+
+  it('follows the hub: a device whose runner was updated is no longer outdated with the next read', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const w = await adminWorld();
+    let current = { state: 'below_minimum_version', running: 4, expected: 5 };
+    w.client.on(GET, () =>
+      fleetBody(w, {
+        devices: [deviceJson({ runner_version: current })],
+        vms: [],
+        summary: { devices: 1, online: 1, paused: 0, vms: 0, memory_alarms: 0, active_vms: 0, active_sessions: 0 },
+      }),
+    );
+    mount(w, at, '/platform/fleet');
+    await waitFor(() => expect(outdated(DEVICE)).not.toBeNull());
+    // the runner reconnected with the version of the release: the hub judges it again, the badge goes
+    current = { state: 'ok', running: 5, expected: 5 };
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(POLL_MS);
+    });
+    await waitFor(() => expect(outdated(DEVICE)).toBeNull());
+    expect(row(DEVICE)).toHaveAttribute('data-outdated', 'false');
+  });
+});
