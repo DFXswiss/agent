@@ -102,9 +102,8 @@ CARGO_RE = re.compile(r"(?<![\w-])cargo(?![\w-])")
 CARGO_BUILD_RE = re.compile(r"(?<![\w-])(?:build|install|b)(?![\w-])")
 """A cargo build of one command (`cargo_build`): the word `cargo` (`CARGO_RE`) and, anywhere after it, the word
 `build`, `install` or `b` - fail closed, so global options before the subcommand (`cargo -q build`, `cargo --color never
-build`, `cargo +nightly b`) count as well (Review 1 of #1771); such a command needs `--locked` or `--frozen`
-(`LOCKED_RE`)."""
-LOCKED_RE = re.compile(r"(?:^|\s)--(?:locked|frozen)(?:\s|$)")
+build`, `cargo +nightly b`) count as well (Review 1 of #1771); such a command needs `--locked` or `--frozen` as a word
+of its own (`LOCKED_WORDS`)."""
 LOCKED_WORDS = frozenset({"--locked", "--frozen"})
 COMMAND_RE = re.compile(
     r"""(?:[^;&|\n'"\\# \t\r\f\v]|[ \t\r\f\v]|\\[\s\S]|'[^']*'|"(?:[^"\\]|\\[\s\S])*"|(?<=[^ \t\r\f\v\n;&|])#)*"""
@@ -490,21 +489,24 @@ def _check_cargo(texts: list[str]) -> None:
     (`cargo_unlocked`), fail closed (Reviews 1 of #1771 at 9d5963cf and 838ba3ea): a text is split into commands
     outside quotes, a comment dropped (`shell_commands`); a command's words are read as the shell reads them
     (`shell_words`), and of a command that runs a shell with a `c` option every later word is checked as a text of its
-    own (`shell_parts`), so a `--locked` after a script counts for nothing. A command whose quotes do not close is a
-    syntax error that runs nothing; it is checked by `LOCKED_RE` as it is."""
+    own (`shell_parts`), so a `--locked` after a script counts for nothing. A cargo build whose words cannot be read -
+    quotes that do not close for POSIX, or bash's `$'...'`, where `\\'` is a quote - is refused (Review 1 at 69a90092:
+    another shell may read its quotes otherwise, so its `--locked` is no proof)."""
     pending = list(texts)
     while pending:
         for command in shell_commands(pending.pop()):
             if not cargo_build(command):
                 continue
+            if "$'" in command:  # bash's `$'...'` reads `\'` as a quote: its words cannot be read as POSIX reads them
+                raise Refused(CARGO_UNLOCKED)
             try:
-                words: list[str] | None = shell_words(command)
-            except ValueError:
-                words = None
-            parts = shell_parts(words) if words is not None else None
+                words = shell_words(command)
+            except ValueError:  # words that cannot be read: their `--locked` cannot be trusted either
+                raise Refused(CARGO_UNLOCKED) from None
+            parts = shell_parts(words)
             if parts is not None:
                 pending.extend(parts)
-            elif not (LOCKED_WORDS.intersection(words) if words is not None else LOCKED_RE.search(command)):
+            elif not LOCKED_WORDS.intersection(words):
                 raise Refused(CARGO_UNLOCKED)
 
 
@@ -564,12 +566,17 @@ def _unquoted(part: re.Match[str]) -> str:
 
 
 def shell_parts(words: list[str]) -> list[str] | None:
-    """The texts to check of a command that runs a shell of `SHELLS` with a `c` option (`-c`, `-ec`, ...): the words
-    before the first word naming a shell (by any path, after `env`, `exec`, `nohup`, `busybox` or any other word) as one
-    text, and every word after the first `c` option word after it, each as a text of its own - whichever of them the
+    """The texts to check of a command that runs a shell of `SHELLS` with a `c` option (`-c`, `-ec`, ...): every word
+    before that option word as one text, and every word after it, each as a text of its own - whichever of them the
     shell runs as its script, its cargo builds must be locked within it (fail closed: `-c` takes no argument, so `--`,
-    `-e` or `-o pipefail` may come before the script). None for any other command."""
-    shell = next((index for index, word in enumerate(words) if word.rsplit("/", 1)[-1] in SHELLS), None)
+    `-e` or `-o pipefail` may come before the script). The shell is the first word naming one (by any path, after `env`,
+    `exec`, `nohup`, `busybox` or any other word), never an assignment (a word with `=`); the option is the first word
+    after it that starts with one `-` and holds a `c`. Since everything before the option is checked as well, a word
+    taken for a shell or an option that is none (`--manifest-path /x/sh`, `-pcore`) hides nothing (Review 1 at
+    69a90092). None for any other command."""
+    shell = next(
+        (index for index, word in enumerate(words) if "=" not in word and word.rsplit("/", 1)[-1] in SHELLS), None
+    )
     if shell is None:
         return None
     option = next(
@@ -582,7 +589,7 @@ def shell_parts(words: list[str]) -> list[str] | None:
     )
     if option is None:
         return None
-    return ([" ".join(words[:shell])] if shell else []) + words[option + 1 :]
+    return [" ".join(words[:option]), *words[option + 1 :]]
 
 
 def cargo_build(command: str) -> bool:

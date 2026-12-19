@@ -764,6 +764,18 @@ def test_the_fields_of_a_mount_spec() -> None:
         f"FROM rust{PIN}\nRUN sh -c 'echo; cargo build' --locked\n",  # a separator inside the script's quotes
         f'FROM rust{PIN}\nRUN cargo build "x --locked y"\n',  # one argument, not the flag
         f'FROM rust{PIN}\nRUN ["cargo","build","x --locked"]\n',
+        # Review 1 of #1771 at 69a90092: a word taken for a shell or a `c` option that is none hides nothing
+        f"FROM rust{PIN}\nRUN X=/a/sh cargo build -pcore\n",
+        f"FROM rust{PIN}\nRUN SHELL=/bin/sh cargo +nightly build -Zbuild-std=core,alloc\n",
+        f'FROM rust{PIN}\nRUN ["env","X=/a/sh","cargo","build","-pcore"]\n',
+        f"FROM rust{PIN}\nRUN /tools/sh cargo build -pcore\n",  # between a word taken for a shell and its option
+        f'FROM rust{PIN}\nRUN ["/tools/sh","cargo","build","-pcore"]\n',
+        f'FROM rust{PIN}\nRUN cargo build --target-dir "a --locked\n',  # quotes that do not close
+        # ... and bash's `$'...'` reads `\'` as a quote, so these words cannot be read and their `--locked` is no proof
+        f"FROM rust{PIN}\n" + r"RUN cargo build --target-dir $'a\' --locked '" + "\n",
+        f"FROM rust{PIN}\n" + r"""RUN bash -c "cargo build --target-dir \$'a\\' --locked '" """ + "\n",
+        f"FROM rust{PIN}\n" + r"""RUN ["bash","-c","cargo build --target-dir $'a\\' --locked '"]""" + "\n",
+        f"FROM rust{PIN}\n" + r"RUN cargo build $'a\' --locked 'b'" + "\n",  # quotes that close for POSIX
     ],
 )
 def test_an_unlocked_cargo_build_of_the_exec_form_is_refused(text: str) -> None:
@@ -782,9 +794,10 @@ def test_a_locked_cargo_build_of_the_exec_form_passes() -> None:
         "sh -c 'cargo build --locked # a comment; with a separator'",
     ):
         external.check_dockerfile(f"FROM rust{PIN}\nRUN {command}\n".encode())
-    assert external.shell_parts(["/usr/bin/dash", "-x", "-c", "s", "a"]) == ["s", "a"]
-    assert external.shell_parts(["env", "A=1", "sh", "-ec", "--", "s"]) == ["env A=1", "--", "s"]
-    assert external.shell_parts(["sh", "-c"]) == []
+    assert external.shell_parts(["/usr/bin/dash", "-x", "-c", "s", "a"]) == ["/usr/bin/dash -x", "s", "a"]
+    assert external.shell_parts(["env", "A=1", "sh", "-ec", "--", "s"]) == ["env A=1 sh", "--", "s"]
+    assert external.shell_parts(["sh", "-c"]) == ["sh"]
+    assert external.shell_parts(["X=/a/sh", "cargo", "build", "-pcore"]) is None  # an assignment names no shell
     assert external.shell_parts(["sh", "--login", "s"]) is None
     assert external.shell_parts(["cargo", "-c", "s"]) is None
     assert external.shell_commands("a 'b;c' && d|e;f&g\nh # i; j\nk") == ["a 'b;c' ", " d", "e", "f", "g", "h ", "k"]
@@ -883,6 +896,24 @@ def test_json_nested_too_deep_is_refused_or_passes_but_never_raises(form: str, d
     else:
         with pytest.raises(Refused, match=external.CONF_INVALID):
             external.check_dockerfile(text.encode())
+
+
+@pytest.mark.parametrize(
+    "run",
+    [
+        "cargo build --locked --release && strip target/release/server",
+        "--mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/src/target \\\n"
+        "    cargo build --locked --release -p server && cp target/release/server /out/",
+        "set -eux; \\\n    apt-get update; \\\n    cargo build --locked --release",
+        "bash -o pipefail -c 'cargo build --locked 2>&1 | tee build.log'",
+        "cargo install --locked --root /usr/local server",
+        '["cargo", "build", "--locked", "--release"]',
+        "sh -ec 'cargo fetch --locked; cargo build --frozen --release'",
+    ],
+)
+def test_honest_recipes_pass(run: str) -> None:
+    """Locked cargo builds as recipes write them pass every check of the cargo rule."""
+    external.check_dockerfile(f"FROM rust{PIN}\nRUN {run}\n".encode())
 
 
 def test_a_cargo_command_without_a_build_passes() -> None:
