@@ -33,10 +33,12 @@ same signature - is answered right after step 2 with the request's stored state,
 ordered with its one merge request, void): `200`, no second count, never `key_used`, no new gesture.
 
 A request whose facts moved (`not_open`, `stale_*`) or that expired becomes `void` in its own commit before the
-refusal, keeps its approvals (E-66) and never counts again; the next proposal is a new text with a new nonce. The
-second approval with a distinct fingerprint creates, in the same transaction, the one merge request of ADR-1660 for
-exactly the text's pull request, base `main` and head (`merging.requests`, origin `release`, the approving person
-and grant, linked as `merge_request_id`), and the request is `ordered`. Every write is one `pr.release_approval` audit
+refusal, keeps its approvals (E-66) and never counts again; the next proposal is a new text with a new nonce. A stored
+approval counts only while its key is still allowlisted and its approval passkey still active (`_counts`, at every
+count); the approval that makes two distinct counting fingerprints creates, in the same transaction, the one merge
+request of ADR-1660 for exactly the text's pull request, base `main` and head (`merging.requests`, origin `release`,
+the approving person and grant, linked as `merge_request_id`), and the request is `ordered`; with fewer it stays
+`open` and another allowlisted key may approve. Every write is one `pr.release_approval` audit
 row with no text, signature or key.
 
 `GET /v1/workgroups/{wg}/release-approvals?repo=&number=` (`wg:read`): the newest `SHOWN` requests of that pull request
@@ -76,9 +78,11 @@ _COLUMNS = "id, request_id, org_id, wg_id, number, state, reason, merge_request_
 _BY_TEXT = f"SELECT {_COLUMNS} FROM hub.release_request WHERE wg_id = %s AND request_id = %s FOR UPDATE"
 """The request of a text in a workgroup, locked (a module constant, so the row-lock scan sees the table it locks)."""
 _APPROVALS = (
-    "SELECT release_id, fingerprint, person_id, at, signature FROM hub.release_approval WHERE release_id = ANY(%s)"
-    " ORDER BY at, id"
+    "SELECT a.release_id, a.fingerprint, a.person_id, a.at, a.signature, p.credential_id IS NOT NULL"
+    " FROM hub.release_approval a LEFT JOIN hub.approval_passkey p ON p.credential_id = a.credential_id"
+    " AND p.user_id = a.person_id AND p.retired_at IS NULL WHERE a.release_id = ANY(%s) ORDER BY a.at, a.id"
 )
+"""The stored approvals of requests, each with whether its approval passkey is still active."""
 _LIST = (
     f"SELECT {_COLUMNS} FROM hub.release_request WHERE wg_id = %s AND number = %s"
     " ORDER BY created_at DESC, id DESC LIMIT %s"
@@ -133,21 +137,31 @@ def _merge_views(connection: Connection, ids: list[UUID]) -> dict[UUID, dict[str
     return {cast(UUID, row[0]): requests.view(row) for row in rows}
 
 
+def _counts(fingerprint: str, active: bool) -> bool:
+    """A stored approval counts only while its key is still allowlisted (`gate.allowlisted`, the trust in memory) and
+    its approval passkey is still active (ADR-1821 section 4): a key withdrawn or retired since never counts again."""
+    return bool(active) and gate.allowlisted(fingerprint)
+
+
 def _views(connection: Connection, rows: list[tuple[Any, ...]]) -> list[dict[str, Any]]:
     """The answer form of requests (`api/objects.json#/$defs/release_request`), with their approvals and merge
     requests (two more indexed statements for any number of requests)."""
     if not rows:
         return []
     found: dict[UUID, list[dict[str, Any]]] = {cast(UUID, row[0]): [] for row in rows}
-    for release, fingerprint, person, at, _signature in connection.execute(_APPROVALS, (list(found),)).fetchall():
+    counting: dict[UUID, int] = dict.fromkeys(found, 0)
+    for release, fingerprint, person, at, _signature, active in connection.execute(
+        _APPROVALS, (list(found),)
+    ).fetchall():
         found[release].append({"fingerprint": fingerprint, "person_id": str(person), "at": format_time(at)})
+        counting[release] += int(_counts(fingerprint, active))
     merges = _merge_views(connection, [row[7] for row in rows if row[7] is not None])
     return [
         {
             "request_id": row[1],
             "pull": int(row[4]),
             "approvals": found[row[0]],
-            "count": len(found[row[0]]),
+            "count": counting[row[0]],
             "state": row[5],
             "merge_request": None if row[7] is None else merges.get(row[7]),
         }
@@ -172,7 +186,7 @@ def _void(connection: Connection, row: tuple[Any, ...], reason: str, *, user: UU
         (reason, now, row[0]),
     ).fetchone()
     if done is not None:
-        count = len(connection.execute(_APPROVALS, ([row[0]],)).fetchall())
+        count = sum(_counts(item[1], item[5]) for item in connection.execute(_APPROVALS, ([row[0]],)).fetchall())
         _audit(connection, done, "void", user=user, now=now, count=count)
 
 
@@ -334,9 +348,10 @@ def approve(
             now,
         ),
     )
-    count = len(given) + 1
+    counting = {item[1] for item in given if _counts(item[1], item[5])} | {fingerprint}
+    count = len(counting)
     _audit(connection, row, "approved", user=user, now=now, count=count)
-    if len({item[1] for item in given} | {fingerprint}) >= gate.REQUIRED:
+    if count >= gate.REQUIRED:  # else the request stays open (1/2): another allowlisted key may still approve
         row = _order(connection, row, release, grant=grant, user=user, now=now)
         _audit(connection, row, "ordered", user=user, now=now, count=count)
     return _views(connection, [row])[0], None

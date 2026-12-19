@@ -11580,7 +11580,7 @@
       "additionalProperties": false
     },
     "release_approval_request": {
-      "description": "One release text of DFXswiss/agent on the release pull request staging -> main and its approvals (ADR-1821 sections 3 to 6): request_id is the lower-case hex SHA-256 of the text, pull its pull request, approvals the verified approvals oldest first (each the key's fingerprint, the person and the time), count their number; state open until the second approval of a distinct key ordered the merge (ordered, with merge_request the ADR-1660 request it created), or void once its facts moved or it expired (never counted again).",
+      "description": "One release text of DFXswiss/agent on the release pull request staging -> main and its approvals (ADR-1821 sections 3 to 6): request_id is the lower-case hex SHA-256 of the text, pull its pull request, approvals the verified approvals oldest first (each the key's fingerprint, the person and the time), count those that still count (the key still allowlisted by the device and its approval passkey still active); state open until the second approval of a distinct key ordered the merge (ordered, with merge_request the ADR-1660 request it created), or void once its facts moved or it expired (never counted again).",
       "type": "object",
       "properties": {
         "request_id": {

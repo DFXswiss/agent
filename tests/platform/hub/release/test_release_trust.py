@@ -283,3 +283,46 @@ def test_the_setting_is_an_absolute_path_and_the_job_reads_it_into_memory(tmp_pa
     trust.install(trust.Trust(UUID(uuid7()), bytes(32), frozenset({"x"})))
     assert jobs.reload_trust(context) == 0  # the hub runs as no root owner here, and the directory is absent
     assert (trust.current(), trust.problem()) == (None, "missing")
+
+
+def _first_then_second(checkpoints: Checkpoints) -> tuple[Any, Device, str, int, str, list[Authenticator]]:
+    writer, device, release = _approver(checkpoints)
+    keys = [enroll(checkpoints, writer.id), enroll(checkpoints, writer.id), enroll(checkpoints, writer.id)]
+    seq, signed = device.propose(release)
+    status, body = approve(checkpoints, writer, device, keys[0], release, seq=seq, proposal_sig=signed)
+    assert (status, body["count"], body["state"]) == (200, 1, "open")
+    return writer, device, release, seq, signed, keys
+
+
+def _merge_count(checkpoints: Checkpoints) -> int:
+    return int(checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.merge_request")[0][0])
+
+
+@pytest.mark.parametrize("change", ["withdrawn", "retired"])
+def test_a_first_approval_that_stopped_counting_orders_nothing_and_another_key_still_can(
+    checkpoints: Checkpoints, change: str
+) -> None:
+    """Review 1 of c7c21008: the second approval counts again every stored approval - a first key withdrawn from the
+    allowlist, or its approval passkey retired, between the two approvals no longer counts: the second approval is
+    stored, nothing is ordered and the request stays open (1/2); its retry answers that state; a further allowlisted
+    key then orders exactly one merge."""
+    writer, device, release, seq, signed, keys = _first_then_second(checkpoints)
+    if change == "withdrawn":
+        withdraw(keys[0])
+    else:
+        checkpoints.outbox.desk.execute(
+            "UPDATE hub.approval_passkey SET retired_at = now() WHERE credential_id = %s", keys[0].credential
+        )
+    signature = keys[1].approve(release)
+    status, body = approve(
+        checkpoints, writer, device, keys[1], release, seq=seq, proposal_sig=signed, signature=signature
+    )
+    assert (status, body["state"], body["count"], body["merge_request"]) == (200, "open", 1, None)
+    assert len(body["approvals"]) == 2  # both stored (E-66), one counts
+    assert _merge_count(checkpoints) == 0
+    retried = approve(checkpoints, writer, device, keys[1], release, seq=seq, proposal_sig=signed, signature=signature)
+    assert retried == (200, body)  # the retry: the stored state, nothing ordered
+    assert _merge_count(checkpoints) == 0
+    status, ordered = approve(checkpoints, writer, device, keys[2], release, seq=seq, proposal_sig=signed)
+    assert (status, ordered["state"], ordered["count"]) == (200, "ordered", 2)
+    assert _merge_count(checkpoints) == 1
