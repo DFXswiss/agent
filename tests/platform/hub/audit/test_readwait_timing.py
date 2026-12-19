@@ -3,8 +3,9 @@ waited for their place in the audit chain (`agent_hub.audit.readwait.chain`, ADR
 holds the global audit lock for less than 100 ms, and every statement of the module answers within 100 ms each, beside
 a long table of reads already chained (`CHAINED`) and a long chain (`ROWS`). Every chain writer waits while a pass
 holds the lock, so the pass's whole transaction is measured, not only its statements; a pass appends at most
-`readwait.BATCH` rows. The reads of the waiting rows go through the partial index `audit_read_wait_open`, which the
-plan checks assert, so their time does not grow with the chained rows, which the table keeps (E-66).
+`readwait.BATCH` rows. The reads of the waiting rows read only those rows by an index (the partial index
+`audit_read_wait_open`, or the unique index of `chained_seq` by `chained_seq IS NULL`, as the planner chooses), which
+the plan checks assert, so their time does not grow with the chained rows, which the table keeps (E-66).
 
 The chain's rows are stand-ins written by SQL as in `tests/platform/hub/audit_api/test_verify_timing.py`; the waiting
 rows are valid `read.me` rows, which a pass appends to the chain after them."""
@@ -22,6 +23,7 @@ from psycopg_pool import ConnectionPool
 
 from agent_hub.audit import readwait
 from agent_hub.audit.chain import AuditRow, append_audits
+from tests.platform.hub import statement_budget
 from tests.platform.hub.audit_api.test_verify_timing import _CHAIN
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
 from tests.platform.hub.quiet import quiet
@@ -36,7 +38,7 @@ CHAINED = 2_000_000
 """Rows of `hub.audit_read_wait` already chained, which every pass must not read."""
 PASSES = 5
 WAITING = PASSES * readwait.BATCH
-"""Rows that wait: `PASSES` full passes."""
+"""Rows that wait: `PASSES` full passes, at least one full batch of `readwait.FOUND_BATCH` ids for `_FOUND`."""
 SEEDED = ("hub.audit", "hub.audit_read_wait")
 
 _HEAD = "SELECT seq, hash FROM hub.audit ORDER BY seq DESC LIMIT 1"
@@ -78,12 +80,19 @@ def _plan(connection: psycopg.Connection[Any], query: str, params: Any = None) -
     return "\n".join(str(row[0]) for row in connection.execute(f"EXPLAIN {query}", params))
 
 
-@pytest.mark.timing
-def test_a_pass_of_the_waiting_reads_holds_the_audit_lock_below_100_ms(
-    hub_pool: Pool, migrated_db: HubDatabase
-) -> None:
-    _seed(hub_pool)
+@pytest.fixture
+def seeded(hub_pool: Pool, migrated_db: HubDatabase) -> Pool:
+    """The scene of the module docstring, seeded before the test's call as marked fixture setup
+    (`tests/platform/hub/statement_budget.py`): its bulk inserts are the test's own SQL, reported with the test."""
+    with statement_budget.fixture_setup("seeded"):
+        _seed(hub_pool)
     quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
+    return hub_pool
+
+
+@pytest.mark.timing
+def test_a_pass_of_the_waiting_reads_holds_the_audit_lock_below_100_ms(seeded: Pool) -> None:
+    hub_pool = seeded
     every = readwait._params(readwait.BATCH, readwait.UNBOUNDED)
     figures: dict[str, float] = {}
     with hub_pool.connection() as connection:
@@ -94,8 +103,11 @@ def test_a_pass_of_the_waiting_reads_holds_the_audit_lock_below_100_ms(
             ("_NEWEST", readwait._NEWEST, None),
             ("_STATUS", readwait._STATUS, None),
         ):
+            # the waiting rows only, never the chained ones: the partial index, or the unique index of `chained_seq`
+            # by `chained_seq IS NULL`, as the planner chooses at this size; never a scan of the table
             plan = _plan(connection, query, params)
-            assert "audit_read_wait_open" in plan, (name, plan)
+            assert "Seq Scan" not in plan, (name, plan)
+            assert "audit_read_wait_open" in plan or "Index Cond: (chained_seq IS NULL)" in plan, (name, plan)
             figures[name] = _slowest(partial(_rows, connection, query, params))
         assert readwait.status(connection)["waiting"] == WAITING
         found = [int(row[0]) for row in connection.execute(readwait._OPEN, every).fetchall()]
@@ -110,7 +122,14 @@ def test_a_pass_of_the_waiting_reads_holds_the_audit_lock_below_100_ms(
         appended.update(done)
     assert readwait.chain(hub_pool) == {}
     figures["one pass of readwait.chain (holds the audit lock)"] = max(passes)
-    figures["_FOUND"] = _slowest(lambda: readwait.chained(hub_pool, found))
+    # the read log asks for its waiting windows' rows `FOUND_BATCH` at a time: one statement of a full batch
+    full = sorted(appended)[: readwait.FOUND_BATCH]
+    assert len(full) == readwait.FOUND_BATCH
+    assert readwait.chained(hub_pool, full) == {ident: appended[ident] for ident in full}
+    with hub_pool.connection() as connection:
+        connection.autocommit = True
+        figures["_FOUND (FOUND_BATCH ids)"] = _slowest(partial(_rows, connection, readwait._FOUND, (full,)))
+    assert set(readwait.chained(hub_pool, found)) == set(found)
     with hub_pool.connection() as connection:
         connection.autocommit = True
         assert readwait.status(connection) == {"waiting": 0, "oldest_at": None}

@@ -8,10 +8,11 @@ already filled in) is stored in `hub.audit_read_wait` in the read's own transact
 leaves. So no read leaves without a committed record, and no read waits for a writer of the chain.
 
 `chain` appends waiting rows to the chain under the audit lock, oldest `id` first, at most `BATCH` per pass, and sets
-each row's `chained_seq` once (the hub never deletes a row of the table, E-66). The read log's sweeper runs a pass every
-`agent_hub.http.readlog.SWEEP_SECONDS` in every hub process; it takes the lock only when a row waits (`_WAITING`, a
-read of the partial index), and a sweep's pass takes it with `pg_try_advisory_xact_lock`, so no request and no regular
-sweep waits for it. The read log's final flush at a stop and a sweep with more waiting windows than the read log's
+each row's `chained_seq` once (the hub never deletes a row of the table, E-66). The read log's sweeper runs
+`chain_all` without `wait` every `agent_hub.http.readlog.SWEEP_SECONDS` in every hub process: pass after pass while the
+lock is free, each taking it only when a row waits (`_WAITING`, a read of the partial index) and then with
+`pg_try_advisory_xact_lock`, so no request and no regular sweep waits for it, and the backlog does not grow while the
+lock is free. The read log's final flush at a stop and a sweep with more waiting windows than the read log's
 bound run `chain_all` with `wait=True` instead: passes that wait for the lock until every row that waited when they
 began is appended (`upto`), so they end also while new reads keep waiting - background work, never a request
 (`agent_hub.http.readlog`). Because the rows are read after the lock is held, two
@@ -50,6 +51,8 @@ LOG = logging.getLogger("agent_hub.readlog")
 Connection = psycopg.Connection[Any]
 BATCH = 200
 """Rows appended per pass at most, so the pass's statements stay short (ADR-1191); the rest follow in the next."""
+FOUND_BATCH = 1000
+"""Ids `chained` asks for per statement (`_FOUND`, by the primary key)."""
 _READ_ACTIONS = sorted(action for action in AUDIT_ACTIONS if action.startswith("read."))
 """The read actions this release knows: the only ones its passes read."""
 _skipped: set[int] = set()
@@ -201,11 +204,14 @@ def chain_all(pool: ConnectionPool[Connection], *, wait: bool, batch: int = BATC
 
 
 def chained(pool: ConnectionPool[Connection], ids: Sequence[int]) -> dict[int, int]:
-    """The chain `seq` of those of `ids` that some pass appended (any process)."""
-    if not ids:
-        return {}
-    with transaction(pool) as connection:
-        return {int(row[0]): int(row[1]) for row in connection.execute(_FOUND, (list(ids),)).fetchall()}
+    """The chain `seq` of those of `ids` that some pass appended (any process), read `FOUND_BATCH` ids per statement,
+    so each statement stays short however many windows of the read log wait (ADR-1191)."""
+    found: dict[int, int] = {}
+    for start in range(0, len(ids), FOUND_BATCH):
+        with transaction(pool) as connection:
+            rows = connection.execute(_FOUND, (list(ids[start : start + FOUND_BATCH]),)).fetchall()
+        found.update({int(row[0]): int(row[1]) for row in rows})
+    return found
 
 
 def status(connection: Connection) -> dict[str, Any]:

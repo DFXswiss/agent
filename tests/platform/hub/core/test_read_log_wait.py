@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import time
 from collections.abc import Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
@@ -24,9 +23,11 @@ from psycopg_pool import ConnectionPool
 
 from agent_hub.audit import readwait
 from agent_hub.audit.chain import AUDIT_LOCK, held, hold, read_audit, try_append_audits, verify_chain
+from agent_hub.db.pool import transaction
 from agent_hub.http.readlog import ReadLog
 from tests.platform.hub.conftest import FIXED_NOW
 from tests.platform.hub.core.test_read_log import make_row, stored
+from tests.platform.hub.lock_waits import until_waiting
 
 Pool = ConnectionPool[psycopg.Connection[Any]]
 WAITING = "SELECT id, action, chained_seq FROM hub.audit_read_wait ORDER BY id"
@@ -50,9 +51,11 @@ def status(pool: Pool) -> dict[str, Any]:
         return readwait.status(connection)
 
 
-def still_waiting(future: Future[Any]) -> bool:
-    """The work of `future` has not ended after a moment: it waits for the lock the test holds."""
-    time.sleep(0.3)
+def still_waiting(pool: Pool, future: Future[Any]) -> bool:
+    """The work of `future` waits for the lock the test holds: PostgreSQL shows a connection of the test's database
+    waiting for a lock (`lock_waits.until_waiting`, no fixed sleep, so the waiting statement stays within the budget
+    of `statement_budget.py`), and the work has not ended."""
+    until_waiting(pool, what="the read log's waiting pass")
     return not future.done()
 
 
@@ -138,7 +141,7 @@ def test_more_waiting_windows_than_max_keys_wait_for_the_lock(hub_pool: Pool) ->
             worker.submit(log.admit, second).result(timeout=10)  # ends the first window early: it waits in `_ended`
             assert log.pending() == 1
             sweep = worker.submit(log.flush, all_windows=False)
-            assert still_waiting(sweep)  # two waiting windows, `max_keys` 1: the sweep waits for the lock
+            assert still_waiting(hub_pool, sweep)  # two waiting windows, `max_keys` 1: the sweep waits for the lock
         assert sweep.result(timeout=10) == 1
     assert [item.row.action for item in stored(hub_pool)] == ["read.me", "read.me.devices", "audit.repeat"]
 
@@ -154,7 +157,7 @@ def test_the_final_flush_waits_for_the_lock_and_chains_every_waiting_row(hub_poo
                 worker.submit(log.admit, row).result(timeout=10)
                 worker.submit(log.admit, row).result(timeout=10)
             final = worker.submit(log.flush, final=True)
-            assert still_waiting(final)
+            assert still_waiting(hub_pool, final)
         assert final.result(timeout=10) == 3
     assert log.pending() == 0
     assert status(hub_pool) == {"waiting": 0, "oldest_at": None}
@@ -168,6 +171,51 @@ def test_the_passes_go_on_until_no_row_waits(hub_pool: Pool) -> None:
     found = readwait.chain_all(hub_pool, wait=False, batch=1)
     assert len(found) == 3
     assert [row[2] for row in waiting_rows(hub_pool)] == sorted(found.values())
+
+
+def test_a_regular_sweep_passes_on_while_the_lock_is_free_and_never_waits(
+    hub_pool: Pool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A regular sweep runs passes that never wait for the lock, pass after pass while it is free, so the waiting rows
+    do not pile up faster than one pass of `readwait.BATCH` a sweep (Review 1 of #1653)."""
+    log = ReadLog(hub_pool)
+    with ThreadPoolExecutor(max_workers=1) as worker, audit_lock_held(hub_pool):
+        for resource in ("me", "me.devices", "me.agents"):
+            worker.submit(log.admit, make_row(resource=resource)).result(timeout=10)
+    calls: list[bool] = []
+    every_pass = readwait.chain_all
+
+    def recorded(pool: Pool, *, wait: bool, batch: int = readwait.BATCH) -> dict[int, int]:
+        calls.append(wait)
+        return every_pass(pool, wait=wait, batch=1)  # one row a pass: three passes in this one sweep
+
+    monkeypatch.setattr(readwait, "chain_all", recorded)
+    log.flush(all_windows=False)
+    assert calls == [False]
+    assert status(hub_pool) == {"waiting": 0, "oldest_at": None}
+
+
+def test_the_places_of_the_waiting_rows_are_read_in_batches(hub_pool: Pool, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`readwait.chained` asks for at most `FOUND_BATCH` ids per statement, however many windows wait."""
+    with ThreadPoolExecutor(max_workers=1) as worker, audit_lock_held(hub_pool):
+        log = ReadLog(hub_pool)
+        for resource in ("me", "me.devices", "me.agents", "me.mailboxes", "me.audit"):
+            worker.submit(log.admit, make_row(resource=resource)).result(timeout=10)
+    appended = readwait.chain_all(hub_pool, wait=False)
+    assert len(appended) == 5
+    monkeypatch.setattr(readwait, "FOUND_BATCH", 2)
+    asked: list[int] = []
+
+    @contextmanager
+    def counted(pool: Pool) -> Iterator[psycopg.Connection[Any]]:
+        asked.append(1)
+        with transaction(pool) as connection:
+            yield connection
+
+    monkeypatch.setattr(readwait, "transaction", counted)
+    assert readwait.chained(hub_pool, sorted(appended)) == appended
+    assert len(asked) == 3  # 2 + 2 + 1 ids
+    assert readwait.chained(hub_pool, []) == {}
 
 
 def test_the_passes_end_at_the_rows_that_waited_when_they_began(

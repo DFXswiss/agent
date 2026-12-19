@@ -358,9 +358,11 @@ class ReadLog:
 
     def _chain_waiting(self, *, final: bool) -> None:
         """Append the first rows that wait for their place (any process's) and give this process's waiting windows
-        their `first_seq`, also where another process's pass appended the row. A sweep runs one pass that does not wait
-        for the audit lock (`readwait.chain`); the final flush, and a sweep while more windows wait than `max_keys`, run
-        passes that wait for it until every row that waited when they began is appended (`readwait.chain_all`), so the
+        their `first_seq`, also where another process's pass appended the row. A sweep runs passes that never wait
+        for the audit lock (`readwait.chain_all` without `wait`): pass after pass while the lock is free, so the
+        waiting rows do not pile up while it is free, and the sweep ends at the first pass that finds it held; the
+        final flush, and a sweep while more windows wait than `max_keys`, run passes that wait for it until every row
+        that waited when they began is appended, so the
         windows that wait stay bounded and a stop places every repeat count of those rows (background work, never a
         request). A failure is logged; the rows and windows wait for the next sweep, and at a stop `stop` names the
         repeats that are lost (`unplaced`), also those of a read whose row began to wait after the passes began."""
@@ -371,10 +373,7 @@ class ReadLog:
                 if window.waiting is not None and window.first_seq is None
             }
         try:
-            if final or len(mine) > self._max_keys:
-                seqs = readwait.chain_all(self._pool, wait=True)
-            else:
-                seqs = readwait.chain(self._pool)
+            seqs = readwait.chain_all(self._pool, wait=final or len(mine) > self._max_keys)
             missing = [waiting for waiting in mine if waiting not in seqs]
             if missing:
                 seqs = {**seqs, **readwait.chained(self._pool, missing)}

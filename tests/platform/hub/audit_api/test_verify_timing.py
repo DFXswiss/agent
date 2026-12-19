@@ -24,6 +24,7 @@ from agent_hub.audit import readwait, verification
 from agent_hub.audit.chain import AuditRow, append_audits
 from agent_hub.audit.checkpoint import write_checkpoint
 from agent_hub.audit.verification import read_verification, stored_verification, verify_step
+from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.quiet import quiet
@@ -107,10 +108,21 @@ def _ok(response: Any) -> dict[str, Any]:
     return dict(response.json())
 
 
+@pytest.fixture
+def stand_ins(watch: Watch) -> int:
+    """The long chain and the table of waiting reads, seeded before the test's call as marked fixture setup
+    (`tests/platform/hub/statement_budget.py`): their bulk inserts are the test's own SQL, reported with the test, not
+    hub work; the head of the stand-ins."""
+    with statement_budget.fixture_setup("stand_ins"):
+        head = _chain(watch)
+        _waiting(watch)
+    return head
+
+
 @pytest.mark.timing
-def test_the_verification_answers_within_100_ms_at_production_length(watch: Watch, migrated_db: HubDatabase) -> None:
-    stand_ins = _chain(watch)
-    _waiting(watch)
+def test_the_verification_answers_within_100_ms_at_production_length(
+    watch: Watch, migrated_db: HubDatabase, stand_ins: int
+) -> None:
     append_rows = [AuditRow(at=watch.now(), actor_kind="hub", action="read.me", result="ok")] * APPENDED
     with watch.hub.pool.connection() as connection:
         append_audits(connection, append_rows)
