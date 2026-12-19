@@ -129,6 +129,19 @@ async def session_tasks(db: Any, vm_id: str) -> dict[str, str]:
     return {row["id"]: row["task_id"] for row in rows}
 
 
+async def open_counts(db: Any, wg_id: str) -> dict[str, int]:
+    """The open sessions of each VM of the workgroup in one statement (`vm.density.order`): every main session and
+    subagent on its own whose state keeps a VM busy (`ACTIVE_SESSION_STATES`: neither ended nor suspended), a session
+    placed but not started included. A VM without one is left out."""
+    rows = await _rows(
+        db,
+        "SELECT vm_id, COUNT(*) AS open FROM runner.session"
+        " WHERE wg_id = %s AND vm_id IS NOT NULL AND state = ANY(%s) GROUP BY vm_id",
+        (wg_id, list(ACTIVE_SESSION_STATES)),
+    )
+    return {str(row["vm_id"]): int(row["open"]) for row in rows}
+
+
 async def assign_session(db: Any, session_id: str, vm_id: str) -> None:
     """Name the VM of a session on its local row (the booking of its place, ADR-075 section 4)."""
     await _execute(db, "UPDATE runner.session SET vm_id = %s WHERE id = %s", (vm_id, session_id))

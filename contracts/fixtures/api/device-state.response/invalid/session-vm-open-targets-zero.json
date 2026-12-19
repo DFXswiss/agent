@@ -1,0 +1,35 @@
+{
+  "state": "active",
+  "last_origin_seq": 41,
+  "orgs": [
+    {
+      "org_id": "01930001-0000-7000-8000-000000000001",
+      "log_head": {
+        "seq": 7,
+        "hash": "BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU"
+      }
+    }
+  ],
+  "assigned": [
+    {
+      "org_id": "01930001-0000-7000-8000-000000000001",
+      "wg_id": "01930002-0000-7000-8000-000000000002"
+    }
+  ],
+  "sessions": [],
+  "pending_prompts": [],
+  "delivered_prompt_event_ids": {},
+  "requests": [],
+  "credentials_changed": [],
+  "rotation_pending": [],
+  "quota_poll_owners": [],
+  "hub_time": "2026-12-19T12:00:00.000Z",
+  "vm_class": "M6",
+  "session_vm_open_targets": [
+    {
+      "cpus": 4,
+      "memory_mib": 8192,
+      "open": 0
+    }
+  ]
+}

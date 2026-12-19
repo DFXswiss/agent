@@ -219,6 +219,8 @@ def test_children_and_unassigned_workgroups(world: World, fleet: Fleet) -> None:
         assert provide(request) == {
             "vm_class": "M6",
             "default_cpus": 1,
+            # ADR-1872: the soft target of open sessions of the 4-core session VM of the class, a constant
+            "session_vm_open_targets": [{"cpus": 4, "memory_mib": 8192, "open": 12}],
             "test_rule": test_rule.rule(desk.hub.config.features),
             "sessions": [],
             "pending_prompts": [],

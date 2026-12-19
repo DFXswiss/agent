@@ -1,6 +1,11 @@
-"""The sections `vm_class`, `default_cpus`, `test_rule`, `sessions`, `pending_prompts`, `delivered_prompt_event_ids`,
-`prompt_queue` and `restore_reports` of `GET /v1/device/state`
+"""The sections `vm_class`, `default_cpus`, `session_vm_open_targets`, `test_rule`, `sessions`, `pending_prompts`,
+`delivered_prompt_event_ids`, `prompt_queue` and `restore_reports` of `GET /v1/device/state`
 (03-api.md section 6.1, ADR-027 section 4: `<area>/device_state.py:SECTION`).
+
+- `session_vm_open_targets` (ADR-1872): the hub's soft target of open sessions per running session VM of a package,
+  for the package rows of the device's class (`agent_hub.placement.density`, a constant: no statement): today 12 for
+  4 cores and 8 GiB; empty for a device without a class. The runner orders its running VMs of that package by it and
+  holds back a crowded one (`agent_runner.vm.density`); an older runner reads past the field.
 
 - `vm_class`: the stored class of the requesting device (`agent_hub.vm_size.class_sql`: derived once from its chip,
   set by a platform operator, `agent_hub.platform.vm_class`): the size table of the VMs it creates
@@ -133,6 +138,7 @@ from agent_hub.device.features import SUBAGENT_RETRY, announced
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.models import access
 from agent_hub.operations import remote
+from agent_hub.placement import density
 from agent_hub.scheduler import load
 from agent_hub.sessions import controls, prompts, test_rule
 from agent_hub.sessions.derive import STOPPING, ran_no_agent_sql
@@ -413,6 +419,8 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         "vm_class": device_class[0],
         # rule E-84 point 2 (owner decision of 2026-12-15): the size of a VM request that names none
         "default_cpus": vm_size.default_cpus(device_class[0]),
+        # ADR-1872: the soft target of open sessions per session VM of a package (a constant, no statement)
+        density.FIELD: density.targets(device_class[0]),
         # ADR-1594: the tests the runner sends to a test VM of `test.run` (null while `tests_in_run_vm` is off)
         "test_rule": test_rule.rule(request.config.features),
         "sessions": sessions,
@@ -430,6 +438,7 @@ SECTION = Section(
     fields=(
         "vm_class",
         "default_cpus",
+        density.FIELD,
         "test_rule",
         "sessions",
         "pending_prompts",

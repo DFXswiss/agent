@@ -191,6 +191,11 @@ async def _room_unmeasured(_row: VmRow) -> Room:
     return Room(True)
 
 
+def _no_desired() -> Mapping[str, Any] | None:
+    """Without the session service's device state (`vm.tasks` sets it) no soft target applies (`vm.density`)."""
+    return None
+
+
 async def _idle_cpu() -> float:
     return 0.0
 
@@ -300,6 +305,9 @@ class VmEnv:
     `registry.capacity_figures`: the disk figures of a work start, WORK-DISK.md); default: none."""
     session_room: Callable[[VmRow], Awaitable[Room]] = _room_unmeasured
     """The measured room of a running VM for one more session (`vm.room.checker`; default: room)."""
+    desired: Callable[[], Mapping[str, Any] | None] = _no_desired
+    """The device state of the last reconcile (`SessionEnv.desired`), for the hub's soft targets of open sessions per
+    session VM (`vm.density.targets`); default: none, the order of running VMs by ID."""
     placements: dict[str, int] = field(default_factory=dict)
     """Placements of sessions by reason (`agent_runner_vm_placements_total{reason}`, HOT-32)."""
     room_checks: dict[str, int] = field(default_factory=dict)

@@ -1158,6 +1158,26 @@ When the workgroup's `session_vm_cpus` changes:
 
 This follows the golden switch (ADR-093, §3.6): the old VM keeps what runs on it, new work goes to the new VM.
 
+#### 3.3.3 Soft target of open sessions per session VM (ADR-1872)
+
+The hub names a soft target of open sessions per running session VM of a package in the device state (`session_vm_open_targets`, `agent_hub.placement.density`): today 12 for 4 cores and 8 GiB.
+The runner has no default and no setting of its own; without the field (an older hub) and for every other package step 2 of the placement keeps the order by VM ID.
+An open session is a main session or subagent that has neither ended nor been suspended, each counted on its own; a session placed but not started yet and a resume held on the VM count once each (`Room.open`).
+
+For a placement of that package (`agent_runner.vm.density`, `VmManager._choose_once`):
+
+1. The running VMs are ordered by one statement of the runner store (`records.open_counts`): below the target the fullest first, then at or above it the least full first, ties by VM ID.
+   They are measured one after the other in that order and the first that passes every gate of §3.3.1 and is not crowded is taken (`density=under|over open= target=` on the placement line); no more guests are measured than with the order by ID.
+2. A VM that passes the room check is still **crowded** - passed over as `crowded`, kept as the last resort - when its measurements say so:
+   `dense`, at or above the target and less than 64 MiB per open session from the target on left above the reserve after one more largest task;
+   `heavy`, 8 or more open sessions of 400 MiB or more and less than one more largest task left above the reserve after one more largest task, whatever its load;
+   `load`, at or above the target and a load per vCPU above 70 % after one more task's share.
+3. When no VM passed, the order goes on as before: a stopped VM, then a new VM - while a crowded VM is there, without stopping an idle VM of another workgroup for its slot.
+   Only when neither can be had does the crowded VM with the most room above its reserve take the session, measured again and only while it still passes every gate (`density=crowded_fallback`).
+
+The target is no limit: no session is refused and no VM started for the count alone, and every gate of §3.3.1 and §3.8 stays as it is.
+The preferred VMs of step 1 (§3.3, a resume's own VM, a parent's VM) are judged by the room check alone, as before.
+
 ### 3.4 Capacity
 
 The real host is the only limit; there is no count of VM slots (ADR-364, `agent_runner/vm/capacity.py`).

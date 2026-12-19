@@ -51,6 +51,34 @@
           ],
           "description": "rule E-84 point 2 (owner decision of 2026-12-15, ADR-1085 addendum): the cores the hub gives a workvm.request, a test.run or the implicit start of workvm_exec/workvm_browse that names no size (no cpus and no resource declaration), for every guest - 1 core; null for a device without a class; absent from an older hub, and then the runner refuses such a start visibly instead of choosing a size"
         },
+        "session_vm_open_targets": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "properties": {
+              "cpus": {
+                "$ref": "../common.json#/$defs/vm_cpus"
+              },
+              "memory_mib": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "open": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 64
+              }
+            },
+            "required": [
+              "cpus",
+              "memory_mib",
+              "open"
+            ],
+            "additionalProperties": false
+          },
+          "description": "ADR-1872: the hub's soft target of open sessions (main sessions and subagents that have neither ended nor been suspended) per running session VM of exactly cpus cores and memory_mib MiB - today one entry, 4 cores, 8192 MiB, 12 open. The runner orders the running VMs of that package that pass its room check by it (below the target the fullest first, then the least full) and holds back one that its measurements show crowded, as the last resort (agent_runner.vm.density). It is no limit: no session is refused and no VM is started for the count alone, and every room check stays. A VM of another package keeps the order by VM ID; absent from an older hub, and then every package keeps it"
+        },
         "test_rule": {
           "anyOf": [
             {
