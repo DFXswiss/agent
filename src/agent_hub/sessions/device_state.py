@@ -11,6 +11,10 @@
   a test VM of `test.run` instead of running them in the development VM of `workvm_exec`; null while the switch
   `tests_in_run_vm` is off.
 
+- `work_max_cpus` (ADR-1836): the most cores of an ordinary work VM (`agent_hub.sessions.work_cap`), 1 while the switch
+  `work_vm_one_core` is on, else null, and `work_cap_scopes`, the scopes it holds for (null while off);
+  `report_vm_purpose` (always true): this hub takes the purpose of a work VM in its
+  metric samples.
 - `run_vm_lifetime_seconds` (ADR-1849): the hard lifetime of a test or CI VM from its allocation
   (`agent_hub.sessions.run_lifetime.seconds`, 5400); null while the switch `run_vm_lifetime` is off.
 
@@ -137,7 +141,7 @@ from agent_hub.device.state import Section, StateRequest
 from agent_hub.models import access
 from agent_hub.operations import remote
 from agent_hub.scheduler import load
-from agent_hub.sessions import controls, prompts, run_lifetime, test_rule
+from agent_hub.sessions import controls, prompts, run_lifetime, test_rule, work_cap
 from agent_hub.sessions.derive import STOPPING, ran_no_agent_sql
 
 LOGS_READ_OUTCOME = "ok"
@@ -418,6 +422,10 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         "default_cpus": vm_size.default_cpus(device_class[0]),
         # ADR-1594: the tests the runner sends to a test VM of `test.run` (null while `tests_in_run_vm` is off)
         "test_rule": test_rule.rule(request.config.features),
+        # ADR-1836: the cores of an ordinary work VM (null while `work_vm_one_core` is off)
+        "work_max_cpus": work_cap.work_max_cpus(request.config.features),
+        "work_cap_scopes": work_cap.work_cap_scopes(request.config.features),
+        "report_vm_purpose": work_cap.REPORT_VM_PURPOSE,
         # ADR-1849: the hard lifetime of a test or CI VM (null while `run_vm_lifetime` is off)
         "run_vm_lifetime_seconds": run_lifetime.seconds(request.config.features),
         "sessions": sessions,
@@ -436,6 +444,9 @@ SECTION = Section(
         "vm_class",
         "default_cpus",
         "test_rule",
+        "work_max_cpus",
+        "work_cap_scopes",
+        "report_vm_purpose",
         "run_vm_lifetime_seconds",
         "sessions",
         "pending_prompts",

@@ -5,14 +5,17 @@ requested from the device (`prompt_queue` of `GET /v1/device/state`) and confirm
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
 import httpx
 import pytest
 
+from agent_hub.billing import credit
 from agent_hub.crypto.encoding import format_time
 from agent_hub.failover import watchdog
+from agent_hub.models import moves
 from agent_hub.notifications import signals as notification_signals
 from agent_hub.sessions import prompts
 from agent_hub.stream.publish import MemoryPublisher
@@ -223,6 +226,43 @@ def test_an_instruction_not_delivered_in_time_says_why(desk: Desk) -> None:
     announce(desk, desk.scene.device)
     assert withdraw(desk.scene.writer.browser, task, second).json() == {"state": "withdrawing"}
     assert marks() == [(second, None)]
+
+
+def test_a_quota_wait_holds_the_prompt_only_while_the_wait_holds(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """2026-12-19 (tasks #1718 and #2216): a session suspended for a model-quota wait or an urgency hold keeps the
+    reason `model_quota_exhausted` after the hub lifted the wait. While the order waits (`wait_until`) its prompt is
+    held on purpose (`session_held`); once the wait is lifted it is a paused session that has not taken it
+    (`session_paused`), never held for good."""
+    task, session = desk.started()
+    desk.walk(session, "prompt_delivering", "working", "idle")
+    until = desk.hub.clock() + timedelta(hours=1)
+    desk.transition(session, "suspended", "model_quota_exhausted", wait=(until, False))
+    second = follow(desk, task)
+    desk.hub.clock.advance(task_queue.UNDELIVERED_AFTER.total_seconds())
+    desk.online(desk.scene.device)
+
+    def reasons() -> list[tuple[str, str]]:
+        return [(entry["event_id"], entry["undelivered"]["reason"]) for entry in queue(desk, task)["prompts"]]
+
+    assert reasons() == [(second, "session_held")]
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        assert moves.wait(connection, UUID(session), None, False, desk.hub.clock())  # the hold is released
+    assert desk.session(session)["state_reason"] == "model_quota_exhausted"  # the reason outlives the wait
+    assert reasons() == [(second, "session_paused")]
+    # Review 1 of #1859: credit first - the device keeps it suspended while the organization's credit is used up
+    monkeypatch.setattr(credit, "exhausted_orgs", lambda _c, orgs, _now: {str(o): True for o in orgs})
+    assert reasons() == [(second, "session_held")]
+    monkeypatch.undo()
+    # ... and an order without an access that still waits, whose wait the hub keeps in no `wait_until`
+    desk.execute(
+        "INSERT INTO hub.session_access (session_id, seq, kind, source, key, wait, cause, applied, decided_at)"
+        ' VALUES (%s, 1, NULL, NULL, NULL, \'{"until": "x", "dfx_choice": false}\', \'{}\', true, %s)'
+        " ON CONFLICT (session_id) DO UPDATE SET seq = hub.session_access.seq + 1, kind = NULL, source = NULL,"
+        " key = NULL, wait = EXCLUDED.wait",
+        session,
+        desk.hub.clock(),
+    )
+    assert reasons() == [(second, "session_held")]
 
 
 def test_an_undelivered_reason_for_every_state() -> None:

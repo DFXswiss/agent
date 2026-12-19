@@ -21,6 +21,9 @@
   "src/agent_hub/autofix/routes.py": {
    "PULLS_MAX": "answer"
   },
+  "src/agent_hub/merging/requests.py": {
+   "BLOCKERS_MAX": "answer"
+  },
   "src/agent_hub/coordinator/jobs.py": {
    "SWEEP_LIMIT": "page"
   },
@@ -780,6 +783,9 @@
    "SESSIONS_MAX": "page",
    "TASKS_MAX": "page"
   },
+  "src/agent_hub/sessions/work_cap.py": {
+   "WORK_MAX_CPUS": "setting"
+  },
   "src/agent_hub/stream/browser.py": {
    "LIMITER": "page",
    "limit": "page"
@@ -1303,6 +1309,12 @@
   "src/agent_runner/login/capture.py": {
    "MAX_URL": "size"
   },
+  "src/agent_runner/login/container.py": {
+   "HEAD_LIMIT": "size",
+   "LIMITS": "resource",
+   "MAX_DIALED": "rate",
+   "MAX_TUNNELS": "rate"
+  },
   "src/agent_runner/login/full_login.py": {
    "MAX_EXPIRY_MS": "integer",
    "MAX_FILE": "size",
@@ -1813,7 +1825,11 @@
    "RUN_OUTPUT_LIMIT": "size",
    "SYNC_LIMIT": "page",
    "disk_max_gib": "external",
-   "max_cpus": "setting"
+   "max_cpus": "setting",
+   "work_max_cpus": "setting"
+  },
+  "src/agent_runner/workvm/records.py": {
+   "ENDED_LIMIT": "page"
   },
   "src/agent_runner/workvm/public_ci.py": {
    "MESSAGE_LIMIT": "size"
@@ -2333,6 +2349,9 @@
   },
   "src/agent_hub/automerge/rules/guard_copy.py": {
    "MAX_FILES": "external"
+  },
+  "src/agent_hub/automerge/rules/guard_reviews.py": {
+   "VERDICTS_MAX": "size"
   },
   "src/agent_hub/automerge/rules/visual_copy.py": {
    "MAX_BASELINES": "answer",
@@ -2869,6 +2888,7 @@
    "/oneOf/1/properties/mac_bookings/items/properties/holder_seq/anyOf/0/maximum": "integer",
    "/oneOf/1/properties/mac_bookings/items/properties/minimum_hours/maximum": "setting",
    "/oneOf/1/properties/test_rule/anyOf/0/properties/exempt/maxItems": "answer",
+   "/oneOf/1/properties/work_cap_scopes/anyOf/0/maxItems": "answer",
    "/oneOf/1/properties/test_rule/anyOf/0/properties/programs/items/maxItems": "answer",
    "/oneOf/1/properties/test_rule/anyOf/0/properties/programs/maxItems": "answer",
    "/oneOf/1/properties/test_rule/anyOf/0/properties/valued_options/maxItems": "answer"
@@ -3228,7 +3248,8 @@
    "/$defs/sprint_health/properties/tasks/properties/total/maximum": "integer",
    "/$defs/task_reader/properties/points_children/anyOf/0/maximum": "integer",
    "/$defs/task_reader/properties/points_total/anyOf/0/maximum": "integer",
-   "/$defs/merge_request/properties/attempts/maximum": "retry"
+   "/$defs/merge_request/properties/attempts/maximum": "retry",
+   "/$defs/merge_request/properties/blockers/anyOf/0/maxItems": "answer"
   },
   "contracts/api/operation-get.response.json": {
    "/properties/transitions/maxItems": "answer"
@@ -4503,6 +4524,7 @@
    "/properties/version/maximum": "integer"
   },
   "contracts/api/device-central-builds-reports-post.request.json": {
+   "/properties/placement/anyOf/0/maximum": "retry",
    "/properties/size/anyOf/0/maximum": "size"
   },
   "contracts/api/device-relay-grants-post.request.json": {
