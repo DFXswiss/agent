@@ -6,7 +6,7 @@
 - `PUT /v1/device/workgroups/{wg}/merge-constraints` (`device:wg`): the publication of a device assigned to the
   workgroup, the runner's background step.
 
-Every route reads and writes the hub's own tables only, by a key or an index (ADR-1191, hub-call inventory M58).
+Every route reads and writes the hub's own tables only, by a key or an index (ADR-1191, hub-call inventory M59).
 """
 
 from __future__ import annotations
@@ -40,17 +40,20 @@ async def get_merge_constraints(context: Context, principal: CurrentPrincipal, w
 
 
 def _publish(context: HubContext, principal: Principal, wg: UUID, body: ConstraintsBody) -> dict[str, Any]:
-    with context.pool.connection() as connection, connection.transaction():
-        return constraints.publish_user(
-            connection,
-            cast(UUID, principal.principal_id),
-            wg,
-            scope_seq=body.scope_seq,
-            event_id=None if body.event_id is None else UUID(body.event_id),
-            constraints=body.constraints(),
-            now=context.clock(),
-            session=session_agent(connection, principal),
-        )
+    with context.pool.connection() as connection:
+        with connection.transaction():
+            kept = constraints.publish_user(
+                connection,
+                cast(UUID, principal.principal_id),
+                wg,
+                scope_seq=body.scope_seq,
+                event_id=None if body.event_id is None else UUID(body.event_id),
+                constraints=body.constraints(),
+                now=context.clock(),
+                session=session_agent(connection, principal),
+            )
+        # a dispute is committed first and answered as a conflict after (`constraints.answer`)
+        return constraints.answer(kept)
 
 
 @router.put(CONSTRAINTS, auth="browser", right="wg:write")
@@ -61,16 +64,18 @@ async def put_merge_constraints(
 
 
 def _publish_device(context: HubContext, device: UUID, wg: UUID, body: ConstraintsBody) -> dict[str, Any]:
-    with context.pool.connection() as connection, connection.transaction():
-        return constraints.publish_device(
-            connection,
-            device,
-            wg,
-            scope_seq=body.scope_seq,
-            event_id=None if body.event_id is None else UUID(body.event_id),
-            constraints=body.constraints(),
-            now=context.clock(),
-        )
+    with context.pool.connection() as connection:
+        with connection.transaction():
+            kept = constraints.publish_device(
+                connection,
+                device,
+                wg,
+                scope_seq=body.scope_seq,
+                event_id=None if body.event_id is None else UUID(body.event_id),
+                constraints=body.constraints(),
+                now=context.clock(),
+            )
+        return constraints.answer(kept)
 
 
 @router.put(DEVICE_CONSTRAINTS, auth="device", right="device:wg")

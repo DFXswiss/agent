@@ -10,7 +10,10 @@
 -- has `scope_seq` 0 and no event, and the defaults of the settings.
 --
 -- `wg_merge_constraints` is one row per workgroup: the constraints, the mirrored event and who published them when
--- (`published_kind` `user` or `device`, `published_by` its ID). A newer publication overwrites the row, and every
+-- (`published_kind` `user` or `device`, `published_by` its ID). Only the author of the settings event (a person) sets
+-- the row of its event; a device sets it only while none is kept for that event and otherwise only confirms it. A
+-- publication of other constraints for the same event disputes the row (`disputed_at`): the hub refuses the
+-- workgroup's merges until the next settings event is published. A newer publication overwrites the row, and every
 -- update keeps the old values in `hub.row_history`; the row is never deleted (rule E-66). Additive: the previous hub
 -- code starts on this schema and ignores the table.
 
@@ -28,6 +31,7 @@ CREATE TABLE hub.wg_merge_constraints (
   published_kind      text        NOT NULL CHECK (published_kind IN ('user', 'device')),
   published_by        uuid        NOT NULL,
   published_at        timestamptz NOT NULL,
+  disputed_at         timestamptz,
   CHECK ((scope_seq = 0) = (event_id IS NULL))
 );
 

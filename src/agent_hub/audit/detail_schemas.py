@@ -4844,6 +4844,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "github_approvals": [{"type": "integer", "minimum": 0, "maximum": 2147483647}],
             "separate_duties": [{"type": "boolean"}],
             "protected_count": [{"type": "integer", "minimum": 0, "maximum": 100}],
+            "disputed": [{"type": "boolean"}],
         },
         "required": [
             "scope_seq",

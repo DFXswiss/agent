@@ -1645,13 +1645,15 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 
 ### M59
 
-- Calls: the routes of the merge constraints (ADR-1316 D-7, ADR-1660 amendment of 2026-12-19), 200 requests each after 20 warm ones, slowest / p99 / median in ms; 0 of 1,200 over 100 ms.
-- `GET /v1/workgroups/{wg}/merge-constraints`: 3.2 / 3.0 / 2.4.
-- `PUT /v1/workgroups/{wg}/merge-constraints`: a new publication with its audit row 5.4 / 5.3 / 4.1; unchanged 4.8 / 4.2 / 3.0; refused `settings_stale` 4.7 / 4.4 / 3.5.
-- `PUT /v1/device/workgroups/{wg}/merge-constraints`: new 6.8 / 5.8 / 4.0; unchanged 3.8 / 3.4 / 2.6.
-- The executor's check (`agent_hub.mergepolicy.constraints`, a job, held to the same bound), 50 executions each: `NEWEST` 0.2 / 0.2 / 0.1 (through `event_wg_settings`, asserted by the plan), `KEPT` 0.6 / 0.8 / 0.1, `FACTS` 0.9 / 1.1 / 0.3.
+- Calls: the routes of the merge constraints (ADR-1316 D-7, ADR-1660 amendment of 2026-12-19), 200 requests each after 20 warm ones, slowest / p99 / median in ms; 0 of 1,800 over 100 ms.
+- `GET /v1/workgroups/{wg}/merge-constraints`: 3.1 / 1.9 / 1.7.
+- `PUT /v1/workgroups/{wg}/merge-constraints`: a new publication by the settings' author with its audit row 4.9 / 3.4 / 3.1; unchanged 4.2 / 3.4 / 2.3; refused `settings_stale` 2.8 / 2.8 / 2.4; refused `not_settings_author` 2.7 / 2.6 / 2.5.
+- `PUT /v1/device/workgroups/{wg}/merge-constraints`: new 4.2 / 4.2 / 3.1; unchanged 3.6 / 3.5 / 2.2; a dispute of the author's constraints (the row marked and its audit row committed, then `409`) 6.6 / 4.8 / 3.0; a publication for a disputed event 4.3 / 3.7 / 2.4.
+- The executor's check (`agent_hub.mergepolicy.constraints`, a job, held to the same bound), 200 executions each: `NEWEST` 0.1 / 0.1 / 0.1 (through `event_wg_settings`, asserted by the plan), `KEPT` 0.5 / 0.2 / 0.2, `FACTS` 0.7 / 0.6 / 0.3.
+- Auto-merge's read of the workgroups it may hand over (`constraints.JUDGED` in `automerge.store._judged`, once per report inside `POST /v1/device/pr-watch`), 200 workgroups at once, about half of them judged, 200 executions: 0.9 / 0.5 / 0.4 (through `event_wg_settings`, asserted by the plan).
+- The p99 lies at or below the slowest: until this measurement the statements were executed 50 times, and the exclusive percentile of `figures` over 50 values lies beyond the slowest one (the earlier `KEPT` 0.6 / 0.8 and `FACTS` 0.9 / 1.1).
 - Volume: 300,000 events of the measured workgroup's scope after its settings events, 20,000 settings events and kept constraints of other workgroups, 20,000 merge requests and 20,000 check runs (60 of the measured head).
-- Measured: 2026-12-19 by #1751 at the hub, from the request handed to the application to the last byte, in `tests/platform/hub/merging/test_merge_constraints_timing.py` on a work VM with 4 cores and PostgreSQL 16; #1751 named it M56, which #1745 had given to the task counters first, then M58, which #1768 gave to [M58](#m58); the ID is M59.
+- Measured: 2026-12-19 by #1751 at the hub, from the request handed to the application to the last byte, in `tests/platform/hub/merging/test_merge_constraints_timing.py` on a work VM with 4 cores (aarch64) and PostgreSQL 16 in Docker; CI has not reported a figure of them; #1751 named it M56, which #1745 had given to the task counters first, then M58, which #1768 gave to [M58](#m58); the ID is M59.
 
 ## Partly measured
 

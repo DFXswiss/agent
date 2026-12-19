@@ -17,7 +17,9 @@ person's own client did not publish it.
   received a newer event yet, or that refused it, is answered `409 conflict` `settings_stale` and publishes again in
   the next round. A publication the hub answered (taken or unchanged) is not sent again until the stored event changes
   (`Published`, in memory: after a restart every workgroup is sent once more and answered unchanged); a
-  `constraints_mismatch` is logged once per event and not repeated - the hub keeps the first publication of an event.
+  `constraints_mismatch` is logged once per event and not repeated - a device sets a workgroup's constraints only while
+  the hub keeps none for the event and otherwise only confirms them, and other constraints of the same event dispute
+  them: the hub then refuses the workgroup's merges until the next settings event.
 - A transport failure ends the round; the next one tries again. No line carries a constraint or a branch name.
 """
 

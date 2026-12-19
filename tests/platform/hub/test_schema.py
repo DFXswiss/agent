@@ -1286,6 +1286,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("published_kind", T),
         ("published_by", U),
         ("published_at", TS),
+        ("disputed_at", TS),
     ],
     # auto-fix of conflicts (ADR-1088 as reworked, migration 20261214082911_pr_auto_fix): a person's setting of a pull
     # request of the central state, the hub's orders and blocked conflicts, and the newest version decided

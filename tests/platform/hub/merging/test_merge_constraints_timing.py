@@ -12,12 +12,17 @@ Each call is measured as ADR-1191 section 2 says, by the auto-fix timing test's 
 stack (`Timer`, `Bench`), every one of `CALLS` calls of each route below 100 ms (section 1); the 99th percentile and the
 median are printed only as an aid for reports. A new publication is measured on a fresh settings event each call,
 written through the owner's connection outside the timer; the refusal `settings_stale` and the unchanged repetition are
-measured as well, for a person and for a device."""
+measured as well, for a person and for a device, and the refusals of the binding to the settings' author: a person
+who did not write the event (`not_settings_author`), a device's other constraints that dispute the author's (the
+dispute committed, then `constraints_mismatch`) and a publication for a disputed event. The statements of the check
+are executed `JOB_CALLS` times each, and auto-merge's read of the workgroups it may hand over (`constraints.JUDGED`) for
+`REPORT_WORKGROUPS` workgroups at once, about half of them judged."""
 
 from __future__ import annotations
 
 import time
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
@@ -45,7 +50,8 @@ SELECT w, 1, {V7}, 'wg', %(org)s, w, %(user)s, 'user', 'settings.workgroup', '',
   FROM (SELECT {V7} AS w FROM generate_series(1, {OTHER_SCOPES}) n) others;
 INSERT INTO hub.wg_merge_constraints (wg_id, org_id, scope_seq, event_id, passed_verdicts, verdict_profile,
   checks_green, github_approvals, separate_duties, protected_branches, published_kind, published_by, published_at)
-SELECT e.scope_id, e.org_id, 1, e.id, 0, 'review', true, 1, true, ARRAY['main', 'release/*'], 'device', %(user)s, now()
+SELECT e.scope_id, e.org_id, 1, e.id, 0, 'review', true, 1, get_byte(uuid_send(e.scope_id), 15) %% 2 = 0,
+  ARRAY['main', 'release/*'], 'device', %(user)s, now()
   FROM hub.event e WHERE e.kind = 'settings.workgroup' AND e.scope_id <> %(wg)s;
 INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin, policy_version,
   idempotency_key, state, created_at, updated_at, ended_at, reason)
@@ -61,7 +67,12 @@ ANALYZE hub.core_check
 """
 SEEDED = ("hub.event", "hub.wg_merge_constraints", "hub.merge_request", "hub.core_check")
 NUMBER = 77
-JOB_CALLS = 50
+JOB_CALLS = 200
+"""Executions of each statement of the executor's check, as many as the calls of a route: `figures` takes the 99th
+percentile by the exclusive method, which over 50 values lies beyond the slowest one."""
+REPORT_WORKGROUPS = 200
+"""The workgroups of one report's links that auto-merge's hand-over reads at once (`constraints.JUDGED`): more than a
+device's report ever names."""
 
 
 def body(seq: int, event: str | None) -> dict[str, Any]:
@@ -74,9 +85,14 @@ def body(seq: int, event: str | None) -> dict[str, Any]:
             "checks_green": True,
             "github_approvals": 1,
         },
-        "separate_duties": True,
+        "separate_duties": False,  # the measured request passes: separate duties are never met on the hub
         "protected_branches": ["main", "release/*"],
     }
+
+
+def other(seq: int, event: str | None) -> dict[str, Any]:
+    """Other constraints than `body` for the same event: a publication that disputes the kept ones."""
+    return {**body(seq, event), "merge_criteria": {**body(seq, event)["merge_criteria"], "github_approvals": 0}}
 
 
 def answered(response: Any, status: int) -> Any:
@@ -141,6 +157,7 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
     path = f"/v1/workgroups/{desk.wg}/merge-constraints"
     device_path = f"/v1/device/workgroups/{desk.wg}/merge-constraints"
     writer, reader, device = scene_.writer.browser, scene_.reader.browser, checkpoints.client()
+    stranger = scene_.admin.browser  # a writer who did not write the settings events
 
     def ticked(call: Any) -> Any:
         def run() -> Any:
@@ -148,6 +165,11 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
             return call()
 
         return run
+
+    def kept_by_author() -> None:
+        settings_event()
+        hub.clock.advance(1)
+        answered(writer.put(path, json=body(latest["seq"], latest["event"])), 200)
 
     timer = Timer(hub.app.middleware_stack)
     monkeypatch.setattr(hub.app, "middleware_stack", timer)
@@ -169,10 +191,21 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
         "PUT /v1/device/workgroups/{wg}/merge-constraints (unchanged)": ticked(
             lambda: answered(device.put(device_path, json=body(latest["seq"], latest["event"])), 200)
         ),
+        "PUT /v1/workgroups/{wg}/merge-constraints (not author)": ticked(
+            lambda: answered(stranger.put(path, json=body(latest["seq"], latest["event"])), 409)
+        ),
+        "PUT /v1/device/workgroups/{wg}/merge-constraints (disputed)": ticked(
+            lambda: answered(device.put(device_path, json=other(latest["seq"], latest["event"])), 409)
+        ),
+        "PUT /v1/device/workgroups/{wg}/merge-constraints (disputed already)": ticked(
+            lambda: answered(device.put(device_path, json=other(latest["seq"], latest["event"])), 409)
+        ),
     }
     bench.resets = {
         "PUT /v1/workgroups/{wg}/merge-constraints (new)": settings_event,
         "PUT /v1/device/workgroups/{wg}/merge-constraints (new)": settings_event,
+        "PUT /v1/workgroups/{wg}/merge-constraints (not author)": settings_event,
+        "PUT /v1/device/workgroups/{wg}/merge-constraints (disputed)": kept_by_author,
     }
     bench.task = str(request)
     return bench
@@ -186,10 +219,17 @@ def test_every_route_and_statement_of_the_merge_constraints_stays_below_100_ms(
     quiet(migrated_db, *SEEDED)
     measured = {name: bench.measure(name) for name in bench.routes}
     hub, wg = checkpoints.outbox.hub, checkpoints.outbox.desk.wg
+    bench.resets["PUT /v1/device/workgroups/{wg}/merge-constraints (disputed)"]()  # undisputed, kept by the author
+    others = owner.execute(
+        "SELECT wg_id FROM hub.wg_merge_constraints WHERE wg_id <> %s LIMIT %s", (wg, REPORT_WORKGROUPS - 1)
+    ).fetchall()
+    report = [UUID(str(wg)), *(UUID(str(row[0])) for row in others)]
     statements: dict[str, tuple[str, Any]] = {
         "constraints.NEWEST": (constraints.NEWEST, (wg,)),
         "constraints.KEPT": (constraints.KEPT, (bench.task,)),
         "constraints.FACTS": (constraints.FACTS, (bench.task,)),
+        # auto-merge's hand-over: the workgroups of one report's links at once (`store._judged`)
+        "constraints.JUDGED": (constraints.JUDGED, (report,)),
     }
     with hub.pool.connection() as connection:
         for name, (statement, params) in statements.items():
@@ -202,6 +242,11 @@ def test_every_route_and_statement_of_the_merge_constraints_stays_below_100_ms(
             measured[name] = durations
         plan = connection.execute(f"EXPLAIN {constraints.NEWEST}", (wg,)).fetchall()
         assert "event_wg_settings" in " ".join(str(row[0]) for row in plan)
+        plan = connection.execute(f"EXPLAIN {constraints.JUDGED}", (report,)).fetchall()
+        assert "event_wg_settings" in " ".join(str(row[0]) for row in plan)
+        judged = constraints.judged(connection, report)
+        assert report[0] in judged  # about half of the others ask for separate duties
+        assert 0 < len(judged) < len(report)
     # the calls advanced the hub's clock: the facts are built again for the check of the measured request
     owner.execute("UPDATE hub.core_pull_facts SET built_at = %s WHERE number = %s", (hub.clock(), NUMBER))
     with hub.pool.connection() as connection:

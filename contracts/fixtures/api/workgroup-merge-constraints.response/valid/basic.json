@@ -16,7 +16,8 @@
     "published_kind": "device",
     "published_by": "0193002d-0000-7000-8000-000000000031",
     "published_at": "2026-12-19T08:30:00.000Z",
-    "current": true
+    "current": true,
+    "disputed": false
   },
   "newest_seq": 42
 }

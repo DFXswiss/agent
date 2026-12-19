@@ -98,7 +98,11 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
   wait for nothing), as does every ordered link beyond the report's first `HAND_OVERS_PER_REPORT` hand-overs, order
   nothing that round and count nothing: the link is decided again at its next report. Any
   other refusal of the hub's own queue (facts that moved) is counted as unclear; nothing is ever handed to the device
-  instead, and a repository outside the mandate keeps the device's way.
+  instead, and a repository outside the mandate keeps the device's way. So does a link whose workgroup's own merge
+  constraints the executor cannot pass (ADR-1316 D-7, `mergepolicy.constraints.judged`: none kept for the newest
+  settings event, disputed ones, passed verdicts or separate duties asked for), decided per link and read once per
+  report for every workgroup of its links (`_judged`, `Prefetched.judged`): the executor would refuse every request of
+  it, so such a link is never handed over and the device carries it out.
 - **Settled** (`settled`, `POST /v1/device/auto-merge-attempts`): the device keeps a task's attempt rows until the hub
   no longer awaits them (the wipe's gate `auto_merge`, `agent_runner.taskwipe.wipe`). A row is marked reported when the
   answer of the report that carried its outcome took it, or when the hub answers that no link is `merging` with its
@@ -176,6 +180,7 @@ from agent_hub.automerge.reads import READ_REASONS
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
+from agent_hub.mergepolicy import constraints as wg_constraints
 from agent_hub.merging import MERGE_REPOS
 from agent_hub.merging import freeze as merge_freeze
 from agent_hub.merging import policy as merging_policy
@@ -1032,6 +1037,9 @@ class Prefetched:
     pull request another live request holds is known before a try (`held`), so it uses no turn of the report."""
     frozen: dict[UUID, bool] = field(default_factory=dict)
     """Whether an organization's merges are frozen, read at most once per report and organization (`_frozen`)."""
+    judged: dict[str, bool] = field(default_factory=dict)
+    """Whether the executor can pass a workgroup's own merge constraints at all (`constraints.judged`), read in one
+    statement for every workgroup of the report's links at its first hand-over (`_judged`)."""
     held: dict[UUID, dict[tuple[str, int], set[tuple[UUID | None, str]]]] = field(default_factory=dict)
     """The live merge requests on the report's pull requests by `(repo, number)`, as `(wg_id, idempotency_key)`, read at
     most once per report and organization (`_held`) and kept up to date by the report's own tries."""
@@ -1148,6 +1156,18 @@ def _frozen(connection: Connection, org: UUID, known: dict[UUID, bool]) -> bool:
     return known[org]
 
 
+def _judged(connection: Connection, link: Link, memo: Prefetched) -> bool:
+    """Whether the hub's executor can pass the link's workgroup's own merge constraints at all (ADR-1316 D-7,
+    `mergepolicy.constraints.judged`): one statement per report for every workgroup of its links (`memo.keys`), kept in
+    `Prefetched.judged` (ADR-1191)."""
+    wg = str(link.wg_id)
+    if wg not in memo.judged:
+        wanted = {UUID(key[0]) for key in memo.keys} | {link.wg_id}
+        found = {str(each) for each in wg_constraints.judged(connection, wanted)}
+        memo.judged.update({str(each): str(each) in found for each in wanted})
+    return memo.judged[wg]
+
+
 _HELD = (
     "SELECT repo, number, wg_id, idempotency_key FROM hub.merge_request WHERE org_id = %s"
     " AND state IN ('queued', 'running') AND (repo, number) IN (SELECT * FROM unnest(%s::text[], %s::int[]))"
@@ -1225,6 +1245,9 @@ def _hand_over(
     instead. `memo`: what the report keeps across its links (`Prefetched`)."""
     ordered = cast(State, decision.ordered)
     if found.repo.lower() not in MERGE_REPOS:  # the repository and base come with the kept facts (`hubfacts.Kept`)
+        return
+    if not _judged(connection, link, memo):
+        # the executor would refuse every request of the workgroup (its own constraints, ADR-1316 D-7): the device's way
         return
     origin = "merge_order" if link.merge_order is not None else "auto_merge"
     attempt = cast(UUID, ordered.attempt)

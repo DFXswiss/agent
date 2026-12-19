@@ -2,11 +2,12 @@
 and applies them to its own merges, never weaker ones.
 
 A person with `wg:write` (never a session) or a device assigned to the workgroup publishes the constraints of exactly
-the newest `settings.workgroup` event of the workgroup scope the hub holds (`409 conflict` `settings_stale` otherwise,
-`constraints_mismatch` for other constraints of the same event); the publication is audited and its history kept. The
-check behind the assessment's seam (`constraints.KeptCriteria`) refuses a request whose workgroup has no current kept
-constraints, a protected base, passed verdicts it cannot count, and checks or approvals of exactly the pinned head that
-the hub's own fresh facts do not show.
+the newest `settings.workgroup` event of the workgroup scope the hub holds (`409 conflict` `settings_stale`
+otherwise); only the event's author sets its row, a device only while none is kept, and other constraints for the same
+event dispute the row (`constraints_mismatch`) until the next settings event; the publication is audited and its
+history kept. The check behind the assessment's seam (`constraints.KeptCriteria`) refuses a request whose workgroup
+has no current undisputed kept constraints, a protected base, passed verdicts or separate duties it cannot count, and
+checks or approvals of exactly the pinned head that the hub's own fresh facts do not show.
 
 Red on the old state: the hub kept no constraint at all and refused every merge with `merge_criteria`."""
 
@@ -19,6 +20,7 @@ from uuid import UUID
 import pytest
 from psycopg.types.json import Jsonb
 
+from agent_hub.automerge.rules import checks
 from agent_hub.crypto.ids import uuid7
 from agent_hub.mergepolicy import constraints, engine
 from agent_hub.merging.policy import Pinned
@@ -94,6 +96,7 @@ def test_a_workgroup_without_settings_publishes_the_defaults_and_reads_them(chec
         "published_by": scene_.writer.id,
         "published_at": kept["published_at"],
         "current": True,
+        "disputed": False,
     }
     assert error(scene_.reader.browser.get(path(checkpoints))) == (200, {"constraints": kept, "newest_seq": 0})
     assert publish(checkpoints, body()) == (200, kept)  # the same again changes nothing
@@ -125,22 +128,27 @@ def test_only_the_newest_settings_event_is_kept(checkpoints: Checkpoints) -> Non
     assert (status, kept["scope_seq"], kept["event_id"], kept["current"]) == (200, first, event, True), kept
     assert kept["merge_criteria"] == strict["merge_criteria"]
     assert kept["protected_branches"] == ["main", "release/*"]
-    assert publish(checkpoints, {**strict, "separate_duties": False}) == MISMATCH
+    assert publish(checkpoints, {**strict, "separate_duties": False}) == MISMATCH  # disputes the kept row
+    assert publish(checkpoints, strict) == MISMATCH  # disputed: not even the first values are kept again
     assert publish(checkpoints, {**strict, "protected_branches": ["main"]}) == MISMATCH
+    listed = error(scene_.reader.browser.get(path(checkpoints)))[1]
+    assert (listed["constraints"]["current"], listed["constraints"]["disputed"]) == (True, True)
     later, newer = settings_event(checkpoints)
     listed = error(scene_.reader.browser.get(path(checkpoints)))[1]
     assert (listed["newest_seq"], listed["constraints"]["current"]) == (later, False)
     assert publish(checkpoints, strict) == STALE  # the older event once a newer one exists
     status, weaker = publish(checkpoints, body(later, newer))
-    assert (status, weaker["current"], weaker["merge_criteria"]) == (200, True, DEFAULTS)
-    # the overwritten publication stays in the history (E-66)
+    assert (status, weaker["current"], weaker["disputed"], weaker["merge_criteria"]) == (200, True, False, DEFAULTS)
+    # the overwritten publication and the dispute stay in the history (E-66)
     [(kept_before,)] = desk.rows(
         "SELECT count(*) FROM hub.row_history WHERE position('wg_merge_constraints' in table_name) > 0"
         " AND sel_kind = 'wg' AND sel_id = %s",
         scene_.wg,
     )
-    assert kept_before == 1
-    assert [row[3]["scope_seq"] for row in audit_rows(desk, constraints.AUDIT)] == [first, later]
+    assert kept_before == 2
+    rows = audit_rows(desk, constraints.AUDIT)
+    found = [(row[3]["scope_seq"], row[3].get("disputed")) for row in rows]
+    assert found == [(first, None), (first, True), (later, None)]
 
 
 def test_only_a_writer_publishes_never_a_session(checkpoints: Checkpoints) -> None:
@@ -183,6 +191,75 @@ def test_a_device_of_the_workgroup_publishes_and_another_does_not(checkpoints: C
     assert refused[0] in (403, 404), refused
     [(kind, actor, _target, _detail)] = audit_rows(desk, constraints.AUDIT)
     assert (kind, str(actor)) == ("device", scene_.device.id)
+
+
+STRICT = {"passed_verdicts": 0, "verdict_profile": "review", "checks_green": True, "github_approvals": 2}
+
+
+def test_a_device_never_overrides_the_author_and_weaker_values_never_merge(checkpoints: Checkpoints) -> None:
+    """D-7 never weaker: a device that publishes weaker constraints first than the author saved sets the row, but the
+    author's publication of the same event disputes it, and the hub refuses the workgroup's merges until the next
+    settings event; it never merges on the weaker values."""
+    scene_, desk = checkpoints.scene, checkpoints.outbox.desk
+    pull(checkpoints, 60)
+    pinned = request(checkpoints, 60)
+    seq, event = settings_event(checkpoints)  # written by the writer
+    weaker = error(checkpoints.client().put(device_path(checkpoints), json=body(seq, event)))
+    assert (weaker[0], weaker[1]["published_kind"]) == (200, "device"), weaker
+    assert check(checkpoints, pinned) is None  # the weaker values alone would pass
+    assert publish(checkpoints, body(seq, event, merge_criteria=STRICT)) == MISMATCH  # the author disputes them
+    assert check(checkpoints, pinned) == constraints.CRITERIA  # refused, never merged on the weaker values
+    again = error(checkpoints.client().put(device_path(checkpoints), json=body(seq, event)))
+    assert again == MISMATCH  # the device cannot set it back
+    assert check(checkpoints, pinned) == constraints.CRITERIA
+    [ok, refused] = desk.rows(
+        "SELECT result, actor_kind, detail FROM hub.audit WHERE action = %s ORDER BY seq", constraints.AUDIT
+    )
+    assert (ok[0], ok[1]) == ("ok", "device")
+    assert (refused[0], refused[1], refused[2]["disputed"]) == ("rejected", "user", True)
+    assert refused[2]["checks_green"] is True  # the disputing publication's values
+    # the next save of the settings: its author's publication is kept and judged again
+    later, newer = settings_event(checkpoints)
+    status, kept = publish(checkpoints, body(later, newer, merge_criteria=STRICT))
+    assert (status, kept["disputed"], kept["published_by"]) == (200, False, scene_.writer.id), kept
+    assert check(checkpoints, pinned) == constraints.UNREAD  # the strict criteria, on facts the hub does not have
+
+
+def test_the_author_sets_first_and_a_device_only_confirms(checkpoints: Checkpoints) -> None:
+    pull(checkpoints, 61)
+    pinned = request(checkpoints, 61)
+    seq, event = settings_event(checkpoints)
+    status, kept = publish(checkpoints, body(seq, event, merge_criteria=STRICT))
+    assert status == 200, kept
+    confirmed = error(checkpoints.client().put(device_path(checkpoints), json=body(seq, event, merge_criteria=STRICT)))
+    assert confirmed == (200, kept)  # the same values: unchanged, still the author's row
+    weaker = error(checkpoints.client().put(device_path(checkpoints), json=body(seq, event)))
+    assert weaker == MISMATCH
+    listed = error(checkpoints.scene.reader.browser.get(path(checkpoints)))[1]["constraints"]
+    assert (listed["disputed"], listed["merge_criteria"]) == (True, STRICT)  # never the device's values
+    assert check(checkpoints, pinned) == constraints.CRITERIA
+
+
+def test_a_person_who_did_not_write_the_settings_sets_nothing(checkpoints: Checkpoints) -> None:
+    """Only the author of the newest settings event sets its row: another writer's publication without a kept row is
+    `not_settings_author`, the same values confirm a kept row, and other values dispute it and refuse the merges."""
+    scene_, desk = checkpoints.scene, checkpoints.outbox.desk
+    other = scene_.admin  # a writer of the workgroup who did not write the event
+    pull(checkpoints, 62)
+    pinned = request(checkpoints, 62)
+    seq, event = settings_event(checkpoints)
+    not_author = (409, {"error": "conflict", "detail": {"reason": constraints.NOT_AUTHOR}})
+    assert publish(checkpoints, body(seq, event), other) == not_author
+    assert desk.rows("SELECT count(*) FROM hub.wg_merge_constraints") == [(0,)]
+    status, kept = publish(checkpoints, body(seq, event, merge_criteria=STRICT))
+    assert status == 200, kept
+    assert publish(checkpoints, body(seq, event, merge_criteria=STRICT), other) == (200, kept)  # confirms
+    assert publish(checkpoints, body(seq, event), other) == MISMATCH  # different values: disputed
+    assert check(checkpoints, pinned) == constraints.CRITERIA
+    [(disputed,)] = desk.rows("SELECT disputed_at IS NOT NULL FROM hub.wg_merge_constraints")
+    assert disputed is True
+    actors = [str(row[1]) for row in audit_rows(desk, constraints.AUDIT)]
+    assert actors == [scene_.writer.id, other.id]
 
 
 # ---------------------------------------------------------------------------------------------- the check
@@ -270,21 +347,35 @@ def test_no_current_constraints_refuse_every_merge(checkpoints: Checkpoints) -> 
     assert check(checkpoints, unknown) == constraints.CRITERIA
 
 
-def test_a_protected_base_and_passed_verdicts_are_never_met(checkpoints: Checkpoints) -> None:
+def test_a_protected_base_passed_verdicts_and_separate_duties_are_never_met(checkpoints: Checkpoints) -> None:
+    """Passed verdicts and separate duties are never counted as met: the hub reads no verdict, and it merges as the
+    same App that authors and pushes the agents' commits without keeping who made or pushed a head's commits (the
+    owner's decision of 2026-12-19), so such a workgroup's merges stay with its devices."""
     pull(checkpoints, 41, base="Release/2026")
-    keep(checkpoints, protected_branches=["release/*"], separate_duties=True)
+    keep(checkpoints, protected_branches=["release/*"])
     assert check(checkpoints, request(checkpoints, 41, base="Release/2026")) == constraints.PROTECTED  # without case
     assert check(checkpoints, request(checkpoints, 42, base="refs/heads/release/x")) == constraints.PROTECTED
-    assert check(checkpoints, request(checkpoints, 43, base="develop")) is None  # separate duties alone hold
-    keep(checkpoints, merge_criteria={"passed_verdicts": 1})
+    assert check(checkpoints, request(checkpoints, 43, base="develop")) is None
+    keep(checkpoints, separate_duties=True)
+    assert check(checkpoints, request(checkpoints, 50, base="develop")) == constraints.DUTIES
+    keep(checkpoints, merge_criteria={"passed_verdicts": 1}, separate_duties=True)
     assert check(checkpoints, request(checkpoints, 44)) == constraints.VERDICTS
+    hub = checkpoints.outbox.hub
+    with hub.pool.connection() as connection:
+        assert constraints.judged(connection, [UUID(str(checkpoints.scene.wg))]) == set()
+    keep(checkpoints)
+    with hub.pool.connection() as connection:
+        assert constraints.judged(connection, [UUID(str(checkpoints.scene.wg)), UUID(str(uuid7()))]) == {
+            UUID(str(checkpoints.scene.wg))
+        }
+        assert constraints.judged(connection, []) == set()
 
 
 @pytest.mark.parametrize(
     ("runs", "expected"),
     [
         ([], constraints.NOT_GREEN),  # a head without any check
-        ([("status", constraints.checks.HUB_STATUS, "completed", "success")], constraints.NOT_GREEN),  # not a check
+        ([("status", checks.HUB_STATUS, "completed", "success")], constraints.NOT_GREEN),  # not a check
         ([("check_run", "lint", "in_progress", None)], constraints.NOT_GREEN),
         ([("check_run", "lint", "completed", "failure")], constraints.NOT_GREEN),
         ([("status", "agent/ci", "pending", None)], constraints.NOT_GREEN),
@@ -368,6 +459,7 @@ def test_the_pattern_matches_as_the_device_does() -> None:
         "merge_criteria",
         "branch_protected",
         "merge_verdicts_unread",
+        "separate_duties_unread",
         "facts_unread",
         "checks_not_green",
         "approvals_missing",

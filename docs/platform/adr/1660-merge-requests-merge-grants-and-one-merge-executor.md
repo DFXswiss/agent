@@ -201,16 +201,26 @@ It amends section 5; every other section stays as it is.
   - a person with `wg:write`, never a session: `PUT /v1/workgroups/{wg}/merge-constraints`, sent by the web client and `agent-platform wg settings` right after every save;
   - a device assigned to the workgroup: `PUT /v1/device/workgroups/{wg}/merge-constraints`, the runner's background step every ten minutes, which migrates every existing workgroup without a person (a workgroup without any settings event publishes `scope_seq` 0, the defaults).
 - The hub keeps a publication only when it names exactly the newest `settings.workgroup` event of the workgroup scope it holds (`409 conflict` `settings_stale` otherwise; index `event_wg_settings`, migration `20261219082645_event_wg_settings`).
-  The same event again with the same constraints changes nothing; with other constraints it is `409 conflict` `constraints_mismatch`, and the first publication of the event stands until the next save.
-  Every kept publication is audited (`workgroup.merge_constraints`, actor the person or the device, the patterns only by their number); `GET /v1/workgroups/{wg}/merge-constraints` (`wg:read`) shows them with `newest_seq` and `current`.
+- The clear copy is bound to the sealed settings by their author, the `author_kind` and `author_id` the hub verified with the settings event:
+  - a person sets the row of an event only when that person wrote the event; another person's publication only confirms a kept row, and without one it is `409 conflict` `not_settings_author`;
+  - a device sets the row of an event only while none is kept for that event, and otherwise only confirms it, so it never overrides the author's values;
+  - the same constraints again change nothing; other constraints for the same event, from anyone, dispute the row (`disputed_at`) and are answered `409 conflict` `constraints_mismatch`.
+  A disputed row is never set again for its event, and the check refuses the workgroup's merges with `merge_criteria` until the next settings event is published: the hub cannot tell which publication is true, so it trusts neither and never merges on values that may be weaker than the sealed ones.
+  Every kept publication is audited (`workgroup.merge_constraints`, actor the person or the device, the patterns only by their number), a dispute as a `rejected` row with `disputed`; `GET /v1/workgroups/{wg}/merge-constraints` (`wg:read`) shows them with `newest_seq`, `current` and `disputed`.
 - The module seam `engine.WORKGROUP_CRITERIA` is `KeptCriteria`, so `engine.keeps_criteria()` is true; `install` binds it to the hub's clock, and the executor runs it in `HubAssessor.assess` right before every write under its lease (`no_kept_criteria` stays the fail-closed default of the assessor).
 - With the switch `merge_criteria_hub` on, the assessment's seam `criteria` is `agent_hub.mergepolicy.constraints.KeptCriteria`, which refuses a request, never treating a missing fact as met:
-  - `merge_criteria` when the workgroup has no kept constraints or they mirror an older settings event than the newest the hub holds;
+  - `merge_criteria` when the workgroup has no kept constraints, they mirror an older settings event than the newest the hub holds, or they are disputed;
   - `branch_protected` when the base matches a protected-branch pattern, as the device matches it or without case: the hub never merges a protected base;
   - `merge_verdicts_unread` when the criteria ask for passed verdicts: the parameters and results of `review.verdict` are sealed for the hub and it keeps no verdict of its own, so it counts none;
+  - `separate_duties_unread` when `separate_duties` is on (below);
   - `facts_unread` when checks or approvals are asked for and the hub's kept facts are not fresh for exactly the pinned head, or its checks did not read in the build;
   - `checks_not_green` when `checks_green` and the state of every check run and status of exactly the head (`hub.core_check`, the device's rule, the hub's own status left out) is not `success`, also for a head without any check;
   - `approvals_missing` when fewer approving GitHub reviews of exactly the head than `github_approvals` are kept (the hub counts only approvers who may write the repository and no App).
-- `separate_duties` holds for every merge the hub makes: the hub merges with its own merge App, no session merges (ADR-1433), and with passed verdicts asked for it counts none.
+- `separate_duties` asks that no identity that made, pushed or rebased a commit of the head merges it.
+  Since the owner's decision on one App (section 7) the hub merges as the same App of DFX Agent that also authors and pushes the agents' commits, and the hub keeps no record of who made or pushed the commits of a head, so it cannot show that the rule holds.
+  It fails closed: a workgroup with `separate_duties` on is refused (`separate_duties_unread`), and its merges stay with its devices.
+- Auto-merge hands an attempt to the executor per link (section 3, `agent_hub.automerge.store._hand_over`): only for a link whose workgroup has kept, current, undisputed constraints without passed verdicts and without separate duties (`constraints.judged`, one statement per report for every workgroup of its links).
+  Every other link keeps the device's way, so the executor never receives a link it would refuse whatever the head is.
 - What a person decides: a workgroup whose criteria ask for passed verdicts stays refused (`merge_verdicts_unread`) until the hub keeps verdict records of its own or the workgroup drops the criterion.
-- Every route and statement holds 100 ms (ADR-1191, hub-call inventory M58, `tests/platform/hub/merging/test_merge_constraints_timing.py`).
+- The owner's decision (2026-12-19, fail closed): a workgroup with `separate_duties` on stays refused on the hub (`separate_duties_unread`) until the hub keeps who made and pushed each head's commits and merges as an identity that made none of them, or the workgroup drops the rule; its devices carry its auto-merge out.
+- Every route and statement holds 100 ms (ADR-1191, hub-call inventory M59, `tests/platform/hub/merging/test_merge_constraints_timing.py`).
