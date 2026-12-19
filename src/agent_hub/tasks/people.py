@@ -59,7 +59,7 @@ PEOPLE_SQL = (
 subject - the task's person, else its owner - with their attention record (alias `w`) per task state, then the
 subjects summed per responsible person (`PERSON_SQL`'s rule: an agent read as its user). The agent is looked up once
 per subject, not once per task: a lookup per task made the planner's estimate pass `jit_above_cost`, and the JIT
-compilation and the per-task lookups doubled the statement's time at 100,000 tasks (inventory M56, ADR-1191)."""
+compilation and the per-task lookups doubled the statement's time at 100,000 tasks (inventory M53, ADR-1191)."""
 
 
 def count_people(

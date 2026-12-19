@@ -549,7 +549,7 @@ def _relations(node: dict[str, Any], init: bool = False) -> list[tuple[str, bool
 
 
 def test_finished_today_reads_the_ids_once_also_in_the_generic_plan(desk: Desk) -> None:
-    """ADR-1191 (inventory M56): from the sixth request on a connection psycopg prepares the list's statement and
+    """ADR-1191 (inventory M53): from the sixth request on a connection psycopg prepares the list's statement and
     PostgreSQL may run its generic plan, which knows no instant. `done_today` reads the IDs of the workgroup's closed
     tasks once, as one value of the statement (an `InitPlan`), so that plan never probes the record of each task of the
     workgroup; the same statement holds the same tasks."""

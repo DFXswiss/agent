@@ -111,7 +111,7 @@ today"): its record is `done/closed` and entered it then (a closed task's `since
 `done_today` of `count_tasks` counts (`work_state_of` `done` and `fresh`). The IDs are read first, on the index
 `task_attention_wg` (a record carries its task's workgroup, which never changes), as one value of the statement: a
 reused connection runs the prepared statement with its generic plan, and an `EXISTS` per task there walked every
-task of the workgroup (19.6 ms at 40,000 tasks against 0.3 ms this way; inventory M56, ADR-1191)."""
+task of the workgroup (19.6 ms at 40,000 tasks against 0.3 ms this way; inventory M53, ADR-1191)."""
 
 
 _AGENTS_SQL = "ARRAY(SELECT id FROM hub.agent WHERE user_id = %s)"
