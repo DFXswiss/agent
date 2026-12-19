@@ -612,6 +612,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("prompt_withdrawal", TASK_ROWS),
     # the anonymous daily counters of the web clients (ADR-086 section 5), hub-wide and kept (rule E-66)
     TableRule("ui_health_daily", ALL_ROWS),
+    # ... and their slots, which concurrent reports add to (20261219013056_ui_health_slot), likewise
+    TableRule("ui_health_slot", ALL_ROWS),
     # what the hub deleted or overwrote (rule E-66, `HISTORY_ROWS`)
     TableRule("row_history", HISTORY_ROWS, append_only=True, columns=HISTORY_EXPORT),
     TableRule("audit", ALL_ROWS, append_only=True),

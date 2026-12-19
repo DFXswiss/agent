@@ -29,6 +29,7 @@ from agent_hub.crypto import context
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.notifications import signals as notification_signals
+from agent_hub.sessions.effects import Effects
 from agent_hub.stream import publish
 from tests.platform.hub.autofix.support import without_auto_fix
 from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints, error
@@ -313,6 +314,45 @@ def test_the_job_audits_each_untold_link_once_per_reason(
     assert report(checkpoints, item(key=NEWEST, reason="waiting"))[0] == 200
     later(checkpoints, hub_watch.BOUND_S)
     assert jobs.pr_watch_untold(context) == 1
+
+
+def test_a_link_the_scan_finds_audited_is_neither_locked_nor_audited_again(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1191 section 4 (develop 82805c81: 403 durable commits of row locks in every pass after the first over 401
+    links): the scan leaves out a link whose reason is audited already, so the pass neither re-reads nor locks it; a
+    link another pass audits between the scan and the link's own transaction is found audited under the audit lock and
+    audited once all the same."""
+    desk, hub = checkpoints.outbox.desk, checkpoints.outbox.hub
+    context = SimpleNamespace(pool=hub.pool, clock=hub.clock, config=SimpleNamespace(device_online_seconds=120))
+    online(checkpoints)
+    _task, _session = scene(checkpoints)
+    assert report(checkpoints, item(reason="waiting"))[0] == 200
+    online(checkpoints)
+    later(checkpoints, hub_watch.BOUND_S)
+    scan, reread = hub_watch.untold_scan, hub_watch._reread
+    reread_links: list[Any] = []
+
+    def counted(connection: Any, scanned: Any, **options: Any) -> Any:
+        reread_links.extend(scanned)
+        return reread(connection, scanned, **options)
+
+    def scan_then_other_pass(connection: Any, **options: Any) -> Any:
+        links_, tasks = scan(connection, **options)
+        for link in links_:  # another pass audits the link right after this scan, before its own transaction
+            with hub.pool.connection() as other, other.transaction():
+                assert hub_watch.untold_link(other, link, effects=Effects(), **options) is not None
+        return links_, tasks
+
+    monkeypatch.setattr(hub_watch, "_reread", counted)
+    monkeypatch.setattr(hub_watch, "untold_scan", scan_then_other_pass)
+    assert jobs.pr_watch_untold(context) == 0  # the other pass audited it: found under the lock, not audited twice
+    assert len(reread_links) == 2  # the other pass's re-read and this pass's
+    monkeypatch.setattr(hub_watch, "untold_scan", scan)
+    assert jobs.pr_watch_untold(context) == 0
+    assert len(reread_links) == 2  # the next pass found it audited in its scan: no re-read, no lock
+    rows = [row for row in audit_rows(desk, "pr.conflict") if row[3]["event"] == "untold"]
+    assert [row[3] for row in rows] == [{"epoch": 1, "event": "untold", "reason": "waiting"}]
 
 
 def test_an_untold_link_is_the_tasks_attention_and_its_owner_is_notified(checkpoints: Checkpoints) -> None:

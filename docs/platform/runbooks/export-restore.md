@@ -36,7 +36,7 @@ Since rule [E-66](../KONZEPT.md#e-66) (the hub does not delete, `02-data-model.m
   `inbox_drained`, live and in its kept rows, as a platform device drains other orgs' workgroups and the column is
   read only while a connection lasts) and the newest VM start queue
   (`device_vm_queue`) only of the devices the organization owns, with only the entries that name its own tasks;
-- the anonymous UI health counters (`ui_health_daily`, hub-wide, complete in every export);
+- the anonymous UI health counters (`ui_health_daily` and `ui_health_slot`, hub-wide, complete in every export);
 - the kept rows of `row_history` selected like the live rows they were (the org, its workgroups, users, devices,
   tasks and sessions; the history of a VM start queue under the same rule as the queue), and every row of kind `hub`
   (the community, the platform's invitations) in every export;
