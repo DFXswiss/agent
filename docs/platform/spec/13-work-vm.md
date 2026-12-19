@@ -19,6 +19,12 @@
 > The content of `mac.*` on a dedicated Mac
 > is not part of P7 (ADR-538 §4a).
 
+> Target of rule [E-92](../KONZEPT.md#e-92) ([ADR-1774](../adr/1774-every-vm-is-self-contained-and-placed-independently.md)): every work, test and
+> browser VM is self-contained and placed by the hub on its own; when its device cannot admit it, the hub gives that
+> VM alone to another eligible device, without moving its session.
+> Where this chapter puts a VM on its session's device (§2 capacity, the mirror), it describes today's state, an open
+> gap of ADR-1774 section 5.
+
 Decision of the client of 2026-11-23 (ADR-059).
 A session requests its own isolated Ubuntu VM through a platform
 operation and may do anything inside it; the VM is tight towards everything but the internet and holds no
