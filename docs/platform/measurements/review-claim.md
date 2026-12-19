@@ -12,16 +12,26 @@ No code changes.
 
 - A work VM of the platform with 2 CPUs and 3.8 GiB (Ubuntu 24.04, Python 3.12), PostgreSQL 16.16 in the same VM with its defaults (`shared_buffers` 128 MB, `fsync` and `synchronous_commit` on), WAL kept small for the disk (`wal_level = minimal`, `max_wal_size = 256MB`).
 - Head `9ae49da` of #1842 and its base `develop` `8f40263`, each in its own clone, measured by the same script [review-claim/measure_review_claim.py](review-claim/measure_review_claim.py), which adapts to the commit (the model only where `ReviewFacts` has it).
-- The method of `tests/platform/hub/volume/test_hub_calls_at_volume.py`: the hub's app with the operations suite's devices and signed requests, its pool at production's size (10 connections), and the hub's own recording (`agent_hub.http.timing`): each request from the hub's outermost middleware to the last body message of its answer, each statement on the pool's connections with its owner. Fresh figures before each request; after it the route's longest request and every statement shape it owned. The test client's own time is not in the figures, and no server queue (uvicorn) is in front of the app.
+- The method of `tests/platform/hub/volume/test_hub_calls_at_volume.py`:
+  - the hub's app with the operations suite's devices and signed requests, its pool at production's size (10 connections);
+  - the hub's own recording (`agent_hub.http.timing`): each request from the hub's outermost middleware to the last body message of its answer, each statement on the pool's connections with its owner;
+  - fresh figures before each request; after it the route's longest request and every statement shape it owned;
+  - the test client's own time is not in the figures, and no server queue (uvicorn) is in front of the app.
 - Every request is checked for its answer (`accepted`, or `rejected` with `review_duplicate`), so each case took the path it names.
 
 The database, filled before the measurement (superuser, `session_replication_role = replica`):
 
 | Table | Rows | Basis |
 |---|---|---|
-| `hub.operation` | 2,000,001 | Production had about 25,000 operations a day in the workgroup DFX (`hub-db-size-2026-12-12.md` section 1.1) and the table below 0.2 GB on 2026-12-12; 2 million is 80 days of that rate. 50 per task, a tenth in the measured workgroup, 20 workgroups, all `succeeded` |
-| `hub.review_claim` | 200,501 | The table exists since 2026-12-14 and gets at most one row per review comment, far fewer than the operations; 200,000 on the seeded `github.comment` operations (models mixed, `model_read` mixed, a tenth released), 500 more of other heads of the measured pull request, and one or two per measured head (below) |
-| `hub.audit` | 12,000,024 | Production's 12 million (`tests/platform/hub/volume/scene.py`, `PRODUCTION`); every registration appends to it |
+| `hub.operation` | 2,000,001 | 80 days of production's rate (below) |
+| `hub.review_claim` | 200,501 | Far above production's claims (below) |
+| `hub.audit` | 12,000,024 | Production's 12 million (`scene.py`, `PRODUCTION`) |
+
+- `hub.operation`: production had about 25,000 operations a day in the workgroup DFX (`hub-db-size-2026-12-12.md` section 1.1) and the table below 0.2 GB on 2026-12-12; 2 million is 80 days of that rate.
+  The rows are 50 per task, a tenth in the measured workgroup, 20 workgroups, all `succeeded`.
+- `hub.review_claim`: the table exists since 2026-12-14 and gets at most one row per review comment, far fewer than the operations.
+  The rows are 200,000 on the seeded `github.comment` operations (models mixed, `model_read` mixed, a tenth released), 500 more of other heads of the measured pull request, and one or two per measured head (below).
+- `hub.audit`: production's 12 million (`tests/platform/hub/volume/scene.py`, `PRODUCTION`); every registration appends to it.
 
 `VACUUM ANALYZE` after the fill.
 
@@ -49,7 +59,11 @@ Over 100 ms, requests and statements: 0 in every case of both commits.
 | Pair at once (slower of two) | before | 7.47 / 10.16 / 12.25 | - | - | 0.05 / 0.13 |
 | Pair at once (slower of two) | #1842 | 7.13 / 10.61 / 11.59 | 0.02 / 0.07 | 0.05 / 0.28 | 0.05 / 0.16 |
 
-- The maxima of 30 to 95 ms are single stalls of the machine's disk in statements #1842 does not change: the slowest request before #1842 (94.72 ms) spent 89.7 ms in one `COMMIT`; the slowest on the head (31.25 ms, case B) spent 11.5 ms in a `COMMIT` and 12.3 ms in the claim read of the same request, whose plan reads 11 buffers in 0.03 ms (below), so that read waited for the same stall; the maxima of about 30 ms of cases A and C on the head spent about 25 ms in the `INSERT INTO hub.audit`, and that of case C before #1842 (31.61 ms) spent 3.2 ms in statements and the rest in the hub's process.
+- The maxima of 30 to 95 ms are single stalls of the machine's disk in statements #1842 does not change:
+  - the slowest request before #1842 (94.72 ms) spent 89.7 ms in one `COMMIT`;
+  - the slowest on the head (31.25 ms, case B) spent 11.5 ms in a `COMMIT` and 12.3 ms in the claim read of the same request, whose plan reads 11 buffers in 0.03 ms (below), so that read waited for the same stall;
+  - the maxima of about 30 ms of cases A and C on the head spent about 25 ms in the `INSERT INTO hub.audit`;
+  - that of case C before #1842 (31.61 ms) spent 3.2 ms in statements and the rest in the hub's process.
 - The claim's statements take together about 0.15 ms at the median and 0.2 ms at the p95 on the head, against the insert's 0.06 ms before: about 0.1 ms more per registration of a review comment, inside the spread of the whole request (p50 4.47 to 4.54 ms in case A, 4.49 to 4.52 ms in case C).
 
 ## Plans
