@@ -3654,7 +3654,7 @@ elif "/actions/workflows/" in path:
     runs = state["dispatches"].get(name, [])
     if runs == "HTTP 500":
         sys.exit(1)
-    print(json.dumps({"total_count": len(runs), "workflow_runs": runs}))
+    print(json.dumps(runs if isinstance(runs, dict) else {"total_count": len(runs), "workflow_runs": runs}))
 elif "/contents/.github/workflows/" in path:
     assert args[args.index("-H") + 1] == "Accept: application/vnd.github.raw", args
     name, _, ref = path.rsplit("/", 1)[1].partition("?ref=")
@@ -3798,6 +3798,14 @@ def test_a_dispatch_racing_a_new_push_cannot_suppress_the_new_head(tmp_path: Pat
 def test_unreadable_dispatch_history_does_not_repeat_the_checks(tmp_path: Path) -> None:
     runs = dict.fromkeys(LIGHT_FILES, "HTTP 500")
     assert run_gate(tmp_path, comments=[review_comment()], dispatches=runs, ok=False) == []
+
+
+def test_incomplete_dispatch_history_fails_before_any_dispatch(tmp_path: Path) -> None:
+    output: list[str] = []
+    page = {"total_count": 101, "workflow_runs": [{"head_sha": OLDER}] * 100}
+    runs = dict.fromkeys(LIGHT_FILES, page)
+    assert run_gate(tmp_path, comments=[review_comment()], dispatches=runs, ok=False, output=output) == []
+    assert "incomplete dispatch history for this head" in output[0]
 
 
 def test_the_gate_dispatches_a_pull_request_into_develop(tmp_path: Path) -> None:
