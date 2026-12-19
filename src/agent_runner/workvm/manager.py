@@ -191,6 +191,7 @@ from agent_runner.workvm import (
     resources,
     sshagent,
     sync,
+    work_cap,
 )
 from agent_runner.workvm import test_rule as tests_rule
 from agent_runner.workvm.jobs import JobView, Shell, WorkVmError
@@ -709,6 +710,13 @@ class Deps:
     test_rule: Callable[[], tests_rule.Rule | None] = field(default_factory=lambda: _no_test_rule)
     """The rule of the tests that run in a test VM of `test.run` (`test_rule.of` of the desired state, ADR-1594); None:
     the hub names none and nothing is checked; `test_rule.RuleMissing` for a value in another form."""
+    work_max_cpus: Callable[[], work_cap.Cap | None] = field(default_factory=lambda: _no_work_cap)
+    """The hub's cap of the work VMs of the scopes it names (`work_cap.of` of the desired state, ADR-1836); None: the
+    hub names none and the class table applies; `work_cap.CapMissing` for a value in another form. Read at every
+    check, so a switch the hub flips reaches the next start, resume and job."""
+    reports_purpose: Callable[[], bool] = field(default_factory=lambda: _no_purpose)
+    """The hub takes the purpose of a work VM in its metric samples (`report_vm_purpose` of the desired state,
+    ADR-1836 section 4); default: no."""
     base_disk_gib: Callable[[str], Awaitable[int]] = field(default_factory=lambda: _no_base_disk)
     """The disk in GiB of a slot's clone base of the image (`service.Bases.disk_gib`: read off the event loop, once per
     image), which a clone of fewer cores keeps (`_clone_gib`); 0: unknown (self mode), the clone's disk is then read
@@ -721,6 +729,14 @@ def _no_default_cpus() -> int | None:
 
 def _no_test_rule() -> tests_rule.Rule | None:
     return None
+
+
+def _no_work_cap() -> work_cap.Cap | None:
+    return None
+
+
+def _no_purpose() -> bool:
+    return False
 
 
 def _browse_answer(view: JobView) -> dict[str, Any]:
@@ -995,6 +1011,9 @@ class WorkVms:
     """Steps of the passes that failed unexpectedly since the daemon started (`_step`, `_delete_orphan`: every line
     `runner.workvm step_failed`; in memory, a restart starts at 0; `agent_runner_workvm_step_failures_total`, alert
     `agent-runner-workvm-steps-failing`)."""
+    ended_through: datetime | None = None
+    """The time of the last sampling round that reported the test VMs ended before it (`metrics.workvm.entries`,
+    ADR-1836 section 4); None before the first round of this process."""
     lost_jobs: dict[str, Ended]
     """The jobs that were still running when the runner deleted or stopped their VM (at most `ENDED_JOBS_KEPT`, in
     memory: a restart keeps the VMs and their jobs, `reconcile`)."""
@@ -1343,20 +1362,24 @@ class WorkVms:
                 need = await self._declared(env, session, str(command), str(params.get("cwd", WORKSPACE)))
             except CallFailed as failed:
                 raise OperationFailed(failed.error, message=failed.message) from None
-        found = self.size_for(need, requested)
+        # a subagent always gets its own VM: the VM's /workspace mirrors one workspace (decisions #19 M7)
+        scope = "session" if session.parent_id is not None else str(params.get("scope", "task"))
+        found = self.size_for(need, requested, scope=scope)
         defaulted = found is None
         if found is None:
             # no size named: the hub's default (KONZEPT E-84 point 2), never a reason to replace a VM the scope has
-            found = self.size_for(None, self.default_cpus())
+            found = self.size_for(None, self.default_cpus(), scope=scope)
         choice = cast(Choice, found)
-        # a subagent always gets its own VM: the VM's /workspace mirrors one workspace (decisions #19 M7)
-        scope = "session" if session.parent_id is not None else str(params.get("scope", "task"))
+        own = session.id if scope == "session" else None
+        existing = await records.for_scope(self.deps.db, task_id=session.task_id, session_id=own)
+        if existing is not None and (drain := self.drained(existing)) is not None:
+            # a larger VM from before the hub's cap (ADR-1836): never handed out or resumed for work, never deleted
+            # here (its files stay until the session collected them and released it); refused before any side effect
+            raise OperationFailed("limit_exceeded", message=drain)
         if scope == "task" and session.parent_id is None:
             # the session asked for the task VM: its calls look there again, its own start in flight is given up
             await self._leave_own_scope(session, reason="released")
         started = self.deps.now()
-        own = session.id if scope == "session" else None
-        existing = await records.for_scope(self.deps.db, task_id=session.task_id, session_id=own)
         previous: int | None = None
         if existing is not None and choice.cpus > existing.cpus and not defaulted:
             await self.check_new(session, cpus=choice.cpus)  # the new VM may start before the old one goes
@@ -1389,18 +1412,70 @@ class WorkVms:
             chosen = self._ran(choice.need, vm, previous, command)
             return self._result(vm, created=True, started=started, choice=chosen)
 
-    def size_for(self, need: Need | None, requested: int | None = None) -> Choice | None:
+    def size_for(self, need: Need | None, requested: int | None = None, *, scope: str = "task") -> Choice | None:
         """The cores for `need` and the `requested` cores (the larger of both) on this device, None when neither names
         any; more than the device gives is `limit_exceeded` with the sentence of a size above the limit
-        (`SIZE_LIMIT`) and what was asked for."""
+        (`SIZE_LIMIT`) and what was asked for. A VM of a `scope` the hub caps (`work_cap`, ADR-1836; the test VM of one
+        `test.run` sizes itself with its scope `run`) is held to the cap: more cores, from the call's `cpus` or from a
+        resource declaration, are `vm_size_invalid` with the sentence that names each source and its cores."""
         try:
             settings = self.deps.settings
-            return resources.choose(need, requested, max_cpus=settings.max_cpus, vm_class=settings.vm_class)
+            choice = resources.choose(need, requested, max_cpus=settings.max_cpus, vm_class=settings.vm_class)
         except resources.TooLarge as error:
             raise OperationFailed("limit_exceeded", message=_ascii(f"{SIZE_LIMIT} {error}")) from None
         except vm_size.VmSizeInvalid as error:
             # a size, RAM or disk that is not one of the table of the device's class (ADR-1085 D15)
             raise OperationFailed(error.code, message=error.message) from None
+        if choice is not None:
+            cap = self.work_cap(scope)
+            if cap is not None and choice.cpus > cap.cpus:
+                asked = []
+                if requested is not None and requested > cap.cpus:
+                    asked.append(f"cpus {requested} asks for {requested}")
+                if need is not None and need.cpus > cap.cpus:
+                    sources = ", ".join(need.sources)
+                    asked.append(f"the resource declaration {sources} ({need.text()}) asks for {need.cpus}")
+                raise OperationFailed(vm_size.CODE, message=work_cap.refusal(cap.cpus, " and ".join(asked)))
+        return choice
+
+    def work_cap(self, scope: str) -> work_cap.Cap | None:
+        """The hub's cap of a work VM of `scope` (`work_max_cpus` and `work_cap_scopes`, ADR-1836), None when the hub
+        names none or not for this scope. A cap the runner cannot read is `workvm_unavailable` with `work_cap.MISSING`
+        for every scope but a login VM (no work VM of a session, ADR-100): without the hub's scopes the runner does not
+        know which ones the cap spares, so nothing it might cap starts (ADR-820 §4)."""
+        try:
+            cap = self.deps.work_max_cpus()
+        except work_cap.CapMissing as missing:
+            if scope == LOGIN_SCOPE:
+                return None
+            self.deps.log(f"runner.workvm decision_missing field=work_max_cpus cause={missing}")
+            raise OperationFailed("workvm_unavailable", message=work_cap.MISSING, cause="decision_missing") from None
+        return cap if cap is not None and cap.holds(scope) else None
+
+    def within_cap(self, scope: str, cpus: int) -> None:
+        """A new VM of `scope` and `cpus` cores is admitted by the hub's cap (ADR-1836): a capped scope with more cores
+        is `vm_size_invalid` - for every path that starts one (a request, an implicit start, a queued start, the
+        browser), whatever asked for the size. The scopes the hub leaves out (the test VM of one `test.run`, the VM of
+        one CI check) are set only by the runner's own executors."""
+        cap = self.work_cap(scope)
+        if cap is not None and cpus > cap.cpus:
+            raise OperationFailed(
+                vm_size.CODE, message=work_cap.refusal(cap.cpus, f"a work VM of scope {scope} asks for {cpus}")
+            )
+
+    def cores_for(self, scope: str, cpus: int) -> int:
+        """The cores of a VM the runner sizes itself (the platform browser, `BROWSER_CPUS`): at most the hub's cap for
+        a capped scope (ADR-1836), else `cpus`."""
+        cap = self.work_cap(scope)
+        return cpus if cap is None else min(cpus, cap.cpus)
+
+    def drained(self, vm: WorkVm) -> str | None:
+        """The sentence for a work VM of a capped scope larger than the cap (one from before the rule, ADR-1836): it
+        takes no new job and is not resumed for one; None when it may work."""
+        cap = self.work_cap(vm.scope)
+        if cap is None or vm.cpus <= cap.cpus:
+            return None
+        return work_cap.drain(cap.cpus, vm.id, vm.cpus)
 
     def default_cpus(self) -> int:
         """The cores the hub names in the device state for a VM request that names no size (`default_cpus`, 1 core:
@@ -1528,7 +1603,8 @@ class WorkVms:
     ) -> WorkVm:
         """A new running VM of the scope (formal checks, warm pool, else the FIFO queue and a cold clone), admitted as
         `kind` by the device's admission. `wait` False: no wait for the volume of the slot homes (inside a tool call,
-        `_ready_image`)."""
+        `_ready_image`). An ordinary scope is held to the hub's cap first (`within_cap`, ADR-1836)."""
+        self.within_cap(scope, cpus)
         image = await self.check_new(session, cpus=cpus, wait=wait)
         vm = await self._obtain(
             session,
@@ -1660,8 +1736,11 @@ class WorkVms:
             """A ready pool entry (`running`, `POOL_CPUS` only), else a free slot with RAM and disk: the row
             `build(slot)` (`starting`). A ready pool entry gives its slot, RAM and disk back to a request that does not
             fit otherwise, the oldest stopped VM its disk - neither while the volume of the slot homes is away: the
-            deletion would count as done while the disk stays out of sight (`volume_away`)."""
+            deletion would count as done while the disk stays out of sight (`volume_away`). Every try checks the hub's
+            cap again (ADR-1836): a start that waited in the queue while the cap came takes nothing and fails with
+            `vm_size_invalid` before it claims a slot."""
             while True:
+                self.within_cap(scope, cpus)
                 pooled = await from_pool()
                 if pooled is not None:
                     return pooled
@@ -4200,6 +4279,7 @@ class WorkVms:
             await self._replace(found.vm, choice)
         if isinstance(found, dict):
             return await self._for_guest(session, found)
+        self._no_work_on_drained(session, tool, found)  # also a larger start that was in flight before the cap
         # counted before the state is read: an idle stop either sees the call or the call sees the VM stopping (`stop`)
         self.calls[found.id] += 1
         try:
@@ -4261,8 +4341,10 @@ class WorkVms:
             return need, self.size_for(need, requested)
         except OperationFailed as failed:
             # a size the device's class does not offer is the size error of the tools, anything else (a size above
-            # `WORKVM_MAX_CPUS`) `params_invalid`
+            # `WORKVM_MAX_CPUS`) `params_invalid`; an unreadable cap of the hub (ADR-1836) `unavailable`
             code = TOOL_SIZE_ERROR if failed.code == vm_size.CODE else "params_invalid"
+            if failed.code == "workvm_unavailable":
+                code = "unavailable"
             raise CallFailed(code, str(failed.message)) from None
 
     async def _public_a38(self, session: LocalSession, command: str, cwd: str) -> None:
@@ -4375,6 +4457,9 @@ class WorkVms:
         start of it is begun in that scope."""
         scope = self._own_scope(session, scope)
         vm = await self._scoped_vm(session, scope)
+        if vm is not None:
+            # a larger VM from before the hub's cap is neither resumed nor given a job (ADR-1836)
+            self._no_work_on_drained(session, tool, vm)
         if choice is not None and vm is not None and self._in_flight(session, vm) is None and choice.cpus > vm.cpus:
             return TooSmall(vm)
         if vm is not None and vm.state == "stopped":
@@ -4394,6 +4479,21 @@ class WorkVms:
         if found is None:
             raise CallFailed("not_found", NO_VM)
         return found
+
+    def _no_work_on_drained(self, session: LocalSession, tool: str, vm: WorkVm) -> None:
+        """`workvm_exec` and `workvm_browse` start no new work on an ordinary VM larger than the hub's cap (ADR-1836):
+        the tool error `unavailable` with `work_cap.drain` - its running jobs go on, and `workvm_output`, `workvm_kill`,
+        `workvm_sync` and `workvm_status` stay, so results and files are collected before `workvm.release`. A cap the
+        runner cannot read refuses the new work too (`work_cap.MISSING`)."""
+        if tool not in IMPLICIT_TOOLS:
+            return
+        try:
+            drain = self.drained(vm)
+        except OperationFailed as failed:
+            raise CallFailed("unavailable", str(failed.message)) from None
+        if drain is not None:
+            self.deps.log(f"runner.workvm drained workvm_id={vm.id} cpus={vm.cpus} session_id={session.id} tool={tool}")
+            raise CallFailed("unavailable", drain)
 
     def _check_lease(self, session: LocalSession, tool: str) -> None:
         """The tools with internet egress need the runner's lease (module docstring)."""
