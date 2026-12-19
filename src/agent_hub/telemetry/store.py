@@ -1,18 +1,26 @@
 """Storing and reading the daily UI health counters (`hub.ui_health_daily`, migration 0030; ADR-086 section 5).
 
-`record` adds one report: each view's counters are clamped to `LIMITS` and added to the row of `(day, version,
+`record` adds one report: each view's counters are clamped to `LIMITS` and added to the counters of `(day, version,
 view)`; a view type the hub does not know is counted as `FALLBACK` (a newer web client may know more types), and a
 version other than the ones the hub serves (`SERVED`: the hub's own version, which its web client reports as
 `config.version`) is counted as `OTHER_VERSION` - a tab of an older build or an invented version - so anonymous
-reports cannot grow the table beyond (days x 2 versions x views). A report adds all its views with one
-`INSERT ... ON CONFLICT DO UPDATE` (`UPSERT`): PostgreSQL makes the add of each row atomic, so concurrent reports never
-lose a count, and the statement takes its rows in the order of the views (sorted), so two reports that name the same
-views never deadlock. A report waits only for the row locks of another report's single statement until that one's
-commit - no lock of the whole day (the advisory lock of a day held every report of that day behind the slowest one: a
-held lock of the day made `POST /v1/telemetry/ui` wait 502.8 ms in #1656, ADR-1191). The days are kept
-(rule E-66: the hub does not delete; the trigger `ui_health_daily_kept` of migration `20261210092540_row_history` turns
-a delete into nothing). `rows` reads the rows of the last `days` days (today included), newest day first, at most
-`ROWS_MAX` (`truncated` when cut). Nothing about the sender is stored.
+reports cannot grow the table beyond (days x 2 versions x views x `SLOTS`). A report adds all its views with one
+`INSERT ... ON CONFLICT DO UPDATE` (`UPSERT`) into `hub.ui_health_slot`: PostgreSQL makes the add of each row atomic,
+so concurrent reports never lose a count, and the statement takes its rows in the order of the views (sorted), so two
+reports that name the same views never deadlock.
+
+The counters of `(day, version, view)` are `SLOTS` rows, one per `slot` (migration `20261219013056_ui_health_slot`): a
+report adds to the rows of the first slot whose transaction-scoped advisory lock (`SLOT_LOCK`, the slot) it gets
+without waiting, so reports at once never touch the same row and none waits for another's commit. When one row of the
+day held them all, each report waited for the row locks of every report before it until that one's commit had
+flushed: eight clients at once took up to 215 ms per report on CI (run 50420114762, ADR-1191, M50). With every slot
+taken a report adds to the slot of its backend's process ID and waits for that holder only. No report waits for a
+lock of the whole day either (the advisory lock of a day held every report behind the slowest one: 502.8 ms in #1656).
+
+The days are kept (rule E-66: the hub does not delete; the triggers `ui_health_daily_kept` and `ui_health_slot_kept`
+turn a delete into nothing). `rows` reads the counters of the last `days` days (today included) - the slots summed with
+the rows the hub kept in `hub.ui_health_daily` before the slots - newest day first, at most `ROWS_MAX` (`truncated`
+when cut). Nothing about the sender is stored.
 """
 
 from __future__ import annotations
@@ -32,17 +40,36 @@ ROWS_MAX = 10000
 KNOWN = frozenset(VIEWS)
 SERVED = frozenset({__version__})
 """The versions the hub serves a web client of (module docstring)."""
+SLOTS = 8
+"""The counter rows of one day, version and view (the check of `hub.ui_health_slot.slot`)."""
+SLOT_LOCK = 0x75695F73
+"""The first key of the advisory lock of a slot (`ui_s`), the slot its second (module docstring)."""
 UPSERT = (
-    "INSERT INTO hub.ui_health_daily AS d (day, version, view, reports, blocks, blocked_ms, max_bucket)"
-    " SELECT %s, %s, v.view, 1, v.blocks, v.blocked_ms, v.max_bucket"
-    " FROM unnest(%s::text[], %s::bigint[], %s::bigint[], %s::smallint[]) WITH ORDINALITY"
-    " AS v(view, blocks, blocked_ms, max_bucket, ord) ORDER BY v.ord"
-    " ON CONFLICT (day, version, view) DO UPDATE SET"
+    "INSERT INTO hub.ui_health_slot AS d (day, version, view, slot, reports, blocks, blocked_ms, max_bucket)"
+    " SELECT %(day)s, %(version)s, v.view, s.slot, 1, v.blocks, v.blocked_ms, v.max_bucket"
+    " FROM unnest(%(views)s::text[], %(blocks)s::bigint[], %(blocked_ms)s::bigint[], %(max_bucket)s::smallint[])"
+    " WITH ORDINALITY AS v(view, blocks, blocked_ms, max_bucket, ord),"
+    " (SELECT COALESCE((SELECT f.slot::smallint FROM generate_series(0, %(slots)s - 1) AS f(slot)"
+    " WHERE pg_try_advisory_xact_lock(%(lock)s, f.slot) LIMIT 1),"
+    " (pg_backend_pid() %% %(slots)s)::smallint) AS slot) AS s"
+    " ORDER BY v.ord"
+    " ON CONFLICT (day, version, view, slot) DO UPDATE SET"
     " reports = d.reports + 1, blocks = d.blocks + EXCLUDED.blocks,"
     " blocked_ms = d.blocked_ms + EXCLUDED.blocked_ms,"
     " max_bucket = GREATEST(d.max_bucket, EXCLUDED.max_bucket)"
 )
-"""The add of every view of one report in one statement, in the order of the views (module docstring)."""
+"""The add of every view of one report in one statement, to the rows of one slot, in the order of the views (module
+docstring): the slot is the first one whose lock the statement gets without waiting, read once for the statement."""
+COUNTERS = (
+    "SELECT day, version, view, sum(reports) AS reports, sum(blocks) AS blocks, sum(blocked_ms) AS blocked_ms,"
+    " max(max_bucket) AS max_bucket"
+    " FROM (SELECT day, version, view, reports, blocks, blocked_ms, max_bucket FROM hub.ui_health_slot WHERE {where}"
+    " UNION ALL"
+    " SELECT day, version, view, reports, blocks, blocked_ms, max_bucket FROM hub.ui_health_daily WHERE {where}) AS c"
+    " GROUP BY day, version, view"
+)
+"""The counters of each day, version and view of the days `where` selects: the slots summed with the rows of
+`hub.ui_health_daily` (module docstring)."""
 
 
 @dataclass(frozen=True)
@@ -91,23 +118,24 @@ def record(connection: Connection, day: date, version: str, views: Mapping[str, 
         return
     connection.execute(
         UPSERT,
-        (
-            day,
-            stored_version(version),
-            [name for name, _counts in found],
-            [counts.count for _name, counts in found],
-            [counts.blocked_ms for _name, counts in found],
-            [counts.max_bucket for _name, counts in found],
-        ),
+        {
+            "day": day,
+            "version": stored_version(version),
+            "views": [name for name, _counts in found],
+            "blocks": [counts.count for _name, counts in found],
+            "blocked_ms": [counts.blocked_ms for _name, counts in found],
+            "max_bucket": [counts.max_bucket for _name, counts in found],
+            "slots": SLOTS,
+            "lock": SLOT_LOCK,
+        },
     )
 
 
 def rows(connection: Connection, today: date, days: int) -> dict[str, Any]:
     """The counters of the last `days` days, newest day first, then by version and view (module docstring)."""
     found = connection.execute(
-        "SELECT day, version, view, reports, blocks, blocked_ms, max_bucket FROM hub.ui_health_daily"
-        " WHERE day > %s ORDER BY day DESC, version, view LIMIT %s",
-        (today - timedelta(days=days), ROWS_MAX + 1),
+        COUNTERS.format(where="day > %(since)s") + " ORDER BY day DESC, version, view LIMIT %(limit)s",
+        {"since": today - timedelta(days=days), "limit": ROWS_MAX + 1},
     ).fetchall()
     answer: dict[str, Any] = {
         "from": (today - timedelta(days=days - 1)).isoformat(),

@@ -222,6 +222,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "anonymous daily counters of the web clients per version and view, never deleted (E-66)",
         ),
+        "ui_health_slot": (
+            "record",
+            "anonymous daily counters of the web clients per version, view and one of 8 slots, never deleted (E-66)",
+        ),
         # --- rule E-66: what the hub deletes or overwrites (agent_hub.storage.history) ---
         "row_history": (
             "record",

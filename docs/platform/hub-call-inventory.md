@@ -25,9 +25,10 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 ## Coverage
 
 - Routes: 562 rows (route and method, recounted by #1729), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
-- Measured per request: 96 rows (recounted by #1729 from the route table) - 29 with a violation (two of them, `POST /v1/device/outbox` and `POST /v1/device/pr-watch`, also open calls) and 67 held (three of them, `GET /v1/device/pull`, `GET /{rest:path}` and `PUT /v1/subscriptions/{id}`, also open calls; section [Held](#held)).
+- Measured per request: 97 rows (recounted by #1729 from the route table, one more since #1733) - 29 with a violation (two of them, `POST /v1/device/outbox` and `POST /v1/device/pr-watch`, also open calls) and 68 held (three of them, `GET /v1/device/pull`, `GET /{rest:path}` and `PUT /v1/subscriptions/{id}`, also open calls; section [Held](#held)).
 - Partly measured: 25 rows (since #1568: the nine rows of [P8](#p8), two of them, `POST /v1/me/host/poll` and `POST /v1/orgs/{org}/log`, also open calls; since #1680 two more of [P5](#p5)).
-- Not measured: 326 rows besides the 115 open calls without a figure here, among them the 16 pages of [C4](#c4).
+- Not measured: 325 rows besides the 115 open calls without a figure here, among them the 16 pages of [C4](#c4).
+- Since #1733: `GET /v1/platform/ui-health` holds as [M50](#m50) with `POST /v1/telemetry/ui`, whose reports at once had requests over 100 ms on GitHub's runners on develop e326b1f2 and no longer wait for each other's commit.
 - Since #1663: `PUT /v1/me/settings`, `PUT /v1/tasks/{task}/model` and `PUT /v1/subscriptions/{id}` (also an open call) hold as [M51](#m51) (#1663 named it M49, which #1660 had taken first; #1678 renumbered it).
 - These counts are the rows of the section [Routes](#routes) by their state, recounted by #1495 after its merge of `develop` 6eb2d9b (#1507, #1524, #1527, #1535, #1393, #1516 and #1536 had counted them before, #1393 with 534 rows; earlier, several blocks of counts written by different pull requests stood here side by side).
 - #1568 recounted them from the route table with its nine rows; #1595 removed a second, stale block of the partly and not measured counts its last merge had left and recounted them on `develop` ad2afe5.
@@ -998,7 +999,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 
 ### M50
 
-- Call: the anonymous UI health report `POST /v1/telemetry/ui` (`agent_hub.telemetry.store.record`).
+- Calls: the anonymous UI health report `POST /v1/telemetry/ui` (`agent_hub.telemetry.store.record`) and, since #1733, its read by platform operators `GET /v1/platform/ui-health` (`store.rows`).
 - Before #1668 (`develop` ae979f4): every report of a day took the advisory lock of that day before its upserts, so it waited for every other holder until its commit.
 - #1656 measured `pg_advisory_xact_lock` of the route at 502.8 ms behind a lock held for 0.5 s, and a report beside a lock held for 5 s still waited when the test gave up (`test_a_report_waits_for_no_lock_of_its_day` fails on `develop`, three of three runs).
 - Since #1668: one upsert of all views of the report in their sorted order, no lock of the day; a report waits only for the row locks of another report's single statement until its commit.
@@ -1006,6 +1007,11 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Beside a held lock of the former key, the day's first report (insert) and the next (update): slowest 3.7, 3.9 and 4.3 ms in three runs; `develop` ae979f4 waits for the whole hold (the test fails, two of two runs).
 - 8 clients at once, 10 reports each of the same three views, half in the reverse order: slowest 15.4, 17.2 and 17.9 ms in three runs, median 10.6 to 11.2 ms, 0 of 240 over 100 ms and no `hub.statement` line; `develop` ae979f4 in the same test: slowest 18.5 and 18.7 ms.
 - Measured: 2026-12-18 by #1668 at the hub with the timer of the auto-fix timing test around the app's whole ASGI stack (ADR-1191 section 2), PostgreSQL 16 on 127.0.0.1:55432, on a work VM with 4 cores; the ID is M50 since #1660 took M49 first.
+- Over the bound on GitHub's runners after #1668: in the timing job of develop e326b1f2 (run 50420114762, part 13/20) 16 of the 80 reports at once took 169.3 to 215.4 ms. Each report waited for the row locks of every report before it until that one's commit had flushed; on a work VM it takes a disk that delays each write by 5 ms (dm-delay under PostgreSQL 16's data directory): slowest 150.9 ms, median 78.4 ms, one upsert 235.9 ms in the statement log (`hub.statement`).
+- Since #1733: a report adds to one of 8 slots of its day, version and view (`hub.ui_health_slot`, migration `20261219013056_ui_health_slot`), the first whose transaction-scoped advisory lock it gets without waiting, so reports at once never touch the same row; the read sums the slots with the rows of `hub.ui_health_daily`.
+- #1733, same test, `hub.ui_health_slot` seeded with every slot of every view of the 1,095 days beside `hub.ui_health_daily` (928,560 and 116,070 rows), slowest / p99 / median ms on the delayed disk: reports at once 64.2 / 64.7 / 35.6 (before 150.9 / 151.4 / 78.4), beside the former lock 24.3 / 36.6 / 18.0, beside another report's open transaction 23.9 / 36.4 / 17.5; `GET /v1/platform/ui-health` 7 days 16.0 / 25.1 / 3.9, 90 days 40.7 / 49.3 / 28.6; no `hub.statement` line.
+- #1733 on the same VM without the delay: reports at once 13.2 / 13.2 / 8.0, beside the former lock 6.4 / 10.9 / 4.0, beside an open report 4.5 / 7.5 / 3.0; the read 7 days 5.9 / 6.9 / 3.9, 90 days 34.2 / 36.1 / 29.2.
+- Measured by #1733: 2026-12-19 at the hub with the same timer, PostgreSQL 16 in Docker on 127.0.0.1:55432 (and 55433 for the delayed disk), on a work VM with 4 cores; 16 slots read 90 days in up to 69.7 ms there, so the table has 8.
 
 ### M52
 
@@ -1721,7 +1727,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/platform/log` | browser | plain | not measured |
 | POST | `/v1/platform/log` | root | plain | holds [M3](#m3) |
 | PUT | `/v1/platform/support/{user}` | root | plain | not measured |
-| GET | `/v1/platform/ui-health` | browser | plain | not measured |
+| GET | `/v1/platform/ui-health` | browser | plain | holds [M50](#m50) |
 | GET | `/v1/platform/users/{user}` | root | plain | not measured |
 | GET | `/v1/platform/waiting` | root | plain | not measured |
 | GET | `/v1/public/vm-offers` | anon | plain | not measured |

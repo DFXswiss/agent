@@ -1688,6 +1688,11 @@ class Estate:
                 " VALUES (%s, '0.1.0', 'home', 1, 1, 300, 1)",
                 (date(2026, 11, 21),),
             ),
+            (
+                "INSERT INTO hub.ui_health_slot (day, version, view, slot, reports, blocks, blocked_ms, max_bucket)"
+                " VALUES (%s, '0.1.0', 'home', 2, 1, 1, 300, 1)",
+                (date(2026, 11, 21),),
+            ),
             # a checkpoint, an attachment, a receipt and the monitoring rows the retention took (moved to archives)
             (
                 "INSERT INTO hub.context_object (id, org_id, wg_id, task_id, session_id, author_id, state, chunks,"

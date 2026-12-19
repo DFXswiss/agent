@@ -824,6 +824,10 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "additive",
             "anonymous counters, an update only adds; the trigger ui_health_daily_kept refuses every delete",
         ),
+        "ui_health_slot": (
+            "additive",
+            "anonymous counters, an update only adds; the trigger ui_health_slot_kept refuses every delete",
+        ),
         "operation": (
             "kept",
             "never deleted; its states are in operation_transition, executor_id is set once with the decision"
