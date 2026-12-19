@@ -15,6 +15,9 @@ The integration contract of the merge executor's writer (`agent_hub.merging.gith
   a verification passed and no refusal stands since); the writer's `available()` is exactly this, so the merge
   executor claims, assesses and audits nothing before the provider is ready, after a refusal or a lost binding, and
   takes up the queue again by itself once the background job `dfx_app.verify` verifies - no restart, no extra attempt.
+- `HubTokens.organizations() -> frozenset[str]`: the organization the provider acts for while it is ready, else none
+  (memory only); the executor claims only requests of these organizations, so a request of another organization is
+  never claimed, put back or audited while this one's merges go on.
 - `HubTokens.drop(repo, permissions, token, *, org)`: forget that token after GitHub's `401`, only while it is still
   the kept one, so the next `token` exchanges a new one for the same scope; another organization drops nothing.
 - Every refusal is the contract's own `merging.policy.TokenUnavailable` with the provider's code (`not_configured`,
@@ -70,6 +73,11 @@ class HubTokens:
     def ready(self) -> bool:
         """Whether a token can be given now (`DfxAppProvider.ready`): memory only, no I/O."""
         return self._provider.ready()
+
+    def organizations(self) -> frozenset[str]:
+        """The organizations a token can be given for now, memory only: the provider's organization while it is ready,
+        else none."""
+        return frozenset({self._provider.tenant}) if self._provider.ready() else frozenset()
 
     def token(self, repo: str, permissions: Mapping[str, str], *, org: str) -> str:
         name = self._operation(permissions)
