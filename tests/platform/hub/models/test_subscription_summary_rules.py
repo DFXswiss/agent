@@ -814,9 +814,15 @@ def test_the_course_from_the_database_rows_is_the_one_from_the_samples() -> None
         records.setdefault(record, []).append(sample)
     per_org = [history.operator_grouped(found, span.until) for found in files]
     course = Course(records, summary._file_samples(per_org, summary.ms_of(span.since), step * 1000))
-    from_rows = summary.course_charts_of(rows, database, files, span, now)
+    from_rows, none = summary.course_charts_of(rows, database, files, span, now)
     charts = summary.course_charts(course, rows, summary.lines_of(rows, NOW), span, NOW)
-    assert from_rows == charts
+    assert (from_rows, none) == (charts, None)
+    # with the parts of a caller shown token files: the charts of the parts are the same, bit for bit
+    with_parts, parts = summary.course_charts_of(rows, database, files, span, now, parts=True)
+    assert parts is not None
+    assert with_parts == charts
+    assert (parts.steps, parts.labels) == (len(charts[False]["x"]), (summary.name_key("seat-a"),))
+    assert courses.fold(courses.unpack(courses.pack(parts)), {}, charts[False], summary.CATEGORIES) is None
     assert any(value is not None for value in from_rows[False]["lines"][0]["values"])
     # the answer gives the stored course as it is, with its status; without a range none
     stored = courses.Stored(span.since, span.until, step, now, "0" * 64, from_rows[False], from_rows[True])
@@ -832,6 +838,55 @@ def test_the_course_from_the_database_rows_is_the_one_from_the_samples() -> None
     )
     plain = summary.compute(summary.Inputs(rows), summary.checked({}, now), now)
     assert (plain["general"]["history"], plain["course"]) == (None, None)
+
+
+def test_the_fold_of_the_stored_parts_is_the_course_of_the_named_rows() -> None:
+    """A read with the keys of the names gets from the parts the job stored the course the base computed with those keys
+    (`course.fold`), bit for bit in both variants: a token file named like a record leaves the course, the record takes
+    the file's measurement in every step it has no sample of its own (one without any, one with samples only in the
+    second half), and an unnamed file stays. The fold is another course than the one without the keys."""
+    rows = [
+        row(f"0193002d-0000-7000-8000-{index:012d}", category=VIEW if index % 3 == 0 else WORKSPACE)
+        for index in range(9)
+    ]
+    step = 1800
+    since = NOW - 30 * step * 1000
+    database = [
+        item
+        for item in _database_rows(rows[1:], since, step * 1000, 30, 7)
+        if item[0] != rows[1].key or summary.ms_of(item[1]) >= since + 15 * step * 1000
+    ]
+    labels = ("seat-a", "seat-b", "seat-c")
+    files = [
+        [
+            (
+                label,
+                summary.EPOCH + timedelta(milliseconds=at),
+                entry(label, used_percent=(at // 1000 + index * 17) % 90, fetched_at=summary.when(at)),
+            )
+            for index, label in enumerate(labels)
+            for at in range(since + 60_000, NOW, 3 * step * 1000)
+        ]
+    ]
+    now = summary.EPOCH + timedelta(milliseconds=NOW)
+    span = history.checked(summary.when(since) or "", None, str(step), now)
+    names = {rows[0].key: summary.name_key("Seat-A"), rows[1].key: summary.name_key("seat-b")}
+    entries = summary.newest_files([[found for _label, _at, found in files[0]]])
+    plain = summary.subscription_rows(list(rows), entries)
+    named = summary.subscription_rows([replace(item, name=names.get(item.key)) for item in rows], entries)
+    assert [item.key for item in plain[9:]] == ["operator:seat-a", "operator:seat-b", "operator:seat-c"]
+    assert [item.key for item in named[9:]] == ["operator:seat-c"]
+    expected = summary.course_charts(
+        summary.course_of(database, files, span), named, summary.lines_of(named, NOW), span, NOW
+    )
+    charts, parts = summary.course_charts_of(plain, database, files, span, now, parts=True)
+    assert parts is not None
+    assert charts == summary.course_charts(
+        summary.course_of(database, files, span), plain, summary.lines_of(plain, NOW), span, NOW
+    )
+    folded = courses.fold(courses.unpack(courses.pack(parts)), names, charts[False], summary.CATEGORIES)
+    assert folded == expected
+    assert folded != charts
 
 
 @pytest.mark.timing  # it bounds the job's course of 200 subscriptions over 90 days from the database's rows
@@ -850,7 +905,7 @@ def test_the_course_of_200_subscriptions_over_90_days_from_the_database_rows_tak
     now = summary.EPOCH + timedelta(milliseconds=NOW)
     span = history.checked(summary.when(since) or "", None, str(step), now)
     started = time.perf_counter()
-    found = summary.course_charts_of(rows, database, [], span, now)
+    found, _parts = summary.course_charts_of(rows, database, [], span, now)
     elapsed = time.perf_counter() - started
     assert len(found[False]["x"]) == len(found[True]["x"]) == 361
     assert elapsed < 2.5

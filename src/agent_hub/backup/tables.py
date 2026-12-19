@@ -670,12 +670,12 @@ EXCLUDED: Mapping[str, str] = {
     ),
     "subscription_course": (
         'the stored course of the chart "net free" (migration 20261219054002_subscription_course), derived from the'
-        " exported samples (subscription_sample, operator_sample): a restored hub computes it again at the first read"
-        " of a range (job subscriptions.courses), and until then the page shows no course"
+        " exported samples (subscription_sample, operator_sample): a restored hub computes it again after the first"
+        " read of the page (job subscriptions.courses), and until then the page shows no course"
     ),
-    "subscription_course_ask": (
-        "the asks of reads for the stored course (migration 20261219054002_subscription_course): passing, a read of the"
-        " restored hub asks again"
+    "subscription_course_failure": (
+        "the failures of the computation of the stored course (migration 20261219054002_subscription_course): passing,"
+        " a restored hub counts again"
     ),
     "prompt_route_start": (
         "the starts of the prompt routing (migration 20261215234412_prompt_route_start), derived from the sessions,"

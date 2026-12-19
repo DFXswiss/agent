@@ -32,7 +32,7 @@ from agent_hub.crypto.encoding import b64u_decode, canonical, format_time
 from agent_hub.models import limits
 from agent_hub.monitoring.rollup import bucket_start
 from agent_hub.scheduler import settings
-from agent_hub.subscriptions import history, jobs, verdict
+from agent_hub.subscriptions import course, history, jobs, verdict
 from agent_hub.subscriptions import routes as subscription_routes
 from agent_hub.subscriptions.shared import SHARED_ANSWER
 from agent_hub.subscriptions.store import FAMILY_KINDS
@@ -255,9 +255,9 @@ def test_the_course_line_of_the_second_program_carries_its_figure_from_its_own_s
     [(state,)] = keys.rows("SELECT state FROM hub.subscription_sample WHERE credential_id = %s", PROGRAM)
     assert state["usable"] is True
     query = {"range": "1h"}
-    # the first read asks for the course, the job computes it, the next read gives it
+    # after the first read the job computes the course of every range of the reader, the next read gives it
     assert writer.browser.get("/v1/me/subscriptions/summary", params=query).status_code == 200
-    assert jobs.courses(keys.hub) == 1
+    assert jobs.courses(keys.hub) == len(course.RANGES)
     response = writer.browser.get("/v1/me/subscriptions/summary", params=query)
     assert response.status_code == 200, response.text
     assert response.json()["course"]["current"] is True

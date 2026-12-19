@@ -2440,8 +2440,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("fable_state", J),
     ],
     "operator_sample": [("device_id", U), ("label", T), ("bucket", TS), ("at", TS), ("entry", J)],
-    # the stored course of "net free" and the asks for it (ADR-091 section 3c amended 2026-12-19, migration
-    # 20261219054002_subscription_course)
+    # the stored course of "net free" and the failures of its computation (ADR-091 section 3c amended 2026-12-19,
+    # migration 20261219054002_subscription_course)
     "subscription_course": [
         ("user_id", U),
         ("range_id", T),
@@ -2452,13 +2452,11 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("rows_digest", T),
         ("general", J),
         ("fable", J),
+        ("parts", B),
     ],
-    "subscription_course_ask": [
+    "subscription_course_failure": [
         ("user_id", U),
         ("range_id", T),
-        ("names", J),
-        ("asked_at", TS),
-        ("handled_at", TS),
         ("failed_at", TS),
         ("failures", INT),
     ],
@@ -3166,7 +3164,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "subscription_sample": ("credential_id", "bucket"),  # SUB-HISTORY, migration 0062_subscription_history
     "operator_sample": ("device_id", "label", "bucket"),
     "subscription_course": ("user_id", "range_id"),  # migration 20261219054002_subscription_course
-    "subscription_course_ask": ("user_id", "range_id"),
+    "subscription_course_failure": ("user_id", "range_id"),
     "context_chunk": ("object_id", "chunk_index"),
     "attachment_chunk": ("object_id", "chunk_index"),
     "pr_link": ("wg_id", "epoch", "tag"),
@@ -3609,8 +3607,6 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("subscription_sample", "(owner_id, bucket)"),
         ("subscription_sample", "(bucket)"),
         ("operator_sample", "(bucket)"),
-        # the asks for the stored course the job has not handled (migration 20261219054002_subscription_course)
-        ("subscription_course_ask", "(failures, asked_at) WHERE ((handled_at IS NULL) OR (handled_at < asked_at))"),
         ("credential", "(owner_id, updated_at DESC, id DESC) WHERE (kind = 'mailbox'::text)"),  # KOR-74, migration 0040
         ("mailbox_use", "USING gin (wgs)"),
         # the held sends of a user, both subjects (ADR-904 decision 8, migration 20261212090949_hold_subjects)

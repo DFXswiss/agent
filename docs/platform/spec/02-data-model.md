@@ -1497,12 +1497,13 @@ board).
   - Notes: the same per token file of a platform device: its snapshot entry with its windows at its read, from which the course of `GET /v1/me/subscriptions/summary` computes its entry of `GET /v1/orgs/{org}/quotas` then and after each later reset (an entry stored before as that computed entry is read back by `fable_floor`) (SUB-HISTORY, hub migration 0062_subscription_history);
     read for 90 days, older ones kept in `row_history` (§2.10), the newest sample of each file a device lists now whatever its age
 - Table: `subscription_course`
-  - Columns: (`user_id`, `range_id` ∈ `1h`, `5h`, `24h`, `7d`, `30d`, `90d`) PK, `since`, `until` (`since < until`), `step` (≥ 300), `computed_at`, `rows_digest` (64 hex digits), `general` jsonb, `fable` jsonb
-  - Notes: the stored course of the chart "net free" per user and range of the page (SUB-COURSE, hub migration 20261219054002_subscription_course, ADR-091 §3c as amended 2026-12-19): the window it covers, the time it was computed at (`as_of` of `GET /v1/me/subscriptions/summary`), the digest of the rows it was computed from and the chart of each variant;
-    computed by the job `subscriptions.courses` from `subscription_sample` and `operator_sample` and replaced by its next computation (class `3c`, §2.10), never exported (derived)
-- Table: `subscription_course_ask`
-  - Columns: (`user_id`, `range_id`) PK, `names` jsonb (`<record>: <key>`), `asked_at`, `handled_at`, `failed_at`, `failures` (≥ 0, the failures of its computation since its last course); index (`failures`, `asked_at`) where `handled_at` is null or older than `asked_at`
-  - Notes: the newest ask of a read of the summary whose stored course was missing or not current, with the keys of the sealed names it sent (emptied when the job handled it), and when the job handled it (class `cursor`, §2.10; never exported)
+  - Columns: (`user_id` → `principal`, deleted with it; `range_id` ∈ `1h`, `5h`, `24h`, `7d`, `30d`, `90d`) PK, `since`, `until` (`since < until`), `step` (≥ 300), `computed_at`, `rows_digest` (64 hex digits), `general` jsonb, `fable` jsonb, `parts` bytea (null without token files)
+  - Notes: the stored course of the chart "net free" per user and range of the page (SUB-COURSE, hub migration 20261219054002_subscription_course, ADR-091 §3c as amended 2026-12-19):
+    the window it covers, the time it was computed at (`as_of` of `GET /v1/me/subscriptions/summary`), the digest of the rows it was computed from, the chart of each variant and, for a user shown token files, the figure and measurement of each row and token file per step, from which a read with the keys of the sealed names folds a file into its record (the keys are never stored);
+    computed by the job `subscriptions.courses` from `subscription_sample` and `operator_sample` for every user with a read of the page in the last 15 minutes and replaced by its next computation (class `3c`, §2.10), never exported (derived); the route only reads it
+- Table: `subscription_course_failure`
+  - Columns: (`user_id` → `principal`, deleted with it; `range_id`) PK, `failed_at`, `failures` (≥ 0)
+  - Notes: the failures of the job's computation of the course of a user and range since its last course and the time of the newest (back to 0 with the next course stored; class `cursor`, §2.10; never exported)
 - Table: `dfx_issuer`
   - Columns: `device_id` PK, `announced_at`
   - Notes: platform devices that announced a management key (`dfx_key_state`, ADR-081 §7); target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) (rule [E-62](../KONZEPT.md#e-62), P3): only central executors announce it, never a runner device
@@ -1840,7 +1841,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
   - Meaning: a position
   - Tables: `event_audit_cover`, `scope_head`, `device_stream`, `task_counter`, `github_budget_word` (each executor's newest word on a GitHub budget; `github_budget_count` keeps each minute's lowest remaining, `20261212160512_github_budgets`), `github_app_word`, `github_owner_word` (each executor's newest word on an App's webhook events and on a hooked owner's open pull requests; same migration),
     `org_member_span_fill` (the cursor of the one-time fill of the membership spans, `20261215074814_org_member_span`),
-    `subscription_course_ask` (the newest ask for the stored course of a user and range and when the job handled it, `20261219054002_subscription_course`)
+    `subscription_course_failure` (the failures of the job's computation of the course of a user and range since its last course, `20261219054002_subscription_course`)
   - Tables (ADR-1191): `audit_verify` (how far the job `audit.verify` verified the audit chain, `20261215151724_audit_verify`)
 - Class: `additive`
   - Meaning: an update only adds

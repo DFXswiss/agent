@@ -287,9 +287,8 @@ subscription_sample: metrics | credential_id:uuid owner_id:uuid bucket:time at:t
   fable_state:json
 operator_sample: metrics | device_id:uuid label:operator bucket:time at:time entry:json
 subscription_course: metrics | user_id:uuid range_id:code since:time until:time step:number computed_at:time
-  rows_digest:code general:json fable:json
-subscription_course_ask: metrics | user_id:uuid range_id:code names:json asked_at:time handled_at:time failed_at:time
-  failures:number
+  rows_digest:code general:json fable:json parts:bytes
+subscription_course_failure: metrics | user_id:uuid range_id:code failed_at:time failures:number
 dfx_issuer: billing | device_id:uuid announced_at:time
 dfx_key: billing | request_id:uuid org_id:uuid device_id:uuid requested_at:time issuer_device_id:uuid key_ref:code
   envelope:code@ciphertext issued_at:time booked_micro_usd:number booked_at:time revoked_at:time closed_at:time

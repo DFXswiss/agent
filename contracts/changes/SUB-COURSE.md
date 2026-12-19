@@ -15,7 +15,8 @@ ADR-091 section 3c as amended 2026-12-19: the job `subscriptions.courses` comput
 - `api/subscriptions-summary.response.json`: the optional `course {range, as_of, current, failed}`, once for both variants: `as_of` the time of the stored course (null:
   none stored yet, and `history` is null), `current` whether it is the course of the window that holds the hub's now and of the rows of this answer (without a newer reading a course stays current up to the end of the step that holds now:
   5 minutes for 1, 5 and 24 hours, up to 6 hours for 90 days), `failed` whether the computation of a newer one failed since the last one was stored (the hub tries again after a wait of 1 minute, doubling with each failure, at most an hour).
-  A read whose course is missing or not current asks the job for it, so a later read gives the new one; the page reads every minute.
+  The route writes nothing for the course: the job keeps every range of each user with a read of the page in the last 15 minutes (the read log's rows), so a missing course follows within one pass of the job (10 seconds) and a later read gives it; the page reads again after 15 seconds while it has none.
+  With the keys of the names a token file folded into a record leaves the course and the record takes its measurements, as the list folds it; the hub builds that course from the stored figures per row and never stores the keys.
   `course` is null without a range; an older hub sends none.
   Fixture `invalid/course-without-current.json` of the response; `valid/fixed-readings.json` is written again by the hub's test (the course of the range `1h`, with its status).
 - The web client and the agent tool (`subscriptions history`) ask with `range` and show the stored course with its time; the tool leaves out the lead step, as before its window.

@@ -17,9 +17,11 @@ Each record is sealed and signed as the hub stores it and has a reading (`hub.su
 answer are those of production: 200 verdicts, readings and states. The caller also holds the platform role `operator`
 with a granted organization, whose two platform devices list `FILES` token files with samples at the same cadence
 (`hub.operator_sample`, 2 x 30 files: about 21,700 and 520,000 rows), so the job reads every token file of a granted
-organization as well (`history.labels`, `history.label_rows`). The order of the calls is the page's: the first read
-of a range asks the job for its course, the job computes it, and the following reads give the stored course; every call
-is timed, also the first of each kind. The figures are printed for the record of the run (`E-87 ...`)."""
+organization as well (`history.labels`, `history.label_rows`) and stores the parts with the course. The order of the
+calls is the page's: the first read finds no course, the job keeps the course of every range of the reader (its read
+log row), and the following reads give the stored course - as it is, and with the keys of the names of 30 records named
+like the 30 token files, which fold the files into them (`course.fold`); every call is timed, also the first of each
+kind. The figures are printed for the record of the run (`E-87 ...`)."""
 
 from __future__ import annotations
 
@@ -36,6 +38,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.http import timing
 from agent_hub.scheduler import settings
 from agent_hub.subscriptions import course, jobs
+from agent_hub.subscriptions.summary import name_key
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_program_limits_timing import TRIES
@@ -77,8 +80,8 @@ def bound(keys: Keys) -> Iterator[None]:
     settings.unbind()
 
 
-def _estate(keys: Keys, every: int) -> None:
-    """The 200 records of the writer with their readings and 90 days of samples (module docstring)."""
+def _estate(keys: Keys, every: int) -> list[str]:
+    """The 200 records of the writer with their readings and 90 days of samples (module docstring); their IDs."""
     meter = keys.bill.meter
     writer = meter.scene.writer
     records = [new_id() for _ in range(MAX_SUBSCRIPTIONS)]
@@ -115,6 +118,7 @@ def _estate(keys: Keys, every: int) -> None:
             },
         )
     _files(keys, every, newest)
+    return records
 
 
 def _files(keys: Keys, every: int, newest: datetime) -> None:
@@ -164,7 +168,7 @@ def _slowest(call: Any) -> list[float]:
 def test_the_summary_of_200_subscriptions_answers_within_100_ms_with_the_stored_course(
     keys: Keys, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, volume: str
 ) -> None:
-    _estate(keys, VOLUMES[volume])
+    records = _estate(keys, VOLUMES[volume])
     # the seed's checkpoints and autovacuum before the first timed call
     quiet(migrated_db, "hub.credential", "hub.subscription_quota", "hub.subscription_sample", "hub.operator_sample")
     assert keys.rows("SELECT count(*) FROM hub.operator_sample")[0][0] >= 2 * FILES * 361
@@ -178,18 +182,20 @@ def test_the_summary_of_200_subscriptions_answers_within_100_ms_with_the_stored_
         return response.json()
 
     figures: dict[str, list[float]] = {}
+    # the keys of the names of the first `FILES` records: each like a token file, which the read folds into it
+    names = ",".join(f"{record}:{name_key(f'seat-{index:02d}')}" for index, record in enumerate(records[:FILES]))
 
     def measure(found: course.Range) -> None:
-        """The page's reads of one range: the first asks, the job computes, the following give the stored course."""
+        """The page's reads of one range, the first included: the stored course, as it is and folded."""
         query = {"range": found.id, "ahead": str(found.seconds), "variant": "general"}
-        first = read(**query)
-        assert first["course"] == {"range": found.id, "as_of": None, "current": False, "failed": False}
-        with timing.attributed("subscriptions.courses"):
-            assert jobs.courses(keys.hub) == 1
         answers: list[Any] = []
         figures[f"range {found.id}"] = _slowest(lambda: answers.append(read(**query)))
+        named: list[Any] = []
+        figures[f"range {found.id}, with the keys of the names"] = _slowest(
+            lambda: named.append(read(**query, names=names))
+        )
         figures[f"range {found.id}, both variants"] = _slowest(lambda: read(range=found.id))
-        assert all(answer["course"]["current"] for answer in answers)
+        assert all(answer["course"]["current"] for answer in [*answers, *named])
         lines = answers[0]["general"]["history"]["lines"]
         # the primary record in "DFX Workspace", the others only to look at
         assert [(line["category"], line["provider"]) for line in lines] == [("workspace", "claude"), ("view", "claude")]
@@ -197,9 +203,17 @@ def test_the_summary_of_200_subscriptions_answers_within_100_ms_with_the_stored_
         assert all(len(line["values"]) == steps for line in lines)
         assert all(any(value is not None for value in line["values"]) for line in lines), lines
         assert len(answers[0]["general"]["subscriptions"]) == MAX_SUBSCRIPTIONS + FILES
+        # folded: the token files left the list and the course
+        assert len(named[0]["general"]["subscriptions"]) == MAX_SUBSCRIPTIONS
+        assert named[0]["general"]["history"] != answers[0]["general"]["history"]
 
-    # the hub's first request on the route, without a course, then the page's reads of every range
+    # the hub's first request on the route, without a course; the job keeps the course of every range of the reader;
+    # then the page's reads of every range
     figures["without a course"] = _slowest(read)
+    first = read(range="1h")
+    assert first["course"] == {"range": "1h", "as_of": None, "current": False, "failed": False}
+    with timing.attributed("subscriptions.courses"):
+        assert jobs.courses(keys.hub) == len(course.RANGES)
     for found in course.RANGES.values():
         measure(found)
     taken = fresh.snapshot()
@@ -223,7 +237,7 @@ def test_the_summary_of_200_subscriptions_answers_within_100_ms_with_the_stored_
         )
     )
     assert taken.failures == 0
-    assert route.count == TRIES * (1 + 2 * len(course.RANGES)) + len(course.RANGES)
+    assert route.count == TRIES * (1 + 3 * len(course.RANGES)) + 1
     assert (route.over, route.largest < timing.BUDGET_SECONDS) == (0, True), route
     assert job, "the job's statements are measured"
     assert [found for found in job if found.largest >= timing.BUDGET_SECONDS] == []

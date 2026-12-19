@@ -198,10 +198,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row per user and range of the chart: the newest course the job subscriptions.courses computed, derived"
             " from subscription_sample and operator_sample (ADR-091 section 3c, amendment of 2026-12-19)",
         ),
-        "subscription_course_ask": (
+        "subscription_course_failure": (
             "latest",
-            "one row per user and range of the chart: the newest ask of a read for its course and when the job"
-            " handled it",
+            "one row per user and range of the chart: the failures of the job's computation of its course since the"
+            " last course stored",
         ),
         "operator_sample": (
             "retention",

@@ -287,8 +287,8 @@ async def get_subscriptions_summary(
         holds = urgency.summary_holds(connection, user, now) if held else None
         return summary.read(connection, user, query, platform, now, programs=programs), holds
 
-    # the reads in the transaction (the stored course of the range, and the ask for it when it is not current); the
-    # figures and their encoding after it, off the event loop
+    # the reads in the transaction (the stored course of the range; the route writes nothing for it); the figures and
+    # their encoding after it, off the event loop
     inputs, holds = await _in_transaction(context, work)
     body = await asyncio.to_thread(summary.compute, inputs, query, now)
     if holds is not None:

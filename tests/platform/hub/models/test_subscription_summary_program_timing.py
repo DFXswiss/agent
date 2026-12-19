@@ -185,13 +185,13 @@ def test_the_summary_with_the_second_programs_subscription_answers_within_100_ms
     answers: list[Any] = []
     # every call timed, the first of each route and query too: the hub's first summary request writes the read log's
     # first row of its key (`agent_hub.http.readlog`), which the hub's measure includes (ADR-1191 section 2); the
-    # first request of the range asks the job for its course, the job computes it outside every request (ADR-091
-    # section 3c as amended 2026-12-19), and the following ones read the stored course
+    # requests before the job's pass find no course, the job computes the course of every range of the reader outside
+    # every request (ADR-091 section 3c as amended 2026-12-19), and the following ones read the stored course
     figures = {
         f"GET {SUMMARY}": _slowest(lambda: answers.append(_get(writer, SUMMARY))),
-        f"GET {SUMMARY} (24 h course asked for, variant general)": _slowest(lambda: _get(writer, SUMMARY, **course)),
+        f"GET {SUMMARY} (24 h, no course yet, variant general)": _slowest(lambda: _get(writer, SUMMARY, **course)),
     }
-    assert jobs.courses(keys.hub) == 1
+    assert jobs.courses(keys.hub) == len(course_store.RANGES)
     stored: list[Any] = []
     figures[f"GET {SUMMARY} (24 h stored course, variant general)"] = _slowest(
         lambda: stored.append(_get(writer, SUMMARY, **course))

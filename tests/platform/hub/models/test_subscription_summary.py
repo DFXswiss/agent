@@ -163,12 +163,12 @@ def _summary(actor: Actor, **query: str) -> Any:
 
 
 def _courses(keys: Keys) -> int:
-    """One pass of the job `subscriptions.courses`: it computes and stores the courses the reads asked for."""
+    """One pass of the job `subscriptions.courses`: it computes and stores the due courses of the recent readers."""
     return jobs.courses(keys.hub)
 
 
 def _with_course(keys: Keys, actor: Actor, **query: str) -> Any:
-    """The summary with its course: a read asks for it, the job stores it, the next read gives it as current."""
+    """The summary with its course: after a read the job stores it, the next read gives it as current."""
     asked = _summary(actor, **query)
     assert asked.status_code == 200, asked.text
     _courses(keys)
@@ -229,7 +229,7 @@ def test_the_summary_of_the_fixed_readings_is_the_shared_fixture(keys: Keys) -> 
     start = keys.hub.clock()
     query = _scene(keys)
     _operator(keys, writer.id)
-    # the first read has no stored course yet: it asks the job for it and says so
+    # the first read has no stored course yet and says so; the job computes it after the read (its read log row)
     first = _summary(writer, **query).json()
     assert first["course"] == {"range": "1h", "as_of": None, "current": False, "failed": False}
     assert (first["general"]["history"], first["fable"]["history"]) == (None, None)
