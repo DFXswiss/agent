@@ -1391,6 +1391,12 @@ bearing on keys).
     No new key, no new key holder.
   - Status: none
   - Section: –
+- Concept: [E-93](KONZEPT.md#e-93)
+  - Bearing on the key model: Only the central synchronizer reads GitHub, and only the responsible central executors send approved writes.
+    Clients use the Agent API and need no GitHub credential for either operation.
+    The rule adds no key or key holder.
+  - Status: none
+  - Section: –
 - Concept: [A1](KONZEPT.md#a-1)
   - Bearing on the key model: Subagents have the parent's rights and no keys.
   - Status: carried
