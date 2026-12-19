@@ -10,9 +10,10 @@ Each call is measured as ADR-1191 section 2 says, by the auto-fix timing test's 
 stack (`Timer`, `Bench`), every one of `CALLS` calls of each route below 100 ms (section 1); the 99th percentile and the
 median are printed only as an aid for reports. The writes are measured on a fresh state each call, prepared through the
 owner's connection outside the timer: a new request (the measured pull request's live request cancelled before), its
-repetition with the same key (unchanged), a cancel of a fresh queued request and the cancel of a cancelled one
-(unchanged), a new grant (the timed grant revoked before), the same open grant again, the revoke of a fresh grant and
-the revoke of a revoked one (unchanged), a freeze (thawed before) and the same freeze again (unchanged)."""
+repetition with the same key (unchanged), a cancel of a fresh queued request, the cancel of a fresh request that waits
+in its base's merge queue (marked) and the cancel of a cancelled one (unchanged), a new grant (the timed grant revoked
+before), the same open grant again, the revoke of a fresh grant and the revoke of a revoked one (unchanged), a freeze
+(thawed before) and the same freeze again (unchanged)."""
 
 from __future__ import annotations
 

@@ -198,6 +198,10 @@ def test_a_base_with_a_merge_queue_enqueues_the_pinned_head() -> None:
 
 ERROR = {"errors": [{"type": "UNPROCESSABLE", "message": "Head sha did not match"}]}
 LIMIT = {"errors": [{"type": "RATE_LIMITED", "message": "API rate limit exceeded"}]}
+BROKEN = {"data": None, "errors": [{"message": "Something went wrong while executing your query."}]}
+FORBIDDEN = {"data": {"repository": None}, "errors": [{"type": "FORBIDDEN", "message": "Resource not accessible"}]}
+UNKNOWN = {"data": {"repository": {"pullRequest": None}}, "errors": [{"type": "NOT_FOUND", "message": "Could not"}]}
+GONE = {"data": {"repository": None}, "errors": [{"type": "NOT_FOUND", "message": "Could not resolve"}]}
 
 
 @pytest.mark.parametrize(
@@ -207,7 +211,13 @@ LIMIT = {"errors": [{"type": "RATE_LIMITED", "message": "API rate limit exceeded
         ([pull(), ERROR, pull("MQE_1")], "enqueued", None),  # the mutation erred, GitHub's read shows it queued
         ([pull(), ERROR, pull()], "refused", "queue_refused"),
         ([pull(ident=None)], "refused", "queue_pull_unknown"),
+        ([UNKNOWN], "refused", "queue_pull_unknown"),
         ([pull(), LIMIT], "enqueued", "unclear"),  # sent: GitHub may hold it, so it is looked at as enqueued
+        # an answer that tells nothing is no unknown pull request: unclear before the mutation, enqueued after it
+        ([BROKEN], "unclear", "graphql_error"),
+        ([FORBIDDEN], "unclear", "graphql_error"),
+        ([{"data": {}}], "unclear", "invalid_answer"),
+        ([pull(), ERROR, BROKEN], "enqueued", "unclear"),
     ],
 )
 def test_the_queue_answers(answers: list[dict[str, Any]], outcome: str, code: str | None) -> None:
@@ -283,6 +293,31 @@ def test_a_dequeue_github_does_not_answer_is_not_known_to_be_out() -> None:
     assert writer(github).dequeue(REQUEST) is False
     with pytest.raises(WriterError, match="http_502"):
         writer(github).queued(REQUEST)
+
+
+@pytest.mark.parametrize(
+    ("answer", "code"),
+    [(BROKEN, "graphql_error"), (FORBIDDEN, "graphql_error"), ({"data": {}}, "invalid_answer")],
+)
+def test_an_answer_that_tells_nothing_is_never_out_of_the_queue(answer: dict[str, Any], code: str) -> None:
+    """HTTP 200 with errors and no pull request is no unknown pull request: the request stays enqueued."""
+    github = GitHub()
+    github.on("POST", "/graphql", httpx.Response(200, json=answer))
+    assert writer(github).dequeue(REQUEST) is False
+    with pytest.raises(WriterError, match=code):
+        writer(github).queued(REQUEST)
+    # the dequeue mutation erred and the read after it tells nothing: not known to be out
+    github.on("POST", "/graphql", *(httpx.Response(200, json=found) for found in (pull("MQE_1"), ERROR, answer)))
+    assert writer(github).dequeue(REQUEST) is False
+
+
+@pytest.mark.parametrize("answer", [UNKNOWN, GONE])
+def test_a_pull_request_github_does_not_know_is_out_of_the_queue(answer: dict[str, Any]) -> None:
+    github = GitHub()
+    github.on("POST", "/graphql", httpx.Response(200, json=answer))
+    assert writer(github).queued(REQUEST) is False
+    github.on("POST", "/graphql", httpx.Response(200, json=answer))
+    assert writer(github).dequeue(REQUEST) is True
 
 
 def test_a_401_retry_keeps_the_callers_headers() -> None:

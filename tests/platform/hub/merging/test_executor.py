@@ -687,6 +687,12 @@ def test_a_cancel_of_an_enqueued_request_takes_it_out_of_the_merge_queue_first(c
     path = f"{requests_path(checkpoints)}/{ident}/cancel"
     status, body = error(checkpoints.scene.writer.browser.post(path, json={}))
     assert (status, body["state"], body["cancel_requested"]) == (200, "queued", True)
+    desk = checkpoints.outbox.desk
+    audits = len(desk.rows("SELECT 1 FROM hub.audit WHERE target_id = %s", ident))
+    # the same cancel again is settled (`requests._settled`): answered as it is, with no write and no audit row
+    status, again = error(checkpoints.scene.writer.browser.post(path, json={}))
+    assert (status, again["state"], again["cancel_requested"]) == (200, "queued", True)
+    assert len(desk.rows("SELECT 1 FROM hub.audit WHERE target_id = %s", ident)) == audits
     writer.leaves = False  # GitHub does not say it left the queue: never settled
     run(checkpoints, engine, writer)
     assert state(checkpoints, ident)[:2] == ("queued", "enqueued")

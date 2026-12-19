@@ -61,6 +61,8 @@ QUEUE = "merge queue"
 """The words of GitHub's refusal of a direct merge on a base that requires the merge queue (ADR-1471)."""
 RATE_LIMITED = "RATE_LIMITED"
 """GitHub's GraphQL error type of its rate limit."""
+NOT_FOUND = "NOT_FOUND"
+"""GitHub's GraphQL error type of an object it does not know (`_pull`: the only error that means \"unknown\")."""
 _PULL = (
     "query($owner: String!, $name: String!, $number: Int!)"
     " { repository(owner: $owner, name: $name) { pullRequest(number: $number) { id mergeQueueEntry { id } } } }"
@@ -198,13 +200,30 @@ class AppWriter:
         return found
 
     def _pull(self, request: Pinned) -> tuple[str, str | None] | None:
-        """The pull request's node ID and its merge queue entry (None outside the queue); None for an unknown one."""
+        """The pull request's node ID and its merge queue entry (None outside the queue); None only for one GitHub
+        answers as unknown (`pullRequest` null, with no error or only `NOT_FOUND`). Any other error or a malformed
+        answer is `WriterError`: an answer that tells nothing never counts as "not in the queue", so a request GitHub
+        may still merge is never settled on it."""
         owner, name = request.repo.split("/", 1)
         found = self._graphql(_PULL, {"owner": owner, "name": name, "number": request.number})
-        pull = ((found.get("data") or {}).get("repository") or {}).get("pullRequest") or {}
-        ident = pull.get("id")
-        if not isinstance(ident, str) or not ident:
+        errors = found.get("errors")
+        if errors and not (
+            isinstance(errors, list)
+            and all(isinstance(item, dict) and item.get("type") == NOT_FOUND for item in errors)
+        ):
+            raise WriterError("graphql_error")
+        data = found.get("data")
+        repository = data.get("repository") if isinstance(data, dict) else None
+        if not isinstance(repository, dict):
+            if errors:
+                return None  # the repository itself is not found
+            raise WriterError("invalid_answer")
+        pull = repository.get("pullRequest")
+        if pull is None:
             return None
+        ident = pull.get("id") if isinstance(pull, dict) else None
+        if not isinstance(ident, str) or not ident:
+            raise WriterError("invalid_answer")
         entry = pull.get("mergeQueueEntry")
         queued = entry.get("id") if isinstance(entry, dict) else None
         return ident, queued if isinstance(queued, str) and queued else None
