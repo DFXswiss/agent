@@ -1358,8 +1358,8 @@ bearing on keys).
   - Section: –
 - Concept: [E-88](KONZEPT.md#e-88)
   - Bearing on the key model: Hub work runs only on the hub; runner devices run CI jobs, sessions and VMs ([ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md)).
-    The rule moves coordination off the devices; its decision D-1, taken by the owner on 2026-12-18, gives the hub a second GitHub App that merges ([ADR-1660](adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) section 7).
-    One new key, held by the hub alone; no new key holder.
+    The rule moves coordination off the devices; its decision D-1, taken by the owner on 2026-12-19, gives the production hub its own key of the one existing App "DFX Agent" instead of a second App ([ADR-1759](adr/1759-one-github-app-for-dfx-agent.md)).
+    One new key of that App, held by the production hub alone and delivered through its per-device secrets socket; DEV, STG and local hubs hold no real DFX key; no new key holder.
   - Status: none
   - Section: –
 - Concept: [E-89](KONZEPT.md#e-89)
@@ -1376,6 +1376,11 @@ bearing on keys).
 - Concept: [E-91](KONZEPT.md#e-91)
   - Bearing on the key model: For the same user, a locally connected agent and the hosted orchestrator have the same platform actions ([ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md)): a rule on which agent of a user may act, not on keys.
     Personal confirmations and hardware-backed proofs, among them the per-device age keys and the YubiKeys, stay required of both sides alike, and a file of the hosted orchestrator's agent tool never exposes the agent's keys (gap G2).
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
+- Concept: [E-92](KONZEPT.md#e-92)
+  - Bearing on the key model: Every VM is self-contained and is placed independently of every other VM: it receives its inputs and credentials through device-independent interfaces under the existing rules, never through another VM on the same device.
     No new key, no new key holder.
   - Status: none
   - Section: –
