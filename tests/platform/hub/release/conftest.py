@@ -25,8 +25,9 @@ from tests.platform.hub.merging.conftest import (
 
 @pytest.fixture(autouse=True)
 def no_mailbox() -> Iterator[None]:
-    """Every test starts and ends with the shipped seam (`targets.Unbuilt`) and no known relying party."""
-    targets.configure()
+    """Every test starts with no mailbox (`targets.Unbuilt`) and no known relying party, and ends with the shipped
+    source (`targets.built`, chosen again on first use)."""
+    targets.configure(targets.Unbuilt())
     gate.forget()
     yield
     targets.configure()

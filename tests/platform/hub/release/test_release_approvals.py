@@ -126,11 +126,12 @@ def test_a_retry_after_a_lost_reply_answers_the_stored_state_and_orders_once(che
     assert again == (200, opened)
     status, ordered = approve(checkpoints, writer, device, second, release, seq=seq, proposal_sig=signed, signature=two)
     assert (status, ordered["state"], ordered["count"]) == (200, "ordered", 2)
-    for change in (
+    changes: tuple[Callable[[], None], ...] = (
         lambda: None,
         lambda: facts(checkpoints, main="1" * 40),
         lambda: release_pull(checkpoints, state="merged"),  # merged meanwhile: the reply of the order was lost
-    ):
+    )
+    for change in changes:
         change()
         retried = approve(checkpoints, writer, device, second, release, seq=seq, proposal_sig=signed, signature=two)
         assert retried == (200, ordered)
@@ -368,9 +369,9 @@ def test_the_ordinary_route_refuses_every_request_into_main_whatever_grant(check
 
 
 def test_without_the_mailbox_every_approval_is_refused(checkpoints: Checkpoints) -> None:
-    """The shipped seam knows no target and no entry (`targets.Unbuilt`): fail-closed until ADR-849's mailbox."""
+    """Without ADR-849's mailbox the seam knows no target and no entry (`targets.Unbuilt`): fail-closed."""
     writer, device, release = _ready(checkpoints)
-    targets.configure()
+    targets.configure(targets.Unbuilt())
     status, body = approve(checkpoints, writer, device, enroll(checkpoints, writer.id), release)
     assert (status, body["detail"]) == (409, {"reason": "proposal_unknown"})
 
