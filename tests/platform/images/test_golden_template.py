@@ -192,7 +192,8 @@ def test_only_the_control_socket_is_forwarded(golden: dict[str, Any]) -> None:
 def test_resources_have_defaults(golden: dict[str, Any]) -> None:
     assert golden["cpus"] == 4
     assert golden["memory"] == "8GiB"
-    assert golden["disk"] == "20GiB"
+    # the smallest disk of every class (15 GiB per core, #1858): no clone is smaller than the build's disk
+    assert golden["disk"] == "15GiB"
 
 
 def test_control_token_and_operator_root_are_parameters_without_default(golden: dict[str, Any]) -> None:

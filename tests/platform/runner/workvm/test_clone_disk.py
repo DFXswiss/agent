@@ -53,7 +53,7 @@ def disk_set(world: World) -> str:
 
 @pytest.mark.parametrize(
     ("vm_class", "cpus", "cores_gib"),
-    [(vm_size.M5, 1, 25), (vm_size.M5, 2, 25), (vm_size.M6, 1, 15), (vm_size.M6, 2, 30)],
+    [(vm_size.M5, 1, 15), (vm_size.M5, 2, 30), (vm_size.M6, 1, 15), (vm_size.M6, 2, 30)],
 )
 def test_a_clone_of_fewer_cores_keeps_the_disk_of_its_base(
     world: World, vm_class: str, cpus: int, cores_gib: int
@@ -71,7 +71,7 @@ def test_a_clone_of_fewer_cores_keeps_the_disk_of_its_base(
     assert f"booked_gib={cores_gib} base_gib={BASE_GIB}" in logged  # the safety net: the base was not known before
 
 
-@pytest.mark.parametrize(("vm_class", "cpus", "cores_gib"), [(vm_size.M5, 8, 100), (vm_size.M6, 4, 60)])
+@pytest.mark.parametrize(("vm_class", "cpus", "cores_gib"), [(vm_size.M5, 8, 120), (vm_size.M6, 4, 60)])
 def test_a_clone_of_more_cores_grows_the_disk(world: World, vm_class: str, cpus: int, cores_gib: int) -> None:
     on_class(world, vm_class)
     result = world.run(lambda vms: vms.request(session(), {"cpus": cpus}))
