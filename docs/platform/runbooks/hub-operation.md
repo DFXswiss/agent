@@ -330,7 +330,8 @@ None of them holds a request's content, a path ID, a token, a client address or 
 - `hub.load reason=heartbeat`: at the start and every 5 minutes otherwise.
   A window without even this line means the process wrote nothing at all; requests that clients gave up on in that window never reached the application.
 - `hub.memory`: every 30 s, the job `health.memory_release` gives the memory glibc holds free in the arenas of the hub's threads back to the system (`agent_hub.health.memory`).
-  Example: `hub.memory resident_mib=205.3 released_mib=82.1 malloc_in_use_mib=52.4 malloc_free_mib=3.9 ms=1.2`.
+  Example: `hub.memory resident_mib=202.1 released_mib=76.6 malloc_in_use_mib=51.6 malloc_free_mib=81.3 ms=3.8`.
+  `resident_mib` is measured after the pass; `malloc_free_mib` still counts the free chunks whose pages the pass gave back, so read the resident figure, not the free one.
   A `resident_mib` that grows with `malloc_in_use_mib` is live data the hub keeps; one that grows while `malloc_in_use_mib` stays flat is memory outside glibc's arenas (Python's own small-object arenas, a C library).
   A large `released_mib` on every pass names a burst of large answers whose memory would otherwise have stayed resident.
 

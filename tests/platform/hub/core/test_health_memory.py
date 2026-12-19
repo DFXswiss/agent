@@ -14,6 +14,7 @@ from collections.abc import Callable
 
 import pytest
 
+from agent_hub import cli
 from agent_hub.health import jobs as health_jobs
 from agent_hub.health import memory
 from agent_hub.registry import JOBS, discover
@@ -103,6 +104,15 @@ def test_pass_writes_one_line_of_figures(allocator: FakeAllocator, caplog: pytes
     assert line.startswith("hub.memory resident_mib=")
     for field in ("released_mib=", "malloc_in_use_mib=40.0", "malloc_free_mib=3.0", "ms="):
         assert field in line
+
+
+def test_the_served_hub_writes_the_line() -> None:
+    """The served hub's log configuration writes `hub.memory` at INFO on standard error, like the timing lines: without
+    it the line of every pass would be dropped (the root logger answers only WARNING)."""
+    settings = cli.log_config()
+    assert memory.LOGGER == "agent_hub.memory"
+    assert settings["loggers"][memory.LOGGER] == {"handlers": ["default"], "level": "INFO", "propagate": False}
+    assert settings["handlers"]["default"]["stream"] == "ext://sys.stderr"
 
 
 def glibc_process() -> bool:

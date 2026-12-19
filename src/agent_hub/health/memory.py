@@ -10,7 +10,8 @@ largest transient working set its threads ever had together, and stays there: fr
 Measured off production on a DFX work VM with 4 cores (the hub with the volume data set of KOR-35 and eight threads
 of signed device reads, 10 minutes each): without a release the process stayed at 298 MiB, of which glibc held about
 100 MiB free (`mallinfo2().fordblks`) while the Python objects in use stayed flat; `malloc_trim(0)` every 30 seconds
-brought it back to 200-215 MiB after every pass, each pass taking 0.9 to 4.3 ms. With larger answers the retained
+brought it back to about 210 MiB after every pass, each pass taking a few milliseconds. `fordblks` still counts the
+free chunks whose pages a pass gave back, so the resident memory is the figure that shows the effect. With larger answers the retained
 part grows with them, and nothing gave it back before the process was killed at its memory limit. The line `hub.memory`
 tells the two cases apart in production: memory in use that grows is live data, free memory that grows is retention.
 
@@ -35,7 +36,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-LOG = logging.getLogger("agent_hub.memory")
+LOGGER = "agent_hub.memory"
+"""The logger of the line `hub.memory`; the served hub writes it at INFO on stderr (`agent_hub.cli.log_config`)."""
+LOG = logging.getLogger(LOGGER)
 RELEASE_SECONDS = 30.0
 """How often the job gives the free memory back: often enough that a burst of large answers does not stay resident for
 long, rarely enough that its passes (a few milliseconds each) cost nothing measurable."""

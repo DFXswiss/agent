@@ -40,6 +40,7 @@ from uvicorn.config import LOGGING_CONFIG
 from agent_hub import __version__
 from agent_hub.app import Pool, create_app
 from agent_hub.config import ConfigError, HubConfig, load_config
+from agent_hub.health.memory import LOGGER as MEMORY_LOGGER
 from agent_hub.http import timing
 from agent_hub.http.loadwatch import LoadWatch
 from agent_hub.http.timing import LOGGER as TIMING_LOGGER
@@ -110,12 +111,14 @@ PLACEMENT_LOGGER = "agent_hub.scheduler"
 
 
 def log_config() -> dict[str, Any]:
-    """uvicorn's logging configuration plus the placement log (ADR-626 §2) and the durations of requests and
-    statements (`TIMING_LOGGER`, `agent_hub.http.timing`), both at INFO on uvicorn's `default` handler (stderr). The
-    timing lines are not passed on to the root logger (`propagate` false); the placement lines are."""
+    """uvicorn's logging configuration plus the placement log (ADR-626 §2), the durations of requests and
+    statements (`TIMING_LOGGER`, `agent_hub.http.timing`) and the passes of `health.memory_release` (`MEMORY_LOGGER`,
+    `agent_hub.health.memory`), all at INFO on uvicorn's `default` handler (stderr). The timing and memory lines are not
+    passed on to the root logger (`propagate` false); the placement lines are."""
     settings: dict[str, Any] = copy.deepcopy(LOGGING_CONFIG)
     settings["loggers"][PLACEMENT_LOGGER] = {"handlers": ["default"], "level": "INFO"}
     settings["loggers"][TIMING_LOGGER] = {"handlers": ["default"], "level": "INFO", "propagate": False}
+    settings["loggers"][MEMORY_LOGGER] = {"handlers": ["default"], "level": "INFO", "propagate": False}
     return settings
 
 
