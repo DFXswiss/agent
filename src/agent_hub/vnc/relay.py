@@ -73,9 +73,18 @@ class Pair:
 class Tunnels:
     """The tunnels of this hub process."""
 
-    def __init__(self, *, pair_seconds: float = PAIR_SECONDS, clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(
+        self,
+        *,
+        pair_seconds: float = PAIR_SECONDS,
+        clock: Callable[[], float] = time.monotonic,
+        record_max: int = RECORD_MAX,
+    ) -> None:
         self.pair_seconds = pair_seconds
         self.clock = clock
+        self.record_max = record_max
+        """The largest record an end may send (`RECORD_MAX` for VNC and terminal; the stream of a placed run carries
+        larger sealed parts, `agent_hub.runplace.stream`)."""
         self.pairs: dict[UUID, Pair] = {}
 
     async def run(
@@ -175,7 +184,7 @@ class Tunnels:
             if not isinstance(data, bytes):
                 pair.reason = pair.reason or "record_invalid"
                 return
-            if len(data) > RECORD_MAX:
+            if len(data) > self.record_max:
                 pair.reason = pair.reason or "record_too_large"
                 return
             other = pair.ends.get(OTHER[side])
