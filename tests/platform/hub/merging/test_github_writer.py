@@ -202,6 +202,8 @@ BROKEN = {"data": None, "errors": [{"message": "Something went wrong while execu
 FORBIDDEN = {"data": {"repository": None}, "errors": [{"type": "FORBIDDEN", "message": "Resource not accessible"}]}
 UNKNOWN = {"data": {"repository": {"pullRequest": None}}, "errors": [{"type": "NOT_FOUND", "message": "Could not"}]}
 GONE = {"data": {"repository": None}, "errors": [{"type": "NOT_FOUND", "message": "Could not resolve"}]}
+NO_ID = {"data": {"repository": {"pullRequest": {"id": "", "mergeQueueEntry": None}}}}
+NOT_AN_OBJECT = {"data": {"repository": {"pullRequest": "x"}}}
 
 
 @pytest.mark.parametrize(
@@ -217,6 +219,8 @@ GONE = {"data": {"repository": None}, "errors": [{"type": "NOT_FOUND", "message"
         ([BROKEN], "unclear", "graphql_error"),
         ([FORBIDDEN], "unclear", "graphql_error"),
         ([{"data": {}}], "unclear", "invalid_answer"),
+        ([NO_ID], "unclear", "invalid_answer"),
+        ([NOT_AN_OBJECT], "unclear", "invalid_answer"),
         ([pull(), ERROR, BROKEN], "enqueued", "unclear"),
     ],
 )
@@ -297,7 +301,13 @@ def test_a_dequeue_github_does_not_answer_is_not_known_to_be_out() -> None:
 
 @pytest.mark.parametrize(
     ("answer", "code"),
-    [(BROKEN, "graphql_error"), (FORBIDDEN, "graphql_error"), ({"data": {}}, "invalid_answer")],
+    [
+        (BROKEN, "graphql_error"),
+        (FORBIDDEN, "graphql_error"),
+        ({"data": {}}, "invalid_answer"),
+        (NO_ID, "invalid_answer"),
+        (NOT_AN_OBJECT, "invalid_answer"),
+    ],
 )
 def test_an_answer_that_tells_nothing_is_never_out_of_the_queue(answer: dict[str, Any], code: str) -> None:
     """HTTP 200 with errors and no pull request is no unknown pull request: the request stays enqueued."""
