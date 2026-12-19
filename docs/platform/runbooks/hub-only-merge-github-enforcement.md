@@ -91,6 +91,7 @@ Statements that still assume a separate merge App or a separate reader App are s
 - ADR-1661 section on the write credential (the merge App of #1682 as the hub's one write credential) and the module docstring of `agent_hub.prflow.live`;
 - the recommendation of ADR-1316 D-1 (a second App only the hub holds, its key in the hub's environment);
 - the hub's read-only reader App of ADR-1137;
-- the image builds' own App of ADR-538 section 4c and `central-executor.md`.
+- the image builds' own App of ADR-538 section 4c, `central-executor.md`, `spec/04-crypto.md` section 4.15e and `spec/16-ci-runners.md` section 18.8;
+- the reader App in `spec/00-overview.md` and, as the owner's own rule E-83, in `KONZEPT.md` and `spec/01-requirements.md`, which stay with the owner.
 
-ADR-1316, ADR-871, ADR-1137, ADR-538, ADR-1660, ADR-1661, `hub-operation.md` section 2.1 and `central-executor.md` carry a dated note of the decision meanwhile.
+ADR-1316, ADR-871, ADR-1137, ADR-538, ADR-1660, ADR-1661, `hub-operation.md` section 2.1, `central-executor.md`, `spec/04-crypto.md`, `spec/16-ci-runners.md` and `spec/00-overview.md` carry a dated note of the decision meanwhile.
