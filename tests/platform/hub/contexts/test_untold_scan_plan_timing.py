@@ -80,9 +80,9 @@ def test_the_scan_statement_stays_within_the_bound_in_its_generic_plan(migrated_
     tasks, tags = _links(migrated_db)
     with migrated_db.connect(migrated_db.writer_role, autocommit=True) as default:
         by_default = _timed(default, tasks, tags)
+        # the connection prepared nothing but the statement, whatever its shape: exactly one row
         [(custom, generic)] = default.execute(
             "SELECT custom_plans, generic_plans FROM pg_catalog.pg_prepared_statements"
-            " WHERE statement LIKE '%CROSS JOIN LATERAL%'"
         ).fetchall()
     with migrated_db.connect(migrated_db.writer_role, autocommit=True) as forced:
         forced.execute("SET plan_cache_mode = force_generic_plan")
