@@ -59,18 +59,14 @@ from agent_runner.sync import lease
 from agent_runner.sync.http import HubClient, HubRefusal, HubTransportError
 from agent_runner.vm import diskfit
 from agent_runner.vm import records as vm_records
+from agent_runner.vm.capacity import SLOT_STATES as VM_SLOT_STATES
 from agent_runner.vm.capacity import (
-    HOST_DISK_RESERVE_GIB,
     Usage,
     allocated_bytes,
-    allocated_gib,
     compute,
-    disk_room_gib,
-    disk_total_gib,
     measured_used_mib,
     physical_memory_mib,
 )
-from agent_runner.vm.capacity import SLOT_STATES as VM_SLOT_STATES
 from agent_runner.vm.lima import LimaError, blocking
 from agent_runner.workvm import accounts, firewall, image, records, test_rule, volume
 from agent_runner.workvm.browser import Browsers, BrowserSettings
@@ -752,33 +748,6 @@ class VolumeCheck:
             self.log("runner.workvm volume_restored")
 
 
-def disk_room_of(
-    vm_class: str, db: Any, home: Callable[[], str], in_flight: Callable[[], int] = lambda: 0
-) -> Callable[[int], Awaitable[int | None]]:
-    """`Deps.disk_room_gib` of the device: the disk a new VM may still be promised (ADR-1085 D3,
-    `vm.capacity.disk_room_gib`) - the volume of the workgroup VMs `home()` (its APFS container, which the volume of the
-    slot homes shares) less the host reserve, less the disks of every workgroup VM, work VM and pool entry that is not
-    deleted, also of a stopped one (a stopped workgroup VM with what it really allocated, `capacity.booked_disk_gib`, as
-    `Pool.disk_room_gib` counts it); each pool entry with `pool_gib`, the disk a pool clone holds (`WorkVms.pool_gib`);
-    less the workgroup VMs' disk in flight that no row shows yet (`in_flight`, the device's `Admission.disk_in_flight`:
-    the growth of a restarting VM whose row is still `stopped`, a clone before its row). None (no bound) on a device of
-    a class that is not sold (M5): only the sold class never overbooks the disk, so such a device holds as many VMs as
-    before the packages."""
-
-    async def disk_room_gib_now(pool_gib: int) -> int | None:
-        if vm_size.overcommit(vm_class):
-            return None
-        total = await asyncio.to_thread(disk_total_gib, home())
-
-        async def allocated(lima_name: str) -> int | None:
-            return await asyncio.to_thread(allocated_gib, home(), lima_name)
-
-        promised = await vm_records.disk_promised(db, allocated) + await records.disk_in_use(db, pool_gib)
-        return disk_room_gib(total, promised + in_flight())
-
-    return disk_room_gib_now
-
-
 GIB_BYTES = 1024**3
 
 
@@ -806,13 +775,15 @@ def disk_measured_of(
     allocated: Callable[[str, str], int | None] | None = None,
     usage: Callable[[str], Any] = shutil.disk_usage,
     mounted: Callable[[str], bool] = os.path.ismount,
+    in_flight: Callable[[], int] = lambda: 0,
 ) -> Callable[[int], Awaitable[diskfit.Figures | None]]:
     """`Deps.disk_measured` of the device (`agent_runner.vm.diskfit`, #1855): the free bytes of the container of the
     session VMs' Lima home `home()` and, while it has a limit of its own, of the work volume at `work_root`; and every
     VM disk that is not deleted with its nominal size and its allocated blocks - the session VMs in the container, the
     work VMs and the pool entries (each with `pool_gib`) in their slot's Lima home `work_home(slot)` (None: the
-    runner's own home in self mode), on the work volume when that is where their homes lie. Measured only; the hub
-    computes the room (rule E-76)."""
+    runner's own home in self mode), on the work volume when that is where their homes lie; and the session VMs' disk
+    in flight without a row (`in_flight`, `Admission.disk_in_flight`). Measured only; the hub computes the room (rule
+    E-76)."""
     measure = allocated or (lambda lima_home_dir, name: allocated_bytes_of(Path(lima_home_dir) / name))
 
     def read(
@@ -824,7 +795,10 @@ def disk_measured_of(
         disks = [
             diskfit.Disk(int(row["gib"]) * GIB_BYTES, measure(home(), str(row["lima_name"])), work_volume=False)
             for row in vms
+            if row["state"] != "stopped"  # it cannot grow; its restart books its disk as in flight
         ]
+        # the session VMs' disk in flight that no row shows yet (a clone, a restart): a transient reservation
+        disks.append(diskfit.Disk(in_flight() * GIB_BYTES, None, work_volume=False))
         for slot, name, gib in [
             *((int(w["slot"]), str(w["lima_name"]), int(w["disk_gib"])) for w in works),
             *((entry.slot, entry.lima_name, pool_gib) for entry in pool),
@@ -878,20 +852,6 @@ async def claim_agent_pool(context: Any) -> Callable[[], Awaitable[None]] | None
     from agent_runner.vm.tasks import manager_for  # noqa: PLC0415 - the VM area builds its manager on first use
 
     return await manager_for(context).pool.claim_ready()
-
-
-def disk_max_of(vm_class: str, home: Callable[[], str]) -> Callable[[], Awaitable[int | None]]:
-    """`Deps.disk_max_gib` of the device: the most disk one VM can ever be promised there - the volume of `home()` less
-    the host reserve (`vm.capacity.HOST_DISK_RESERVE_GIB`, ADR-1085 D3), measured, never judged here; None on a device
-    of a class that is not sold (M5, not held to the sum) or with a volume of unknown size."""
-
-    async def disk_max_gib_now() -> int | None:
-        if vm_size.overcommit(vm_class):
-            return None
-        total = await asyncio.to_thread(disk_total_gib, home())
-        return None if total is None else total - HOST_DISK_RESERVE_GIB
-
-    return disk_max_gib_now
 
 
 async def room_mib(db: Any, config: Any, device_admission: admission.Admission, *, settled: bool) -> int:
@@ -952,12 +912,6 @@ def workvms_for(context: Any) -> WorkVms | None:
     # `Deps.free_memory_mib` with the VMs still booting, `Deps.real_free_memory_mib` without them (`room_mib`)
     free_memory_mib = functools.partial(room_mib, db, config, device_admission, settled=False)
     real_free_memory_mib = functools.partial(room_mib, db, config, device_admission, settled=True)
-
-    # the workgroup VMs' disk in flight counts as well (`Admission.disk_in_flight`: reads `pending_disk`, which the VM
-    # manager sets later, at each call)
-    device_disk_room_gib = disk_room_of(
-        config.vm_class, db, lambda: str(lima_home(context.host.env)), device_admission.disk_in_flight
-    )
 
     shell_log = _logger(context)
 
@@ -1037,12 +991,13 @@ def workvms_for(context: Any) -> WorkVms | None:
         boundary_holds=boundary.holds,
         free_memory_mib=free_memory_mib,
         real_free_memory_mib=real_free_memory_mib,
-        disk_room_gib=device_disk_room_gib,
-        disk_max_gib=disk_max_of(config.vm_class, lambda: str(lima_home(context.host.env))),
+        # the workgroup VMs' disk in flight counts as well (`Admission.disk_in_flight`: reads `pending_disk`, which the
+        # VM manager sets later, at each call)
         disk_measured=disk_measured_of(
             db,
             lambda: str(lima_home(context.host.env)),
             slot_lima_homes(slots, lambda: str(lima_home(context.host.env)), self_mode=config.workvm_slots_self),
+            in_flight=device_admission.disk_in_flight,
         ),
         agent_pool_gib=functools.partial(agent_pool_gib, context),
         claim_agent_pool=functools.partial(claim_agent_pool, context),

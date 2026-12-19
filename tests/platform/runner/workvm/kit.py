@@ -20,8 +20,9 @@ from agent_runner import sealfile
 from agent_runner.ci.build import COPY_SCRIPT
 from agent_runner.sessions.records import LocalSession
 from agent_runner.store.pool import open_pool
+from agent_runner.vm import diskfit
 from agent_runner.vm.lima import Instance, LimaError, LimaNotFound
-from agent_runner.workvm import browser_helper, jobs, sync
+from agent_runner.workvm import browser_helper, jobs, records, sync
 from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.manager import Deps, Settings, WorkVms
 from agent_runner.workvm.records import WorkVm
@@ -604,6 +605,10 @@ class World:
             test_mode=True,
         )
     )
+    disk_free_gib: int | None = None
+    """The measured free space of the device's VM storage (`Deps.disk_measured`, #1855); every work VM and pool entry
+    counts with its whole disk as growth (APFS sharing unknown), so a start fits while this holds its disk beside them.
+    None: not measured (no disk figure, the hub's judgement stands)."""
     sleeps: list[float] = field(default_factory=list)
     on_sleep: Callable[[World], None] | None = None
     exhausted: set[str] = field(default_factory=set)
@@ -778,7 +783,18 @@ class World:
                 raise world.emit_error
             world.events.append((identity, kind, dict(body)))
 
+        async def disk_measured(pool_gib: int) -> diskfit.Figures | None:
+            if world.disk_free_gib is None:
+                return None
+            gib = 1024**3
+            disks = [
+                diskfit.Disk(int(row["disk_gib"]) * gib, None, work_volume=True) for row in await records.disks(db)
+            ]
+            disks += [diskfit.Disk(pool_gib * gib, None, work_volume=True) for _ in await records.pool(db)]
+            return diskfit.figures(world.disk_free_gib * gib, None, disks)
+
         return Deps(
+            disk_measured=disk_measured,
             start_request=None,
             emit=emit,
             db=db,

@@ -89,7 +89,9 @@ def judge_measured(
     reserved_container_mib: int = 0,
     reserved_work_mib: int = 0,
 ) -> Fit | None:
-    """`FITS` when the need (MiB, at least the clone base) fits the binding room now, else `LATER`; None for a device
+    """`FITS` when the need (MiB, at least the clone base) fits the binding room now; `YIELD` when it fits only once
+    the device's ready agent pool VMs give back what they hold in the container (`POOL`, the hub's order of a
+    `grant_yield`) - never where the work volume binds, which they do not lie on; else `LATER`. None for a device
     without measured figures (`judge` then decides as before). Never `NEVER` from these figures alone: what ends on a
     device frees its disk, so only `MAX` can say that a size never fits."""
     room = binding_room_mib(
@@ -98,7 +100,13 @@ def judge_measured(
     if room is None:
         return None
     need = max(need, figures.get(BASE, 0))
-    return FITS if need <= room else LATER
+    if need <= room:
+        return FITS
+    container = binding_room_mib(figures, work=False, reserved_container_mib=reserved_container_mib)
+    assert container is not None
+    if container == room and need <= container + figures.get(POOL, 0):
+        return YIELD
+    return LATER
 
 
 def need_mib(cpus: int, vm_class: str) -> int:

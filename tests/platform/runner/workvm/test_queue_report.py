@@ -100,7 +100,8 @@ def test_a_request_behind_another_waits_for_its_turn_and_one_without_a_slot_name
 
 
 def test_a_request_the_disk_quota_holds_back_names_disk(world: World) -> None:
-    world.settings = dataclasses.replace(world.settings, slots=3, disk_quota_gib=120)
+    world.settings = dataclasses.replace(world.settings, slots=3)
+    world.disk_free_gib = 120  # measured free disk (#1855)
 
     async def body(vms: WorkVms) -> list[dict[str, Any]]:
         await vms.request(of(TASK), {"cpus": 4})

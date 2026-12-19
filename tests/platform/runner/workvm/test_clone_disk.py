@@ -36,8 +36,10 @@ def world(runner_dsn: str, tmp_path: Path) -> World:
     return created
 
 
-def on_class(world: World, vm_class: str, **changes: Any) -> None:
+def on_class(world: World, vm_class: str, *, disk_free_gib: int | None = None, **changes: Any) -> None:
+    """The device's class and settings; `disk_free_gib`: its measured free disk (`World.disk_free_gib`, #1855)."""
     world.settings = manager_module.Settings(**{**world.settings.__dict__, "vm_class": vm_class, **changes})
+    world.disk_free_gib = disk_free_gib
 
 
 def disks(world: World) -> list[int]:
@@ -53,7 +55,7 @@ def disk_set(world: World) -> str:
 
 @pytest.mark.parametrize(
     ("vm_class", "cpus", "cores_gib"),
-    [(vm_size.M5, 1, 25), (vm_size.M5, 2, 25), (vm_size.M6, 1, 15), (vm_size.M6, 2, 30)],
+    [(vm_size.M5, 1, 15), (vm_size.M5, 2, 30), (vm_size.M6, 1, 15), (vm_size.M6, 2, 30)],
 )
 def test_a_clone_of_fewer_cores_keeps_the_disk_of_its_base(
     world: World, vm_class: str, cpus: int, cores_gib: int
@@ -71,7 +73,7 @@ def test_a_clone_of_fewer_cores_keeps_the_disk_of_its_base(
     assert f"booked_gib={cores_gib} base_gib={BASE_GIB}" in logged  # the safety net: the base was not known before
 
 
-@pytest.mark.parametrize(("vm_class", "cpus", "cores_gib"), [(vm_size.M5, 8, 100), (vm_size.M6, 4, 60)])
+@pytest.mark.parametrize(("vm_class", "cpus", "cores_gib"), [(vm_size.M5, 8, 120), (vm_size.M6, 4, 60)])
 def test_a_clone_of_more_cores_grows_the_disk(world: World, vm_class: str, cpus: int, cores_gib: int) -> None:
     on_class(world, vm_class)
     result = world.run(lambda vms: vms.request(session(), {"cpus": cpus}))
@@ -122,7 +124,7 @@ def test_the_disk_of_a_known_base_is_booked_before_the_clone(world: World) -> No
 
 def test_the_disk_check_reserves_the_disk_of_the_base(world: World) -> None:
     """Review 1 of #1304: two 1-core VMs of 15 GiB fit a quota of 60 GiB, two clones of a 50 GiB base do not."""
-    on_class(world, vm_size.M6, slots=3, disk_quota_gib=60, queue_seconds=2)
+    on_class(world, vm_size.M6, slots=3, disk_free_gib=60, queue_seconds=2)
     assert world.image is not None
     world.known_bases[world.image] = BASE_GIB
     assert world.run(lambda vms: vms.request(session(), {"cpus": 1}))["created"] is True
@@ -133,7 +135,7 @@ def test_the_disk_check_reserves_the_disk_of_the_base(world: World) -> None:
 
 
 def test_can_start_counts_the_disk_of_the_base(world: World) -> None:
-    on_class(world, vm_size.M6, disk_quota_gib=40)
+    on_class(world, vm_size.M6, disk_free_gib=40)
     assert world.run(lambda vms: vms.can_start(1)) is True  # 15 GiB of one core
     assert world.image is not None
     world.known_bases[world.image] = BASE_GIB
@@ -143,7 +145,7 @@ def test_can_start_counts_the_disk_of_the_base(world: World) -> None:
 def test_the_disk_check_counts_a_pool_entry_with_the_disk_of_its_base(world: World) -> None:
     """Review 2 of #1304: a pool entry cloned from a 70 GiB base holds 70 GiB, not the 60 GiB of its 4 cores. With one
     entry and a quota of 135 GiB a 1-core clone of that base (70 GiB) does not fit: 70 + 70 > 135 (60 + 70 would)."""
-    on_class(world, vm_size.M6, disk_quota_gib=135)
+    on_class(world, vm_size.M6, disk_free_gib=135)
     assert world.image is not None
     image = world.image
     world.known_bases[image] = 70

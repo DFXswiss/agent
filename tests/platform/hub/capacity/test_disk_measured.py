@@ -74,6 +74,16 @@ def test_a_clone_needs_at_least_its_base_and_a_device_without_figures_is_judged_
     assert disk.judge_measured({}, 15 * GIB, work=True) is None
 
 
+def test_the_agent_pool_yields_only_container_room() -> None:
+    """The ready agent pool VMs are session VMs in the container: giving them back (`grant_yield`) frees container
+    room, never room of a legacy work volume - where the work volume binds, the start waits instead."""
+    on_container = {**measured(100, 60), disk.POOL: 40 * GIB}
+    assert disk.judge_measured(on_container, 60 * GIB, work=True) == disk.YIELD
+    assert disk.judge_measured(on_container, 81 * GIB, work=True) == disk.LATER
+    work_binds = {**measured(300, 60, work=(80, 60)), disk.POOL: 40 * GIB}
+    assert disk.judge_measured(work_binds, 30 * GIB, work=True) == disk.LATER
+
+
 @pytest.mark.parametrize(("free", "fits"), [(133, 1), (110, 1), (79, 0)])
 def test_a_12_core_vm_never_lands_blindly_on_a_measured_m6(free: int, fits: int) -> None:
     """The M6 devices of 2026-12-19 had 110.2 to 133.4 GiB free: a 12-core VM (180 GiB) waits there with the reason

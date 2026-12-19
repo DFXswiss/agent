@@ -682,13 +682,6 @@ class Deps:
     device_name: Callable[[str], Awaitable[str | None]] = field(default_factory=lambda: _no_name)
     """The name of this device in an organization (its ID): the label of its `device.profile`, as `list_members`
     shows the device (`service.DeviceName`); None while it has none."""
-    disk_room_gib: Callable[[int], Awaitable[int | None]] = field(default_factory=lambda: _no_disk_room)
-    """The disk a new VM of any kind may still be promised on this device (`vm.capacity.disk_room_gib`: the VM volume
-    less its host reserve less the disks of every VM that is not deleted, each pool entry with the GiB given, the disk a
-    pool clone holds: `WorkVms.pool_gib`); None: unknown, no bound."""
-    disk_max_gib: Callable[[], Awaitable[int | None]] = field(default_factory=lambda: _no_disk_max)
-    """The most disk one VM can ever be promised on this device (`service.disk_max_of`: the VM volume less its host
-    reserve); None: unknown or not held to the sum. Only reported (`WorkVms.disk_figures`)."""
     disk_measured: Callable[[int], Awaitable[diskfit.Figures | None]] = field(default_factory=lambda: _no_disk_measured)
     """The device's measured disk figures (`service.disk_measured_of`, `agent_runner.vm.diskfit`, #1855): free space
     per volume and what the disks there may still take, each pool entry with the GiB given; None: not measured."""
@@ -953,15 +946,7 @@ async def _no_name(_org_id: str) -> str | None:
     return None
 
 
-async def _no_disk_room(_pool_gib: int) -> int | None:
-    return None
-
-
 async def _no_disk_measured(_pool_gib: int) -> diskfit.Figures | None:
-    return None
-
-
-async def _no_disk_max() -> int | None:
     return None
 
 
@@ -2610,7 +2595,13 @@ class WorkVms:
         found = await self.deps.disk_measured(self.pool_gib)
         if found is None:
             return {}
-        return {**found.heartbeat(), "workvm_disk_base_mib": self.base_gib * 1024}
+        return {
+            **found.heartbeat(),
+            "workvm_disk_base_mib": self.base_gib * 1024,
+            # what the ready agent pool VMs (session VMs in the container) would give back on the hub's order of a
+            # `grant_yield`: their whole disks, which the container's growth counts (`Waiter.yield_pool`)
+            "workvm_disk_pool_mib": await self.deps.agent_pool_gib() * 1024,
+        }
 
     async def _drop_one_pooled(self, *, free_mib: int, need_mib: int, disk_short: bool) -> bool:
         """Give the slot, RAM and disk of the oldest `ready` pool entry back (a `starting` one belongs to the running
