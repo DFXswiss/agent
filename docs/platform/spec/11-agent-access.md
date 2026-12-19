@@ -888,9 +888,11 @@ commands and options as `agent-platform <group> --help` lists them):
     that the hub marks `undelivered` for the reason `not_taken` or `session_paused`,
     or that has waited more than two minutes while its device is online and its session does not hold its prompts on purpose -
     a follow-up behind a running turn (`session_working`), an offline device (`device_offline`),
-    a session that holds its prompts on purpose (its `state_reason` `model_quota_exhausted`, `credit_exhausted` or `budget_exceeded`,
-    or a model-quota wait the task's attention record names with the reason `quota_wait` or `quota_choice` and the session as `ref_id` - the hub's `wait_until`, which the session rows do not carry -,
-    which the hub marks `session_held` after five minutes and never hands to a next attempt) and the other reasons are no finding -, else `task_running`
+    a session that holds its prompts on purpose (its `state_reason` `credit_exhausted` or `budget_exceeded`,
+    a wait or hold the task's attention record names with the reason `quota_wait`, `quota_choice`, `urgency_hold` or `credit_empty` and the session as `ref_id` - the hub's `wait_until`, which the session rows do not carry -,
+    or the task's `urgency_hold` naming the session,
+    which the hub marks `session_held` after five minutes and never hands to a next attempt) and the other reasons are no finding -, else `task_running`;
+    the reason `model_quota_exhausted` alone holds nothing: it stays on a `suspended` session after the hub lifted its wait (2026-12-19)
 - Command: `models [--org]`, `task model --task --model <model_id|default>`, `task create|start --model`, `window new --model` (ADR-641)
   - Effect: the task's model: `models` prints the hub's one list (`GET /v1/orgs/{org}/models`; without `--org` the only organization, else `org_ambiguous`): the default of the settings, every model of the list with label, `model_id`, its `provider_family` as the hub names it (null when the hub names none or a malformed one;
     ADR-1027 §4), `retires`, context window, output limit, list prices and per access (`subscription`, `operator`, `api_key`, `platform`) whether it offers the model now and why not (`not_offered`, `no_access`, `quota_used_up` with `until`, `not_preferred` when the access preference does not use that access, `dfx_setting` when the fallback settings bar that DFX access, each also as a sentence;

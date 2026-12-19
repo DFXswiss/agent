@@ -167,6 +167,10 @@ What existed (and is reused, not duplicated):
   person waits for the answer).
   A session that holds its prompts on purpose – a model-quota wait (`wait_until`), a
   credit or budget stop – is left alone.
+  A model-quota wait holds only while its `wait_until` is set (addendum of 2026-12-19): the reason
+  `model_quota_exhausted` stays on a session that is still `suspended` after the hub lifted the wait (an urgency hold
+  released, quota back), and read as a hold it kept the prompts of such sessions `waiting` for good (tasks #1718 and
+  #2216).
 - **No "working" without a running agent** (addendum of the same night, measured on the device: at 21:40 CET the
   session VM `vm-54eeaeb1` ran out of memory, six agents ended, their `agent-session-*` units were gone, the guest
   answered `Request timed out`, the hub listed all six as working, without `agent_exited`, `failed` or an alarm; the
