@@ -1077,6 +1077,10 @@ There is no P3 since #1382: its call `GET /v1/me/host` was measured at a volume 
 - Measured 2026-12-18 with the same test on one 2-core work VM with PostgreSQL 16, three runs, slowest, p99 and median in ms.
 - Rule 5 of the guard: 1.9, 1.8, 1.2; 1.5, 1.4, 0.9; 5.3, 4.8, 1.1; `facts.read` with the guard's orders 5.7, 5.6, 4.2; 3.8, 3.6, 2.9; 4.3, 4.2, 3.1, without them 5.2, 5.2, 4.0; 3.9, 3.8, 3.1; 4.4, 4.0, 2.5.
 - `facts.lock_pulls` of the woken task: 1.3, 1.2, 0.5; 0.7, 0.6, 0.3; 0.6, 0.6, 0.3; `_CANDIDATES` in the same runs 2.2, 2.1, 1.2; 1.5, 1.5, 1.1; 1.5, 1.5, 1.0, so this VM was again somewhat slower for the unchanged statement, and every statement stays far below 100 ms.
+- On develop 82805c81 (platform-runner run 50408601991, job 155529333199, GitHub's runners) one of 200 requests of the coordinator's repeated `delivered` took 114.0 ms, its `COMMIT` 105.2 ms: the repetition locked the mode's row `FOR UPDATE` before it found the job delivered, so a report that changes nothing wrote a row lock and waited for the flush of a commit of its own.
+- #1724 answers a repeated `delivered` from the route's read when the job's `delivered_at` is set (it is set once and never cleared), without the lock; a first report still decides under the lock.
+- Before and after #1724 on one 4-core work VM with PostgreSQL 16 (`tests/platform/hub/coordinator/test_coordinator_timing.py`, WAL read with `pg_walinspect`), per repeated `delivered`: durable commits 1 → 0, WAL median 520 B (one `Heap LOCK` record and the commit) → 0 B, statements 13 to 14 → 11 to 12; slowest, p99 and median 27.5, 5.7, 4.0 → 5.7, 4.8, 3.2 ms.
+  The other paths are unchanged: a first `delivered` keeps its one commit (row lock, update and audit), `held` and the GET write nothing.
 
 ### P5
 
