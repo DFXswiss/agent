@@ -764,7 +764,7 @@ def test_a_source_that_stops_asking_before_the_start_loses_the_attempt_on_the_ta
     target = scene.fleet.client(_target_of(scene, answer))
     pid = answer["placement_id"]
     assert target.post(REPORT, json={"placement_id": pid, "event": "accepted"}).json()["state"] == "accepted"
-    for _ in range(4):  # 100 s: past the ticket's lease (30 s) and the hub's grace (one attempt lease, 90 s)
+    for _ in range(4):  # 100 s: past the grant of a live attempt and the hub's grace (one attempt lease each, 90 s)
         scene.desk.hub.clock.advance(25)
         if asking:
             assert poll(scene, session, op).json()["placement_state"] == "accepted"
