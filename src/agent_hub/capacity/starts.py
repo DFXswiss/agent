@@ -457,7 +457,7 @@ def _dispatch_run(  # noqa: PLR0911 - closed, duplicate, placed, waiting and end
     if retry > now:
         return {"state": "unplaced", "reason": judged or PENDING}
     failed, last_ended = runplace.failed_attempts(db, seq)
-    # the backstop counts a wait without an attempt: from the end of the ticket's last attempt (logic-a at 7513538)
+    # the backstop counts a wait without an attempt: from the end of the ticket's last attempt
     waiting_since = created if last_ended is None else max(created, last_ended)
     if failed >= runplace.RUN_ATTEMPTS:  # the hub decides how often a run is tried (rule E-76)
         return _end(db, seq, REFUSED, attempts(disk_need, req.cpus, failed), now)

@@ -96,3 +96,66 @@ def test_a_metrics_push_with_purposes_holds_the_bound(seeded: Outbox, monkeypatc
     job_summary(f"`outbox/test_test_vm_timing.py`: {shown}")
     assert figures["insert into hub.test_vm"] < BOUND_SECONDS, figures
     assert outbox.desk.rows("SELECT count(*) FROM hub.test_vm")[0][0] > OTHER_TEST_VMS
+
+
+ATTEMPTS = 200_000
+"""Attempts of placed test runs (`hub.run_placement`, ADR-1776) seeded beside the measured session."""
+SESSION_BEFORE = (
+    "SELECT wg_id, device_id, EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.session_id = s.id)"
+    " FROM hub.session s WHERE s.id = %s"
+)
+"""`handlers_metrics.session_of_workvm`'s statement before ADR-1776 gave it the placed runs."""
+ATTEMPT_SEED = """
+WITH t AS (
+  INSERT INTO hub.work_start (session_id, ticket, caller, kind, cpus, memory_mib, disk_mib, created_at, expires_at,
+    retry_at, operation_id, closed_at)
+  SELECT %(session)s, lpad(to_hex(v), 16, '0'), %(device)s, 'run', 1, 2048, 15360, now(), now(), now(),
+    {op}, now()
+  FROM generate_series(1, %(count)s) v RETURNING seq, operation_id
+)
+INSERT INTO hub.run_placement (id, work_start, operation_id, session_id, task_id, source, target, cpus, memory_mib,
+  disk_mib, state, outcome, created_at, expires_at, accepted_at, started_at, start_token, ended_at)
+SELECT gen_random_uuid(), t.seq, t.operation_id, %(session)s, %(task)s, %(device)s, %(device)s, 1, 2048, 15360,
+  'ended', 'passed', now(), now(), now(), now(), repeat('a', 32), now()
+FROM t
+""".format(op=UUID.format("'op-' || v"))
+
+
+@pytest.fixture
+def attempts(outbox: Outbox, migrated_db: HubDatabase) -> str:
+    """`ATTEMPTS` ended attempts of one session on another device, quieted; the bulk insert is the test's own SQL,
+    reported with the test (`tests/platform/hub/statement_budget.py`). Answers the session to measure, which runs on
+    that device as well."""
+    other = outbox.scene.other_device
+    task, crowd = outbox.session(other)
+    _task, measured = outbox.session(other)
+    with statement_budget.fixture_setup("attempts"):
+        with outbox.hub.pool.connection() as connection, connection.transaction():
+            connection.execute(ATTEMPT_SEED, {"session": crowd, "task": task, "device": other.id, "count": ATTEMPTS})
+        quiet(migrated_db, "hub.work_start", "hub.run_placement")
+    return measured
+
+
+@pytest.mark.timing
+def test_the_session_of_a_work_vm_sample_holds_the_bound_with_placed_runs(outbox: Outbox, attempts: str) -> None:
+    """ADR-1776: a work VM sample's session may be one whose test run the hub placed on the pushing device
+    (`handlers_metrics.session_of_workvm`); its one statement gains an `EXISTS` over `hub.run_placement`. Measured
+    before and after in turn, `CALLS` x 20 times each, for a session on another device with `ATTEMPTS` ended attempts
+    of another session seeded (the index `run_placement_session` serves the probe), the slowest of each printed."""
+    measured = attempts
+    after = handlers_metrics.SESSION_OF_WORKVM
+    slowest = {"before": 0.0, "after": 0.0}
+    with outbox.hub.pool.connection() as connection:
+        for _ in range(CALLS * 20):
+            for name, query, params in (
+                ("before", SESSION_BEFORE, (measured,)),
+                ("after", after, (outbox.device.id, measured)),
+            ):
+                begun = time.perf_counter()
+                connection.execute(query, params).fetchone()
+                slowest[name] = max(slowest[name], time.perf_counter() - begun)
+            connection.rollback()
+    shown = "; ".join(f"{name} slowest {seconds * 1000:.2f} ms" for name, seconds in slowest.items())
+    print(f"ADR-1776 session_of_workvm (run_placement {ATTEMPTS}): {shown}")
+    job_summary(f"`outbox/test_test_vm_timing.py` session_of_workvm: {shown}")
+    assert slowest["after"] < BOUND_SECONDS, slowest

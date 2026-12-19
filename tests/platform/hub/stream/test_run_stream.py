@@ -184,7 +184,7 @@ def test_a_fragment_beyond_the_receivers_credit_ends_the_transfer(granted: int) 
 def test_a_grant_beyond_the_window_ends_the_transfer(first: int) -> None:
     """A receiver that grants more than `WINDOW` outstanding fragments - a faulty or hostile one - ends its own transfer
     (`flow`): at most `WINDOW` credit frames of one end ever wait in the sender's socket queue, so excess grants cannot
-    fill that queue and end the socket's other transfers (conformity-a defect 2 at 5145b23)."""
+    fill that queue and end the socket's other transfers."""
     scene, source, target = Scene(), Sink(A), Sink(B)
 
     async def body() -> None:
@@ -250,7 +250,7 @@ def test_data_before_the_pairing_and_frames_of_ends_that_left_change_nothing_but
 def test_the_ends_of_one_socket_never_overflow_its_queue_and_a_further_end_is_busy() -> None:
     """Four transfers into one receiving socket that sends nothing on (its queue only fills): each sender spends its
     whole window, and every frame still fits the socket's queue (`DATA_BUFFER`), so no transfer that kept to its credit
-    is ended (conformity-a defect 7); a fifth end on that socket is refused `busy`."""
+    is ended; a fifth end on that socket is refused `busy`."""
     from agent_hub.stream import ws  # noqa: PLC0415
 
     assert stream.ENDS_PER_SOCKET * (2 * stream.WINDOW + 2) <= ws.DATA_BUFFER
@@ -517,7 +517,7 @@ def test_many_absent_receivers_hold_up_no_call_of_the_hub(
 
 def test_an_end_whose_socket_ended_while_it_was_checked_is_not_kept() -> None:
     """The check of an end runs in a worker thread; a socket that ended meanwhile was already passed by `left`, so its
-    end must not stay behind holding the role (logic-b at 858711e)."""
+    end must not stay behind holding the role."""
     scene, source = Scene(), Sink(A)
 
     async def admit(device: UUID, placement: UUID, phase: str, role: str) -> bool:

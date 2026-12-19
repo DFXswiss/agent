@@ -308,7 +308,7 @@ def test_every_ranked_target_is_weighed_also_past_the_first_four(scene: Moves) -
 
 def test_the_bookings_of_many_devices_equal_those_of_each_device(scene: Moves) -> None:
     """`room.booked_many` (one round of statements for every target of a placed run) gives exactly `room.booked_mib` of
-    each device, whose statements stay those of develop for every other caller (conformity-b at 858711e)."""
+    each device, whose statements stay those of develop for every other caller."""
     from agent_hub.capacity import room  # noqa: PLC0415
 
     _, session = scene.task(state="working")
@@ -476,7 +476,7 @@ def test_the_stores_own_checks_refuse_what_no_route_sends(scene: Moves) -> None:
 
 
 def test_the_declaration_decides_the_class_a_run_may_go_to(scene: Moves) -> None:
-    """The run's resource declaration goes to the hub (logic-a D4), and only a device whose class's table holds it may
+    """The run's resource declaration goes to the hub, and only a device whose class's table holds it may
     take the run: a 1-core run that declares 15 GiB of disk fits the M6 table and is placed on the M6 device; one that
     declares 25 GiB fits only the M5 table - no device of that class is a candidate here, so it waits `ineligible`
     instead of running on a device whose VM would not match; a declaration no table holds is refused."""
@@ -537,7 +537,7 @@ def test_an_attempt_whose_workspace_does_not_arrive_in_its_window_is_placed_agai
 
 
 def test_an_accepted_of_a_running_attempt_never_renews_its_lease(scene: Moves) -> None:
-    """A target that restarted may report `accepted` for an attempt that runs (logic-a D1): the hub answers `running`
+    """A target that restarted may report `accepted` for an attempt that runs: the hub answers `running`
     without renewing the lease, so the lease ends the attempt `lost` and the run never starts twice."""
     _, session = scene.task(state="working")
     op = operation(scene, session)
@@ -579,7 +579,7 @@ def test_a_result_older_than_the_hub_keeps_it_is_answered_expired(scene: Moves) 
 @pytest.mark.parametrize("own_org", [True, False])
 def test_an_own_device_of_the_tasks_organization_takes_part_like_a_platform_device(scene: Moves, own_org: bool) -> None:
     """An own device of the task's organization takes placed runs by the same path (its keys are in the organization's
-    verified log, logic-a D2): the run goes to it when it is the least loaded; an own device of another organization
+    verified log): the run goes to it when it is the least loaded; an own device of another organization
     never takes one."""
     task, session = scene.task(state="working")
     ((org,),) = scene.desk.rows("SELECT org_id::text FROM hub.task WHERE id = %s", task)
@@ -594,7 +594,7 @@ def test_the_transfer_window_ends_an_attempt_also_when_only_its_target_reports(
     scene: Moves, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A source that went silent no longer polls: the target's own report meets the transfer window, the hub ends the
-    attempt `lost` (`transfer_timeout`) and the target stops - no device's bound decides it (conformity-a defect 6)."""
+    attempt `lost` (`transfer_timeout`) and the target stops - no device's bound decides it."""
     monkeypatch.setattr(store, "TRANSFER_WINDOW", timedelta(seconds=30))
     _, session = scene.task(state="working")
     answer = poll(scene, session, operation(scene, session)).json()
@@ -613,7 +613,7 @@ def test_no_lease_lapses_within_one_lease_after_the_hub_was_away(
     scene: Moves, monkeypatch: pytest.MonkeyPatch, away: str
 ) -> None:
     """The hub was away longer than a lease while a run ran - restarted, or only unreachable while it kept running (its
-    ingress down; logic-a defects 1 and 2): once requests of placed runs reach it again it waits one whole lease before
+    ingress down): once requests of placed runs reach it again it waits one whole lease before
     it judges a target silent, so the target's next report keeps the run; past that grace a silent target's attempt ends
     `lost` as before."""
     import time  # noqa: PLC0415
@@ -640,7 +640,7 @@ def test_no_lease_lapses_within_one_lease_after_the_hub_was_away(
 
 def test_a_new_hub_app_has_served_no_placed_run_yet(scene: Moves) -> None:
     """The grace counts from the first request of placed runs the app serves, not from the app's creation, so a slow
-    start (the platform log, the jobs) never uses it up (logic-a defect 2)."""
+    start (the platform log, the jobs) never uses it up."""
     assert store.SERVING_SINCE is None  # the start of the scene's hub app reset it (`agent_hub.app.create_app`)
     _, session = scene.task(state="working")
     scene.desk.hub.clock.advance(300)
@@ -649,7 +649,7 @@ def test_a_new_hub_app_has_served_no_placed_run_yet(scene: Moves) -> None:
 
 
 def test_a_running_placed_run_counts_on_the_device_it_runs_on(scene: Moves) -> None:
-    """Once started, a placed run's ticket closes; the run still occupies its target (logic-a defect 5), so the next
+    """Once started, a placed run's ticket closes; the run still occupies its target, so the next
     placement does not herd onto that device."""
     from agent_hub.scheduler import occupancy  # noqa: PLC0415
 
@@ -671,7 +671,7 @@ def test_a_running_placed_run_counts_on_the_device_it_runs_on(scene: Moves) -> N
 
     # the ticket closed at the start: the running attempt alone counts the run on its target, while its lease lives
     assert counted("+ interval '1 minute'") == 1
-    # an attempt nobody reports on any more (its source gone, its target restarted) counts no longer (conformity-a)
+    # an attempt nobody reports on any more (its source gone, its target restarted) counts no longer
     assert counted("- interval '1 second'") == 0
     assert counted("+ interval '1 minute'") == 1
     target.post(REPORT, json={"placement_id": pid, "event": "ended", "outcome": "passed"})
@@ -681,7 +681,7 @@ def test_a_running_placed_run_counts_on_the_device_it_runs_on(scene: Moves) -> N
 @pytest.mark.parametrize(("beats", "judged"), [(True, True), (False, False)])
 def test_heartbeats_keep_the_hub_serving_while_a_source_waits_in_its_stream(beats: bool, judged: bool) -> None:
     """A source that waits in its stream (pairing, `S`, credit) does not poll for up to two minutes, but its socket's
-    heartbeats come every 15 s: the hub stays serving and judges a dead target after one lease (logic-a at dce10b2).
+    heartbeats come every 15 s: the hub stays serving and judges a dead target after one lease.
     Without any sign of a device for longer than `SERVING_GAP` the hub counts itself away and waits one lease more."""
     import time  # noqa: PLC0415
     from datetime import UTC, datetime  # noqa: PLC0415
@@ -698,7 +698,7 @@ def test_heartbeats_keep_the_hub_serving_while_a_source_waits_in_its_stream(beat
 @pytest.mark.parametrize("state", ["suspended", "vm_assigning", "agent_starting"])
 def test_a_suspended_or_resuming_session_keeps_its_placed_run(scene: Moves, state: str) -> None:
     """A session the runner suspends for being idle (or that resumes into a new sandbox) while its test run executes
-    keeps the run, as a run on its own device went on before (logic-a at 7513538): the target's reports go on, the
+    keeps the run, as a run on its own device went on before: the target's reports go on, the
     source's poll is answered, and the result is kept; only a session that ends (`store.SESSION_ENDED`) ends it."""
     _, session = scene.task(state="working")
     op = operation(scene, session)
@@ -720,7 +720,7 @@ def test_attempts_ended_because_the_source_was_gone_count_toward_the_attempts(
 ) -> None:
     """A source whose asks keep failing loses attempt after attempt (`source_gone`); each counts as an attempt that
     ended before its start, so after `RUN_ATTEMPTS` the hub ends the ticket `impossible` instead of placing and
-    streaming the run again without end (logic-b at d11f6e4)."""
+    streaming the run again without end."""
     monkeypatch.setattr(store, "RUN_ATTEMPTS", 2)
     _, session = scene.task(state="working")
     op = operation(scene, session)
@@ -751,8 +751,8 @@ def test_attempts_ended_because_the_source_was_gone_count_toward_the_attempts(
 
 
 def test_the_grant_of_a_live_attempt_lives_one_attempt_lease(scene: Moves) -> None:
-    """The source's grant of a live attempt is renewed for one attempt lease by every ask, the time a target has
-    (logic-a at 7513538): one slow request of the source neither frees the target's booking nor makes it gone."""
+    """The source's grant of a live attempt is renewed for one attempt lease by every ask, the time a target has: one
+    slow request of the source neither frees the target's booking nor makes it gone."""
     _, session = scene.task(state="working")
     op = operation(scene, session)
     answer = poll(scene, session, op).json()
@@ -765,7 +765,7 @@ def test_the_grant_of_a_live_attempt_lives_one_attempt_lease(scene: Moves) -> No
 
 def test_the_backstop_counts_a_wait_from_the_end_of_the_last_attempt(scene: Moves) -> None:
     """An attempt that took longer than the backstop and then ended before its start leaves the ticket a whole backstop
-    to be placed again, as the source's own queue bound does (logic-a at 7513538): the hub ends it `impossible` only a
+    to be placed again, as the source's own queue bound does: the hub ends it `impossible` only a
     backstop after that attempt's end."""
     _, session = scene.task(state="working")
     op = operation(scene, session)
@@ -790,7 +790,7 @@ def test_a_source_that_stops_asking_before_the_start_loses_the_attempt_on_the_ta
     scene: Moves, asking: bool
 ) -> None:
     """The source renews its ticket with every ask, also while it streams the workspace; the target's lease alone keeps
-    no attempt (logic-b at bfc7414). Once the ticket's grant lapsed (past the hub's grace, `lapsed`), the target's next
+    no attempt. Once the ticket's grant lapsed (past the hub's grace, `lapsed`), the target's next
     report ends the attempt `cancelled` (`source_gone`) and the target stops; nothing ran, so the ticket stays open and
     a source that asks again is placed anew. A source that keeps asking keeps its attempt."""
     _, session = scene.task(state="working")
@@ -829,7 +829,7 @@ def test_the_target_stops_an_attempt_whose_session_task_or_operation_ended(
     scene: Moves, ended: str, started: bool
 ) -> None:
     """The hub ends a live attempt whose session left its live states, whose task closed or whose operation ended, on
-    the target's next report, before and after the start - not a device's word (logic-b at bfc7414): the attempt ends
+    the target's next report, before and after the start - not a device's word: the attempt ends
     `cancelled`, the ticket closes and the target stops its VM."""
     task, session = scene.task(state="working")
     op = operation(scene, session)
@@ -861,7 +861,7 @@ def test_the_target_stops_an_attempt_whose_session_task_or_operation_ended(
 def test_a_report_that_meets_a_poll_of_its_ticket_waits_for_it_and_never_deadlocks(scene: Moves) -> None:
     """The source's poll locks the ticket and then its live attempt; the target's report (and the source's cancel) lock
     them in the same order, so a report that arrives while a poll holds the ticket waits for it - before it, the report
-    held the attempt and waited for the ticket while the poll waited for the attempt (logic-b at 858711e)."""
+    held the attempt and waited for the ticket while the poll waited for the attempt."""
     import threading  # noqa: PLC0415
 
     _, session = scene.task(state="working")

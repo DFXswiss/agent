@@ -416,9 +416,9 @@ def ended_outcome(connection: Connection, work_start: int, now: datetime) -> dic
 def failed_attempts(connection: Connection, work_start: int) -> tuple[int, datetime | None]:
     """How many attempts of the ticket ended before their start (refused, lost, not transferred in time, or ended
     because the source let its grant lapse, `SOURCE_GONE`) - at `RUN_ATTEMPTS` the ticket ends (module docstring), so a
-    source whose asks keep failing is not placed again without end (logic-b at d11f6e4) - and when its newest attempt
-    ended, None without one: the backstop of a waiting ticket counts from there, as the source's own queue bound does
-    (logic-a at 7513538). One statement over the ticket's attempts (`run_placement_ticket`)."""
+    source whose asks keep failing is not placed again without end - and when its newest attempt ended, None without
+    one: the backstop of a waiting ticket counts from there, as the source's own queue bound does. One statement over
+    the ticket's attempts (`run_placement_ticket`)."""
     row = connection.execute(
         "SELECT count(*) FILTER (WHERE started_at IS NULL AND (state IN ('refused', 'lost')"
         " OR (state = 'cancelled' AND reason = %s))), max(ended_at)"
@@ -435,7 +435,7 @@ def failed_attempts(connection: Connection, work_start: int) -> tuple[int, datet
 def _locked(connection: Connection, attempt_id: UUID) -> Attempt | None:
     """The attempt, locked after its ticket's row: the same order as the source's poll, which locks the ticket and then
     its live attempt (`agent_hub.capacity.starts._dispatch_run`), so a report or a cancel that meets a poll of the same
-    ticket waits for it and never deadlocks with it (logic-b at 858711e)."""
+    ticket waits for it and never deadlocks with it."""
     connection.execute(
         "SELECT 1 FROM hub.work_start WHERE seq = (SELECT work_start FROM hub.run_placement WHERE id = %s) FOR UPDATE",
         (attempt_id,),
@@ -538,14 +538,14 @@ def report(  # noqa: PLR0911 - each event, and an attempt past its transfer wind
 SESSION_ENDED = ("stopping", "stopped", "failed")
 """The session states in which its placed run ends (`source_gone`, and the run tickets of
 `agent_hub.capacity.starts.dispatch`): only a session that ends. A session that is suspended for being idle, resumes or
-gets a new sandbox keeps its run, as a run on its own device went on before placed runs (logic-a at 7513538)."""
+gets a new sandbox keeps its run, as a run on its own device went on before placed runs."""
 SOURCE_GONE = "source_gone"
 """The reason of an attempt ended before its start because its source no longer holds its ticket."""
 
 
 def source_gone(connection: Connection, found: Attempt, now: datetime) -> str | None:
     """Why the source no longer holds the live attempt `found`, None while it does: the hub, not a device, ends an
-    attempt whose source is gone (rule E-76, logic-b at bfc7414). Its task `closed` (`task_closed`), its session ending
+    attempt whose source is gone (rule E-76). Its task `closed` (`task_closed`), its session ending
     or ended (`SESSION_ENDED`, `session_ended`), its operation no longer accepted or executing (`operation_ended`);
     before the start also its ticket's grant lapsed (`source_gone`: the source renews the grant of a live attempt for
     one attempt lease with every ask, also while it streams the workspace, `agent_hub.capacity.starts._placed_run` and

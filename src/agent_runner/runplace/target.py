@@ -63,7 +63,7 @@ REPORT_TRIES = 10
 unknown (a transport retry of ADR-820 section 3, two seconds apart): `alive` only renews a lease, `refused` follows a
 decision the target already made, and an unanswered `ended` is sent again before every offer of the result. The
 reports that decide whether an attempt goes on, `accepted` and `started` (`UNTIL_ANSWERED`), are asked until the hub
-answers, so the hub's lease decides when an attempt ends, never this count (rule E-76, conformity-b at d11f6e4)."""
+answers, so the hub's lease decides when an attempt ends, never this count (rule E-76)."""
 UNTIL_ANSWERED = frozenset({"accepted", "started"})
 """The reports asked again until the hub answers (`REPORT_TRIES`)."""
 FEATURE = "run.placed"
@@ -132,7 +132,7 @@ class Target:
         while event in UNTIL_ANSWERED or tries < REPORT_TRIES:  # the hub's answer decides, not this count
             if tries and placement in self.stops:
                 # the hub's desired state no longer lists the attempt (`follow`): nothing started without a `go`, so
-                # the target stops asking and frees its VM (logic-a at 6f8fc4d)
+                # the target stops asking and frees its VM
                 return {"state": "withdrawn", "go": False}
             tries += 1
             try:

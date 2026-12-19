@@ -118,19 +118,26 @@ def steady_entries(stored: list[dict[str, Any]] | None, reported: list[dict[str,
     return stored
 
 
+SESSION_OF_WORKVM = (
+    "SELECT wg_id, device_id, EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.session_id = s.id),"
+    " EXISTS (SELECT 1 FROM hub.run_placement p WHERE p.session_id = s.id AND p.target = %s)"
+    " FROM hub.session s WHERE s.id = %s"
+)
+"""The session of a work VM sample with its workgroup, device, pull-request link and placed runs on the pushing device
+(`session_of_workvm`)."""
+
+
 def session_of_workvm(item: ItemContext, session_id: str) -> None:
-    """The session a work VM sample names: one that runs on the pushing device, or one of a workgroup the device is
+    """The session a work VM sample names: one that runs on the pushing device, one of a workgroup the device is
     assigned to that registered a pull-request link (a CI VM runs on the controller's device under the session that
-    created the pull request, wherever that session runs; spec 16 section 18.6). An unknown session is
-    `404 not_found`, any other `403 forbidden`."""
-    row = item.connection.execute(
-        "SELECT wg_id, device_id, EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.session_id = s.id)"
-        " FROM hub.session s WHERE s.id = %s",
-        (session_id,),
-    ).fetchone()
+    created the pull request, wherever that session runs; spec 16 section 18.6), or one whose placed test run the hub
+    placed on the pushing device (`hub.run_placement`, ADR-1776: the target holds the run's VM under the run's session,
+    also while it stops after the attempt ended). An unknown session is `404 not_found`, any other `403 forbidden`.
+    One statement over primary keys and the index `run_placement_session`."""
+    row = item.connection.execute(SESSION_OF_WORKVM, (item.device, session_id)).fetchone()
     if row is None:
         raise HubError("not_found")
-    if row[1] != item.device and not (item.view().reads_wg(row[0]) and row[2]):
+    if row[1] != item.device and not row[3] and not (item.view().reads_wg(row[0]) and row[2]):
         raise HubError("forbidden")
 
 

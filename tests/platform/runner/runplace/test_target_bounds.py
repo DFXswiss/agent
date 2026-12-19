@@ -219,7 +219,7 @@ def test_an_unexpected_error_of_an_attempt_is_logged_and_the_attempt_forgotten(t
 @pytest.mark.parametrize("state", ["cancelled", "running"])
 def test_an_attempt_the_hub_no_longer_holds_after_the_admission_deletes_the_vm(tmp_path: Path, state: str) -> None:
     """Only `accepted` lets the target go on: an attempt that ended meanwhile, or one that runs under an earlier daemon
-    of this device (a restart, logic-a D1), gets nothing transferred and nothing started, and its new VM goes."""
+    of this device (a restart), gets nothing transferred and nothing started, and its new VM goes."""
     hub = Hub([{"state": state}])
     runs = Runs(tmp_path)
     made, _logs = make(tmp_path, hub, runs=runs)
@@ -308,7 +308,7 @@ def until_stopped(made: Target, *sockets: Socket) -> Any:
 
 def test_a_workspace_stream_without_an_order_is_joined_again_until_the_hub_ends_the_attempt(tmp_path: Path) -> None:
     """The target keeps joining while the hub keeps the attempt; the hub's transfer window ends it (the lease report
-    then answers `lost`), so no time of the device decides how long it waits (conformity-b at 858711e)."""
+    then answers `lost`), so no time of the device decides how long it waits."""
     made, logs = make(tmp_path, Hub([{}]))
     made.connect = until_stopped(made, *[Socket([stream.DONE]) for _ in range(7)])
     assert asyncio.run(made._receive(ORDER, tmp_path / "export.tar")) is None
@@ -319,7 +319,7 @@ def test_a_workspace_stream_without_an_order_is_joined_again_until_the_hub_ends_
 
 def test_an_order_for_another_task_or_size_than_the_hubs_is_refused(tmp_path: Path) -> None:
     """The order the source signed names the task and the cores; the target bills the VM by the hub's order, so a
-    difference refuses the order and nothing runs (logic-b at 858711e)."""
+    difference refuses the order and nothing runs."""
     for change in ({"task_id": OPERATION}, {"cpus": 2}):
         record, _workspace = order_record(b"data", seal.new_key())
         socket = Socket([record])
@@ -341,9 +341,8 @@ def test_the_reports_that_decide_an_attempt_are_asked_until_the_hub_answers(
     tmp_path: Path, event: str, extra: dict[str, str], answer: dict[str, object]
 ) -> None:
     """A longer absence of the hub never ends an attempt by a count of this device (rule E-76): `started` is asked
-    again with the same token until the hub answers, so a lost answer never ends a run the hub already started
-    (logic-b at 858711e), and `accepted` likewise, so the hub's lease decides when an accepted attempt ends
-    (conformity-b at d11f6e4)."""
+    again with the same token until the hub answers, so a lost answer never ends a run the hub already started, and
+    `accepted` likewise, so the hub's lease decides when an accepted attempt ends."""
     assert event in target.UNTIL_ANSWERED
     hub = Hub([HubTransportError("unreachable")] * (target.REPORT_TRIES + 5) + [answer])
     made, _logs = make(tmp_path, hub)
@@ -358,7 +357,7 @@ def test_a_withdrawn_attempt_stops_asking_a_hub_that_does_not_answer(
 ) -> None:
     """The hub's desired state no longer lists the attempt (`follow` stopped it) while the hub does not answer: the
     target asks once more and then stops, so it frees its VM instead of holding it for the whole outage; nothing
-    started without a `go` (logic-a at 6f8fc4d)."""
+    started without a `go`."""
     hub = Hub([HubTransportError("unreachable")] * (target.REPORT_TRIES + 5))
     made, _logs = make(tmp_path, hub)
     made.stops[PLACEMENT] = "withdrawn"
@@ -407,7 +406,7 @@ def ticking(made: Target) -> None:
 
 def test_a_result_nobody_takes_is_offered_until_the_hubs_time_passed_and_then_dropped(tmp_path: Path) -> None:
     """The hub keeps the result open until `keep_until` (its answer to `ended`); the target keeps its copy that long and
-    no longer - the hub's time, not the device's (conformity-b at 858711e)."""
+    no longer - the hub's time, not the device's."""
     sockets = [Socket([stream.STORED]), Socket([], fail_send=ConnectionError("gone"))]
     made, logs = make(tmp_path, Hub([{}]), connect=streams(*sockets))
     ticking(made)
@@ -422,7 +421,7 @@ def test_a_result_nobody_takes_is_offered_until_the_hubs_time_passed_and_then_dr
 @pytest.mark.parametrize("state", ["cancelled", "lost", "refused", "gone"])
 def test_a_result_the_hub_gave_up_is_dropped_without_another_offer(tmp_path: Path, state: str) -> None:
     """An attempt the hub ended otherwise or no longer knows admits no result: the copy goes at once, no stream is
-    opened for it (logic-b at 858711e)."""
+    opened for it."""
     made, logs = make(tmp_path, Hub([{}]), connect=streams())
     made.kept.add(PLACEMENT)
     asyncio.run(made._offer(PLACEMENT, b"sealed", "sig", outcome="passed", answer={"state": state, "go": False}))
@@ -486,7 +485,7 @@ def test_a_restarted_target_never_takes_up_an_attempt_that_runs(tmp_path: Path) 
 
 
 def test_an_end_the_hub_did_not_confirm_is_reported_again_before_each_offer(tmp_path: Path) -> None:
-    """The hub was away when the target reported `ended` (logic-a D6): the report goes again before every offer of the
+    """The hub was away when the target reported `ended`: the report goes again before every offer of the
     result until the hub answers it, so the source learns the end and takes the result instead of `vm_lost`."""
     later = (NOW + timedelta(hours=1)).isoformat()
     hub = Hub([{"state": "unknown", "go": False}, {"state": "ended", "go": False, "keep_until": later}])
@@ -499,7 +498,7 @@ def test_an_end_the_hub_did_not_confirm_is_reported_again_before_each_offer(tmp_
 
 
 def test_the_lease_is_reported_while_the_vm_starts_and_stops_with_a_refusal(tmp_path: Path) -> None:
-    """A cold start may take longer than a lease (logic-a defect 8): the target reports `alive` from the first moment,
+    """A cold start may take longer than a lease: the target reports `alive` from the first moment,
     also before its VM is there, and stops reporting once the VM is refused."""
     hub = Hub([{"state": "placed"}])
     runs = Runs(tmp_path)

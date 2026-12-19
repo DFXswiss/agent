@@ -133,6 +133,55 @@ def test_work_vm_sample_rights(outbox: Outbox) -> None:
     assert outbox.desk.rows("SELECT count(*) FROM hub.metric_sample WHERE entity_kind = 'device'") == [(1,)]
 
 
+def _placed(outbox: Outbox, session: str, target: str, source: str) -> None:
+    """An attempt of a placed test run of `session` on `target` that ran and ended (ADR-1776): its ticket and its
+    attempt, as the hub writes them."""
+    ((task,),) = outbox.desk.rows("SELECT task_id::text FROM hub.session WHERE id = %s", session)
+    operation = new_id()
+    ((seq,),) = outbox.desk.rows(
+        "INSERT INTO hub.work_start (session_id, ticket, caller, kind, cpus, memory_mib, disk_mib, created_at,"
+        " expires_at, retry_at, operation_id, closed_at) VALUES (%s, %s, %s, 'run', 1, 2048, 15360, now(), now(),"
+        " now(), %s, now()) RETURNING seq",
+        session,
+        operation.replace("-", "")[:16],  # a ticket of its own for every attempt
+        source,
+        operation,
+    )
+    outbox.desk.execute(
+        "INSERT INTO hub.run_placement (id, work_start, operation_id, session_id, task_id, source, target, cpus,"
+        " memory_mib, disk_mib, state, outcome, created_at, expires_at, accepted_at, started_at, start_token,"
+        " ended_at) VALUES (%s, %s, %s, %s, %s, %s, %s, 1, 2048, 15360, 'ended', 'passed', now(), now(), now(),"
+        " now(), %s, now())",
+        new_id(),
+        seq,
+        operation,
+        session,
+        task,
+        source,
+        target,
+        "a" * 32,
+    )
+
+
+def test_the_target_of_a_placed_run_reports_the_runs_vm(outbox: Outbox) -> None:
+    """The hub placed a session's test run on this device (ADR-1776): the target holds the run's VM under the run's
+    session, which runs on another device in a workgroup not assigned here; its samples are accepted, also once the
+    attempt ended (the VM is sampled while it stops), and the device's other samples of the item are stored with them.
+    An attempt placed on another device grants this device nothing."""
+    other, scene = outbox.scene.other_device, outbox.scene
+    _task, source = scene.start_session(other, wg=scene.draft.default_wg)
+    vm = sample("workvm", "wvm-0000000a", outbox.now(), session_id=source, state="stopping")
+    assert outbox.statuses(item(1, "metrics", {"samples": [vm]})) == [(1, "rejected", "forbidden")]
+    _placed(outbox, source, target=other.id, source=other.id)
+    assert outbox.statuses(item(2, "metrics", {"samples": [vm]})) == [(2, "rejected", "forbidden")]
+    _placed(outbox, source, target=outbox.device.id, source=other.id)
+    device = sample("device", outbox.device.id, outbox.now())
+    assert outbox.statuses(item(3, "metrics", {"samples": [vm, device]})) == [(3, "ok", None)]
+    assert outbox.desk.rows(
+        "SELECT device_id::text, session_id::text FROM hub.metric_sample WHERE entity_id = 'wvm-0000000a'"
+    ) == [(outbox.device.id, source)]
+
+
 def test_vm_and_work_vm_samples_carry_their_vcpus(outbox: Outbox) -> None:
     """The optional `cpus` of a work VM (or VM) sample is stored for the platform overview; no other sample has it."""
     _task, session = outbox.session()

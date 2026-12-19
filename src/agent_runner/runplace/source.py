@@ -236,7 +236,7 @@ class Source:
                 keeper.cancel()
                 await asyncio.gather(keeper, return_exceptions=True)
             final = None if keeper.cancelled() or keeper.exception() is not None else keeper.result()
-            if final is not None:  # the hub ended the ticket meanwhile: its own answer ends the run (logic-a)
+            if final is not None:  # the hub ended the ticket meanwhile: its own answer ends the run
                 raise _impossible(final)
             await self.sleep(self.poll)
             return None
@@ -280,7 +280,7 @@ class Source:
         """Ask for the ticket every `poll` seconds while the workspace streams: the hub renews the grant of the live
         attempt with each ask, so the target stays booked with the run's VM (occupancy, bookings, one open grant per
         device) as long as this source holds the run, and a grant that lapses tells the hub that the source is gone
-        (`agent_hub.runplace.store.source_gone`; logic-b at bfc7414). Every answer is left to the next ask of
+        (`agent_hub.runplace.store.source_gone`). Every answer is left to the next ask of
         `_placed_run` but the hub's end of the ticket (`impossible`), which is returned: its message ends the run."""
         while True:
             await self.keep_sleep(self.poll)

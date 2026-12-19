@@ -360,7 +360,7 @@ def test_a_verified_result_without_a_store_is_taken_and_acknowledged() -> None:
 def test_the_workspace_is_offered_on_every_answer_that_the_attempt_waits_for_it(tmp_path: Path) -> None:
     """While the hub answers that the attempt waits for its workspace, the source offers it - also after a target's
     `S`, since a target that lost it (a restart, a start report that failed) asks again; no time of the device decides
-    when (conformity-b at 858711e), and nothing runs without the hub's one `go`."""
+    when, and nothing runs without the hub's one `go`."""
     hub = Hub([placed("accepted")] * 5 + [placed("lost")])
     ends = [End([stream.STORED]) for _ in range(5)]
     made, _logs = make(hub, connect=streams(*ends))
@@ -372,7 +372,7 @@ def test_the_workspace_is_offered_on_every_answer_that_the_attempt_waits_for_it(
 def test_the_source_keeps_its_ticket_while_the_workspace_streams(tmp_path: Path) -> None:
     """A transfer may take longer than the ticket's lease (a large workspace, the wait for `S`): the source asks for its
     ticket every `poll` seconds meanwhile, so the hub keeps the target booked with the run's VM and knows the source
-    holds the run (logic-b at bfc7414); the asks stop with the transfer, and a failed ask only logs."""
+    holds the run; the asks stop with the transfer, and a failed ask only logs."""
     hub = Hub([placed("accepted"), placed("lost")], fail=set())
     polls_seen = asyncio.Event()
 
@@ -400,8 +400,8 @@ def test_the_source_keeps_its_ticket_while_the_workspace_streams(tmp_path: Path)
 
 def test_the_hubs_end_of_the_ticket_during_a_transfer_ends_the_run_with_its_message(tmp_path: Path) -> None:
     """The attempt ended while the workspace streamed and the hub ended the ticket (`impossible`, its attempts used
-    up): the ask that keeps the ticket gets that answer, and the run ends with the hub's message, not a generic close
-    (logic-a at 7513538)."""
+    up): the ask that keeps the ticket gets that answer, and the run ends with the hub's message, not a generic
+    close."""
     final = {"state": "impossible", "reason": "wait", "message": "The test run could not be started on 5 devices."}
     hub = Hub([placed("accepted"), final])
     two_polls = asyncio.Event()
@@ -427,7 +427,7 @@ def test_the_hubs_end_of_the_ticket_during_a_transfer_ends_the_run_with_its_mess
 
 def test_a_run_that_fails_after_its_placement_ends_its_attempt_and_its_ticket(tmp_path: Path) -> None:
     """A refusal of the hub, an empty export or a broken transfer ends the run: its live attempt is cancelled and its
-    ticket closed, so no target keeps a VM for a run nobody follows (logic-b at 858711e)."""
+    ticket closed, so no target keeps a VM for a run nobody follows."""
     hub = Hub([placed("accepted")])
     made, _logs = make(hub)
     with pytest.raises(OperationFailed):
@@ -436,7 +436,7 @@ def test_a_run_that_fails_after_its_placement_ends_its_attempt_and_its_ticket(tm
 
 
 def test_a_wait_without_an_attempt_counts_from_the_end_of_the_last_attempt(tmp_path: Path) -> None:
-    """The device's queue bound counts only a wait without any attempt (logic-b at 858711e): a long attempt that ended
+    """The device's queue bound counts only a wait without any attempt: a long attempt that ended
     before its start leaves the run its whole bound to be placed again."""
     hub = Hub([placed("placed")] * 40 + [{"state": "unplaced", "reason": "refused"}] * 3 + [placed("lost")])
     made, _logs = make(hub, queue_seconds=10.0)

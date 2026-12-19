@@ -356,7 +356,7 @@ def test_the_source_is_built_from_the_devices_own_identity(monkeypatch: pytest.M
 
 def test_an_own_devices_keys_come_from_its_organizations_verified_log(monkeypatch: pytest.MonkeyPatch) -> None:
     """An own device of the run's organization (a device member without a platform certification) is verified by that
-    organization's membership log, never another organization's (logic-a defect 6); a platform device named there is
+    organization's membership log, never another organization's; a platform device named there is
     not (its keys come only from the platform log), and neither is a user."""
     kem, sig = b64u_encode(b"K" * 32), b64u_encode(b"S" * 32)
     members = {
@@ -440,8 +440,8 @@ def test_the_work_vm_service_wires_the_source_the_hubs_word_and_the_restart_canc
 
 
 def test_a_sender_whose_credit_never_comes_breaks_stalled(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A receiver that stopped reading, or a `run.closed` that never arrived, leaves no sender waiting without end
-    (logic-a defect 3): after `CREDIT_SECONDS` without credit its end breaks `stalled` and the caller begins again."""
+    """A receiver that stopped reading, or a `run.closed` that never arrived, leaves no sender waiting without end:
+    after `CREDIT_SECONDS` without credit its end breaks `stalled` and the caller begins again."""
     monkeypatch.setattr(stream, "CREDIT_SECONDS", 0.05)
     hub = Hub(hold=True)
     piece = b"x" * stream.FRAGMENT_BYTES
@@ -466,7 +466,7 @@ def test_a_sender_whose_credit_never_comes_breaks_stalled(monkeypatch: pytest.Mo
     with pytest.raises(stream.StreamBroken, match="stalled"):
         run(body())
     # the hub hears that the stalled end left, so the role and the socket's place are free for the next try
-    # (logic-b at 858711e: a break of the device's own sent no `run.close`)
+    # (a break of the device's own sent no `run.close`)
     assert [frame["type"] for frame in hub.frames if frame["role"] == "source"][-1] == "run.close"
 
 

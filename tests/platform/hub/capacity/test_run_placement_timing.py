@@ -420,7 +420,7 @@ def _gone_reports(
 ) -> None:
     """`run report, source gone`: a report of the target that finds its source gone and ends the attempt (`_gone`: the
     attempt's end and its ticket's write), measured whole at the hub `TRIES` times, the four reasons in turn - an ended
-    operation, a session out of its live states, a closed task, a lapsed grant (logic-b at bfc7414). The admission's
+    operation, a session out of its live states, a closed task, a lapsed grant. The admission's
     sessions take part again under new tickets; the test makes each reason and sets it back, unmeasured."""
     hub = desk.hub
     name = "run report, source gone"
