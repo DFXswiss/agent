@@ -1,7 +1,8 @@
 // U-WEB-ui-open-pulls (ADR-1516, a calm page without exception by the owner's decision of 2026-12-18): the open pull
 // request overview in jsdom against the core task world and a fake hub - the landing page `/o/:org/open-pulls` opens
-// with its heading and the hub's two summary figures (C14), then at most ten rows of "Repository" / "Open PRs" in the
-// setting's order and "Show all {n}" when the setting names more (C3); a dash where the hub holds no count and a zero
+// with its heading and the hub's two summary figures (C14), then at most ten rows of "Organization" / "Repository" /
+// "Open PRs" in the setting's order and "Show all {n}" when the setting names more (C3); a dash where the hub holds no
+// count and a zero
 // where it counts none, read again on every live frame `pulls`; a failed read says so with "Reload" and shows no row;
 // the sub-page `/o/:org/open-pulls/all` holds every row in the shared shell with its search (C4); the page
 // `/o/:org/settings/pull-overview` lets an admin save the whole list, names the refused lines and is read-only for a
@@ -88,7 +89,7 @@ describe('the page "Open pull requests"', () => {
     expect(screen.getByTestId('open-pulls.read-at')).toHaveTextContent(/^Agent API/);
     expect(screen.getByTestId('open-pulls.read-at.time')).toHaveAttribute('data-variant', 'log');
     expect(screen.getByTestId('open-pulls.read-at.fallback')).toHaveTextContent('every 20 s');
-    // the two-column table in its card, the explanation behind the (i) of the heading
+    // the three-column table in its card, the explanation behind the (i) of the heading
     expect(screen.getByTestId('open-pulls.repos')).toContainElement(table);
     expect(screen.getByTestId('open-pulls.info')).toBeInTheDocument();
     expect(screen.getByTestId('open-pulls.overview.figure.total')).toHaveTextContent('1,234');
