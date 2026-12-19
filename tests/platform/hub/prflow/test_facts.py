@@ -204,6 +204,16 @@ def test_old_facts_or_facts_of_another_head_are_no_assessment(owner: psycopg.Con
     assert facts.FactsAssessor().assess(owner, other) is None
 
 
+def test_fresh_facts_of_another_base_are_no_assessment(owner: psycopg.Connection[Any]) -> None:
+    """A pull request retargeted without a push keeps fresh facts of its old base: they decide nothing (the intent is
+    deferred) until the reader builds them for the base the view names."""
+    pull = _seed(owner, built_ago=timedelta(seconds=1))
+    assert facts.FactsAssessor().assess(owner, pull) is not None
+    owner.execute("UPDATE hub.core_pull_facts SET base_ref = 'main' WHERE repo_id = %s", (pull.repo_id,))
+    assert facts.FactsAssessor().assess(owner, pull) is None
+    assert facts.FactsAssessor().assess(owner, replace(pull, view=replace(pull.view, base="main"))) is not None
+
+
 def _deliver(owner: psycopg.Connection[Any], pull: store.Pull, kind: str, name: str) -> None:
     """A check of the head as the webhook hand-off keeps GitHub's delivery (`agent_hub.pulls.handoff`)."""
     owner.execute(

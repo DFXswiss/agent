@@ -49,7 +49,7 @@ class Fake:
 
 
 def _write(kind: str, **detail: Any) -> Write:
-    return Write(REPO, 7, "feature", HEAD, kind, detail)
+    return Write(REPO, 7, "feature", HEAD, kind, detail, "develop")
 
 
 def _page(page: int) -> str:
@@ -220,7 +220,7 @@ def _approving(runs: Any, **answers: tuple[int, Any]) -> Fake:
     pull = {
         "state": "open",
         "created_at": "2026-12-19T09:00:00Z",
-        "base": {"sha": BASE},
+        "base": {"sha": BASE, "ref": "develop"},
         "head": {"sha": HEAD, "ref": "feature", "repo": {"full_name": "fork-owner/invented-core"}},
     }
     table: dict[tuple[str, str], tuple[int, Any]] = {
@@ -285,8 +285,8 @@ def test_an_approval_approves_only_the_initial_held_runs_of_this_pull_request_s_
 def test_an_approval_of_a_moved_head_or_a_shared_fork_branch_is_refused(pull: Any, shared: Any, code: str) -> None:
     """A pull request whose head moved, or a fork branch two open pull requests share: nothing is approved."""
     fake = _approving({"workflow_runs": [_held_run(1)]})
-    if pull is not None:
-        fake.answers[("GET", PULL)] = (200, pull)
+    if pull is not None:  # at the write's base, so only the head, the fork or the branch decides
+        fake.answers[("GET", PULL)] = (200, {"base": {"sha": BASE, "ref": "develop"}, **pull} if pull else pull)
     if shared is not None:
         fake.answers[("GET", SHARED)] = (200, shared)
     with pytest.raises(WriteRefused, match=code):
@@ -319,11 +319,38 @@ def test_an_approval_takes_only_runs_linked_to_this_pull_request_its_base_and_it
     assert _posts(fake) == [f"/repos/{REPO}/actions/runs/1/approve"]
     assert EVENTS not in [path for _, path, _ in fake.calls]  # every run is linked: no events read
     # a pull request whose time or base does not read approves nothing
-    for broken in ({"created_at": "soon"}, {"base": None}):
+    for broken in ({"created_at": "soon"}, {"base": {"ref": "develop"}}):
         unread = _approving(runs)
         unread.answers[("GET", PULL)] = (200, {**unread.answers[("GET", PULL)][1], **broken})
         GitHubWriter(unread, {}).write(_write("ci_approve"))
         assert _posts(unread) == []
+
+
+@pytest.mark.parametrize("base", [{"sha": BASE, "ref": "main"}, {"sha": BASE}, None])
+def test_an_approval_of_a_pull_request_retargeted_since_its_assessment_is_refused(base: Any) -> None:
+    """The facts were assessed for the base the write names (`Write.base`): a pull request retargeted without a push,
+    to a base the guard may not enforce, approves nothing (`base_moved`)."""
+    fake = _approving({"workflow_runs": [_held_run(1)]})
+    fake.answers[("GET", PULL)] = (200, {**fake.answers[("GET", PULL)][1], "base": base})
+    with pytest.raises(WriteRefused, match="base_moved"):
+        GitHubWriter(fake, {}).write(_write("ci_approve"))
+    assert _posts(fake) == []
+    unassessed = _approving({"workflow_runs": [_held_run(1)]})
+    with pytest.raises(WriteRefused, match="base_moved"):  # a write without its assessed base never approves
+        GitHubWriter(unassessed, {}).write(dataclasses.replace(_write("ci_approve"), base=""))
+
+
+def test_a_pass_records_the_approval_of_a_retargeted_pull_request_as_refused(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """End to end: the write carries the base of the reader's row (`develop`); GitHub's pull request names `main`."""
+    repo = _seed(owner)
+    key = _intent(owner, repo, "ci_approve", clock())
+    fake = _approving({"workflow_runs": [_held_run(1)]})
+    fake.answers[("GET", PULL)] = (200, {**fake.answers[("GET", PULL)][1], "base": {"sha": BASE, "ref": "main"}})
+    assessor = Assessing(dataclasses.replace(ALLOWING, fork_approval_allowed=True))
+    assert live.run_pass(hub_pool, clock(), GitHubWriter(fake, {}), assessor) == {"refused:base_moved": 1}
+    assert (_runs(owner), _posts(fake)) == ({key: "refused:base_moved"}, [])
 
 
 @pytest.mark.parametrize(
@@ -658,6 +685,7 @@ def test_an_approval_the_assessment_still_allows_is_written(
     assert live.run_pass(hub_pool, clock(), writer, assessor) == {"done": 1}
     assert (_runs(owner), [write.kind for write in writer.writes]) == ({key: "done"}, ["ci_approve"])
     assert assessor.asked == 1
+    assert writer.writes[0].base == "develop"  # the base of the reader's row the assessment was made for
 
 
 def test_a_recovery_the_assessment_still_allows_is_written(

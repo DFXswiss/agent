@@ -138,7 +138,8 @@ class WriteRefused(Exception):
 
 @dataclass(frozen=True)
 class Write:
-    """One recorded intent to carry out: the repository, the number, the head branch and the head it is for."""
+    """One recorded intent to carry out: the repository, the number, the head branch and the head it is for, and the
+    base the reader's row names at the revalidation (`base`; only an approval reads it)."""
 
     repo: str
     number: int
@@ -146,6 +147,7 @@ class Write:
     head_sha: str
     kind: str
     detail: Mapping[str, Any]
+    base: str = ""
 
 
 class Writer(Protocol):
@@ -226,17 +228,17 @@ class GitHubWriter:
     each repository (`owner/name` in lower case) that a dispatch starts with the inputs `head` and `pr`, as the CI gate
     of ADR-902 dispatches them, and the only runs a re-run starts again; a repository it does not name refuses both
     (`no_light_workflows`). An approval (`ci_approve`) first reads the pull request: it must be open at exactly the
-    write's head and branch (`head_moved`), name its fork (`no_head_repo`), and be the only open pull request of that
-    fork's branch (`head_shared`); then it approves every initial `pull_request` run GitHub holds for exactly that
-    fork, head and branch (`action_required`, attempt the integer 1) that belongs to this pull request, its base and
-    its open cycle (`_of_this_pull`: created no earlier than the pull request, linked to exactly its number, head and
-    base, or without links only while no reopen or base change followed the run), whatever its workflow, as the A38
-    guard's `workflow_approval` does; it needs no light workflows. It is a write of production only (the owner's rule
-    of 2026-12-19: DEV and STG have no real access to the repositories). A `403` to an approval is done when the run,
-    read again, no longer waits (another approver released it), and a refusal otherwise. A cancellation, re-run,
-    approval or dispatch of several runs or workflows goes on over all of them after a refusal, takes GitHub's `409`
-    (the run already ended) as done, and raises the first other refusal after the last one; the runs of a head are
-    read in pages of 100, at most `RUN_PAGES`."""
+    write's head and branch (`head_moved`) and base (`base_moved`), name its fork (`no_head_repo`), and be the only
+    open pull request of that fork's branch (`head_shared`); then it approves every initial `pull_request` run GitHub
+    holds for exactly that fork, head and branch (`action_required`, attempt the integer 1) that belongs to this pull
+    request, its base and its open cycle (`_of_this_pull`: created no earlier than the pull request, linked to exactly
+    its number, head and base, or without links only while no reopen or base change followed the run), whatever its
+    workflow, as the A38 guard's `workflow_approval` does; it needs no light workflows. It is a write of production
+    only (the owner's rule of 2026-12-19: DEV and STG have no real access to the repositories). A `403` to an approval
+    is done when the run, read again, no longer waits (another approver released it), and a refusal otherwise. A
+    cancellation, re-run, approval or dispatch of several runs or workflows goes on over all of them after a refusal,
+    takes GitHub's `409` (the run already ended) as done, and raises the first other refusal after the last one; the
+    runs of a head are read in pages of 100, at most `RUN_PAGES`."""
 
     def __init__(self, call: Call, light: Mapping[str, Sequence[str]]) -> None:
         self._call = call
@@ -329,8 +331,8 @@ class GitHubWriter:
 
     def _fork(self, write: Write) -> tuple[str, Mapping[str, Any]]:
         """The fork (in lower case) and the pull request as just read: exactly this open pull request at the write's
-        head and branch, whose fork branch no other open pull request shares (`head_moved`, `no_head_repo`,
-        `head_shared` otherwise); a run is approved only for it."""
+        head, branch and base (the base its facts were assessed for), whose fork branch no other open pull request
+        shares (`head_moved`, `base_moved`, `no_head_repo`, `head_shared` otherwise); a run is approved only for it."""
         pull = self._ok("GET", f"/repos/{write.repo}/pulls/{write.number}")
         head = pull.get("head") if isinstance(pull, Mapping) else None
         if (
@@ -341,6 +343,9 @@ class GitHubWriter:
             or head.get("ref") != write.head_ref
         ):
             raise WriteRefused("head_moved")
+        base = pull.get("base")
+        if not isinstance(base, Mapping) or base.get("ref") != write.base:
+            raise WriteRefused("base_moved")  # retargeted since its facts were assessed: they name another base
         source = head.get("repo")
         fork = source.get("full_name") if isinstance(source, Mapping) else None
         if not isinstance(fork, str) or "/" not in fork:
@@ -485,7 +490,7 @@ def _revalidated(connection: Any, row: Sequence[Any], assessor: Assessor) -> Wri
         return DEFERRED
     if not allowed:
         return "stale"
-    return Write(pull.full_name, int(number), view.head_ref, str(head_sha), str(kind), dict(detail))
+    return Write(pull.full_name, int(number), view.head_ref, str(head_sha), str(kind), dict(detail), view.base)
 
 
 def _claim(connection: Any, row: Sequence[Any], now: datetime, assessor: Assessor) -> tuple[str | None, Write | None]:
