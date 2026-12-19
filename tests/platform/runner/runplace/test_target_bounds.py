@@ -351,6 +351,21 @@ def test_the_reports_that_decide_an_attempt_are_asked_until_the_hub_answers(
     assert hub.events == [event] * (target.REPORT_TRIES + 6)
 
 
+@pytest.mark.usefixtures("quick")
+@pytest.mark.parametrize(("event", "extra"), [("accepted", {}), ("started", {"token": "a" * 32})])
+def test_a_withdrawn_attempt_stops_asking_a_hub_that_does_not_answer(
+    tmp_path: Path, event: str, extra: dict[str, str]
+) -> None:
+    """The hub's desired state no longer lists the attempt (`follow` stopped it) while the hub does not answer: the
+    target asks once more and then stops, so it frees its VM instead of holding it for the whole outage; nothing
+    started without a `go` (logic-a at 6f8fc4d)."""
+    hub = Hub([HubTransportError("unreachable")] * (target.REPORT_TRIES + 5))
+    made, _logs = make(tmp_path, hub)
+    made.stops[PLACEMENT] = "withdrawn"
+    assert asyncio.run(made._report(PLACEMENT, event, **extra)) == {"state": "withdrawn", "go": False}
+    assert hub.events == [event]
+
+
 def test_an_order_signed_by_another_device_is_refused(tmp_path: Path) -> None:
     record, _workspace = order_record(b"data", seal.new_key(), signer=Ed25519PrivateKey.generate())
     socket = Socket([record])

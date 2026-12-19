@@ -130,6 +130,10 @@ class Target:
         body = {"placement_id": placement, "event": event, **{k: v for k, v in extra.items() if v is not None}}
         tries = 0
         while event in UNTIL_ANSWERED or tries < REPORT_TRIES:  # the hub's answer decides, not this count
+            if tries and placement in self.stops:
+                # the hub's desired state no longer lists the attempt (`follow`): nothing started without a `go`, so
+                # the target stops asking and frees its VM (logic-a at 6f8fc4d)
+                return {"state": "withdrawn", "go": False}
             tries += 1
             try:
                 return await self.post(REPORT, body)

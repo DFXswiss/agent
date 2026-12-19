@@ -67,8 +67,9 @@ TRANSFER_WINDOW = timedelta(hours=1)
 """How long an accepted attempt may wait for its whole workspace before the hub ends it `lost` (`transfer_timeout`)
 and places the run again: the longest one stream stays open (`agent_hub.runplace.stream.STREAM_SECONDS`)."""
 RUN_ATTEMPTS = 5
-"""How many attempts of one ticket may end before their start (refused, lost, not transferred in time) before the
-ticket ends with the reason `wait` (`agent_hub.capacity.starts._dispatch_run`)."""
+"""How many attempts of one ticket may end before their start (refused, lost, not transferred in time, or ended because
+the source let its grant lapse) before the ticket ends with the reason `wait`
+(`agent_hub.capacity.starts._dispatch_run`, `failed_attempts`)."""
 REASON_TRANSFER = "transfer_timeout"
 REASON_EXPIRED = "result_expired"
 SERVING_GAP = 20.0
