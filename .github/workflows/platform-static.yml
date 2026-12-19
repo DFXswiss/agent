@@ -16,9 +16,8 @@
 # The release pull request develop -> staging or staging -> main has no run of its own (ADR-957): its head is the tip of
 # develop or staging, whose push run checks exactly that commit, and its check run `static` lands on the commit the
 # pull request shows. A newer commit on a branch cancels a dispatched run at once (the job `platform-static` of
-# ci-cancel.yml, the same group). No label starts it; the heavy suites run only on an explicit manual start, except on
-# the newest staging head, where the push to staging runs them through the release suites (ADR-1065 section 9)
-# or the release gate starts them (ADR-1065 section 8). staging
+# ci-cancel.yml, the same group). No label starts it; the heavy suites run only on an explicit manual start, also on
+# the newest staging head, where a person starts them through the release suites (ADR-1065 section 11). staging
 # and main are the branches of the STG and production environments (ADR-758).
 #
 # The limit of ADR-902: a pull request's own changes to workflow files take effect before Review 1. A commit that adds

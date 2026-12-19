@@ -37,6 +37,7 @@ from agent_hub.auth.keys import KeyResolver, check_resolvers
 from agent_hub.clock import Clock, system_clock
 from agent_hub.config import HubConfig
 from agent_hub.db.pool import GENERAL_POOL_MAX, open_pool
+from agent_hub.dfx_app import tokens as dfx_tokens
 from agent_hub.events import store as event_store
 from agent_hub.features import MERGE_CRITERIA_HUB, MERGE_EXECUTOR
 from agent_hub.http import handlers, timing
@@ -206,6 +207,8 @@ def create_app(
             resolvers=key_resolvers,
             limiter=RateLimiter(clock),
             read_log=read_log,
+            # the one App's tokens are in place before the merge assessment and before any job (ADR-1759 section 7)
+            github_tokens=dfx_tokens.install(config, active),
         )
         app.state.hub = context
         runner = JobRunner(job_list, context)
