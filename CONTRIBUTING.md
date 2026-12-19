@@ -121,6 +121,9 @@ The review does not change files.
   `.github/workflows/auto-release-pr.yaml` runs after every push to `develop` or `staging` (and by hand) and opens the release pull requests `develop` -> `staging` and `staging` -> `main` whenever the head has commits the base lacks and no such pull request is open; nobody opens a release pull request by hand.
   The check `release source branch` (`.github/workflows/platform-release-source.yml`) fails a pull request into `staging` whose head is not this repository's `develop`, one into `main` whose head is not this repository's `staging`, and one the release automation did not open.
   Release pull requests are merged with a merge commit, and only a person merges them.
+  The one narrow exception is the owner's order of 2026-12-19 ([ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md)) for the release pull request `staging` -> `main` of this repository.
+  The hub's executor merges it once a person with a release grant gave two approvals with two distinct approval keys over its signed release request, and the target deploys only the merge commit those approvals name.
+  Nothing else changes: DEV and STG, every other repository, every other merge condition and every refusal of a session stay as they are.
 - Push the branch to this repository or to a fork of it.
   A pull request from a fork gets no CI from the gate (ADR-902), so no held run of it waits for an approval; this repository runs no A38 guard workflow that would approve one ([ADR-871](docs/platform/adr/871-agent-dfx-swiss-the-only-approval-authority.md) section 7, phase 3).
 - Open the **draft** pull request before you write any code: the first step of a task that will change this repository is the branch, one signed initial commit (an empty commit is allowed), the push and the draft pull request ([docs/pull-request-lifecycle.md](docs/pull-request-lifecycle.md), "Draft publication").
