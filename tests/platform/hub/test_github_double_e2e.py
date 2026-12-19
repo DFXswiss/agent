@@ -184,6 +184,7 @@ def test_an_installation_that_may_write_wires_no_writer_without_the_record_s_dec
             organizations=frozenset,
             token=lambda repo, permissions, *, org: "t",
             drop=lambda repo, permissions, token, *, org: None,
+            installed=frozenset,
         )
         shared = _context(pool, "prd", double.url, writer=True)
         shared.github_tokens = provider

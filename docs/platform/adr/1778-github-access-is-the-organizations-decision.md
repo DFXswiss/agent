@@ -91,11 +91,16 @@ This replaces the first version of this ADR in the same pull request, which keye
 - A DEV or STG hub has its own organizations, its own `AGENT_HUB_CORE_REPOS_ORG` and its own installation of a test GitHub account or of the GitHub double (`agent_doubles.github`) on synthetic data, or none.
 - The double serves that installation: `agent_doubles.github.hubseed` writes its seed, an App with the public key of a key pair generated for that hub, installed for a synthetic account on synthetic repositories with `contents` and `pull_requests` at write.
   The double answers the installation's repositories, the hub reader's queries `Reconcile` and `Pull`, the token exchange narrowed to one repository and the merge.
-- The merge executor has exactly one token source, chosen by configuration and never by what an App reports about itself (`merging.jobs`):
-  - the shared credential provider (`context.github_tokens`, #1759, #1765, #1770) when the hub's start put it in place; then nothing else is used;
-  - else the organization's own installation (`github_access.InstallationTokens`, a token of one repository and the asked permissions), only when its provisioning record says `writer=yes`, the operator's decision.
-- PRD's record of its read-only reader App says `writer=no`, so PRD wires no executor writer on it, as before.
-- The auto-merge hand-over (`app._merging_started`) still needs the shared provider at the start, so on DEV and STG auto-merge orders stay with the device until #1759 provides it; merge requests of the routes go to the executor.
+- The merge executor has exactly one token source, chosen by configuration and never by what an App reports about itself (`merging.jobs.source_of`), and its scope is always that of the installation that acts:
+  - the shared credential provider of ADR-1759 (`context.github_tokens`, `dfx_app.tokens.HubTokens`, its key from #1770's secrets socket) when the hub's start put it in place; then nothing else is used.
+    It needs `AGENT_HUB_DFX_APP_*` and `AGENT_HUB_CORE_REPOS_ORG`, and nothing of the reader App: no `AGENT_HUB_GITHUB_APP_*`, provisioning record or `AGENT_HUB_GITHUB_API_URL`.
+    Its scope is what the installation the organization chose reaches as GitHub reports it to the provider (`DfxAppProvider.installed_repositories`, a token that may read metadata only, used for that read alone), intersected with what `AGENT_HUB_CORE_REPOS_ORG` lists; the reader App's installation neither widens nor narrows it;
+  - else the organization's own installation of the reader App (`github_access.InstallationTokens`, a token of one repository and the asked permissions), only when its provisioning record says `writer=yes`, the operator's decision; its scope is that installation's.
+- Whatever the chosen path lacks fails closed: a `github_tokens` that is no provider, a provider without `AGENT_HUB_CORE_REPOS_ORG` or without the read of its installation, no source at all, or an installation without `writer=yes` wires no writer.
+  With `merge_executor` on, the start then writes once `merging.writer_not_wired reason=<provider_invalid|provider_no_organization|provider_no_scope|no_token_source|not_writer>`, never a value.
+- The writer reads the acting installation's repositories in the executor's job, outside every request and transaction, at most every 300 seconds (30 after a failed read), and the organization's list once per pass (section 1).
+- PRD's record of its read-only reader App says `writer=no`, so PRD's executor writes only through the shared provider, as before.
+- The auto-merge hand-over (`app._merging_started`) follows the same decision: it hands auto-merge orders to the executor exactly when `source_of` names a token source (and the switches and the workgroups' kept constraints hold, ADR-1316 D-7); otherwise they stay with the device.
 - While the containment of ADR-1759 section 0 holds, a DEV or STG hub leaves the reader's settings unread, so the installation on the double is not loaded there yet; lifting or narrowing the containment is a reviewed change of its own once the isolation is verified (ADR-1759 section 0), and then the provisioning record of section 3 decides.
 - Every feature and job runs the same code there; without an installation it reads and writes nothing for any organization and keeps running.
 
@@ -104,12 +109,17 @@ This replaces the first version of this ADR in the same pull request, which keye
 - The orchestration's live writer and its environment list of #1780 (`prflow.jobs`, `prflow.live.LIVE_ENVIRONMENTS`) are reworked by #1793 to write only through the writer registered for the intent's own organization; this pull request no longer touches `prflow`.
 - The merge grants and merge requests admit only the repositories of the owner's mandate (`merging.MERGE_REPOS` and the `CHECK` of `hub.merge_grant` and `hub.merge_request`, [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 1).
   That list is an owner mandate of which repositories the hub merges, enforced in the database; turning it into the organization's own configuration needs a migration and its own decision, so it stays, and the writer's organization and scope checks apply on top of it.
-- The shared credential provider of the one App (#1759, #1765, #1770) holds its own tenant and repository scope and its own production check by origin; it must resolve its tenant and repositories through `github_access` and take the provisioning record of section 3 when it lands.
+- The shared credential provider of the one App ([ADR-1759](1759-one-github-app-for-dfx-agent.md), on develop with #1759 and #1770) keeps its own organization binding (the installation and account the organization chose in its company record), its production check by origin (section 0 there) and its key delivery over the secrets socket; this pull request changes none of them.
+  It adds only the read of what the chosen installation reaches (`installed_repositories`), which the merge writer intersects with the organization's list (section 5); the provisioning record of section 3 binds the reader App's credential, not the provider's.
 
 ### 7. Tests
 
 `tests/platform/hub/test_github_access.py`, `tests/platform/hub/pulls/test_pull_config.py`, `tests/platform/hub/coordinator/test_carry.py` and `tests/platform/runner/test_hub_binding.py` run the same code under different organization permissions on synthetic data only: invented organizations, repositories and hosts, generated keys, the pull reader's GitHub double behind a mock transport.
 `tests/platform/hub/test_github_double_e2e.py` runs the networked double seeded by `hubseed`: the installation's repositories, the same reader and the executor's writer on the organization's own token source read and merge in DEV, STG, PRD and local; without `writer=yes` no writer is wired, and with the shared provider the installation is never the token source.
+`tests/platform/hub/merging/test_writer_scope.py` wires the shared provider (`HubTokens` on the inert double of `dfx_app/support.py`) without any reader setting.
+There a repository its installation reaches and the organization lists merges, also one the reader's installation does not reach.
+One listed but not reached, one reached but not listed and one of another organization are refused `not_found` before a token, and an unanswered read leaves the scope unknown (`scope_unknown`).
+`tests/platform/hub/dfx_app/test_installed.py` covers the provider's read, and `tests/platform/hub/automerge/test_executor_handover.py` the hand-over and the start's line per reason.
 They cover the intersection of installation and list, organization A on its scope, A outside it, and organization B on A's repositories on the reader, the central builds and the coordinator.
 They cover a workgroup restriction and a person without a grant, a hub without an installation, and every misconfiguration of section 3: another origin, a copied production record, a forged origin, a missing or wrong API.
 They cover the device's hub mismatch, no request to any other host, and the scope's statement within 100 ms on every run.
@@ -124,5 +134,6 @@ They cover the device's hub mismatch, no request to any other host, and the scop
 ## Consequences
 
 - PRD keeps its reader, builds and glance once its record and `AGENT_HUB_GITHUB_API_URL` are set and its installation reaches its listed repositories; without them its credential is not loaded (an operator step of the deploy).
+- PRD's merge executor and the auto-merge hand-over need only the shared provider and `AGENT_HUB_CORE_REPOS_ORG`, as on develop; they merge only repositories the provider's chosen installation reaches and the organization lists.
 - DEV and STG run every feature; with their own installation they read and write their own synthetic repositories, without one they read nothing.
 - A pull request that adds a GitHub path takes its client from `github_access.client_of`, checks the organization it acts for with `Scope.permits`, or binds its writer to it.

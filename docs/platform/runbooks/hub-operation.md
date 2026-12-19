@@ -162,11 +162,15 @@ The one exception is an operator's decision for a DEV or STG organization: a pro
 
 1. **The shared provider**: a `merging.policy.TokenSource` set as `context.github_tokens` in every hub process at the hub's start, before `agent_hub.app._merging_started` reads it for auto-merge's hand-over and before the first pass of the job `merging.execute`, which wires the writer once per process (a provider set later stays unused until the next restart).
    It must give only tokens of App 6080269's DFXswiss installation for exactly the asked repository and permissions.
-   Without it (`merging.jobs.tokens_of` is None) the writer stays `Unconfigured` and the executor claims nothing.
+   It needs `AGENT_HUB_DFX_APP_*` with the key over the secrets socket (ADR-1759, #1770) and `AGENT_HUB_CORE_REPOS_ORG`; it needs nothing of the reader App of §2.1 (no `AGENT_HUB_GITHUB_APP_*`, provisioning record or `AGENT_HUB_GITHUB_API_URL`).
+   The writer merges only a repository the installation the organization chose reaches, as GitHub reports it to the provider (read in the job at most every 300 seconds), and the organization lists (ADR-1778 section 5); any other is refused `not_found` before a token.
+   Without a token source the writer stays `Unconfigured`, the executor claims nothing and auto-merge stays with the device.
+   With `merge_executor` on, the start then writes once `merging.writer_not_wired reason=<reason>`, never a value.
+   The reasons: `provider_invalid` (`github_tokens` is no provider), `provider_no_organization` (`AGENT_HUB_CORE_REPOS_ORG` unset), `provider_no_scope`, `no_token_source` (neither the provider nor an installation of §2.1), `not_writer` (an installation of §2.1 without `writer=yes`).
 2. **GitHub's side** stays as it is: no ruleset, branch protection, role or installation is changed by this runbook.
 3. **The switches**: `merge_requests` and `merge_executor` on for the environment in `src/agent_hub/features.json` (a reviewed change), then a release.
    The executor still refuses every request with `merge_criteria` until the switch `merge_criteria_hub` is on for the environment in the same way and the hub keeps the request's workgroup's own merge criteria, separate duties and protected branches (ADR-1316 D-7; they live in device-held settings, and the hub's own conditions never stand for them).
-4. Restart the hub; the log line `merging.execute wired the shared provider` says the executor runs with it.
+4. Restart the hub: no line `merging.writer_not_wired`; at the executor's first pass (30 seconds after the start) the log line `merging.execute wired the shared provider` says the executor runs with it.
 5. **The merge managers**: an admin of the organization appoints at least one merge manager (`POST /v1/orgs/{org}/merge-managers` `{person_id}`, ADR-1660 as amended on 2026-12-18); only a live merge manager sets grants (`merge-grants`) and freezes, everyone else is refused with `not_merge_manager`.
 
 Emergency stop: a merge manager (step 5) sends `PUT /v1/orgs/{org}/merge-freeze {"frozen": true}` at once; the workgroup's auto-merge switch stops the hub's own paths.

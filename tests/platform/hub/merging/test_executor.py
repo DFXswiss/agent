@@ -928,14 +928,18 @@ def test_the_job_wires_the_shared_provider_once_and_stays_fail_closed_without_it
     installed = SimpleNamespace(config=installation.config(features), github_tokens={"dfxswiss/agent": "t"})
     assert jobs.wire(installed) is False
     assert isinstance(policy.writer(), policy.Unconfigured)
-    tokens = SimpleNamespace(token=lambda repo, permissions: "t", drop=lambda repo, permissions, token: None)
-    # the provider without the organization's installation on this hub wires nothing either (ADR-1778)
-    uninstalled = SimpleNamespace(pool=hub.pool, clock=hub.clock, config=installation.config(features, org=None))
-    uninstalled.github_tokens = tokens
-    assert jobs.wire(uninstalled) is False
-    context = SimpleNamespace(
-        pool=hub.pool, clock=hub.clock, config=installation.config(features), github_tokens=tokens
+    tokens = SimpleNamespace(
+        token=lambda repo, permissions: "t", drop=lambda repo, permissions, token: None, installed=frozenset
     )
+    # the provider without the organization it acts for wires nothing (ADR-1778)
+    unorganized = SimpleNamespace(pool=hub.pool, clock=hub.clock, config=installation.config(features, org=None))
+    unorganized.github_tokens = tokens
+    assert jobs.wire(unorganized) is False
+    # the provider's path needs nothing of the reader App (no `AGENT_HUB_GITHUB_APP_*`, record or API setting)
+    context = SimpleNamespace(
+        pool=hub.pool, clock=hub.clock, config=installation.config(features, github_api_url=None), github_tokens=tokens
+    )
+    context.config.github_app = None
     assert jobs.tokens_of(context) is tokens
     monkeypatch.setattr(executor, "run_pass", lambda pool, clock: 0)
     assert jobs.execute(context) == 0

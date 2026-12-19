@@ -30,7 +30,8 @@ this module, with the organization it acts for.
   who can set the hub's environment from writing a matching record (ADR-1778 section 3).
 - **The writer** (`writer=yes`): the operator's decision that the organization's own installation is the merge
   executor's token source (`InstallationTokens`) where no shared provider is configured; without it the executor's
-  writer is wired only on the shared provider.
+  writer is wired only on the shared provider, whose scope is that of its own installation (`merging.jobs`), never
+  this installation's.
 """
 
 from __future__ import annotations
