@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from agent_runner.ci.build import BUILDKIT_IMAGE, IMAGE_PATH, command
+from agent_runner.ci.build import BUILDKIT_IMAGE, CONTEXT_LABEL, DOCKERFILE_LABEL, IMAGE_PATH, command, inputs
 from agent_runner.ci.repos import BUILD_KEYS, REGISTRY_KEY, ConfigError, parse
 
 from .kit import SHA, config_data
@@ -57,11 +57,14 @@ def test_the_command_builds_the_rules_context_and_dockerfile(
     context: str | None, dockerfile: str | None, file: str, root: str
 ) -> None:
     last = command(SHA, context=context, dockerfile=dockerfile).splitlines()[-1]
+    named = f" --label {CONTEXT_LABEL}={root} --label {DOCKERFILE_LABEL}={dockerfile or 'Dockerfile'}"
     assert last == (
         f"docker buildx build --platform linux/arm64 --file {file} --build-arg GIT_COMMIT={SHA}"
-        f" --label org.opencontainers.image.revision={SHA} --provenance=false --output type=oci,dest={IMAGE_PATH}"
-        f" {root}"
+        f" --label org.opencontainers.image.revision={SHA}{named} --provenance=false"
+        f" --output type=oci,dest={IMAGE_PATH} -- {root}"  # `--`: the context is never read as an option
     )
+    assert inputs(context, dockerfile) == {CONTEXT_LABEL: root, DOCKERFILE_LABEL: dockerfile or "Dockerfile"}
+    assert inputs(None, None) == {}
 
 
 @pytest.mark.parametrize(
@@ -77,6 +80,10 @@ def test_the_command_builds_the_rules_context_and_dockerfile(
         ("deploy server", None, "context"),
         ("deploy\\server", None, "context"),
         ("", None, "context"),
+        ("-", None, "context"),  # standard input to buildx
+        ("--push", None, "context"),  # an option to buildx
+        ("deploy/-x", None, "context"),
+        (None, "-f", "dockerfile"),
         (None, "../Dockerfile", "dockerfile"),
         (None, "/etc/passwd", "dockerfile"),
         ("deploy", "a/../../b", "dockerfile"),

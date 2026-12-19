@@ -22,6 +22,12 @@ outcome the executor reports (`POST /v1/device/central-builds/steps`):
   `failed` with the check's reason.
 - **The optional fields of a rule** (ADR-865 amendment of 2026-12-18; a rule without them is judged and published
   exactly as above):
+  - The build inputs: the device builds from the context directory and Dockerfile path of the hub's order, which
+    nobody signs, and writes both into image labels (`agent_runner.ci.build.inputs`). **publish** refuses an image whose
+    labels are not those of the signed rule (`failed` with `archive_inputs`), and **judge** builds again when the image
+    of the commit tag carries other ones than the rule (`build`), so neither the hub nor an older rule version decides
+    which Dockerfile of the head is published under the rule's tags. A rule without a context or Dockerfile path
+    expects no such label, as every image built before.
   - `paths`: before the registry's state, **judge** compares the commit the channel tag names (its revision label,
     `Registry.revision`) with the head; when the head is ahead of it and GitHub's complete list of the changed files
     names no file at or below one of the rule's paths, the head is not built: `unchanged` with the reason
@@ -58,6 +64,7 @@ from typing import Any, Protocol
 
 from agent_runner.central import handover
 from agent_runner.ci import publish
+from agent_runner.ci.build import CONTEXT_LABEL, DOCKERFILE_LABEL, inputs
 from agent_runner.crypto.centralsecrets import buildrule
 
 FEATURE = "central.builds"
@@ -77,6 +84,21 @@ PATHS_UNCHANGED = "paths_unchanged"
 """The reason of `unchanged` when the rule's path filter leaves the head unbuilt (module docstring)."""
 VERSION_BYTES = 64 * 1024
 """The largest version file a rule names."""
+ARCHIVE_INPUTS = "archive_inputs"
+"""The reason of `failed` for an image whose build-input labels are not those of the signed rule (module docstring)."""
+INPUT_LABELS = (CONTEXT_LABEL, DOCKERFILE_LABEL)
+
+
+def _inputs(labels: Mapping[str, str]) -> dict[str, str]:
+    """The build-input labels of an image (`agent_runner.ci.build.inputs`), the others left out."""
+    return {key: labels[key] for key in INPUT_LABELS if key in labels}
+
+
+def _wanted(rule: Mapping[str, Any]) -> dict[str, str]:
+    """The build-input labels an image of `rule` carries: none for a rule without a context or Dockerfile path."""
+    return inputs(rule.get("context"), rule.get("dockerfile"))
+
+
 WAITING = "waiting"
 """No outcome yet: the image archive is not complete; nothing is reported."""
 CONTAINED = frozenset({"identical", "behind"})
@@ -128,6 +150,8 @@ class Registry(Protocol):
     ) -> None: ...
 
     def revision(self, image: str, tag: str) -> str | None: ...
+
+    def labels(self, image: str, tag: str) -> dict[str, str] | None: ...
 
 
 def _no_refusal(*args: Any) -> str | None:
@@ -340,7 +364,9 @@ class Steps:
         paths = [str(path) for path in rule["paths"]]
         return not any(file == path or file.startswith(path + "/") for file in found[1] for path in paths)
 
-    async def _judge(self, rule: Mapping[str, Any], order: Mapping[str, Any], label: str) -> tuple[str, str | None]:
+    async def _judge(  # noqa: PLR0911 - one return per outcome
+        self, rule: Mapping[str, Any], order: Mapping[str, Any], label: str
+    ) -> tuple[str, str | None]:
         head = str(order["head"])
         await self._current(rule, head)
         version = await self.version(rule, head, label)
@@ -348,6 +374,10 @@ class Steps:
             return "unchanged", PATHS_UNCHANGED
         registry, image, tag = self.registry(rule), str(rule["image"]), str(rule["tag"])
         state = await asyncio.to_thread(registry.state, image, head, tag)
+        if state != publish.BUILD:
+            built = await asyncio.to_thread(registry.labels, image, head)
+            if _inputs(built or {}) != _wanted(rule):
+                return "build", None  # the image of the commit was built from another context or Dockerfile
         if state == publish.UNCHANGED:
             if version is None or await asyncio.to_thread(registry.state, image, head, version) == publish.UNCHANGED:
                 return "unchanged", None
@@ -387,6 +417,8 @@ class Steps:
             )
         except publish.ArchiveRefused as refused:
             return "failed", refused.reason
+        if _inputs(checked.labels) != _wanted(rule):
+            return "failed", ARCHIVE_INPUTS  # built from another context or Dockerfile than the signed rule names
         head, image, tag = str(order["head"]), str(rule["image"]), str(rule["tag"])
         version = await self.version(rule, head, label)  # before any push: a refused version pushes nothing
         moves = await self.may_move(rule, head)

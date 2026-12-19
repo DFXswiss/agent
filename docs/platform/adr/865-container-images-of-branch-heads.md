@@ -281,13 +281,15 @@ Decision: a build rule (`agent_hub.central.buildrule`, 04-crypto.md §4.15i) may
 - `context`: the build context directory in the repository; absent, the repository's root.
 - `dockerfile`: the Dockerfile's path in the context; absent, `Dockerfile`.
 - The command of section 3 then builds `--file <context>/<dockerfile>` from `<context>` (`agent_runner.ci.build.command`); the hub names both in the device's order (`central_builds[].context`, `.dockerfile`) only when the rule names them.
+- The hub's order is signed by nobody, so the command writes both into the image labels `swiss.dfx.build.context` and `swiss.dfx.build.dockerfile`, and puts `--` before the context.
+- The central executor publishes an image only when these labels are those of the signed rule (`failed` with `archive_inputs` otherwise), and `judge` builds a head again when the image of its commit tag carries other ones, for example after a new rule version with another context.
 - `version_file` with `version_key`, both or neither: a file of `KEY=value` lines in the context; the central executor reads it at the head with the rule's App (Contents read) and takes the value of the key, which must stand on exactly one line, as the **version tag** (`buildrule.version_tag`).
 - A value of the form of an image reference `<repository>:<tag>` gives its tag, so a file that names its image with the version, for example `IMAGE=example/server:1.2.3-a2732768`, gives `1.2.3-a2732768`.
 - The version tag has the form of a tag, is not `latest`, has not the form of a commit SHA, and is no channel tag of another rule in force of the same image; otherwise the build ends `error` with `version_invalid` or `version_taken` before anything is pushed.
 - The image is still tagged with the full commit SHA and the channel tag as before; the version tag is written wherever the channel tag names the head (after the channel tag of a publish or a retag, and in `judge` when the channel tag names the head already), so it moves only with the channel tag, forward along the branch.
 - `paths`: repository paths; in `judge` the executor compares the commit the channel tag names (its revision label) with the head, and when the head is ahead of it and GitHub's list of the changed files names no file at or below one of the paths, the head is not built: it ends `unchanged` with the reason `paths_unchanged`, and the channel tag stays.
 - Without such a commit, with any other comparison, or with a list GitHub may have cut (300 files), the head is built as without the filter, so the filter never hides a change.
-- Every path of these fields is relative: segments of letters, digits, `.`, `_` and `-`, none of them `.` or `..`, no empty segment, at most 16 segments and 255 characters (`buildrule.path_fits`).
+- Every path of these fields is relative: segments of letters, digits, `.`, `_` and `-`, none of them `.` or `..` or starting with `-`, no empty segment, at most 16 segments and 255 characters (`buildrule.path_fits`).
 - An absolute path or one that leaves the repository is refused `build_rule_invalid` by the operator CLI, the hub and the executor, and the device's command checks the context and the Dockerfile path once more.
 - A rule without the optional fields is judged, built and published exactly as before, and its device order and build command are unchanged.
 

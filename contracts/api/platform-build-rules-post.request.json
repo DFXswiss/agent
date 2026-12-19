@@ -16,9 +16,9 @@
   "$defs": {
     "rule_path": {
       "type": "string",
-      "description": "a relative path inside the repository: segments of letters, digits, '.', '_' and '-' joined by '/', no absolute path and no empty segment; the hub, the operator CLI and the central executor also refuse a '.' or '..' segment (agent_hub.central.buildrule.path_fits)",
+      "description": "a relative path inside the repository: segments of letters, digits, '.', '_' and '-' joined by '/', none starting with '-', no absolute path and no empty segment; the hub, the operator CLI and the central executor also refuse a '.' or '..' segment (agent_hub.central.buildrule.path_fits)",
       "maxLength": 255,
-      "pattern": "^[A-Za-z0-9._-]{1,100}(/[A-Za-z0-9._-]{1,100}){0,15}$"
+      "pattern": "^[A-Za-z0-9._][A-Za-z0-9._-]{0,99}(/[A-Za-z0-9._][A-Za-z0-9._-]{0,99}){0,15}$"
     },
     "rule": {
       "type": "object",

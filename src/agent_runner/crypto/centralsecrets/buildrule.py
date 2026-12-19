@@ -25,8 +25,9 @@ stores, and the central executor (the copy of this module) before it carries out
 refuses a rule on a production branch or a name that may resolve to one (`BRANCH_PRODUCTION`), a channel tag `latest` or
 of the form of a commit SHA (`TAG_RESERVED`), cores that are no size of the package catalogue (`SIZE_INVALID`; the
 caller passes the sizes, `vm_size.ALL_SIZES` of its side) and every other field out of form (`RULE_INVALID`), also a
-path of an optional field that is absolute, has an empty, `.` or `..` segment or another character than letters,
-digits, `.`, `_` and `-` (`path_fits`), so no path leaves the repository.
+path of an optional field that is absolute, has an empty, `.` or `..` segment, a segment that starts with `-` or
+another character than letters, digits, `.`, `_` and `-` (`path_fits`), so no path leaves the repository or reads as
+an option.
 `conflict` is the check across the rules: one image and tag once, one image built from one repository only, and one
 branch of a repository named once.
 """
@@ -55,8 +56,9 @@ RULE_NAMES = frozenset(
 )
 OPTIONAL_NAMES = frozenset({"context", "dockerfile", "version_file", "version_key", "paths"})
 """The optional fields of a rule (module docstring); a rule without them builds as before."""
-SEGMENT_RE = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
-"""One segment of a path of an optional field; `.` and `..` are refused apart (`path_fits`)."""
+SEGMENT_RE = re.compile(r"^[A-Za-z0-9._][A-Za-z0-9._-]{0,99}$")
+"""One segment of a path of an optional field, never starting with `-` (a command would read it as an option); `.`
+and `..` are refused apart (`path_fits`)."""
 MAX_SEGMENTS = 16
 MAX_PATH = 255
 KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")

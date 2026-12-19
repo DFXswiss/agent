@@ -141,6 +141,12 @@ def signed(rule: dict[str, Any] | None = RULE, **over: Any) -> dict[str, Any]:
         ({"context": "deploy server"}, buildrule.RULE_INVALID),
         ({"context": "deploy/$(id)"}, buildrule.RULE_INVALID),
         ({"context": ""}, buildrule.RULE_INVALID),
+        ({"context": "-"}, buildrule.RULE_INVALID),  # a segment that starts with `-` reads as an option
+        ({"context": "--push"}, buildrule.RULE_INVALID),
+        ({"context": "deploy/-server"}, buildrule.RULE_INVALID),
+        ({"dockerfile": "-f"}, buildrule.RULE_INVALID),
+        ({"paths": ["-x"]}, buildrule.RULE_INVALID),
+        ({"context": "deploy/my-server"}, None),  # `-` inside a segment stays
         ({"context": "/".join(["a"] * (buildrule.MAX_SEGMENTS + 1))}, buildrule.RULE_INVALID),
         ({"context": "a" * 100 + "/" + "b" * 100 + "/" + "c" * 60}, buildrule.RULE_INVALID),  # above MAX_PATH
         ({"context": 5}, buildrule.RULE_INVALID),

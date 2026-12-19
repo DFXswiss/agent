@@ -233,6 +233,25 @@ def test_the_changed_files_and_the_version_file_of_a_rule() -> None:
     assert minted == [{"repositories": ["api"], "permissions": {"contents": "read"}}]
 
 
+@pytest.mark.parametrize(
+    ("path", "answer"),
+    [
+        (f"/repos/{REPO}/compare/{HEAD}...{'e' * 40}", {"status": "ahead", "files": ["deploy/x"]}),  # no object
+        (f"/repos/{REPO}/compare/{HEAD}...{'e' * 40}", {"status": "ahead", "files": [{"filename": 5}]}),
+        (f"/repos/{REPO}/contents/build.conf", {"type": "file", "encoding": "base64", "size": 3, "content": "!!"}),
+        (f"/repos/{REPO}/contents/build.conf", {"type": "file", "encoding": "base64", "size": 9, "content": "YWJj"}),
+    ],
+)
+def test_a_comparison_or_a_file_out_of_form_reads_as_none(path: str, answer: dict[str, Any]) -> None:
+    """A changed-file entry that is no object or has no text `filename`, content that is no base64, and content
+    whose length differs from `size` give None, never a partial list or file."""
+    github = GitHub()
+    github.answers[path] = httpx.Response(200, json=answer)
+    reads = buildrun.AppReads(app_id=12345, key=KEY, transport=httpx.MockTransport(github.handle))
+    found = reads.changed(REPO, HEAD, "e" * 40) if "/compare/" in path else reads.file(REPO, HEAD, "build.conf", 1024)
+    assert asyncio.run(found) is None
+
+
 def test_the_failures_of_the_reads(tmp_path: Path) -> None:
     github = GitHub()
     github.answers[f"/repos/{REPO}/branches/release%2F1"] = httpx.Response(200, json={"commit": {}})

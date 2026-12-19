@@ -13,8 +13,10 @@ the branch:
 
 A central build whose rule names a build context directory or a Dockerfile path (ADR-865 amendment of 2026-12-18,
 the hub's order `central_builds[].context` and `.dockerfile`) builds `--file <context>/<dockerfile>` from
-`<context>` instead; both are relative paths inside the head that the rule's check admitted
-(`buildrule.path_fits`), checked here again (`ValueError`), so the command never reads outside `/workspace`. Without
+`-- <context>` instead, with the labels `CONTEXT_LABEL` and `DOCKERFILE_LABEL` naming both (`inputs`); both are
+relative paths inside the head that the rule's check admitted (`buildrule.path_fits`), checked here again
+(`ValueError`), so the command never reads outside `/workspace`. The order that names them comes from the hub, which
+signs nothing, so the central executor publishes the image only when its labels are those of the signed rule. Without
 them the command is exactly the one above.
 
 The area then copies `IMAGE_PATH` out of the VM, bounded by the repository's `build_max_bytes` (`COPY_SCRIPT`).
@@ -44,18 +46,33 @@ before it moves the tag, so the tag only moves forward along the branch (ADR-538
 
 DOCKERFILE = "Dockerfile"
 """The Dockerfile in the context when the rule names none."""
+CONTEXT_LABEL = "swiss.dfx.build.context"
+DOCKERFILE_LABEL = "swiss.dfx.build.dockerfile"
+"""The image labels that name the build context directory and the Dockerfile a build used, written only when the rule
+names one of them (`inputs`): the central executor compares them with the signed rule before it publishes and before
+it takes an image of the commit as the rule's (ADR-865 section 7)."""
 
 
-def _place(context: str | None, dockerfile: str | None) -> tuple[str, str]:
-    """`(--file, context)` of the build: `Dockerfile` and `.` without a context directory or Dockerfile path, else
-    the checked relative paths (module docstring); `ValueError` for a path that `path_fits` refuses."""
+def inputs(context: str | None, dockerfile: str | None) -> dict[str, str]:
+    """The labels `CONTEXT_LABEL` and `DOCKERFILE_LABEL` an image of a rule with this context directory and Dockerfile
+    path carries: none without either, else both (the context `.` and the Dockerfile `Dockerfile` when absent)."""
     if context is None and dockerfile is None:
-        return DOCKERFILE, "."
+        return {}
+    return {CONTEXT_LABEL: context if context is not None else ".", DOCKERFILE_LABEL: dockerfile or DOCKERFILE}
+
+
+def _place(context: str | None, dockerfile: str | None) -> tuple[str, str, str]:
+    """`(--file, further options, context)` of the build: `Dockerfile`, nothing and `.` without a context directory or
+    Dockerfile path, else the checked relative paths, their labels (`inputs`) and `-- <context>`, so the context is
+    never read as an option (module docstring); `ValueError` for a path that `path_fits` refuses."""
+    if context is None and dockerfile is None:
+        return DOCKERFILE, "", "."
     for name, value in (("context", context), ("dockerfile", dockerfile)):
         if value is not None and not path_fits(value):
             raise ValueError(name)
     root = context if context is not None else "."
-    return shlex.quote(f"{root}/{dockerfile or DOCKERFILE}"), shlex.quote(root)
+    labels = "".join(f" --label {shlex.quote(f'{key}={value}')}" for key, value in inputs(context, dockerfile).items())
+    return shlex.quote(f"{root}/{dockerfile or DOCKERFILE}"), labels, f"-- {shlex.quote(root)}"
 
 
 def command(sha: str, *, context: str | None = None, dockerfile: str | None = None) -> str:
@@ -63,7 +80,7 @@ def command(sha: str, *, context: str | None = None, dockerfile: str | None = No
     a context directory or Dockerfile path out of form."""
     if SHA.fullmatch(sha) is None:
         raise ValueError("sha")
-    file, root = _place(context, dockerfile)
+    file, labels, root = _place(context, dockerfile)
     image = shlex.quote(f"image={BUILDKIT_IMAGE}")
     return "\n".join(
         [
@@ -76,6 +93,6 @@ def command(sha: str, *, context: str | None = None, dockerfile: str | None = No
             f"docker buildx create --name {BUILDER} --driver docker-container --driver-opt {image} --use",
             f"rm -rf {IMAGE_DIR} && mkdir -p {IMAGE_DIR}",
             f"docker buildx build --platform {PLATFORM} --file {file} --build-arg GIT_COMMIT={sha}"
-            f" --label {REVISION_LABEL}={sha} --provenance=false --output type=oci,dest={IMAGE_PATH} {root}",
+            f" --label {REVISION_LABEL}={sha}{labels} --provenance=false --output type=oci,dest={IMAGE_PATH} {root}",
         ]
     )

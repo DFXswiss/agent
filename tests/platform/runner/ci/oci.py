@@ -48,9 +48,14 @@ def image_entries(
     manifest: dict[str, Any] | None = None,
     index: dict[str, Any] | None = None,
     nested: bool = False,
+    labels: dict[str, str] | None = None,
 ) -> tuple[list[Entry], bytes]:
-    """The entries of an archive and its manifest: `manifest` and `index` replace the generated ones."""
-    config = encode({"os": os_name, "architecture": architecture, "rootfs": {"type": "layers"}})
+    """The entries of an archive and its manifest: `manifest` and `index` replace the generated ones; `labels` become
+    the labels of the image's configuration."""
+    settings: dict[str, Any] = {"os": os_name, "architecture": architecture, "rootfs": {"type": "layers"}}
+    if labels is not None:
+        settings["config"] = {"Labels": labels}
+    config = encode(settings)
     body = manifest or {
         "schemaVersion": 2,
         "mediaType": OCI_MANIFEST,
