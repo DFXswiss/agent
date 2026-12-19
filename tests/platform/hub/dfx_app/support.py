@@ -152,6 +152,8 @@ class GitHub:
             status, answer = self._token(body or {})
             return httpx.Response(status, json=answer)
         status, answer, headers = self.answers.get((request.method, path), (200, {}, {}))
+        if isinstance(answer, bytes):
+            return httpx.Response(status, content=answer, headers=headers)
         return httpx.Response(status, json=answer, headers=headers)
 
     installation_id: int = INSTALLATION

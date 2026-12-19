@@ -442,12 +442,31 @@ def _differs(stored: store.Stored | None, listed: Listed, counting_base: str | N
 _state: dict[str, Reader | None] = {"reader": None}
 
 
+def app_of(config: Any) -> GitHubApp | None:
+    """The reader's client from the configuration: with the settings of the one App of DFX Agent
+    (`AGENT_HUB_DFX_APP_*`) the provider's role `reader` (`agent_hub.dfx_app.reader_app`, ADR-1759 section 7) once the
+    job `dfx_app.verify` received the key from the secrets socket - None (`not_configured`) until then, never a wait for
+    the socket here -, else the reader App of ADR-1137 section 2, else None. The hub never starts with both (no parallel
+    credentials)."""
+    if getattr(config, "dfx_app", None) is not None:
+        from agent_hub.dfx_app import shared  # noqa: PLC0415 - the provider imports this package's client
+        from agent_hub.dfx_app.reader_app import ReaderApp  # noqa: PLC0415
+
+        provider = shared.current()
+        return None if provider is None else ReaderApp(provider)
+    credentials = getattr(config, "github_app", None)
+    return None if credentials is None else GitHubApp(credentials)
+
+
 def reader_of(context: Any) -> Reader:
-    """The reader of this hub process, made on the first pass from the App credentials of the configuration."""
+    """The reader of this hub process, made from the configuration (`app_of`) and kept once it has a client; while the
+    one App's key has not arrived, each pass gets a reader without a client (`not_configured`) and asks again."""
     found = _state["reader"]
     if found is None:
-        credentials = context.config.github_app
-        found = Reader(None if credentials is None else GitHubApp(credentials))
+        app = app_of(context.config)
+        if app is None and getattr(context.config, "dfx_app", None) is not None:
+            return Reader(None)
+        found = Reader(app)
         _state["reader"] = found
     return found
 

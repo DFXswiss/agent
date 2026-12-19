@@ -285,6 +285,17 @@ def test_a_key_in_the_environment_stops_the_start_without_naming_it(value: str) 
             assert value not in str(raised.value)
 
 
+def test_the_reader_app_and_the_one_app_are_never_configured_together(key: rsa.RSAPrivateKey) -> None:
+    environ = _environ(
+        AGENT_HUB_GITHUB_APP_ID="42",
+        AGENT_HUB_GITHUB_APP_INSTALLATION_ID="77",
+        AGENT_HUB_GITHUB_APP_KEY=b64(key),
+    )
+    with pytest.raises(ConfigError, match="no parallel credentials") as raised:
+        load_config(environ)
+    assert b64(key)[60:120] not in str(raised.value)
+
+
 def test_no_repository_list_enters_the_provider(key: rsa.RSAPrivateKey) -> None:
     """The core repository list is an inventory: an alias mapping changes nothing of the scope, which the
     organization's installation decides (ADR-1759 section 1)."""
