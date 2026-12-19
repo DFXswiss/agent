@@ -35,6 +35,12 @@ operation names.
   not private (`403 identity_forbidden`), and only while every active device assigned to a workgroup of the
   organization has announced `github.app` (`409 peer_outdated`). A later version without `app` removes it. The
   metadata and the record answer name it (`app`, null for a record without).
+- **Installation** (ADR-1759 section 1): an active admin of the owning organization chooses which installation of the
+  record's App, on which GitHub account, the hub acts with for the organization (`set_installation`, the columns
+  `installation_id` and `account_id` of `hub.github_app`; both or neither). Only a company record of an organization
+  that is not private and that holds an App; a version of the record with another App clears it. Every change appends
+  `github.installation` (target the record). The hub's provider of the one App verifies the choice against GitHub in
+  the background and mints nothing for an organization without it.
 """
 
 from __future__ import annotations
@@ -428,6 +434,58 @@ def set_enablement(
         ),
     )
     return org
+
+
+def set_installation(
+    connection: Connection,
+    *,
+    identity_id: UUID,
+    installation_id: int | None,
+    account_id: int | None,
+    user: UUID,
+    now: datetime,
+) -> dict[str, Any]:
+    """`PUT /v1/github-identities/{id}/installation` (module docstring, "Installation"): the organization's choice of
+    the installation of its record's GitHub App, `{installation_id, account_id}` (both None clears it). Only an active
+    admin of the owning organization (`403 forbidden`), only for a company record of an organization that is not
+    private and that holds an App (`403 identity_forbidden`); a record the caller cannot see is `404 not_found`. The
+    hub checks the choice against GitHub in the background (`agent_hub.dfx_app.provider`), never in this request."""
+    identity = find_visible(connection, identity_id, user)
+    if identity.owner.kind != ORG:
+        raise HubError("identity_forbidden")
+    org = identity.owner.id
+    rights.require(connection, user, rights.ORG_ADMIN, org_id=org, write=True)
+    if is_private(connection, org):
+        raise HubError("identity_forbidden")
+    row = connection.execute(
+        "SELECT app_id, installation_id, account_id FROM hub.github_app WHERE identity_id = %s FOR UPDATE",
+        (identity_id,),
+    ).fetchone()
+    if row is None:
+        raise HubError("identity_forbidden")
+    chosen = {"app_id": int(row[0]), "installation_id": installation_id, "account_id": account_id}
+    if (row[1], row[2]) == (installation_id, account_id):
+        unchanged()
+        return chosen
+    connection.execute(
+        "UPDATE hub.github_app SET installation_id = %s, account_id = %s WHERE identity_id = %s",
+        (installation_id, account_id, identity_id),
+    )
+    append_audit(
+        connection,
+        AuditRow(
+            at=now,
+            actor_kind="user",
+            actor_id=user,
+            action="github.installation",
+            result="ok",
+            org_id=org,
+            target_kind="credential",
+            target_id=str(identity_id),
+            detail=chosen,
+        ),
+    )
+    return chosen
 
 
 def device_enablement(connection: Connection, assigned: Iterable[tuple[str, str]]) -> list[dict[str, str]]:

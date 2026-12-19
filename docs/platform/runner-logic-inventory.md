@@ -2420,8 +2420,8 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: threshold, fallback, local-state
-  - Where: `src/agent_runner/sessions/start.py` `Starter._context` / `_request` (439-491); `src/agent_runner/sessions/harness.py` `MAIN_LIMITS` (62), `session_context` (135)
-  - Decides: the limits of every session (4 GiB, 200 % CPU, 256 tasks, 8 h runtime), and what the agent is told about its context: names shown as `unknown` when the profile event has not arrived within 0.5 s, the owner's rights, the GitHub line from the locally cached credential.
+  - Where: `src/agent_runner/sessions/start.py` `Starter._context` / `_request` (439-491); `src/agent_runner/sessions/harness.py` `MAIN_LIMITS` (62), `session_context` (135); `src/agent_runner/sessions/lifetime.py` `limits`
+  - Decides: the limits of every session (4 GiB, 200 % CPU, 256 tasks, 8 h runtime; no runtime for the main session the hub marks `orchestrator_kept`, the hosted orchestrator, ADR-320 section 4), and what the agent is told about its context: names shown as `unknown` when the profile event has not arrived within 0.5 s, the owner's rights, the GitHub line from the locally cached credential.
   - Package: WP-06
 - ID: SE-13
   - Risk: medium
@@ -2462,8 +2462,8 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: schedule, threshold, local-state
-  - Where: `src/agent_runner/prompts/deliver.py` `Deliverer.suspend_idle`, `_suspend_held` (895-970); `src/agent_runner/subagents/controller.py` `Subagents._full` (488); `src/agent_runner/subagents/turns.py` `Turns.due`, `_suspend`; `src/agent_runner/terminal/attached.py`
-  - Decides: that a main session or subagent idle for `AGENT_RUNNER_SESSION_IDLE_SECONDS` (default 1800) is suspended, with exceptions (open prompt, the orchestrator's session, an attached terminal, an older guest).
+  - Where: `src/agent_runner/prompts/deliver.py` `Deliverer.suspend_idle`, `_suspend_held` (895-970); `src/agent_runner/subagents/controller.py` `Subagents._full` (488); `src/agent_runner/subagents/turns.py` `Turns.due`, `_suspend`; `src/agent_runner/terminal/attached.py`; `src/agent_runner/sessions/lifetime.py` `marked_ids`
+  - Decides: that a main session or subagent idle for `AGENT_RUNNER_SESSION_IDLE_SECONDS` (default 1800) is suspended, with exceptions (open prompt, the orchestrator's session, the main session the hub marks `orchestrator_kept` also before its pairing, an attached terminal, an older guest).
   - Package: WP-07
 - ID: SE-28
   - Risk: medium
@@ -4259,8 +4259,8 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: fallback, choose
-  - Where: `src/agent_runner/subagents/guest_features.py` `current_guest`, `answer_for` (146-173); `src/agent_runner/sessions/start.py` `without_speaker` (99); `src/agent_runner/prompts/speaker.py` `register` (328)
-  - Decides: which form of a request or answer the guest of a VM gets, by the guest version of the VM's golden (for example a request once more without the sender line, an answer without newer fields, no hand-over while working).
+  - Where: `src/agent_runner/subagents/guest_features.py` `current_guest`, `answer_for` (146-173); `src/agent_runner/sessions/start.py` `without_speaker` (99); `src/agent_runner/prompts/speaker.py` `register` (328); `src/agent_runner/sessions/lifetime.py` `limits`, `LIFETIME`
+  - Decides: which form of a request or answer the guest of a VM gets, by the guest version of the VM's golden (for example a request once more without the sender line, an answer without newer fields, no hand-over while working, the former limits of the hosted orchestrator's start for a guest without `ORCHESTRATOR-LIFETIME`).
   - Package: -
 - ID: SE-14
   - Risk: low
@@ -6106,6 +6106,8 @@ covers that.
   - Items: none - reports own state
 - Module: `src/agent_runner/sessions/journal.py`
   - Items: SE-13, SE-18, SE-19, SE-20, SE-21
+- Module: `src/agent_runner/sessions/lifetime.py`
+  - Items: SE-11, SE-12, SE-27
 - Module: `src/agent_runner/sessions/lookahead.py`
   - Items: SE-24
 - Module: `src/agent_runner/sessions/moving.py`
