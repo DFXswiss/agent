@@ -10,6 +10,7 @@ operation rows and the audit. The incident of DFXswiss/agent#1105 (the same Revi
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -21,6 +22,7 @@ from agent_hub.failover import sweep
 from agent_hub.operations import jobs, reviews
 from agent_hub.operations.device_state import API
 from agent_hub.sessions.effects import Effects
+from agent_runner.operations.pipeline import EXPIRY_S
 from agent_runner.subagents.guest_features import REVIEW_CODES
 from tests.platform.hub.conftest import contracts_registry
 from tests.platform.hub.operations.support import NO_IDENTITY, NO_REVIEW, NOT_CONTRACT, Ops, tag
@@ -403,6 +405,14 @@ def unrecorded(ops: Ops, session: str) -> str:
 
 OWED = facts("second", model=POLICY, posted=[held(model=OTHER)])
 """The owed Review 2 of the policy model; the runner read the earlier comment with its model OTHER."""
+
+
+def test_the_settled_window_lies_above_the_runners_registration_window() -> None:
+    """DFXswiss/agent#1842, Review 1 (second pass): a runner sends the registration built from the comments it read
+    until the registration expires (`EXPIRY_S`, also after retries and a restart), so a claim whose model was never
+    recorded may stop holding only after that window: else a registration whose facts predate that claim's comment
+    could arrive after `SETTLED` and post the same Review 2 twice."""
+    assert reviews.SETTLED > timedelta(seconds=EXPIRY_S)
 
 
 def test_a_succeeded_claim_whose_model_was_never_recorded_frees_the_owed_review_2(ops: Ops) -> None:

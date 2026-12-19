@@ -69,7 +69,9 @@ unrecorded row holds every model while its operation is not `succeeded` (a race 
 review of an unknown model always; it no longer holds a Review 2 of a known model once its operation succeeded at
 least `SETTLED` ago: its comment is on GitHub then, the registering runner reads it - with its model - in `posted`, and
 `repeated` decides on it, fail closed as ever (ADR-1145 as amended 2026-12-19, the backfill of DFXswiss/agent#1842).
-`SETTLED` covers a registration whose runner read the comments just before that comment was posted.
+`SETTLED` covers a registration whose runner read the comments just before that comment was posted and sends its
+registration late: a runner sends the body built from its pre-check facts until its registration expires
+(`agent_runner.operations.pipeline.EXPIRY_S`, 600 s, also after retries and a restart), so `SETTLED` lies above it.
 
 A review without `pull` cannot be told apart and is refused (`repeated`). When the operation fails or expires the row
 is released (`release`, from `agent_hub.outbox.handlers_operation`), never deleted (KONZEPT E-66), so the review can
@@ -110,10 +112,11 @@ CHECK of `hub.review_claim.model`)."""
 Model = Annotated[str, StringConstraints(pattern=MODEL_PATTERN)]
 CLAIM_LOCK = 742181839
 """The advisory lock of the claims of one pull request, head and kind (`claim`; DFXswiss/agent#1839)."""
-SETTLED = timedelta(minutes=5)
+SETTLED = timedelta(minutes=15)
 """How long ago the operation of a live claim whose model was never recorded (`model_read` false) must have succeeded
-before it stops holding a Review 2 of a known model (`claim`, module docstring): far longer than a runner takes from
-reading the comments to its registration."""
+before it stops holding a Review 2 of a known model (`claim`, module docstring): longer, with a margin, than a runner
+may send a registration built from the comments it read (`agent_runner.operations.pipeline.EXPIRY_S`, 600 s), so no
+registration whose facts predate that comment arrives after it."""
 
 
 class PostedReview(Strict):
