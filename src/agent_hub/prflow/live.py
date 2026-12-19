@@ -59,6 +59,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Protocol, cast
+from urllib.parse import quote
 from uuid import UUID
 
 from agent_hub.crypto.ids import uuid7
@@ -191,6 +192,9 @@ _READY = "mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequest
 _DRAFT = "mutation($id: ID!) { convertPullRequestToDraft(input: {pullRequestId: $id}) { clientMutationId } }"
 _ENDED = 409
 """GitHub's answer to a cancellation or re-run of a run that already ended or already runs again: nothing left to do."""
+_NOT_WAITING = 403
+"""GitHub's answer to the approval of a run that no longer waits (also of one that may not be approved): the run is
+read again to tell them apart (`GitHubWriter._released`)."""
 _PER_PAGE = 100
 
 
@@ -205,12 +209,15 @@ class GitHubWriter:
     """The writer over the agent's App installation (module docstring). `light` names the light workflow files of
     each repository (`owner/name` in lower case) that a dispatch starts with the inputs `head` and `pr`, as the CI gate
     of ADR-902 dispatches them, and the only runs a re-run starts again; a repository it does not name refuses both
-    (`no_light_workflows`). An approval (`ci_approve`) approves every initial `pull_request` run GitHub holds for
-    exactly the head and its branch (`action_required`, attempt 1), whatever its workflow, as the A38 guard's
-    `workflow_approval` does; it needs no light workflows. A cancellation, re-run, approval or dispatch of several runs
-    or workflows goes on over all of them after a refusal, takes GitHub's `409` (the run already ended) as done, and
-    raises the first other refusal after the last one; the runs of a head are read in pages of 100, at most
-    `RUN_PAGES`."""
+    (`no_light_workflows`). An approval (`ci_approve`) first reads the pull request: it must be open at exactly the
+    write's head and branch (`head_moved`), name its fork (`no_head_repo`), and be the only open pull request of that
+    fork's branch (`head_shared`); then it approves every initial `pull_request` run GitHub holds for exactly that
+    fork, head and branch (`action_required`, attempt the integer 1), whatever its workflow, as the A38 guard's
+    `workflow_approval` does; it needs no light workflows. A `403` to an approval is done when the run, read again, no
+    longer waits (another approver released it), and a refusal otherwise. A cancellation, re-run, approval or dispatch
+    of several runs or workflows goes on over all of them after a refusal, takes GitHub's `409` (the run already ended)
+    as done, and raises the first other refusal after the last one; the runs of a head are read in pages of 100, at
+    most `RUN_PAGES`."""
 
     def __init__(self, call: Call, light: Mapping[str, Sequence[str]]) -> None:
         self._call = call
@@ -301,19 +308,61 @@ class GitHubWriter:
         ]
         self._each((f"/repos/{write.repo}/actions/runs/{run.get('id')}/rerun-failed-jobs", None) for run in red)
 
+    def _fork(self, write: Write) -> str:
+        """The fork of exactly this open pull request at the write's head and branch, whose branch no other open pull
+        request shares (`head_moved`, `no_head_repo`, `head_shared` otherwise): a run is approved only for it."""
+        pull = self._ok("GET", f"/repos/{write.repo}/pulls/{write.number}")
+        head = pull.get("head") if isinstance(pull, Mapping) else None
+        if (
+            not isinstance(pull, Mapping)
+            or not isinstance(head, Mapping)
+            or pull.get("state") != "open"
+            or head.get("sha") != write.head_sha
+            or head.get("ref") != write.head_ref
+        ):
+            raise WriteRefused("head_moved")
+        source = head.get("repo")
+        fork = source.get("full_name") if isinstance(source, Mapping) else None
+        if not isinstance(fork, str) or "/" not in fork:
+            raise WriteRefused("no_head_repo")
+        selector = quote(f"{fork.split('/', 1)[0]}:{write.head_ref}", safe="/:")
+        listed = self._ok("GET", f"/repos/{write.repo}/pulls?state=open&head={selector}&per_page={_PER_PAGE}")
+        numbers = [item.get("number") for item in listed if isinstance(item, Mapping)] if isinstance(listed, list) else []
+        if numbers != [write.number]:
+            raise WriteRefused("head_shared")
+        return fork.lower()
+
+    def _released(self, write: Write, ident: object) -> bool:
+        """A run GitHub refused to approve with `403` that no longer waits: another approver released it already."""
+        status, run = self._call("GET", f"/repos/{write.repo}/actions/runs/{ident}", None)
+        return status < 400 and isinstance(run, Mapping) and run.get("id") == ident and not _held(run)
+
     def _approve(self, write: Write) -> None:
-        # the initial `pull_request` runs GitHub holds for exactly the fork's head and branch, as the guard approves
-        # them; no workflow filter (the guard approves every held run of the head), never a later attempt
+        # the initial `pull_request` runs GitHub holds for exactly this pull request's fork, head and branch, as the
+        # guard approves them; no workflow filter (the guard approves every held run of the head), never a later attempt
+        fork = self._fork(write)
         held = [
             run
             for run in self._runs(write)
             if run.get("head_sha") == write.head_sha
             and run.get("head_branch") == write.head_ref
             and run.get("event") == "pull_request"
+            and isinstance(run.get("head_repository"), Mapping)
+            and str(run["head_repository"].get("full_name")).lower() == fork
+            and type(run.get("run_attempt")) is int
             and run.get("run_attempt") == 1
             and _held(run)
         ]
-        self._each((f"/repos/{write.repo}/actions/runs/{run.get('id')}/approve", None) for run in held)
+        refused: WriteRefused | None = None
+        for run in held:
+            status, _ = self._call("POST", f"/repos/{write.repo}/actions/runs/{run.get('id')}/approve", None)
+            # GitHub answers `403` for a run that no longer waits (the approval gate released it first): done
+            if status == _NOT_WAITING and self._released(write, run.get("id")):
+                continue
+            if status >= 400 and status != _ENDED and refused is None:
+                refused = WriteRefused(f"github_{status}")
+        if refused is not None:
+            raise refused
 
     def _dispatch(self, write: Write) -> None:
         files = self._files(write)

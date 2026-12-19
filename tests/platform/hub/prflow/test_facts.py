@@ -67,7 +67,13 @@ def test_a_head_in_no_class_is_not_merged_unattended() -> None:
 
 
 FORK = replace(CLASSED, fork=True)
-ALLOWING = {"workflow_approval": True, "one_review_author": False, "public_ci": True, "ci_unchanged": True}
+ALLOWING = {
+    "workflow_approval": True,
+    "one_review_author": False,
+    "public_ci": True,
+    "ci_unchanged": True,
+    "enforced": True,
+}
 """The fact `fork_approval` of a fork's head whose held runs may be approved (`hubfacts.FORK_APPROVAL`)."""
 
 
@@ -86,11 +92,10 @@ def test_the_held_runs_of_a_fork_may_be_approved_on_the_hub_s_own_facts() -> Non
 def test_each_condition_of_the_fork_approval_fails_closed() -> None:
     assert _approval(fork=False) is False
     assert _approval(open=False) is False
-    assert _approval(base_excluded=True) is False
     assert _approval(review1="defects") is False
     assert _approval(review2="missing") is False
     assert _approval(review2="waived") is False
-    for name in ("workflow_approval", "public_ci", "ci_unchanged"):
+    for name in ("workflow_approval", "public_ci", "ci_unchanged", "enforced"):
         assert _approval({**ALLOWING, name: False}) is False
         assert _approval({key: value for key, value in ALLOWING.items() if key != name}) is False
         assert _approval({**ALLOWING, name: "true"}) is False

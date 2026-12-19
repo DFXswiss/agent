@@ -350,6 +350,7 @@ def test_the_default_branch_of_the_repository_and_a_fork_and_a_release_head(rule
 
 FORK_CONFIG = {
     **CONFIG,
+    "a38": {"enforce": ["develop"], "exclude": ["main"], "default": "exclude"},
     "public_ci_on_github": True,
     "one_review_authors": ["dev-one"],
     "workflow_approval": {"enabled": True, "workflows": [".github/workflows/check.yml"]},
@@ -378,6 +379,7 @@ def test_a_fork_s_head_gets_the_facts_of_the_approval_of_its_held_runs(rules: Ru
         "one_review_author": True,
         "public_ci": True,
         "ci_unchanged": True,
+        "enforced": True,
     }
     assert {name: value for name, value in built.facts.items() if name != hubfacts.FORK_APPROVAL} == {
         **EXPECTED,
@@ -389,7 +391,13 @@ def test_a_fork_s_head_gets_the_facts_of_the_approval_of_its_held_runs(rules: Ru
 @pytest.mark.parametrize(
     ("config", "change", "files", "flags"),
     [
+        # no trusted file: the guard enforces every base, and nothing else is enabled
         (None, {}, None, {"workflow_approval": False, "one_review_author": False, "public_ci": False}),
+        # the guard's scope decides the base, not only `a38.exclude`
+        ({"a38": {"enforce": [], "exclude": [], "default": "exclude"}}, {}, None, {"enforced": False}),
+        ({"a38": {"enforce": [], "exclude": [], "default": "enforce"}}, {}, None, {}),
+        ({"a38": {"enforce": [], "exclude": ["develop"], "default": "enforce"}}, {}, None, {"enforced": False}),
+        ({"a38": {"exclude": ["main"]}}, {}, None, {"enforced": False}),  # a scope out of form decides nothing
         ({"workflow_approval": {"enabled": False, "workflows": []}}, {}, None, {"workflow_approval": False}),
         ({"public_ci_on_github": False}, {}, None, {"public_ci": False}),
         ({"lifecycle": {"enabled": False, "required_workflows": [".github/workflows/check.yml"]}}, {}, None,
@@ -415,7 +423,13 @@ def test_each_flag_of_the_fork_approval_fails_closed(
     if files is not None:
         read.answers[f"/repos/{REPO}/pulls/{NUMBER}/files"] = files
         read.pulls = [_fork(changed_files=1, **change)]
-    expected = {"workflow_approval": True, "one_review_author": True, "public_ci": True, "ci_unchanged": True}
+    expected = {
+        "workflow_approval": True,
+        "one_review_author": True,
+        "public_ci": True,
+        "ci_unchanged": True,
+        "enforced": True,
+    }
     assert build(read).facts[hubfacts.FORK_APPROVAL] == {**expected, **flags}
 
 

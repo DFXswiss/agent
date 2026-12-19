@@ -1233,7 +1233,7 @@ board).
     Read with the hub's own copy of the A38 guard's parser (`agent_hub.pulls.a38_reviews`, ADR-1137 section 5).
 - Table: `core_pull_facts` **(new, ADR-1316 P5)**
   - Columns: (`repo_id` → `core_repo`, `number`) PK, `org_id`, `head_sha` NULL, `base_ref` NULL,
-    `facts` jsonb NULL (the facts of auto-merge in the words of `api/objects.json#/$defs/auto_merge_facts` without the keys, a link's named checks and `criteria`: flags, states, counts, the head's time, the merge methods; never a name, path or text; for a fork's head also `fork_approval`, four flags the approval of its held runs needs, ADR-1661 step 5, `hubfacts.FORK_APPROVAL`),
+    `facts` jsonb NULL (the facts of auto-merge in the words of `api/objects.json#/$defs/auto_merge_facts` without the keys, a link's named checks and `criteria`: flags, states, counts, the head's time, the merge methods; never a name, path or text; for a fork's head also `fork_approval`, five flags the approval of its held runs needs, ADR-1661 step 5, `hubfacts.FORK_APPROVAL`),
     `checks_read` NULL (whether the check runs and statuses of the head and of GitHub's merge commit read),
     `merge_sha` NULL (GitHub's merge commit of the head), `failure` NULL (the code of the newest build when it failed), `built_at`, `source_read_at` (the reader's newest time of the `core_pull` row, `read_at` or `changed_at`, the build followed)
   - Keys: index (`built_at`); CHECK `head_sha`, `facts`, `checks_read` and `base_ref` all set or all null; CHECK `facts` or `failure` set

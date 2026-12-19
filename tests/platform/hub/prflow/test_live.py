@@ -197,12 +197,33 @@ def _held_run(ident: int, **changes: Any) -> dict[str, Any]:
         "status": "completed",
         "conclusion": "action_required",
         "path": ".github/workflows/heavy-suite.yml",
+        "head_repository": {"full_name": "Fork-Owner/invented-core"},
     }
     return {**run, **changes}
 
 
-def test_an_approval_approves_only_the_initial_held_runs_of_the_head() -> None:
-    """`ci_approve`: every held initial run of exactly the head and branch, whatever its workflow, and nothing else."""
+PULL = f"/repos/{REPO}/pulls/7"
+SHARED = f"/repos/{REPO}/pulls?state=open&head=fork-owner:feature&per_page=100"
+"""The open pull requests of the fork's branch (`GitHubWriter._fork`)."""
+
+
+def _approving(runs: Any, **answers: tuple[int, Any]) -> Fake:
+    """A call that answers the pull request of the fork at the head, the only open pull request of its branch, `runs`
+    as the head's runs, and `answers` by path (a POST's path ends in `/approve`)."""
+    pull = {"state": "open", "head": {"sha": HEAD, "ref": "feature", "repo": {"full_name": "fork-owner/invented-core"}}}
+    table: dict[tuple[str, str], tuple[int, Any]] = {
+        ("GET", PULL): (200, pull),
+        ("GET", SHARED): (200, [{"number": 7}]),
+        ("GET", RUNS): (200, runs),
+    }
+    for path, answer in answers.items():
+        table[("POST" if path.endswith("approve") else "GET", f"/repos/{REPO}/{path.replace('_', '/')}")] = answer
+    return Fake(table)
+
+
+def test_an_approval_approves_only_the_initial_held_runs_of_this_pull_request_s_fork() -> None:
+    """`ci_approve`: every held initial run of exactly the fork, head and branch, whatever its workflow, nothing else -
+    neither a run of another fork with the same SHA and branch nor an attempt that is no integer 1."""
     runs = {
         "workflow_runs": [
             _held_run(1),
@@ -213,29 +234,78 @@ def test_an_approval_approves_only_the_initial_held_runs_of_the_head() -> None:
             _held_run(6, run_attempt=2),
             _held_run(7, conclusion="success"),
             _held_run(8, status="queued", conclusion=None),
+            _held_run(9, head_repository={"full_name": "other-fork/invented-core"}),
+            _held_run(10, head_repository=None),
+            _held_run(11, run_attempt=True),
             "not a run",
         ]
     }
-    fake = Fake({("GET", RUNS): (200, runs)})
+    fake = _approving(runs)
     GitHubWriter(fake, {}).write(_write("ci_approve", cycle="0"))  # needs no light workflows
     assert _posts(fake) == [f"/repos/{REPO}/actions/runs/1/approve", f"/repos/{REPO}/actions/runs/2/approve"]
     assert all(body is None for method, _, body in fake.calls if method == "POST")
-    nothing = Fake({("GET", RUNS): (200, {"workflow_runs": []})})
+    assert [path for method, path, _ in fake.calls if method == "GET"][:2] == [PULL, SHARED]
+    nothing = _approving({"workflow_runs": []})
     GitHubWriter(nothing, {}).write(_write("ci_approve"))
     assert _posts(nothing) == []
 
 
-def test_an_approval_goes_on_past_a_refusal_and_takes_an_ended_run_as_done() -> None:
+@pytest.mark.parametrize(
+    ("pull", "shared", "code"),
+    [
+        ({"state": "open", "head": {"sha": NEXT, "ref": "feature", "repo": {"full_name": "fork-owner/x"}}}, None,
+         "head_moved"),
+        ({"state": "open", "head": {"sha": HEAD, "ref": "other", "repo": {"full_name": "fork-owner/x"}}}, None,
+         "head_moved"),
+        ({"state": "closed", "head": {"sha": HEAD, "ref": "feature", "repo": {"full_name": "fork-owner/x"}}}, None,
+         "head_moved"),
+        ({"state": "open", "head": None}, None, "head_moved"),
+        ([], None, "head_moved"),
+        ({"state": "open", "head": {"sha": HEAD, "ref": "feature", "repo": None}}, None, "no_head_repo"),
+        ({"state": "open", "head": {"sha": HEAD, "ref": "feature", "repo": {"full_name": "unnamed"}}}, None,
+         "no_head_repo"),
+        (None, [{"number": 7}, {"number": 9}], "head_shared"),
+        (None, [{"number": 9}], "head_shared"),
+        (None, [], "head_shared"),
+        (None, {"message": "not a list"}, "head_shared"),
+    ],
+)  # fmt: skip
+def test_an_approval_of_a_moved_head_or_a_shared_fork_branch_is_refused(pull: Any, shared: Any, code: str) -> None:
+    """A pull request whose head moved, or a fork branch two open pull requests share: nothing is approved."""
+    fake = _approving({"workflow_runs": [_held_run(1)]})
+    if pull is not None:
+        fake.answers[("GET", PULL)] = (200, pull)
+    if shared is not None:
+        fake.answers[("GET", SHARED)] = (200, shared)
+    with pytest.raises(WriteRefused, match=code):
+        GitHubWriter(fake, {}).write(_write("ci_approve"))
+    assert _posts(fake) == []
+
+
+def test_an_approval_goes_on_past_a_refusal_and_takes_an_ended_or_released_run_as_done() -> None:
     runs = {"workflow_runs": [_held_run(index) for index in (1, 2, 3)]}
     approve = f"/repos/{REPO}/actions/runs/{{}}/approve"
-    fake = Fake({("GET", RUNS): (200, runs), ("POST", approve.format(1)): (403, {})})
-    with pytest.raises(WriteRefused, match="github_403"):
-        GitHubWriter(fake, {}).write(_write("ci_approve"))
-    assert _posts(fake) == [approve.format(index) for index in (1, 2, 3)]
-    ended = Fake({("GET", RUNS): (200, runs), ("POST", approve.format(2)): (409, {})})
+    refusing = _approving(runs, actions_runs_1_approve=(500, {}))
+    with pytest.raises(WriteRefused, match="github_500"):
+        GitHubWriter(refusing, {}).write(_write("ci_approve"))
+    assert _posts(refusing) == [approve.format(index) for index in (1, 2, 3)]
+    ended = _approving(runs, actions_runs_2_approve=(409, {}))
     GitHubWriter(ended, {}).write(_write("ci_approve"))
     assert _posts(ended) == [approve.format(index) for index in (1, 2, 3)]
-    unread = Fake({("GET", RUNS): (502, {})})
+    # next to the approval gate: GitHub answers `403` to a run another approver released; read again, it is done
+    released = _approving(
+        runs, actions_runs_1_approve=(403, {}), actions_runs_1=(200, _held_run(1, status="in_progress", conclusion=None))
+    )
+    GitHubWriter(released, {}).write(_write("ci_approve"))
+    assert (("GET", f"/repos/{REPO}/actions/runs/1", None)) in released.calls
+    # a `403` for a run that still waits, that does not read or reads as another run stays a refusal
+    for again in ((200, _held_run(1)), (404, {}), (200, _held_run(5, status="in_progress")), (200, ["no run"])):
+        still = _approving(runs, actions_runs_1_approve=(403, {}), actions_runs_1=again)
+        with pytest.raises(WriteRefused, match="github_403"):
+            GitHubWriter(still, {}).write(_write("ci_approve"))
+        assert _posts(still) == [approve.format(index) for index in (1, 2, 3)]
+    unread = _approving(runs)
+    unread.answers[("GET", RUNS)] = (502, {})
     with pytest.raises(WriteRefused, match="github_502"):
         GitHubWriter(unread, {}).write(_write("ci_approve"))
 

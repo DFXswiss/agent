@@ -21,11 +21,13 @@ The mapping:
   merge order, the link's own conditions, the workgroup's switch and the merge account are not read here: the merge
   queue's executor (ADR-1660) revalidates every request against them before it merges, and refuses what they refuse.
 - `fork_approval_allowed` (ADR-1661 step 5, the A38 guard's `workflow_approval` of `agent_cli.workflow_approval`):
-  the head is an open fork's (`fork` and `open` exactly true) into a base the guard enforces (`base_excluded` exactly
-  false), and the kept fact `fork_approval` (`hubfacts.FORK_APPROVAL`) says that the trusted guard configuration
-  enables `workflow_approval`; the local report gate holds as the guard decides it for a public repository whose
-  trusted file sets `public_ci_on_github` (its `PUBLIC_WAIVER`, `public_ci` exactly true) and the head changes no
-  workflow or action, whose change the guard refuses as a policy migration (`ci_unchanged` exactly true); and the
+  the head is an open fork's (`fork` and `open` exactly true), and the kept fact `fork_approval`
+  (`hubfacts.FORK_APPROVAL`) says that the guard enforces A38 on the base as its trusted configuration's scope decides
+  it (`enforced` exactly true: `a38.enforce`, `a38.exclude` and `a38.default`, enforce without the file), and that the
+  trusted guard configuration enables `workflow_approval`; the local report gate holds as the guard decides it for a
+  public repository whose trusted file sets `public_ci_on_github` (its `PUBLIC_WAIVER`, `public_ci` exactly true)
+  and the head changes no workflow or action, whose change the guard refuses as a policy migration (`ci_unchanged`
+  exactly true); and the
   review rule of Ready holds: Review 1 `clean` and Review 2 `clean`, or Review 1 `clean` for an opener listed in
   `one_review_authors` (`one_review_author` exactly true). Everything else - an accepted local report of a private
   repository, the author's write access, the owner's Review 2 waiver, facts without `fork_approval` - is not decided
@@ -70,9 +72,13 @@ def _light(facts: conditions.Facts) -> LightState:
 def fork_approval_allowed(facts: conditions.Facts, kept: Mapping[str, Any]) -> bool:
     """`Assessment.fork_approval_allowed` from the kept facts (module docstring, "The mapping"); fail closed."""
     found = kept.get(hubfacts.FORK_APPROVAL)
-    if facts.fork is not True or facts.open is not True or facts.base_excluded is not False:
+    if facts.fork is not True or facts.open is not True:
         return False
-    if not isinstance(found, Mapping) or found.get("workflow_approval") is not True:
+    if (
+        not isinstance(found, Mapping)
+        or found.get("workflow_approval") is not True
+        or found.get("enforced") is not True
+    ):
         return False
     if found.get("public_ci") is not True or found.get("ci_unchanged") is not True:
         return False

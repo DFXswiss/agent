@@ -262,13 +262,17 @@ The second review of this ADR's first pull request found seven defects, and the 
 
 - GitHub holds the `pull_request` runs of a fork's head (`action_required`) until someone approves them; the guard's `workflow_approval` (`agent_cli.workflow_approval`) approves the initial ones after the local report gate and the review rule of Ready, where the trusted `.github/pr-guard.json` enables it.
 - The orchestration now plans and carries out that approval itself: the intent `ci_approve`, once per head and open cycle, for an open fork pull request on the ordinary route whose assessment of exactly the head allows it (`Assessment.fork_approval_allowed`) and holds nothing; never for a head of the repository itself.
-- The assessor decides it from the hub's own facts only (`agent_hub.prflow.facts`), fail closed: the head is an open fork's into a base the guard enforces, and the trusted file enables `workflow_approval`.
+- The assessor decides it from the hub's own facts only (`agent_hub.prflow.facts`), fail closed: the head is an open fork's into a base the guard enforces as the trusted file's A38 scope decides it (`evaluate_a38_scope`, enforce without the file), and the trusted file enables `workflow_approval`.
 - The report gate holds as the guard decides it for a public repository with `public_ci_on_github`, and the head changes no workflow or action.
 - Review 1 and Review 2 of the head are clean, or Review 1 is for an opener of `one_review_authors`.
 - The build of a fork's head adds those flags to its facts (`fork_approval`, `hubfacts.FORK_APPROVAL`), so the assessor reads nothing from GitHub; an accepted local report of a private repository, the author's write access and the owner's Review 2 waiver are not facts of the hub and allow no approval.
-- `prflow.live` asks the assessor again right before the write; the writer approves every initial run of exactly the head and its branch that GitHub holds, whatever its workflow, goes on after a refusal and takes `409` as done, like the other writes of several runs.
+- `prflow.live` asks the assessor again right before the write.
+- The writer reads the pull request first: it must be open at exactly the write's head and branch, and the only open pull request of its fork's branch (`head_moved`, `head_shared` otherwise).
+- It approves every initial run (attempt the integer 1) that GitHub holds for exactly that fork, head and branch, whatever its workflow, goes on after a refusal and takes `409` as done, like the other writes of several runs.
+- GitHub answers `403` to the approval of a run that no longer waits; the writer then reads the run again and counts it done when it is no longer held, as the guard's `approve_workflow_runs` does, and keeps the refusal otherwise.
 - The held-run drain and the environment approval stay with the guard: no core repository enables them (verified 2026-12-19: `held_run_drain` and `environment_approval` disabled or absent in agent, app, wallet-api, front-api, packages and docs).
-- In a repository the approval policy's `a38.guard_removed` names, the approval gate's `release_held_runs` releases held runs today on its own reading of the same report gate and review rule; while both run, whichever approves first releases the run, the other finds it no longer held or GitHub refuses the second approval, and the runs are approved once.
+- In a repository the approval policy's `a38.guard_removed` names, the approval gate's `release_held_runs` releases held runs today on its own reading of the same report gate and review rule.
+  While both run, whichever approves first releases the run; the hub then finds it no longer held, or GitHub answers its second approval with `403` and the re-read run counts as done, so no false refusal is recorded.
 - The hub migration `20261219092435_core_pull_intent_approve` widens the CHECK of `hub.core_pull_intent.kind` to `ci_approve`; no new statement, credential, configuration key, environment variable or App.
 
 ## Consequences

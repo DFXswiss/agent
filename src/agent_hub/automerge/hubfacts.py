@@ -24,7 +24,8 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
 - **Fork approval** (ADR-1661 step 5): the build of a fork's head adds the fact `fork_approval` (`FORK_APPROVAL`,
   `fork_approval`): whether the trusted `.github/pr-guard.json` enables `workflow_approval`, whether the opener is
   listed in its `one_review_authors`, whether the guard's report waiver of a public repository holds
-  (`public_ci_on_github`) and whether the head changes no workflow or action. The pull request orchestration approves
+  (`public_ci_on_github`), whether the head changes no workflow or action and whether the guard enforces A38 on the
+  base (`evaluate_a38_scope`). The pull request orchestration approves
   the held runs of the head on it (`agent_hub.prflow.facts`); auto-merge's decision does not read it.
 - **Kept** (`hub.core_pull_facts`, one row per pull request, `keep`): the head, the base, the facts, whether the
   check runs and statuses of the head and of GitHub's merge commit read (`checks_read`), the merge commit's SHA, the
@@ -564,12 +565,23 @@ CI_PREFIXES = (".github/workflows/", ".github/actions/")
 """The paths whose change runs other code in the repository's CI: a fork's head that changes one is never approved."""
 
 
-def fork_approval(config: Mapping[str, Any], pull: Mapping[str, Any], changed: Sequence[str] | None) -> dict[str, bool]:
+def _enforced(config: Mapping[str, Any], base_ref: str, default: str) -> bool:
+    """The guard enforces A38 on the base (`guard_config.evaluate_a38_scope`, a repository without the trusted file,
+    `{}`, as the guard's missing file); false for a scope the configuration cannot decide."""
+    try:
+        return guard_config.evaluate_a38_scope(config or None, base_ref, default)[0] == "enforce"
+    except ValueError:
+        return False
+
+
+def fork_approval(
+    config: Mapping[str, Any], pull: Mapping[str, Any], changed: Sequence[str] | None, *, base_ref: str, default: str
+) -> dict[str, bool]:
     """The fact `FORK_APPROVAL` of a fork's head (module docstring, "Fork approval"), every flag fail closed: the
     trusted configuration enables `workflow_approval`; the opener is listed in its `one_review_authors`; the guard's
     report waiver of a public repository holds (`public_ci_on_github` with an enabled lifecycle that requires workflows,
     and the repository is public); the head changes no workflow or action (`CI_PREFIXES`, false when the file list may
-    be cut or does not read)."""
+    be cut or does not read); the guard enforces A38 on the base (`_enforced`)."""
     approval = config.get("workflow_approval")
     login = _obj(pull.get("user")).get("login")
     private = _obj(_obj(pull.get("base")).get("repo")).get("private")
@@ -578,6 +590,7 @@ def fork_approval(config: Mapping[str, Any], pull: Mapping[str, Any], changed: S
         "one_review_author": isinstance(login, str) and guard_config.one_review_for(config, login),
         "public_ci": private is False and guard_config.public_ci_on_github(config),
         "ci_unchanged": changed is not None and not any(path.startswith(CI_PREFIXES) for path in changed),
+        "enforced": _enforced(config, base_ref, default),
     }
 
 
@@ -625,7 +638,7 @@ async def build(
         "mergeable": pull.get("mergeable") is True and pull.get("mergeable_state") == "clean",
     }
     if facts["fork"]:  # ADR-1661 step 5: what the approval of a fork's held runs needs beyond auto-merge's facts
-        facts[FORK_APPROVAL] = fork_approval(config, pull, changed)
+        facts[FORK_APPROVAL] = fork_approval(config, pull, changed, base_ref=base_ref, default=default)
     facts["guard"], guard_source = await rules["policy"].guard_of(read, repo, head, base_ref)
     verdicts = rules["policy"].own_verdicts(base_ref)
     found, checked = await _check_facts(
