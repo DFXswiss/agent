@@ -144,7 +144,7 @@ def _counts(fingerprint: str, active: bool) -> bool:
 
 
 def _views(connection: Connection, rows: list[tuple[Any, ...]]) -> list[dict[str, Any]]:
-    """The answer form of requests (`api/objects.json#/$defs/release_request`), with their approvals and merge
+    """The answer form of requests (`api/objects.json#/$defs/release_approval_request`), with their approvals and merge
     requests (two more indexed statements for any number of requests)."""
     if not rows:
         return []
