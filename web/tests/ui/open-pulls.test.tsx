@@ -1,8 +1,9 @@
 // U-WEB-ui-open-pulls (ADR-1516, a calm page without exception by the owner's decision of 2026-12-18): the open pull
 // request overview in jsdom against the core task world and a fake hub - the landing page `/o/:org/open-pulls` opens
-// with its heading and the hub's two summary figures (C14), then at most ten rows of "Repository" / "Open PRs" in the
-// setting's order and "Show all {n}" when the setting names more (C3); a dash where the hub holds no count and a zero
-// where it counts none, read again on every live frame `pulls`; a failed read says so with "Reload" and shows no row;
+// with its heading and the hub's two summary figures (C14), then at most ten rows of "Organization" / "Repository" /
+// "Open PRs" in the setting's order and "Show all {n}" when the setting names more (C3); a dash where the hub holds no
+// count and a zero where it counts none, read again on every live frame `pulls`; a failed read says so with "Reload"
+// and shows no row;
 // the sub-page `/o/:org/open-pulls/all` holds every row in the shared shell with its search (C4); the page
 // `/o/:org/settings/pull-overview` lets an admin save the whole list, names the refused lines and is read-only for a
 // member; the core reads refuse an answer outside the contract.
@@ -21,7 +22,12 @@ import {
 import { frames } from '../../src/core/store/slices/repos';
 import { navEntries } from '../../src/ui/nav';
 import { screenRoutes } from '../../src/ui/router';
-import { AllOpenPullsScreen, FALLBACK_MS, OpenPullsScreen } from '../../src/ui/screens/open-pulls/OpenPullsScreen';
+import {
+  AllOpenPullsScreen,
+  FALLBACK_MS,
+  OpenPullsScreen,
+  splitRepo,
+} from '../../src/ui/screens/open-pulls/OpenPullsScreen';
 import { SAME_RETURN_MS } from '../../src/ui/hooks/useFreshReload';
 import { PullOverviewScreen } from '../../src/ui/screens/pull-overview/PullOverviewScreen';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
@@ -83,14 +89,15 @@ describe('the page "Open pull requests"', () => {
     expect(screen.getByTestId('open-pulls.read-at')).toHaveTextContent(/^Agent API/);
     expect(screen.getByTestId('open-pulls.read-at.time')).toHaveAttribute('data-variant', 'log');
     expect(screen.getByTestId('open-pulls.read-at.fallback')).toHaveTextContent('every 20 s');
-    // the two-column table in its card, the explanation behind the (i) of the heading
+    // the three-column table in its card, the explanation behind the (i) of the heading
     expect(screen.getByTestId('open-pulls.repos')).toContainElement(table);
     expect(screen.getByTestId('open-pulls.info')).toBeInTheDocument();
     expect(screen.getByTestId('open-pulls.overview.figure.total')).toHaveTextContent('1,234');
     expect(screen.getByTestId('open-pulls.overview.figure.uncounted')).toHaveTextContent('1');
     const rows = within(table).getAllByTestId('open-pulls.table.row');
     expect(rows.map((row) => row.dataset.repo)).toEqual(['example-org/app', 'example-org/docs', 'example-org/unread']);
-    expect(rows[0]).toHaveTextContent('example-org/app');
+    expect(within(rows[0]!).getByTestId('open-pulls.owner')).toHaveTextContent('example-org');
+    expect(within(rows[0]!).getByTestId('open-pulls.name')).toHaveTextContent(/^app$/);
     expect(rows[0]).toHaveTextContent('1,234');
     expect(rows[1]).toHaveTextContent('0');
     expect(within(rows[2]!).getByTestId('open-pulls.absent')).toHaveTextContent('–');
@@ -99,7 +106,7 @@ describe('the page "Open pull requests"', () => {
       within(table)
         .getAllByRole('columnheader')
         .map((cell) => cell.textContent),
-    ).toEqual(['Repository', 'Open PRs']);
+    ).toEqual(['Organization', 'Repository', 'Open PRs']);
     // the compact page: no sorting, no search card, no filter tile and no further control on the landing page
     expect(screen.queryByTestId('open-pulls.table.sort')).toBeNull();
     expect(screen.queryByRole('search')).toBeNull();
@@ -307,13 +314,86 @@ describe('the page "Open pull requests"', () => {
       'All repositories with their open pull requests',
     );
     expect(await screen.findByTestId('open-pulls.all.count')).toHaveAttribute('data-count', '50');
-    const shown = () => screen.getAllByTestId('open-pulls.all.row').map((row) => row.textContent);
+    const shown = () => screen.getAllByTestId('open-pulls.all.row');
     await waitFor(() => expect(shown().length).toBeGreaterThan(10));
-    expect(shown()[0]).toContain('example-org/r0');
+    expect(within(shown()[0]!).getByTestId('open-pulls.all.name')).toHaveTextContent(/r0$/);
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search a repository' }), { target: { value: 'r49' } });
     await waitFor(() => expect(shown()).toHaveLength(1));
-    expect(shown()[0]).toContain('example-org/r49');
-    expect(shown()[0]).toContain('49');
+    expect(within(shown()[0]!).getByTestId('open-pulls.all.owner')).toHaveTextContent(/example-org$/);
+    expect(within(shown()[0]!).getByTestId('open-pulls.all.name')).toHaveTextContent(/r49$/);
+    expect(within(shown()[0]!).getByTestId('open-pulls.all.open')).toHaveTextContent(/49$/);
+  });
+
+  it('shows the organization and the repository apart for mixed owners, keeping the full identifier', async () => {
+    const t = await taskWorld();
+    const mixed = {
+      repos: [
+        { repo: 'DFXswiss/Agent', open: 7 },
+        { repo: 'example-org/app', open: 0 },
+        { repo: 'Other-Org/web.site', open: null },
+      ],
+      total: 7,
+      uncounted: 1,
+    };
+    serveCounts(t, () => mixed);
+    const { router } = mount(t, PAGES, `/o/${t.org}/open-pulls`);
+    const table = await screen.findByTestId('open-pulls.table');
+    await waitFor(() => expect(within(table).getAllByTestId('open-pulls.table.row')).toHaveLength(3));
+    const rows = within(table).getAllByTestId('open-pulls.table.row');
+    // the identity of a row stays the full `owner/name` in the hub's casing
+    expect(rows.map((row) => row.dataset.repo)).toEqual(['DFXswiss/Agent', 'example-org/app', 'Other-Org/web.site']);
+    const parts = (row: HTMLElement) => [
+      within(row)
+        .getByTestId('open-pulls.owner')
+        .textContent?.replace(/^Organization: /, ''),
+      within(row).getByTestId('open-pulls.name').textContent,
+    ];
+    expect(rows.map(parts)).toEqual([
+      ['DFXswiss', 'Agent'],
+      ['example-org', 'app'],
+      ['Other-Org', 'web.site'],
+    ]);
+    // the cells in the order of the columns: organization, repository, then the count at the end, a zero a zero and
+    // an unknown count a dash
+    expect(
+      within(rows[0]!)
+        .getAllByTestId('open-pulls.table.cell')
+        .map((cell) => cell.dataset.column),
+    ).toEqual(['owner', 'repo', 'open']);
+    const count = (row: HTMLElement) => within(row).getAllByTestId('open-pulls.table.cell')[2]!;
+    expect(count(rows[0]!)).toHaveAttribute('data-kind', 'num');
+    expect(count(rows[0]!)).toHaveTextContent(/7$/);
+    expect(count(rows[1]!)).toHaveTextContent(/0$/);
+    expect(within(count(rows[2]!)).getByTestId('open-pulls.absent')).toHaveTextContent('–');
+    // the phone's labels name each cell for a screen reader where the head row is hidden
+    expect(within(count(rows[0]!)).getByText('Open PRs:', { exact: false })).toHaveClass('sr-only', 'md:hidden');
+    // a row is no link, as before
+    expect(within(table).queryAllByRole('link')).toHaveLength(0);
+    // the sub-page: the same three parts, and the search over the full identifier, across the slash
+    await act(async () => {
+      await router.navigate(`/o/${t.org}/open-pulls/all`);
+    });
+    await waitFor(() => expect(screen.getAllByTestId('open-pulls.all.row')).toHaveLength(3));
+    const line = screen.getAllByTestId('open-pulls.all.row')[0]!;
+    expect(within(line).getByTestId('open-pulls.all.owner')).toHaveTextContent('Organization: DFXswiss');
+    expect(within(line).getByTestId('open-pulls.all.name')).toHaveTextContent('Repository: Agent');
+    expect(within(line).getByTestId('open-pulls.all.open')).toHaveTextContent('Open PRs: 7');
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search a repository' }), {
+      target: { value: 'other-org/web' },
+    });
+    // the row's identity is the full `owner/name` on the shared list's item around the row
+    const repoOf = (row: HTMLElement) => row.closest('[data-repo]')?.getAttribute('data-repo');
+    await waitFor(() =>
+      expect(screen.getAllByTestId('open-pulls.all.row').map(repoOf)).toEqual(['Other-Org/web.site']),
+    );
+  });
+
+  it('splits an identifier only at its first slash and keeps one without an owner whole', () => {
+    expect(splitRepo('DFXswiss/agent')).toEqual({ owner: 'DFXswiss', name: 'agent' });
+    expect(splitRepo('a/b/c')).toEqual({ owner: 'a', name: 'b/c' });
+    expect(splitRepo('noslash')).toEqual({ owner: '', name: 'noslash' });
+    expect(splitRepo('/x')).toEqual({ owner: '', name: '/x' });
+    expect(splitRepo('x/')).toEqual({ owner: '', name: 'x/' });
   });
 
   it('shows a dash on the sub-page where the hub holds no count, and the failure of its read', async () => {
@@ -322,7 +402,8 @@ describe('the page "Open pull requests"', () => {
     mount(t, PAGES, `/o/${t.org}/open-pulls/all`);
     await waitFor(() => expect(screen.getAllByTestId('open-pulls.all.row')).toHaveLength(3));
     const unread = screen.getAllByTestId('open-pulls.all.row')[2]!;
-    expect(unread).toHaveTextContent('example-org/unread');
+    expect(unread.closest('[data-repo]')).toHaveAttribute('data-repo', 'example-org/unread');
+    expect(within(unread).getByTestId('open-pulls.all.name')).toHaveTextContent(/unread$/);
     expect(within(unread).getByTestId('open-pulls.absent')).toHaveTextContent('–');
     state.fail = true;
     act(() => frames.pulls(t.store, { org_id: t.org }));

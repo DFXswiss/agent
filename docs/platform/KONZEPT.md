@@ -4140,6 +4140,64 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Gilt neben [E-90](#e-90) (vier Umgebungen) und [E-91](#e-91).
 - **Umsetzung:** offen – [ADR-1774](adr/1774-every-vm-is-self-contained-and-placed-independently.md) (Regel, Geltungsbereich, Lücken V1 bis V9, Abnahme mit einem und mit zwei Geräten); die Lücken stehen unter [Offene Abweichungen](#d-offen) (Zeile „E-92 In sich geschlossene VMs und unabhängige Platzierung“).
 
+<a id="e-93"></a>
+
+### E-93 – Nur die zentrale Synchronisierung liest GitHub: die Agent-Datenbank ist die einzige Quelle für GitHub-Daten
+
+- **Datum:** 2026-12-19
+- **Regel:** Verbindlich ist die folgende Anforderung.
+  Sie beschreibt den Soll-Zustand der ganzen Plattform, nicht den heutigen Stand (Punkt 9).
+  1. **Nur eine Leserin.**
+     Nur die zentrale, unabhängig laufende Hintergrundsynchronisierung darf GitHub lesen.
+  2. **Nur eine Quelle.**
+     Plattformweit ist die Agent-Datenbank die einzige verbindliche Quelle für GitHub-Daten.
+     Das gilt für sämtliche Dienste und Abläufe, auch ausserhalb des Merge-Prozesses.
+     Frontend, CLI und andere Clients beziehen diese Daten ausschliesslich über die Agent-API, und die Agent-API antwortet dafür allein aus dieser Datenbank.
+     Das Frontend ruft nur die Agent-API auf, auch in jeder Live-Ansicht.
+  3. **Kein anderer Lesepfad.**
+     Direkte, delegierte und über Proxys vermittelte Abfragen, lokale Ersatzquellen, bedarfsabhängiges Nachladen, Fallbacks und von einem Vorgang ausgelöste Lesungen sind ausgeschlossen.
+     Das gilt vor, während und nach jeder Prüfung, für die letzte Freigabe, die Ausführung, jede Wiederholung und die Erfolgskontrolle.
+     Eine Prüfung, eine Freigabe, eine Wiederholung und eine Erfolgskontrolle verwenden ausschliesslich die Agent-Datenbank, und kein Schritt davon löst eine GitHub-Abfrage aus.
+  4. **Fehlende Daten sind ein Grund, kein Anlass zum Lesen.**
+     Fehlende, veraltete oder widersprüchliche Pflichtdaten blockieren die Freigabe.
+     Die Datenbank weist sie als Synchronisierungsgrund aus, und die Blockade löst nie eine Lesung aus; sie endet erst, wenn die Hintergrundsynchronisierung die Daten nachgeführt hat.
+  5. **Neubewertung.**
+     Alle offenen Pull Requests werden periodisch vollständig neu bewertet, ohne Ausnahme und ohne Auswahl.
+     Dazu kommt die zeitnahe Neubewertung bei jeder relevanten Änderung der Datenbank.
+     Beide Wege lesen nur die Agent-Datenbank.
+  6. **Ein Status je Pull Request.**
+     Die Datenbank führt je Pull Request genau eine verbindliche, gespeicherte Entscheidung mit ihrem Status.
+     Sie nennt den geprüften Commit, die Version der angewandten Regeln und sämtliche Blockierungsgründe zugleich, nicht nur den ersten.
+     Jede Ansicht, jede Freigabe und jede Auskunft der Agent-API beruht auf diesem einen Status.
+  7. **Schreiben nur durch zentrale Executoren.**
+     Nur die jeweils zuständigen zentralen Executor-Dienste dürfen autorisierte Schreibbefehle an GitHub senden, und sie nutzen dafür die Quellen und die zentralen Schreiboperationen der Plattform.
+     Kein Client, keine Session und kein Gerät ruft die GitHub-API selbst auf.
+     Der Merge-Executor sendet ausschliesslich den freigegebenen Merge-Befehl, gebunden an genau den geprüften Commit.
+  8. **Erfolg nur über die Datenbank.**
+     Der Merge-Executor liest nach dem Befehl nichts bei GitHub nach.
+     Den Erfolg bestätigen allein die unabhängig synchronisierten Daten in der Agent-Datenbank.
+     Solange sie fehlen, gilt der Befehl als nicht bestätigt, und er wird nie blind wiederholt.
+  9. **Anforderung und Stand sind getrennt.**
+     Die Punkte 1 bis 8 sind die Anforderung.
+     Was der gebaute Stand noch anders macht, ist eine Umsetzungslücke und steht unter [Offene Abweichungen](#d-offen), nie als Ausnahme und nie als Erlaubnis.
+     Eine ältere Aussage, die einen anderen Lesepfad erlaubt oder verlangt, ist durch diese Regel abgelöst, soweit sie ihr widerspricht (Bezug).
+     Keine Ausnahme wird durch einen Text erfunden; sie entscheidet nur der Auftraggeber.
+  10. **Es bleibt.**
+      Jeder Aufruf der Agent-API und jede Datenbankanweisung dahinter bleibt einzeln innerhalb von 100 ms ([E-87](#e-87), ADR-1191); strengere Grenzen bleiben.
+      Die Synchronisierung läuft ausserhalb des Anfragepfads, und ein Verzug zeigt sich als Synchronisierungsgrund (Punkt 4), nie als Wartezeit eines Aufrufs und nie als angehobene Grenze.
+      Zugangsdaten bleiben nach den Regimen von [E-92](#e-92): eigene Zugangsdaten von DFX allein nach dem Verfahren je Gerät (age-Dateien für den YubiKey des Geräts), kein Tresor, kein Geheimnis in einem Text, einem Log oder einem Beispiel.
+- **Bezug:** Schärft [E-83](#e-83) (der Hub hält den Zustand der Pull Requests in seiner Datenbank) von den Core-Repositories auf jede GitHub-Information der Plattform und macht die Datenbank zur einzigen Quelle für jeden Verbraucher.
+  Schränkt [E-88](#e-88) ein: Der Hub liest GitHub für die Koordination nur noch mit seiner Hintergrundsynchronisierung; seine Entscheide und Ausführungen lesen nur die Datenbank, und ein Lesefehler wird als Synchronisierungsgrund ausgewiesen statt durch eine weitere Lesung behandelt.
+  Das Schreiben bleibt beim Hub und seinen zentralen Executoren; es gibt weiter keinen Ausweichweg über ein Gerät.
+  Löst ab, soweit sie widersprechen: die Aussage von [ADR-695](adr/695-auto-merge-per-task-and-pull-request.md) Abschnitt 3, alle Bedingungen würden frisch unmittelbar vor dem Merge-Aufruf gelesen;
+  die Lesungen von [ADR-1660](adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) vor einem wiederholten Schreiben, vor `refused` und bei einem Blick auf einen eingereihten Auftrag samt dem Grund `read_failed`;
+  die Prüfung unmittelbar vor dem Merge-Aufruf von [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) D-7, soweit sie GitHub liest statt die Datenbank;
+  und die Aussage in [pull-request-lifecycle.md](../pull-request-lifecycle.md), die Plattform habe einen Merge vollendet, sobald GitHub ihn als gemergt melde, soweit sie eine Lesung bei GitHub verlangt.
+  Der erwartete Kopf (`sha`) im Merge-Befehl bleibt: er ist Teil des Schreibbefehls und keine Lesung.
+  Bestätigt [E-62](#e-62), [E-76](#e-76) und [E-78](#e-78): Ein Gerät liest GitHub für die Plattform nie.
+  Hub-Aufrufe, die innerhalb der Anfrage bei GitHub nachlesen, sind zugleich Lücken von [E-87](#e-87) ([ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md) Abschnitt 5), keine Ausnahmen.
+- **Umsetzung:** offen – ein ADR mit der vollständigen Bestandsaufnahme aller lesenden Stellen und der Aufteilung in Pull Requests ist noch nicht vergeben; die bekannten Lücken stehen unter [Offene Abweichungen](#d-offen) (Zeile „E-93 Nur die zentrale Synchronisierung liest GitHub“).
+
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
 **Dies sind Auslegungen, keine Entscheide des Auftraggebers.**
@@ -4466,6 +4524,13 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Beobachtet am 2026-12-19 (Pull Request #4234 eines DFX-Repositorys): zwei VMs mit je 50 GiB füllten die Quote von 100 GiB des Geräts der Session, frische Test-VMs mit 1 und 2 Kernen passten dort nicht, zwei Starts endeten vor dem Start mit einer Zeitüberschreitung, und eine unabhängige Platzierung gab es nicht.
     Ob ein bestimmtes anderes Gerät in diesem Moment für die Aufgabe geeignet war und Platz hatte, belegen die Aufzeichnungen nicht; andere Runner führten andere Tests von DFX aus.
   - Schließt: die Lücken V1 bis V9 von [ADR-1774](adr/1774-every-vm-is-self-contained-and-placed-independently.md) Abschnitt 5, je mit einer eigenen Änderung, die keine Kopie von Code am Hub speichert, keine Zugangsdaten verschiebt und die Abnahme von ADR-1774 Abschnitt 6 zeigt; Paket noch nicht vergeben
+- Regel / Stelle: [E-93](#e-93) Nur die zentrale Synchronisierung liest GitHub
+  - Gebauter Stand heute (`develop` 6be6841): Die Regel ist noch nicht umgesetzt, und was folgt, ist eine Lücke, keine Ausnahme.
+    Die Hintergrundsynchronisierung der Core-Repositories ([E-83](#e-83)) gibt es, aber nicht jede Lesung bei GitHub läuft über sie.
+    Die Fakten des Auto-Merge und der Prüfung vor dem Merge-Aufruf werden nach [ADR-695](adr/695-auto-merge-per-task-and-pull-request.md) Abschnitt 3 teils frisch bei GitHub gelesen, und der Merge-Executor von [ADR-1660](adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) liest vor einem wiederholten Schreiben und vor `refused`, ob GitHub gemergt hat.
+    Geräte und Sessions lesen GitHub in einzelnen Wegen der Koordination ([runner-coordination-inventory.md](runner-coordination-inventory.md)), und Module des Hubs, der Runner und der Werkzeuge rufen die GitHub-API selbst auf; die vollständige Liste fehlt noch.
+    Die Agent-Datenbank führt je Pull Request noch nicht genau eine gespeicherte Entscheidung mit geprüftem Commit, Regelversion und allen Blockierungsgründen, und die periodische Neubewertung aller offenen Pull Requests ist nicht als Pflicht gebaut.
+  - Schließt: ein ADR mit der Bestandsaufnahme aller lesenden Stellen und je Lücke ein eigener Pull Request, der keine Kontrolle schwächt und die Grenzen von [E-87](#e-87) hält; Paket noch nicht vergeben
 - Regel / Stelle: [E-87](#e-87) Aufrufe, die ihrer Art nach nicht mit einer Antwort in 100 ms enden
   - Gebauter Stand heute: Der Live-Kanal `GET /v1/stream` und die WebSockets `/v1/device/ws`, `/v1/sessions/{session}/terminal/{request}`, `/v1/device/terminal/{request}`, `/v1/vnc/{request}` und `/v1/device/vnc/{request}` bleiben offen.
     Der Long Poll `POST /v1/me/host/poll` wartet bis zu 20 s; Terminal und Fernbildschirm warten bis zu 120 s auf ihr anderes Ende (`agent_hub.vnc.relay.PAIR_SECONDS`).
