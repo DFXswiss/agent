@@ -40,6 +40,7 @@ from typing import Any
 import psycopg
 import pytest
 
+from agent_hub.http import timing
 from agent_hub.tasks import completion
 from tests.platform.hub.autofix.test_autofix_timing import Timer
 from tests.platform.hub.conftest import HubDatabase
@@ -443,7 +444,8 @@ def test_a_page_whose_tasks_complete_answers_within_100_ms(
     once, and every one of them must hold the bound. The bound holds the client's time of each page (module
     docstring); the time of each page as ADR-1191 section 2 measures it - a timer around the hub app's whole stack
     (`Timer` of `tests/platform/hub/autofix/test_autofix_timing.py`), within the client's - is printed beside it, the
-    figures of violation V9 of `docs/platform/hub-call-inventory.md`."""
+    figures of violation V9 of `docs/platform/hub-call-inventory.md`, with the longest statement of the measured pages
+    as the hub records it (`agent_hub.http.timing`), which must hold the bound as well."""
     scene = checkpoints.scene
     cases = [(tasks, reviews) for tasks in COMPLETING for reviews in (True, False)]
     sizes = [COMPLETING[-1]] + [tasks for tasks, _reviews in cases for _ in range(COMPLETING_PAGES)]
@@ -492,6 +494,9 @@ def test_a_page_whose_tasks_complete_answers_within_100_ms(
     hub = checkpoints.outbox.hub
     timer = Timer(hub.app.middleware_stack)
     monkeypatch.setattr(hub.app, "middleware_stack", timer)
+    # the hub's own recording of every statement (`agent_hub.http.timing`), fresh for the measured pages
+    figures = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", figures)
     found: dict[tuple[int, bool], list[float]] = {}
     at_hub: dict[tuple[int, bool], list[float]] = {}
     remaining = iter(pages[1:])
@@ -501,8 +506,16 @@ def test_a_page_whose_tasks_complete_answers_within_100_ms(
     assert len(timer.seen) == len(cases) * COMPLETING_PAGES  # one request of the hub per page
     # the figures of a pull request's text: the client's time and the hub's (ADR-1191 section 2) of each page
     print(f"completing pages, ms (tasks per page, reviews): client {found}, hub {at_hub}")
+    statements = [kept for kept in figures.snapshot().statements if kept.owner == "POST /v1/device/pr-outcomes"]
+    longest = max(statements, key=lambda kept: kept.largest)
+    print(
+        f"completing pages: {sum(kept.count for kept in statements)} statements and waits, together"
+        f" {sum(kept.seconds for kept in statements) * 1000:.1f} ms of the pages' {sum(timer.seen) * 1000:.1f} ms at"
+        f" the hub, the longest {longest.largest * 1000:.1f} ms ({longest.shape.text!r})"
+    )
     slow = {case: times for case, times in found.items() if max(times) > BOUND_MS}
     assert not slow, f"pages over {BOUND_MS} ms (tasks per page, reviews): {slow}"
+    assert longest.largest * 1000 <= BOUND_MS, f"a statement over {BOUND_MS} ms: {longest}"
 
 
 WATCHED = """

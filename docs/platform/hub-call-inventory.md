@@ -324,9 +324,15 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - The wall time of the same pages (median 53.3 and 53.4 ms before, 49.8 and 51.1 ms after; slowest page 65.3 and 61.9 ms before, 54.6 and 54.8 ms after) moves inside the spread of that machine.
 - Measured as ADR-1191 section 2 says (the timer around the hub app's whole ASGI stack, `tests/platform/hub/autofix/test_autofix_timing.py` `Timer`), four pages per case on the same VM: slowest page of 50 tasks 54.0 and 62.8 ms with and without `reviews` before, 52.3 and 57.5 ms after.
 - #1631 deviates from ADR-1191 section 6: it is a partial gain and does not show the bound on the release runners; the API, the page size and the product behaviour stay as they are, and the remaining gain belongs to #1633 or a later change.
+- #1633 sends together what a completing page waited for one by one: the lock of its tasks with the reads under it, the reads of the attention derivation after its first one, the main sessions with the core repositories; the close takes the rows the report locked instead of locking them again.
+- #1633 also lets the close of a task call its date history (`task_history_dates`) and its claim trigger (`hub.core_pull_claimed`) only for work they have (migration `20261219004512_task_close_triggers`); the rows they write stay the same.
+- Before and after #1633 (the same test, three interleaved rounds on a work VM with 4 cores, PostgreSQL 16 with `fsync`, `synchronous_commit` and `full_page_writes` on, base develop e326b1f2): waits for the database per completing page 28 before, 21 after; statements and waits the hub records 82.5 per page before, 74.5 after.
+- Slowest page of 50 tasks at the hub (ADR-1191 section 2) in the three rounds: 38.4, 33.7 and 33.2 ms before, 30.2, 31.1 and 32.8 ms after; their means 30.5 to 33.1 ms before, 29.3 to 30.7 ms after; 0 of 72 pages over 100 ms on either side.
+- The longest statement or wait of those pages as the hub records it (`agent_hub.http.timing`): at most 3.7 ms before and 3.8 ms after; statements and waits are about 70 % of a page's time there (422 of 591 ms for the 24 pages of a round after).
+- #1633 deviates from ADR-1191 section 6 as #1631 did: a gain of about 2 ms per page of 50 tasks (6 %) on the work VM does not show the bound on the release runners, where the same pages took 96.8 to 109.9 ms before (run 50292134000), and the job `timing` there, which only a person starts, has not measured its head.
 - Volume: the test's own seeded workgroup, not a production-like volume, except the #1428 test above.
 - State: a violation, because pages over 100 ms were measured on develop 5cd8232 and in CI on 60392bf9; the later passes (0 of 96 on 60392bf9, the test on 9893904f) are on the test's own volume and on single machines, so the entry stays until a measurement at production-like volume shows that the call holds.
-- Repair: none yet that holds the bound on the release runners; #1617 lowers the statements and #1631 the CPU time of a page, neither by enough for the margin of a release runner.
+- Repair: none yet that holds the bound on the release runners; #1617 lowers the statements, #1631 the CPU time and #1633 the waits of a page, none by enough for the margin of a release runner.
 
 ### V10
 
