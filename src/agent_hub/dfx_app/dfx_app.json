@@ -1,12 +1,9 @@
 {
-  "schema": "dfx-app/v1",
+  "schema": "dfx-app/v2",
   "app": {
     "id": 6080269,
-    "slug": "dfx-agent",
-    "owner": "DFXswiss"
+    "slug": "dfx-agent"
   },
-  "installation_account": "DFXswiss",
-  "production_origin": "https://agent.dfx.swiss",
   "approval_names": ["agent/approval"],
   "operations": {
     "pulls.read": {

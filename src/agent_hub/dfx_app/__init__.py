@@ -60,5 +60,5 @@ def credentials(environ: Mapping[str, str]) -> DfxAppDelivery | None:
     if not socket_path.is_absolute() or ".." in socket_path.parts:
         raise ConfigError(f"{DFX_APP_KEY_SOCKET} must be the absolute path of the secrets socket")
     if _value(environ, CORE_REPOS_ORG) is None:
-        raise ConfigError(f"{DFX_APP_KEY_SOCKET} needs {CORE_REPOS_ORG}, the DFX organization the App acts for")
+        raise ConfigError(f"{DFX_APP_KEY_SOCKET} needs {CORE_REPOS_ORG}, the organization the App acts for")
     return DfxAppDelivery(installation_id=int(installation), socket=socket_path)

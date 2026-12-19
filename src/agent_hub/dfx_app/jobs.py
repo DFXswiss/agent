@@ -29,7 +29,7 @@ def verify(context: Any) -> int:
     provider = shared.current()
     if provider is None:
         try:
-            provider = shared.build(context.config)
+            provider = shared.build(context.config, context.pool)
         except DfxAppError as error:
             shared.configure(None, error.code)
             LOG.warning("dfx_app.delivery refused code=%s", error.code)

@@ -446,7 +446,14 @@ class HubConfig:
     dfx_app: DfxAppDelivery | None = None
     """`AGENT_HUB_DFX_APP_INSTALLATION_ID` and `…_KEY_SOCKET`: where the hub's key of the one GitHub App of DFX Agent
     comes from (ADR-1759 section 5), checked at the start (`agent_hub.dfx_app.credentials`: both or neither, only with
-    `AGENT_HUB_CORE_REPOS_ORG`, never the key itself); None = no provider, every user of it stays fail-closed."""
+    `AGENT_HUB_CORE_REPOS_ORG`, never the key itself); None = no provider, every user of it stays fail-closed. The
+    provider acts for that organization only while the organization itself holds the App in a company record
+    (`agent_hub.dfx_app.binding`). Read only on the production hub while the containment of ADR-1759 section 0 holds;
+    elsewhere always None."""
+    real_access_ignored: tuple[str, ...] = ()
+    """The names of the settings of real credentials set on a hub that is not the production hub: never read, also not
+    checked, named once at the start (`agent_hub.dfx_app.boundary`, ADR-1759 section 0, a containment, no authorization
+    decision); the hub starts with every feature as usual."""
     slow_request_ms: int = DEFAULT_SLOW_REQUEST_MS
     """`AGENT_HUB_SLOW_REQUEST_MS`: the bound of a slow request's line `hub.slow` and of a stalled event loop's line
     `hub.stall` (1 to 600000 ms; default 1000)."""
@@ -908,7 +915,8 @@ def load_config(
     if unknown:
         raise ConfigError(f"{unknown[0]} is not a hub setting")
     public = parse_public_url(_require(environ, PUBLIC_URL))
-    _production_only(environ, public.origin)
+    real_ignored = _real_access_ignored(environ, public.origin)
+    real_access = _production(public.origin)
     try:
         database = parse_connection_string(_require(environ, DATABASE))
     except ConnectionStringError:
@@ -994,8 +1002,10 @@ def load_config(
         core_repo_aliases=parse_core_repo_aliases(
             _value(environ, CORE_REPO_ALIASES), _core_repo_names(core_repos_path)
         ),
-        github_app=_github_app(environ),
-        dfx_app=_dfx_app(environ),
+        # outside the production hub the settings of real DFX access are never read, also not checked (ADR-1759 s. 0)
+        github_app=_github_app(environ) if real_access else None,
+        dfx_app=_dfx_app(environ) if real_access else None,
+        real_access_ignored=real_ignored,
         slow_request_ms=_bounded_int(
             environ, SLOW_REQUEST_MS, DEFAULT_SLOW_REQUEST_MS, _SECONDS_RE, MAX_SLOW_REQUEST_MS
         ),
@@ -1010,12 +1020,20 @@ def _github_app(environ: Mapping[str, str]) -> AppCredentials | None:
     return credentials(environ)
 
 
-def _production_only(environ: Mapping[str, str], origin: str) -> None:
-    """Real DFX access only on the production hub, checked before any credential is parsed (ADR-1759 section 0,
-    `agent_hub.dfx_app.boundary`). Imported here: the package imports the names and `ConfigError` of this module."""
+def _production(origin: str) -> bool:
+    """Whether this hub is the production hub, the only one that reads a setting of real DFX access (ADR-1759 section
+    0, `agent_hub.dfx_app.boundary`). Imported here: the package imports the names and `ConfigError` of this module."""
     from agent_hub.dfx_app import boundary  # noqa: PLC0415
 
-    boundary.require(environ, origin)
+    return boundary.production(origin)
+
+
+def _real_access_ignored(environ: Mapping[str, str], origin: str) -> tuple[str, ...]:
+    """The names of the settings of real DFX access set on a hub that is not the production hub (never their values,
+    `agent_hub.dfx_app.boundary.ignored`)."""
+    from agent_hub.dfx_app import boundary  # noqa: PLC0415
+
+    return boundary.ignored(environ, origin)
 
 
 def _dfx_app(environ: Mapping[str, str]) -> DfxAppDelivery | None:
