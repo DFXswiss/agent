@@ -1253,7 +1253,7 @@ def test_the_organizations_record_decides_access_never_a_name_in_code(monkeypatc
     nothing read or written) although the inventory names it, and no organization is denied by its name. A round takes
     no environment at all: an environment is isolated by the records its hub holds, not by the gate."""
     inventory = replace(POLICY, repositories=("DFXswiss/*", "example-org/*", "other-org/*"))
-    acted: list[tuple[str, str]] = []
+    acted: list[tuple[str, str | None]] = []
 
     @asynccontextmanager
     async def app_client(_context: Any, found: app.App, scope: app.Scope) -> AsyncIterator[Any]:
