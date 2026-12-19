@@ -10,10 +10,14 @@ largest transient working set its threads ever had together, and stays there: fr
 Measured off production on a DFX work VM with 4 cores (the hub with the volume data set of KOR-35 and eight threads
 of signed device reads, 10 minutes each): without a release the process stayed at 298 MiB, of which glibc held about
 100 MiB free (`mallinfo2().fordblks`) while the Python objects in use stayed flat; `malloc_trim(0)` every 30 seconds
-brought it back to about 210 MiB after every pass, each pass taking a few milliseconds. `fordblks` still counts the
-free chunks whose pages a pass gave back, so the resident memory is the figure that shows the effect. With larger answers the retained
-part grows with them, and nothing gave it back before the process was killed at its memory limit. The line `hub.memory`
-tells the two cases apart in production: memory in use that grows is live data, free memory that grows is retention.
+brought it back to about 210 MiB after every pass, each pass taking a few milliseconds. With larger answers the
+retained part grows with them, and nothing gave it back before the process was killed at its memory limit. The line
+`hub.memory` tells the cases apart in production: a resident memory that grows with the memory glibc holds in use is
+live data; one that `released_mib` brings down again on every pass is retention. `fordblks` still counts the free
+chunks whose pages a pass gave back, so the resident memory, not the free figure, shows the effect.
+
+The guest's two processes do the same for the same reason (`agent_guest.memory.Trimmer`, HOT-55); the hub may not
+import the guest's packages (`tests/platform/test_import_boundaries.py`), so it has this module of its own.
 
 **What.** `release` asks glibc to give every free page of every arena back to the system (`malloc_trim(0)`) and
 measures it: the resident memory before and after, the memory glibc holds in use and free (`mallinfo2`), and the time
@@ -94,19 +98,24 @@ class _Glibc:
         return int(found.uordblks), int(found.fordblks)
 
 
-def glibc() -> Allocator | None:
-    """The C library of the process when it is glibc with `malloc_trim` and `mallinfo2`, else None."""
+def glibc(load: Callable[[None], Any] = ctypes.CDLL) -> Allocator | None:
+    """The C library of the process (`load(None)`, the symbols the process already has) when it is glibc with
+    `malloc_trim` and `mallinfo2`, else None."""
     try:
-        library = ctypes.CDLL(None)
-        return _Glibc(library) if hasattr(library, "malloc_trim") and hasattr(library, "mallinfo2") else None
-    except (OSError, AttributeError):
+        library = load(None)
+    except OSError:
         return None
+    return _Glibc(library) if hasattr(library, "malloc_trim") and hasattr(library, "mallinfo2") else None
 
 
-def resident_bytes() -> int | None:
-    """The resident memory of the process (`/proc/self/statm`), None where there is no such file."""
+STATM = "/proc/self/statm"
+"""Linux's sizes of the process in pages; its second field is the resident set."""
+
+
+def resident_bytes(path: str = STATM) -> int | None:
+    """The resident memory of the process (`STATM`), None where there is no such file or it does not read as one."""
     try:
-        with open("/proc/self/statm", encoding="ascii") as found:
+        with open(path, encoding="ascii") as found:
             return int(found.read().split()[1]) * os.sysconf("SC_PAGE_SIZE")
     except (OSError, ValueError, IndexError):
         return None
@@ -142,14 +151,16 @@ def _allocator() -> Allocator | None:
 def release(
     allocator: Allocator | None = None,
     *,
-    resident: Callable[[], int | None] = resident_bytes,
+    resident: Callable[[], int | None] | None = None,
     clock: Callable[[], float] = time.perf_counter,
 ) -> Released | None:
     """Give every free page of the allocator back to the system and measure it (module docstring); None where the C
-    library is no glibc."""
+    library is no glibc. Without `resident` the process's own figure (`resident_bytes`)."""
     found = allocator if allocator is not None else _allocator()
     if found is None:
         return None
+    if resident is None:
+        resident = resident_bytes
     before = resident()
     begun = clock()
     found.trim()

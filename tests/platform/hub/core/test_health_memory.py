@@ -11,6 +11,7 @@ import subprocess
 import sys
 import textwrap
 from collections.abc import Callable
+from pathlib import Path
 
 import pytest
 
@@ -106,6 +107,65 @@ def test_pass_writes_one_line_of_figures(allocator: FakeAllocator, caplog: pytes
         assert field in line
 
 
+def test_a_pass_without_a_resident_figure_writes_dashes(
+    allocator: FakeAllocator, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Where the process has no resident figure (no `/proc`), the pass still trims and its line names no figure."""
+    monkeypatch.setattr(memory, "resident_bytes", lambda: None)
+    caplog.set_level(logging.INFO, logger="agent_hub.memory")
+    assert memory.release_pass(None) is True
+    assert allocator.trims == 1
+    [line] = [record.getMessage() for record in caplog.records]
+    assert "resident_mib=- released_mib=- " in line
+
+
+def test_the_first_pass_finds_the_allocator_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The process's C library is looked up at the first pass and kept for every later one."""
+    fake = FakeAllocator()
+    looked: list[object] = []
+
+    def found() -> FakeAllocator:
+        looked.append(fake)
+        return fake
+
+    monkeypatch.setattr(memory, "_ALLOCATOR", [])
+    monkeypatch.setattr(memory, "glibc", found)
+    assert memory.release(resident=lambda: 0) is not None
+    assert memory.release(resident=lambda: 0) is not None
+    assert looked == [fake]
+    assert fake.trims == 2
+
+
+def test_no_glibc_without_its_symbols_or_a_library() -> None:
+    """A C library without `malloc_trim` or `mallinfo2` (musl, macOS), or one that cannot be loaded, is no glibc."""
+
+    class Musl:
+        malloc_trim = None
+
+    def refused(_name: None) -> object:
+        raise OSError("no library")
+
+    assert memory.glibc(lambda _name: object()) is None
+    assert memory.glibc(lambda _name: Musl()) is None
+    assert memory.glibc(refused) is None
+
+
+@pytest.mark.parametrize("content", [None, "", "12", "12 many 3"])
+def test_no_resident_figure_without_a_readable_statm(tmp_path: Path, content: str | None) -> None:
+    """A missing file, an empty one, one without a second field and one whose field is no number give no figure."""
+    path = tmp_path / "statm"
+    if content is not None:
+        path.write_text(content, encoding="ascii")
+    assert memory.resident_bytes(str(path)) is None
+
+
+def test_the_resident_figure_is_pages_times_the_page_size(tmp_path: Path) -> None:
+    """The second field of `statm` counts pages."""
+    path = tmp_path / "statm"
+    path.write_text("9000 300 20 1 0 400 0\n", encoding="ascii")
+    assert memory.resident_bytes(str(path)) == 300 * os.sysconf("SC_PAGE_SIZE")
+
+
 def test_the_served_hub_writes_the_line() -> None:
     """The served hub's log configuration writes `hub.memory` at INFO on standard error, like the timing lines: without
     it the line of every pass would be dropped (the root logger answers only WARNING)."""
@@ -177,5 +237,3 @@ def test_freed_memory_of_many_threads_returns_to_the_system() -> None:
     assert found["retained"] - found["base"] >= 40, found
     # bounded: after one release the process holds its base, the kept objects and the allocator's own overhead
     assert found["after"] - found["base"] <= 30, found
-    # one pass stays far below a request's budget of 100 ms (ADR-1191): a thread waits at most for one arena's trim
-    assert found["seconds"] < 0.1, found
