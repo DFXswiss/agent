@@ -1,7 +1,7 @@
 """Stage 3 (docs/a38.md "Test and review protocol", ADR-1065): the release gate `platform-release-gate.yml`.
 
 The gate's script runs as GitHub runs it (`python3 -I <file>`) with a fake `gh` that serves the open release pull
-requests, the workflow runs of a head, their jobs, the head of staging, the runs of the gate itself, the statuses of a
+requests, the workflow runs of a head, their jobs, the runs of the gate itself, the statuses of a
 head, the comments and the collaborator permissions, logs every call, records every commit status and every
 dispatch request the script would post (none: the gate starts no suite). Every run ends green
 unless it breaks (owner's choice "c" of 2026-12-16): a superseded run stops green, the required run is never cancelled
@@ -174,8 +174,6 @@ elif path.startswith("repos/DFXswiss/agent/commits/") and path.endswith("/status
         {"context": c, "state": e["state"], "description": e["description"], "target_url": e["target_url"]}
         for c, e in newest.items()
     ]}))
-elif path == "repos/DFXswiss/agent/branches/staging":
-    print(json.dumps({"name": "staging", "commit": {"sha": state["staging"]}}))
 elif path.startswith(SELF_RUNS):
     params = dict(item.split("=", 1) for item in path.partition("?")[2].split("&"))
     assert params.get("per_page") == "100" and set(params) <= {"per_page", "status"}, path
@@ -442,7 +440,6 @@ def run_release_gate(
     ref: str = "refs/heads/develop",
     run_id: str = "4242",
     run_url: str = RUN_URL,
-    staging: str = HEAD,
     gate_runs: list[dict[str, Any]] | None = None,
     order_wait: str = "0",
     expect: str = "green",
@@ -450,7 +447,7 @@ def run_release_gate(
     summary_path: str | None = "",
 ) -> Run:
     """Run the gate's script once. `expect` is how the run must end: `green`, `red` or `cancelled` (terminated by a
-    cancel of its own run, which no run of the gate may do any more). `staging` is the head of staging, `gate_runs` the
+    cancel of its own run, which no run of the gate may do any more). `gate_runs` the
     runs of the gate itself (a run with `after: k` shows only from the (k+1)-th listing on), and their jobs come from
     `jobs` by run ID. `summary_path`
     is the job summary file (empty: one in `tmp_path`; None: no `GITHUB_STEP_SUMMARY`, as outside GitHub)."""
@@ -474,7 +471,6 @@ def run_release_gate(
         "flaky": [list(entry) for entry in flaky or []],
         "unfiltered": unfiltered,
         "unfiltered_pulls": unfiltered_pulls,
-        "staging": staging,
         "gate_runs": gate_runs or [],
     }
     (tmp_path / "state.json").write_text(json.dumps(state), encoding="utf-8")
@@ -1046,7 +1042,7 @@ def test_a_suite_that_is_not_started_is_pending_never_failure(tmp_path: Path, wo
     until a person starts it there."""
     runs, jobs = green_runs()
     runs[workflow] = []
-    run = run_release_gate(tmp_path, runs=runs, jobs=jobs, staging=OTHER)
+    run = run_release_gate(tmp_path, runs=runs, jobs=jobs)
     assert run.dispatches == []
     context = SUITE_CONTEXTS[workflow]
     assert run.final(context) == "pending"
@@ -1179,7 +1175,7 @@ def test_a_run_without_jobs_fails(tmp_path: Path, workflow: str) -> None:
     assert run.description(SUITE_CONTEXTS[workflow]) == "failed: no job; start a new run by hand"
 
 
-# --- the release suites: the heavy suites as called workflows of one push run of staging ---------------------------
+# --- the release suites: the heavy suites as called workflows of one run a person starts on staging -----------------
 
 SUITES = "platform-release-suites.yml"
 SUITES_RUN = 7000
@@ -1242,8 +1238,9 @@ def jobs_reads(run: Run, ident: int = SUITES_RUN) -> int:
 
 @pytest.mark.parametrize("event", ["push", "workflow_dispatch"])
 def test_a_green_release_suites_run_passes_every_heavy_suite(tmp_path: Path, event: str) -> None:
-    """DFXswiss/agent#1434: the suites ran as dispatched runs, which show in no pull request's Checks. Now one push run
-    of staging calls them all: its jobs decide each suite, its jobs are read once, and nothing is started again."""
+    """DFXswiss/agent#1434: the suites ran as dispatched runs, which show in no pull request's Checks. Now one run
+    of the release suites calls them all: its jobs decide each suite, its jobs are read once, and the gate starts
+    nothing."""
     runs, jobs = with_suites(suites_run(event=event))
     run = run_release_gate(tmp_path, runs=runs, jobs=jobs)
     for workflow in HEAVY:
@@ -1371,7 +1368,8 @@ def test_a_summary_that_cannot_be_written_never_breaks_the_gate(tmp_path: Path) 
 
 @pytest.mark.parametrize("conclusion", ["cancelled", "failure", "startup_failure", None])
 def test_a_finished_release_suites_run_without_a_suite_s_jobs_fails(tmp_path: Path, conclusion: str | None) -> None:
-    """A run cancelled (by a person, or by a newer push) before a suite began: the run's conclusion is the reason."""
+    """A run cancelled (by a person, or by a newer run on staging) before a suite began: the run's conclusion is the
+    reason."""
     jobs = [job for job in suites_jobs() if not job["name"].startswith("platform-web-e2e")]
     runs, all_jobs = with_suites(suites_run(conclusion), jobs)
     run = run_release_gate(tmp_path, runs=runs, jobs=all_jobs)
@@ -1416,7 +1414,7 @@ def test_only_a_release_suites_run_of_exactly_the_staging_head_counts(
     """SHA isolation: a run of another commit, of another branch than staging (compared with case), of a pull request
     or of a fork never counts, also when the API ignored the head filter."""
     runs, jobs = with_suites(suites_run(**changes))
-    run = run_release_gate(tmp_path, runs=runs, jobs=jobs, staging=OTHER, unfiltered=unfiltered)
+    run = run_release_gate(tmp_path, runs=runs, jobs=jobs, unfiltered=unfiltered)
     for workflow in HEAVY:
         assert run.final(SUITE_CONTEXTS[workflow]) == "pending", label
         assert run.description(SUITE_CONTEXTS[workflow]) == NOT_STARTED_TEXT, label
@@ -1444,7 +1442,7 @@ def test_a_newer_staging_head_judges_only_its_own_release_suites_run(tmp_path: P
     runs[SUITES].append(newer)
     jobs["7100"] = []
     pulls = [release_pull(head={"sha": OTHER, "ref": "staging", "repo": {"full_name": REPO}})]
-    run = run_release_gate(tmp_path, pulls=pulls, runs=runs, jobs=jobs, staging=OTHER, comments=passing_records(OTHER))
+    run = run_release_gate(tmp_path, pulls=pulls, runs=runs, jobs=jobs, comments=passing_records(OTHER))
     assert {status["path"] for status in run.statuses} == {f"repos/{REPO}/statuses/{OTHER}"}
     for workflow in HEAVY:
         assert run.final(SUITE_CONTEXTS[workflow], OTHER) == "pending"
@@ -2135,8 +2133,8 @@ def test_the_gate_runs_on_every_event_that_can_change_an_item() -> None:
     names = [workflows()[name]["name"] for name in (*LIGHT, *HEAVY, SUITES)]
     assert on["workflow_run"] == {"workflows": names, "types": ["requested", "in_progress", "completed"]}
     assert on["workflow_dispatch"] is None
-    # Review 1 finding 3: GitHub promises no `workflow_run` for a run the workflow token dispatched, so the schedule
-    # normally judges a started suite within about 15 minutes; off the full hour, when GitHub delays schedules most
+    # the fallback for a delayed or dropped event: the schedule judges the head again within about 15 minutes, off
+    # the full hour, when GitHub delays schedules most (ADR-1065 sections 8 and 11)
     assert on["schedule"] == [{"cron": "7,22,37,52 * * * *"}]
     condition = normal(data["jobs"]["gate"]["if"])
     assert condition.startswith("github.event_name == 'schedule' || ")
@@ -2364,7 +2362,7 @@ def cloudflare_missing(tmp_path: Path, script: str) -> bool:
 def not_started_is_pending(tmp_path: Path, script: str) -> bool:
     runs, jobs = green_runs()
     runs["test.yml"] = []
-    run = _gate(tmp_path, script, runs=runs, jobs=jobs, staging=OTHER)
+    run = _gate(tmp_path, script, runs=runs, jobs=jobs)
     return run.final(SUITE_CONTEXTS["test.yml"]) == "pending" and run.final() == "pending"
 
 
@@ -2698,7 +2696,7 @@ def release_suites_pass(tmp_path: Path, script: str) -> bool:
 @scenario
 def release_suites_of_a_case_variant_do_not_count(tmp_path: Path, script: str) -> bool:
     runs, jobs = with_suites(suites_run(branch="Staging"))
-    return _gate(tmp_path, script, runs=runs, jobs=jobs, staging=OTHER).final(SUITE_CONTEXTS["test.yml"]) == "pending"
+    return _gate(tmp_path, script, runs=runs, jobs=jobs).final(SUITE_CONTEXTS["test.yml"]) == "pending"
 
 
 def _running_called(tmp_path: Path, script: str, report: str) -> Run:
