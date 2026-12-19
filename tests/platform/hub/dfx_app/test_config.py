@@ -9,6 +9,7 @@ request proves that a refusal outside production sends nothing.
 
 from __future__ import annotations
 
+import argparse
 import base64
 import logging
 import re
@@ -147,10 +148,15 @@ def test_the_hubs_start_prints_the_line_and_serves(
     from agent_hub import cli  # noqa: PLC0415
 
     served: list[object] = []
-    monkeypatch.setattr(cli, "serve", lambda config: served.append(config) or 0)
+
+    def serve(config: object) -> int:
+        served.append(config)
+        return 0
+
+    monkeypatch.setattr(cli, "serve", serve)
     for name, value in _environ(key, url="https://stg-agent.dfx.swiss").items():
         monkeypatch.setenv(name, value)
-    assert cli.serve_command(SimpleNamespace()) == 0
+    assert cli.serve_command(argparse.Namespace()) == 0
     assert len(served) == 1
     printed = capsys.readouterr().err
     assert "agent-hub: dfx_app.disabled reason=not_production ignored=" in printed
@@ -158,7 +164,7 @@ def test_the_hubs_start_prints_the_line_and_serves(
     # the production hub prints no such line
     for name, value in _environ(key).items():
         monkeypatch.setenv(name, value)
-    assert cli.serve_command(SimpleNamespace()) == 0
+    assert cli.serve_command(argparse.Namespace()) == 0
     assert "dfx_app.disabled" not in capsys.readouterr().err
 
 
