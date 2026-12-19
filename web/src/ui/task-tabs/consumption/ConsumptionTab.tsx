@@ -738,6 +738,8 @@ export function ConsumptionTab({ orgId, taskId }: TaskTabProps) {
   const { t } = useI18n();
   const reason = useReason();
   const breakdownId = useId();
+  // its own title ID: the sessions card and the machines breakdown may show at once (a work VM while the row is unknown)
+  const sessionsId = useId();
   const row = useStore((state) => state.tasks.tasks[taskId], app.store);
   const [read, again] = useConsumption(taskId, row?.state_at, row?.state === 'working');
   const [retry, setRetry] = useState(0);
@@ -795,7 +797,7 @@ export function ConsumptionTab({ orgId, taskId }: TaskTabProps) {
       )}
       {/* the task row not known yet: no figures of its machines, its sessions already */}
       {read.status === 'ready' && row === undefined && sessionItems.length > 0 && (
-        <Card title={t('consumption.sessions')} titleId={breakdownId} headBelow={8}>
+        <Card title={t('consumption.sessions')} titleId={sessionsId} headBelow={8}>
           <div className={CARD_BODY}>
             <SessionTable items={sessionItems} />
           </div>

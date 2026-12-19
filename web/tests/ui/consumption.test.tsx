@@ -392,6 +392,29 @@ describe('the tab Consumption', () => {
     expect(t.client.of(`GET /v1/scopes/${t.wg}/events`)).toHaveLength(0);
   });
 
+  it('names the sessions card and the machines breakdown each by its own title while the task row is not known', async () => {
+    const t = await taskWorld();
+    // the shared answer holds a work VM, so the breakdown shows beside the sessions card
+    t.client.on(`GET /v1/tasks/${TASK}/consumption`, () => consumptionBody(TASK));
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, NO_EVENTS);
+    mount(t, [{ path: '/', element: <ConsumptionTab orgId={t.org} taskId={TASK} /> }], '/');
+    // each card is a region named by its own title (its `<h2>`), never by the other card's
+    const card = async (title: string) => {
+      const heading = await screen.findByRole('heading', { level: 2, name: title });
+      const section = heading.closest('section')!;
+      expect(section).toHaveAttribute('aria-labelledby', heading.id);
+      expect(within(section).getByRole('heading', { level: 2 })).toBe(heading);
+      return section;
+    };
+    const sessions = await card('Sessions of this task');
+    const breakdown = await card('Per work VM, test run and job');
+    expect(sessions).not.toBe(breakdown);
+    expect(sessions).toHaveAccessibleName('Sessions of this task');
+    expect(breakdown).toHaveAccessibleName('Per work VM, test run and job');
+    const titles = screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.id);
+    expect(new Set(titles).size).toBe(titles.length);
+  });
+
   it('keeps the time running while only a job runs', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(Date.parse('2026-11-21T12:00:00.000Z'));
