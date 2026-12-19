@@ -181,12 +181,21 @@ describe('the newest proposal', () => {
     expect(await findProposal(context, target, 2275)).toEqual({ kind: 'none', cut: false });
   });
 
-  it('refuses a newest proposal the gate would refuse, an expired one and one whose meta differs', async () => {
+  it('refuses a newest proposal the gate would refuse and one whose meta differs, and marks an expired one', async () => {
     const { target, context, put } = await world();
     await put(releaseText(2274, { pull: '02274' }));
     expect(await findProposal(context, target, 2274)).toEqual({ kind: 'refused', reason: 'pull' });
-    await put(releaseText(2274, { issued: '2026-12-18T08:00:00Z', 'not-after': '2026-12-19T08:00:00Z' }));
-    expect(await findProposal(context, target, 2274)).toEqual({ kind: 'refused', reason: 'expired' });
+    // an expired request stays the newest one, marked: the page shows it invalid and offers no approval
+    const late = releaseText(2274, { issued: '2026-12-18T08:00:00Z', 'not-after': '2026-12-19T08:00:00Z' });
+    await put(late);
+    const expired = (await findProposal(context, target, 2274)) as { kind: string; proposal: Proposal };
+    expect([expired.kind, expired.proposal.expired, expired.proposal.request.text]).toEqual(['found', true, late]);
+    // a time the gate refuses for its form is no expiry
+    await put(releaseText(2274, { issued: '2026-12-19T11:00:00Z', 'not-after': '2026-12-19T12:00:00Z' }));
+    expect(await findProposal(context, target, 2274)).toEqual({ kind: 'refused', reason: 'issued_in_future' });
+    await put(releaseText());
+    const current = (await findProposal(context, target, 2274)) as { proposal: Proposal };
+    expect(current.proposal.expired).toBe(false);
     await put(releaseText(), { meta: { request: 'b'.repeat(64) } });
     expect(await findProposal(context, target, 2274)).toEqual({ kind: 'refused', reason: 'meta' });
     await put(releaseText(), { meta: { not_after: '2026-12-20T08:00:00Z' } });

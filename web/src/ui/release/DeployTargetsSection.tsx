@@ -157,16 +157,13 @@ function MemberPicker({
   const directory = useDirectory(org, true);
   const items = useMemo(
     () =>
-      members.map(
-        (id): MemberChoice => ({
-          id,
-          name:
-            knownPersonName(t, directory, id) ?? `${t('names.person.unknown')} · ${t('names.id.value', { id })}`,
-          chosen: chosen.includes(id),
-          toggle: onToggle,
-          testId,
-        }),
-      ),
+      members.map((id): MemberChoice => ({
+        id,
+        name: knownPersonName(t, directory, id) ?? `${t('names.person.unknown')} · ${t('names.id.value', { id })}`,
+        chosen: chosen.includes(id),
+        toggle: onToggle,
+        testId,
+      })),
     [members, t, directory, chosen, onToggle, testId],
   );
   return (

@@ -6,8 +6,9 @@
 // - `findProposal`: the workgroup's target of `agent-core/agent-hub` (a record that opened, not retired), its entries,
 //   and the newest proposal the device signed: opened with the reader key, the device's Ed25519 SSHSIG checked in the
 //   namespace `dfx-deploy-proposal` (`sshsig.ts`), the text parsed strictly as `dfx-agent-release-v1`
-//   (`releaseText.ts`), `meta` matching the text, and the gate's time rules at `now`. A newer proposal of the target
-//   supersedes the older ones, so a newest proposal of another kind or another pull request means none for this one.
+//   (`releaseText.ts`), `meta` matching the text, and the gate's time rules at `now` - an expired one is kept and
+//   marked `expired`, so the page shows it invalid instead of hiding it. A newer proposal of the target supersedes the
+//   older ones, so a newest proposal of another kind or another pull request means none for this one.
 // - `listApprovals`, `approvalOf`: `GET /v1/workgroups/{wg}/release-approvals?repo=&number=` and its strict form.
 // - `approve`: one approval, the person's gesture with one approval key that has not signed this request - the
 //   challenge is the SSHSIG signed-data blob of exactly the shown text (`signedData`), `allowCredentials` that one key,
@@ -95,6 +96,8 @@ export interface Proposal {
   readonly request: ReleaseRequest;
   /** The device's armored SSHSIG of the text (namespace `dfx-deploy-proposal`). */
   readonly sig: string;
+  /** Its `not-after` passed: shown as invalid (ADR-1821 section 6), never offered for an approval. */
+  readonly expired: boolean;
 }
 
 /** Why no proposal is offered: none for this pull request (`none`), more entries than one read follows (`cut`), or the
@@ -136,8 +139,16 @@ export async function findProposal(context: Context, target: DeployTarget, numbe
         return { kind: 'refused', reason: 'meta' };
       }
       if (request.pull !== number) return { kind: 'none', cut };
-      checkTime(request, context.now());
-      return { kind: 'found', proposal: { target, seq: item.seq, request, sig: opened.sig } };
+      // an expired request is still the newest one: the page shows it invalid with its reason (ADR-1821 section 6)
+      // until the device proposes a new one; every other fault of its time is a text the gate refuses
+      let expired = false;
+      try {
+        checkTime(request, context.now());
+      } catch (late) {
+        if ((late as TextRefused).reason !== 'expired') throw late;
+        expired = true;
+      }
+      return { kind: 'found', proposal: { target, seq: item.seq, request, sig: opened.sig, expired } };
     } catch (caught) {
       // `parseRelease` and `checkTime` refuse only with `TextRefused`
       return { kind: 'refused', reason: (caught as TextRefused).reason };

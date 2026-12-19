@@ -195,6 +195,79 @@ describe('the release action', () => {
     );
   });
 
+  it('shows a request the hub voided in the background with its reason, and the next proposal at 0/2', async () => {
+    const made = await setup();
+    await made.propose();
+    const requestId = await requestIdOf(releaseText());
+    // one approval collected, then the hub observed a replaced head: void with its reason, read without any write
+    made.hub.approvals.push({
+      ...answer(requestId, [{ fingerprint: `SHA256:${'C'.repeat(43)}`, person_id: made.t.me.id }], 'void'),
+      reason: 'stale_head',
+    });
+    inApp(made.t, made.auth.credentials, null);
+    await waitFor(() => expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-state', 'void'));
+    expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-count', '1');
+    expect(screen.getByTestId('release.approve.reason')).toHaveAttribute('data-reason', 'stale_head');
+    expect(screen.getByTestId('release.approve.reason')).toHaveTextContent('Staging has a new head');
+    expect(screen.getByTestId('release.approve.state')).toHaveTextContent('This request is void');
+    expect(screen.queryByTestId('release.approve.give')).toBeNull();
+    expect(made.t.client.of(`POST /v1/workgroups/${made.t.wg}/release-approvals`)).toHaveLength(0);
+    // a closed pull request voids it as well
+    made.hub.approvals[0] = { ...made.hub.approvals[0]!, reason: 'not_open' };
+    fireEvent.click(screen.getByTestId('release.approve.reload'));
+    await waitFor(() =>
+      expect(screen.getByTestId('release.approve.reason')).toHaveAttribute('data-reason', 'not_open'),
+    );
+    expect(screen.getByTestId('release.approve.reason')).toHaveTextContent('no longer open');
+    // the device proposes anew: a new request, offered at 0/2; the void one stays void
+    const next = releaseText(2274, { nonce: 'a'.repeat(32) });
+    const nextId = await requestIdOf(next);
+    await made.propose(next);
+    fireEvent.click(screen.getByTestId('release.approve.reload'));
+    await waitFor(() => expect(screen.getByTestId('release.approve.text')).toHaveAttribute('data-request', nextId));
+    expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-state', 'open');
+    expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-count', '0');
+    expect(screen.queryByTestId('release.approve.reason')).toBeNull();
+    expect(screen.getByTestId('release.approve.give')).toBeVisible();
+  });
+
+  it('shows an expired request invalid before the hub voided it, and keeps the hub reason once it did', async () => {
+    const made = await setup();
+    const late = releaseText(2274, { issued: '2026-12-18T08:00:00Z', 'not-after': '2026-12-19T08:00:00Z' });
+    await made.propose(late);
+    const requestId = await requestIdOf(late);
+    made.hub.approvals.push(answer(requestId, [{ fingerprint: `SHA256:${'C'.repeat(43)}`, person_id: made.t.me.id }]));
+    inApp(made.t, made.auth.credentials, null);
+    await waitFor(() => expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-state', 'void'));
+    expect(screen.getByTestId('release.approve.reason')).toHaveAttribute('data-reason', 'expired');
+    expect(screen.getByTestId('release.approve.reason')).toHaveTextContent('The release request expired');
+    expect(screen.queryByTestId('release.approve.give')).toBeNull();
+    // without any approval yet it is invalid as well
+    cleanup();
+    made.hub.approvals.length = 0;
+    inApp(made.t, made.auth.credentials, null);
+    await waitFor(() => expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-state', 'void'));
+    expect(screen.queryByTestId('release.approve.give')).toBeNull();
+    // the hub voided it in its pass: its own state and reason
+    cleanup();
+    made.hub.approvals.push({ ...answer(requestId, [], 'void'), reason: 'expired' });
+    inApp(made.t, made.auth.credentials, null);
+    await waitFor(() => expect(screen.getByTestId('release.approve.reason')).toHaveAttribute('data-reason', 'expired'));
+    // an ordered request stays ordered whatever its time
+    cleanup();
+    made.hub.approvals[0] = answer(
+      requestId,
+      [
+        { fingerprint: `SHA256:${'C'.repeat(43)}`, person_id: made.t.me.id },
+        { fingerprint: `SHA256:${'D'.repeat(43)}`, person_id: made.t.me.id },
+      ],
+      'ordered',
+    );
+    inApp(made.t, made.auth.credentials, null);
+    await waitFor(() => expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-state', 'ordered'));
+    expect(screen.queryByTestId('release.approve.reason')).toBeNull();
+  });
+
   it('says a void request, an open one counted twice, and approvals of other people', async () => {
     const made = await setup();
     await made.propose();

@@ -6,8 +6,11 @@
 // - Fewer than two registered approval keys: the two key steps inline (`ApprovalKeys`), nothing else; no other page.
 // - Then the workgroup's deploy target `agent-core/agent-hub`, the newest proposal its device signed for exactly this
 //   pull request (opened with the reader key, the device's signature checked, the text parsed strictly as
-//   `dfx-agent-release-v1` and within its time), every line of it, the compare `base...head`, and 0/2, 1/2 or 2/2 as the
-//   hub counted it (`GET release-approvals`).
+//   `dfx-agent-release-v1`), every line of it, the compare `base...head`, and 0/2, 1/2 or 2/2 as the hub counted it
+//   (`GET release-approvals`). A request the hub voided in the background (a replaced head, base or tree, a closed pull
+//   request, its expiry; ADR-1821 section 6) is shown void with the hub's reason and takes no approval, without a
+//   write to find it out; so is an expired one the hub has not voided yet. The device's next proposal is a new
+//   request, shown at 0/2.
 // - One button per approval: the gesture of one registered approval key that has not approved this request, over
 //   exactly the shown text; the signature goes to the device's mailbox and to the hub, which verifies it again. The
 //   second valid approval with a distinct key is the merge order: the card then says that the hub merges now, with the
@@ -457,7 +460,11 @@ function Ready({
   const { proposal, approval, keys } = view;
   const { request } = proposal;
   const count = approval?.count ?? 0;
-  const state = approval?.state ?? 'open';
+  // the hub's state and reason decide (a request it voided in the background stays void with its reason); a request
+  // whose time ran out is invalid at once, also before the hub's next pass, and never takes an approval
+  const lapsed = proposal.expired && (approval?.state ?? 'open') === 'open';
+  const state = lapsed ? 'void' : (approval?.state ?? 'open');
+  const reason = lapsed ? 'expired' : (approval?.reason ?? null);
   const unused = unusedKeys(keys, approval);
   const mine = (approval?.approvals ?? []).some((item) => item.personId === app.userId);
   const merge = approval?.mergeRequest ?? null;
@@ -502,9 +509,9 @@ function Ready({
         <p className="m-0 text-sm text-gray-800" data-testid="release.approve.state">
           {t(`release.approve.state.${state}`)}
         </p>
-        {approval?.reason != null && (
-          <p className="m-0 text-sm text-amber-900" data-testid="release.approve.reason" data-reason={approval.reason}>
-            <ReasonWords code={approval.reason} />
+        {reason !== null && (
+          <p className="m-0 text-sm text-amber-900" data-testid="release.approve.reason" data-reason={reason}>
+            <ReasonWords code={reason} />
           </p>
         )}
         {state === 'ordered' && (
