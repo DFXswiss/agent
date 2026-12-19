@@ -17,8 +17,8 @@ from psycopg_pool import ConnectionPool
 
 import agent_hub
 from agent_hub.app import create_app
-from agent_hub.automation.notification_kinds import KINDS as AUTOMATION_KINDS
 from agent_hub.autofix.notification_kinds import KINDS as FIX_KINDS
+from agent_hub.automation.notification_kinds import KINDS as AUTOMATION_KINDS
 from agent_hub.config import HubConfig
 from agent_hub.dates.notification_kinds import KINDS as DUE_KINDS
 from agent_hub.features import AUTO_FIX_CONFLICTS, WORK_MANAGEMENT
