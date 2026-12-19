@@ -41,8 +41,8 @@ tool's.
   min, 30 days in 2 h, 90 days in 6 h; the window ends with the step that held the hub's time of the course), `null`
   for a step without a measurement: the course the hub stored for the range, with its time `as_of`, whether it is
   `current` and whether the computation of a newer one `failed` (since 2026-12-19 the hub computes it outside the
-  request, ADR-091 section 3c; the first read of a range asks for it, so its `lines` are empty until the hub stored
-  it); with `--preview` also the next 7 days without further
+  request, ADR-091 section 3c, for every user who read the summary lately, so a first read has `lines` empty until
+  the hub stored it); with `--preview` also the next 7 days without further
   use and when each line is 50, 75 and 100 % free
   (ADR-091 section 3d), with the subscriptions that do not recover without an action per reason (`held`, named as
   `not_recovering` of `summary` names them; in `summary` each category's `not_recovering` and the end of its line).

@@ -36,6 +36,7 @@ from agent_hub.subscriptions import course, history, jobs, summary
 from agent_hub.subscriptions.shared import usable_by
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_subscription_summary import (
+    NAMED,
     POOL,
     PRIMARY,
     VIEW,
@@ -227,6 +228,10 @@ def test_the_stored_course_is_the_course_of_the_base_for_every_range(keys: Keys)
         for back, every, into in _SERIES:
             params = {"ids": ids, "start": clock - back, "end": clock - timedelta(minutes=20), "every": every}
             connection.execute(_SAMPLES, {**params, "into": into, "device": meter.low.id})
+        # the record named like a token file has samples of its own only in the last 12 hours: before them it takes the
+        # file's with the keys of the names
+        params = {"ids": [NAMED], "start": clock - timedelta(hours=12), "end": clock - timedelta(minutes=20)}
+        connection.execute(_SAMPLES, {**params, "every": "15 minutes", "into": "3 seconds", "device": meter.low.id})
     # every sample lies in the bucket of its time (`bucket_start`), many at its very end
     [(late, inside)] = keys.rows(
         "SELECT count(*) FILTER (WHERE at - bucket >= interval '299 seconds'),"
@@ -258,13 +263,14 @@ def test_the_stored_course_is_the_course_of_the_base_for_every_range(keys: Keys)
         answer = _summary(writer, **{**query, "range": range_id, "ahead": str(found.seconds)}).json()
         assert answer["course"] == unnamed["course"]
         assert (answer["general"]["history"], answer["fable"]["history"]) == (expected[False], expected[True]), range_id
-        # the keys fold: the file leaves and the record, without samples of its own, takes the file's - here the same
-        # figures in the same line, so the chart is the same, but it is built from the parts
+        # the keys fold, from the parts: the file leaves and the record takes the file's samples before its own
         [(parts,)] = keys.rows(
             "SELECT parts FROM hub.subscription_course WHERE user_id = %s AND range_id = %s", writer.id, range_id
         )
-        folded += course.fold(course.unpack(bytes(parts)), names, general, summary.CATEGORIES) is not None
-    assert folded == EVERY
+        assert course.fold(course.unpack(bytes(parts)), names, general, summary.CATEGORIES) is not None
+        folded += expected != plain
+    # the folded course is another one than the course without the keys: at least where the record's own samples are
+    assert folded >= 3
 
 
 def test_the_route_writes_nothing(keys: Keys) -> None:

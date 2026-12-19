@@ -648,10 +648,16 @@ describe('the stored course (SUB-COURSE)', () => {
     expect(within(section_).getByTestId('uplot')).toBeVisible();
     expect(asOf).toHaveAttribute('data-current', 'false');
     expect(asOf).toHaveTextContent(/^Course as of .+ – a newer one is being computed$/);
-    status = { range: '24h', as_of: iso(NOW), current: true, failed: false };
+    // a stored course that is not current is read again only with the minute of the page (the hub's job renews it
+    // within minutes), not every `COURSE_WAIT_MS`
+    const stale = t.client.of(SUMMARY).length;
     await act(async () => {
       await vi.advanceTimersByTimeAsync(COURSE_WAIT_MS);
     });
+    expect(t.client.of(SUMMARY)).toHaveLength(stale);
+    status = { range: '24h', as_of: iso(NOW), current: true, failed: false };
+    fireEvent.click(screen.getByTestId('subscriptions.history.range.1h'));
+    fireEvent.click(screen.getByTestId('subscriptions.history.range.24h'));
     await waitFor(() =>
       expect(within(section_).getByTestId('subscriptions.history.asof')).toHaveAttribute('data-current', 'true'),
     );

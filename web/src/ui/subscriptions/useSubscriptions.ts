@@ -175,11 +175,12 @@ export function useSummary(
       if (timer !== null) clearInterval(timer);
     };
   }, [app, basis, rangeId, round, trigger, only]);
-  // a course the hub is still computing (SUB-COURSE: none stored yet, or not current) is read again soon, not only
-  // with the next `REFRESH_MS`: the hub's job computes it within seconds of the ask the read made; one whose
-  // computation failed waits for the hub's next try (a minute or more), so the page reads it with its minute
+  // a range without a stored course yet (SUB-COURSE: `as_of` null) is read again soon, not only with the next
+  // `REFRESH_MS`: the hub's job computes every range of a reader within its next pass (10 s) after the read. A stored
+  // course that is not current is renewed by the job within minutes, and one whose computation failed waits for the
+  // hub's next try (a minute or more), so the page reads both with its minute
   const course = found?.summary.course;
-  const waiting = course !== undefined && course !== null && !course.current && !course.failed;
+  const waiting = course !== undefined && course !== null && course.asOf === null && !course.failed;
   useEffect(() => {
     if (!waiting) return;
     const timer = setTimeout(reload, COURSE_WAIT_MS);
