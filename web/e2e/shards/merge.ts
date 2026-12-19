@@ -4,8 +4,10 @@
 // 1. every shard of the plan left its output and its JSON report;
 // 2. the shards together ran every test of the whole suite (`playwright test --list` of the full configuration)
 //    exactly once (`inventoryGaps`);
-// 3. the volume files of every shard merge (`mergeVolume`): a volume shard without its seed file fails;
-// 4. every shard but the time to interactive (`WITHOUT_COVERAGE`) left browser coverage;
+// 3. the volume files of every shard merge (`mergeVolume`): a volume shard without a valid seed file fails, and so does
+//    a `seed-*.json` that is no seed;
+// 4. every shard but the time to interactive and the volume shards (`WITHOUT_COVERAGE`) left browser coverage the
+//    merged gate can read (`coverageState`: every file readable, at least one coverage file with coverage data);
 // 5. the gates of a whole run pass over the merged data - the volume gate, the calm-page guard and the merged coverage
 //    gate over Vitest's data and the browser data of every shard: the same function (`fixtures/gates.ts`) the global
 //    teardown runs after a run of the whole suite;
@@ -20,9 +22,10 @@ import { runGates } from '../fixtures/gates.ts';
 import { runDir } from '../volume/completeness.ts';
 import {
   COVERAGE_OUT,
+  coverageProblems,
+  coverageState,
   inventoryGaps,
   mergeVolume,
-  missingCoverage,
   missingShards,
   REPORT_FILE,
   type Report,
@@ -86,11 +89,16 @@ export async function mergeShards(root: string, inputs: MergeInputs = {}): Promi
     `test inventory: all ${expected.length} tests of the whole suite ran, each in exactly one of ${known.length} shards`,
   );
   fail(mergeVolume(dirs, runDir(webDir)), 'volume files');
-  const hasCoverage = (name: string) => existsSync(join(dirs[name]!, COVERAGE_OUT));
-  fail(missingCoverage(known, hasCoverage), 'browser coverage');
+  // a directory alone proves no coverage: monocart passes over one without coverage data, so the gate gets only valid
+  // outputs
+  const coverage = new Map(known.map((name) => [name, coverageState(join(dirs[name]!, COVERAGE_OUT))]));
+  fail(
+    coverageProblems(known, (name) => coverage.get(name)!),
+    'browser coverage',
+  );
   await gates(
     webDir,
-    known.filter(hasCoverage).map((name) => join(dirs[name]!, COVERAGE_OUT)),
+    known.filter((name) => coverage.get(name)!.kind === 'valid').map((name) => join(dirs[name]!, COVERAGE_OUT)),
   );
   fail(shardFailures(reports), 'failed tests');
   console.log('merge: inventory, volume gate, calm pages, merged coverage and every test passed');

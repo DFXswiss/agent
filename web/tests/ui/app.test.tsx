@@ -145,4 +145,112 @@ describe('boot', () => {
     await waitFor(() => expect(container.textContent).toContain('Untrusted server'));
     expect(container.querySelector('[data-testid="boot.loader"]')).toBeNull();
   });
+
+  it("asks the browser's support and opens its storage while the configuration is verified", async () => {
+    window.history.replaceState(null, '', '/nowhere');
+    const container = document.createElement('div');
+    let respond!: (response: Response) => void;
+    const fetch = vi.fn<typeof globalThis.fetch>(() => new Promise<Response>((resolve) => (respond = resolve)));
+    const missing = vi.fn(async () => []);
+    const open = vi.spyOn(Persist, 'open');
+    const running = boot({
+      container,
+      fetch,
+      rootKey: config.platform_root_key,
+      origin,
+      languages: ['en'],
+      ...platform,
+      indexedDB: new IDBFactory(),
+      missing,
+      longTasks: () => undefined,
+    });
+    // the configuration has not answered yet: the support check and the storage already run (06-web.md 12.2)
+    await waitFor(() => expect(fetch).toHaveBeenCalled());
+    expect(missing).toHaveBeenCalledOnce();
+    expect(open).toHaveBeenCalledOnce();
+    respond(Response.json(config));
+    expect((await running).ok).toBe(true);
+    await waitFor(() => expect(container.textContent).toContain('Page not found'));
+    open.mockRestore();
+  });
+
+  it('closes the storage again when the configuration check fails', async () => {
+    const close = vi.spyOn(Persist.prototype, 'close');
+    const result = await boot({
+      container: document.createElement('div'),
+      fetch: vi.fn<typeof globalThis.fetch>(async () => Response.json(config)),
+      rootKey: 'A'.repeat(43),
+      origin,
+      languages: [],
+      ...platform,
+      indexedDB: new IDBFactory(),
+      longTasks: () => undefined,
+    });
+    expect(result.ok).toBe(false);
+    await waitFor(() => expect(close).toHaveBeenCalledOnce());
+    close.mockRestore();
+  });
+
+  it('closes the storage again in a browser that lacks a feature', async () => {
+    const container = document.createElement('div');
+    const close = vi.spyOn(Persist.prototype, 'close');
+    const result = await boot({
+      container,
+      fetch: vi.fn<typeof globalThis.fetch>(async () => Response.json(config)),
+      rootKey: config.platform_root_key,
+      origin,
+      languages: ['en'],
+      ...platform,
+      indexedDB: new IDBFactory(),
+      missing: async () => ['webauthn'],
+      longTasks: () => undefined,
+    });
+    expect(result.ok).toBe(true);
+    await waitFor(() => expect(close).toHaveBeenCalledOnce());
+    await waitFor(() => expect(container.querySelector('[data-testid="unsupported.browsers"]')).not.toBeNull());
+    close.mockRestore();
+  });
+
+  it('shows the error page of a refused configuration also when the support check fails meanwhile', async () => {
+    const container = document.createElement('div');
+    let failed = false;
+    const missing = async (): Promise<never> => {
+      failed = true;
+      throw new Error('no support check');
+    };
+    const result = await boot({
+      container,
+      fetch: vi.fn<typeof globalThis.fetch>(async () => Response.json(config)),
+      rootKey: 'A'.repeat(43),
+      origin,
+      languages: [],
+      ...platform,
+      indexedDB: new IDBFactory(),
+      missing,
+      longTasks: () => undefined,
+    });
+    // the failure of the check that ran meanwhile neither replaces the error page nor escapes as an unhandled rejection
+    expect(failed).toBe(true);
+    expect(result).toEqual({ ok: false, code: 'platform_root_mismatch' });
+    await waitFor(() => expect(container.textContent).toContain('Untrusted server'));
+  });
+
+  it('shows the unsupported page without waiting for a storage that does not answer', async () => {
+    const container = document.createElement('div');
+    // an IndexedDB whose open never answers
+    const silent = { open: () => ({}) } as unknown as IDBFactory;
+    const result = await boot({
+      container,
+      fetch: vi.fn<typeof globalThis.fetch>(async () => Response.json(config)),
+      rootKey: config.platform_root_key,
+      origin,
+      languages: ['en'],
+      ...platform,
+      indexedDB: silent,
+      missing: async () => ['webauthn'],
+      longTasks: () => undefined,
+    });
+    expect(result.ok).toBe(true);
+    await waitFor(() => expect(container.querySelector('[data-testid="unsupported.browsers"]')).not.toBeNull());
+  });
 });
