@@ -3936,7 +3936,8 @@ all still shown, in these places:
   A group that opens for a VM's attention is the drill-down of VM monitoring: it changes neither the device's values nor its badge.
   This page is the place of the platform overview where a VM's memory alarm and a set-aside VM are shown as such: in the group, in the VM's line with its light, and in the note of a set-aside VM.
   Its values also show its active work, the number of all its VMs (without the groups, which its disclosures count), the runner's hardware name ("Hardware") for a device named by its label, and for a paused device since when and the reason the operator wrote (never the operator's ID).
-  They also show the "Runner version" of every device as the hub judged it: "Runs 6, minimum version 5", "Unknown (the runner reported no valid version), minimum version 5", or "Not known (the hub sent no runner version)" for a missing or malformed `runner_version`; the badge "Outdated" stands beside its states as on the landing page.
+  An outdated device shows the badge "Outdated" with its running and minimum version beside its states as on the landing page, and the two numbers stand only there (§12.3b).
+  Every other device shows the value "Runner version" among its values as the hub judged it: "Runs 6, minimum version 5", or "Not known (the hub sent no runner version)" for a missing or malformed `runner_version`.
   The values are those of the host (`08-monitoring.md` §1.2), and a sentence above them says so: values of the physical host, measured by its runner, while the VMs below have their own.
   Beside CPU, memory and disk they show the macOS memory pressure and the host's swap as "Not measured", since no runner reports them; never a value of a VM in their place.
   The free disk of the VM volume (`capacity.disk_free_mib`) stands only while the sample names no disk, so the volume shows once (§12.3b), as on the device card.

@@ -82,7 +82,6 @@
   "paused": "Paused",
   "runner.version": "Runner version",
   "runner.version.value": "Runs {running}, minimum version {expected}",
-  "runner.version.unknown": "Unknown (the runner reported no valid version), minimum version {expected}",
   "runner.version.not-reported": "Not known (the hub sent no runner version)",
   "hardware": "Hardware",
   "label": "Label",

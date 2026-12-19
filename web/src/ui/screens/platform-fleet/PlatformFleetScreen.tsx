@@ -401,18 +401,19 @@ function RunnerOutdated({ device }: { readonly device: FleetDevice }) {
   return <RunnerBelow version={device.runner_version} testId="platform-fleet.device.outdated" />;
 }
 
-/** The runner version of a device in words (the page of one device): the running and the minimum version as the hub
- *  judged them, "unknown" for a runner that reported none of the form, "not known" when the hub sent none. */
+/** The runner version of a device that is not outdated, in words (the page of one device): the running and the minimum
+ *  version of a device that meets the minimum, "not known" when the hub sent none. An outdated device shows both
+ *  numbers once, in its badge (`RunnerOutdated`), so the page renders no value for it (06-web.md section 12.3b). */
 function RunnerVersion({ device }: { readonly device: FleetDevice }) {
   const { t } = useI18n();
   const found = device.runner_version;
   if (found === null) return <>{t('platform-fleet.runner.version.not-reported')}</>;
-  const expected = String(found.expected);
   return (
     <>
-      {found.running === null
-        ? t('platform-fleet.runner.version.unknown', { expected })
-        : t('platform-fleet.runner.version.value', { running: String(found.running), expected })}
+      {t('platform-fleet.runner.version.value', {
+        running: String(found.running ?? ''),
+        expected: String(found.expected),
+      })}
     </>
   );
 }
@@ -1876,9 +1877,11 @@ function DeviceDetail({
             <Metric label={t('platform-fleet.version')} testId="platform-fleet.device.version">
               {device.agent_version}
             </Metric>
-            <Metric label={t('platform-fleet.runner.version')} testId="platform-fleet.device.runner-version">
-              <RunnerVersion device={device} />
-            </Metric>
+            {runnerOutdated(device) === null && (
+              <Metric label={t('platform-fleet.runner.version')} testId="platform-fleet.device.runner-version">
+                <RunnerVersion device={device} />
+              </Metric>
+            )}
             <Metric label={t('monitoring.uptime')} testId="platform-fleet.device.uptime">
               <HostValue device={device} shown={latest?.uptime_seconds != null}>
                 {orNone(latest?.uptime_seconds ?? null, units.duration)}

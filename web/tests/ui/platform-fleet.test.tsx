@@ -2382,32 +2382,44 @@ describe('platform overview: the minimum runner version (KONZEPT E-89, ADR-1299)
     ).toEqual([LOWER, UNKNOWN]);
   });
 
-  it('names the runner version on the page of every device', async () => {
-    const cases: readonly (readonly [string, RegExp])[] = [
-      [EQUAL, /^Runner versionRuns 5, minimum version 5$/],
-      [GREATER, /^Runner versionRuns 6, minimum version 5$/],
-      [LOWER, /^Runner versionRuns 4, minimum version 5$/],
-      [UNKNOWN, /^Runner versionUnknown \(the runner reported no valid version\), minimum version 5$/],
-      [OLDER_HUB, /^Runner versionNot known \(the hub sent no runner version\)$/],
-      [MALFORMED, /^Runner versionNot known \(the hub sent no runner version\)$/],
+  it('names the runner version on the page of every device once: in the badge or as its value', async () => {
+    // an outdated device: both numbers stand in its badge only, never a second time among its values
+    const badges: readonly (readonly [string, RegExp])[] = [
+      [LOWER, /^OutdatedRunner 4, minimum version 5 – gets no new work$/],
+      [UNKNOWN, /^OutdatedRunner version unknown, minimum version 5 – gets no new work$/],
     ];
-    for (const [device, shown] of cases) {
+    for (const [device, shown] of badges) {
       const w = await adminWorld();
       w.client.on(GET, () => versions(w));
       mount(w, at, `/platform/fleet/${device}`);
       await screen.findByTestId('platform-fleet.device.title');
       // an outdated device needs attention: its values open by themselves
-      if (device === LOWER || device === UNKNOWN) {
-        expect(valuesToggle()).toHaveAttribute('aria-expanded', 'true');
-        expect(screen.getByTestId('platform-fleet.device.outdated')).toBeVisible();
-      }
+      expect(valuesToggle()).toHaveAttribute('aria-expanded', 'true');
+      expect(screen.getAllByTestId('platform-fleet.device.outdated')).toHaveLength(1);
+      expect(screen.getByTestId('platform-fleet.device.outdated')).toHaveTextContent(shown);
+      expect(screen.queryByTestId('platform-fleet.device.runner-version')).toBeNull();
+      expect(screen.getAllByText(/minimum version 5/)).toHaveLength(1);
+      cleanup();
+    }
+    const values: readonly (readonly [string, RegExp])[] = [
+      [EQUAL, /^Runner versionRuns 5, minimum version 5$/],
+      [GREATER, /^Runner versionRuns 6, minimum version 5$/],
+      [OLDER_HUB, /^Runner versionNot known \(the hub sent no runner version\)$/],
+      [MALFORMED, /^Runner versionNot known \(the hub sent no runner version\)$/],
+    ];
+    for (const [device, shown] of values) {
+      const w = await adminWorld();
+      w.client.on(GET, () => versions(w));
+      mount(w, at, `/platform/fleet/${device}`);
+      await screen.findByTestId('platform-fleet.device.title');
       openDeviceValues();
+      expect(screen.queryByTestId('platform-fleet.device.outdated')).toBeNull();
       expect(screen.getByTestId('platform-fleet.device.runner-version')).toHaveTextContent(shown);
       cleanup();
     }
   });
 
-  it('speaks German: "Veraltet" with both versions, and the runner version on the page of the device', async () => {
+  it('speaks German: "Veraltet" with both versions, also on the page of the device', async () => {
     const w = await adminWorld();
     w.client.on(GET, () => versions(w));
     mount(w, at, '/platform/fleet', {}, 'de');
@@ -2421,9 +2433,17 @@ describe('platform overview: the minimum runner version (KONZEPT E-89, ADR-1299)
     page.client.on(GET, () => versions(page));
     mount(page, at, `/platform/fleet/${UNKNOWN}`, {}, 'de');
     await screen.findByTestId('platform-fleet.device.title');
+    expect(screen.getByTestId('platform-fleet.device.outdated')).toHaveTextContent(
+      /^VeraltetRunner-Version unbekannt, Mindestversion 5 – bekommt keine neuen Aufträge$/,
+    );
+    cleanup();
+    const current = await adminWorld();
+    current.client.on(GET, () => versions(current));
+    mount(current, at, `/platform/fleet/${GREATER}`, {}, 'de');
+    await screen.findByTestId('platform-fleet.device.title');
     openDeviceValues();
     expect(screen.getByTestId('platform-fleet.device.runner-version')).toHaveTextContent(
-      /^Runner-VersionUnbekannt \(der Runner hat keine gültige Version gemeldet\), Mindestversion 5$/,
+      /^Runner-VersionLäuft 6, Mindestversion 5$/,
     );
   });
 
