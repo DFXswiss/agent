@@ -2,7 +2,8 @@
 
 Every `LIVE_INTERVAL_SECONDS` while the switches `hub_pr_orchestration` and `hub_pr_live` are on and the hub's writer
 is available (`WRITER`), one pass takes the recorded intents that are a GitHub write of the hub (`plan.WRITES`:
-`status`, `ready`, `draft_hold`, `ci_dispatch`, `ci_recover`, `ci_rerun`, `ci_cancel`), recorded in the mode `live`
+`status`, `ready`, `draft_hold`, `ci_dispatch`, `ci_recover`, `ci_rerun`, `ci_cancel`, `ci_approve`), recorded in the
+mode `live`
 within `LIVE_WINDOW` and without any row in `hub.core_pull_intent_run`, oldest first, in pages of `LIVE_LIMIT` after
 the last one it read: it reads the next page while the page was full and fewer than `LIVE_LIMIT` intents got an
 outcome, at most `PAGES` pages, so intents deferred for want of an assessment (step 1) never starve newer ones. An
@@ -16,9 +17,10 @@ its next change. Each one at most once:
    a repository still listed and coordinated: an intent of another head than the current one, or of a pull request
    that is no longer open, is `stale`; a `ci_cancel`, made for exactly a head the pull request left or a closed pull
    request, is `stale` the other way round, once the pull request is open at that head again. A `ready`,
-   `draft_hold`, `ci_dispatch`, `ci_recover` or `ci_rerun` is decided on the assessment of the head, so the job asks
-   the assessor (`jobs.ASSESSOR`, the hub's own facts) again (`RECHECK`): Ready needs `ready_allowed`, a draft hold a
-   hold, a dispatch or recovery a clean Review 1 and missing light checks, a re-run failed light checks. An
+   `draft_hold`, `ci_dispatch`, `ci_recover`, `ci_rerun` or `ci_approve` is decided on the assessment of the head, so
+   the job asks the assessor (`jobs.ASSESSOR`, the hub's own facts) again (`RECHECK`): Ready needs `ready_allowed`, a
+   draft hold a hold, a dispatch or recovery a clean Review 1 and missing light checks, a re-run failed light checks,
+   the approval of a fork's held runs `fork_approval_allowed`. An
    assessment of exactly the head that refuses makes the intent `stale`; without one (the facts are not fresh, the
    assessor failed or answered another head) nothing is recorded and the intent is tried again by the next pass,
    until `LIVE_WINDOW` ends (`deferred`). A stale intent is recorded at once; any other is claimed (`claimed`), and
@@ -42,9 +44,10 @@ All GitHub functions of the agent run under one existing GitHub App, the DFX Age
 decision of 2026-12-19, which supersedes a separate merge App), each with its own least-privilege operation scope; no
 new App or installation and no copied key. `GitHubWriter`'s one authenticated call (`Call`) is handed to it by the
 hub's start from that App's existing installation, scoped to the writes of this module (commit statuses, Ready and
-draft, the dispatch, re-run and cancel of the light workflows); this module adds no configuration key, environment
-variable or secret of its own and never a second credential. Until the hub's start hands it that call the writer is
-`Unconfigured`: the job reads nothing and writes nothing, and every recorded intent stays as it is. `GitHubWriter`
+draft, the dispatch, re-run and cancel of the light workflows, the approval of a fork's held runs); this module adds
+no configuration key, environment variable or secret of its own and never a second credential. Until the hub's start
+hands it that call the writer is `Unconfigured`: the job reads nothing and writes nothing, and every recorded intent
+stays as it is. `GitHubWriter`
 never holds a token itself, and no token reaches a device, a session or a work VM. A merge is never written here: a
 `merge_request` goes to the single merge executor (`handoff`, ADR-1660).
 """
@@ -100,6 +103,7 @@ RECHECK: Mapping[str, Callable[[Assessment], bool]] = {
     "ci_dispatch": _light_missing,
     "ci_recover": _light_missing,
     "ci_rerun": lambda assessment: assessment.light == "failed",
+    "ci_approve": lambda assessment: assessment.fork_approval_allowed,
 }
 """The writes decided on the assessment of the head, and what the assessment must still say right before the write
 (module docstring, step 1)."""
@@ -190,13 +194,23 @@ _ENDED = 409
 _PER_PAGE = 100
 
 
+def _held(run: Mapping[str, Any]) -> bool:
+    """GitHub holds the run for an approval: listed with the status `action_required`, or completed with that
+    conclusion, as the run itself reads."""
+    status = run.get("status")
+    return status == "action_required" or (status == "completed" and run.get("conclusion") == "action_required")
+
+
 class GitHubWriter:
     """The writer over the agent's App installation (module docstring). `light` names the light workflow files of
     each repository (`owner/name` in lower case) that a dispatch starts with the inputs `head` and `pr`, as the CI gate
     of ADR-902 dispatches them, and the only runs a re-run starts again; a repository it does not name refuses both
-    (`no_light_workflows`). A cancellation, re-run or dispatch of several runs or workflows goes on over all of them
-    after a refusal, takes GitHub's `409` (the run already ended) as done, and raises the first other refusal after the
-    last one; the runs of a head are read in pages of 100, at most `RUN_PAGES`."""
+    (`no_light_workflows`). An approval (`ci_approve`) approves every initial `pull_request` run GitHub holds for
+    exactly the head and its branch (`action_required`, attempt 1), whatever its workflow, as the A38 guard's
+    `workflow_approval` does; it needs no light workflows. A cancellation, re-run, approval or dispatch of several runs
+    or workflows goes on over all of them after a refusal, takes GitHub's `409` (the run already ended) as done, and
+    raises the first other refusal after the last one; the runs of a head are read in pages of 100, at most
+    `RUN_PAGES`."""
 
     def __init__(self, call: Call, light: Mapping[str, Sequence[str]]) -> None:
         self._call = call
@@ -249,6 +263,7 @@ class GitHubWriter:
             "ci_rerun": self._rerun,
             "ci_dispatch": self._dispatch,
             "ci_recover": self._dispatch,
+            "ci_approve": self._approve,
         }
         handler = handlers.get(write.kind)
         if handler is None:
@@ -285,6 +300,20 @@ class GitHubWriter:
             if run.get("path") in paths and run.get("status") == "completed" and run.get("conclusion") in _RERUN
         ]
         self._each((f"/repos/{write.repo}/actions/runs/{run.get('id')}/rerun-failed-jobs", None) for run in red)
+
+    def _approve(self, write: Write) -> None:
+        # the initial `pull_request` runs GitHub holds for exactly the fork's head and branch, as the guard approves
+        # them; no workflow filter (the guard approves every held run of the head), never a later attempt
+        held = [
+            run
+            for run in self._runs(write)
+            if run.get("head_sha") == write.head_sha
+            and run.get("head_branch") == write.head_ref
+            and run.get("event") == "pull_request"
+            and run.get("run_attempt") == 1
+            and _held(run)
+        ]
+        self._each((f"/repos/{write.repo}/actions/runs/{run.get('id')}/approve", None) for run in held)
 
     def _dispatch(self, write: Write) -> None:
         files = self._files(write)

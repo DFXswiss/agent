@@ -14,7 +14,7 @@ import json
 from collections.abc import Iterator
 from datetime import datetime, timedelta
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, get_args
 from uuid import UUID
 
 import psycopg
@@ -881,6 +881,21 @@ def test_the_writer_may_only_read_and_insert(writer: psycopg.Connection[Any], ow
     for statement in ("UPDATE hub.core_pull_intent SET number = 8", "DELETE FROM hub.core_pull_intent"):
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             writer.execute(statement)
+
+
+def test_the_table_takes_every_kind_of_the_planner(owner: psycopg.Connection[Any]) -> None:
+    """The CHECK of `kind` names every intent of `plan.IntentKind`, `ci_approve` since hub migration
+    `20261219092435_core_pull_intent_approve`."""
+    repo = _repo(owner)
+    kinds = get_args(plan.IntentKind)
+    assert "ci_approve" in kinds
+    for index, kind in enumerate(kinds):
+        owner.execute(
+            "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail,"
+            " recorded_at) VALUES (%s, %s, %s, 7, %s, %s, %s, 'shadow', '{}', now())",
+            (uuid7(), ORG, repo, HEAD, kind, f"{index:064x}"),
+        )
+    assert {kind for kind, _, _ in _intents(owner)} == set(kinds)
 
 
 @pytest.mark.parametrize(

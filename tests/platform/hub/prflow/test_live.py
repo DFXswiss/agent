@@ -186,6 +186,60 @@ def test_a_refusal_never_stops_the_other_runs_and_an_ended_run_is_done() -> None
     assert _posts(refusing) == [dispatch.format("pr-check.yml"), dispatch.format("static.yml")]
 
 
+def _held_run(ident: int, **changes: Any) -> dict[str, Any]:
+    """An initial `pull_request` run GitHub holds for the head and its branch."""
+    run = {
+        "id": ident,
+        "head_sha": HEAD,
+        "head_branch": "feature",
+        "event": "pull_request",
+        "run_attempt": 1,
+        "status": "completed",
+        "conclusion": "action_required",
+        "path": ".github/workflows/heavy-suite.yml",
+    }
+    return {**run, **changes}
+
+
+def test_an_approval_approves_only_the_initial_held_runs_of_the_head() -> None:
+    """`ci_approve`: every held initial run of exactly the head and branch, whatever its workflow, and nothing else."""
+    runs = {
+        "workflow_runs": [
+            _held_run(1),
+            _held_run(2, status="action_required", conclusion=None, path=".github/workflows/pr-check.yml"),
+            _held_run(3, head_sha=NEXT),
+            _held_run(4, head_branch="other"),
+            _held_run(5, event="push"),
+            _held_run(6, run_attempt=2),
+            _held_run(7, conclusion="success"),
+            _held_run(8, status="queued", conclusion=None),
+            "not a run",
+        ]
+    }
+    fake = Fake({("GET", RUNS): (200, runs)})
+    GitHubWriter(fake, {}).write(_write("ci_approve", cycle="0"))  # needs no light workflows
+    assert _posts(fake) == [f"/repos/{REPO}/actions/runs/1/approve", f"/repos/{REPO}/actions/runs/2/approve"]
+    assert all(body is None for method, _, body in fake.calls if method == "POST")
+    nothing = Fake({("GET", RUNS): (200, {"workflow_runs": []})})
+    GitHubWriter(nothing, {}).write(_write("ci_approve"))
+    assert _posts(nothing) == []
+
+
+def test_an_approval_goes_on_past_a_refusal_and_takes_an_ended_run_as_done() -> None:
+    runs = {"workflow_runs": [_held_run(index) for index in (1, 2, 3)]}
+    approve = f"/repos/{REPO}/actions/runs/{{}}/approve"
+    fake = Fake({("GET", RUNS): (200, runs), ("POST", approve.format(1)): (403, {})})
+    with pytest.raises(WriteRefused, match="github_403"):
+        GitHubWriter(fake, {}).write(_write("ci_approve"))
+    assert _posts(fake) == [approve.format(index) for index in (1, 2, 3)]
+    ended = Fake({("GET", RUNS): (200, runs), ("POST", approve.format(2)): (409, {})})
+    GitHubWriter(ended, {}).write(_write("ci_approve"))
+    assert _posts(ended) == [approve.format(index) for index in (1, 2, 3)]
+    unread = Fake({("GET", RUNS): (502, {})})
+    with pytest.raises(WriteRefused, match="github_502"):
+        GitHubWriter(unread, {}).write(_write("ci_approve"))
+
+
 @pytest.mark.parametrize("kind", ["ci_dispatch", "ci_recover"])
 def test_a_dispatch_starts_the_named_light_workflows_for_the_head(kind: str) -> None:
     fake = Fake()
@@ -392,6 +446,7 @@ def test_a_cancellation_of_the_head_the_open_pull_request_is_at_is_stale(
         ("ci_recover", dataclasses.replace(ALLOWING, review1="defects")),
         ("ci_recover", dataclasses.replace(ALLOWING, light="passed")),
         ("ci_rerun", ALLOWING),
+        ("ci_approve", ALLOWING),
     ],
 )
 def test_a_write_the_assessment_no_longer_allows_is_stale(
@@ -415,6 +470,19 @@ def test_a_rerun_the_assessment_still_allows_is_written(
     assessor = Assessing(dataclasses.replace(ALLOWING, light="failed"))
     assert live.run_pass(hub_pool, clock(), writer, assessor) == {"done": 1}
     assert (_runs(owner), [write.kind for write in writer.writes]) == ({key: "done"}, ["ci_rerun"])
+
+
+def test_an_approval_the_assessment_still_allows_is_written(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """A `ci_approve` is rechecked on the fresh assessment right before the approval: `fork_approval_allowed`."""
+    repo = _seed(owner)
+    key = _intent(owner, repo, "ci_approve", clock())
+    writer = Recording()
+    assessor = Assessing(dataclasses.replace(ALLOWING, fork_approval_allowed=True))
+    assert live.run_pass(hub_pool, clock(), writer, assessor) == {"done": 1}
+    assert (_runs(owner), [write.kind for write in writer.writes]) == ({key: "done"}, ["ci_approve"])
+    assert assessor.asked == 1
 
 
 def test_a_recovery_the_assessment_still_allows_is_written(

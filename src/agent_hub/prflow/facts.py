@@ -20,6 +20,16 @@ The mapping:
   conditions (no extra approvals, checks or quiet time), the switch and the merge account taken as given. A person's
   merge order, the link's own conditions, the workgroup's switch and the merge account are not read here: the merge
   queue's executor (ADR-1660) revalidates every request against them before it merges, and refuses what they refuse.
+- `fork_approval_allowed` (ADR-1661 step 5, the A38 guard's `workflow_approval` of `agent_cli.workflow_approval`):
+  the head is an open fork's (`fork` and `open` exactly true) into a base the guard enforces (`base_excluded` exactly
+  false), and the kept fact `fork_approval` (`hubfacts.FORK_APPROVAL`) says that the trusted guard configuration
+  enables `workflow_approval`; the local report gate holds as the guard decides it for a public repository whose
+  trusted file sets `public_ci_on_github` (its `PUBLIC_WAIVER`, `public_ci` exactly true) and the head changes no
+  workflow or action, whose change the guard refuses as a policy migration (`ci_unchanged` exactly true); and the
+  review rule of Ready holds: Review 1 `clean` and Review 2 `clean`, or Review 1 `clean` for an opener listed in
+  `one_review_authors` (`one_review_author` exactly true). Everything else - an accepted local report of a private
+  repository, the author's write access, the owner's Review 2 waiver, facts without `fork_approval` - is not decided
+  from the facts and so allows nothing.
 
 The comparison with the decision engine of ADR-1658 (`agent_hub.mergepolicy`) stays the engine's shadow; this assessor
 reads only what auto-merge reads, so the orchestration never acts on facts the hub would not merge by.
@@ -27,6 +37,7 @@ reads only what auto-merge reads, so the orchestration never acts on facts the h
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Any, cast
 
@@ -56,8 +67,21 @@ def _light(facts: conditions.Facts) -> LightState:
     return "passed" if facts.checks == "success" else "pending"
 
 
-def assessment_of(facts: conditions.Facts, now: datetime) -> Assessment:
-    """The assessment of `facts` (module docstring, "The mapping")."""
+def fork_approval_allowed(facts: conditions.Facts, kept: Mapping[str, Any]) -> bool:
+    """`Assessment.fork_approval_allowed` from the kept facts (module docstring, "The mapping"); fail closed."""
+    found = kept.get(hubfacts.FORK_APPROVAL)
+    if facts.fork is not True or facts.open is not True or facts.base_excluded is not False:
+        return False
+    if not isinstance(found, Mapping) or found.get("workflow_approval") is not True:
+        return False
+    if found.get("public_ci") is not True or found.get("ci_unchanged") is not True:
+        return False
+    return facts.review1 == "clean" and (facts.review2 == "clean" or found.get("one_review_author") is True)
+
+
+def assessment_of(facts: conditions.Facts, now: datetime, kept: Mapping[str, Any] | None = None) -> Assessment:
+    """The assessment of `facts` (module docstring, "The mapping"); `kept` the kept facts as built, whose fact
+    `fork_approval` the decision's `conditions.Facts` do not carry (none: no fork approval)."""
     defaults = conditions.Conditions()
     missing = conditions.first_missing(facts, defaults, now, enabled=True, account=True)
     holds = ("draft_hold:held",) if facts.draft_hold == "held" else ()
@@ -70,6 +94,7 @@ def assessment_of(facts: conditions.Facts, now: datetime) -> Assessment:
         merge_allowed=missing is None,
         holds=holds,
         explanation=missing or "",
+        fork_approval_allowed=fork_approval_allowed(facts, kept or {}),
     )
 
 
@@ -86,4 +111,4 @@ class FactsAssessor:
         if not hubfacts.fresh(row[:10], now):
             return None
         kept = hubfacts.Kept(pull.repo_id, pull.view.number, str(row[1]), dict(row[2]), bool(row[10]), ())
-        return assessment_of(hubfacts.facts_of(kept, conditions.Conditions()), now)
+        return assessment_of(hubfacts.facts_of(kept, conditions.Conditions()), now, kept.facts)
