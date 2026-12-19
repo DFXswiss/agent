@@ -225,6 +225,14 @@
         "local": true
       }
     },
+    "work_vm_one_core": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
+    },
     "merge_requests": {
       "environments": {
         "dev": true,
