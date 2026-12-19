@@ -11,7 +11,7 @@ hand-over), `GET /v1/me/devices`
 (`requests.routes.my_devices`), the check of a new device request (`requests.store._require_device`), the child
 placement's lookup (`placement.below_minimum`), the shared check of the central executors over every device
 (`central.store.current`), the monitor work of the old device's resting tasks (`failover.outdated.monitor_work`), the
-device state of the old device (`GET /v1/device/state`), a
+device state of the old device (`GET /v1/device/state`, also announcing `run.placed`, ADR-1776), a
 follow-up prompt to a resting main session on the old device (`POST /v1/tasks/{task}/prompts`) and the pass of the
 failover sweep that continues it (`failover.sweep.sweep` with `failover.outdated.sweep`).
 
@@ -246,6 +246,29 @@ def _http_figures(
     assert sum((device["work_starts"] or {}).get("waiting", 0) for device in waits) == WAITING_STARTS
     at_hub("GET /v1/me/devices", lambda: _ok(browser.get("/v1/me/devices")))
     at_hub("GET /v1/device/state (old device)", lambda: _ok(fleet.client(scene.device).get("/v1/device/state")))
+    # the same device announcing the placed test runs (ADR-1776: the section `run_placements`); run on a hub from before
+    # them as well, this gives the figure before and after of #1776 for a device that announces them
+    desk.execute(
+        "UPDATE hub.device SET features = array_append(array_remove(features, 'run.placed'), 'run.placed')"
+        " WHERE id = %s",
+        scene.device.id,
+    )
+    at_hub(
+        "GET /v1/device/state (old device, run.placed)",
+        lambda: _ok(fleet.client(scene.device).get("/v1/device/state")),
+    )
+    # the number of SQL statements of one device state, deterministic where the figures of a small machine scatter
+    statements: list[str] = []
+    execute = psycopg.Connection.execute
+
+    def counted(self: psycopg.Connection[Any], query: Any, *args: Any, **kwargs: Any) -> Any:
+        statements.append(str(query)[:60])
+        return execute(self, query, *args, **kwargs)
+
+    monkeypatch.setattr(psycopg.Connection, "execute", counted)
+    _ok(fleet.client(scene.device).get("/v1/device/state"))
+    monkeypatch.setattr(psycopg.Connection, "execute", execute)
+    print(f"E-87 GET /v1/device/state (old device, run.placed): statements={len(statements)}")
 
     def prompted() -> None:
         hub.clock.advance(1)

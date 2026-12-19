@@ -23,6 +23,7 @@ import io
 import json
 import tarfile
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -86,8 +87,34 @@ def run_device(spec: dict[str, Any]) -> None:
     Path(spec["out"]).write_text(json.dumps(out, default=str))
 
 
+async def _quota_vms(conn: Any, spec: dict[str, Any], machine: Machine) -> None:
+    """#4234: A's work VM disk quota is taken by work VMs of 50 GiB of other tasks, which keep running throughout."""
+    for index in range(int(spec.get("quota_vms", 0))):
+        name = f"quota-{index}"
+        machine.instances[name] = "Running"
+        await conn.execute(
+            "INSERT INTO runner.workvm (id, lima_name, slot, scope, task_id, requested_by, org_id, wg_id, size,"
+            " cpus, memory_mib, disk_gib, image, state, created_at, last_used_at) VALUES (%s, %s, %s, 'task',"
+            " %s, %s, %s, %s, 'standard', 2, 4096, 50, %s, 'running', %s, %s)",
+            (
+                f"wvm-0000aa{index:02d}",
+                name,
+                200 + index,
+                f"0193002d-0000-7000-8000-0000000000a{index}",  # another task of A's
+                spec["task"],
+                spec["org"],
+                spec["wg"],
+                machine.image,
+                START,
+                START,
+            ),
+        )
+
+
 async def _main(spec: dict[str, Any], home: Path) -> dict[str, Any]:
     machine = Machine(dsn=spec["dsn"], tmp=home / "tmp")
+    # the device's clock reads the hub's time, as in production (the hub's `keep_until` and the device's store agree)
+    machine.now = datetime.fromtimestamp(float(spec["wall"]), UTC)
     (home / "tmp").mkdir(parents=True, exist_ok=True)
     machine.workspace = {name: bytes.fromhex(data) for name, data in spec.get("workspace", {}).items()}
     machine.executable = set(spec.get("executable", [])) or None
@@ -107,6 +134,7 @@ async def _main(spec: dict[str, Any], home: Path) -> dict[str, Any]:
                 " ON CONFLICT DO NOTHING",
                 (machine.image, START),
             )
+            await _quota_vms(conn, spec, machine)
         vms = WorkVms(machine.deps(db))
         runs = Runs(
             workvms=vms, store=Store(db=db, emit=vms.deps.emit, now=vms.deps.now, log=vms.deps.log), poll_seconds=0.0

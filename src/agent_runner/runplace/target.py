@@ -23,7 +23,9 @@ of its own (`Target.carry`); an attempt the list no longer names (cancelled, los
    gives the same result. The device writes no row and no event of the run: those stay with the session's device.
 5. **Result**: sealed to the source's key and signed, kept in this device's store (`runner.placed_result`) before the
    hub hears `ended`, and offered over the stream `result` until the source took it (`T`, sent only once the source
-   recorded it) or `KEEP_SECONDS` passed; then the kept copy is deleted.
+   recorded it) or the time the hub keeps it open passed (`keep_until` of its answer to `ended`, the hub's
+   `RESULT_KEEP`); then the kept copy is deleted. An attempt the hub ended otherwise (cancelled, lost) or no longer
+   knows gets no further offer: the hub would admit none, so the copy goes at once.
 
 After a restart of this daemon: a run that had not ended is not resumed - its VM goes with the work VM reconciliation,
 an attempt the hub still lists `running` is never taken up again (`follow`; the hub does not renew the lease of a
@@ -41,7 +43,7 @@ import secrets
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -56,10 +58,10 @@ from agent_runner.sessions.records import LocalSession
 REPORT = "/v1/device/run-placements/report"
 REPORT_SECONDS = 30.0
 """Seconds between two `alive` reports (the hub's lease is three of them, `agent_hub.runplace.store.ATTEMPT_LEASE`)."""
-KEEP_SECONDS = 1800.0
-"""How long the sealed result is offered to the source (`agent_hub.runplace.store.RESULT_KEEP`)."""
-TRANSFER_SECONDS = 3600.0
-"""The longest the target waits for the whole workspace of an attempt it accepted."""
+REPORT_TRIES = 10
+"""Tries of one report to a hub that is away before the target treats the attempt as unknown (a transport retry of
+ADR-820 section 3, two seconds apart); the report `started` is asked until the hub answers, so a lost answer never
+ends a run the hub already started."""
 FEATURE = "run.placed"
 
 
@@ -122,7 +124,9 @@ class Target:
         from agent_runner.sync.http import HubRefusal, HubTransportError  # noqa: PLC0415
 
         body = {"placement_id": placement, "event": event, **{k: v for k, v in extra.items() if v is not None}}
-        for _ in range(10):
+        tries = 0
+        while event == "started" or tries < REPORT_TRIES:  # the start is asked again with its token until answered
+            tries += 1
             try:
                 return await self.post(REPORT, body)
             except HubTransportError:
@@ -214,7 +218,7 @@ class Target:
             # kept before the hub hears of the end: a restart from here on offers it again and never runs anything
             await self._keep(order, sealed, sig, str(result["state"]))
             ended = await self._report(placement, "ended", outcome=str(result["state"]))
-            await self._offer(placement, sealed, sig, outcome=str(result["state"]), confirmed=_confirmed(ended))
+            await self._offer(placement, sealed, sig, outcome=str(result["state"]), answer=ended)
         finally:
             if not deleted:
                 await self.runs.workvms.delete(vm, reason="run_ended")
@@ -237,14 +241,14 @@ class Target:
 
     async def _receive(self, order: Mapping[str, Any], exported: Path) -> dict[str, object] | None:
         """The order and the whole workspace over `workspace` (module docstring, step 2); None when it was refused.
-        A broken stream is joined again while the attempt lives and `TRANSFER_SECONDS` have not passed."""
+        A broken stream is joined again while the attempt lives: the hub ends it once its transfer window passed (the
+        lease report then stops it, `stops`), so no time of this device decides how long it waits (rule E-76)."""
         placement, source = str(order["placement_id"]), str(order["source"])
         fields = self._fields(order)
         keys = self.peer_keys(source, str(order.get("org_id") or ""))
         if keys is None:
             return None
-        deadline = self.clock() + TRANSFER_SECONDS
-        while self.clock() < deadline and placement not in self.stops:
+        while placement not in self.stops:
             try:
                 async with stream.opened(self.client, placement, "workspace", "target", connect=self.connect) as sock:
                     kind, body = await stream.receive(sock, stream.PAIR_SECONDS)
@@ -257,6 +261,11 @@ class Target:
                     except CryptoError as refused:
                         await sock.send(stream.REFUSED + refused.code.encode())
                         self.log(f"runner.runplace order_refused placement_id={placement} code={refused.code}")
+                        return None
+                    if str(opened.get("task_id")) != str(order["task_id"]) or opened.get("cpus") != order["cpus"]:
+                        # the source signed another task or size than the hub's order bills here: nothing runs
+                        await sock.send(stream.REFUSED + b"order_mismatch")
+                        self.log(f"runner.runplace order_refused placement_id={placement} code=order_mismatch")
                         return None
                     if not await self._parts(sock, opened, fields, exported):
                         return None
@@ -369,49 +378,61 @@ class Target:
                 ),
             )
 
+    async def _until(self, placement: str, keep_until: datetime) -> None:
+        async with self.runs.store.db.connection() as conn:
+            await conn.execute(
+                "UPDATE runner.placed_result SET keep_until = %s WHERE placement_id = %s", (keep_until, placement)
+            )
+
     async def _drop(self, placement: str) -> None:
         async with self.runs.store.db.connection() as conn:
             await conn.execute("DELETE FROM runner.placed_result WHERE placement_id = %s", (placement,))
         self.kept.discard(placement)
 
     async def resume(self) -> None:
-        """After a start of the daemon: every result kept within `KEEP_SECONDS` is reported `ended` again (the report
-        may have been lost) and offered until taken; an older one is deleted (module docstring, step 5)."""
+        """After a start of the daemon: every kept result whose time the hub gave has not passed (or that the hub has
+        not answered yet) is reported `ended` again (the report may have been lost) and offered until taken; one whose
+        time passed is deleted (module docstring, step 5)."""
         now = self.runs.store.now()
         async with self.runs.store.db.connection() as conn:
-            await conn.execute(
-                "DELETE FROM runner.placed_result WHERE kept_at < %s", (now - timedelta(seconds=KEEP_SECONDS),)
-            )
+            await conn.execute("DELETE FROM runner.placed_result WHERE keep_until < %s", (now,))
             cursor = await conn.execute(
-                "SELECT placement_id::text, sealed, sig, outcome, kept_at FROM runner.placed_result ORDER BY kept_at"
+                "SELECT placement_id::text, sealed, sig, outcome FROM runner.placed_result ORDER BY kept_at"
             )
             rows = await cursor.fetchall()
-        for placement, sealed, sig, outcome, kept_at in rows:
+        for placement, sealed, sig, outcome in rows:
             self.kept.add(placement)
-            left = KEEP_SECONDS - (now - kept_at).total_seconds()
-            self.tasks[placement] = asyncio.ensure_future(self._resumed(placement, bytes(sealed), sig, outcome, left))
+            self.tasks[placement] = asyncio.ensure_future(self._resumed(placement, bytes(sealed), sig, outcome))
 
-    async def _resumed(self, placement: str, sealed: bytes, sig: str, outcome: str, left: float) -> None:
+    async def _resumed(self, placement: str, sealed: bytes, sig: str, outcome: str) -> None:
         ended = await self._report(placement, "ended", outcome=outcome)
-        await self._offer(placement, sealed, sig, seconds=left, outcome=outcome, confirmed=_confirmed(ended))
+        await self._offer(placement, sealed, sig, outcome=outcome, answer=ended)
 
-    async def _offer(
-        self,
-        placement: str,
-        sealed: bytes,
-        sig: str,
-        *,
-        seconds: float = KEEP_SECONDS,
-        outcome: str,
-        confirmed: bool,
-    ) -> None:
+    async def _offer(self, placement: str, sealed: bytes, sig: str, *, outcome: str, answer: Mapping[str, Any]) -> None:
         """Offer the sealed result over `result` until the source took it (module docstring, step 5); the kept copy
-        goes once taken or once the time passed. While the hub has not confirmed `ended` (it was away), the report is
-        sent again before each offer, so a hub that comes back learns the end and the source its result."""
-        deadline = self.clock() + seconds
-        while self.clock() < deadline:
-            if not confirmed:
-                confirmed = _confirmed(await self._report(placement, "ended", outcome=outcome))
+        goes once taken, once the time the hub keeps it open passed (`keep_until` of its answer to `ended`), or once the
+        hub ended the attempt otherwise. While the hub has not answered `ended` (it was away), the report is sent again
+        before each offer, so a hub that comes back learns the end, gives the time and the source its result."""
+        keep_until: datetime | None = None
+        while True:
+            state = answer.get("state")
+            if state in _GIVEN_UP:
+                # the hub admits no result of an attempt it ended otherwise or no longer knows: no further offer
+                self.log(f"runner.runplace result_dropped placement_id={placement} state={state}")
+                await asyncio.shield(asyncio.ensure_future(self._drop(placement)))
+                return
+            if state == "ended" and keep_until is None:
+                keep_until = _time(answer.get("keep_until"))
+                if keep_until is not None:
+                    await self._until(placement, keep_until)
+            if keep_until is not None and self.runs.store.now() >= keep_until:
+                break
+            if state != "ended" or keep_until is None:
+                if state == "ended":  # the hub's time is missing: no default of this device (ADR-820 section 4)
+                    self.log(f"runner.runplace decision_missing keep_until placement_id={placement}")
+                    await asyncio.sleep(self.pause)
+                answer = await self._report(placement, "ended", outcome=outcome)
+                continue
             try:
                 async with stream.opened(self.client, placement, "result", "target", connect=self.connect) as sock:
                     await sock.send(stream.sealed_record(stream.RESULT, sealed, sig))
@@ -421,7 +442,7 @@ class Target:
                         return
             except stream.StreamBroken:
                 await asyncio.sleep(self.pause)
-        # the time passed: the copy goes (a cancel of the daemon keeps it for the next start, `resume`)
+        # the hub's time passed: the copy goes (a cancel of the daemon keeps it for the next start, `resume`)
         self.log(f"runner.runplace result_expired placement_id={placement}")
         await asyncio.shield(asyncio.ensure_future(self._drop(placement)))
 
@@ -441,9 +462,19 @@ async def _stop(task: asyncio.Task[None]) -> None:
         await task
 
 
-def _confirmed(answer: Mapping[str, Any]) -> bool:
-    """The hub answered the report `ended` with a state it keeps (also an attempt it ended otherwise meanwhile)."""
-    return answer.get("state") in ("ended", "cancelled", "lost", "refused", "gone")
+_GIVEN_UP = frozenset({"cancelled", "lost", "refused", "gone"})
+"""States of an attempt whose result the hub admits no more (`agent_hub.runplace.stream.admitted`)."""
+
+
+def _time(value: object) -> datetime | None:
+    """A time of the hub's answer (`2026-12-19T12:00:00.000Z`); None when absent or malformed."""
+    if not isinstance(value, str):
+        return None
+    try:
+        found = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return found if found.tzinfo is not None else None
 
 
 def _reason(code: str) -> str:

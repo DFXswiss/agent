@@ -443,6 +443,8 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'resolution.archive',
   'resolution.put',
   'resolution.unarchive',
+  'run_stream.close',
+  'run_stream.connect',
   'runner.alert',
   'runner.inbound_rejected',
   'runner.log_fork',

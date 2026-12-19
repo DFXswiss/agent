@@ -10,7 +10,7 @@ import asyncio
 import contextlib
 import hashlib
 from collections.abc import AsyncIterator, Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -288,12 +288,55 @@ def test_an_order_from_an_unverified_source_is_not_received(tmp_path: Path) -> N
     assert asyncio.run(made._receive(ORDER, tmp_path / "export.tar")) is None
 
 
-def test_a_workspace_stream_without_an_order_is_joined_again_until_its_time_passed(tmp_path: Path) -> None:
-    sockets = [Socket([stream.DONE]) for _ in range(int(target.TRANSFER_SECONDS // 60) + 2)]
-    made, logs = make(tmp_path, Hub([{}]), connect=streams(*sockets))
+def until_stopped(made: Target, *sockets: Socket) -> Any:
+    """A connect that opens the next socket, and once they are all used ends the attempt as the hub's lease report
+    does (`stops`), so a target that keeps joining stops exactly when the hub ends the attempt."""
+    queue = list(sockets)
+
+    def connect(placement: str, phase: str, role: str) -> Any:
+        @contextlib.asynccontextmanager
+        async def opened() -> AsyncIterator[Socket]:
+            if not queue:
+                made.stops[PLACEMENT] = "lost"
+                raise stream.StreamBroken("not_found")
+            yield queue.pop(0)
+
+        return opened()
+
+    return connect
+
+
+def test_a_workspace_stream_without_an_order_is_joined_again_until_the_hub_ends_the_attempt(tmp_path: Path) -> None:
+    """The target keeps joining while the hub keeps the attempt; the hub's transfer window ends it (the lease report
+    then answers `lost`), so no time of the device decides how long it waits (conformity-b at 858711e)."""
+    made, logs = make(tmp_path, Hub([{}]))
+    made.connect = until_stopped(made, *[Socket([stream.DONE]) for _ in range(7)])
     assert asyncio.run(made._receive(ORDER, tmp_path / "export.tar")) is None
     assert logs[0] == f"runner.runplace receive_broken placement_id={PLACEMENT} cause=record_invalid"
-    assert len(logs) >= int(target.TRANSFER_SECONDS // 120)
+    assert len(logs) == 8  # seven broken tries and the one the ended attempt refused
+    assert made.stops == {PLACEMENT: "lost"}
+
+
+def test_an_order_for_another_task_or_size_than_the_hubs_is_refused(tmp_path: Path) -> None:
+    """The order the source signed names the task and the cores; the target bills the VM by the hub's order, so a
+    difference refuses the order and nothing runs (logic-b at 858711e)."""
+    for change in ({"task_id": OPERATION}, {"cpus": 2}):
+        record, _workspace = order_record(b"data", seal.new_key())
+        socket = Socket([record])
+        made, logs = make(tmp_path, Hub([{}]), connect=streams(socket))
+        assert asyncio.run(made._receive({**ORDER, **change}, tmp_path / "export.tar")) is None
+        assert socket.sent == [stream.REFUSED + b"order_mismatch"]
+        assert logs == [f"runner.runplace order_refused placement_id={PLACEMENT} code=order_mismatch"]
+
+
+@pytest.mark.usefixtures("quick")
+def test_the_start_is_asked_until_the_hub_answers(tmp_path: Path) -> None:
+    """A lost answer to `started` during a longer absence of the hub never ends a run the hub already started: the
+    report is asked again with the same token until the hub answers (logic-b at 858711e)."""
+    hub = Hub([HubTransportError("unreachable")] * (target.REPORT_TRIES + 5) + [{"state": "running", "go": True}])
+    made, _logs = make(tmp_path, hub)
+    assert asyncio.run(made._report(PLACEMENT, "started", token="a" * 32)) == {"state": "running", "go": True}
+    assert hub.events == ["started"] * (target.REPORT_TRIES + 6)
 
 
 def test_an_order_signed_by_another_device_is_refused(tmp_path: Path) -> None:
@@ -307,8 +350,8 @@ def test_an_order_signed_by_another_device_is_refused(tmp_path: Path) -> None:
 
 def test_a_part_of_another_form_breaks_the_stream(tmp_path: Path) -> None:
     record, _workspace = order_record(b"data", seal.new_key())
-    sockets = [Socket([record, stream.STORED])] + [Socket([stream.DONE]) for _ in range(80)]
-    made, logs = make(tmp_path, Hub([{}]), connect=streams(*sockets))
+    made, logs = make(tmp_path, Hub([{}]))
+    made.connect = until_stopped(made, Socket([record, stream.STORED]))
     assert asyncio.run(made._receive(ORDER, tmp_path / "export.tar")) is None
     assert logs[0] == f"runner.runplace receive_broken placement_id={PLACEMENT} cause=record_invalid"
 
@@ -329,14 +372,49 @@ def test_a_transfer_that_ends_before_its_last_part_is_refused(tmp_path: Path) ->
     assert socket.sent == [stream.REFUSED + b"header_invalid"]
 
 
-def test_a_result_nobody_takes_is_offered_until_its_time_passed_and_then_dropped(tmp_path: Path) -> None:
+def ticking(made: Target) -> None:
+    """The store's clock moves a minute at every read (the offers in between take their time)."""
+    moments = iter(NOW + timedelta(minutes=minute) for minute in range(10_000))
+    made.runs.store.now = lambda: next(moments)
+
+
+def test_a_result_nobody_takes_is_offered_until_the_hubs_time_passed_and_then_dropped(tmp_path: Path) -> None:
+    """The hub keeps the result open until `keep_until` (its answer to `ended`); the target keeps its copy that long and
+    no longer - the hub's time, not the device's (conformity-b at 858711e)."""
     sockets = [Socket([stream.STORED]), Socket([], fail_send=ConnectionError("gone"))]
     made, logs = make(tmp_path, Hub([{}]), connect=streams(*sockets))
+    ticking(made)
     made.kept.add(PLACEMENT)
-    asyncio.run(made._offer(PLACEMENT, b"sealed", "sig", seconds=150.0, outcome="passed", confirmed=True))
+    until = {"state": "ended", "go": False, "keep_until": (NOW + timedelta(minutes=3)).isoformat()}
+    asyncio.run(made._offer(PLACEMENT, b"sealed", "sig", outcome="passed", answer=until))
     assert logs == [f"runner.runplace result_expired placement_id={PLACEMENT}"]
     assert made.kept == set()
+    assert made.runs.store.db.statements == ["UPDATE", "DELETE"]
+
+
+@pytest.mark.parametrize("state", ["cancelled", "lost", "refused", "gone"])
+def test_a_result_the_hub_gave_up_is_dropped_without_another_offer(tmp_path: Path, state: str) -> None:
+    """An attempt the hub ended otherwise or no longer knows admits no result: the copy goes at once, no stream is
+    opened for it (logic-b at 858711e)."""
+    made, logs = make(tmp_path, Hub([{}]), connect=streams())
+    made.kept.add(PLACEMENT)
+    asyncio.run(made._offer(PLACEMENT, b"sealed", "sig", outcome="passed", answer={"state": state, "go": False}))
+    assert logs == [f"runner.runplace result_dropped placement_id={PLACEMENT} state={state}"]
+    assert made.kept == set()
     assert made.runs.store.db.statements == ["DELETE"]
+
+
+def test_an_end_without_the_hubs_time_is_reported_again_and_never_offered_on_a_default(tmp_path: Path) -> None:
+    """An answer `ended` without `keep_until`: the device applies no time of its own (ADR-820 section 4); it reports
+    again until the hub gives the time, and only then offers."""
+    later = (NOW + timedelta(hours=1)).isoformat()
+    hub = Hub([{"state": "ended", "go": False}, {"state": "ended", "go": False, "keep_until": later}])
+    made, logs = make(tmp_path, hub, connect=streams(Socket([stream.TAKEN])))
+    made.kept.add(PLACEMENT)
+    asyncio.run(made._offer(PLACEMENT, b"sealed", "sig", outcome="passed", answer={"state": "ended", "go": False}))
+    assert hub.events == ["ended", "ended"]
+    assert logs[0] == f"runner.runplace decision_missing keep_until placement_id={PLACEMENT}"
+    assert made.kept == set()
 
 
 def test_the_cancel_watch_stops_the_job_once_its_attempt_ended() -> None:
@@ -383,11 +461,12 @@ def test_a_restarted_target_never_takes_up_an_attempt_that_runs(tmp_path: Path) 
 def test_an_end_the_hub_did_not_confirm_is_reported_again_before_each_offer(tmp_path: Path) -> None:
     """The hub was away when the target reported `ended` (logic-a D6): the report goes again before every offer of the
     result until the hub answers it, so the source learns the end and takes the result instead of `vm_lost`."""
-    hub = Hub([{"state": "unknown", "go": False}, {"state": "ended", "go": False}])
+    later = (NOW + timedelta(hours=1)).isoformat()
+    hub = Hub([{"state": "unknown", "go": False}, {"state": "ended", "go": False, "keep_until": later}])
     sockets = [Socket([stream.STORED]), Socket([stream.STORED]), Socket([stream.TAKEN])]
     made, _logs = make(tmp_path, hub, connect=streams(*sockets))
     made.kept.add(PLACEMENT)
-    asyncio.run(made._offer(PLACEMENT, b"sealed", "sig", seconds=600.0, outcome="passed", confirmed=False))
+    asyncio.run(made._offer(PLACEMENT, b"sealed", "sig", outcome="passed", answer={"state": "unknown"}))
     assert hub.events == ["ended", "ended"]
     assert made.kept == set()
 

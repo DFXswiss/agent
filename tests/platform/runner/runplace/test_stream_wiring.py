@@ -465,3 +465,18 @@ def test_a_sender_whose_credit_never_comes_breaks_stalled(monkeypatch: pytest.Mo
 
     with pytest.raises(stream.StreamBroken, match="stalled"):
         run(body())
+    # the hub hears that the stalled end left, so the role and the socket's place are free for the next try
+    # (logic-b at 858711e: a break of the device's own sent no `run.close`)
+    assert [frame["type"] for frame in hub.frames if frame["role"] == "source"][-1] == "run.close"
+
+
+def test_an_end_the_hub_closed_sends_no_close_of_its_own() -> None:
+    hub = Hub(refuse="not_found")
+
+    async def body() -> None:
+        async with stream.opened(hub.source, PLACEMENT, "workspace", "source"):
+            pass
+
+    with pytest.raises(stream.StreamBroken, match="not_found"):
+        run(body())
+    assert [frame["type"] for frame in hub.frames] == ["run.open"]

@@ -4508,10 +4508,11 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: threshold
-  - Where: `src/agent_runner/runplace/source.py` `FOLLOW_POLL`, `QUEUE_POLL`, `STORED_SECONDS`, `RESEND_SECONDS`; `stream.py` `PAIR_SECONDS`, `CREDIT_SECONDS`, `WINDOW`, `HELD_RECORDS`, `FRAGMENT_BYTES`; `target.py` `REPORT_SECONDS`, `KEEP_SECONDS`, `TRANSFER_SECONDS`
+  - Where: `src/agent_runner/runplace/source.py` `FOLLOW_POLL`, `QUEUE_POLL`, `STORED_SECONDS`; `stream.py` `PAIR_SECONDS`, `CREDIT_SECONDS`, `WINDOW`, `HELD_RECORDS`, `FRAGMENT_BYTES`; `target.py` `REPORT_SECONDS`, `REPORT_TRIES`
   - Decides: the device's own bounds of a placed test run (ADR-1776 sections 4 and 6): how often each side polls and reports, and how long one try of its stream waits for its partner and for the target's answer.
-    Also how long a sender waits for its receiver's next credit, when a source offers a workspace again that its target confirmed but did not start, how much credit its end grants, how many whole records it holds for its reader, the size of one fragment on its socket, how long a target waits for a workspace it accepted, and how long it keeps a sealed result it could not hand over.
-    Where the run goes, whether it may start, how long an attempt may wait for its workspace, how often a run is tried, when an attempt is lost and when a result is no longer open the hub decides (ADR-1776 sections 2, 3 and 6).
+    Also how long a sender waits for its receiver's next credit, how much credit its end grants, how many whole records it holds for its reader, the size of one fragment on its socket, and how often a report to a hub that is away is tried again (a transport retry of ADR-820 section 3; the report `started` is asked until the hub answers).
+    Where the run goes, whether it may start, how long an attempt may wait for its workspace, how often a run is tried, when an attempt is lost and until when a result stays open the hub decides (ADR-1776 sections 2, 3 and 6).
+    A target waits for a workspace while the hub keeps the attempt and keeps a sealed result until the hub's `keep_until`; a source offers the workspace whenever the hub answers that the attempt waits for it.
     Its bounds are the placement, the start token, the lease, `TRANSFER_WINDOW`, `RUN_ATTEMPTS` and `RESULT_KEEP` of `agent_hub.runplace.store`; the device's bounds only end a wait of its own processes, sockets and files, like `MAX_PER_VM` of WV-47.
   - Package: -
 

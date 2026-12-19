@@ -22,8 +22,8 @@
 > Target of rule [E-92](../KONZEPT.md#e-92) ([ADR-1774](../adr/1774-every-vm-is-self-contained-and-placed-independently.md)): every work, test and
 > browser VM is self-contained and placed by the hub on its own; when its device cannot admit it, the hub gives that
 > VM alone to another eligible device, without moving its session.
-> Where this chapter puts a VM on its session's device (§2 capacity, the mirror), it describes today's state, an open
-> gap of ADR-1774 section 5.
+> A test VM (`test.run`) is placed that way since ADR-1776 (§2 capacity, the kind `run`, and §12.2a).
+> Where this chapter puts a work or browser VM on its session's device (§2 capacity, the mirror), it describes today's state, an open gap of ADR-1774 section 5.
 
 Decision of the client of 2026-11-23 (ADR-059).
 A session requests its own isolated Ubuntu VM through a platform
@@ -126,6 +126,8 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   A lost runner leaves a bounded lease.
   A hub that does not answer one poll costs only that poll: the runner keeps polling the same ticket until `WORKVM_QUEUE_SECONDS`, then answers `timeout` (`retryable:true`).
   A CI check is judged only on its controller device: online, the offered size, no other open grant there and its room.
+  A test run (`test.run`, the kind `run`, ADR-1776) is never granted on its caller and needs no session release: the hub places its VM alone on the least loaded eligible device whose class holds the command's declaration, the session's own device judged by the same path, and answers `placed` with the attempt.
+  While no device may take it, the run waits with the reason `ineligible` (bounded by `starts.BACKSTOP`) or `refused` (a device held back for 60 s after it refused or lost the run, not bounded by the backstop); the sentences above on the caller's own grant and the session release are about work and CI requests.
   Commands and workspace data stay on runners.
   Login and local disk resumes can only try immediately on the owning device.
   Central image builds already carry a hub placement.

@@ -172,6 +172,7 @@ def _play(
     op: str,
     cpus: int,
     refusing: frozenset[str] = frozenset(),
+    quota_vms: int = 0,
 ) -> dict[str, dict[str, Any]]:
     """Every device a process of its own (module docstring); the first one is the session's and runs the `test.run`.
     The outputs of every device, by device ID, the source's result under `result`."""
@@ -195,6 +196,7 @@ def _play(
                 cpus=cpus,
                 queue_seconds=30,
                 result=str(run / actor.id / "result.json"),
+                quota_vms=quota_vms,
                 workspace={name: data.hex() for name, data in WORKSPACE.items()},
                 executable=sorted(EXECUTABLE),
             )
@@ -233,6 +235,32 @@ def _same(result: dict[str, Any]) -> dict[str, Any]:
     return {key: result[key] for key in ("state", "exit_code", "summary", "log", "tail", "reason")}
 
 
+def _records(scene: Moves, op: str) -> dict[str, Any]:
+    """What the hub records of one run, apart from the devices it ran on (ADR-1774 section 6: the same records with one
+    device or two): the attempt's end, the stream's audit rows by action, phase and result, and whether every actor of
+    them is the attempt's source or target (its authorization); no refused request of the run's devices."""
+    ((placement, state, reason, outcome, source, target),) = scene.desk.rows(
+        "SELECT id::text, state, reason, outcome, source::text, target::text FROM hub.run_placement"
+        " WHERE operation_id = %s",
+        op,
+    )
+    audit = scene.desk.rows(
+        "SELECT action, detail->>'phase', result, actor_id::text FROM hub.audit"
+        " WHERE target_kind = 'run_placement' AND target_id = %s",
+        placement,
+    )
+    refused = scene.desk.rows(
+        "SELECT count(*) FROM hub.audit WHERE action = 'request.refused' AND actor_id::text = ANY(%s)",
+        [source, target],
+    )
+    return {
+        "attempt": (state, reason, outcome),
+        "stream": sorted((action, phase, result) for action, phase, result, _actor in audit),
+        "authorized": all(actor in (source, target) for *_rest, actor in audit),
+        "refused": refused[0][0],
+    }
+
+
 @pytest.mark.parametrize("cpus", [1, 2])
 def test_issue_4234_runs_on_b_and_gives_the_same_result_as_on_a(  # noqa: PLR0917 - the scene's fixtures
     hub: Any,
@@ -249,7 +277,7 @@ def test_issue_4234_runs_on_b_and_gives_the_same_result_as_on_a(  # noqa: PLR091
     _, session = scene.task(state="working")
     scene.desk.online(a, QUOTA_TAKEN)
     op = operation(scene, session)
-    outs = _play(scene, live, tmp_path, databases, [a, b], session=session, op=op, cpus=cpus)
+    outs = _play(scene, live, tmp_path, databases, [a, b], session=session, op=op, cpus=cpus, quota_vms=2)
     two = outs[a.id]["result"]
     assert two["state"] == "passed"
     assert two["resources"]["cpus"] == cpus
@@ -265,13 +293,17 @@ def test_issue_4234_runs_on_b_and_gives_the_same_result_as_on_a(  # noqa: PLR091
     # B holds no session row and made its own task key through its own store; A's is another key: nothing was copied
     assert outs[b.id]["sessions"] == 0
     assert outs[b.id]["workvms"] == [["run", session, task, "deleted", "run_ended"]]
-    assert outs[a.id]["workvms"] == []
+    # A's two work VMs of 50 GiB that take its quota kept running throughout, and A started or deleted no VM
+    assert [(scope, state, reason) for scope, _s, _t, state, reason in outs[a.id]["workvms"]] == [
+        ("task", "running", None)
+    ] * 2
     assert task in outs[b.id]["task_keys"]
     assert task in outs[a.id]["task_keys"]
     assert outs[a.id]["task_keys"][task] != outs[b.id]["task_keys"][task]
 
     # one device: B carries more work, A has room again - the same run on A, by the same path
     _, session_one = scene.task(state="working")
+    ((task_one,),) = scene.desk.rows("SELECT task_id::text FROM hub.session WHERE id = %s", session_one)
     busy(scene, b, 3)
     scene.desk.online(a, ROOMY)
     op_one = operation(scene, session_one)
@@ -281,6 +313,24 @@ def test_issue_4234_runs_on_b_and_gives_the_same_result_as_on_a(  # noqa: PLR091
     assert _same(outs_one[a.id]["result"]) == _same(two)
     assert outs_one[a.id]["members"] == EXPECTED
     assert (outs_one[a.id]["started"], outs_one[b.id]["started"]) == (1, 0)
+    # the same records, authorization and lifecycle with one device as with two (ADR-1774 section 6): the attempt's end,
+    # the stream's audit rows, every stream end by the attempt's own devices, no refused request, and the run's VM
+    # created and deleted `run_ended` on the device it ran on, none on the other
+    records_two, records_one = _records(scene, op), _records(scene, op_one)
+    assert records_one == records_two
+    assert records_two["attempt"] == ("ended", None, "passed")
+    assert records_two["stream"] == sorted(
+        [
+            (action, phase, "ok")
+            for action in ("run_stream.connect", "run_stream.close")
+            for phase in ("workspace", "result")
+        ]
+    )
+    assert records_two["authorized"]
+    assert records_two["refused"] == 0
+    assert outs_one[a.id]["workvms"] == [["run", session_one, task_one, "deleted", "run_ended"]]
+    assert outs_one[b.id]["workvms"] == []
+    assert outs_one[a.id]["sessions"] == outs[a.id]["sessions"]
 
     timed = _timed(recorded)
     print("\n".join(f"E2E {name}: slowest {max(v) * 1000:.1f} ms of {len(v)}" for name, v in sorted(timed.items())))

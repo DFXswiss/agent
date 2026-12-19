@@ -50,9 +50,6 @@ QUEUE_POLL = 2.0
 """Seconds between two asks of the same ticket (the hub's retry interval is 3 s)."""
 FOLLOW_POLL = 5.0
 """Seconds between two asks while the run is placed elsewhere and runs."""
-RESEND_SECONDS = 30.0
-"""How long after the target's `S` an attempt may still wait for its start before the source offers the workspace
-again (the target lost it; this device's own pacing of its offers - the hub bounds the attempt, `TRANSFER_WINDOW`)."""
 STORED_SECONDS = 120.0
 """How long the source waits for the target's `S` after its last part (one try of this device's own stream; the
 next poll begins it again while the hub keeps the attempt waiting)."""
@@ -143,20 +140,47 @@ class Source:
             "declared": None if order.declared is None else dict(order.declared),
         }
         follow = _Follow()
+        try:
+            return await self._placed_run(run_id, order, exported, body, follow, stopped=stopped, record=record)
+        except BaseException:
+            # whatever ends the run here (a refusal of the hub, an empty export, a broken transfer, a cancel of the
+            # daemon) ends its live attempt and its ticket as well, so no target keeps a VM for a run nobody follows
+            if follow.attempt is not None and not follow.attempt.get("duplicate"):
+                await asyncio.shield(asyncio.ensure_future(self._cancel(follow.attempt, "operation_ended")))
+                await asyncio.shield(asyncio.ensure_future(self._close(body)))
+            raise
+
+    async def _placed_run(
+        self,
+        run_id: str,
+        order: Order,
+        exported: Path,
+        body: Mapping[str, Any],
+        follow: _Follow,
+        *,
+        stopped: Callable[[], str | None],
+        record: Callable[[Mapping[str, Any]], Awaitable[None]] | None,
+    ) -> dict[str, Any]:
+        """The loop of `run`: ask, follow the attempt, wait while unplaced. The device's own queue bound
+        (`queue_seconds`, the runner's `WORKVM_QUEUE_SECONDS`) counts only a wait without any attempt, from the end of
+        the last one: how long an attempt may take before its start the hub decides (rule E-76)."""
         deadline = self.clock() + self.queue_seconds
         attempt: Mapping[str, Any] | None = None
         while True:
             reason = stopped()
             if reason is not None:
                 await self._cancel(attempt, reason)
+                follow.attempt = None
                 return _ended("cancelled", reason)
             answer = await self._ask(body)
             state = str(answer.get("state"))
             if state == "placed":
-                attempt = answer
+                attempt = follow.attempt = answer
                 done = await self._step(run_id, order, exported, answer, follow=follow, record=record)
                 if done is not None:
+                    follow.attempt = None  # the run ended with its attempt: nothing is left to end
                     return done
+                deadline = self.clock() + self.queue_seconds  # a wait without an attempt counts from here
                 continue
             if state == "unplaced":
                 if self.clock() >= deadline:
@@ -187,7 +211,6 @@ class Source:
         `result_expired` (`result_lost`) - never a second execution."""
         placement, target = str(answer["placement_id"]), str(answer["device_id"])
         state = str(answer["placement_state"])
-        now = self.clock()
         if answer.get("duplicate"):
             raise OperationFailed(
                 "upstream_error", message="Another start of this test run carries it; it does not run twice."
@@ -196,17 +219,12 @@ class Source:
             follow.known.add(placement)
             if self.placed is not None:
                 await self.placed(run_id, placement)
-        if (
-            state == "accepted"
-            and placement in follow.transferred
-            and now - follow.transferred[placement] > RESEND_SECONDS
-        ):
-            # the target confirmed the workspace, but the attempt is still waiting for its start: the target lost it (a
-            # restart, a start report that failed) and asks again - offer it again (nothing ran: the start comes later)
-            del follow.transferred[placement]
-        if state == "accepted" and placement not in follow.transferred:
-            if await self._transfer(order, exported, placement, target):
-                follow.transferred[placement] = self.clock()
+        if state == "accepted":
+            # the hub says the attempt waits for its workspace: offered on every such answer, also after a target's
+            # `S` - a target that lost it (a restart, a start report that failed) asks again, and one that is starting
+            # leaves the offer unpaired (`PAIR_SECONDS`); no time of this device decides it, and nothing runs without
+            # the hub's one `go`
+            await self._transfer(order, exported, placement, target)
             await self.sleep(self.poll)
             return None
         if state == "ended":
@@ -370,8 +388,8 @@ class _Follow:
     """What the source knows of the attempts of one run."""
 
     known: set[str] = field(default_factory=set)
-    transferred: dict[str, float] = field(default_factory=dict)
-    """The attempts whose target confirmed the workspace (`S`), with the clock time of it."""
+    attempt: Mapping[str, Any] | None = None
+    """The newest attempt the hub answered while the run goes on (`run` ends it on any failure)."""
 
 
 def _measure(path: Path) -> tuple[int, str]:

@@ -55,6 +55,7 @@ class Sink:
         self.device_id = UUID(device)
         self.frames: list[dict[str, Any]] = []
         self.limit = limit
+        self.close_code: int | None = None
 
     def offer_data(self, text: str) -> bool:
         if len(self.frames) >= self.limit:
@@ -512,3 +513,20 @@ def test_many_absent_receivers_hold_up_no_call_of_the_hub(
     busy = len(placements) - stream.ENDS_PER_SOCKET
     assert reasons == ["busy"] * busy + ["unpaired"] * stream.ENDS_PER_SOCKET
     assert max(timings) < BOUND, timings
+
+
+def test_an_end_whose_socket_ended_while_it_was_checked_is_not_kept() -> None:
+    """The check of an end runs in a worker thread; a socket that ended meanwhile was already passed by `left`, so its
+    end must not stay behind holding the role (logic-b at 858711e)."""
+    scene, source = Scene(), Sink(A)
+
+    async def admit(device: UUID, placement: UUID, phase: str, role: str) -> bool:
+        source.close_code = 1000  # the socket ends during the check
+        return True
+
+    async def body() -> None:
+        frame = {"type": "run.open", "placement": str(PLACEMENT), "phase": "workspace", "role": "source"}
+        await scene.channels.frame(source, frame, admit=admit, audit=scene.record)
+
+    asyncio.run(body())
+    assert scene.channels.transfers == {}

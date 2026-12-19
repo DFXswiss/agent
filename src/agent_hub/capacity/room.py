@@ -248,8 +248,23 @@ def booked_mib(connection: Connection, device_id: str, now: datetime, *, without
     starts handed to it (`unstarted_mib`: the children placed there); a test run placed there books its RAM through its
     ticket's grant, which names the device (ADR-1776), and no CI check is handed (ADR-631 addendum);
     `without` leaves one task's move out (the task that is being placed). A child placement adds this whole sum to its
-    child's size (`agent_hub.operations.placement.room`). The one-device case of `booked_many`, so both always agree."""
-    return booked_many(connection, [device_id], now, without=without)[str(device_id)]
+    child's size (`agent_hub.operations.placement.room`). Its statements are those of develop, unchanged for every
+    caller (ADR-1191); `booked_many` gives the same sum for several devices at once
+    (`tests/platform/hub/capacity/test_run_placement.py` keeps both equal)."""
+    tasks = connection.execute(
+        "SELECT s.task_id FROM hub.session s WHERE s.release_target = %s AND s.release_requested_at IS NOT NULL"
+        " AND s.release_closed_at IS NULL UNION ALL SELECT s.task_id FROM hub.session s WHERE s.device_id = %s"
+        " AND s.moved_from IS NOT NULL AND s.vm_id IS NULL AND s.state NOT IN ('stopped', 'failed')",
+        (device_id, device_id),
+    ).fetchall()
+    moves = sum(need_mib(connection, row[0], now) for row in tasks if without is None or str(row[0]) != str(without))
+    granted = connection.execute(
+        "SELECT COALESCE(sum(memory_mib), 0) FROM hub.work_start WHERE target=%s"
+        " AND closed_at IS NULL AND expires_at>%s",
+        (device_id, now),
+    ).fetchone()
+    assert granted is not None
+    return moves + int(granted[0]) + unstarted_mib(connection, device_id, now)
 
 
 def booked_many(

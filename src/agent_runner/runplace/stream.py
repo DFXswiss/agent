@@ -73,6 +73,8 @@ class End:
         self.paired = asyncio.Event()
         self.changed = asyncio.Event()
         self.broken: str | None = None
+        self.hub_closed = False
+        """The hub ended this end (`run.closed`): it needs no `run.close` of it."""
         self.records: deque[bytes] = deque()
         self.partial = bytearray()
         self.credit = 0
@@ -88,6 +90,7 @@ class End:
         if kind == "run.paired":
             self.paired.set()
         elif kind == "run.closed":
+            self.hub_closed = True
             self.fail(str(frame.get("reason") or "closed"))
         elif kind == "run.credit":
             amount = frame.get("n")
@@ -222,7 +225,10 @@ class Channel:
             yield end
         finally:
             self.ends.pop(key, None)
-            if end.broken is None:
+            # the hub hears that the end left - also after a break of this device's own (`stalled`, a record of
+            # another form), so it frees the role and the socket's place at once; not after the hub's own `run.closed`
+            # or once the socket is gone (the hub closes every end of a socket that ends)
+            if not end.hub_closed and end.broken != "socket_closed":
                 with suppress(StreamBroken):
                     await self.emit(end._frame("run.close"))
 

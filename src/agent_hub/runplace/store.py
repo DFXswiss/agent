@@ -9,7 +9,7 @@ meanwhile (`agent_hub.capacity.starts._offering`). The session does not move, an
 
 **The life of an attempt** (each step one guarded `UPDATE`, so a repetition or a race changes nothing twice):
 
-- `placed`: the target lists it in `run_placements` of its desired state (`device_orders`) and gets the hint
+- `placed`: the target lists it in `run_placements` of its desired state (`announced_orders`) and gets the hint
   `reconcile`. It has `ATTEMPT_LEASE` to accept it; every report renews the lease.
 - `accepted`: the target's physical check obtained the VM (`report` `accepted`). A refusal (`refused`, with the
   device's reason) or a lease that ran out before the start (`lost`, `device_lost`) ends **only this attempt**: the
@@ -47,7 +47,7 @@ stream, a fleet or the history.
 from __future__ import annotations
 
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -427,6 +427,13 @@ def failed_attempts(connection: Connection, work_start: int) -> int:
 
 
 def _locked(connection: Connection, attempt_id: UUID) -> Attempt | None:
+    """The attempt, locked after its ticket's row: the same order as the source's poll, which locks the ticket and then
+    its live attempt (`agent_hub.capacity.starts._dispatch_run`), so a report or a cancel that meets a poll of the same
+    ticket waits for it and never deadlocks with it (logic-b at 858711e)."""
+    connection.execute(
+        "SELECT 1 FROM hub.work_start WHERE seq = (SELECT work_start FROM hub.run_placement WHERE id = %s) FOR UPDATE",
+        (attempt_id,),
+    )
     row = connection.execute(
         f"SELECT {_COLUMNS} FROM hub.run_placement WHERE id = %s FOR UPDATE", (attempt_id,)
     ).fetchone()
@@ -485,14 +492,17 @@ def report(  # noqa: PLR0911 - each event, and an attempt past its transfer wind
     outcome: str | None = None,
 ) -> dict[str, Any]:
     """The target's report of an attempt (module docstring). Answers `{state}` with the attempt's state after the
-    report, and `go` for `started`. A report of an attempt that already ended changes nothing and answers its state,
-    so the target stops (a cancelled or lost attempt); an accepted attempt past `TRANSFER_WINDOW` ends `lost`
-    (`transfer_timeout`) on this report as on the source's poll."""
+    report, `go` for `started`, and for an ended attempt `keep_until`, until when its result stays open. A report of an
+    attempt that already ended changes nothing and answers its state, so the target stops (a cancelled or lost
+    attempt); an accepted attempt past `TRANSFER_WINDOW` ends `lost` (`transfer_timeout`) on this report as on the
+    source's poll."""
     if event not in EVENTS:
         raise HubError("request_invalid")
     served(now)
     found = of_target(connection, device, attempt_id)
     if found.state in ENDED:
+        if found.state == "ended":  # a repeated `ended` (a target that restarted): the time its result stays open
+            return {"state": "ended", "go": False, "keep_until": _keep_until(connection, found.id)}
         return {"state": found.state, "go": False}
     if found.state == "accepted" and found.accepted_at is not None and found.accepted_at <= now - TRANSFER_WINDOW:
         # the workspace did not arrive in the window: the hub ends the attempt whoever asks first - the target's report
@@ -513,7 +523,16 @@ def report(  # noqa: PLR0911 - each event, and an attempt past its transfer wind
     if outcome not in OUTCOMES or found.state != "running":  # ended
         raise HubError("request_invalid")
     _end(connection, found.id, "ended", None, now=now, outcome=outcome)
-    return {"state": "ended", "go": False}
+    return {"state": "ended", "go": False, "keep_until": format_time(now + RESULT_KEEP)}
+
+
+def _keep_until(connection: Connection, attempt_id: UUID) -> str:
+    """Until when the hub keeps the result of an ended attempt open (`RESULT_KEEP` after its end): the target keeps its
+    sealed copy that long and no longer (rule E-76: the hub's time, not the device's)."""
+    row = connection.execute("SELECT ended_at FROM hub.run_placement WHERE id = %s", (attempt_id,)).fetchone()
+    assert row is not None
+    assert row[0] is not None
+    return format_time(row[0] + RESULT_KEEP)
 
 
 def _accepted(connection: Connection, found: Attempt, now: datetime, lease: datetime) -> dict[str, Any]:
@@ -590,28 +609,34 @@ def cancel(connection: Connection, device: UUID, *, attempt_id: UUID, reason: st
     return {"state": found.state, "target": str(found.target)}
 
 
-def device_orders(connection: Connection, device: UUID) -> list[dict[str, Any]]:
-    """`run_placements` of the device's desired state: its live attempts with what it needs to carry one out - the
-    source to fetch from and seal to, the session and task the VM is billed to, the cores. Never the command, the
-    workspace or a credential: those come sealed from the source. One statement over `run_placement_target`."""
+def announced_orders(connection: Connection, device: UUID) -> list[dict[str, Any]] | None:
+    """`run_placements` of the device's desired state, None for a device that did not announce `run.placed`: its live
+    attempts with what it needs to carry one out - the source to fetch from and seal to, the session and task the VM is
+    billed to, the cores; never the command, the workspace or a credential (those come sealed from the source). One
+    statement: the device by its primary key, its live attempts by `run_placement_target`
+    (`agent_hub.runplace.device_state`)."""
     rows = connection.execute(
         "SELECT p.id, p.operation_id, p.session_id, p.task_id, t.org_id, t.wg_id, p.source, p.cpus, p.state,"
-        " p.expires_at FROM hub.run_placement p JOIN hub.task t ON t.id = p.task_id"
-        " WHERE p.target = %s AND p.state = ANY(%s) ORDER BY p.created_at, p.id",
-        (device, list(LIVE)),
+        " p.expires_at FROM hub.device d LEFT JOIN (hub.run_placement p JOIN hub.task t ON t.id = p.task_id)"
+        " ON p.target = d.id AND p.state IN ('placed', 'accepted', 'running')"  # the predicate of the partial index
+        " WHERE d.id = %s AND %s = ANY(d.features) ORDER BY p.created_at, p.id",
+        (device, RUN_PLACED),
     ).fetchall()
-    return [
-        {
-            "placement_id": str(row[0]),
-            "operation_id": str(row[1]),
-            "session_id": str(row[2]),
-            "task_id": str(row[3]),
-            "org_id": str(row[4]),
-            "wg_id": str(row[5]),
-            "source": str(row[6]),
-            "cpus": int(row[7]),
-            "state": str(row[8]),
-            "expires_at": format_time(row[9]),
-        }
-        for row in rows
-    ]
+    if not rows:
+        return None
+    return [_order(row) for row in rows if row[0] is not None]
+
+
+def _order(row: Sequence[Any]) -> dict[str, Any]:
+    return {
+        "placement_id": str(row[0]),
+        "operation_id": str(row[1]),
+        "session_id": str(row[2]),
+        "task_id": str(row[3]),
+        "org_id": str(row[4]),
+        "wg_id": str(row[5]),
+        "source": str(row[6]),
+        "cpus": int(row[7]),
+        "state": str(row[8]),
+        "expires_at": format_time(row[9]),
+    }

@@ -24,6 +24,7 @@ import contextlib
 import uuid
 from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -168,7 +169,9 @@ class FakeHub:
         attempt = self.attempts[str(body["placement_id"])]
         assert attempt["target"] == device
         event = body["event"]
-        if attempt["state"] in ("refused", "lost", "cancelled", "ended"):
+        if attempt["state"] == "ended":  # as the hub: the time its result stays open (`RESULT_KEEP` after the end)
+            return {"state": "ended", "go": False, "keep_until": attempt["keep_until"]}
+        if attempt["state"] in ("refused", "lost", "cancelled"):
             return {"state": attempt["state"], "go": False}
         if event == "accepted":
             attempt["state"] = "accepted"
@@ -186,6 +189,8 @@ class FakeHub:
                 return {"state": "running", "go": True}
         elif event == "ended":
             attempt["state"], attempt["outcome"] = "ended", body["outcome"]
+            attempt["keep_until"] = (datetime.now(UTC) + timedelta(minutes=30)).isoformat()
+            return {"state": "ended", "go": False, "keep_until": attempt["keep_until"]}
         return {"state": attempt["state"], "go": event == "started"}
 
     def orders(self, device: str) -> list[dict[str, Any]]:

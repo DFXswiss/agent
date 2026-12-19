@@ -79,6 +79,8 @@ class Sink(Protocol):
     """The part of a device socket the stream writes to (`agent_hub.stream.ws.DeviceSocket`)."""
 
     device_id: UUID
+    close_code: int | None
+    """Set once the socket ended (`agent_hub.stream.ws.DeviceSocket`): an end that joins after that is not kept."""
 
     def offer_data(self, text: str) -> bool: ...
 
@@ -190,7 +192,9 @@ class Channels:
         if not peer.sink.offer_data(forwarded):
             await self._close(found, f"{PEER[role]}_left", audit=audit)
 
-    async def _open(self, sink: Sink, placement: UUID, phase: str, role: str, *, admit: Admit, audit: Audit) -> None:
+    async def _open(  # noqa: PLR0911 - each refusal of an end answers apart
+        self, sink: Sink, placement: UUID, phase: str, role: str, *, admit: Admit, audit: Audit
+    ) -> None:
         key = (placement, phase)
         found = self.transfers.get(key)
         if found is not None and role in found.ends:
@@ -201,6 +205,8 @@ class Channels:
             return
         if not await admit(sink.device_id, placement, phase, role):
             sink.offer_data(text("run.closed", placement, phase, role, reason="not_found"))
+            return
+        if sink.close_code is not None:  # the socket ended while the check ran: `left` has already passed it
             return
         found = self.transfers.get(key)  # the check ran in a thread: another end may have joined meanwhile
         if found is None:

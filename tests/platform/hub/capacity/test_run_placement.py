@@ -16,6 +16,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.capacity import disk, starts
+from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.runplace import store
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
@@ -305,6 +306,33 @@ def test_every_ranked_target_is_weighed_also_past_the_first_four(scene: Moves) -
     assert (answer["state"], answer["device_id"]) == ("placed", last.id)
 
 
+def test_the_bookings_of_many_devices_equal_those_of_each_device(scene: Moves) -> None:
+    """`room.booked_many` (one round of statements for every target of a placed run) gives exactly `room.booked_mib` of
+    each device, whose statements stay those of develop for every other caller (conformity-b at 858711e)."""
+    from agent_hub.capacity import room  # noqa: PLC0415
+
+    _, session = scene.task(state="working")
+    booked = [scene.device(ROOMY) for _ in range(3)]
+    placed(scene, *booked)
+    for index, device in enumerate(booked[:2]):
+        _task, mover = scene.desk.started()
+        scene.desk.execute(
+            "UPDATE hub.session SET release_target = %s, release_requested_at = %s, release_need_mib = %s,"
+            " release_cut = false WHERE id = %s",
+            device.id,
+            scene.now(),
+            20000 * (index + 1),
+            mover,
+        )
+    poll(scene, session, operation(scene, session))  # an open grant on one of the devices as well
+    devices = [device.id for device in (*booked, scene.short, scene.room)]
+    with scene.desk.hub.pool.connection() as connection:
+        many = room.booked_many(connection, devices, scene.now())
+        each = {device: room.booked_mib(connection, device, scene.now()) for device in devices}
+    assert many == each
+    assert sum(many.values()) > 0
+
+
 def test_a_cancel_by_the_source_ends_the_attempt(scene: Moves) -> None:
     _, session = scene.task(state="working")
     op = operation(scene, session)
@@ -385,8 +413,11 @@ def test_each_report_of_the_target_answers_from_the_attempts_state(scene: Moves)
     assert report("started").status_code == 400  # no token
     assert report("started", token="c" * 32).json() == {"state": "running", "go": True}
     assert report("refused", reason="late").status_code == 400  # a started run is never refused
-    assert report("ended", outcome="passed").json() == {"state": "ended", "go": False}
-    assert report("alive").json() == {"state": "ended", "go": False}
+    # the hub's time the result stays open (`RESULT_KEEP` after the end): the target keeps its copy that long, and a
+    # later report of the ended attempt answers the same time
+    kept = {"state": "ended", "go": False, "keep_until": format_time(scene.now() + store.RESULT_KEEP)}
+    assert report("ended", outcome="passed").json() == kept
+    assert report("alive").json() == kept
     cancel = {"placement_id": pid, "reason": "operation_ended"}
     assert scene.fleet.client(scene.short).post(CANCEL, json=cancel).json() == {"state": "ended"}
     assert attempts(scene, session) == [(answer["device_id"], "ended", None)]
@@ -662,3 +693,35 @@ def test_heartbeats_keep_the_hub_serving_while_a_source_waits_in_its_stream(beat
     now = begun + timedelta(seconds=120)
     assert store.lapsed(begun + store.ATTEMPT_LEASE, now) is judged
     store.started()
+
+
+def test_a_report_that_meets_a_poll_of_its_ticket_waits_for_it_and_never_deadlocks(scene: Moves) -> None:
+    """The source's poll locks the ticket and then its live attempt; the target's report (and the source's cancel) lock
+    them in the same order, so a report that arrives while a poll holds the ticket waits for it - before it, the report
+    held the attempt and waited for the ticket while the poll waited for the attempt (logic-b at 858711e)."""
+    import threading  # noqa: PLC0415
+
+    _, session = scene.task(state="working")
+    answer = poll(scene, session, operation(scene, session)).json()
+    target = scene.fleet.client(scene.short if answer["device_id"] == scene.short.id else scene.room)
+    pid = answer["placement_id"]
+    target.post(REPORT, json={"placement_id": pid, "event": "accepted"})
+    answers: list[int] = []
+    reporter = threading.Thread(
+        target=lambda: answers.append(target.post(REPORT, json={"placement_id": pid, "event": "alive"}).status_code)
+    )
+    with scene.desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SET LOCAL lock_timeout = '5s'")
+        # as the poll does: the ticket first ...
+        connection.execute(
+            "SELECT 1 FROM hub.work_start WHERE seq = (SELECT work_start FROM hub.run_placement WHERE id = %s)"
+            " FOR UPDATE",
+            (pid,),
+        )
+        reporter.start()
+        reporter.join(0.03)  # the report now waits for the ticket (briefly: its statement keeps within 100 ms)
+        assert answers == []
+        # ... then the attempt: free, since the report waits before it takes the attempt
+        connection.execute("SELECT 1 FROM hub.run_placement WHERE id = %s FOR UPDATE", (pid,))
+    reporter.join(10)
+    assert answers == [200]

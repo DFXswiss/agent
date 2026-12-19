@@ -357,15 +357,32 @@ def test_a_verified_result_without_a_store_is_taken_and_acknowledged() -> None:
     assert end.sent == [stream.TAKEN]
 
 
-def test_a_workspace_the_target_lost_after_it_confirmed_it_is_offered_again(tmp_path: Path) -> None:
-    """The target confirmed the workspace (`S`) and then lost it - a restart, a start report that failed - so its
-    attempt stays `accepted` (logic-a defect 2): after `RESEND_SECONDS` the source offers it again instead of waiting
-    for a start that cannot come; it never offers it again at every poll."""
-    hub = Hub([placed("accepted")] * 40 + [placed("lost")])
-    ends = [End([stream.STORED]) for _ in range(40)]
+def test_the_workspace_is_offered_on_every_answer_that_the_attempt_waits_for_it(tmp_path: Path) -> None:
+    """While the hub answers that the attempt waits for its workspace, the source offers it - also after a target's
+    `S`, since a target that lost it (a restart, a start report that failed) asks again; no time of the device decides
+    when (conformity-b at 858711e), and nothing runs without the hub's one `go`."""
+    hub = Hub([placed("accepted")] * 5 + [placed("lost")])
+    ends = [End([stream.STORED]) for _ in range(5)]
     made, _logs = make(hub, connect=streams(*ends))
     ended = go(made, exported(tmp_path))
     assert (ended["state"], ended["reason"]) == ("error", "vm_lost")
-    offered = [end for end in ends if end.sent]
-    assert 2 <= len(offered) < 40
-    assert all(end.sent[0][:1] == stream.ORDER for end in offered)
+    assert all(end.sent and end.sent[0][:1] == stream.ORDER for end in ends)
+
+
+def test_a_run_that_fails_after_its_placement_ends_its_attempt_and_its_ticket(tmp_path: Path) -> None:
+    """A refusal of the hub, an empty export or a broken transfer ends the run: its live attempt is cancelled and its
+    ticket closed, so no target keeps a VM for a run nobody follows (logic-b at 858711e)."""
+    hub = Hub([placed("accepted")])
+    made, _logs = make(hub)
+    with pytest.raises(OperationFailed):
+        go(made, exported(tmp_path, b""))
+    assert hub.actions()[-2:] == ["cancel:operation_ended", "close"]
+
+
+def test_a_wait_without_an_attempt_counts_from_the_end_of_the_last_attempt(tmp_path: Path) -> None:
+    """The device's queue bound counts only a wait without any attempt (logic-b at 858711e): a long attempt that ended
+    before its start leaves the run its whole bound to be placed again."""
+    hub = Hub([placed("placed")] * 40 + [{"state": "unplaced", "reason": "refused"}] * 3 + [placed("lost")])
+    made, _logs = make(hub, queue_seconds=10.0)
+    ended = go(made, Path("unused"))
+    assert (ended["state"], ended["reason"]) == ("error", "vm_lost")

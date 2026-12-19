@@ -284,7 +284,6 @@
     "agent_runner.runplace.source": {
       "FOLLOW_POLL": "WV-49",
       "QUEUE_POLL": "WV-49",
-      "RESEND_SECONDS": "WV-49",
       "STORED_SECONDS": "WV-49"
     },
     "agent_runner.runplace.stream": {
@@ -293,9 +292,7 @@
       "WINDOW": "WV-49"
     },
     "agent_runner.runplace.target": {
-      "KEEP_SECONDS": "WV-49",
-      "REPORT_SECONDS": "WV-49",
-      "TRANSFER_SECONDS": "WV-49"
+      "REPORT_SECONDS": "WV-49"
     }
   },
   "settings": {
