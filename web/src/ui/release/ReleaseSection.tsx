@@ -400,11 +400,6 @@ function Ready({
           {busy ? t('release.approve.working') : t(mine ? 'release.approve.second' : 'release.approve.first')}
         </button>
       )}
-      {state === 'open' && count < REQUIRED_KEYS && unused.length === 0 && (
-        <p className="m-0 text-sm text-gray-700" data-testid="release.approve.used">
-          {t('release.approve.used')}
-        </p>
-      )}
     </>
   );
 }

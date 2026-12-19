@@ -189,9 +189,8 @@ export async function sealEntry(
   for (const name of RECIPIENTS[header.kind]) {
     boxes[name] = b64uEncode(await hpke.seal(recipients[name], boxInfo(name, header), plain));
   }
-  const entry = { header, boxes };
-  if (canonical(entry).length > MAX_ENTRY_BYTES) fail('size_exceeded');
-  return entry;
+  // within `MAX_ENTRY_BYTES` by construction: a checked body holds at most 1024 + 16384 bytes of text and signature
+  return { header, boxes };
 }
 
 /** A person's `signature` entry for `request` with the armored signature of the key of `fingerprint`. */

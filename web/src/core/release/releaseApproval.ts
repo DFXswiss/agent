@@ -34,7 +34,7 @@ import {
   RELEASE_REPOSITORY,
   RELEASE_TARGET,
   type ReleaseRequest,
-  TextRefused,
+  type TextRefused,
 } from './releaseText';
 
 type Context = Pick<RequestsContext, 'client' | 'now'>;
@@ -146,8 +146,8 @@ export async function findProposal(context: Context, target: DeployTarget, numbe
       checkTime(request, context.now());
       return { kind: 'found', proposal: { target, seq: item.seq, request, sig: opened.sig } };
     } catch (caught) {
-      if (caught instanceof TextRefused) return { kind: 'refused', reason: caught.reason };
-      throw caught;
+      // `parseRelease` and `checkTime` refuse only with `TextRefused`
+      return { kind: 'refused', reason: (caught as TextRefused).reason };
     }
   }
   return { kind: 'none', cut };

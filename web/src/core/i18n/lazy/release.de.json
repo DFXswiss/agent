@@ -40,7 +40,6 @@
   "approve.first": "Mit deinem Freigabeschlüssel freigeben",
   "approve.second": "Mit deinem anderen Freigabeschlüssel freigeben",
   "approve.working": "Warte auf deinen Freigabeschlüssel…",
-  "approve.used": "Jeder deiner registrierten Freigabeschlüssel hat diesen Antrag freigegeben. Die zweite Freigabe braucht einen weiteren registrierten Freigabeschlüssel.",
   "approve.signed": "Freigegeben mit Schlüssel {fingerprint}",
   "approve.done": "Deine Freigabe ist gespeichert.",
   "approve.cancelled": "Der Schritt mit dem Freigabeschlüssel wurde abgebrochen – nichts wurde freigegeben.",

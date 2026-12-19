@@ -40,7 +40,6 @@
   "approve.first": "Approve with your approval key",
   "approve.second": "Approve with your other approval key",
   "approve.working": "Waiting for your approval key…",
-  "approve.used": "Each of your registered approval keys has approved this request. The second approval needs another registered approval key.",
   "approve.signed": "Approved by key {fingerprint}",
   "approve.done": "Your approval is stored.",
   "approve.cancelled": "The approval key step was cancelled – nothing was approved.",
