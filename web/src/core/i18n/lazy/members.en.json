@@ -163,6 +163,7 @@
   "accounts.paired-local": "Connected locally",
   "accounts.paired-remote": "Connected remotely",
   "accounts.paired-hosted": "Hosted orchestrator",
+  "accounts.never-used": "Not used yet",
   "accounts.private": "Private",
   "accounts.private.why": "Only the person sees these times: they show activity across the whole account.",
   "accounts.no-access": "No active access",

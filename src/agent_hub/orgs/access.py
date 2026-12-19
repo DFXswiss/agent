@@ -3,7 +3,8 @@
 An admin of the organization reads, for every enabled current user member, how the member's account can reach the
 platform: its sign-in passkeys (`hub.passkey`, never the approval passkeys of `hub.approval_passkey`), its active agent
 pairings (`hub.agent` in state `active`) and its valid browser sessions (`hub.browser_session`: not ended, not expired,
-signed in with a passkey that is not removed). Read only: the route changes nothing but its read-log row.
+signed in with a passkey that is not removed). Read only: the route writes its read-log row and, on the first page,
+only the ask for the totals (`access_totals.request`); it changes nothing else.
 
 Counting:
 
@@ -201,7 +202,9 @@ def _member_json(member: _Member, viewer: UUID) -> dict[str, Any]:
             "sessions": sessions,
         },
         "inactive": {"passkeys": member.removed_passkeys, "agents": member.inactive_agents},
-        "sessions_unlisted": sum(max(0, len(passkey.sessions) - SESSIONS_LISTED) for passkey in member.passkeys.values()),
+        "sessions_unlisted": sum(
+            max(0, len(passkey.sessions) - SESSIONS_LISTED) for passkey in member.passkeys.values()
+        ),
         "passkeys": passkeys,
         "agents": agents,
     }

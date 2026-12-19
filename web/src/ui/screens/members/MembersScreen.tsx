@@ -14,8 +14,8 @@
 // admin). Controls the user's verified rights do not allow are not rendered (section 1.2). The rows are windowed
 // (ADR-086 section 1: at most `MEMBER_MAX_ROWS` rendered, `useRowWindow`). An admin also sees the accounts and access
 // of the members (ADR-1811, `AccessParts.tsx`): the summary "Konten und Zugänge" above the member card, the hub's
-// figures of each person's permanent access and sessions as columns of the same table and each person's details on request in
-// its row; a member who is no admin sees none of it and the page asks the hub for none of it.
+// figures of each person's permanent access and sessions as columns of the same table and each person's details in a
+// read-only dialog from its row menu's "Show access"; a member who is no admin sees none of it and the page asks the hub for none of it.
 import '../../../core/i18n/lazy/members';
 import { type ReactNode, useCallback, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';

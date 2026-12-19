@@ -342,14 +342,24 @@ function When({
   now,
   testId,
   until = false,
+  withheld,
 }: {
   readonly at: string | null;
   readonly now: number;
   readonly testId: string;
   /** A validity: the time until it ends. */
   readonly until?: boolean;
+  /** The hub withheld the member's times (`restricted` names `times`): a missing time is private. Otherwise a missing
+   *  time is one that does not exist - an access never used. */
+  readonly withheld: boolean;
 }) {
   const { t } = useI18n();
+  if (at === null && !withheld)
+    return (
+      <span className="text-sm text-gray-600" data-testid={testId} data-private="false">
+        {t('members.accounts.never-used')}
+      </span>
+    );
   if (at === null)
     return (
       <span
@@ -389,12 +399,14 @@ function Sessions({
   total,
   unlisted,
   now,
+  withheld,
 }: {
   readonly passkeys: readonly AccessPasskey[];
   /** The hub's count of the member's valid sessions and of those beyond the listed ones. */
   readonly total: number;
   readonly unlisted: number;
   readonly now: number;
+  readonly withheld: boolean;
 }) {
   const { t } = useI18n();
   const plural = useCountText();
@@ -422,7 +434,7 @@ function Sessions({
       kind: 'time',
       cell: (row) => (
         <TimeCell label={start}>
-          <When at={row.startedAt} now={now} testId="members.accounts.detail.session.start" />
+          <When at={row.startedAt} now={now} withheld={withheld} testId="members.accounts.detail.session.start" />
         </TimeCell>
       ),
     },
@@ -432,14 +444,14 @@ function Sessions({
       kind: 'time',
       cell: (row) => (
         <TimeCell label={until}>
-          <When at={row.expiresAt} now={now} until testId="members.accounts.detail.session.until" />
+          <When at={row.expiresAt} now={now} until withheld={withheld} testId="members.accounts.detail.session.until" />
         </TimeCell>
       ),
     },
   ];
   return (
     <Disclosure summary={plural('members.accounts.valid-sessions', total)} testId="members.accounts.detail.sessions">
-      {/* every listed session: the hub lists at most 20 per member and counts the rest */}
+      {/* every listed session: the hub lists at most 20 per passkey and counts the rest */}
       <ResponsiveTable
         label={plural('members.accounts.valid-sessions', total)}
         columns={columns}
@@ -468,7 +480,15 @@ interface EntryRow {
 }
 
 /** The member's passkeys and agents in one card table: access, set up, last used. */
-function Entries({ rows, now }: { readonly rows: readonly EntryRow[]; readonly now: number }) {
+function Entries({
+  rows,
+  now,
+  withheld,
+}: {
+  readonly rows: readonly EntryRow[];
+  readonly now: number;
+  readonly withheld: boolean;
+}) {
   const { t } = useI18n();
   const setUp = t('members.accounts.entry.set-up');
   const used = t('members.accounts.entry.last-used');
@@ -493,7 +513,7 @@ function Entries({ rows, now }: { readonly rows: readonly EntryRow[]; readonly n
       kind: 'time',
       cell: (row) => (
         <TimeCell label={setUp}>
-          <When at={row.setUp} now={now} testId={`members.accounts.detail.${row.mark}.set-up`} />
+          <When at={row.setUp} now={now} withheld={withheld} testId={`members.accounts.detail.${row.mark}.set-up`} />
         </TimeCell>
       ),
     },
@@ -503,7 +523,7 @@ function Entries({ rows, now }: { readonly rows: readonly EntryRow[]; readonly n
       kind: 'time',
       cell: (row) => (
         <TimeCell label={used}>
-          <When at={row.used} now={now} testId={`members.accounts.detail.${row.mark}.used`} />
+          <When at={row.used} now={now} withheld={withheld} testId={`members.accounts.detail.${row.mark}.used`} />
         </TimeCell>
       ),
     },
@@ -527,6 +547,7 @@ function DetailBody({ info, now }: { readonly info: MemberAccessInfo; readonly n
   const plural = useCountText();
   const counts = info.counts;
   const registeredRestricted = info.restricted.includes('registered_at');
+  const withheld = info.restricted.includes('times');
   const lines: ReactNode[] = [];
   lines.push(
     <span key="registered" data-testid="members.accounts.detail.registered">
@@ -535,7 +556,7 @@ function DetailBody({ info, now }: { readonly info: MemberAccessInfo; readonly n
       ) : (
         <>
           {t('members.accounts.registered')}{' '}
-          <When at={info.registeredAt} now={now} testId="members.accounts.detail.registered.time" />
+          <When at={info.registeredAt} now={now} withheld={false} testId="members.accounts.detail.registered.time" />
         </>
       )}
     </span>,
@@ -544,7 +565,7 @@ function DetailBody({ info, now }: { readonly info: MemberAccessInfo; readonly n
     lines.push(
       <span key="joined" data-testid="members.accounts.detail.joined">
         {t('members.accounts.joined')}{' '}
-        <When at={info.joinedAt} now={now} testId="members.accounts.detail.joined.time" />
+        <When at={info.joinedAt} now={now} withheld={false} testId="members.accounts.detail.joined.time" />
       </span>,
     );
   const inactive = info.inactive;
@@ -572,6 +593,7 @@ function DetailBody({ info, now }: { readonly info: MemberAccessInfo; readonly n
           ) : (
             <Entries
               now={now}
+              withheld={withheld}
               rows={[
                 ...info.passkeys.map((passkey): EntryRow => ({
                   mark: 'passkey',
@@ -590,7 +612,13 @@ function DetailBody({ info, now }: { readonly info: MemberAccessInfo; readonly n
               ]}
             />
           )}
-          <Sessions passkeys={info.passkeys} total={counts.sessions} unlisted={info.sessionsUnlisted} now={now} />
+          <Sessions
+            passkeys={info.passkeys}
+            total={counts.sessions}
+            unlisted={info.sessionsUnlisted}
+            now={now}
+            withheld={withheld}
+          />
           <p className={QUIET} data-testid="members.accounts.detail.inactive">
             {inactiveParts.length === 0
               ? t('members.accounts.inactive.none')
@@ -598,9 +626,7 @@ function DetailBody({ info, now }: { readonly info: MemberAccessInfo; readonly n
           </p>
         </>
       )}
-      {info.restricted.includes('times') && (
-        <p className="text-xs text-gray-600">{t('members.accounts.private.why')}</p>
-      )}
+      {withheld && <p className="text-xs text-gray-600">{t('members.accounts.private.why')}</p>}
     </div>
   );
 }

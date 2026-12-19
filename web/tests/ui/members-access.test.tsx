@@ -40,6 +40,8 @@ interface Options {
   readonly cyBare?: boolean;
   readonly inactive?: { passkeys: number; agents: number };
   readonly nextAfter?: string | null;
+  /** Ada's own agent never used: its last use is null, nothing withheld. */
+  readonly adaUnused?: boolean;
 }
 
 const BARE = {
@@ -79,7 +81,9 @@ function answer(w: OrgWorld, options: Options = {}) {
           session_list: [{ started_at: T, expires_at: '2026-02-04T09:00:00.000Z' }],
         },
       ],
-      agents: [{ number: 1, kind: 'remote', created_at: T, activated_at: T, last_used_at: T }],
+      agents: [
+        { number: 1, kind: 'remote', created_at: T, activated_at: T, last_used_at: options.adaUnused ? null : T },
+      ],
     },
     {
       user_id: bob.id,
@@ -354,6 +358,24 @@ describe('accounts and access', () => {
     const until = within(ada).getByTestId('members.accounts.detail.session.until');
     expect(within(until).getByTestId('members.accounts.detail.session.until.toggle')).toBeInTheDocument();
     expect(within(ada).queryByTestId('members.accounts.detail.sessions.more')).toBeNull();
+  });
+
+  it('shows a time of the own account that does not exist as never used, never as private', async () => {
+    const w = await accessWorld();
+    w.client.on(ROUTE(w), () => answer(w, { adaUnused: true }));
+    mount(w, at, `/o/${w.org}/members`);
+    await screen.findAllByTestId('members.item.permanent');
+    const ada = openAccess(row(w, 'ada'));
+    const used = within(ada).getByTestId('members.accounts.detail.agent.used');
+    expect(used).toHaveTextContent('Not used yet');
+    expect(used).toHaveAttribute('data-private', 'false');
+    expect(within(ada).queryByText('Private')).toBeNull();
+    closeAccess();
+    // another member's withheld time stays private, with its reason
+    const bob = openAccess(row(w, 'bob'));
+    const hidden = within(bob).getByTestId('members.accounts.detail.agent.used');
+    expect(hidden).toHaveTextContent('Private');
+    expect(hidden).toHaveAttribute('data-private', 'true');
   });
 
   it('shows "–" and no details for a member the hub did not send', async () => {

@@ -324,6 +324,20 @@ def test_the_times_of_another_account_stay_with_its_owner(world: World) -> None:
     assert member(seen, draft.founder)["passkeys"][0]["created_at"] is None
 
 
+def test_an_own_agent_never_used_has_no_last_use_and_nothing_withheld(world: World) -> None:
+    """A null time of the own account is a time that does not exist (an agent never used), not a withheld one: the
+    member names no restriction, so the client shows it as never used instead of private (ADR-1811 section 3)."""
+    now = world.hub.clock()
+    draft = org_with(world)
+    add_agent(world, draft.founder, "active", now - timedelta(hours=1))
+    execute(world, "UPDATE hub.agent SET last_used_at = NULL WHERE user_id = %s", draft.founder.id)
+    mine = member(ok(draft.founder, draft.id), draft.founder)
+    assert mine["restricted"] == []
+    (agent,) = mine["agents"]
+    assert agent["activated_at"] is not None
+    assert agent["last_used_at"] is None
+
+
 def test_the_registration_is_given_for_an_account_this_organization_invited(world: World) -> None:
     invited, elsewhere = world.user(), world.user()
     draft = org_with(world, (invited, "member"), (elsewhere, "member"))

@@ -163,6 +163,7 @@
   "accounts.paired-local": "Lokal verbunden",
   "accounts.paired-remote": "Remote verbunden",
   "accounts.paired-hosted": "Gehosteter Orchestrator",
+  "accounts.never-used": "Noch nicht genutzt",
   "accounts.private": "Privat",
   "accounts.private.why": "Diese Zeiten sieht nur die Person selbst: Sie zeigen Aktivität im ganzen Konto.",
   "accounts.no-access": "Kein aktiver Zugang",
