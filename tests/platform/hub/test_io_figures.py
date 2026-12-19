@@ -1,7 +1,8 @@
 """The io figures of a timing test (`tests/platform/hub/io_figures.py`, the hook in `tests/platform/hub/conftest.py`)
 against the real test server: a backend that stays open, as the hub's pool keeps its backends, adds the counters of
 commits made within a second of its last flush only once it was idle for 10 s; the report of a failed call waits for
-that and counts them, the report of a passed call reads at once, and the wait is bounded per test and per process.
+that and counts them, the report of a passed call reads at once, and the wait is bounded per test, per process and by
+the time left before the test's hard limit (pytest-timeout), whose signal must never fire inside the report hook.
 
 The tests are marked `timing`: the counters are the whole server's, so they run one at a time in the job `timing`,
 where no other test writes next to them.
@@ -88,8 +89,26 @@ def test_the_wait_of_one_test_ends_at_its_limit_with_a_note(monkeypatch: pytest.
     assert 1.0 <= took < io_figures.SETTLE_SECONDS
     assert found is not None
     assert found.splitlines()[-1].startswith("  not flushed: the wait ended after 1.")
-    assert "(at most 1 s per test, 90 s per test process) before the figures stayed the same for 11 s" in found
+    assert (
+        "(at most 1 s per test, 90 s per test process, and within the test's hard limit) before the figures stayed"
+        " the same for 11 s, so up to the last second of each backend is missing"
+    ) in found
     assert io_figures._waited[0] >= 1.0
+
+
+@pytest.mark.timing
+def test_the_wait_ends_within_the_time_left_before_the_hard_limit() -> None:
+    began = time.monotonic()
+    found = io_figures.report(io_figures.begin(), failed=True, within=1.0)
+    took = time.monotonic() - began
+    assert 1.0 <= took < io_figures.SETTLE_SECONDS
+    assert found is not None
+    assert found.splitlines()[-1].startswith("  not flushed: the wait ended after 1.")
+    began = time.monotonic()
+    found = io_figures.report(io_figures.begin(), failed=True, within=-5.0)  # the limit is (nearly) reached already
+    assert time.monotonic() - began < 1.0
+    assert found is not None
+    assert found.splitlines()[-1].startswith("  not flushed: the wait ended after 0.")
 
 
 @pytest.mark.timing
@@ -176,3 +195,40 @@ def test_the_hook_waits_for_the_flush_only_after_a_failed_call(
     assert makereport(item, "setup", fails=True).sections == []
     del item.stash[loaded_conftest(item.config)._IO_STARTED]
     assert makereport(item, "call", fails=True).sections == []
+
+
+@pytest.mark.timing
+def test_the_hook_ends_the_wait_before_the_hard_limit_of_the_test(request: pytest.FixtureRequest) -> None:
+    item: Any = request.node
+    item.stash[loaded_conftest(item.config)._IO_DEADLINE] = time.monotonic() + 1.0
+    began = time.monotonic()
+    failed = makereport(item, "call", fails=True)  # no signal of the hard limit, no exception out of the hook
+    assert 1.0 <= time.monotonic() - began < io_figures.SETTLE_SECONDS
+    assert failed.sections[0][1].splitlines()[-1].startswith("  not flushed: the wait ended after 1.")
+
+
+def protocol_deadline(item: pytest.Item) -> float | None:
+    """The deadline the hub conftest's `pytest_runtest_protocol` keeps for `item` when its protocol starts."""
+    hook = loaded_conftest(item.config).pytest_runtest_protocol(item)
+    next(hook)
+    deadline: float | None = item.stash.get(loaded_conftest(item.config)._IO_DEADLINE, None)
+    with pytest.raises(StopIteration):
+        next(hook)
+    return deadline
+
+
+@pytest.mark.timing
+def test_the_protocol_keeps_the_hard_limit_of_a_timing_test_less_its_teardown(request: pytest.FixtureRequest) -> None:
+    def item(*marks: pytest.MarkDecorator) -> pytest.Function:
+        found = pytest.Function.from_parent(request.node.parent, name="measured", callobj=lambda: None)
+        for mark in marks:
+            found.add_marker(mark)
+        return found
+
+    began = time.monotonic()
+    deadline = protocol_deadline(item(pytest.mark.timing, pytest.mark.timeout(60)))
+    assert deadline is not None
+    assert began + 60 - 10 <= deadline <= time.monotonic() + 60 - 10
+    assert loaded_conftest(request.config).IO_TEARDOWN_SECONDS == 10.0
+    assert protocol_deadline(item(pytest.mark.timing, pytest.mark.timeout(0))) is None  # no hard limit
+    assert protocol_deadline(item(pytest.mark.timeout(60))) is None  # not a timing test

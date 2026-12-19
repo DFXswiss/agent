@@ -9,12 +9,13 @@ CI carries the figures of the measurement that failed.
 A backend adds its WAL and I/O counters to the server's shared statistics at most once per second, and one that goes
 idle within that second only 10 s later (PostgreSQL 16; the hub's pool keeps its backends open and idle). So `report`
 of a failed call waits until the counters stayed the same for `SETTLE_SECONDS` before it takes its end, at most
-`SETTLE_LIMIT_SECONDS` per test and `WAIT_BUDGET_SECONDS` per test process; when they still changed, the section says
-so, and then up to the last second of each backend is missing at its end. A passed call waits for nothing. The
-beginning (`mark`, `begin`) waits for nothing either, because that wait would cost every timing test 11 s: up to the
-last second of each backend's work before it (the seed, `quiet`'s own `VACUUM`) can still be unflushed there and is
-then counted into the measurement. The record of a single slow statement is the server's log
-(`log_min_duration_statement`, set by `scripts/ci_postgres_observe.sql` in CI), not these figures.
+`SETTLE_LIMIT_SECONDS` per test, `WAIT_BUDGET_SECONDS` per test process and within the test's hard limit (the hub
+conftest's `pytest_runtest_protocol`); when they still changed, the section says so, and then up to the last second
+of each backend is missing at its end. A passed call waits for nothing. The beginning (`mark`, `begin`) waits for
+nothing either, because that wait would cost every timing test 11 s: up to the last second of each backend's work
+before it (the seed, `quiet`'s own `VACUUM`) can still be unflushed there and is then counted into the measurement.
+The record of a single slow statement is the server's log (`log_min_duration_statement`, set by
+`scripts/ci_postgres_observe.sql` in CI), not these figures.
 
 The figures are differences of the server's own counters (PostgreSQL 16): `pg_stat_wal` (WAL records, bytes, writes and
 syncs with their times, buffers full), `pg_stat_io` summed by backend type (writes, writebacks and fsyncs with their
@@ -27,6 +28,7 @@ fails a test - it is printed instead.
 
 from __future__ import annotations
 
+import math
 import os
 import time
 from typing import Any
@@ -105,13 +107,14 @@ def begin() -> Snapshot | None:
     return snapshot()
 
 
-def report(started: Snapshot | None, *, failed: bool = False) -> str | None:
+def report(started: Snapshot | None, *, failed: bool = False, within: float | None = None) -> str | None:
     """The differences since the measurement began (the `mark` of `quiet`, else `started`), one line per group with
     a value that changed; None when no snapshot was taken. For a `failed` call the end is taken once the backends
-    flushed (`_flushed`)."""
+    flushed (`_flushed`), waiting at most `within` seconds (the time left before the test's hard limit; None: no
+    such limit)."""
     since = _since[-1] if _since else started
     _since.clear()
-    ended, note = _flushed() if failed else (snapshot(), None)
+    ended, note = _flushed(within) if failed else (snapshot(), None)
     if since is None or ended is None:
         return None
     lines = []
@@ -127,12 +130,12 @@ def report(started: Snapshot | None, *, failed: bool = False) -> str | None:
     return "\n".join([head, *lines, *([note] if note else [])])
 
 
-def _flushed() -> tuple[Snapshot | None, str | None]:
+def _flushed(within: float | None) -> tuple[Snapshot | None, str | None]:
     """The counters once they stayed the same for `SETTLE_SECONDS`, so every idle backend has added what it held,
-    with None; at the end of the wait allowed (`SETTLE_LIMIT_SECONDS`, what is left of `WAIT_BUDGET_SECONDS`) the
-    counters then, with a note that says so; None as soon as they cannot be read."""
+    with None; at the end of the wait allowed (`SETTLE_LIMIT_SECONDS`, what is left of `WAIT_BUDGET_SECONDS`, `within`)
+    the counters then, with a note that says so; None as soon as they cannot be read."""
     began = time.monotonic()
-    allowed = min(SETTLE_LIMIT_SECONDS, WAIT_BUDGET_SECONDS - _waited[0])
+    allowed = min(SETTLE_LIMIT_SECONDS, WAIT_BUDGET_SECONDS - _waited[0], math.inf if within is None else within)
     ended = snapshot()
     steady = began
     note = None
@@ -140,9 +143,9 @@ def _flushed() -> tuple[Snapshot | None, str | None]:
         if time.monotonic() - began >= allowed:
             note = (
                 f"  not flushed: the wait ended after {time.monotonic() - began:.1f} s (at most"
-                f" {SETTLE_LIMIT_SECONDS:.0f} s per test, {WAIT_BUDGET_SECONDS:.0f} s per test process) before the"
-                f" figures stayed the same for {SETTLE_SECONDS:.0f} s, so up to the last second of each backend is"
-                " missing"
+                f" {SETTLE_LIMIT_SECONDS:.0f} s per test, {WAIT_BUDGET_SECONDS:.0f} s per test process, and within the"
+                f" test's hard limit) before the figures stayed the same for {SETTLE_SECONDS:.0f} s, so up to the last"
+                " second of each backend is missing"
             )
             break
         time.sleep(POLL_SECONDS)

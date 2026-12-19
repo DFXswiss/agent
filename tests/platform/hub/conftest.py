@@ -17,6 +17,7 @@ import os
 import re
 import secrets
 import threading
+import time
 import uuid
 import warnings
 from collections import Counter
@@ -61,6 +62,7 @@ from agent_hub.features import Switches
 from agent_hub.http.writelog import UNAUDITED
 from agent_hub.models import access
 from agent_hub.registry import KEY_RESOLVERS, merge_mappings
+from tests.platform.conftest import hard_limit
 from tests.platform.contracts.harness import CONTRACTS, Contracts
 from tests.platform.hub import io_figures
 from tests.platform.hub.contract_checks import held
@@ -180,6 +182,20 @@ def waits_at_the_release(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 _IO_STARTED = pytest.StashKey["io_figures.Snapshot | None"]()
+_IO_DEADLINE = pytest.StashKey[float]()
+IO_TEARDOWN_SECONDS = 10.0
+"""What a timing test keeps of its hard limit for its teardown: the flush wait of its io figures ends before."""
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_protocol(item: pytest.Item) -> Generator[None, None, None]:
+    """A test marked `timing` keeps when its hard limit (pytest-timeout, `hard_limit` of `tests/platform/conftest.py`)
+    ends, less `IO_TEARDOWN_SECONDS`: the flush wait of its io figures ends then at the latest, so the limit's signal
+    never fires inside `pytest_runtest_makereport`, where it would end the run without the test's report."""
+    limit = hard_limit(item)
+    if limit > 0 and item.get_closest_marker("timing") is not None:
+        item.stash[_IO_DEADLINE] = time.monotonic() + limit - IO_TEARDOWN_SECONDS
+    yield
 
 
 @pytest.fixture(autouse=True)
@@ -195,12 +211,15 @@ def io_figures_of_a_timing_test(request: pytest.FixtureRequest) -> None:
 def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo[None]) -> Generator[None, Any, None]:
     """The report of a timing test's call carries the section `io figures` (pytest prints it with a failure), so a
     slow call can be matched with a slow flush of the machine's disk; for a failed call its end waits until the server's
-    backends flushed their counters (`io_figures.report`)."""
+    backends flushed their counters (`io_figures.report`), within the time left before its hard limit
+    (`pytest_runtest_protocol` above)."""
     outcome = yield
     if call.when != "call" or _IO_STARTED not in item.stash:
         return
     result = outcome.get_result()
-    found = io_figures.report(item.stash[_IO_STARTED], failed=result.failed)
+    deadline = item.stash.get(_IO_DEADLINE, None)
+    within = None if deadline is None else deadline - time.monotonic()
+    found = io_figures.report(item.stash[_IO_STARTED], failed=result.failed, within=within)
     if found is not None:
         result.sections.append(("io figures", found))
 
