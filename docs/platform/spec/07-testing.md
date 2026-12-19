@@ -994,6 +994,8 @@ starts only the jobs that decide something about it: `platform-static`, which th
 `platform-pr-check`, one job of a few minutes that also runs the fast consistency tests of `tests/platform/light-consistency.json` and, when the change touches what the release build reads, the release build checks of the web client (`make platform-web-check`).
 For a feature PR `platform-pr-check` runs the web consistency and UI tests and the static checks of the web client and E2E harness (`make platform-static-web`).
 On a release branch push `platform-static` runs those commands, while `platform-pr-check` runs the platform consistency tests and web release build checks.
+The four pytest workers take whole files in descending order of measured cost from `tests/platform/shard_seconds.json` so the slow repository scans can start early.
+The order changes no test selection, including the individual node IDs in the light list.
 
 A manual run of `platform-runner` tests everything: its job `plan` (`scripts/ci_plan.py` over `plan` of
 `scripts/affected_tests.py`, #621) selects the whole suite, the guest tests and the whole gate for an event that is no

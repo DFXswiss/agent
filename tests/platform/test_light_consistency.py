@@ -306,7 +306,13 @@ def test_the_script_runs_exactly_the_listed_tests() -> None:
     platform = TOOL.command("platform", listed["platform"])
     assert platform[1:3] == ["-m", "pytest"]
     assert platform[platform.index("-c") + 1] == "tests/platform/pytest.ini"
-    assert platform[-len(listed["platform"]) :] == listed["platform"]
+    assert "--dist=loadfile" in platform
+    assert "--no-loadscope-reorder" in platform
+    ordered = platform[platform.index("--durations=10") + 1 :]
+    assert sorted(ordered) == listed["platform"]
+    seconds = json.loads((ROOT / "tests/platform/shard_seconds.json").read_text("utf-8"))["files"]
+    durations = [seconds[TOOL.file_of(test).removeprefix("tests/platform/")] for test in ordered]
+    assert durations == sorted(durations, reverse=True)
     web = TOOL.command("web", listed["web"])
     assert web[: web.index("--project") + 2] == ["npx", "--no-install", "vitest", "run", "--project", "node"]
     assert web[-len(listed["web"]) :] == listed["web"]
@@ -557,3 +563,14 @@ def test_a_malformed_list_is_refused(
     monkeypatch.setattr(TOOL, "ROOT", tmp_path)
     with pytest.raises(ValueError, match=message):
         TOOL.listed()
+
+
+def test_worker_order_keeps_node_ids_and_ties(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(TOOL, "LIST", tmp_path / "light-consistency.json")
+    seconds = {"a.py": 0, "b.py": 50, "c.py": 50, "d.py": 60}
+    (tmp_path / "shard_seconds.json").write_text(json.dumps({"files": seconds}), encoding="utf-8")
+    paths = ["tests/platform/" + path for path in ("a.py", "b.py::test_a", "b.py::test_b", "c.py", "d.py")]
+    original = paths.copy()
+    args = TOOL.command("platform", paths)
+    assert args[-5:] == [original[4], *original[1:4], original[0]]
+    assert paths == original

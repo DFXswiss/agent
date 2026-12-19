@@ -127,6 +127,11 @@ def unfit(root: Path) -> list[str]:
 def command(suite: str, tests: list[str]) -> list[str]:
     """The command that runs exactly `tests` of `suite`."""
     if suite == "platform":
+        # Start the longest files on separate workers. The default node-count batches left the slow
+        # repository scans near the end of the run (49.7 s for the last progress line of 50542480146).
+        # Use the existing shard measurements only for ordering. Keep every path and node ID intact.
+        seconds: dict[str, float] = json.loads((LIST.parent / "shard_seconds.json").read_text("utf-8"))["files"]
+        ordered = sorted(tests, key=lambda test: -seconds[file_of(test).removeprefix("tests/platform/")])
         return [
             sys.executable,
             "-m",
@@ -139,9 +144,11 @@ def command(suite: str, tests: list[str]) -> list[str]:
             "no:cacheprovider",
             "-n",
             PYTEST_WORKERS,
+            "--dist=loadfile",
+            "--no-loadscope-reorder",
             "-q",
             "--durations=10",
-            *tests,
+            *ordered,
         ]
     return ["npx", "--no-install", "vitest", "run", "--project", "node", *tests]
 
