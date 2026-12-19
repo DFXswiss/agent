@@ -1464,7 +1464,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 ### V53
 
 - Call: `GET /v1/orgs/{org}/boards/{board}/reports/velocity` (WM-12, #1834).
-- Cell over 100 ms: one request of 1,000 warm ones of the partial reader at 112.1 ms, in a run at 100,000 tasks on a work VM with 4 cores.
+- Cells over 100 ms: one request of 1,000 warm ones of the partial reader at 112.1 ms, in a run at 100,000 tasks on a work VM with 4 cores.
   - Its statements took 110.0 ms, of which the read log's `COMMIT` (`agent_hub.http.readlog._store_first`, the first read row of the request) waited 108.4 ms for the disk.
   - PostgreSQL logged no statement of 50 ms or more, and the report's own statements stayed at a few milliseconds.
 - The same route in the two runs of [M61](#m61) (100,000 and 500,000 tasks): 0 of 4,090 over 100 ms, slowest 24.1 ms.

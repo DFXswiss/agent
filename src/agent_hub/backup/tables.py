@@ -680,6 +680,12 @@ EXCLUDED: Mapping[str, str] = {
         " hub.audit: no org's data; the job's first step writes its row (no row: nothing verified yet), so a restored"
         " hub verifies its restored chain again from the start"
     ),
+    **dict.fromkeys(
+        ("report_task", "report_topic", "report_sprint_series", "report_sprint", "report_scope_wg", "report_cursor"),
+        "the projections of the reports and their cursor (migration 20261219174310_reports, WM-12), derived from"
+        " hub.audit: a restored hub has no row (the job has not projected), and its job projects the restored audit"
+        " again from the first row",
+    ),
     "access_pending": (
         "runtime state: the open model access decisions the hub makes right after the answers of the changes that left"
         " them (migration 20261218193348_access_pending); the decisions themselves are in session_access and the"
