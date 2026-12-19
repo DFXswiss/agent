@@ -17,6 +17,7 @@
 //   event (`core/operations/view.ts` checks it: verified, names the operation, written by the operation's device).
 import { formatTime } from '../encoding/time';
 import { HubError } from '../net/signedFetch';
+import { onceShown, pageHidden } from '../net/visibility';
 import { loadOperation } from '../operations/load';
 import { isRecord } from '../registry';
 import {
@@ -163,6 +164,8 @@ export async function loadSummary(context: TasksContext, org: string): Promise<v
 interface Throttle {
   last: number;
   timer: ReturnType<typeof setTimeout> | null;
+  /** A read deferred while the tab is hidden (`core/net/visibility.ts`): it runs once the tab is shown. */
+  deferred: boolean;
 }
 
 const throttles = new WeakMap<object, Map<string, Throttle>>();
@@ -172,12 +175,21 @@ const throttles = new WeakMap<object, Map<string, Throttle>>();
 export function throttled(context: TasksContext, key: string, load: () => Promise<void>): void {
   const byKey = throttles.get(context.store) ?? new Map<string, Throttle>();
   throttles.set(context.store, byKey);
-  const throttle = byKey.get(key) ?? { last: -Infinity, timer: null };
+  const throttle = byKey.get(key) ?? { last: -Infinity, timer: null, deferred: false };
   byKey.set(key, throttle);
-  if (throttle.timer !== null) return;
+  if (throttle.timer !== null || throttle.deferred) return;
   const wait = throttle.last + SUMMARY_MS - context.now();
   const run = () => {
     throttle.timer = null;
+    if (pageHidden()) {
+      // a hidden tab shows no counter: one read once it is shown again, however many changes came meanwhile
+      throttle.deferred = true;
+      onceShown(() => {
+        throttle.deferred = false;
+        throttled(context, key, load);
+      });
+      return;
+    }
     throttle.last = context.now();
     void load();
   };

@@ -117,14 +117,65 @@ export function hostOf(origin: string): string {
   return new URL(origin).host;
 }
 
+/** The reads of one address of one session: the request in flight and the one follow-up its later callers share. */
+interface Flight {
+  current: Promise<unknown>;
+  next: Promise<unknown> | null;
+}
+
 /** A client that signs every request with the session key and verifies every answer. */
 export class SignedClient {
   readonly #options: ClientOptions;
   readonly #now: () => number;
+  /**
+   * The plain reads in flight (`GET` without body, signal or headers) by session key and address (ADR-1191, the
+   * hidden tabs of 2026-12-19: up to 20 identical reads at once). A read asked while the same one is in flight never
+   * takes that answer – it was asked before the caller's reason to read – but waits for one follow-up read that starts
+   * when the flight ends and that every caller asking meanwhile shares: at most one request in flight and one waiting
+   * per address, and every caller gets an answer read after its call. Nothing is kept once a read ended (no answer
+   * across loads, rule E-58), and the session key in the key keeps sessions apart (a sign-out or another user).
+   */
+  readonly #flights = new Map<string, Flight>();
 
   constructor(options: ClientOptions) {
     this.#options = options;
     this.#now = options.now ?? Date.now;
+  }
+
+  /** The answer of a plain read of `target`, shared as `#flights` says; each caller gets a copy of its own. */
+  #read(target: string): Promise<unknown> {
+    const key = `${this.checkSession().keyId} ${target}`;
+    const flight = this.#flights.get(key);
+    if (flight === undefined) {
+      const started: Flight = { current: this.#once(key, target), next: null };
+      this.#flights.set(key, started);
+      return started.current;
+    }
+    if (flight.next === null) {
+      flight.next = flight.current.then(
+        () => this.#follow(key, target, flight),
+        () => this.#follow(key, target, flight),
+      );
+    }
+    return flight.next.then((body) => structuredClone(body));
+  }
+
+  /** The follow-up of `flight`: it becomes the flight in progress, and callers from now on wait for the one after. */
+  #follow(key: string, target: string, flight: Flight): Promise<unknown> {
+    const current = this.#once(key, target);
+    flight.current = current;
+    flight.next = null;
+    return current;
+  }
+
+  /** One request of the read; once it ended without a follow-up waiting, the address has no flight any more. */
+  #once(key: string, target: string): Promise<unknown> {
+    const done = () => {
+      const flight = this.#flights.get(key);
+      if (flight !== undefined && flight.current === request && flight.next === null) this.#flights.delete(key);
+    };
+    const request: Promise<unknown> = this.#exchange('GET', target, {}).finally(done);
+    return request;
   }
 
   /** Reports `expiring` if the session ends within `RENEW_BEFORE_MS`; returns the session. */
@@ -192,6 +243,11 @@ export class SignedClient {
    * `time_skew` for an answer whose signature does not verify (also an unsigned 2xx answer).
    */
   async request(method: string, target: string, options: RequestOptions = {}): Promise<unknown> {
+    const plain = options.body === undefined && options.signal === undefined && options.headers === undefined;
+    return method === 'GET' && plain ? this.#read(target) : this.#exchange(method, target, options);
+  }
+
+  async #exchange(method: string, target: string, options: RequestOptions): Promise<unknown> {
     const { response, sent } = await this.#send(method, target, options, 'application/json');
     let raw: Uint8Array;
     try {
