@@ -904,7 +904,7 @@ def test_json_nested_too_deep_is_refused_or_passes_but_never_raises(form: str, d
         "CARGO_HOME=/c cargo build --locked",
         '["cargo", "build", "--locked", "--release"]',
         "cargo build --locked --release | tee build.log",
-        "echo \"$HOME\" > /tmp/x && cargo build --frozen --release",  # quotes and expansions elsewhere are no matter
+        'echo "$HOME" > /tmp/x && cargo build --frozen --release',  # quotes and expansions elsewhere are no matter
     ],
 )
 def test_honest_recipes_pass(run: str) -> None:
