@@ -296,7 +296,9 @@ def same(found: World) -> None:
     # `class_check` is the hub's own (the declared classes of the owner's correction of 2026-12-16, which no device
     # ever read): the hub names no reason for a text that declares nothing, as in these worlds
     assert hub.get("class_check") is None
-    assert set(hub) - {"class_check"} <= set(device), sorted(set(hub) - set(device))
+    # `fork_approval` is the hub's own as well (ADR-1661 step 5): the facts the approval of a fork's held runs needs,
+    # which auto-merge's decision does not read and no device ever built
+    assert set(hub) - {"class_check", hubfacts.FORK_APPROVAL} <= set(device), sorted(set(hub) - set(device))
 
 
 @pytest.fixture(autouse=True)

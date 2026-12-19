@@ -40,6 +40,13 @@ them:
   The cancel of a closed pull request, `ci_dispatch`, `ci_recover` and that `ask` carry the open cycle of the view
   (`View.cycle`) in their attempt, and every `ci_cancel` in its detail `cycle`: a pull request closed (its runs
   cancelled) and reopened on the same head gets a new dispatch, recovery and cancel at its next close.
+- `ci_approve`: the approval of the initial held runs of a fork's head (GitHub holds a fork's `pull_request` runs as
+  `action_required`), the A38 guard's `workflow_approval` (`agent_cli.workflow_approval`): once per head and open cycle
+  (its attempt and detail `cycle`), only for an open fork pull request on the ordinary route (a fork is never a branch
+  of the chain), with an assessment of exactly the head that allows it (`Assessment.fork_approval_allowed`) and holds
+  nothing. Never for a head of the repository itself, whose light checks the hub dispatches (`ci_dispatch`). It starts
+  no workflow and re-runs nothing: it only lets the runs GitHub holds for the head start. It is planned after the other
+  intents of the head and before the status.
 - `ci_rerun`, `fix_checks`: a red light check of the head is re-run once when it may be re-run (ADR-1467 §2,
   `Assessment.light_rerunnable`); `fix_checks` (the coordinator's job) follows only for a red attempt newer than that
   re-run (`Assessment.light_red_after_rerun`), `RERUN_WAIT_SECONDS` after the re-run was carried out
@@ -91,9 +98,10 @@ IntentKind = Literal[
     "ready",
     "merge_request",
     "ask",
+    "ci_approve",
 ]
 WRITES: frozenset[IntentKind] = frozenset(
-    {"ci_cancel", "draft_hold", "status", "ci_dispatch", "ci_recover", "ci_rerun", "ready"}
+    {"ci_cancel", "draft_hold", "status", "ci_dispatch", "ci_recover", "ci_rerun", "ready", "ci_approve"}
 )
 """The intents that are a GitHub write of the hub; review orders, session jobs, asks and merge requests are not."""
 
@@ -121,6 +129,10 @@ class Assessment:
     not the failure of an older head); the engine reports a run still going as `pending`."""
     light_red_after_rerun: bool = False
     """The red light state comes from an attempt newer than the hub's re-run of the head."""
+    fork_approval_allowed: bool = False
+    """The held runs of the fork's head may be approved (`ci_approve`): the head is a fork's, the repository's trusted
+    guard configuration enables `workflow_approval`, the local report gate holds and the review rule of Ready holds, as
+    the A38 guard approves them; false whenever the engine cannot decide one of them (fail closed)."""
 
 
 @dataclass(frozen=True)
@@ -238,6 +250,8 @@ def plan(
         return _bounded(wanted, budget, explanation)
     if step.kind != "off_route" and assessment is not None and assessment.head_sha == view.head_sha:
         _transitions(view, assessment, step, done=done, now=now, want=want)
+        if view.fork and step.kind == "ordinary" and assessment.fork_approval_allowed and not assessment.holds:
+            want("ci_approve", attempt=cycle, cycle=str(view.cycle))
     if explanation != done.status:
         want("status", attempt=f"{done.status_writes}:{explanation}", description=explanation)
     return _bounded(wanted, budget, explanation)
