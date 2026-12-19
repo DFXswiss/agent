@@ -3,6 +3,7 @@
 Status: Accepted (2026-12-15; rule E-88 of the owner).
 D-2 to D-6 of section 9 and the new D-7 were decided by the orchestrator on 2026-12-15 (22:15 CET, the recommended option for each) under the owner's mandate of 2026-12-15 (finish every open pull request, decide alone), and the owner may reverse each of them.
 D-1 is open: it touches a secret, which that mandate left out, so it waits for the owner's decision, and so do the work packages P6, P10 and P11a that need it.
+D-1 was decided by the owner on 2026-12-19 in [ADR-1759](1759-one-github-app-for-dfx-agent.md): the hub writes with the one existing App "DFX Agent" (6080269) through one shared credential provider and its own key of that App, not with a second App; section 9 keeps the question as it was asked.
 Amended 2026-12-16 by [ADR-538](538-a-runner-is-only-hardware.md) section 4c (pull request #1396): for image builds D-6 is narrowed - the build VM receives no registry token and no read token; the central executor reads the code and pushes.
 The loop of the image builds - the heads of the build rules' branches, their queue and the placement of the build VM - is the part of P11b for image builds and runs on the hub; the central executor carries out only the calls with a credential, on the hub's order.
 
