@@ -252,7 +252,9 @@ sentence names devices of an organization itself, that sentence holds.
     If that difference is judged not enough, the login VMs run in a separate Lima VM next to the hub host's VM on the Mac that runs it, reached over the existing internal path and never nested.
     That is the owner's second option in the words above and needs its own VM definition in the operator's infrastructure records.
     Built as an opt-in setting by pull request #1860: `LOGIN_SANDBOX=container`, the only setting that admits the runner on a Linux aarch64 host (`agent_runner.login.container`, central-executor.md §2).
-    The container's network boundary as built is the outside boundary of the work VMs: the browser reaches only HTTPS on public internet addresses, through a proxy of the executor; a narrower list of the provider's sign-in hosts is not built.
+    The container's network boundary as built: the browser reaches only HTTPS to a fixed list of the provider's sign-in hosts (`login.container.SIGNIN_HOSTS`), through a proxy of the executor that refuses every other name before it is resolved and every address that is not a public internet address.
+    The login's mailbox is not on the list: the executor reads it over IMAP, never in the browser.
+    The containers run in the service account's own rootless Docker engine; the executor never uses the host's system engine (central-executor.md §2).
     Building it confirms nothing: the proposal stays open for the owner's confirmation, and the hub host's hold of section 7 stays in force until then.
 
 ### 3. Model access through the central model relay

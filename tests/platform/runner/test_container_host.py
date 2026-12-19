@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -17,7 +18,9 @@ from agent_runner import service
 from agent_runner.config import PREFIX, Config, load_config
 from agent_runner.doctor import checks
 from agent_runner.errors import RunnerError
+from agent_runner.host import Account as HostAccount
 from agent_runner.host import Host
+from agent_runner.login import profile as login_profile
 from agent_runner.sync import ws
 from agent_runner.vm import heartbeat, lima
 from agent_runner.vm import tasks as vm_tasks
@@ -92,10 +95,77 @@ def test_the_host_never_announces_ci_or_a_devices_image_build(
     assert set(ws.CENTRAL_FEATURES) <= set(found)
 
 
-def test_the_host_installs_no_launch_daemon(host_config: Config) -> None:
+def service_host(tmp_path: Path, groups: frozenset[str] = frozenset({"agentrun"}), **changes: Any) -> Host:
+    """A host with the service account `agentrun` (uid 1500), lingering and with its rootless engine's socket up."""
+    runtime, linger = tmp_path / "run-user", tmp_path / "linger"
+    (runtime / "1500").mkdir(parents=True)
+    (runtime / "1500" / "docker.sock").write_text("", encoding="utf-8")
+    linger.mkdir()
+    (linger / "agentrun").write_text("", encoding="utf-8")
+    account = HostAccount(uid=1500, gid=1500, home=tmp_path / "home-agentrun")
+    fields: dict[str, Any] = {
+        "env": {"PYTEST_CURRENT_TEST": "x", PREFIX + "HOME": str(tmp_path / "rh")},
+        "account": lambda name: account if name == "agentrun" else None,
+        "groups": lambda name, gid: groups,
+        "runtime_root": runtime,
+        "linger_dir": linger,
+        "program": lambda: ["/opt/agent/bin/python", "-m", "agent_runner", "run"],
+        "geteuid": lambda: 1500,
+        **changes,
+    }
+    return Host(**fields)
+
+
+def test_the_host_installs_a_system_unit_under_the_unprivileged_service_account(
+    host_config: Config, tmp_path: Path
+) -> None:
+    host = service_host(tmp_path)
+    config = replace(host_config, home=tmp_path / "rh")
+    path = service.install(config, host, user="agentrun")
+    text = path.read_text(encoding="utf-8")
+    assert path.name == "agent-runner.service"
+    lines = text.splitlines()
+    assert "User=agentrun" in lines and "Group=1500" in lines
+    assert 'ExecStart="/opt/agent/bin/python" "-m" "agent_runner" "run"' in lines
+    for bound in service.HARDENING:
+        assert bound in lines
+    assert f'Environment="XDG_RUNTIME_DIR={tmp_path / "run-user" / "1500"}"' in lines
+    assert 'Environment="AGENT_RUNNER_LOGIN_SANDBOX=container"' in lines
+    assert "After=network-online.target user@1500.service" in lines
+    assert "User=root" not in lines and "docker.sock" not in text and "sudo" not in text
+    assert service.uninstall(config, host) is True
+    assert not path.exists()
+
+
+@pytest.mark.parametrize(
+    ("change", "code"),
+    [
+        ({"groups": frozenset({"agentrun", "docker"})}, "service_user_privileged"),
+        ({"groups": frozenset({"agentrun", "sudo"})}, "service_user_privileged"),
+        ({"no_linger": True}, "service_linger_missing"),
+        ({"no_engine": True}, "docker_rootless_missing"),
+        ({"user": "root"}, "service_user_invalid"),
+        ({"user": "nobody-here"}, "service_user_invalid"),
+    ],
+)
+def test_the_unit_is_refused_for_a_privileged_or_unprepared_account(
+    host_config: Config, tmp_path: Path, change: dict[str, Any], code: str
+) -> None:
+    host = service_host(tmp_path, change.get("groups", frozenset({"agentrun"})))
+    if change.get("no_linger"):
+        (tmp_path / "linger" / "agentrun").unlink()
+    if change.get("no_engine"):
+        (tmp_path / "run-user" / "1500" / "docker.sock").unlink()
+    config = replace(host_config, home=tmp_path / "rh")
     with pytest.raises(RunnerError) as caught:
-        service.install(host_config, Host(env={}))
-    assert caught.value.code == "service_unsupported"
+        service.install(config, host, user=change.get("user", "agentrun"))
+    assert caught.value.code == code
+    assert not (tmp_path / "rh" / "agent-runner.service").exists()
+
+
+def test_the_platform_profile_puts_no_sudo_rule_and_no_browser_on_the_host() -> None:
+    steps = login_profile.install_steps(Path("/h"), "agentrun", with_package=True, with_browser=False)
+    assert steps == [["sudo", "-u", "agentrun", "-H", login_profile.sys.executable, "-m", "pip", "install", "playwright>=1.65"]]
 
 
 def test_the_doctor_accepts_the_host_only_with_the_container_sandbox(base: dict[str, str]) -> None:

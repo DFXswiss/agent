@@ -352,6 +352,7 @@ async def _sandbox(flow: LoginJob, url: str, workdir: Path, opts: LoginOptions) 
             config.login_container_image,
             flow.id,
             workdir,
+            url,
             load_playwright(opts.playwright),
             opts.page_timeout,
             lambda text: _line(flow, text),

@@ -6,6 +6,12 @@ HOT-61), `EnvironmentVariables` (`AGENT_RUNNER_HOME`, `PATH`, the runner account
 runner settings, see decisions/RUN-01.md) and logs in `$AGENT_RUNNER_HOME/log/runner.{out,err}.log`. Install and
 uninstall run `launchctl bootout` / `bootstrap system` (root required). Under pytest the plist is written into the
 runner home and launchctl is never called (pattern of `agent_cli.daemon.install_and_start_service`).
+
+On the central executor's Linux host (`Config.container_host`) the same commands write, enable and remove the system
+unit `/etc/systemd/system/agent-runner.service` instead (`unit_text`): `User=` the unprivileged service account (not
+root, in no group of `PRIVILEGED_GROUPS`, kept running without a session, its own rootless Docker engine up), no
+capability and no new privilege by any path (`HARDENING`), `XDG_RUNTIME_DIR` its own runtime directory, where its
+rootless engine's socket lies. Under pytest the unit goes into the runner home and systemctl is never called.
 """
 
 from __future__ import annotations
@@ -19,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from agent_runner import files
-from agent_runner.config import DEFAULT_HOME_RELATIVE, PREFIX, Config, check_home, environment
+from agent_runner.config import DEFAULT_HOME_RELATIVE, PREFIX, PRIVILEGED_GROUPS, Config, check_home, environment
 from agent_runner.errors import RunnerError
 from agent_runner.host import Account, Host
 from agent_runner.identity import ensure_private_dir
@@ -131,11 +137,119 @@ def prepare(config: Config, host: Host, user: str | None) -> tuple[Config, str]:
     return config, name
 
 
+UNIT_NAME = "agent-runner.service"
+HARDENING = (
+    "NoNewPrivileges=yes",
+    "RestrictSUIDSGID=yes",
+    "LockPersonality=yes",
+    "PrivateTmp=yes",
+    "ProtectSystem=full",
+    "CapabilityBoundingSet=",
+    "AmbientCapabilities=",
+)
+"""The unit's own bounds: the daemon gains no privilege by any path (no setuid, no capability), and `/usr`, `/boot` and
+`/etc` are read-only to it."""
+
+
+def unit_path(config: Config, host: Host) -> Path:
+    """Where the unit goes: the system unit directory, or the runner home under pytest."""
+    if host.under_pytest:
+        return config.home / UNIT_NAME
+    return host.systemd_dir / UNIT_NAME
+
+
+def _unit_quote(value: str) -> str:
+    """One word of a unit's `ExecStart=` or `Environment=` (systemd's double quotes; `%` doubled, never a specifier)."""
+    escaped = value.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%")
+    return f'"{escaped}"'
+
+
+def service_account(host: Host, user: str | None) -> tuple[str, Account]:
+    """The unprivileged service account of the central executor's Linux host: not root, in no group of
+    `PRIVILEGED_GROUPS` (`service_user_privileged`), kept running without a session (`service_linger_missing`), with
+    its own rootless Docker engine up (`docker_rootless_missing`)."""
+    name = runner_user(host, user)
+    account = host.account(name)
+    if account is None or account.uid == 0:
+        raise RunnerError("service_user_invalid")
+    if host.groups(name, account.gid) & PRIVILEGED_GROUPS:
+        raise RunnerError("service_user_privileged")
+    if not (host.linger_dir / name).exists():
+        raise RunnerError("service_linger_missing")
+    if not (host.runtime_root / str(account.uid) / "docker.sock").exists():
+        raise RunnerError("docker_rootless_missing")
+    return name, account
+
+
+def unit_text(config: Config, host: Host, name: str, account: Account) -> str:
+    """The system unit that runs the daemon as the service account (module docstring of `install`)."""
+    env = environment(config)
+    env["PATH"] = "/usr/local/bin:/usr/bin:/bin"
+    env["HOME"] = str(account.home)
+    env["XDG_RUNTIME_DIR"] = str(host.runtime_root / str(account.uid))
+    user_unit = f"user@{account.uid}.service"
+    lines = [
+        "[Unit]",
+        "Description=agent.dfx.swiss runner (central executor)",
+        f"Wants=network-online.target {user_unit}",
+        f"After=network-online.target {user_unit}",
+        "",
+        "[Service]",
+        "Type=simple",
+        f"User={name}",
+        f"Group={account.gid}",
+        "ExecStart=" + " ".join(_unit_quote(word) for word in host.program()),
+        "Restart=always",
+        "RestartSec=5",
+        f"LimitNOFILE={files.plist_limit()}",
+        f"StandardOutput=append:{config.log_dir / 'runner.out.log'}",
+        f"StandardError=append:{config.log_dir / 'runner.err.log'}",
+        *HARDENING,
+        *(f"Environment={_unit_quote(f'{key}={value}')}" for key, value in sorted(env.items())),
+        "",
+        "[Install]",
+        "WantedBy=multi-user.target",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def _write_text(path: Path, text: str) -> None:
+    """Replace `path` atomically with mode 0644."""
+    temporary = path.with_name(f".{path.name}.{secrets.token_hex(8)}.tmp")
+    try:
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+    except PermissionError:
+        raise RunnerError("service_permission") from None
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        os.fchmod(handle.fileno(), 0o644)
+        handle.write(text)
+    os.replace(temporary, path)
+
+
+def _install_unit(config: Config, host: Host, user: str | None) -> Path:
+    """The central executor's Linux host: the system unit of the daemon under its unprivileged service account,
+    enabled and started (`systemctl`, root required)."""
+    if not host.under_pytest and host.geteuid() != 0:
+        raise RunnerError("service_permission")
+    name, account = service_account(host, user)
+    config, name = prepare(config, host, name)
+    path = unit_path(config, host)
+    _write_text(path, unit_text(config, host, name, account))
+    if host.under_pytest:
+        return path
+    for argv in (["daemon-reload"], ["enable", "--now", UNIT_NAME], ["restart", UNIT_NAME]):
+        if host.systemctl(argv).returncode != 0:
+            raise RunnerError("service_bootstrap_failed")
+    return path
+
+
 def install(config: Config, host: Host, *, user: str | None = None) -> Path:
-    """Write the plist and (re)load the daemon; returns the plist path. A LaunchDaemon exists on macOS only: on the
-    central executor's Linux host (`Config.container_host`) this refuses with `service_unsupported`."""
+    """Write the plist and (re)load the daemon; returns the plist path. On the central executor's Linux host
+    (`Config.container_host`) a LaunchDaemon does not exist: there it writes, enables and starts the systemd unit of the
+    daemon under the service account instead (`_install_unit`), which runs it as that account, never as root."""
     if config.container_host:
-        raise RunnerError("service_unsupported")
+        return _install_unit(config, host, user)
     config, name = prepare(config, host, user)
     path = plist_path(config, host)
     _write_plist(path, plist_data(config, host, name))
@@ -159,7 +273,21 @@ def read_plist(path: Path) -> dict[str, Any] | None:
 
 
 def uninstall(config: Config, host: Host) -> bool:
-    """Unload the daemon and remove the plist; returns whether a plist was removed."""
+    """Unload the daemon and remove the plist (on the central executor's Linux host: the unit); returns whether one
+    was removed."""
+    if config.container_host:
+        path = unit_path(config, host)
+        if not host.under_pytest:
+            host.systemctl(["disable", "--now", UNIT_NAME])
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            return False
+        except PermissionError:
+            raise RunnerError("service_permission") from None
+        if not host.under_pytest:
+            host.systemctl(["daemon-reload"])
+        return True
     path = plist_path(config, host)
     if not host.under_pytest:
         _bootout(host)

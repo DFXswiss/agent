@@ -57,6 +57,11 @@ CONTAINER_HOST_REFUSED = (
 )
 """Settings a host with `LOGIN_SANDBOX=container` refuses (`config_invalid`): it runs no VM, no work VM and no dedicated
 Mac, and holds no operator secret file (central-executor.md sections 1 and 2)."""
+PRIVILEGED_GROUPS = frozenset(
+    {"root", "sudo", "wheel", "admin", "docker", "lxd", "incus-admin", "libvirt", "disk", "shadow"}
+)
+"""Groups that give an account root or the system's Docker engine: the service account of the central executor's Linux
+host is in none of them (`service` refuses to install it, `login.container.check_account` refuses Docker to it)."""
 _CONTAINER_IMAGE_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 """`LOGIN_CONTAINER_IMAGE`: the local image ID of the login container, `sha256:<64 hex>` (content-addressed: a name or tag
 could be moved to other content)."""

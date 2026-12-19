@@ -8,6 +8,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import os
+import socket
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -20,6 +22,7 @@ from agent_runner.login.sandbox import SandboxError
 IMAGE = "sha256:" + "ab" * 32
 VERSION = "1.99.0"
 PUBLIC = "93.184.216.34"
+URL = "https://claude.ai/oauth/authorize?code=true"
 
 
 class FakeDocker:
@@ -29,7 +32,7 @@ class FakeDocker:
         self.calls: list[list[str]] = []
         self.answers = {
             "version": (0, "linux/arm64\n"),
-            "info": (0, json.dumps(["name=seccomp,profile=builtin", "name=cgroupns"])),
+            "info": (0, json.dumps(["name=seccomp,profile=builtin", "name=rootless", "name=cgroupns"])),
             "image": (0, json.dumps({container.LABEL_PLAYWRIGHT: VERSION})),
             "ps": (0, ""),
             "run": (0, "c0ffee\n"),
@@ -174,6 +177,7 @@ def start(docker: FakeDocker, tmp_path: Path, manager: FakeManager | None = None
                 IMAGE,
                 "req1",
                 workdir(tmp_path),
+                URL,
                 lambda: manager or FakeManager(),
                 5.0,
                 lines.append,
@@ -227,10 +231,96 @@ def test_a_request_id_docker_cannot_name_is_refused(request_id: str) -> None:
     assert caught.value.reason == "request_invalid"
 
 
-def test_the_docker_client_reads_no_login_of_the_executor(tmp_path: Path) -> None:
-    env = container.docker_env(tmp_path)
-    assert env == {"PATH": "/usr/bin:/bin", "DOCKER_CONFIG": str(tmp_path), "LC_ALL": "C"}
+def test_the_docker_client_reads_no_login_and_talks_only_to_the_rootless_engine(tmp_path: Path) -> None:
+    engine = Path("/run/user/1234/docker.sock")
+    env = container.docker_env(tmp_path, engine)
+    assert env == {
+        "PATH": "/usr/bin:/bin",
+        "DOCKER_CONFIG": str(tmp_path),
+        "DOCKER_HOST": "unix:///run/user/1234/docker.sock",
+        "LC_ALL": "C",
+    }
+    assert container.rootless_socket(1234) == engine
     assert container.DOCKER.startswith("/")
+
+
+@pytest.mark.parametrize(
+    ("account", "reason"),
+    [
+        (container.Account(0, frozenset({"root"}), ()), "account_root"),
+        (container.Account(1000, frozenset({"runner", "docker"}), ()), "account_privileged"),
+        (container.Account(1000, frozenset({"runner", "sudo"}), ()), "account_privileged"),
+        (container.Account(1000, frozenset({"runner", "wheel"}), ()), "account_privileged"),
+        (container.Account(1000, frozenset({"lxd"}), ()), "account_privileged"),
+    ],
+)
+def test_docker_is_refused_to_root_and_privileged_accounts(account: container.Account, reason: str) -> None:
+    with pytest.raises(container.DockerError) as caught:
+        container.check_account(account)
+    assert caught.value.reason == reason
+
+
+def test_docker_is_refused_while_the_system_engine_is_reachable(tmp_path: Path) -> None:
+    reachable = tmp_path / "docker.sock"
+    reachable.write_text("", encoding="utf-8")  # a path the account may open, as a reachable system socket would be
+    with pytest.raises(container.DockerError) as caught:
+        container.check_account(container.Account(1000, frozenset({"runner"}), (str(reachable),)))
+    assert caught.value.reason == "rootful_reachable"
+    container.check_account(container.Account(1000, frozenset({"runner"}), (str(tmp_path / "absent.sock"),)))
+
+
+def test_the_rootless_engine_socket_must_be_the_accounts_own(tmp_path: Path) -> None:
+    runtime = tmp_path / "run"
+    runtime.mkdir(mode=0o700)
+    engine = runtime / "docker.sock"
+    uid = os.getuid()
+    with pytest.raises(container.DockerError) as caught:
+        container.trusted_socket(engine, uid)
+    assert caught.value.reason == "engine_missing"
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(str(engine))
+    try:
+        os.chmod(engine, 0o660)
+        container.trusted_socket(engine, uid)
+        with pytest.raises(container.DockerError) as caught:
+            container.trusted_socket(engine, uid + 1)  # another account's socket
+        assert caught.value.reason == "engine_unsafe"
+        os.chmod(engine, 0o666)
+        with pytest.raises(container.DockerError) as caught:
+            container.trusted_socket(engine, uid)
+        assert caught.value.reason == "engine_unsafe"
+        os.chmod(engine, 0o660)
+        os.chmod(runtime, 0o755)
+        with pytest.raises(container.DockerError) as caught:
+            container.trusted_socket(engine, uid)
+        assert caught.value.reason == "engine_unsafe"
+    finally:
+        server.close()
+    plain = runtime / "plain"
+    plain.write_text("", encoding="utf-8")
+    os.chmod(runtime, 0o700)
+    with pytest.raises(container.DockerError) as caught:
+        container.trusted_socket(plain, uid)
+    assert caught.value.reason == "engine_unsafe"
+
+
+def test_the_docker_client_checks_the_account_and_engine_before_it_starts_anything(tmp_path: Path) -> None:
+    marker = tmp_path / "ran"
+    # a root-owned program stands for the client; it would leave `marker` if it ever ran
+    client = container.Docker(
+        tmp_path,
+        program="/bin/sh",
+        account=lambda: container.Account(0, frozenset(), ()),
+        engine=tmp_path / "none.sock",
+    )
+    with pytest.raises(container.DockerError) as caught:
+        asyncio.run(client.call(["-c", f"touch {marker}"]))
+    assert caught.value.reason == "account_root"
+    client.account = lambda: container.Account(1000, frozenset({"runner"}), ())
+    with pytest.raises(container.DockerError) as caught:
+        asyncio.run(client.call(["-c", f"touch {marker}"]))
+    assert caught.value.reason == "engine_missing"
+    assert not marker.exists()
 
 
 @pytest.mark.parametrize(
@@ -241,6 +331,7 @@ def test_the_docker_client_reads_no_login_of_the_executor(tmp_path: Path) -> Non
         ({"version": (0, "windows/arm64\n")}, "docker_platform"),
         ({"info": (0, json.dumps(["name=cgroupns"]))}, "docker_seccomp"),
         ({"info": (1, "")}, "docker_seccomp"),
+        ({"info": (0, json.dumps(["name=seccomp,profile=builtin"]))}, "docker_not_rootless"),
         ({"image": (1, "")}, "image_missing"),
         ({"image": (0, json.dumps({container.LABEL_PLAYWRIGHT: "1.0.0"}))}, "image_version"),
         ({"image": (0, "null")}, "image_version"),
@@ -277,7 +368,7 @@ def test_a_login_gets_its_container_and_the_end_removes_it(tmp_path: Path) -> No
 
     async def go() -> None:
         sandbox = await container.start(
-            IMAGE, "req1", workdir(tmp_path), lambda: manager, 5.0, lines.append, run=docker, machine="aarch64",
+            IMAGE, "req1", workdir(tmp_path), URL, lambda: manager, 5.0, lines.append, run=docker, machine="aarch64",
             version=VERSION,
         )
         seen["sandbox"] = sandbox
@@ -399,7 +490,7 @@ def test_a_cancelled_login_removes_its_container(tmp_path: Path) -> None:
     async def go() -> None:
         task = asyncio.ensure_future(
             container.start(
-                IMAGE, "req1", workdir(tmp_path), FakeManager, 5.0, lambda _: None, run=docker, machine="aarch64",
+                IMAGE, "req1", workdir(tmp_path), URL, FakeManager, 5.0, lambda _: None, run=docker, machine="aarch64",
                 version=VERSION,
             )
         )
@@ -437,6 +528,7 @@ def proxy_exchange(tmp_path: Path, request: bytes, addresses: list[str], send: b
     opened: list[Any] = []
 
     async def resolve(host: str, port: int) -> list[str]:
+        opened.append(("resolved", host))
         return addresses
 
     async def go() -> bytes:
@@ -465,12 +557,37 @@ def proxy_exchange(tmp_path: Path, request: bytes, addresses: list[str], send: b
     return asyncio.run(go()), opened
 
 
-def test_the_proxy_tunnels_https_to_the_public_address_it_checked(tmp_path: Path) -> None:
-    answer, opened = proxy_exchange(
-        tmp_path, b"CONNECT signin.example:443 HTTP/1.1\r\nHost: signin.example:443\r\n\r\n", [PUBLIC], b"hello"
-    )
+@pytest.mark.parametrize("host", sorted(container.SIGNIN_HOSTS) + ["Claude.AI"])
+def test_the_proxy_tunnels_https_of_a_signin_host_to_the_public_address_it_checked(tmp_path: Path, host: str) -> None:
+    head = f"CONNECT {host}:443 HTTP/1.1\r\nHost: {host}:443\r\n\r\n".encode()
+    answer, opened = proxy_exchange(tmp_path, head, [PUBLIC], b"hello")
     assert answer == b"HTTP/1.1 200 Connection Established\r\n\r\nhello"
-    assert opened == [(PUBLIC, 443)]  # the address it checked, no second resolution
+    # resolved once, then the address it checked is opened (no second resolution)
+    assert opened == [("resolved", host.lower()), (PUBLIC, 443)]
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "example.com",
+        "www.claude.ai",
+        "evil-claude.ai",
+        "claude.ai.example.com",
+        "anthropic.com",
+        "api.anthropic.com",
+        "mail.google.com",
+        "outlook.office365.com",
+        "hcaptcha.com",
+        "localhost",
+        "metadata.google.internal",
+        "93.184.216.34",
+        "[2606:4700::1]",
+    ],
+)
+def test_the_proxy_refuses_every_other_destination_before_it_resolves(tmp_path: Path, host: str) -> None:
+    answer, opened = proxy_exchange(tmp_path, f"CONNECT {host}:443 HTTP/1.1\r\n\r\n".encode(), [PUBLIC])
+    assert answer.startswith(b"HTTP/1.1 403 Forbidden")
+    assert opened == []  # not even looked up
 
 
 @pytest.mark.parametrize(
@@ -490,19 +607,22 @@ def test_the_proxy_tunnels_https_to_the_public_address_it_checked(tmp_path: Path
         [],
     ],
 )
-def test_the_proxy_refuses_every_address_that_is_not_public(tmp_path: Path, addresses: list[str]) -> None:
-    answer, opened = proxy_exchange(tmp_path, b"CONNECT host.example:443 HTTP/1.1\r\n\r\n", addresses)
+def test_the_proxy_refuses_a_signin_host_that_resolves_to_an_address_that_is_not_public(
+    tmp_path: Path, addresses: list[str]
+) -> None:
+    answer, opened = proxy_exchange(tmp_path, b"CONNECT claude.ai:443 HTTP/1.1\r\n\r\n", addresses)
     assert answer.startswith(b"HTTP/1.1 403 Forbidden")
-    assert opened == []
+    assert opened == [("resolved", "claude.ai")]  # resolved, never opened
 
 
 @pytest.mark.parametrize(
     ("request_head", "status"),
     [
-        (b"CONNECT host.example:80 HTTP/1.1\r\n\r\n", b"403"),
-        (b"CONNECT host.example:22 HTTP/1.1\r\n\r\n", b"403"),
-        (b"GET http://host.example/ HTTP/1.1\r\n\r\n", b"405"),
-        (b"CONNECT host_example:443 HTTP/1.1\r\n\r\n", b"405"),
+        (b"CONNECT claude.ai:80 HTTP/1.1\r\n\r\n", b"403"),
+        (b"CONNECT claude.ai:22 HTTP/1.1\r\n\r\n", b"403"),
+        (b"GET http://claude.ai/ HTTP/1.1\r\n\r\n", b"405"),
+        (b"GET https://claude.ai/ HTTP/1.1\r\n\r\n", b"405"),
+        (b"CONNECT claude_ai:443 HTTP/1.1\r\n\r\n", b"405"),
         (b"CONNECT [::1]:443 HTTP/1.1\r\n\r\n", b"403"),
         (b"CONNECT 10.1.2.3:443 HTTP/1.1\r\n\r\n", b"403"),
     ],
@@ -512,6 +632,33 @@ def test_the_proxy_takes_connect_to_port_443_only(tmp_path: Path, request_head: 
     answer, opened = proxy_exchange(tmp_path, request_head, addresses)
     assert answer.startswith(b"HTTP/1.1 " + status)
     assert opened == []
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://claude.ai/oauth/authorize",
+        "https://example.com/oauth/authorize",
+        "https://claude.ai.example.com/oauth/authorize",
+        "https://claude.ai:8443/oauth/authorize",
+        "http://127.0.0.1:9/oauth/authorize",
+    ],
+)
+def test_a_login_whose_authorize_url_is_no_signin_destination_gets_no_container(tmp_path: Path, url: str) -> None:
+    docker = FakeDocker()
+
+    async def go() -> None:
+        await container.start(
+            IMAGE, "req1", workdir(tmp_path), url, FakeManager, 5.0, lambda _: None, run=docker, machine="aarch64",
+            version=VERSION,
+        )
+
+    with pytest.raises(SandboxError) as caught:
+        asyncio.run(go())
+    assert caught.value.reason == "destination_not_allowed"
+    assert docker.calls == []
+    container.signin_url("https://claude.ai/oauth/authorize?code=true")
+    container.signin_url("https://platform.claude.com/oauth/code/callback")
 
 
 def test_the_proxy_socket_is_only_in_the_logins_own_directory(tmp_path: Path) -> None:

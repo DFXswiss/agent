@@ -20,16 +20,23 @@ The container (`run_argv`) has:
   drives the browser through (`Bridge`, the Playwright protocol over a loopback port of the executor), and
   `proxy.sock`, which the executor serves (`Proxy`) and the browser's only route to the internet.
 
-`Proxy` is the sign-in boundary: it takes `CONNECT <host>:443` only (HTTPS) and connects only when every address the
-name resolves to is a public internet address (`vaultuse.address.public`, the rule of the vault's web requests), to
-the address it checked (no second resolution); anything else is refused. That is the outside boundary of the work VMs:
-no address of the host, the hub, the operator's network or another login is reachable.
+`Proxy` is the sign-in boundary of ADR-538 section 2: it takes `CONNECT <host>:443` only (HTTPS), refuses every name
+outside `SIGNIN_HOSTS` before it is resolved, and connects only when every address the name resolves to is a public
+internet address (`vaultuse.address.public`, the rule of the vault's web requests), to the address it checked (no
+second resolution); TLS runs end to end between the browser and the provider, the proxy never opens it. A login whose
+authorize URL is not HTTPS to one of those names gets no container (`signin_url`).
 
-Before a container starts, `ready` checks the Docker engine (reachable within `DOCKER_TIMEOUT_S`, Linux on this host's
-architecture, seccomp on) and the image; a failure refuses the sandbox with a short reason (`SandboxError`), and the
-login goes on as after any failed sandbox. Docker is called as `DOCKER` with an environment of its own (`docker_env`):
-no registry login of the executor's account is read, and a client that is not a file of root, or that another account
-may change, is refused (`trusted_client`). After the start the executor reads the running container back and removes it
+Docker is the service account's own rootless engine, never the system engine: the client talks only to that account's
+socket (`rootless_socket`, `docker_env` names it as `DOCKER_HOST`), which must be a socket of the account in a
+directory only it may enter (`trusted_socket`), and the executor refuses to call Docker at all as root, in a group of
+`PRIVILEGED_GROUPS` or while it could open the system engine's socket (`check_account`). So the executor has no control
+of the host's Docker, and its containers run in the account's user namespace.
+
+Before a container starts, `ready` checks the engine (reachable within `DOCKER_TIMEOUT_S`, Linux on this host's
+architecture, seccomp on, rootless) and the image; a failure refuses the sandbox with a short reason (`SandboxError`),
+and the login goes on as after any failed sandbox. Docker is called as `DOCKER` with an environment of its own
+(`docker_env`): no registry login of the executor's account is read, and a client that is not a file of root, or that
+another account may change, is refused (`trusted_client`). After the start the executor reads the running container back and removes it
 unless the engine applied every restriction above (`confinement_faults`, `container_unconfined`), before any page loads.
 """
 
@@ -45,12 +52,15 @@ import platform
 import re
 import shutil
 import socket
+import stat
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from agent_runner import spawner
+from agent_runner.config import PRIVILEGED_GROUPS
 from agent_runner.login.sandbox import ProcessSandbox, SandboxError
 from agent_runner.vaultuse.address import public
 
@@ -93,6 +103,14 @@ LIMITS = (
     "512m",
 )
 ARCHITECTURES = {"aarch64": "arm64", "arm64": "arm64", "x86_64": "amd64", "amd64": "amd64"}
+SIGNIN_HOSTS = frozenset(
+    {"claude.ai", "claude.com", "platform.claude.com", "console.anthropic.com", "challenges.cloudflare.com"}
+)
+"""The only destinations of a login's browser (ADR-538 section 2: the provider's sign-in pages), exact names without
+subdomains: the authorize and sign-in pages of the login programs' URLs and the magic link of their origin
+(`automation`), the code page the authorize step redirects to, and the challenge the provider's pages embed
+(`pages`). The login's mailbox is no destination: the executor reads it over IMAP (`requests`), never in the browser.
+Every other name is refused before it is resolved."""
 
 _live: set[str] = set()
 """The containers of this process's running logins (`sweep` removes every other one)."""
@@ -110,10 +128,66 @@ Runner = Callable[[Sequence[str], float], Any]
 """`await run(argv, timeout) -> (returncode, stdout)`: one Docker call (`Docker.call`; tests replace it)."""
 
 
-def docker_env(config_dir: Path) -> dict[str, str]:
-    """The Docker client's environment: a fixed `PATH` and an empty client configuration of the login (`config_dir`),
-    so no registry login or context of the executor's account is read, and the engine's default socket."""
-    return {"PATH": "/usr/bin:/bin", "DOCKER_CONFIG": str(config_dir), "LC_ALL": "C"}
+def rootless_socket(uid: int | None = None) -> Path:
+    """The socket of the service account's own rootless engine (`dockerd-rootless`, a user service of that account):
+    `$XDG_RUNTIME_DIR/docker.sock`, the runtime directory `/run/user/<uid>` of the account."""
+    return Path(f"/run/user/{os.getuid() if uid is None else uid}/docker.sock")
+
+
+def docker_env(config_dir: Path, engine: Path) -> dict[str, str]:
+    """The Docker client's environment: a fixed `PATH`, an empty client configuration of the login (`config_dir`), so
+    no registry login or context of the executor's account is read, and exactly the rootless engine's socket
+    (`engine`) - never the system engine's default socket."""
+    return {"PATH": "/usr/bin:/bin", "DOCKER_CONFIG": str(config_dir), "DOCKER_HOST": f"unix://{engine}", "LC_ALL": "C"}
+
+
+ROOTFUL_SOCKETS = ("/var/run/docker.sock", "/run/docker.sock")
+"""The system engine's sockets: the service account must not be able to open them."""
+
+
+@dataclass(frozen=True)
+class Account:
+    """The process's own account as the checks see it (tests name it)."""
+
+    uid: int
+    groups: frozenset[str]
+    rootful: tuple[str, ...] = ROOTFUL_SOCKETS
+
+
+def own_account() -> Account:
+    import grp  # noqa: PLC0415 - Linux and macOS only, like the runner
+
+    names: set[str] = set()
+    for gid in {os.getgid(), *os.getgroups()}:
+        with contextlib.suppress(KeyError):
+            names.add(grp.getgrgid(gid).gr_name)
+    return Account(os.geteuid(), frozenset(names))
+
+
+def check_account(account: Account) -> None:
+    """The executor drives containers only as an unprivileged service account (`DockerError`): never as root
+    (`account_root`), never in a group of `PRIVILEGED_GROUPS` (`account_privileged`), and never while it could open
+    the system engine's socket (`rootful_reachable`), which would give it the host."""
+    if account.uid == 0:
+        raise DockerError("account_root")
+    if account.groups & PRIVILEGED_GROUPS:
+        raise DockerError("account_privileged")
+    for path in account.rootful:
+        if os.path.exists(path) and os.access(path, os.R_OK | os.W_OK):
+            raise DockerError("rootful_reachable")
+
+
+def trusted_socket(engine: Path, uid: int) -> None:
+    """The rootless engine's socket is a socket of the account in a directory only it may enter (`DockerError`
+    `engine_missing` or `engine_unsafe`)."""
+    try:
+        found, parent = engine.lstat(), engine.parent.lstat()
+    except OSError:
+        raise DockerError("engine_missing") from None
+    if not stat.S_ISSOCK(found.st_mode) or found.st_uid != uid or found.st_mode & 0o007:
+        raise DockerError("engine_unsafe")
+    if not stat.S_ISDIR(parent.st_mode) or parent.st_uid != uid or parent.st_mode & 0o077:
+        raise DockerError("engine_unsafe")
 
 
 def trusted_client(program: str) -> None:
@@ -133,13 +207,20 @@ class Docker:
 
     config_dir: Path
     program: str = DOCKER
+    account: Callable[[], Account] = own_account
+    engine: Path | None = None
+    """The rootless engine's socket (None: `rootless_socket` of the account)."""
 
     async def call(self, argv: Sequence[str], timeout: float = DOCKER_TIMEOUT_S) -> tuple[int, str]:
         trusted_client(self.program)
+        account = self.account()
+        check_account(account)
+        engine = rootless_socket(account.uid) if self.engine is None else self.engine
+        trusted_socket(engine, account.uid)
         try:
             process = await spawner.start(
                 [self.program, *argv],
-                env=docker_env(self.config_dir),
+                env=docker_env(self.config_dir, engine),
                 stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL,
@@ -221,6 +302,8 @@ async def ready(run: Runner, image: str, *, machine: str | None = None, version:
         options = _json(out) if code == 0 else None
         if not isinstance(options, list) or not any(str(item).startswith("name=seccomp") for item in options):
             raise SandboxError("docker_seccomp")
+        if "name=rootless" not in [str(item) for item in options]:
+            raise SandboxError("docker_not_rootless")
         code, out = await run(["image", "inspect", "--format", "{{json .Config.Labels}}", image], DOCKER_TIMEOUT_S)
     except DockerError as error:
         raise SandboxError(error.reason) from None
@@ -296,6 +379,7 @@ class Proxy:
     resolve: Resolve = system_resolve
     opener: Callable[[str, int], Any] = asyncio.open_connection
     """Opens the connection to the checked address (tests replace it)."""
+    hosts: frozenset[str] = SIGNIN_HOSTS
     server: asyncio.Server | None = None
     tunnels: set[asyncio.Task[None]] = field(default_factory=set)
 
@@ -324,9 +408,12 @@ class Proxy:
         if found is None:
             await self._refuse(writer, b"405 Method Not Allowed", "not_connect")
             return
-        host, port = found.group(1).decode("ascii").strip("[]"), int(found.group(2))
+        host, port = found.group(1).decode("ascii").strip("[]").lower(), int(found.group(2))
         if port != HTTPS_PORT:
             await self._refuse(writer, b"403 Forbidden", "port")
+            return
+        if host not in self.hosts:  # before any resolution: no other name is even looked up
+            await self._refuse(writer, b"403 Forbidden", "destination_not_allowed")
             return
         try:
             addresses = await asyncio.wait_for(self.resolve(host, port), CONNECT_TIMEOUT_S)
@@ -528,10 +615,19 @@ class Parts:
             shutil.rmtree(self.box, ignore_errors=True)
 
 
+def signin_url(url: str) -> None:
+    """The login's authorize URL is HTTPS to one of `SIGNIN_HOSTS` (`SandboxError("destination_not_allowed")`): a
+    container is started only for a login its proxy can serve."""
+    parts = urlsplit(url)
+    if parts.scheme != "https" or (parts.hostname or "").lower() not in SIGNIN_HOSTS or parts.port not in (None, 443):
+        raise SandboxError("destination_not_allowed")
+
+
 async def start(
     image: str,
     request_id: str,
     workdir: Path,
+    url: str,
     starter: Callable[[], Any],
     timeout: float,
     log: Callable[[str], None],
@@ -544,6 +640,7 @@ async def start(
     """The login's container with its browser page (module docstring); `SandboxError` when it cannot be had, after
     everything already started was removed."""
     name = container_name(request_id)
+    signin_url(url)
     box = box_path(workdir, request_id)
     docker_dir = box / "docker"
     try:
