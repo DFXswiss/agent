@@ -110,8 +110,12 @@ def write_report(
     out: Path, rows: Any, summary: dict[str, Any], outcomes: list[program_run.FormOutcome]
 ) -> dict[str, Any]:
     """``report.md`` and ``results.json`` with the reported verdict (``program_run.acceptance_verdict``): judged after
-    the secret scan of everything written so far and with the run's unknown dispatches, then scanned once more with the
-    report written; a hit there judges and writes the report again, so it never shows ``pass`` with a failed scan."""
+    the secret scan of everything written so far and with the run's unknown dispatches, then scanned once more with
+    both files written; a hit there judges and writes both again, so neither shows ``pass`` with a failed scan."""
+
+    def write() -> None:
+        (out / "report.md").write_text(report(rows, summary))
+        (out / "results.json").write_text(json.dumps(summary, indent=1, sort_keys=True) + "\n")
 
     def judge(hits: list[str]) -> None:
         gate, reasons = program_run.acceptance_verdict(
@@ -124,12 +128,11 @@ def write_report(
         summary.update(gate=gate, gate_reasons=reasons, secret_scan={"files_with_secrets": hits})
 
     judge(secret_scan(out, []))
-    (out / "report.md").write_text(report(rows, summary))
+    write()
     after = secret_scan(out, [])
     if after != summary["secret_scan"]["files_with_secrets"]:
         judge(after)
-        (out / "report.md").write_text(report(rows, summary))
-    (out / "results.json").write_text(json.dumps(summary, indent=1, sort_keys=True) + "\n")
+        write()
     return summary
 
 

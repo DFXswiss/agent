@@ -1146,6 +1146,24 @@ def test_a_secret_in_the_results_or_the_report_fails_the_report(
     assert json.loads((tmp_path / "results.json").read_text())["secret_scan"] == {"files_with_secrets": ["report.md"]}
 
 
+def test_a_secret_in_the_written_results_fails_both_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """``results.json`` is written before the last scan: a hit only it shows fails the report and the results."""
+    outcomes = [complete("relay"), complete("direct")]
+    seen: list[list[str]] = []
+
+    def scan(out: Path, secrets: Any) -> list[str]:
+        seen.append(sorted(path.name for path in out.iterdir()))
+        return [] if len(seen) == 1 else ["results.json"]
+
+    monkeypatch.setattr(acceptance, "secret_scan", scan)
+    summary = write_report(tmp_path, all_keys_rows(), report_summary(), outcomes)
+    assert seen[1] == ["report.md", "results.json"]  # the last scan saw both files
+    assert summary["gate"] == programs.FAIL
+    assert "- Verdict: **fail**" in (tmp_path / "report.md").read_text()
+    written = json.loads((tmp_path / "results.json").read_text())
+    assert (written["gate"], written["secret_scan"]) == (programs.FAIL, {"files_with_secrets": ["results.json"]})
+
+
 def test_a_partial_control_detection_is_no_detection() -> None:
     partial = control()
     partial["criteria"]["no_egress"]["ok"] = True
