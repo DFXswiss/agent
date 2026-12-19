@@ -1653,15 +1653,16 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 
 ### M59
 
-- Calls: the routes of the merge constraints (ADR-1316 D-7, ADR-1660 amendment of 2026-12-19), 200 requests each after 20 warm ones, slowest / p99 / median in ms; 0 of 1,800 over 100 ms.
-- `GET /v1/workgroups/{wg}/merge-constraints`: 3.1 / 1.9 / 1.7.
-- `PUT /v1/workgroups/{wg}/merge-constraints`: a new publication by the settings' author with its audit row 4.9 / 3.4 / 3.1; unchanged 4.2 / 3.4 / 2.3; refused `settings_stale` 2.8 / 2.8 / 2.4; refused `not_settings_author` 2.7 / 2.6 / 2.5.
-- `PUT /v1/device/workgroups/{wg}/merge-constraints`: new 4.2 / 4.2 / 3.1; unchanged 3.6 / 3.5 / 2.2; a dispute of the author's constraints (the row marked and its audit row committed, then `409`) 6.6 / 4.8 / 3.0; a publication for a disputed event 4.3 / 3.7 / 2.4.
-- The executor's check (`agent_hub.mergepolicy.constraints`, a job, held to the same bound), 200 executions each: `NEWEST` 0.1 / 0.1 / 0.1 (through `event_wg_settings`, asserted by the plan), `KEPT` 0.5 / 0.2 / 0.2, `FACTS` 0.7 / 0.6 / 0.3.
-- Auto-merge's read of the workgroups it may hand over (`constraints.JUDGED` in `automerge.store._judged`, once per report inside `POST /v1/device/pr-watch`), 200 workgroups at once, about half of them judged, 200 executions: 0.9 / 0.5 / 0.4 (through `event_wg_settings`, asserted by the plan).
-- The figures above are the run at head 56c81a7; a second run of the same test at head bca54e6: `GET` 2.5 / 2.3 / 1.9; `PUT` new 5.4 / 4.6 / 3.5, unchanged 3.2 / 3.0 / 2.5, stale 3.1 / 3.1 / 2.6, not author 6.6 / 5.4 / 2.5.
-- There the device: new 6.0 / 6.0 / 3.6, unchanged 3.4 / 3.3 / 2.3, dispute 5.8 / 5.4 / 3.2, disputed already 9.1 / 3.5 / 2.5; `NEWEST` 0.2 / 0.2 / 0.1, `KEPT` 1.8 / 0.5 / 0.1, `FACTS` 1.1 / 0.9 / 0.3, `JUDGED` 1.9 / 1.0 / 0.4; the slowest request 9.1 ms, the slowest statement 1.9 ms.
-- A third run once `KEPT` matched the kept row by the request's organization as well as its workgroup (the head after fbe85e9): every request at most 6.3 ms, `KEPT` 0.5 / 0.2 / 0.2, `FACTS` 0.9 / 0.3 / 0.3, `JUDGED` 0.9 / 0.5 / 0.4.
+- Calls: the two routes of the merge constraints (ADR-1316 D-7, ADR-1660 amendment of 2026-12-19; no device route, KONZEPT E-88), 200 requests each after 20 warm ones, slowest / p99 / median in ms; 0 of 1,400 over 100 ms.
+- The figures are the run at head b0a0538 (the fix of Review 2 of #1751, the device route removed; the next head changes only this text and a contract description).
+- `GET /v1/workgroups/{wg}/merge-constraints`: 1.6 / 1.6 / 1.5.
+- `PUT /v1/workgroups/{wg}/merge-constraints`: a new publication by the settings' author with its audit row 2.8 / 2.7 / 2.5; unchanged 2.7 / 2.6 / 1.8; refused `settings_stale` 2.2 / 2.2 / 2.0; refused `not_settings_author` 2.3 / 2.3 / 2.0.
+- The same route, a person who did not write the settings with other values: a dispute of the author's constraints (the row marked and its audit row committed, then `409`) 2.8 / 2.8 / 2.5; a publication for a disputed event 2.4 / 2.3 / 2.0.
+- The executor's check (`agent_hub.mergepolicy.constraints`, a job, held to the same bound), 200 executions each: `NEWEST` 0.1 / 0.1 / 0.1 (through `event_wg_settings`, asserted by the plan), `KEPT` 0.4 / 0.1 / 0.1, `FACTS` 0.8 / 0.3 / 0.2.
+- Auto-merge's read of the workgroups it may hand over (`constraints.JUDGED` in `automerge.store._judged`, once per report inside `POST /v1/device/pr-watch`), 200 workgroups at once, about half of them judged, 200 executions: 0.8 / 0.4 / 0.4 (through `event_wg_settings`, asserted by the plan).
+- Two earlier runs of the same head: every request at most 16.1 ms (a new publication in the first, while another job of the work VM was ending; 7.2 ms in the second), every statement at most 1.0 ms.
+- Earlier heads of #1751 (56c81a7, bca54e6, the head after fbe85e9) measured the same routes, then with the device route, at most 9.1 ms per request and 1.9 ms per statement.
+- The executor's end with the workgroup criteria's own reason (`approvals_missing`, `checks_not_green`, `branch_protected` instead of `assessment_failed`, Review 2 of #1751) adds no statement: the end writes its reason in the same update of the request (`executor._settle`), and auto-merge reads it with the same statements (`_EXECUTED`, `Prefetched.executed_of`).
 - The stop of a handed attempt whose workgroup is no longer judged (`automerge.store.decide`) takes the same read from `Prefetched.judged`: at most one `JUDGED` per report, never one per link.
 - `POST /v1/device/pr-watch`, which runs `JUDGED`, stays the violation [V17](#v17) (its 50-candidate report over 100 ms on develop as well); the report before and after #1751 is measured there and is not slower (no median more than 1.7 ms above develop's of the same case).
 - The p99 lies at or below the slowest: until this measurement the statements were executed 50 times, and the exclusive percentile of `figures` over 50 values lies beyond the slowest one (the earlier `KEPT` 0.6 / 0.8 and `FACTS` 0.9 / 1.1).
