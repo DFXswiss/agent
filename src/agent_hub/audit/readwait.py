@@ -322,8 +322,9 @@ def chained(pool: ConnectionPool[Connection], ids: Sequence[int]) -> dict[int, i
 
 def status(connection: Connection) -> dict[str, Any]:
     """`{waiting, more, oldest_at}`: the rows that wait for their place now, counted up to `STATUS_LIMIT` (`more`:
-    more wait), and the read time of the oldest of them by `id` (null when none waits); in the caller's transaction,
-    reading at most `STATUS_LIMIT` + 1 waiting rows by an index (`audit_read_wait_open`), never the chained rows."""
+    more wait), and the `at` of the oldest of them by `id` - a read's time, or for a repeat row the end of its window -
+    (null when none waits); in the caller's transaction, reading at most `STATUS_LIMIT` + 1 waiting rows by an index
+    (`audit_read_wait_open`), never the chained rows."""
     found = connection.execute(_STATUS, (STATUS_LIMIT + 1,)).fetchone()
     assert found is not None
     counted = int(found[0])
