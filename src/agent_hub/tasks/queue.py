@@ -17,8 +17,9 @@ received it carries `undelivered {since, reason}`: the person sees on the task -
 `PROMPT_SECONDS` (5 minutes, `agent_hub.failover.watchdog`), after which the watchdog moves an idle or suspended
 session's undelivered prompt to a next attempt; the mark tells the person about it, it changes nothing. `since` is the
 end of the period, `reason` - in this order - `device_offline` (the session's device is offline or there is none),
-`session_held` (the session holds its prompts on purpose: a model-quota wait, a credit or budget stop - the watchdog's
-`HOLDING_REASONS`), `session_working` (another turn of the session still runs), `session_paused` (the session is paused
+`session_held` (the session holds its prompts on purpose: a model-quota wait while the hub's order waits, its
+`wait_until`, a credit or budget stop - the watchdog's `HOLDING_REASONS`; a session still `suspended` with the reason
+`model_quota_exhausted` after its wait was lifted holds nothing and is `session_paused`), `session_working` (another turn of the session still runs), `session_paused` (the session is paused
 or being resumed), `session_starting` (the session is still starting), `not_taken` (the session waits for input and its
 device has not delivered the prompt) or `session_ending` (the session is stopping; the next one takes the prompt).
 
@@ -106,8 +107,8 @@ def queued(
 
 
 def session_states(connection: Connection, session_ids: list[str]) -> dict[str, tuple[str, bool]]:
-    """`(state, holds)` of each of the sessions, by ID; `holds`: it holds its prompts on purpose (a model-quota wait,
-    a credit or budget stop - the rule of `agent_hub.failover.watchdog`)."""
+    """`(state, holds)` of each of the sessions, by ID; `holds`: it holds its prompts on purpose (a model-quota wait
+    while its `wait_until` is set, a credit or budget stop - the rule of `agent_hub.failover.watchdog`)."""
     found = connection.execute(
         "SELECT id, state, wait_until IS NOT NULL OR COALESCE(state_reason, '') = ANY(%s) FROM hub.session"
         " WHERE id = ANY(%s::uuid[])",

@@ -16,7 +16,9 @@ that an open question (rule 3a) comes before the record of every other rule but 
       hold (cause `quota_wait`), so a quota wait that is shown is never the hold's. An open question (rule 3a) comes
       before `blocked/urgency_hold` as before a quota wait, while `credit_empty` of a held session stays before it;
    b. otherwise it waits for model quota - a wait time set (a `suspended` transition with `model_quota_exhausted` or
-      the item `session_wait`, any live state including the start chain) or `suspended` with that reason →
+      the item `session_wait`, any live state including the start chain; the hub's order writes and clears it,
+      `agent_hub.models.moves.wait`); a session still `suspended` with that reason after its wait was lifted waits for
+      nothing (its next prompt resumes it; 2026-12-19: such tasks showed "Paused" while their prompts waited) →
       `needs_decision/quota_choice` (ref: the session) when DFX access would be available (`dfx_choice`), the task has
       no consent yet and the org's credit is not exhausted, else `blocked/quota_wait` (ref: the session; before
       2026-12-01 `working/quota_wait`, so a task waiting two hours for quota counted as "In progress"); both carry the
@@ -618,10 +620,11 @@ def live(main_state: str | None) -> bool:
 
 
 def waits(main_state: str | None, main_reason: str | None, wait_until: datetime | None) -> bool:
-    """Rule 2a b: the main session is live and waits for model quota (module docstring)."""
-    if not live(main_state):
-        return False
-    return wait_until is not None or (main_state == SUSPENDED and main_reason == MODEL_QUOTA)
+    """Rule 2a b: the main session is live and waits for model quota (module docstring): its wait time is set. The
+    reason `model_quota_exhausted` alone is no wait - it outlives the wait the hub lifted. `main_reason` stays in the
+    signature for its callers."""
+    del main_reason
+    return live(main_state) and wait_until is not None
 
 
 def _held(inputs: Inputs) -> Attention:

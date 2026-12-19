@@ -15,6 +15,7 @@ import pytest
 from agent_hub.crypto.encoding import format_time
 from agent_hub.failover import jobs as failover_jobs
 from agent_hub.failover import watchdog
+from agent_hub.models import moves
 from agent_hub.scheduler.reschedule import reschedule
 from agent_hub.sessions import prompts, recovery, rows
 from agent_hub.sessions.effects import Effects
@@ -115,7 +116,8 @@ def test_a_waiting_session_without_a_lost_prompt_or_holding_its_prompts_is_left(
     _idle_task, idle = desk.started()
     desk.walk(idle, "vm_assigning", "prompt_delivering", "working", "idle", device=placed_on(desk, idle))
     quota_task, quota, _prompt = waiting_with_a_prompt(desk, "idle")
-    desk.transition(quota, "suspended", "model_quota_exhausted", device=placed_on(desk, quota))
+    until = desk.hub.clock() + timedelta(hours=1)
+    desk.transition(quota, "suspended", "model_quota_exhausted", device=placed_on(desk, quota), wait=(until, False))
     _credit_task, credit, _other = waiting_with_a_prompt(desk, "idle")
     desk.execute("UPDATE hub.session SET state_reason = 'budget_exceeded' WHERE id = %s", credit)
     desk.hub.clock.advance(watchdog.PROMPT_SECONDS + 1)
@@ -126,6 +128,33 @@ def test_a_waiting_session_without_a_lost_prompt_or_holding_its_prompts_is_left(
     assert {desk.session(item)["state"] for item in (idle, quota, credit, young)} == {"idle", "suspended"}
     with desk.hub.pool.connection() as connection, connection.transaction():
         assert not watchdog.handle(connection, UUID(quota_task), UUID(quota), desk.hub.clock(), Effects())
+
+
+def test_a_prompt_to_a_session_whose_quota_wait_was_lifted_is_delivered_by_a_new_attempt(
+    desk: Desk, published: MemoryPublisher
+) -> None:
+    """2026-12-19 (tasks #1718 and #2216): a session suspended for a model-quota wait or an urgency hold keeps its
+    reason `model_quota_exhausted` after the hub lifted the wait (`moves.wait` clears `wait_until`). Read as a hold, the
+    stale reason kept its prompt `waiting` for good; now the prompt is lost like any other after `PROMPT_SECONDS`, and
+    the automatic next attempt takes it at once. While the wait holds, nothing is ended."""
+    task, quota, follow = waiting_with_a_prompt(desk, "idle")
+    until = desk.hub.clock() + timedelta(hours=1)
+    desk.transition(quota, "suspended", "model_quota_exhausted", device=placed_on(desk, quota), wait=(until, False))
+    desk.hub.clock.advance(watchdog.PROMPT_SECONDS + 1)
+    keep_online(desk)
+    assert run(desk) == 0  # the wait holds: the prompt waits on purpose
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        assert moves.wait(connection, UUID(quota), None, False, desk.hub.clock())  # the hold is released
+    assert mains(desk, task)[0][1:3] == ("suspended", "model_quota_exhausted")  # the reason outlives the wait
+    keep_online(desk)
+    published.clear()
+    assert run(desk) == 1
+    found = mains(desk, task)
+    assert found[0][1:3] == ("failed", "stalled")
+    assert found[1][1:] == ("requested", None, "stalled")
+    assert reconciled(published) == [desk.session(quota)["device_id"]]
+    with desk.hub.pool.connection() as connection:
+        assert [p.event_id for p in prompts.routing(connection, [task])[found[1][0]].pending] == [follow]
 
 
 def test_a_session_that_started_without_a_prompt_waits_at_its_terminal(desk: Desk) -> None:

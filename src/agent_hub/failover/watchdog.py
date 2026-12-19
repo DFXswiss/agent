@@ -41,7 +41,12 @@ every hub process) ends a session that stays longer:
   and the session's state that old) is ended the same way, `failed`/`stalled`, and the automatic next attempt takes
   the prompt at once, without the wait of `agent_hub.sessions.recovery` (a person waits for the answer). A session
   that holds its prompts on purpose - a model-quota wait (`wait_until`), a credit or budget stop (`HOLDING_REASONS`)
-  - is left alone.
+  - is left alone. A model-quota wait holds only while the hub's order waits (`wait_until` set): the reason
+  `model_quota_exhausted` of the `suspended` transition stays on the session after the hub lifted the wait (an urgency
+  hold released, quota back; `agent_hub.models.moves.wait` clears `wait_until`), and the runner then resumes the
+  session with its next prompt. Taken as a hold, that stale reason left a prompt to such a session waiting for good,
+  unseen by this watchdog (owner's report of 2026-12-19: tasks #1718 and #2216 stayed idle with their prompts
+  `waiting`).
 
 Each session is handled in a transaction of its own, under the lock order of the tasks area with `SKIP LOCKED` (the
 audit lock first, then the task row and the session row, as `failover.sweep`): a session another writer holds is taken
@@ -90,8 +95,10 @@ WAITING = ("idle", "suspended")
 or after a resume (a suspended one) - unless the session holds its prompts on purpose (`HOLDING_REASONS`, a wait)."""
 PROMPT_SECONDS = 300
 """The maximum time a prompt waits undelivered for an idle or suspended main session (module docstring)."""
-HOLDING_REASONS = ("model_quota_exhausted", "credit_exhausted", "budget_exceeded")
-"""Reasons for which a waiting session holds its prompts on purpose (model quota, credit; ADR-081, 12-billing.md)."""
+HOLDING_REASONS = ("credit_exhausted", "budget_exceeded")
+"""Reasons for which a waiting session holds its prompts on purpose (credit, budget; 12-billing.md). A model-quota wait
+(ADR-081) holds by its `wait_until` alone, never by its reason `model_quota_exhausted`, which outlives the wait (module
+docstring)."""
 RECONCILE_HINT = "reconcile"
 STALLED = recovery.STALLED
 SINCE_SQL = (
