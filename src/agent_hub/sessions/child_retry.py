@@ -21,9 +21,13 @@ like the attempt of a main session:
   first eligible device, the least strained first (`agent_hub.scheduler.core.room_key`, ADR-1284), with room for a
   child (`agent_hub.operations.placement.room`) that announced `subagent.retry` (`following`: an older runner refuses
   the attempt's fields) other than the parent's device.
+  The order is the one of a child's first placement (`agent_hub.operations.placement.order`, rule E-92), so a child
+  and its attempt are ordered alike whether the parent shares a device with them or not.
   The refusing device is no candidate until its next heartbeat (`Candidate.refused`, `agent_hub.scheduler.load`), as
   for a main session's attempt. The parent's device is left out because its runner never starts a child it did not
-  request itself (`subagent_not_requested`); the attempt runs as a child on another device (ADR-631 section 7: the
+  request itself (`subagent_not_requested`): that is a limit of the runner's protocol, not a rule of the order, and it
+  stays open as the rest of gap V5 of ADR-1774 until a runner feature lets the parent's device take a hub-placed
+  attempt; the attempt runs as a child on another device (ADR-631 section 7: the
   request is its first instruction, `hub.child_prompt`, moved from the refused child, which never accepted it). With
   no such device the attempt waits without a device; `agent_hub.scheduler.reschedule` places it later by the same
   filter (`fitting`), never on its parent's device. The parent's device completed the `subagent.request` when the
@@ -47,13 +51,12 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.capacity import room as capacity_room
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device.features import SUBAGENT_RETRY, announced, outdated_devices
 from agent_hub.models import access
 from agent_hub.operations import placement
 from agent_hub.scheduler import load, settings
-from agent_hub.scheduler.core import Candidate, room_key
+from agent_hub.scheduler.core import Candidate
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import START_HINT
@@ -146,12 +149,11 @@ def device_for(
         load.inputs(connection, task.wg_id, now, binding.online_window(), owner=task.owner_id, task=task.id),
         load.task_model(connection, task.id),
     )
-    # the least strained first (`room_key`, ADR-1284, as `placement.device_for`), the scheduler's order among equals:
-    # the smallest occupancy of now once it takes the child (ADR-1452; the caller holds the task row)
+    # the one order of a child's candidates (`placement.order`, rule E-92): the least strained first (`room_key`,
+    # ADR-1284), the scheduler's order among equals - the smallest occupancy of now once it takes the child, the lowest
+    # load score, the turn of the round (ADR-1452; the caller holds the task row)
     current = load.refreshed(connection, found.candidates)
-    judged = sorted(capacity_room.eligible(current, now), key=lambda pair: room_key(*pair))
-    eligible = [item for item, _fit in judged]
-    usable = fitting(connection, eligible, str(parent_device), now, setting=setting)
+    usable = fitting(connection, placement.order(current, now), str(parent_device), now, setting=setting)
     return UUID(usable[0].device_id) if usable else None
 
 

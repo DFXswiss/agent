@@ -1,5 +1,6 @@
-"""A child placed by the hub (ADR-631 section 7) leaves a strained parent device for the least strained device with room
-(ADR-1284): its work VMs would start and wait in the parent device's queue."""
+"""A child placed by the hub (ADR-631 section 7) goes to the least strained device with room (ADR-1284), its parent's
+device included and judged like any other (rule E-92): its work VMs would start and wait in a strained device's
+queue."""
 
 from __future__ import annotations
 
@@ -61,9 +62,10 @@ def placed(monkeypatch: pytest.MonkeyPatch) -> Any:
     return run
 
 
-def test_a_child_stays_on_a_parent_device_that_is_not_strained(placed: Any) -> None:
-    chosen = placed(STUDIO, device(STUDIO, studio(), 70), device(ULTRA, studio(), 10))
-    assert chosen == UUID(STUDIO)
+def test_a_parent_device_that_is_not_strained_takes_the_child_only_by_the_order(placed: Any) -> None:
+    """Rule E-92: of two devices without strain the order decides (here the lower score), not the parent's location."""
+    assert placed(STUDIO, device(STUDIO, studio(), 70), device(ULTRA, studio(), 10)) == UUID(ULTRA)
+    assert placed(STUDIO, device(STUDIO, studio(), 10), device(ULTRA, studio(), 70)) == UUID(STUDIO)
 
 
 def test_a_child_leaves_a_parent_device_whose_work_would_wait(placed: Any) -> None:
@@ -106,7 +108,10 @@ def test_a_parent_below_the_minimum_runner_version_never_keeps_its_child(placed:
     assert placed(MINI, *candidates, below=(MINI,)) == UUID(ULTRA)
     assert placed(MINI, *candidates, below=(MINI,), outdated=(MINI,)) is None
     assert placed(MINI, *candidates, below=(MINI,), outdated=(ULTRA,)) is None
-    assert placed(MINI, old, device(ULTRA, m6_mini(), 60, vm=True), below=(MINI,)) is None
+    # rule E-92: another eligible device without room is still the first in the order (its admission refuses the child
+    # for capacity and `child_retry` takes over) - never the old parent; with no eligible device at all, None
+    assert placed(MINI, old, device(ULTRA, m6_mini(), 60, vm=True), below=(MINI,)) == UUID(ULTRA)
+    assert placed(MINI, old, below=(MINI,)) is None
 
 
 def test_a_child_goes_only_to_a_device_that_takes_a_remote_child(placed: Any) -> None:

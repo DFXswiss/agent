@@ -101,6 +101,13 @@ None is implemented by this ADR.
   This is the missing independent placement that pull request #4234 met.
 - V4, the browser VM of the platform browser starts on the device of its session.
 - V5, a subagent stays on its parent's device while that device is as little occupied as the best other (ADR-1452), and a child bound to its parent (a test workgroup's shared VM) stays there; the preference is allowed only as the result of the order, the binding is a gap.
+  Partly closed by pull request #1845: the first placement follows the one order of every candidate (`agent_hub.operations.placement.order`), the parent's device with no tie-break, check or fallback of its own while another usable device is eligible, and the attempt after a refusal takes the same order.
+  Still open:
+  (a) The attempt after a refusal never goes to the parent's device, because the parent's runner refuses a child it did not request itself (`subagent_not_requested`); a runner feature that lets it start a hub-placed attempt closes it.
+  (b) A registration with no eligible device at all names the parent's device, since its answer has no form for a child that waits without one.
+  (c) A child of a test workgroup's task VM (ADR-112) is a second process in that one shared VM, not an independent VM, and is not split; a child of a task holding a dedicated Mac (ADR-325) stays with the device that steers the Mac.
+  (d) A parent whose runner has not announced `capacity.move` keeps its child (protocol compatibility).
+  The acceptance of section 6 on physical devices has not run.
 - V6, a platform check of `.agent/ci.json` runs in CI VMs of its controller's device, and a CI check with its head archive waits for that controller (ADR-1452, 13-work-vm.md §2; already a row of E-78 in part D).
 - V7, a central image build has a hub placement, but the build's executor and its credentials come from one device's secrets socket (ADR-538 §4c point 11).
 - V8, a checkpoint above the hub's size limit stays on its device (ADR-111), and runner-local state is not fully synchronized (E-78 row of part D); work that needs either is bound to that device.
