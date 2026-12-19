@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import type { TestRun } from '../../../src/core/chat/testrun';
 import type { WorkvmRun, WorkvmState } from '../../../src/core/chat/workvm';
-import { machines, stillRunning, type Timed, vmTimes } from '../../../src/core/consumption/machines';
+import { machineClock, machines, stillRunning, type Timed, vmTimes } from '../../../src/core/consumption/machines';
 
 const NOW = Date.parse('2026-12-02T12:00:00.000Z');
 const MIN = 60_000;
@@ -252,6 +252,64 @@ it('takes the time of the event for an end the state does not name', () => {
   const vm = 'wvm-0000000e';
   const found = vmTimes([timed(4, state(vm, 'created', 5)), timed(1, state(vm, 'deleted', 5))], NOW).get(vm)!;
   expect([found.waitingMs, found.upMs]).toEqual([MIN, 3 * MIN]);
+});
+
+describe('the clock of the tab (KOR-35)', () => {
+  const vm = 'wvm-0a1b2c3d';
+  const states = [timed(40, state(vm, 'starting', 40)), timed(38, state(vm, 'created', 40))];
+  const ended = [run('tr-000000000001'), run('tr-000000000002', { started_at: at(20) })].map((body) => timed(5, body));
+  const jobs = [timed(37, job('j-000000000001', vm, 37)), timed(25, job('j-000000000002', vm, 25))];
+
+  it('keeps the rows and their arrays at a tick when nothing grows, while a VM is up', () => {
+    const clock = machineClock(ended, jobs, states, SIZES);
+    const first = clock.at(NOW);
+    const later = clock.at(NOW + MIN);
+    expect(later.testRuns).toBe(first.testRuns);
+    expect(later.jobs).toBe(first.jobs);
+    expect(later).toEqual(machines(ended, jobs, states, NOW + MIN, SIZES));
+    // the VM's time still grows
+    expect(clock.vms(NOW + MIN).get(vm)!.upMs - clock.vms(NOW).get(vm)!.upMs).toBe(MIN);
+    expect(clock.vms(NOW + MIN)).toEqual(vmTimes(states, NOW + MIN));
+  });
+
+  it('applies the time only to a running row and keeps every other row', () => {
+    const running = timed(2, run('tr-000000000003', { state: 'running', started_at: at(2), duration_ms: 0 }));
+    const runningJob = timed(1, job('j-000000000003', 'mac-0a1b2c3d', 1, { state: 'running', duration_ms: 0 }));
+    const clock = machineClock([...ended, running], [...jobs, runningJob], states, SIZES);
+    const first = clock.at(NOW);
+    const later = clock.at(NOW + MIN);
+    expect(later.testRuns).not.toBe(first.testRuns);
+    expect(later.testRuns.map((row, index) => row === first.testRuns[index])).toEqual([false, true, true]);
+    expect([first.testRuns[0]!.runMs, later.testRuns[0]!.runMs]).toEqual([2 * MIN, 3 * MIN]);
+    expect([first.jobs[0]!.runMs, later.jobs[0]!.runMs]).toEqual([MIN, 2 * MIN]);
+    expect(later.jobs.slice(1)).toEqual(first.jobs.slice(1));
+    expect(later.summary.testRunMs - first.summary.testRunMs).toBe(MIN);
+    expect(later.summary.jobRunMs - first.summary.jobRunMs).toBe(MIN);
+    expect(later).toEqual(machines([...ended, running], [...jobs, runningJob], states, NOW + MIN, SIZES));
+  });
+
+  it('orders anew when the first job of a VM that still waits moves back with the clock', () => {
+    const waiting = 'wvm-0000000c';
+    const ready = 'wvm-0000000b';
+    const vms = [
+      timed(10, state(waiting, 'starting', 10)), // never ready: it waits from its request until now
+      timed(20, state(ready, 'created', 20)),
+    ];
+    const both = [timed(5, job('j-00000000000a', waiting, 5)), timed(16, job('j-00000000000b', ready, 16))];
+    const clock = machineClock([], both, vms, SIZES);
+    // now: requested 15 min ago (started 5 min ago after 10 min of waiting), before the other job's 16 min
+    expect(clock.at(NOW).jobs.map((row) => [row.jobId, row.waitingMs])).toEqual([
+      ['j-00000000000a', 10 * MIN],
+      ['j-00000000000b', 0],
+    ]);
+    // two minutes later it waited 12 min: requested 17 min ago, after the other one
+    expect(clock.at(NOW + 2 * MIN).jobs.map((row) => [row.jobId, row.waitingMs])).toEqual([
+      ['j-00000000000b', 0],
+      ['j-00000000000a', 12 * MIN],
+    ]);
+    expect(clock.at(NOW + 2 * MIN)).toEqual(machines([], both, vms, NOW + 2 * MIN, SIZES));
+    expect(clock.at(NOW + 2 * MIN).summary.jobWaitingMs).toBe(12 * MIN);
+  });
 });
 
 it('is empty when nothing ran', () => {

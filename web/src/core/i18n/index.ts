@@ -11,6 +11,7 @@ export {
   formatClock,
   formatCompact,
   formatCompactCount,
+  eventDay,
   formatEventTime,
   formatMoney,
   formatNumber,
