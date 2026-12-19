@@ -1,13 +1,14 @@
-"""The volume seed stores its events against the log it knows (`scripts/hub_test_volume.py`, `Seeder.known_log`; KOR-35):
-while it seeds, `Seeder.store` gives `append_events` the verified log of the seed's own last batch as `logs`, the way
-the orgs area gives the log after its batch. That skips loading the org row and its log in each transaction and nothing
-else: every call with `logs` is run first without them in a savepoint, and both runs leave every table of the hub
-schema the same and return the same events (or the same refusal). After the seed, no store gets `logs`."""
+"""The volume seed stores its events against the log it knows (`scripts/hub_test_volume.py`, `Seeder.known_log`;
+KOR-35): while it seeds, `Seeder.store` gives `append_events` the verified log of the seed's own last batch as
+`logs`, the way the orgs area gives the log after its batch. That skips loading the org row and its log in each
+transaction and nothing else: every call with `logs` is run first without them in a savepoint, and both runs leave
+every table of the hub schema the same and return the same events (or the same refusal). After the seed, no store
+gets `logs`."""
 
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Iterator, Sequence
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from types import ModuleType
 from typing import Any
@@ -82,7 +83,7 @@ def clock() -> FixedClock:
 
 @pytest.fixture
 def hub_config(migrated_db: HubDatabase, switches: Switches | None, director_module: ModuleType) -> HubConfig:
-    """The test hub with the double's platform root key (`ROOT_SEED`), as `tests/platform/hub/test_director_runner.py`."""
+    """The test hub with the double's platform root key (`ROOT_SEED`), as in `test_director_runner.py`."""
     root = director_module.ed25519_private(director_module.ROOT_SEED).public_key().public_bytes_raw()
     config = load_config(hub_environ(migrated_db, AGENT_HUB_PLATFORM_ROOT_KEY=b64url_encode(root)))
     return config if switches is None else dataclasses.replace(config, features=switches)
@@ -148,10 +149,10 @@ class Shadow:
 
 
 @pytest.fixture
-def shadow(volume: ModuleType, monkeypatch: pytest.MonkeyPatch) -> Iterator[Shadow]:
+def shadow(volume: ModuleType, monkeypatch: pytest.MonkeyPatch) -> Shadow:
     found = Shadow(volume.append_events)
     monkeypatch.setattr(volume, "append_events", found)
-    yield found
+    return found
 
 
 def test_the_seed_stores_with_the_known_log_exactly_what_it_stores_without(

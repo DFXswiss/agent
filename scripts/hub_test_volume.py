@@ -30,8 +30,9 @@ The data set is built the way the clients build it - nothing bypasses the encryp
 - every event (`task.meta`, `prompt`, whiteboard, the session kinds, operation parameters and results) is
   sealed with the scope key and signed by its author and stored through `append_events` with every hub check, in
   big transactions (while the seed runs, against the verified log its own last `append_batch` returned, given as
-  `logs` as the orgs area gives it, so no transaction loads the org row and its log again); rows without content (tasks, sessions, operations, notifications) are inserted directly, like
-  `scripts/hub_test_events.py` does for subagent sessions;
+  `logs` as the orgs area gives it, so no transaction loads the org row and its log again); rows without content
+  (tasks, sessions, operations, notifications) are inserted directly, like `scripts/hub_test_events.py` does for
+  subagent sessions;
 - the pull-request links are made by the founder through the hub's `link_by_user` (the route's store step) with the
   body sealed under the workgroup key and the tag of 04-crypto.md section 4.11a, like a browser links an address;
 - the fleet (after the join, never cached: presence and samples are of the running hub): the further platform devices
@@ -484,8 +485,8 @@ class Seeder:
     # --- helpers ---
 
     def store(self, author: Actor, events: Sequence[Json], *, live: bool = False) -> list[StoredEvent]:
-        """`append_events` in transactions of `BATCH` events (announced only for live load); while the seed runs, against
-        the log it knows (`known_log`)."""
+        """`append_events` in transactions of `BATCH` events (announced only for live load); while the seed runs,
+        against the log it knows (`known_log`)."""
         stored: list[StoredEvent] = []
         known = self.known_log if self.seeding and not live else None
         given = None if known is None else {known.state.org: known}
