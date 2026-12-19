@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.automerge.rules import gate
+from agent_hub.automerge.rules import checks, gate
 from agent_runner import vm_size as device_vm_size
 from agent_runner.ci import definition as device_definition
 from agent_runner.github import merge as device_merge
@@ -73,7 +73,7 @@ DEFINITIONS: list[bytes | None] = [
     definition(check("lint", extra=1)),
     definition("not a check"),
 ]
-CONTEXTS = ("agent/lint", "agent/e2e", "agent/ci", "agent/migrations", "other/ci")
+CONTEXTS = ("agent/lint", "agent/e2e", "agent/ci", "agent/migrations", "other/ci", "agent/hub")
 STATES = ("success", "failure", "pending", "error")
 CREATORS = (LOGIN, "someone", None)
 RUN_FORMS = (("completed", "success"), ("completed", "failure"), ("completed", "timed_out"), ("completed", "cancelled"),
@@ -178,6 +178,39 @@ def test_the_gate_refuses_alike(raw: bytes | None) -> None:
         client = scenario(rng, raw)
         for login in (LOGIN, None):
             assert hub_refusal(client, login, raw) == device_refusal(client, login), (raw, client)
+
+
+@pytest.mark.parametrize("state", ["pending", "failure", "error"])
+def test_the_hub_s_explaining_status_never_holds_the_gate(state: str) -> None:
+    """ADR-1661 step 5: the status `agent/hub` explains the head; neither gate counts it as a check."""
+    assert checks.HUB_STATUS == device_merge.HUB_STATUS == "agent/hub"
+    raw = definition(check("lint", kind="light"))
+    version = device_definition.version_of(raw)
+    green = {"context": "agent/lint", "state": "success", "description": f"[{version}] ok", "creator": {"login": LOGIN}}
+    own = {"context": "agent/hub", "state": state, "description": "merge_refused", "creator": {"login": LOGIN}}
+    statuses = [green, own]
+    combined = [{"context": item["context"], "state": item["state"]} for item in statuses]
+    client = FakeGitHub(
+        answers={
+            f"/repos/{REPO}/pulls/{NUMBER}": {
+                "state": "open",
+                "merged": False,
+                "draft": False,
+                "title": "t",
+                "head": {"sha": HEAD, "ref": "feat", "repo": {"full_name": REPO}},
+                "base": {"ref": "develop"},
+            },
+            f"/repos/{REPO}/commits/{HEAD}/status": {"sha": HEAD, "statuses": combined, "total_count": 2},
+            f"/repos/{REPO}/contents/.agent/ci.json": contents(raw),
+        },
+        lists={
+            f"/repos/{REPO}/commits/{HEAD}/check-runs": [],
+            f"/repos/{REPO}/commits/{HEAD}/check-runs?all": [],
+            f"/repos/{REPO}/commits/{HEAD}/statuses": statuses,
+        },
+    )
+    assert hub_refusal(client, LOGIN, raw) is None
+    assert device_refusal(client, LOGIN) is None
 
 
 @pytest.mark.parametrize("raw", DEFINITIONS)

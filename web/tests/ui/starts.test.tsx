@@ -23,6 +23,7 @@ import { SessionsTab } from '../../src/ui/task-tabs/sessions/SessionsTab';
 import { T0 } from '../core/log/world';
 import { FakeClient, sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
+import { closeSessionSheet, sessionSheet } from './session-sheet';
 
 const T1 = '0190f000-0000-7000-8000-000000000101';
 const T2 = '0190f000-0000-7000-8000-000000000102';
@@ -201,6 +202,13 @@ function otherBrowser(t: TaskWorld, hub: Hub): { store: Store; context: TaskWorl
 }
 
 const nodes = () => screen.getAllByTestId('starts.node');
+/** Opens every closed disclosure (what a session started starts closed, as the prototype), then the rows. */
+function opened(): HTMLElement[] {
+  for (let toggle = closedToggle(); toggle !== undefined; toggle = closedToggle()) fireEvent.click(toggle);
+  return nodes();
+}
+const closedToggle = () =>
+  screen.queryAllByTestId('starts.toggle').find((toggle) => toggle.getAttribute('aria-expanded') === 'false');
 const keyOf = (element: HTMLElement) => [element.dataset.key, Number(element.dataset.depth)];
 const starts = (client: FakeClient, t: TaskWorld) => client.of(`GET /v1/orgs/${t.org}/session-starts`);
 
@@ -208,8 +216,8 @@ describe('who started whom', () => {
   it('shows the whole tree from one request with its header', async () => {
     const { t } = await setup();
     mount(t);
-    await waitFor(() => expect(nodes().length).toBeGreaterThan(0));
-    expect(nodes().map(keyOf)).toEqual([
+    await waitFor(() => expect(opened().length).toBeGreaterThan(0));
+    expect(opened().map(keyOf)).toEqual([
       [`user:${t.me.id}`, 0],
       [sid(1), 1],
       [sid(2), 2],
@@ -232,21 +240,34 @@ describe('who started whom', () => {
       [FABLE, '2', 'Fable 5.22'],
       ['', '1', 'Model unknown1'],
     ]);
-    // a node: its short ID, the model in colour and name, its start time and what it started
+    // a node: no ID in the row (the design keeps IDs in the menu and on hover), the model, its start time relative to
+    // now with the exact time as its title, and what it started in the design's words
     const main = screen.getAllByTestId('starts.session').find((item) => item.dataset.session === sid(1))!;
-    expect(within(main).getByText('0190f000-0000')).toBeTruthy();
+    expect(main.textContent).not.toContain('0190f000');
     const badge = within(main).getByTestId('starts.model');
     expect(badge.textContent).toBe('Fable 5.2');
     expect(badge.className).toContain(FAMILY.fable.badge);
     expect(main.className).toContain(FAMILY.fable.edge);
-    expect(within(main).getByTestId('starts.time').textContent).toMatch(/^\d\d:00:01\.000$/);
+    const time = within(main).getByTestId('starts.time');
+    expect(time.textContent).not.toMatch(/^\d\d:00$/);
+    expect(time.getAttribute('title')).toMatch(/\d\d:00/);
     expect(within(main).getByTestId('starts.started').dataset.count).toBe('2');
+    expect(within(main).getByTestId('starts.started').textContent).toBe('2 subagents');
     expect(within(main).getByTestId('starts.task').textContent).toBe('Review the login flow');
     const titles = screen.getAllByTestId('starts.task').map((item) => item.textContent);
     expect(titles).toEqual(['Review the login flow', 'Task without a title', 'Task #2']);
     expect(within(main).getByTestId('starts.task').getAttribute('href')).toBe(`/o/${t.org}/t/${T1}`);
-    expect(within(main).getByTestId('starts.link').getAttribute('href')).toBe(`/o/${t.org}/s/${sid(1)}`);
+    // the main session's page is an item of the row's menu
+    expect(within(main).queryByTestId('starts.link')).toBeNull();
+    const mainNode = screen.getAllByTestId('starts.node').find((item) => item.dataset.key === sid(1))!;
+    fireEvent.click(within(mainNode).getByTestId('starts.row.more'));
+    expect(within(mainNode).getByTestId('starts.link').textContent).toBe('Open the session');
+    fireEvent.click(within(mainNode).getByTestId('starts.row.more'));
     const leaf = screen.getAllByTestId('starts.session').find((item) => item.dataset.session === sid(4))!;
+    // a subagent: "Subagent", a link to its session page, the ID only on hover
+    expect(within(leaf).getByTestId('starts.link').textContent).toBe('Subagent');
+    expect(within(leaf).getByTestId('starts.link').getAttribute('href')).toBe(`/o/${t.org}/s/${sid(4)}`);
+    expect(within(leaf).getByTestId('starts.link').getAttribute('title')).toBe(sid(4));
     expect(within(leaf).queryByTestId('starts.started')).toBeNull();
     expect(within(leaf).queryByTestId('starts.pin')).toBeNull();
     expect(
@@ -262,7 +283,8 @@ describe('who started whom', () => {
     // named the way people and agents are named everywhere (`personName`): never by a piece of the ID, which stays in
     // the tooltip
     const agent = screen.getAllByTestId('starts.origin')[1]!;
-    expect(agent.textContent).toContain('Created by Name not known yet');
+    expect(agent.textContent).toContain('Name not known yet');
+    expect(agent.textContent).not.toContain('Created by');
     expect(agent.textContent).not.toContain('0190f000');
     expect(within(agent).getByTestId('starts.origin.name').dataset.id).toBe(AGENT);
     expect(screen.queryByTestId('starts.more')).toBeNull();
@@ -272,28 +294,53 @@ describe('who started whom', () => {
   it('stores a pin at the hub: the task moves to the top, also in another browser of the person', async () => {
     const { t, hub } = await setup();
     const first = mount(t);
-    await waitFor(() => expect(screen.getAllByTestId('starts.pin')).toHaveLength(3));
-    const pin = () =>
-      screen
-        .getAllByTestId('starts.pin')
-        .find((item) => item.closest('[data-session]')!.getAttribute('data-session') === sid(30))!;
-    expect(pin().getAttribute('aria-pressed')).toBe('false');
-    fireEvent.click(pin());
-    await waitFor(() => expect(pin().getAttribute('aria-pressed')).toBe('true'));
+    await waitFor(() => expect(opened().filter((row) => within(row).queryByTestId('starts.row.more'))).toHaveLength(3));
+    // the pin is the action of the row's menu; the row says whether its task is pinned
+    const row = () => screen.getAllByTestId('starts.node').find((item) => item.dataset.key === sid(30))!;
+    const pin = () => {
+      fireEvent.click(within(row()).getByTestId('starts.row.more'));
+      return within(row()).getByTestId('starts.pin');
+    };
+    expect(row().dataset.pinned).toBe('false');
+    expect(pin().textContent).toBe('Pin to the top');
+    fireEvent.click(within(row()).getByTestId('starts.pin'));
+    await waitFor(() => expect(row().dataset.pinned).toBe('true'));
     expect(hub.pins.has(T3)).toBe(true);
-    expect(nodes()[0]!.dataset.key).toBe(`agent:${AGENT}`);
+    expect(opened()[0]!.dataset.key).toBe(`agent:${AGENT}`);
     first.unmount();
     // another browser: its own store, the same person and hub
     const other = otherBrowser(t, hub);
     mount(t, '', other.store, other.context);
-    await waitFor(() => expect(screen.getAllByTestId('starts.pin')).toHaveLength(3));
-    expect(nodes()[0]!.dataset.key).toBe(`agent:${AGENT}`);
-    expect(pin().getAttribute('aria-pressed')).toBe('true');
+    await waitFor(() => expect(opened().filter((row) => within(row).queryByTestId('starts.row.more'))).toHaveLength(3));
+    expect(opened()[0]!.dataset.key).toBe(`agent:${AGENT}`);
+    expect(row().dataset.pinned).toBe('true');
     expect(pin().textContent).toBe('Remove the pin');
-    fireEvent.click(pin());
-    await waitFor(() => expect(pin().getAttribute('aria-pressed')).toBe('false'));
+    fireEvent.click(within(row()).getByTestId('starts.pin'));
+    await waitFor(() => expect(row().dataset.pinned).toBe('false'));
     expect(hub.pins.size).toBe(0);
     expect(other.client.of(`DELETE /v1/tasks/${T3}/pin`)).toHaveLength(1);
+  });
+
+  it("starts with the creators' cards open and what a session started closed, and flips both", async () => {
+    const { t } = await setup();
+    mount(t);
+    await waitFor(() => expect(nodes().length).toBeGreaterThan(0));
+    // the prototype: the tasks below their creator, their subagents closed
+    expect(nodes().map((item) => item.dataset.key)).toEqual([`user:${t.me.id}`, sid(1), `agent:${AGENT}`, sid(30)]);
+    const toggle = within(nodes()[1]!).getByTestId('starts.toggle');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(toggle);
+    expect(nodes().map((item) => item.dataset.key)).toEqual([
+      `user:${t.me.id}`,
+      sid(1),
+      sid(2),
+      sid(5),
+      `agent:${AGENT}`,
+      sid(30),
+    ]);
+    // a creator's card closes as a whole
+    fireEvent.click(within(nodes()[0]!).getByTestId('starts.toggle'));
+    expect(nodes().map((item) => item.dataset.key)).toEqual([`user:${t.me.id}`, `agent:${AGENT}`, sid(30)]);
   });
 
   it('says when a pin could not be stored', async () => {
@@ -302,8 +349,9 @@ describe('who started whom', () => {
       throw new HubError('forbidden', 403);
     });
     mount(t);
-    await waitFor(() => expect(screen.getAllByTestId('starts.pin')).toHaveLength(3));
-    fireEvent.click(screen.getAllByTestId('starts.pin')[0]!);
+    await waitFor(() => expect(opened().filter((row) => within(row).queryByTestId('starts.row.more'))).toHaveLength(3));
+    fireEvent.click(screen.getAllByTestId('starts.row.more')[0]!);
+    fireEvent.click(screen.getByTestId('starts.pin'));
     await waitFor(() => expect(screen.getByTestId('starts.pin.error')).toBeTruthy());
     expect(starts(t.client, t)).toHaveLength(1);
   });
@@ -311,7 +359,7 @@ describe('who started whom', () => {
   it('updates live by one new read of the hub: a session of a listed task, a new task, a changed model', async () => {
     const { t, hub } = await setup();
     mount(t);
-    await waitFor(() => expect(nodes()).toHaveLength(9));
+    await waitFor(() => expect(opened()).toHaveLength(9));
     const row = (n: number, task: string, parent: number | null, extra: Partial<SessionRow> = {}) =>
       sessionRow(t, {
         session_id: sid(n),
@@ -327,10 +375,10 @@ describe('who started whom', () => {
     hub.sessions.push(node(240, T1, 4, FABLE));
     t.clock.now += RELOAD_MS;
     act(() => putSession(t.store, row(240, T1, 4), [], t.clock.now));
-    expect(nodes().map((item) => item.dataset.key)).not.toContain(sid(240));
+    expect(opened().map((item) => item.dataset.key)).not.toContain(sid(240));
     expect(screen.getByTestId('starts.as-of').textContent).toMatch(/· 7 sessions$/);
     await waitFor(() => expect(starts(t.client, t)).toHaveLength(2), { timeout: 4000 });
-    await waitFor(() => expect(nodes().map(keyOf)).toContainEqual([sid(240), 5]));
+    await waitFor(() => expect(opened().map(keyOf)).toContainEqual([sid(240), 5]));
     expect(screen.getByText('Level 5')).toBeTruthy();
     expect(screen.getByTestId('starts.as-of').textContent).toMatch(/· 8 sessions$/);
     // a session of a task the read did not list (created after it): one new read brings the task
@@ -340,8 +388,8 @@ describe('who started whom', () => {
     t.clock.now += RELOAD_MS;
     act(() => putSession(t.store, row(250, T4, null), [], t.clock.now));
     await waitFor(() => expect(starts(t.client, t)).toHaveLength(3), { timeout: 4000 });
-    await waitFor(() => expect(nodes().map((item) => item.dataset.key)).toContain(sid(250)));
-    expect(nodes().map((item) => item.dataset.key)).toContain('unknown');
+    await waitFor(() => expect(opened().map((item) => item.dataset.key)).toContain(sid(250)));
+    expect(opened().map((item) => item.dataset.key)).toContain('unknown');
     expect(screen.getAllByTestId('starts.origin').at(-1)!.textContent).toContain('Creator not recorded');
   });
 
@@ -350,7 +398,7 @@ describe('who started whom', () => {
     hub.cut = true;
     hub.uncounted = 3;
     mount(t);
-    await waitFor(() => expect(nodes()).toHaveLength(9));
+    await waitFor(() => expect(opened()).toHaveLength(9));
     // 9 nodes, 7 sessions listed, the hub counts 10: the page shows the hub's figure, never a count of its nodes
     expect(screen.getByTestId('starts.as-of').textContent).toMatch(/· 10 sessions$/);
   });
@@ -358,7 +406,7 @@ describe('who started whom', () => {
   it('reads again for new tasks at most once per window of the monitoring overview', async () => {
     const { t } = await setup();
     mount(t);
-    await waitFor(() => expect(nodes()).toHaveLength(9));
+    await waitFor(() => expect(opened()).toHaveLength(9));
     const unlisted = (n: number, task: string) =>
       sessionRow(t, { session_id: sid(n), task_id: task, created_at: at(n) }) as unknown as SessionRow;
     // the window has passed since the first read; the session below is in the store when the next read is sent: once
@@ -375,7 +423,7 @@ describe('who started whom', () => {
   it('asks again after a read that failed or that a new task outran', async () => {
     const { t, hub } = await setup();
     mount(t);
-    await waitFor(() => expect(nodes()).toHaveLength(9));
+    await waitFor(() => expect(opened()).toHaveLength(9));
     // a window passes per read; the sessions below are of tasks no answer lists (beyond the hub's limit, say)
     hub.tick = RELOAD_MS;
     hub.failNext = new HubError('unavailable', 503);
@@ -406,8 +454,8 @@ describe('who started whom', () => {
     const { t, hub } = await setup();
     hub.tasks = hub.tasks.filter((item) => item.task.task_id === T2);
     mount(t);
-    await waitFor(() => expect(nodes().length).toBeGreaterThan(0));
-    expect(nodes().map(keyOf)).toEqual([
+    await waitFor(() => expect(opened().length).toBeGreaterThan(0));
+    expect(opened().map(keyOf)).toEqual([
       [`session:${sid(30)}`, 0],
       [sid(20), 1],
     ]);
@@ -424,8 +472,8 @@ describe('who started whom', () => {
       { task: taskRow(t, { task_id: T2 }), creator: { kind: 'user', id: t.me.id, session: node(30, T3, null) } },
     ];
     mount(t);
-    await waitFor(() => expect(nodes().length).toBeGreaterThan(0));
-    expect(nodes().map(keyOf)).toEqual([
+    await waitFor(() => expect(opened().length).toBeGreaterThan(0));
+    expect(opened().map(keyOf)).toEqual([
       [`session:${sid(30)}`, 0],
       [sid(20), 1],
     ]);
@@ -452,18 +500,60 @@ describe('who started whom', () => {
     ];
     hub.sessions = [node(1, T1, null), node(20, T2, null, FABLE)];
     mount(t);
-    await waitFor(() => expect(nodes()).toHaveLength(3));
+    await waitFor(() => expect(opened()).toHaveLength(3));
     const top = screen.getByTestId('starts.origin');
     expect(top.dataset.origin).toBe('session');
     expect(top.textContent).toContain('Orchestrator');
     expect(within(top).getByTestId('starts.model').textContent).toBe('Fable 5.2');
     expect(top.className).toContain(FAMILY.fable.edge);
     expect(within(top).getByTestId('starts.started').dataset.count).toBe('1');
-    expect(nodes().map(keyOf)).toEqual([
+    expect(opened().map(keyOf)).toEqual([
       [`session:${sid(20)}`, 0],
       [sid(1), 1],
       [sid(20), 2],
     ]);
+  });
+
+  it('says how many tasks or subagents a row started only when the read is complete (rule E-58)', async () => {
+    const { t, hub } = await setup();
+    const started = () => screen.queryAllByTestId('starts.started');
+    const counts = () =>
+      opened().map((row) => [
+        row.dataset.key,
+        row.querySelector('[data-testid="starts.started"]')?.textContent ?? null,
+      ]);
+    // a complete read: the creator's card says how many tasks it started, a session how many subagents
+    mount(t);
+    await waitFor(() => expect(opened()).toHaveLength(9));
+    expect(counts()).toEqual([
+      [`user:${t.me.id}`, 'started 1 task'],
+      [sid(1), '2 subagents'],
+      [sid(2), '1 subagent'],
+      [sid(3), '1 subagent'],
+      [sid(4), null],
+      [sid(5), null],
+      [`agent:${AGENT}`, 'started 1 task'],
+      [sid(30), '1 subagent'],
+      [sid(20), null],
+    ]);
+    // the hub left tasks out: the children of a row may be missing, so no row names a figure
+    hub.more = 12;
+    fireEvent.click(screen.getByTestId('starts.reload'));
+    await waitFor(() => expect(screen.getByTestId('starts.more')).toBeTruthy());
+    expect(opened()).toHaveLength(9);
+    expect(started()).toEqual([]);
+    // the hub cut the sessions: the same
+    hub.more = 0;
+    hub.cut = true;
+    fireEvent.click(screen.getByTestId('starts.reload'));
+    await waitFor(() => expect(screen.queryByTestId('starts.more')).toBeNull());
+    expect(screen.getByTestId('starts.cut')).toBeTruthy();
+    expect(started()).toEqual([]);
+    // complete again: the figures are back
+    hub.cut = false;
+    fireEvent.click(screen.getByTestId('starts.reload'));
+    await waitFor(() => expect(screen.queryByTestId('starts.cut')).toBeNull());
+    expect(counts()[1]).toEqual([sid(1), '2 subagents']);
   });
 
   it('names the limits of a cut answer and an empty one', async () => {
@@ -486,11 +576,11 @@ describe('who started whom', () => {
     expect(screen.queryByTestId('starts.loading')).toBeNull();
     hub.failure = null;
     fireEvent.click(screen.getByTestId('starts.reload'));
-    await waitFor(() => expect(nodes()).toHaveLength(9));
+    await waitFor(() => expect(opened()).toHaveLength(9));
     hub.failure = new HubError('forbidden', 403);
     fireEvent.click(screen.getByTestId('starts.reload'));
     await waitFor(() => expect(screen.getByTestId('starts.error').dataset.code).toBe('forbidden'));
-    expect(nodes()).toHaveLength(9);
+    expect(opened()).toHaveLength(9);
   });
 
   it('shows the loading state until the answer arrives', async () => {
@@ -536,10 +626,17 @@ describe('the tab "Sessions" of a task', () => {
     expect(screen.getByTestId('sessions.starts').textContent).toBe('Who started whom in the organization');
     const started = screen.getAllByTestId('sessions.started');
     expect(started.map((item) => item.dataset.count)).toEqual(['2', '0', '0']);
-    expect(started[0]!.textContent).toMatch(/^started \d\d:00:01\.000, started 2$/);
+    // the start as the kit's relative time with the exact time on demand, never milliseconds
+    expect(within(started[0]!).getByTestId('sessions.started.time.toggle')).toHaveAttribute(
+      'title',
+      expect.not.stringMatching(/\.\d{3}/),
+    );
     // a malformed time sorts first among the children (`core/sessions/tree.ts`) and is shown as received
-    expect(started[1]!.textContent).toBe('started not a time');
-    expect(started[2]!.textContent).toMatch(/^started \d\d:00:02\.000$/);
+    expect(started[1]!.textContent).toBe('not a time');
+    expect(within(started[2]!).getByTestId('sessions.started.time')).toBeInTheDocument();
+    // how many subagents a session started: the row's sheet
+    const sheet = sessionSheet(screen.getAllByTestId('sessions.node')[0]!);
+    expect(within(sheet).getByTestId('sessions.started-count')).toHaveTextContent('Started 2 subagents');
   });
 
   it('says on a stopped session whether its device failed', async () => {
@@ -565,12 +662,14 @@ describe('the tab "Sessions" of a task', () => {
         </MemoryRouter>,
       ),
     );
-    const links = screen.getAllByTestId('sessions.link');
-    expect(links).toHaveLength(3);
-    expect(links.map((link) => within(link).queryByTestId('sessions.device-failed') !== null)).toEqual([
-      false,
-      true,
-      false,
-    ]);
+    const nodes = screen.getAllByTestId('sessions.node');
+    expect(nodes).toHaveLength(3);
+    // the row's sheet says it
+    const failed = nodes.map((node) => {
+      const said = within(sessionSheet(node)).queryByTestId('sessions.device-failed') !== null;
+      closeSessionSheet();
+      return said;
+    });
+    expect(failed).toEqual([false, true, false]);
   });
 });

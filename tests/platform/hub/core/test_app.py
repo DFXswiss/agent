@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import gc
 import time
 from collections.abc import Iterator
@@ -19,9 +20,13 @@ from starlette.websockets import WebSocketDisconnect
 from agent_core.signing import b64url_encode, format_time, request_text, sha256_hex
 from agent_hub.app import collect_routes, create_app
 from agent_hub.config import HubConfig
+from agent_hub.db.pool import GENERAL_POOL_MAX, HubPool
+from agent_hub.features import MERGE_EXECUTOR, Switches
 from agent_hub.http.context import CurrentPrincipal
 from agent_hub.http.routing import HubRouter
 from agent_hub.jobs import Job
+from agent_hub.mergepolicy import engine as merge_engine
+from agent_hub.merging import policy as merging_policy
 from agent_hub.registry import RegistryError
 from tests.platform.hub.conftest import FixedClock, HubHarness, SigningKey, start_hub
 
@@ -98,11 +103,39 @@ def test_lifespan_opens_and_closes_its_own_pool(hub_config: HubConfig, clock: Fi
     with TestClient(app, base_url=hub_config.public.origin) as client:
         assert client.get("/v1/health").status_code == 200
         pool = app.state.hub.pool
+        # ADR-1191: the served hub lends every borrower but the device calls a pool of its own (`db.pool.HubPool`)
+        general = pool.general
+        assert isinstance(general, HubPool)
+        assert general.max_size == GENERAL_POOL_MAX
+        assert not general.closed
         deadline = time.monotonic() + 30
         while not ran and time.monotonic() < deadline:
             time.sleep(0.01)
     assert ran == ["ran"]
     assert pool.closed
+    assert general.closed
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_the_lifespan_installs_the_merge_assessment_while_the_executor_runs(
+    hub_config: HubConfig, clock: FixedClock, hub_pool: ConnectionPool[psycopg.Connection[Any]], on: bool
+) -> None:
+    """ADR-1688: a hub that runs its jobs with the switch `merge_executor` on puts the merge assessment in place as the
+    executor's assessor and restores the fail-closed one at its stop; off, or without jobs, it stays fail-closed."""
+    switches = hub_config.features if on else Switches(hub_config.features.environment)
+    config = dataclasses.replace(hub_config, features=switches)
+    assert on is switches.enabled(MERGE_EXECUTOR)
+    merging_policy.configure()
+    try:
+        for run_jobs in (True, False):
+            app = create_app(config, pool=hub_pool, clock=clock, jobs=[], run_jobs=run_jobs)
+            with TestClient(app, base_url=config.public.origin):
+                installed = isinstance(merging_policy.current(), merge_engine.HubAssessor)
+                assert installed is (on and run_jobs)
+                assert isinstance(merging_policy.writer(), merging_policy.Unconfigured)
+            assert isinstance(merging_policy.current(), merging_policy.Unassessed)
+    finally:
+        merging_policy.configure()
 
 
 def test_a_failing_at_start_job_stops_the_start_and_closes_the_own_pool(

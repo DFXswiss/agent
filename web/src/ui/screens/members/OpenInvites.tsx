@@ -1,98 +1,138 @@
-// The open invitations of an organization (06-web.md section 7.3): the device invitations in "Add org device" (the
-// member screen shows the user invitations with their status, `InviteSection`). The hub's list is checked against the verified log (`openInvites`), newest
-// first; open ones can be revoked. The rows are a `WindowedList` (ADR-086 section 1) over the hub's list read page by
-// page ("Load more", `usePagedList`); a capped answer of an old hub says so.
+// The open device invitations of an organization (06-web.md section 7.3) on the device page, as the design's card
+// table: the workgroups each invitation gives the device, when it expires, and "Revoke" in the row menu (the member
+// page shows the user invitations with their status, `InviteSection`). The hub's list is checked against the verified
+// log (`openInvites`), newest first. The rows are windowed (ADR-086 section 1, `useRowWindow`) over the hub's list read
+// page by page ("Load more", `usePagedList`); a capped answer of an old hub says so.
+import { TimeLabel } from '../../calm/TimeLabel';
 import '../../../core/i18n/lazy/devices';
 import '../../../core/i18n/lazy/members';
 import { useCallback, useMemo, useState } from 'react';
-import { formatEventTime, localTimeZone } from '../../../core/i18n';
 import type { ListPaging } from '../../../core/lists/window';
 import { actionErrorCode } from '../../../core/org/batch';
 import { type InviteRow, type OpenInvite, openInvites, revokeInvite } from '../../../core/org/invites';
-import { useNow } from '../../countdown/useNow';
+import { Card } from '../../calm/Card';
+import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
+import { RowMenu } from '../../calm/RowMenu';
+import { useTableSort } from '../../calm/useTableSort';
 import { useI18n } from '../../i18n';
-import { WindowedList } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
-import { BUTTON } from './ActionDialog';
-import { MAX_ROWS, PAGE, sameValue } from './lists';
+import { useRowWindow } from './lists';
 import { PagedNotes } from './PagedNotes';
 import { usePagedList } from './usePagedList';
+import { WindowMoves } from './WindowMoves';
 
 type Prefix = 'members.invites' | 'devices.invites';
 
 const NO_ROWS: readonly OpenInvite[] = [];
 
-interface InviteEntry {
-  readonly row: InviteRow;
-  readonly prefix: Prefix;
-  readonly busy: boolean;
-  readonly onRevoke: (id: string) => void;
-}
+const inviteKey = (row: InviteRow) => row.invite_id;
 
-function InviteRowView({ item }: { readonly item: InviteEntry }) {
-  const { row, prefix } = item;
-  const { t, locale } = useI18n();
-  const now = useNow(false);
-  const time = formatEventTime(Date.parse(row.expires_at), { locale, timeZone: localTimeZone(), now });
-  return (
-    <>
-      <span>{t(`${prefix}.expires`, { time })}</span>
-      <button
-        type="button"
-        className={BUTTON}
-        disabled={item.busy}
-        onClick={() => item.onRevoke(row.invite_id)}
-        data-testid={`${prefix}.revoke`}
-      >
-        {t(`${prefix}.revoke`)}
-      </button>
-    </>
-  );
-}
-
-const inviteKey = (entry: InviteEntry) => entry.row.invite_id;
-const inviteAttributes = (entry: InviteEntry) => ({ 'data-testid': `${entry.prefix}.item` });
-
-/** The rows of open invitations. */
+/** The rows of open invitations as a card table (without the card: its caller's). */
 export function InviteList(props: {
   readonly prefix: Prefix;
   readonly rows: readonly InviteRow[];
   readonly busy: boolean;
   readonly onRevoke: (id: string) => void;
   readonly paging?: ListPaging;
+  /** What an invitation gives (its workgroups); absent: "Invitation". */
+  readonly label?: (row: InviteRow) => string;
 }) {
-  const { prefix, rows, busy, onRevoke, paging } = props;
-  const entries = useMemo(
-    () => rows.map((row): InviteEntry => ({ row, prefix, busy, onRevoke })),
-    [rows, prefix, busy, onRevoke],
+  const { prefix, rows, busy, onRevoke, paging, label } = props;
+  const { t, locale } = useI18n();
+  const columns = useMemo(
+    (): readonly Column<InviteRow>[] => [
+      {
+        id: 'invitation',
+        header: t('members.invites.column.invitation'),
+        kind: 'title',
+        sortable: true,
+        sortValue: (row) => label?.(row) ?? '',
+        cell: (row) => (
+          <span data-testid={`${prefix}.label`}>{label?.(row) ?? t('members.invites.column.invitation')}</span>
+        ),
+      },
+      {
+        id: 'expires',
+        header: t('members.invites.column.expires'),
+        kind: 'time',
+        sortable: true,
+        numeric: true,
+        sortValue: (row) => Date.parse(row.expires_at),
+        cell: (row) => (
+          // the kit's relative time ("in 2 d"), the exact one on demand
+          <TimeLabel at={Date.parse(row.expires_at)} variant="until" testId={`${prefix}.expires`} />
+        ),
+      },
+      {
+        id: 'menu',
+        header: t('members.column.actions'),
+        kind: 'menu',
+        cell: (row) => (
+          <RowMenu
+            name={label?.(row) ?? t('members.invites.column.invitation')}
+            items={[
+              {
+                id: 'revoke',
+                label: t(`${prefix}.revoke`),
+                onSelect: () => onRevoke(row.invite_id),
+                disabled: busy,
+                danger: true,
+                testId: `${prefix}.revoke`,
+              },
+            ]}
+            testId={`${prefix}.menu`}
+          />
+        ),
+      },
+    ],
+    [t, prefix, label, busy, onRevoke],
   );
+  const sorted = useTableSort(columns, rows, { locale });
+  const window = useRowWindow(sorted.rows);
   return (
-    <WindowedList
-      listId={prefix}
-      items={entries}
-      getKey={inviteKey}
-      Row={InviteRowView}
-      same={sameValue}
-      newest="start"
-      page={PAGE}
-      maxRows={MAX_ROWS}
-      testId={`${prefix}.rows`}
-      className="flex flex-col gap-2"
-      rowClassName="flex flex-wrap items-center gap-3"
-      rowAttributes={inviteAttributes}
-      rowHeight="sm"
-      {...(paging !== undefined && { hasMore: paging.hasMore, loading: paging.loading, onLoadMore: paging.loadMore })}
-    />
+    <>
+      {rows.length > 0 && (
+        <ResponsiveTable
+          label={t(`${prefix}.title`)}
+          columns={columns}
+          rows={window.rows}
+          limit={window.rows.length}
+          getKey={inviteKey}
+          sort={sorted.sort}
+          onSort={sorted.onSort}
+          rowAttributes={() => ({ 'data-testid': `${prefix}.item` })}
+          listId={prefix}
+          testId={`${prefix}.rows`}
+        />
+      )}
+      <div className="px-4 empty:hidden [&:not(:empty)]:pb-4">
+        <WindowMoves
+          window={window}
+          above={`${prefix}.above`}
+          below={`${prefix}.more`}
+          {...(paging !== undefined && { paging })}
+          testId={`${prefix}.rows`}
+        />
+      </div>
+    </>
   );
 }
 
 const openKey = (row: OpenInvite) => row.invite_id;
 
 /**
- * The open device invitations, page by page (`usePagedList`): the loaded range is read again whenever `version`
- * changes and after a revocation.
+ * The open device invitations, page by page (`usePagedList`), in their card: the loaded range is read again whenever
+ * `version` changes and after a revocation.
  */
-export function OpenInvites({ org, version }: { readonly org: string; readonly version: string | number }) {
+export function OpenInvites({
+  org,
+  version,
+  label,
+}: {
+  readonly org: string;
+  readonly version: string | number;
+  readonly label?: (row: InviteRow) => string;
+}) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
   const prefix: Prefix = 'devices.invites';
@@ -117,20 +157,27 @@ export function OpenInvites({ org, version }: { readonly org: string; readonly v
   const code = failed ?? list.code;
   const rows = list.rows ?? NO_ROWS;
   return (
-    <section className="flex flex-col gap-2" data-testid={prefix}>
-      <h2 className="font-semibold">{t(`${prefix}.title`)}</h2>
+    // no number beside the card's title: the invitations are read in pages (rule E-58)
+    <Card title={t(`${prefix}.title`)} testId={prefix}>
       {code !== null && (
-        <p role="alert" className="text-red-800" data-testid={`${prefix}.error`} data-code={code}>
+        <p role="alert" className="px-4 pb-2 text-sm text-red-800" data-testid={`${prefix}.error`} data-code={code}>
           {error(code).title}
         </p>
       )}
       {list.rows !== null && rows.length === 0 && !list.more && (
-        <p className="text-gray-600" data-testid={`${prefix}.empty`}>
+        <p className="px-4 pb-4 text-sm text-gray-600" data-testid={`${prefix}.empty`}>
           {t(`${prefix}.empty`)}
         </p>
       )}
       <PagedNotes list={list} note={`${prefix}.truncated`} testId={prefix} />
-      <InviteList prefix={prefix} rows={rows} busy={revoking} onRevoke={revoke} paging={list.paging} />
-    </section>
+      <InviteList
+        prefix={prefix}
+        rows={rows}
+        busy={revoking}
+        onRevoke={revoke}
+        paging={list.paging}
+        {...(label !== undefined && { label })}
+      />
+    </Card>
   );
 }

@@ -1,0 +1,7 @@
+{
+  "event": "written",
+  "origin": "api",
+  "state": "queued",
+  "reason": null,
+  "attempts": 0
+}

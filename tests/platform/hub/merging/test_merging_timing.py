@@ -1,0 +1,378 @@
+"""U-HUB-merging (timing, ADR-1660, ADR-1191): every route of merge grants, merge requests and the merge freeze answers
+each call within 100 ms in the hub's process, on a real PostgreSQL, over the core pull requests' own timing volume
+(`tests/platform/hub/pulls/routes/test_pulls_read_timing.py`: 50 repositories with 1,000 pull requests each, about
+303,000 task links) plus 1,000 pull requests of `dfxswiss/agent` linked to the measured task, 100,401 rows of
+`hub.merge_request` (98,000 ended ones of other workgroups, 1,901 ended and 500 live ones of the measured workgroup) and
+10,298 rows of `hub.merge_grant` (10,000 of other workgroups, 100 revoked and 198 open ones of the measured workgroup,
+two below `grants.MAX_OPEN` with the measured person's own grant); 500 live requests are the list's cap.
+
+Each call is measured as ADR-1191 section 2 says, by the auto-fix timing test's timer around the hub app's whole ASGI
+stack (`Timer`, `Bench`), every one of `CALLS` calls of each route below 100 ms (section 1); the 99th percentile and the
+median are printed only as an aid for reports. The writes are measured on a fresh state each call, prepared through the
+owner's connection outside the timer: a new request (the measured pull request's live request cancelled before), its
+repetition with the same key (unchanged), a cancel of a fresh queued request, the cancel of a fresh request that waits
+in its base's merge queue (marked) and the cancel of a cancelled one (unchanged), a new grant (the timed grant revoked
+before), the same open grant again, the revoke of a fresh grant and the revoke of a revoked one (unchanged), a freeze
+(thawed before) and the same freeze again (unchanged)."""
+
+from __future__ import annotations
+
+import itertools
+import time
+from collections.abc import Callable
+from datetime import timedelta
+from typing import Any
+from uuid import UUID
+
+import psycopg
+import pytest
+
+from agent_hub.automerge import store as automerge_store
+from agent_hub.crypto.ids import uuid7
+from agent_hub.http import limits
+from agent_hub.mergepolicy import engine as merge_engine
+from agent_hub.merging import executor
+from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, SEEDED_PULLS, Bench, Timer, figures, ok
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.contexts.support import Checkpoints
+from tests.platform.hub.contexts.test_pr_watch import scene
+from tests.platform.hub.pulls.routes.test_pulls_read_timing import SEED, V7
+from tests.platform.hub.quiet import quiet
+
+HEAD = "b" * 40
+VOLUME = f"""
+INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds)
+VALUES ({V7}, %(org)s, 'dfxswiss/agent', %(now)s, 'ok', 60);
+INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha, created_at,
+  updated_at, class, counted, merge_ready, release, read_at, written_by)
+SELECT {V7}, %(org)s, r.id, n, 'Invented change', 'dev-one', false, 'open', 'develop', 'feature', repeat('b', 40),
+  %(now)s, %(now)s, 'waiting', true, false, false, %(now)s, 'reconcile'
+  FROM hub.core_repo r, generate_series(1, 1000) n WHERE r.org_id = %(org)s AND r.full_name = 'dfxswiss/agent';
+INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)
+SELECT {V7}, %(org)s, r.id, n, %(task)s, 'title', %(now)s
+  FROM hub.core_repo r, generate_series(1, 1000) n WHERE r.org_id = %(org)s AND r.full_name = 'dfxswiss/agent';
+INSERT INTO hub.merge_grant (id, org_id, wg_id, person_id, repo, base, release, set_by, set_at)
+SELECT {V7}, {V7}, {V7}, {V7}, 'dfxswiss/app', 'develop', false, {V7}, %(now)s FROM generate_series(1, 10000) n;
+INSERT INTO hub.merge_grant (id, org_id, wg_id, person_id, repo, base, release, set_by, set_at, revoked_by, revoked_at)
+SELECT {V7}, %(org)s, %(wg)s, {V7}, 'dfxswiss/docs', 'develop', false, %(admin)s, %(now)s, %(admin)s, %(now)s
+  FROM generate_series(1, 100) n;
+INSERT INTO hub.merge_grant (id, org_id, wg_id, person_id, repo, base, release, set_by, set_at)
+SELECT {V7}, %(org)s, %(wg)s, {V7}, 'dfxswiss/docs', 'b-' || n, false, %(admin)s, %(now)s
+  FROM generate_series(1, 198) n;
+INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, origin, grant_id,
+  policy_version, idempotency_key, state, merge_sha, created_at, updated_at, ended_at)
+SELECT {V7}, {V7}, {V7}, 'dfxswiss/app', n, 'develop', repeat('a', 40), 'user', {V7}, 'api', {V7}, 'v1',
+  'other-key-' || n, 'merged', repeat('c', 40), %(now)s, %(now)s, %(now)s FROM generate_series(1, 98000) n;
+INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, origin, grant_id,
+  policy_version, idempotency_key, state, reason, created_at, updated_at, ended_at)
+SELECT {V7}, %(org)s, %(wg)s, 'dfxswiss/backend', n, 'develop', repeat('a', 40), 'user', %(admin)s, 'api', {V7}, 'v1',
+  'ended-key-' || n, 'refused', 'stale_head', %(now)s, %(now)s, %(now)s FROM generate_series(1, 1901) n;
+INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, origin, grant_id,
+  policy_version, idempotency_key, state, created_at, updated_at)
+SELECT {V7}, %(org)s, %(wg)s, 'dfxswiss/front-api', n, 'develop', repeat('a', 40), 'user', %(admin)s, 'api', {V7},
+  'v1', 'live-key-' || n, 'queued', %(now)s, %(now)s FROM generate_series(1, 500) n;
+ANALYZE hub.merge_request;
+ANALYZE hub.merge_grant;
+ANALYZE hub.core_pull;
+ANALYZE hub.core_pull_task
+"""
+SEEDED = (*SEEDED_PULLS, "hub.merge_request", "hub.merge_grant")
+"""The tables `prepare` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
+MEASURED, CANCELLED = 500, 501
+"""The pull request a new request names on every call, and the one whose fresh queued request each cancel ends."""
+
+
+def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch) -> Bench:
+    """Seed the volume, make the admin a merge manager, grant the admin and put the timer around the app (module
+    docstring)."""
+    for kind in limits.PER_MINUTE:  # the test measures the routes, not the rate limits of one client
+        monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
+    hub, scene_ = checkpoints.outbox.hub, checkpoints.scene
+    org, wg, now = str(scene_.org), str(scene_.wg), hub.clock()
+    for statement in SEED.split(";"):
+        if statement.strip():
+            params = {"org": org, "user": scene_.reader.id, "now": now} if "%(" in statement else None
+            owner.execute(statement, params)
+    task, _session = scene(checkpoints)
+    values = {"org": org, "wg": wg, "task": task, "admin": scene_.admin.id, "now": now}
+    for statement in VOLUME.split(";"):
+        owner.execute(statement, values if "%(" in statement else None)
+    admin, reader = scene_.admin.browser, scene_.reader.browser
+    grants_path = f"/v1/workgroups/{wg}/merge-grants"
+    requests_path = f"/v1/workgroups/{wg}/merge-requests"
+    freeze_path = f"/v1/orgs/{org}/merge-freeze"
+    # only a merge manager sets grants and freezes (owner decision of 2026-12-18): the admin is appointed first
+    ok(admin.post(f"/v1/orgs/{org}/merge-managers", json={"person_id": scene_.admin.id}))
+    own = ok(admin.post(grants_path, json={"person_id": scene_.admin.id, "repo": "DFXswiss/agent", "base": "develop"}))
+    timed = {"person_id": scene_.writer.id, "repo": "dfxswiss/app", "base": "develop"}
+    keys = (f"timed-key-{n}" for n in itertools.count())
+    repeated = {
+        "repo": "dfxswiss/agent",
+        "number": 499,
+        "base": "develop",
+        "head_sha": HEAD,
+        "idempotency_key": "same-key",
+    }
+    fresh: list[str] = []
+
+    def end_live(number: int) -> None:
+        owner.execute(
+            "UPDATE hub.merge_request SET state = 'cancelled', reason = 'cancelled', ended_at = %s, updated_at = %s"
+            " WHERE repo = 'dfxswiss/agent' AND number = %s AND state IN ('queued', 'running')",
+            (hub.clock(), hub.clock(), number),
+        )
+
+    def queue_one(enqueued: bool = False) -> None:
+        end_live(CANCELLED)
+        ident = uuid7()
+        at = hub.clock() if enqueued else None
+        owner.execute(
+            "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id,"
+            " origin, grant_id, idempotency_key, state, created_at, updated_at, enqueued_at, looked_at) VALUES (%s, %s,"
+            " %s, 'dfxswiss/agent', %s, 'develop', %s, 'user', %s, 'api', %s, %s, 'queued', %s, %s, %s, %s)",
+            (
+                ident,
+                org,
+                wg,
+                CANCELLED,
+                HEAD,
+                scene_.admin.id,
+                own["id"],
+                f"queued-{ident}",
+                hub.clock(),
+                hub.clock(),
+                at,
+                at,
+            ),
+        )
+        fresh.append(ident)
+
+    def revoke_timed() -> None:
+        owner.execute(
+            "UPDATE hub.merge_grant SET revoked_by = %s, revoked_at = %s WHERE wg_id = %s AND person_id = %s"
+            " AND revoked_at IS NULL",
+            (scene_.admin.id, hub.clock(), wg, scene_.writer.id),
+        )
+
+    def grant_one() -> None:
+        revoke_timed()
+        ident = uuid7()
+        owner.execute(
+            "INSERT INTO hub.merge_grant (id, org_id, wg_id, person_id, repo, base, release, set_by, set_at)"
+            " VALUES (%s, %s, %s, %s, 'dfxswiss/app', 'develop', false, %s, %s)",
+            (ident, org, wg, scene_.writer.id, scene_.admin.id, hub.clock()),
+        )
+        fresh.append(ident)
+
+    def thaw() -> None:
+        owner.execute(
+            "INSERT INTO hub.merge_freeze (org_id, frozen, set_by, set_at) VALUES (%s, false, %s, %s)"
+            " ON CONFLICT (org_id) DO UPDATE SET frozen = false",
+            (org, scene_.admin.id, hub.clock()),
+        )
+
+    def ticked(call: Callable[[], Any]) -> Callable[[], Any]:
+        """The call one second later on the hub's clock, so no two signed requests carry the same time."""
+
+        def run() -> Any:
+            hub.clock.advance(1)
+            return call()
+
+        return run
+
+    ok(admin.post(requests_path, json=repeated))  # the request the repetition answers unchanged
+    ended, revoked = uuid7(), uuid7()  # the cancelled request and the revoked grant their repetitions answer unchanged
+    owner.execute(
+        "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, origin,"
+        " grant_id, idempotency_key, state, reason, created_at, updated_at, ended_at) VALUES (%s, %s, %s,"
+        " 'dfxswiss/agent', 502, 'develop', %s, 'user', %s, 'api', %s, 'ended-repeat', 'cancelled', 'cancelled',"
+        " %s, %s, %s)",
+        (ended, org, wg, HEAD, scene_.admin.id, own["id"], now, now, now),
+    )
+    owner.execute(
+        "INSERT INTO hub.merge_grant (id, org_id, wg_id, person_id, repo, base, release, set_by, set_at, revoked_by,"
+        " revoked_at) VALUES (%s, %s, %s, %s, 'dfxswiss/docs', 'repeat', false, %s, %s, %s, %s)",
+        (revoked, org, wg, scene_.writer.id, scene_.admin.id, now, scene_.admin.id, now),
+    )
+    timer = Timer(hub.app.middleware_stack)
+    monkeypatch.setattr(hub.app, "middleware_stack", timer)
+    bench = Bench(checkpoints, timer, task=task)
+    bench.routes = {
+        "GET /v1/workgroups/{wg}/merge-requests": ticked(lambda: ok(reader.get(requests_path))),
+        "POST /v1/workgroups/{wg}/merge-requests (new)": ticked(
+            lambda: ok(
+                admin.post(
+                    requests_path,
+                    json={**repeated, "number": MEASURED, "idempotency_key": next(keys)},
+                )
+            )
+        ),
+        "POST /v1/workgroups/{wg}/merge-requests (repetition)": ticked(
+            lambda: ok(admin.post(requests_path, json=repeated))
+        ),
+        "POST /v1/workgroups/{wg}/merge-requests/{request}/cancel": ticked(
+            lambda: ok(admin.post(f"{requests_path}/{fresh[-1]}/cancel", json={}))
+        ),
+        "POST /v1/workgroups/{wg}/merge-requests/{request}/cancel (enqueued)": ticked(
+            lambda: ok(admin.post(f"{requests_path}/{fresh[-1]}/cancel", json={}))
+        ),
+        "POST /v1/workgroups/{wg}/merge-requests/{request}/cancel (repeated)": ticked(
+            lambda: ok(admin.post(f"{requests_path}/{ended}/cancel", json={}))
+        ),
+        "GET /v1/workgroups/{wg}/merge-grants": ticked(lambda: ok(reader.get(grants_path))),
+        "POST /v1/workgroups/{wg}/merge-grants (new)": ticked(lambda: ok(admin.post(grants_path, json=timed))),
+        "POST /v1/workgroups/{wg}/merge-grants (unchanged)": ticked(lambda: ok(admin.post(grants_path, json=timed))),
+        "POST /v1/workgroups/{wg}/merge-grants/{grant}/revoke": ticked(
+            lambda: ok(admin.post(f"{grants_path}/{fresh[-1]}/revoke", json={}))
+        ),
+        "POST /v1/workgroups/{wg}/merge-grants/{grant}/revoke (repeated)": ticked(
+            lambda: ok(admin.post(f"{grants_path}/{revoked}/revoke", json={}))
+        ),
+        "GET /v1/orgs/{org}/merge-freeze": ticked(lambda: ok(reader.get(freeze_path))),
+        "PUT /v1/orgs/{org}/merge-freeze": ticked(lambda: ok(admin.put(freeze_path, json={"frozen": True}))),
+        "PUT /v1/orgs/{org}/merge-freeze (unchanged)": ticked(  # after the freeze above: the same state again
+            lambda: ok(admin.put(freeze_path, json={"frozen": True}))
+        ),
+    }
+    bench.resets = {
+        "POST /v1/workgroups/{wg}/merge-requests (new)": lambda: end_live(MEASURED),
+        "POST /v1/workgroups/{wg}/merge-requests/{request}/cancel": queue_one,
+        "POST /v1/workgroups/{wg}/merge-requests/{request}/cancel (enqueued)": lambda: queue_one(enqueued=True),
+        "POST /v1/workgroups/{wg}/merge-grants (new)": revoke_timed,
+        "POST /v1/workgroups/{wg}/merge-grants/{grant}/revoke": grant_one,
+        "PUT /v1/orgs/{org}/merge-freeze": thaw,
+    }
+    return bench
+
+
+@pytest.mark.timing
+def test_every_route_of_merge_requests_stays_below_100_ms(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bench = prepare(checkpoints, owner, monkeypatch)
+    quiet(migrated_db, *SEEDED)
+    measured = {name: bench.measure(name) for name in bench.routes}
+    for name, durations in measured.items():
+        print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
+    over = {
+        name: [round(value * 1000, 1) for value in durations if value >= BOUND_SECONDS]
+        for name, durations in measured.items()
+    }
+    assert not any(over.values()), {name: found for name, found in over.items() if found}
+
+
+JOB_VOLUME = f"""
+INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, origin, grant_id,
+  policy_version, idempotency_key, state, reason, created_at, updated_at, enqueued_at, looked_at)
+SELECT {V7}, %(org)s, %(wg)s, 'dfxswiss/wallet-api', n, 'b-' || (n %% 50), repeat('a', 40), 'user', %(admin)s, 'api',
+  {V7}, 'v1', 'queue-key-' || n, 'queued', 'enqueued', %(now)s, %(now)s, %(now)s, %(now)s
+  FROM generate_series(1, 500) n;
+INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, origin, grant_id,
+  policy_version, idempotency_key, state, created_at, updated_at)
+VALUES (%(measured)s, %(org)s, %(wg)s, 'dfxswiss/agent', 500, 'develop', repeat('b', 40), 'user', %(admin)s, 'api',
+  %(measured)s, 'v1', 'measured-key', 'queued', %(now)s, %(now)s);
+INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,
+  source_read_at, merge_sha)
+SELECT p.repo_id, p.number, p.org_id, p.head_sha, p.base, '{{"open": true}}'::jsonb, true, %(now)s, %(now)s,
+  md5(p.number::text) || repeat('0', 8)
+  FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id WHERE r.org_id = %(org)s
+  AND r.full_name = 'dfxswiss/agent';
+INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, conclusion, github_id, read_at)
+SELECT {V7}, %(org)s, r.id, CASE WHEN n <= 60 THEN repeat('b', 40) ELSE md5(n::text) || repeat('0', 8) END,
+  'check_run', 'check-' || n, 'completed', 'success', n, %(now)s
+  FROM hub.core_repo r, generate_series(1, 20000) n WHERE r.org_id = %(org)s AND r.full_name = 'dfxswiss/agent';
+ANALYZE hub.merge_request;
+ANALYZE hub.core_pull_facts;
+ANALYZE hub.core_check
+"""
+"""The job's own volume on top of `VOLUME`: 500 requests waiting in 50 merge queues of `dfxswiss/wallet-api`, the
+request the assessor's read is measured on, the hub's facts of the 1,000 pull requests of `dfxswiss/agent` and 20,000
+check runs (60 of the measured head)."""
+MEASURED_REQUEST = "01a28a0c-0000-7000-8000-0000000005aa"
+JOB_CALLS = 50
+
+
+@pytest.mark.timing
+def test_every_statement_of_the_executors_job_stays_below_100_ms(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1191 section 6 for the job `merging.execute` (outside every request, held to the same bound): the expired
+    leases, the bases of a pass, the next request of a base under its lock and the assessor's read (ADR-1688); and the
+    statements auto-merge's hand-over adds to the device report `POST /v1/device/pr-watch` (ADR-1660 section 3): the
+    executor's request of an attempt, alone and for every link of a report, the two stops, the lock timeout's two
+    statements, the freeze and the live
+    requests on the report's pull requests, both once per report and organization (`Link.handed` is read with
+    the link's state, the repository and base of the link's pull request with its kept facts, no statement of their
+    own), each of `JOB_CALLS` calls below 100 ms on the volume of `VOLUME` and `JOB_VOLUME`."""
+    prepare(checkpoints, owner, monkeypatch)
+    hub, scene_ = checkpoints.outbox.hub, checkpoints.scene
+    values = {"org": str(scene_.org), "wg": str(scene_.wg), "admin": scene_.admin.id, "now": hub.clock()}
+    values["measured"] = MEASURED_REQUEST
+    for statement in JOB_VOLUME.split(";"):
+        owner.execute(statement, values if "%(" in statement else None)
+    quiet(migrated_db, *SEEDED, "hub.core_pull_facts", "hub.core_check")
+    now = hub.clock()
+    recheck = now - timedelta(seconds=executor.RECHECK_SECONDS)
+    org = UUID(str(scene_.org))
+    stop = {"wg": scene_.wg, "key": "auto-" + str(uuid7()), "now": now}
+    statements: dict[str, tuple[str, Any]] = {
+        "executor._EXPIRED": (executor._EXPIRED, {"now": now}),
+        "executor._BASES": (executor._BASES, {"limit": executor.BASES_PER_PASS, "recheck": recheck}),
+        "executor._OLDEST (queued)": (
+            executor._OLDEST,
+            {"org": org, "repo": "dfxswiss/front-api", "base": "develop", "recheck": recheck},
+        ),
+        "executor._OLDEST (merge queue)": (
+            executor._OLDEST,
+            {"org": org, "repo": "dfxswiss/wallet-api", "base": "b-7", "recheck": now},
+        ),
+        "mergepolicy.engine._ROW": (merge_engine._ROW, (MEASURED_REQUEST,)),
+        # the device report's read of auto-merge's hand-over (ADR-1660 section 3): the executor's request of an
+        # attempt by its key
+        "automerge.store._EXECUTED": (automerge_store._EXECUTED, (scene_.wg, "auto-" + str(uuid7()))),
+        # the same for every link of a report of `ITEMS_MAX` links at once (`prefetch`)
+        "automerge.store._EXECUTED_MANY": (
+            automerge_store._EXECUTED_MANY,
+            {
+                "wgs": [scene_.wg] * 100,
+                "epochs": [1] * 100,
+                "tags": [f"{index:02d}" + "M" * 41 for index in range(100)],
+            },
+        ),
+        # the report's stops of a handed attempt (`_stopped`) and the hand-over's lock timeout (`_hand_over`)
+        "automerge.store._STOP_QUEUED": (automerge_store._STOP_QUEUED, stop),
+        "automerge.store._STOP_LIVE": (automerge_store._STOP_LIVE, stop),
+        "automerge.store._hand_over (current_setting)": ("SELECT current_setting('lock_timeout')", None),
+        "automerge.store._hand_over (lock_timeout)": (
+            "SELECT set_config('lock_timeout', %s, true)",
+            (automerge_store.HAND_OVER_LOCK_TIMEOUT,),
+        ),
+        # once per report and organization: the freeze (`_frozen`) and the live requests on the report's pull requests
+        # (`_held`), here the 100 pull requests of a report of `ITEMS_MAX` links, 50 of them held
+        "automerge.store._frozen (merging.freeze.frozen)": (
+            "SELECT frozen FROM hub.merge_freeze WHERE org_id = %s",
+            (org,),
+        ),
+        "automerge.store._HELD": (
+            automerge_store._HELD,
+            (org, ["dfxswiss/wallet-api"] * 100, list(range(451, 551))),  # 451 to 500 held by `JOB_VOLUME`
+        ),
+    }
+    measured: dict[str, list[float]] = {}
+    with hub.pool.connection() as connection:
+        for name, (sql, params) in statements.items():
+            durations = []
+            for _ in range(JOB_CALLS):
+                with connection.transaction(force_rollback=True):
+                    started = time.perf_counter()
+                    connection.execute(sql, params).fetchall()
+                    durations.append(time.perf_counter() - started)
+            measured[name] = durations
+            print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
+    with hub.pool.connection() as connection:  # the measured read found the request it is measured on
+        assert connection.execute(merge_engine._ROW, (MEASURED_REQUEST,)).fetchone() is not None
+    over = {
+        name: [round(value * 1000, 1) for value in durations if value >= BOUND_SECONDS]
+        for name, durations in measured.items()
+    }
+    assert not any(over.values()), {name: found for name, found in over.items() if found}

@@ -47,6 +47,9 @@ export function SupportDialog({ change, people, onConfirm, onCancel }: SupportDi
         </>
       )}
       <div className="flex flex-wrap gap-2">
+        <button type="button" className={BUTTON} onClick={onCancel} data-testid="support.dialog.cancel">
+          {t('support.dialog.cancel')}
+        </button>
         <button
           type="button"
           className={revoke ? DANGER : PRIMARY}
@@ -54,9 +57,6 @@ export function SupportDialog({ change, people, onConfirm, onCancel }: SupportDi
           data-testid="support.dialog.confirm"
         >
           {t(`support.dialog.confirm.${change.kind}`)}
-        </button>
-        <button type="button" className={BUTTON} onClick={onCancel} data-testid="support.dialog.cancel">
-          {t('support.dialog.cancel')}
         </button>
       </div>
     </Dialog>

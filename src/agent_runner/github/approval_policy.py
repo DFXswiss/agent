@@ -12,6 +12,12 @@ rulesets' `integration_id`, read by the auto-merge facts of a repository whose g
 feature switch per environment (`environments`: `dev`, `stg`, `prd`, ADR-758); an environment whose switch is off runs
 no gate at all.
 
+**Real DFX repositories only in production** (owner rule of 2026-12-19, ADR-871 addendum): DEV and STG are
+development environments without any access to a real DFX repository. `parse` refuses a policy that switches `dev` or
+`stg` on while `repositories` names a repository of a real DFX owner (`REAL_OWNERS`, for example `DFXswiss/*`), so no
+policy edit can turn a non-production gate on against real repositories; `Policy.enabled` refuses it as well for a
+policy built without `parse`. Outside production the gate may only serve synthetic fixtures of other owners.
+
 A repository may only **narrow** its rule in its trusted default branch's `.github/agent-approval.json` (`override`):
 fewer bases, fewer heads, reviews where none were asked, a person's merge where the agent merged, the same Review 2
 model where the central rule names one, more required checks,
@@ -37,6 +43,11 @@ SCHEMA = "approval-policy/v1"
 PATH = Path(__file__).with_name("approval-policy.json")
 OVERRIDE_PATH = ".github/agent-approval.json"
 ENVIRONMENTS = ("dev", "stg", "prd")
+PRODUCTION = "prd"
+"""The one environment that may reach a real DFX repository (module docstring, "Real DFX repositories only in
+production")."""
+REAL_OWNERS = frozenset({"dfxswiss"})
+"""The GitHub owners (lower case) whose repositories are real DFX repositories: never served outside `PRODUCTION`."""
 RULE_KEYS = frozenset({"bases", "required_checks", "release_held_runs", "review2_waiver"})
 TOP_KEYS = frozenset({"schema", "check_name", "check_app_id", "environments", "repositories", "a38"}) | RULE_KEYS
 A38_KEYS = frozenset({"inline", "guard_removed", "accounts"})
@@ -136,8 +147,11 @@ class Policy:
         return named(self.a38_inline), named(self.a38_guard_removed)
 
     def enabled(self, environment: str | None) -> bool:
-        """The feature switch: on only for a known environment whose switch is true."""
-        return environment is not None and self.environments.get(environment) is True
+        """The feature switch: on only for a known environment whose switch is true, and outside `PRODUCTION` only
+        while the policy serves no real DFX repository (module docstring)."""
+        if environment is None or self.environments.get(environment) is not True:
+            return False
+        return environment == PRODUCTION or not real_repositories(self.repositories)
 
     def serves(self, repo: str) -> bool:
         """Whether the gate serves `owner/name` (an exact name or `owner/*`, compared in lower case)."""
@@ -155,6 +169,12 @@ def _object(value: Any, keys: frozenset[str], where: str, required: frozenset[st
     if missing:
         raise PolicyInvalid(f"{where} misses keys: {', '.join(sorted(missing))}")
     return value
+
+
+def real_repositories(patterns: tuple[str, ...]) -> tuple[str, ...]:
+    """The entries of `patterns` (`owner/name` or `owner/*`) that name a repository of a real DFX owner
+    (`REAL_OWNERS`, compared in lower case)."""
+    return tuple(pattern for pattern in patterns if pattern.split("/", 1)[0].lower() in REAL_OWNERS)
 
 
 def _bool(value: Any, where: str) -> bool:
@@ -237,6 +257,13 @@ def parse(data: Any) -> Policy:
     switches = _object(entry["environments"], frozenset(ENVIRONMENTS), "environments")
     environments = {name: _bool(switches[name], f"environments.{name}") for name in ENVIRONMENTS}
     repositories = _strings(entry["repositories"], PATTERN_RE, "repositories", empty=True)
+    real = real_repositories(repositories)
+    outside = [name for name in ENVIRONMENTS if name != PRODUCTION and environments[name]]
+    if real and outside:
+        raise PolicyInvalid(
+            f"environments.{outside[0]} must be false while repositories names a real DFX repository ({real[0]}):"
+            " only production reaches real DFX repositories"
+        )
     a38 = _object(entry["a38"], A38_KEYS, "a38")
     inline = _strings(a38["inline"], PATTERN_RE, "a38.inline", empty=True)
     removed = _strings(a38["guard_removed"], PATTERN_RE, "a38.guard_removed", empty=True)

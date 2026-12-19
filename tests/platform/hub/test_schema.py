@@ -1180,6 +1180,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("reason_detail", J),  # 20261215194512_auto_merge_read_reasons (ADR-1316 P5)
         ("head_sha", T),  # 20261215213012_core_pull_facts (ADR-1316 P5): the head of the hub's own facts
         ("class_reason", T),  # 20261216021500_auto_merge_class_reason
+        ("handed", U),  # 20261219082642_auto_merge_handed (ADR-1660 section 3)
     ],
     # the merge orders of a person (ADR-1433, migration 20261216200512_auto_merge_orders): ended, never deleted
     "auto_merge_order": [
@@ -1190,6 +1191,81 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("repo", T),
         ("base", T),
         ("until", TS),
+        ("set_by", U),
+        ("set_at", TS),
+        ("ended_by", U),
+        ("ended_at", TS),
+    ],
+    # merge grants, merge requests and the merge freeze (ADR-1660, migration 20261218170000_merge_requests)
+    "merge_grant": [
+        ("id", U),
+        ("org_id", U),
+        ("wg_id", U),
+        ("person_id", U),
+        ("repo", T),
+        ("base", T),
+        ("release", BOOL),
+        ("until", TS),
+        ("set_by", U),
+        ("set_at", TS),
+        ("revoked_by", U),
+        ("revoked_at", TS),
+    ],
+    "merge_request": [
+        ("id", U),
+        ("org_id", U),
+        ("wg_id", U),
+        ("repo", T),
+        ("number", INT),
+        ("base", T),
+        ("head_sha", T),
+        ("actor_kind", T),
+        ("actor_id", U),
+        ("origin", T),
+        ("grant_id", U),
+        ("order_id", U),
+        ("policy_version", T),
+        ("idempotency_key", T),
+        ("state", T),
+        ("reason", T),
+        ("cancel_requested", BOOL),
+        ("attempts", INT),
+        ("lease_until", TS),
+        ("merge_sha", T),
+        ("created_at", TS),
+        ("updated_at", TS),
+        ("ended_at", TS),
+        ("claim_id", U),
+        ("enqueued_at", TS),
+        ("looked_at", TS),
+    ],
+    "merge_freeze": [
+        ("org_id", U),
+        ("frozen", BOOL),
+        ("set_by", U),
+        ("set_at", TS),
+    ],
+    # the model access decisions a request or a device push leaves for just after its answer (ADR-1191 section 4,
+    # migration 20261218193348_access_pending)
+    "access_pending": [
+        ("occasion", T),
+        ("subject", T),
+        ("trigger", T),
+        ("user_id", U),
+        ("kind", T),
+        ("record_id", U),
+        ("removed", BOOL),
+        ("pos", BI),
+        ("requested_at", TS),
+        ("decided_at", TS),
+        ("attempts", INT),
+        ("retry_at", TS),
+    ],
+    # the merge managers of an organization (ADR-1660 amendment of 2026-12-18, migration 20261218190121_merge_managers)
+    "merge_manager": [
+        ("id", U),
+        ("org_id", U),
+        ("person_id", U),
         ("set_by", U),
         ("set_at", TS),
         ("ended_by", U),
@@ -1236,6 +1312,27 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("ordered_at", TS),
         ("delivered_at", TS),
         ("delivered_by", U),
+    ],
+    # the shadow of the hub's pull request orchestration (ADR-1661, migration 20261218175158_pr_flow_intent)
+    "core_pull_intent": [
+        ("id", U),
+        ("org_id", U),
+        ("repo_id", U),
+        ("number", INT),
+        ("head_sha", T),
+        ("kind", T),
+        ("key", T),
+        ("mode", T),
+        ("detail", J),
+        ("recorded_at", TS),
+    ],
+    # the runs of the recorded GitHub writes (ADR-1661 step 5, migration 20261218193540_core_pull_intent_run)
+    "core_pull_intent_run": [
+        ("id", U),
+        ("org_id", U),
+        ("key", T),
+        ("outcome", T),
+        ("ran_at", TS),
     ],
     "log_query": [
         ("operation_id", U),
@@ -2597,6 +2694,17 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("blocked_ms", BI),
         ("max_bucket", SI),
     ],
+    # ... and their slots, which concurrent reports add to (migration 20261219013056_ui_health_slot)
+    "ui_health_slot": [
+        ("day", "date"),
+        ("version", T),
+        ("view", T),
+        ("slot", SI),
+        ("reports", BI),
+        ("blocks", BI),
+        ("blocked_ms", BI),
+        ("max_bucket", SI),
+    ],
     # 2.9
     "audit": [
         ("seq", BI),
@@ -2740,6 +2848,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("sha256", T),
         ("at", TS),
         ("n", BI),
+        ("digest", T),  # 20261218133619_central_build_external
+        ("tag", T),
     ],
     "central_build_read": [
         ("id", BI),
@@ -2860,6 +2970,28 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("swept_started_at", TS),
         ("swept_seq", BI),
     ],
+    # the first rows of reads that wait for their place in the audit chain (ADR-063 section 3 amendment of 2026-12-18,
+    # migration 20261218173012_audit_read_wait)
+    "audit_read_wait": [
+        ("id", BI),
+        ("at", TS),
+        ("actor_id", U),
+        ("actor_kind", T),
+        ("action", T),
+        ("result", T),
+        ("org_id", U),
+        ("wg_id", U),
+        ("task_id", U),
+        ("session_id", U),
+        ("device_id", U),
+        ("target_kind", T),
+        ("target_id", T),
+        ("detail", J),
+        ("event_id", U),
+        ("agent_id", U),
+        ("on_behalf_of", U),
+        ("chained_seq", BI),
+    ],
     # the starts of the prompt routing: a main session whose predecessor ended and hands it nothing (ADR-1191,
     # migration 20261215234412_prompt_route_start)
     "prompt_route_start": [
@@ -2970,6 +3102,8 @@ APPEND_ONLY = (
 
 PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "identity_bundle": ("user_id", "slot"),
+    # one open decision per occasion, subject and trigger (migration 20261218193348_access_pending)
+    "access_pending": ("occasion", "subject", "trigger"),
     # the figure of an organization per variant the hub last computed for the holds by urgency (ADR-1148 section 7,
     # migration 20261215092422_urgency_figure)
     "urgency_figure": ("org_id", "variant"),
@@ -3072,10 +3206,12 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "core_pull_facts": ("repo_id", "number"),  # ADR-1316 P5
     "pr_involvement": ("id",),  # ADR-650
     "ui_health_daily": ("day", "version", "view"),
+    "ui_health_slot": ("day", "version", "view", "slot"),
     "outbox_receipt": ("device_id", "origin_seq"),
     "audit_checkpoint": ("hub_key_id", "seq"),
     "audit_anchor": ("seq",),
     "audit_verify": ("id",),
+    "audit_read_wait": ("id",),  # ADR-063 section 3 amendment of 2026-12-18 (20261218173012_audit_read_wait)
     "community_wrap": ("epoch", "user_id"),
     "community_reject": ("wrapper_id", "user_id"),
     "platform_key_wrap": ("epoch", "device_id"),
@@ -3116,6 +3252,7 @@ PLAINTEXT_ALLOWED = {
     ("pr_fix", "error_code"),
     ("monitor_run", "result_sealed"),  # the run's result sealed under the workgroup key; the hub never opens it
     ("audit", "result"),  # closed list ok/denied/rejected/duplicate/failed
+    ("audit_read_wait", "result"),  # the same closed list: the row of `audit` a read appends once chained
     ("session", "agent_path"),  # ordinals joined by dots, a subagent's place below its main agent (ADR-095)
     # the hub's own HMAC secret of a GitHub webhook, which the hub makes and must hold to verify GitHub's signature
     # (ADR-798 A1.2, 04-crypto.md section 7); no user's or organization's secret, it never leaves the hub
@@ -3155,6 +3292,9 @@ PLAINTEXT_ALLOWED = {
     # the orders of the guard of open pull requests (ADR-1517, migration 20261217203000_core_pull_orders): the
     # repository's row ID, never a name
     ("core_pull_order", "repo_id"),
+    # the intents of the shadow of the hub's pull request orchestration (ADR-1661, migration
+    # 20261218175158_pr_flow_intent): the repository's row ID, never a name
+    ("core_pull_intent", "repo_id"),
     # the core repository row of a merge obligation (ADR-1153, migration 20261214132141_merge_obligation), an ID of
     # `core_repo` and never a name
     ("merge_obligation", "repo_id"),
@@ -3162,6 +3302,10 @@ PLAINTEXT_ALLOWED = {
     # case, which the hub matches against the core pull requests it reads in the clear (ADR-1137 section 8) - a name,
     # never a file or a text of the repository
     ("auto_merge_order", "repo"),
+    # the repository of a merge grant and of a merge request (ADR-1660, migration 20261218170000_merge_requests): one
+    # of the eight repositories of the owner's mandate in lower case (a CHECK of the table) - a name, never content
+    ("merge_grant", "repo"),
+    ("merge_request", "repo"),
     # the address of a central executor's archive channel, routing metadata the executor reports from its setting
     # `ARCHIVE_URL` - an operator's host, never a user's content (ADR-538 section 4b point 3, migration
     # 20261216122457_central_channel)
@@ -3311,6 +3455,7 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
     # and the time of a core pull request's newest change (ADR-1316 P5, migration 20261215213012_core_pull_facts)
     assert functions == sorted(
         [
+            ("audit_read_wait_kept",),  # ADR-063 section 3 amendment of 2026-12-18: only the chain place, once
             ("core_pull_changed",),
             ("core_pull_changed_by",),
             ("core_pull_claimed",),
@@ -3530,6 +3675,17 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
             "(repo_id, number, head_sha, kind, COALESCE(session_id, '00000000-0000-0000-0000-000000000000'::uuid))",
         ),
         ("core_pull_order", "(session_id, ordered_at) WHERE (delivered_at IS NULL)"),
+        # ADR-1661, migrations 20261218175158_pr_flow_intent and 20261218175406_core_pull_ended
+        ("core_pull_intent", "(org_id, key)"),
+        ("core_pull_intent", "(repo_id, number, head_sha, recorded_at)"),
+        ("core_pull", "(closed_at, repo_id, number) WHERE (state <> 'open'::text)"),
+        ("core_pull", "(repo_id, number) WHERE (state = 'open'::text)"),
+        # ADR-1661 step 5, migrations 20261218193540_core_pull_intent_run and 20261218193541_core_pull_intent_recorded
+        ("core_pull_intent_run", "(org_id, key, outcome)"),
+        ("core_pull_intent_run", "(org_id, key) WHERE (outcome <> 'claimed'::text)"),
+        ("core_pull_intent", "(recorded_at, org_id, key)"),
+        # the read-only view of the intents (ADR-1661), migration 20261219082502_core_pull_intent_org_recorded
+        ("core_pull_intent", "(org_id, recorded_at DESC, id DESC)"),
         ("pr_involvement", "(wg_id, epoch, tag, at, id)"),  # ADR-650, migration 0081_pr_involvement
         ("pr_involvement", "(task_id)"),
         ("task", "(org_id, owner_id, last_activity_at DESC, id DESC) WHERE (state <> 'closed'::text)"),  # KOR-52
@@ -3664,6 +3820,9 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         # the owner, `agent_hub.usage.polling`) and the orders without an access (`agent_hub.models.limits._UNSERVED`)
         ("credential", "(owner_id, kind)"),
         ("session_access", "(session_id) WHERE (kind IS NULL)"),
+        # ADR-1191, migration 20261218173012_audit_read_wait: the reads that still wait for their place in the chain,
+        # which the sweeper's pass and `reads_waiting` read without the chained rows (`agent_hub.audit.readwait`)
+        ("audit_read_wait", "(id) INCLUDE (at) WHERE (chained_seq IS NULL)"),
     ],
 )
 def test_named_indexes(owner: psycopg.Connection[Any], table: str, definition: str) -> None:
@@ -3980,6 +4139,11 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "pr_link_auto_merge",
             "auto_merge_state",
             "auto_merge_order",  # ended, never deleted (E-66, migration 20261216200512_auto_merge_orders)
+            "merge_grant",  # revoked, never deleted (E-66, migration 20261218170000_merge_requests)
+            "merge_request",  # ended, never deleted (E-66, migration 20261218170000_merge_requests)
+            "merge_freeze",  # overwritten, never deleted (E-66, migration 20261218170000_merge_requests)
+            "access_pending",  # opened and closed again, never deleted (migration 20261218193348_access_pending)
+            "merge_manager",  # ended, never deleted (E-66, migration 20261218190121_merge_managers)
             "core_pull_facts",  # never deleted (E-66, migration 20261215213012_core_pull_facts)
             "pr_fix_setting",
             "pr_fix",
@@ -4044,7 +4208,9 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         elif table == "job_memory":
             # the timeline of an ended job is inserted once and kept (E-66, JOB-TIMELINE, 20261210090918_cpu_health)
             assert granted == {"SELECT", "INSERT"}, table
-        elif table in ("github_delivery", "task_mention", "task_due_day"):
+        elif table in ("github_delivery", "task_mention", "task_due_day", "core_pull_intent", "core_pull_intent_run"):
+            # the intents of the shadow of the hub's pull request orchestration, recorded once per key and never
+            # changed (E-66; ADR-1661, migration 20261218175158_pr_flow_intent);
             # a verified GitHub delivery, append-only by its grant (E-66, ADR-798 A1.1, 0100_github_webhooks); a
             # mention is stored once and kept, append-only by its grant (E-66; ADR-906 section 9, migration
             # 20261211180947_work_watchers); a due day the job reached likewise (20261216091853_work_dates)
@@ -4151,10 +4317,11 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         elif table == "task_link":
             # a link is created or deleted, never changed (ADR-455 section 4, migration 0082_task_links)
             assert granted == {"SELECT", "INSERT", "DELETE"}, table
-        elif table in ("ci_handover", "audit_verify"):
+        elif table in ("ci_handover", "audit_verify", "audit_read_wait"):
             # a handed CI check is kept after it ended (KONZEPT E-66, migration 0105_handed_runs); the stored
             # verification of the audit chain is only moved by the job's steps, never deleted (ADR-1191, migration
-            # 20261215151724_audit_verify)
+            # 20261215151724_audit_verify); a read's first row that waited for its place in the chain is kept, its
+            # chained_seq set once (ADR-063 section 3 amendment of 2026-12-18, migration 20261218173012_audit_read_wait)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         else:
             assert granted == {"SELECT", "INSERT", "UPDATE", "DELETE"}, table

@@ -30,7 +30,7 @@ import { ActiveOrg } from '../../ActiveOrg';
 import { BUTTON, PRIMARY } from '../credentials/DevicePicker';
 import { useReason } from '../github/reason';
 
-const INPUT = 'min-h-11 rounded border border-gray-400 px-3 font-mono text-sm';
+const INPUT = 'min-h-11 rounded border border-gray-400 px-4 font-mono text-sm';
 const EMPTY: SkillSource = { repo: '', ref: '', manifest: '' };
 
 type Status =
@@ -90,9 +90,9 @@ export function OrgSkills({ org }: { readonly org: string }) {
     else void save(parsed.source);
   };
   return (
-    <div className="flex flex-col gap-3" data-testid="skills.section">
+    <div className="flex flex-col gap-4" data-testid="skills.section">
       <p className="text-sm text-gray-600">{t('orgskills.intro')}</p>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm" data-testid="skills.sources">
+      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm" data-testid="skills.sources">
         <dt className="font-medium">{t('orgskills.org')}</dt>
         <dd>
           <SourceText setting={sources.get(org)} testId="skills.org-source" />
@@ -204,7 +204,7 @@ export function OrgSkillsSection() {
   const { app } = useAppEnv();
   const org = useStore((state) => state.session.activeOrg, app.store);
   return (
-    <div className="flex flex-col gap-3" data-testid="skills.root">
+    <div className="flex flex-col gap-4" data-testid="skills.root">
       <ActiveOrg testId="skills.org" />
       {org !== null && <OrgSkills key={org} org={org} />}
     </div>

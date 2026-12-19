@@ -261,6 +261,8 @@ class World:
             ],
             f"{prefix}/commits/{self.head}/statuses": self.statuses,
             f"{prefix}/rules/branches/develop": [],
+            # no held run: the shipped policy releases held runs in phase 3 (`approval_gate.release`)
+            f"{prefix}/actions/runs": {"total_count": 0, "workflow_runs": []},
             f"{prefix}/commits/{self.head}/pulls": [{"number": NUMBER, "state": "open", "head": {"sha": self.head}}],
         }
         return lists.get(path)
@@ -438,8 +440,11 @@ def judged(world: World, policy: approval_policy.Policy = POLICY) -> tuple[str, 
 
 def test_the_shipped_policy_judges_a38_inline_for_this_repository_without_the_guard() -> None:
     assert SHIPPED.a38_for(REPO) == (True, True)  # phase 3: the gate judges A38 alone
-    assert SHIPPED == PHASE_3
-    assert SHIPPED.a38_for("DFXswiss/app") == (False, False)  # the other adopters stay on the guard (phase 1)
+    assert REPO in SHIPPED.a38_guard_removed
+    assert SHIPPED.rule == PHASE_3.rule
+    # the six adopters whose guard the owner retired on 2026-12-18 are in phase 3 as well; any other stays on the guard
+    assert SHIPPED.a38_for("DFXswiss/app") == (True, True)
+    assert SHIPPED.a38_for("DFXswiss/other") == (False, False)
 
 
 def test_the_shipped_policy_approves_without_any_guard_status_and_refuses_an_unmet_rule() -> None:

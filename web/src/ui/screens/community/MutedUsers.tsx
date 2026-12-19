@@ -7,6 +7,7 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { Sheet } from '../../responsive/Sheet';
 import { useAppEnv } from '../../shell/context';
+import { BUTTON } from '../task/look';
 import { fullTime, Mark } from './parts';
 
 type Mutes = Awaited<ReturnType<Community['mutes']>>;
@@ -78,7 +79,7 @@ function MutedList({ engine }: { readonly engine: Community }) {
                 )}
                 <button
                   type="button"
-                  className="ml-auto min-h-11 rounded border border-gray-300 px-3 disabled:opacity-50"
+                  className={`${BUTTON} ml-auto`}
                   disabled={busy}
                   onClick={() => void unmute(mute.user)}
                   data-testid="community.mutes.unmute"
@@ -101,7 +102,7 @@ export function MutedUsers({ engine }: { readonly engine: Community }) {
     <>
       <button
         type="button"
-        className="min-h-11 rounded border border-gray-300 px-3 text-sm"
+        className={BUTTON}
         aria-haspopup="dialog"
         onClick={() => setOpen(true)}
         data-testid="community.mutes.open"
@@ -109,16 +110,15 @@ export function MutedUsers({ engine }: { readonly engine: Community }) {
         {t('community.mutes.open')}
       </button>
       {open && (
-        <Sheet title={t('community.mutes.title')} testId="community.mutes" onClose={() => setOpen(false)}>
+        // a read-only list: the one dialog pattern with its single closing button
+        <Sheet
+          title={t('community.mutes.title')}
+          testId="community.mutes"
+          onClose={() => setOpen(false)}
+          dismiss={t('community.close')}
+          dismissTestId="community.mutes.close"
+        >
           <MutedList engine={engine} />
-          <button
-            type="button"
-            className="min-h-11 rounded border border-gray-300 px-4"
-            onClick={() => setOpen(false)}
-            data-testid="community.mutes.close"
-          >
-            {t('community.close')}
-          </button>
         </Sheet>
       )}
     </>

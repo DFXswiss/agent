@@ -8,6 +8,17 @@ The review does not change files.
 - **Everything is stored centrally** ([KONZEPT E-50](docs/platform/KONZEPT.md#e-50)): everything a session needs – passwords, tokens, keys, connected accounts, subscriptions, settings – is stored on agent.dfx.swiss and available on every device of the platform without a manual step per device.
   Never build something that keeps it only on one device, only in one browser or only with one local agent.
   "Centrally" means at the central executor of the platform, never on a runner device ([KONZEPT E-62](docs/platform/KONZEPT.md#e-62), next point).
+- **Local agents and the hosted orchestrator have the same platform actions** ([KONZEPT E-91](docs/platform/KONZEPT.md#e-91), [ADR-1750](docs/platform/adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md)): a binding rule of the owner, in its normative wording:
+  "For the same user, every action available on agent.dfx.swiss to a locally connected agent MUST be equally available to the hosted platform orchestrator, and vice versa.
+  With the same user rights, resource, state and inputs, both MUST have the same effective capabilities, scope, approval requirements and results.
+  Connection origin alone MUST NEVER grant or deny a platform action.
+  This applies to all existing and future reads, writes, administrative actions and tools.
+  A missing tool, an extra manual step or delegation required only on one side is a parity defect.
+  Required personal confirmations and hardware-backed proofs must remain equally enforced for both."
+  It covers platform actions only (Agent API routes, agent tool commands and platform operations), for every agent program, Codex included, and not the functions of the local computer (ADR-1750 section 2).
+  Never add a platform action, tool or step to one side only; offer it to both in the same change, or name the gap the change leaves.
+  Never close a gap by weakening a control: a personal confirmation or a hardware-backed proof (for DFX the per-device age keys and the YubiKeys) is required of both sides alike.
+  Older restrictions that treat the two sides differently, ADR-1528 and the merge rules included, are implementation gaps listed in ADR-1750 section 4 and [KONZEPT part D](docs/platform/KONZEPT.md#d-offen), never permanent exceptions and never a permission to go around a refusal.
 - **A runner device is only hardware** ([KONZEPT E-62](docs/platform/KONZEPT.md#e-62), [ADR-538](docs/platform/adr/538-a-runner-is-only-hardware.md)): a runner device provides Lima VMs to the platform and nothing else.
   It authenticates as a device, takes orders, runs VMs from the golden, reports capacity, health and metrics and carries data between the platform and its VMs without being able to read or use it.
   Never build anything that makes a runner device hold, store, open, renew, measure or log in a subscription or credential, run an operation with a credential, or need Claude Code or another login program on its host.
@@ -51,6 +62,17 @@ The review does not change files.
   Changed by [E-83](docs/platform/KONZEPT.md#e-83) (2026-12-14): for the pull requests of the core repositories the hub application is not blind; it reads them itself with the key of a read-only GitHub App and keeps their state in the clear ([ADR-1137](docs/platform/adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
   Devices of an organization keep only what A25 point 3 names, until D-538-1; enrolling one with those functions is no exception.
   This rule takes precedence over every older text that allows more.
+- **Every VM is self-contained; one device or two makes no difference** ([KONZEPT E-92](docs/platform/KONZEPT.md#e-92), [ADR-1774](docs/platform/adr/1774-every-vm-is-self-contained-and-placed-independently.md)): a rule of the owner, in the owner's words:
+  „eine vm hat immer in sich selbst geschlossen zu sein, es darf keinen unterschied machen ob zwei vm auf demselben gerät laufen oder auf zwei getrennten geräten, es darf keine elemente geben die dabei einen unterschied machen würde“.
+  It covers every VM and every interaction between VMs: session, development work VM, `test.run`, browser, subagent, CI and image builds.
+  The hub places each VM on its own on the least loaded eligible device, and when that device cannot admit it, gives that VM alone to another eligible device, automatically; it never moves the session or task for it.
+  Never build a same-host shortcut: no shared host path or mount, no implicit access to the host or a sibling VM, no runner-local state of other work, no condition on another VM's location, no credential that happens to lie on the host.
+  Interfaces, data, authorization, isolation, lifecycle and results are the same on one device and across devices; a VM on another device sees the same workspace with its uncommitted changes, nothing runs twice and nothing is lost, and no placement needs an action of the person.
+  What stays: no copy of code at the hub, also not encrypted ([E-67](docs/platform/KONZEPT.md#e-67)); credentials stay where their rules keep them and never appear in a log, in two separate regimes:
+  generic platform operations get theirs only through the platform's existing per-task and per-job releases, and DFX's own credentials follow DFX's sole per-device process (age files for the device's attested YubiKey behind its secrets socket), which needs no vault;
+  the frontend reads only the Agent API; every hub request and statement within 100 ms ([E-87](docs/platform/KONZEPT.md#e-87)).
+  Moving the session, a smaller disk image or a binding to the session's device is no solution, and the rule chooses no technology.
+  Today's bindings are the gaps V1 to V9 of ADR-1774 section 5 and [KONZEPT part D](docs/platform/KONZEPT.md#d-offen), never permissions; a change that closes one shows the acceptance of ADR-1774 section 6 (the same run on one device and on two devices).
 - **No work below the minimum runner version** ([KONZEPT E-89](docs/platform/KONZEPT.md#e-89), [ADR-1299](docs/platform/adr/1299-no-work-for-a-device-below-the-minimum-runner-version.md)): a rule of the owner, in the owner's words: „wenn eine Maschine nicht die erwartete Mindestversion lokal am Laufen hat, dann darf der Hub dieser Maschine keine Aufträge geben.“
   Every release has one runner version, `agent_runner.sync.ws.RUNNER_VERSION`, and its hub expects exactly that one (`agent_hub.device.runner_version.MINIMUM`, kept equal by a test).
   When a change makes the hub need something an older runner does not carry out, raise both in the same change.
@@ -345,6 +367,28 @@ This repository contains only what belongs to it and describes only the current 
 
 This section is the single allowed mention of a private repository in this repository.
 
+## Priority 1 owner rules
+
+Mandatory owner rules of priority 1 for DFXswiss/agent, in the owner's words:
+
+- The Agent frontend may access only the Agent API for data and operations.
+  This applies to every view, including live dashboards.
+  Never call GitHub, other external services, a local proxy or an alternative data source from the frontend.
+  The hub performs external synchronization in the background and serves the results through the Agent API.
+- Every Agent API endpoint must always respond within 100 ms on every individual request.
+  Every underlying database statement must also stay within 100 ms.
+  Measure at the hub per ADR-1191.
+  Averages and percentiles never excuse a violation.
+  Preserve stricter existing limits.
+  Move longer work out of the request path and expose its status through the Agent API.
+  Treat any overrun as a priority 1 defect.
+  Never conceal it with a timeout, an error response or a raised limit.
+
+The sections "The frontend shows what the database holds", "Every page within 100 ms" and "Every hub call within 100 ms" below apply these rules; where they are stricter, they stay as they are.
+
+Open deviation for the owner to decide: the agent pairing, of an existing account and of a new account by invitation, posts the handover secret from the browser to the local agent's loopback listener `http://127.0.0.1:<port>/agent-pairing` ([11-agent-access.md](docs/platform/spec/11-agent-access.md) sections 5.1, 5.2 and 8.2), not through the Agent API.
+It stays as it is only until the owner grants it as an exception or orders it rebuilt; being named here is no exemption, and no new frontend access outside the Agent API may follow it.
+
 ## The frontend shows what the database holds
 
 Owner rule of 2026-12-10, binding for `web/`, `native/` and the hub routes they read: "Das Frontend zeigt an, was in der Datenbank steht.
@@ -352,6 +396,8 @@ Punkt.
 Nichts anderes.
 Wenn das heute nicht der Fall ist, dann ist das ein Bug."
 
+- The client reads data and runs operations only through the Agent API, in every view including live dashboards; it never calls GitHub, another external service, a local proxy or another data source ("Priority 1 owner rules" above).
+  The loopback handover of the agent pairing is the open deviation named there.
 - Every value a page shows comes from the hub's answer, and the hub reads it from the database at request time.
   The hub answers from no in-memory copy that can differ from the database.
 - The client computes no figure, total, count or state of its own, keeps no copy of a hub answer across loads (no module-level or `WeakMap` cache, no "kept answer" reused by version), and reloads everything it shows with the data, also what it loaded once before.
@@ -382,6 +428,7 @@ Owner rule of 2026-12-14 ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), [ADR-11
 - Only the owner exempts a call; until the owner decides, the calls ADR-1191 section 5 lists by name are open in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen).
   Being listed there is no exemption.
 - A call over the bound is a bug, fixed in a pull request of its own with the figures before and after, never behind a feature switch.
+- Such a bug is a priority 1 defect and is never concealed with a timeout, an error response or a raised limit; longer work leaves the request path and the Agent API shows its status ("Priority 1 owner rules" above).
 - Which calls are open and what a pull request that touches a call must show is stated in ADR-1191 section 6.
 - The inventory [hub-call-inventory.md](docs/platform/hub-call-inventory.md) lists every route of the hub with its state and every known violation with its figures and the pull request that repairs it (ADR-1191 section 7).
   `tests/platform/test_hub_call_inventory.py` fails on a route it does not list; a pull request that measures or repairs a call updates the call's entry there.
@@ -438,6 +485,9 @@ Coverage tracing slows the measured code, so CI runs them in a separate step wit
 The platform suite runs them in the job `timing` of `platform-runner`, one at a time (`-n 0`) and never next to the four workers of a shard; their calls run without the tracer there (`tests/platform/conftest.py`).
 A hub test that seeds a volume calls `quiet` of `tests/platform/hub/quiet.py` after its seed and before its first timed call (`VACUUM (ANALYZE)` of the seeded tables, a wait for autovacuum, `CHECKPOINT`), so the server's checkpoints and autovacuum of the seed do not fall into the measurement.
 A hub test marked `timing` reports the server's WAL, I/O and checkpoint figures of its measurement (since `quiet`, else since its start) in the section `io figures` of a failure (`tests/platform/hub/io_figures.py`); the CI jobs let the server record their flush times (`scripts/ci_postgres_observe.sql`, observability only, no durability option).
+A backend adds its counters to the server's statistics at most once per second, an idle one up to 10 s later, so the report of a failed call waits until the figures stayed the same for 11 s (at most 30 s per test, 90 s per test process and until 19.5 s before the test's hard limit, one more reading and the teardown, else the section says so).
+The last line of that section says how long after the call its end was taken, since what the server did until then is counted too.
+The beginning waits for nothing, so up to the last second of each backend's work before it is counted into the measurement; the record of a single slow statement is the server's log (`log_min_duration_statement`).
 Run the same measurement locally with:
 
 ```sh
@@ -510,7 +560,7 @@ The runbook `docs/platform/runbooks/ci-controller.md` describes it.
   - What it is: The web client's release checks, lint, types, Vitest with its coverage thresholds and the build (4 to 7 minutes, so heavy).
   - Start by hand: `gh workflow run platform-web.yml --ref <branch>` (Actions -> platform-web -> Run workflow)
 - Suite: `platform-web-e2e`
-  - What it is: The Playwright suite of the web client against the real hub with the merged browser coverage gate (up to 90 minutes).
+  - What it is: The Playwright suite of the web client against the real hub in parallel shard jobs (up to 60 minutes each), then one job that checks the complete test inventory and runs the merged browser coverage gate and the volume gate.
   - Start by hand: `gh workflow run platform-web-e2e.yml --ref <branch>` (Actions -> platform-web-e2e -> Run workflow)
 
 ### Default CI budget

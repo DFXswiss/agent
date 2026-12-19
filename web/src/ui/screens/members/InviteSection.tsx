@@ -1,11 +1,13 @@
-// "Invite user" and the open invitations (06-web.md section 7.1; ADR-005): role (member by default), further
-// workgroups with read or write (the default workgroup is always write; only workgroups whose key the admin holds),
-// expiry 1 h – 30 d (72 h default). The result shows the link `<origin>/invite#<code>` and the code once, with copy
-// buttons and the warning to pass them on confidentially; "Done" forgets them. The admin names the invited person; the
-// name is a `member.name` event for the invitation (ADR-073), shown in the list ("Invitation for <name>") and – once the
-// person joins with it – as the member's provisional name. Open invitations (checked against the verified log) can be
-// revoked; one whose account was meanwhile admitted directly is shown as settled with one action to close it. Every
-// user invitation shows where it stands (KOR-36), windowed and read page by page (ADR-086 sections 1 and 2).
+// "Invite by link" of the member dialog and the invitations of the member page (06-web.md section 7.1; ADR-005): role
+// (member by default), further workgroups with read or write (the default workgroup is always write; only workgroups
+// whose key the admin holds), expiry 1 h – 30 d (72 h default). The result shows the link `<origin>/invite#<code>` and
+// the code once, with copy buttons and the warning to pass them on confidentially; "Done" forgets them. The admin names
+// the invited person; the name is a `member.name` event for the invitation (ADR-073), shown in the list ("Invitation
+// for <name>") and – once the person joins with it – as the member's provisional name. Open invitations (checked
+// against the verified log) can be revoked; one whose account was meanwhile admitted directly is shown as settled with
+// one action to close it. Every user invitation shows where it stands (KOR-36) in the design's card table with its
+// row menu, read page by page (ADR-086 sections 1 and 2).
+import { TimeLabel } from '../../calm/TimeLabel';
 import '../../../core/i18n/lazy/members';
 import { useCallback, useId, useMemo, useState } from 'react';
 import { type Access, type Role } from '../../../core/org/members';
@@ -28,15 +30,19 @@ import { personName } from '../../names/names';
 import { NameDialog } from './NameDialog';
 import type { OrgState } from '../../../core/log/state';
 import type { Directory } from '../../../core/tasks/directory';
-import { formatEventTime, localTimeZone } from '../../../core/i18n';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
-import { useNow } from '../../countdown/useNow';
-import { WindowedList } from '../../lists/WindowedList';
-import { BUTTON, PRIMARY } from './ActionDialog';
-import { MAX_ROWS, PAGE, sameValue } from './lists';
+import { Card } from '../../calm/Card';
+import { Info, InfoField } from '../../calm/Info';
+import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
+import { RowMenu, type RowMenuItem } from '../../calm/RowMenu';
+import { useTableSort } from '../../calm/useTableSort';
+import { DialogActions } from '../../responsive/Sheet';
+import { BUTTON, FIELD, LABEL, PRIMARY } from './ActionDialog';
+import { useRowWindow } from './lists';
 import { PagedNotes } from './PagedNotes';
 import { usePagedList } from './usePagedList';
+import { WindowMoves } from './WindowMoves';
 import '../../../core/i18n/lazy/names';
 
 const clipboardWrite = (text: string) => navigator.clipboard.writeText(text);
@@ -56,10 +62,11 @@ interface InviteFormProps {
   readonly onCancel: () => void;
 }
 
-function InviteForm({ org, state, directory, onCreated, onCancel }: InviteFormProps) {
+/** The form of "Invite by link" in the member dialog: its fields, then Cancel and "Create invitation". */
+export function InviteForm({ org, state, directory, onCreated, onCancel }: InviteFormProps) {
   const { app, origin } = useAppEnv();
   const { t, error } = useI18n();
-  const ids = { role: useId(), expiry: useId(), message: useId(), hint: useId(), name: useId() };
+  const ids = { role: useId(), expiry: useId(), message: useId(), name: useId() };
   const [name, setName] = useState('');
   const [role, setRole] = useState<Role>('member');
   const [hours, setHours] = useState<number>(USER_EXPIRY_HOURS);
@@ -97,18 +104,18 @@ function InviteForm({ org, state, directory, onCreated, onCancel }: InviteFormPr
   };
   return (
     <form
-      className="flex flex-col gap-3 rounded border border-gray-200 p-4"
+      className="flex min-w-0 flex-col gap-4"
       onSubmit={(event) => {
         event.preventDefault();
         void submit();
       }}
       data-testid="members.invite.form"
     >
-      <label htmlFor={ids.name} className="flex flex-col gap-1 font-medium">
+      <label htmlFor={ids.name} className={LABEL}>
         {t('members.invite.name')}
         <input
           id={ids.name}
-          className="min-h-11 rounded border border-gray-300 px-2"
+          className={FIELD}
           value={name}
           maxLength={200}
           autoComplete="off"
@@ -116,80 +123,93 @@ function InviteForm({ org, state, directory, onCreated, onCancel }: InviteFormPr
           data-testid="members.invite.name"
         />
       </label>
-      <label htmlFor={ids.role} className="font-medium">
-        {t('members.invite.role')}
-      </label>
-      <select
-        id={ids.role}
-        className="min-h-11 rounded border border-gray-300 px-2"
-        value={role}
-        onChange={(event) => setRole(event.target.value as Role)}
-        data-testid="members.invite.role"
+      {/* the default workgroup has no choice of access (always write): its (i) beside the role says so */}
+      <InfoField
+        info={
+          <Info topic={t('members.invite.role')} testId="members.invite.default.info">
+            {t('members.invite.default', {
+              name: directory.workgroups.get(state.defaultWg) ?? t('members.wg.unnamed'),
+            })}
+          </Info>
+        }
       >
-        <option value="member">{t('members.role.member')}</option>
-        <option value="admin">{t('members.role.admin')}</option>
-      </select>
-      <fieldset className="flex flex-col gap-2">
-        <legend className="font-medium">{t('members.invite.workgroups')}</legend>
-        <p className="text-sm text-gray-700" data-testid="members.invite.default">
-          {t('members.invite.default', { name: directory.workgroups.get(state.defaultWg) ?? t('members.wg.unnamed') })}
-        </p>
-        {choices.map((wg) => (
-          <label key={wg} className="flex items-center justify-between gap-2">
-            <span>{directory.workgroups.get(wg) ?? t('members.wg.unnamed')}</span>
-            <select
-              className="min-h-11 rounded border border-gray-300 px-2"
-              value={wgs[wg] ?? ''}
-              onChange={(event) => choose(wg, event.target.value)}
-              data-testid={`members.invite.wg.${wg}`}
-            >
-              <option value="">{t('members.access.none')}</option>
-              <option value="read">{t('members.access.read')}</option>
-              <option value="write">{t('members.access.write')}</option>
-            </select>
-          </label>
-        ))}
-      </fieldset>
-      <label htmlFor={ids.expiry} className="font-medium">
+        <label htmlFor={ids.role} className={LABEL}>
+          {t('members.invite.role')}
+          <select
+            id={ids.role}
+            className={FIELD}
+            value={role}
+            onChange={(event) => setRole(event.target.value as Role)}
+            data-testid="members.invite.role"
+          >
+            <option value="member">{t('members.role.member')}</option>
+            <option value="admin">{t('members.role.admin')}</option>
+          </select>
+        </label>
+      </InfoField>
+      <label htmlFor={ids.expiry} className={LABEL}>
         {t('members.invite.expiry')}
+        <select
+          id={ids.expiry}
+          className={FIELD}
+          value={hours}
+          onChange={(event) => setHours(Number(event.target.value))}
+          data-testid="members.invite.expiry"
+        >
+          {EXPIRY_HOURS.map((value) => {
+            const label = expiryLabel(value);
+            return (
+              <option key={value} value={value}>
+                {t(label.key, { count: label.count })}
+              </option>
+            );
+          })}
+        </select>
       </label>
-      <select
-        id={ids.expiry}
-        className="min-h-11 rounded border border-gray-300 px-2"
-        value={hours}
-        onChange={(event) => setHours(Number(event.target.value))}
-        data-testid="members.invite.expiry"
+      {choices.map((wg) => (
+        <label key={wg} className={LABEL}>
+          {directory.workgroups.get(wg) ?? t('members.wg.unnamed')}
+          <select
+            className={FIELD}
+            value={wgs[wg] ?? ''}
+            onChange={(event) => choose(wg, event.target.value)}
+            data-testid={`members.invite.wg.${wg}`}
+          >
+            <option value="">{t('members.access.none')}</option>
+            <option value="read">{t('members.access.read')}</option>
+            <option value="write">{t('members.access.write')}</option>
+          </select>
+        </label>
+      ))}
+      <InfoField
+        info={
+          <Info topic={t('members.invite.message')} testId="members.invite.message.info">
+            {t('members.invite.message.hint')}
+          </Info>
+        }
       >
-        {EXPIRY_HOURS.map((value) => {
-          const label = expiryLabel(value);
-          return (
-            <option key={value} value={value}>
-              {t(label.key, { count: label.count })}
-            </option>
-          );
-        })}
-      </select>
-      <label htmlFor={ids.message} className="font-medium">
-        {t('members.invite.message')}
-      </label>
-      <input
-        id={ids.message}
-        type="text"
-        className="min-h-11 rounded border border-gray-300 px-2"
-        value={message}
-        aria-describedby={ids.hint}
-        onChange={(event) => setMessage(event.target.value)}
-        data-testid="members.invite.message"
-      />
-      <p id={ids.hint} className="text-sm text-gray-700">
-        {t('members.invite.message.hint')}
-      </p>
+        <label htmlFor={ids.message} className={LABEL}>
+          {t('members.invite.message')}
+          <textarea
+            id={ids.message}
+            rows={3}
+            maxLength={500}
+            className={`${FIELD} py-2`}
+            value={message}
+            onChange={(event) => setMessage(event.target.value)}
+            data-testid="members.invite.message"
+          />
+        </label>
+      </InfoField>
       {code !== null && (
-        <p role="alert" className="text-red-800" data-testid="members.invite.error" data-code={code}>
+        <p role="alert" className="text-sm text-red-800" data-testid="members.invite.error" data-code={code}>
           {error(code).title}
         </p>
       )}
-      <div className="flex flex-wrap gap-3">
+      <DialogActions>
+        <button type="button" className={BUTTON} onClick={onCancel} data-testid="members.invite.cancel">
+          {t('members.cancel')}
+        </button>
         <button
           type="submit"
           className={PRIMARY}
@@ -198,15 +218,14 @@ function InviteForm({ org, state, directory, onCreated, onCancel }: InviteFormPr
         >
           {t('members.invite.submit')}
         </button>
-        <button type="button" className={BUTTON} onClick={onCancel} data-testid="members.invite.cancel">
-          {t('members.cancel')}
-        </button>
-      </div>
+      </DialogActions>
     </form>
   );
 }
 
-function InviteResult({ created, onDone }: { readonly created: CreatedInvite; readonly onDone: () => void }) {
+/** The created invitation in the member dialog: the warning, the link and the code with their copy buttons. Its one
+ *  closing button ("Done") is the dialog's. */
+export function InviteResult({ created }: { readonly created: CreatedInvite }) {
   const { t } = useI18n();
   const [copied, setCopied] = useState<string | null>(null);
   const copy = (what: string, text: string) => {
@@ -216,40 +235,35 @@ function InviteResult({ created, onDone }: { readonly created: CreatedInvite; re
     );
   };
   return (
-    <section
-      className="flex flex-col gap-3 rounded border border-amber-400 bg-amber-50 p-4"
-      data-testid="members.invite.result"
-    >
-      <h2 className="font-semibold">{t('members.invite.result.title')}</h2>
-      <p role="note" data-testid="members.invite.warning">
+    <div className="flex min-w-0 flex-col gap-4" data-testid="members.invite.result">
+      <p role="note" className="text-sm" data-testid="members.invite.warning">
         {t('members.invite.result.warning')}
       </p>
-      <p className="break-all font-mono text-sm" data-testid="members.invite.link">
+      <p className="break-all font-mono text-xs text-gray-600" data-testid="members.invite.link">
         {created.link}
       </p>
-      <button
-        type="button"
-        className={BUTTON}
-        onClick={() => copy('link', created.link)}
-        data-testid="members.invite.copy-link"
-      >
-        {copied === 'link' ? t('members.invite.copied') : t('members.invite.copy-link')}
-      </button>
-      <p className="font-mono text-lg" data-testid="members.invite.code">
+      <p className="font-mono text-base" data-testid="members.invite.code">
         {created.code}
       </p>
-      <button
-        type="button"
-        className={BUTTON}
-        onClick={() => copy('code', created.code)}
-        data-testid="members.invite.copy-code"
-      >
-        {copied === 'code' ? t('members.invite.copied') : t('members.invite.copy-code')}
-      </button>
-      <button type="button" className={PRIMARY} onClick={onDone} data-testid="members.invite.done">
-        {t('members.invite.done')}
-      </button>
-    </section>
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          className={BUTTON}
+          onClick={() => copy('link', created.link)}
+          data-testid="members.invite.copy-link"
+        >
+          {copied === 'link' ? t('members.invite.copied') : t('members.invite.copy-link')}
+        </button>
+        <button
+          type="button"
+          className={BUTTON}
+          onClick={() => copy('code', created.code)}
+          data-testid="members.invite.copy-code"
+        >
+          {copied === 'code' ? t('members.invite.copied') : t('members.invite.copy-code')}
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -257,63 +271,13 @@ interface StatusEntry {
   readonly row: InviteStatusRow;
   /** "Invitation for <name>" (or without a name) of an invitation that is not accepted. */
   readonly invited: string;
+  /** The row's title, as the prototype's column "Invitation": "Invitation for <name>", for an accepted invitation the
+   *  name of the member who joined with it where the page knows it. */
+  readonly title: string;
   /** Whether the invitation has a name (else it can be entered). */
   readonly named: boolean;
   /** The person who joined with it (`accepted`) or was admitted directly (`settled`). */
   readonly joined: string;
-  readonly busy: boolean;
-  readonly onRevoke: (id: string) => void;
-  readonly onName: (id: string) => void;
-}
-
-function StatusRow({ item }: { readonly item: StatusEntry }) {
-  const { row } = item;
-  const { t, locale } = useI18n();
-  const now = useNow(false);
-  return (
-    <>
-      {row.status !== 'accepted' && (
-        <span className="font-medium" data-testid="members.invites.for">
-          {item.invited}
-        </span>
-      )}
-      <span className="rounded bg-gray-100 px-2 py-1" data-testid="members.invites.status">
-        {row.status === 'accepted' || row.status === 'settled'
-          ? t(`members.invites.status.${row.status}`, { name: item.joined })
-          : t(`members.invites.status.${row.status}`)}
-      </span>
-      {row.status !== 'accepted' && (
-        <>
-          {row.status !== 'settled' && (
-            <span>
-              {t('members.invites.expires', {
-                time: formatEventTime(Date.parse(row.expires), { locale, timeZone: localTimeZone(), now }),
-              })}
-            </span>
-          )}
-          {!item.named && row.status !== 'settled' && (
-            <button
-              type="button"
-              className={BUTTON}
-              onClick={() => item.onName(row.inviteId)}
-              data-testid="members.invites.give-name"
-            >
-              {t('names.give.open')}
-            </button>
-          )}
-          <button
-            type="button"
-            className={BUTTON}
-            disabled={item.busy}
-            onClick={() => item.onRevoke(row.inviteId)}
-            data-testid="members.invites.revoke"
-          >
-            {row.status === 'settled' ? t('members.invites.close') : t('members.invites.revoke')}
-          </button>
-        </>
-      )}
-    </>
-  );
 }
 
 const statusKey = (entry: StatusEntry) => entry.row.inviteId;
@@ -324,12 +288,21 @@ const statusAttributes = (entry: StatusEntry) => ({
 const hintKey = (row: InviteRow) => row.invite_id;
 const NO_HINTS: readonly InviteRow[] = [];
 
+/** The status of an invitation in words, as the prototype's column "Status" ("Accepted"): who joined only for a
+ *  settled one, whose title names the invited person. */
+function statusText(t: (key: string, params?: Record<string, string>) => string, entry: StatusEntry): string {
+  const { status } = entry.row;
+  return status === 'settled'
+    ? t(`members.invites.status.${status}`, { name: entry.joined })
+    : t(`members.invites.status.${status}`);
+}
+
 /**
  * The user invitations and where each stands (KOR-36): the hub's list with its status, read page by page
- * (`usePagedList`, "Load more") and checked against the verified log, in a `WindowedList` (ADR-086 section 1). The
- * loaded range is read again after a new invitation (`version`) and a revocation.
+ * (`usePagedList`, "Load more") and checked against the verified log, in the design's card table. The loaded range is
+ * read again after a new invitation (`version`) and a revocation.
  */
-function InviteStatuses({
+export function InviteStatuses({
   org,
   state,
   version,
@@ -341,7 +314,7 @@ function InviteStatuses({
   readonly directory: Directory;
 }) {
   const { app } = useAppEnv();
-  const { t, error } = useI18n();
+  const { t, error, locale } = useI18n();
   const [failed, setFailed] = useState<string | null>(null);
   const [revoking, setRevoking] = useState(false);
   const [naming, setNaming] = useState<string | null>(null);
@@ -367,54 +340,127 @@ function InviteStatuses({
     () =>
       rows.map((row): StatusEntry => {
         const named = directory.invitations.get(row.inviteId)?.name;
+        const invited =
+          named === undefined ? t('members.invites.for-unnamed') : t('members.invites.for', { name: named });
+        const member =
+          row.acceptedBy === undefined || !directory.members.has(row.acceptedBy)
+            ? null
+            : personName(t, directory, row.acceptedBy);
         return {
           row,
-          invited: named === undefined ? t('members.invites.for-unnamed') : t('members.invites.for', { name: named }),
+          invited,
+          title: row.status === 'accepted' && member !== null ? t('members.invites.for', { name: member }) : invited,
           named: named !== undefined,
-          joined:
-            row.acceptedBy === undefined || !directory.members.has(row.acceptedBy)
-              ? (named ?? t('members.invites.someone'))
-              : personName(t, directory, row.acceptedBy),
-          busy: revoking,
-          onRevoke: revoke,
-          onName: setNaming,
+          joined: member ?? named ?? t('members.invites.someone'),
         };
       }),
-    [rows, directory, revoking, revoke, t],
+    [rows, directory, t],
   );
+  const columns = useMemo(
+    (): readonly Column<StatusEntry>[] => [
+      {
+        id: 'invitation',
+        header: t('members.invites.column.invitation'),
+        kind: 'title',
+        sortable: true,
+        sortValue: (entry) => entry.title,
+        cell: (entry) => <span data-testid="members.invites.for">{entry.title}</span>,
+      },
+      {
+        id: 'status',
+        header: t('members.invites.column.status'),
+        kind: 'status',
+        sortable: true,
+        sortValue: (entry) => statusText(t, entry),
+        cell: (entry) => (
+          <span className="text-sm text-gray-600" data-testid="members.invites.status">
+            {statusText(t, entry)}
+          </span>
+        ),
+      },
+      {
+        id: 'expires',
+        header: t('members.invites.column.expires'),
+        kind: 'time',
+        sortable: true,
+        numeric: true,
+        sortValue: (entry) =>
+          entry.row.status === 'accepted' || entry.row.status === 'settled' ? null : Date.parse(entry.row.expires),
+        cell: (entry) =>
+          entry.row.status === 'accepted' || entry.row.status === 'settled' ? null : (
+            <TimeLabel at={Date.parse(entry.row.expires)} variant="until" testId="members.invites.expires" />
+          ),
+      },
+      {
+        id: 'menu',
+        header: t('members.column.actions'),
+        kind: 'menu',
+        cell: (entry) => {
+          if (entry.row.status === 'accepted') return null;
+          const items: RowMenuItem[] = [];
+          if (!entry.named && entry.row.status !== 'settled') {
+            items.push({
+              id: 'name',
+              label: t('names.give.open'),
+              onSelect: () => setNaming(entry.row.inviteId),
+              testId: 'members.invites.give-name',
+            });
+          }
+          items.push({
+            id: 'revoke',
+            label: entry.row.status === 'settled' ? t('members.invites.close') : t('members.invites.revoke'),
+            onSelect: () => revoke(entry.row.inviteId),
+            disabled: revoking,
+            danger: true,
+            testId: 'members.invites.revoke',
+          });
+          return <RowMenu name={entry.invited} items={items} testId="members.invites.menu" />;
+        },
+      },
+    ],
+    [t, revoking, revoke],
+  );
+  const sorted = useTableSort(columns, entries, { locale });
+  const window = useRowWindow(sorted.rows);
   const code = failed ?? list.code;
+  const open = rows.filter((row) => row.status !== 'accepted').length;
   return (
-    <section className="flex flex-col gap-2" data-testid="members.invites">
-      <h2 className="font-semibold">{t('members.invites.title')}</h2>
+    // no number beside the card's title: the invitations are read in pages (rule E-58)
+    <Card title={t('members.invites.title')} testId="members.invites">
       {code !== null && (
-        <p role="alert" className="text-red-800" data-testid="members.invites.error" data-code={code}>
+        <p role="alert" className="px-4 pb-2 text-sm text-red-800" data-testid="members.invites.error" data-code={code}>
           {error(code).title}
         </p>
       )}
-      {list.rows !== null && !list.more && rows.every((row) => row.status === 'accepted') && (
-        <p className="text-gray-600" data-testid="members.invites.empty">
+      <PagedNotes list={list} note="members.invites.truncated" testId="members.invites" />
+      {list.rows !== null && !list.more && open === 0 && (
+        <p className="px-4 pb-4 text-sm text-gray-600" data-testid="members.invites.empty">
           {t('members.invites.empty')}
         </p>
       )}
-      <PagedNotes list={list} note="members.invites.truncated" testId="members.invites" />
-      <WindowedList
-        listId="members.invites"
-        items={entries}
-        getKey={statusKey}
-        Row={StatusRow}
-        same={sameValue}
-        newest="start"
-        page={PAGE}
-        maxRows={MAX_ROWS}
-        testId="members.invites.rows"
-        className="flex flex-col gap-2"
-        rowClassName="flex flex-wrap items-center gap-3"
-        rowAttributes={statusAttributes}
-        rowHeight="sm"
-        hasMore={list.paging.hasMore}
-        loading={list.paging.loading}
-        onLoadMore={list.paging.loadMore}
-      />
+      {entries.length > 0 && (
+        <ResponsiveTable
+          label={t('members.invites.title')}
+          columns={columns}
+          rows={window.rows}
+          limit={window.rows.length}
+          getKey={statusKey}
+          sort={sorted.sort}
+          onSort={sorted.onSort}
+          rowAttributes={statusAttributes}
+          listId="members.invites"
+          testId="members.invites.rows"
+        />
+      )}
+      <div className="px-4 empty:hidden [&:not(:empty)]:pb-4">
+        <WindowMoves
+          window={window}
+          above="members.invites.above"
+          below="members.invites.more"
+          paging={list.paging}
+          testId="members.invites"
+        />
+      </div>
       {naming !== null && (
         <NameDialog
           org={org}
@@ -427,58 +473,6 @@ function InviteStatuses({
           }}
         />
       )}
-    </section>
-  );
-}
-
-/** The admin's invitation area. */
-export function InviteSection({
-  org,
-  state,
-  directory,
-}: {
-  readonly org: string;
-  readonly state: OrgState;
-  readonly directory: Directory;
-}) {
-  const { t } = useI18n();
-  const [mode, setMode] = useState<'closed' | 'form'>('closed');
-  const [created, setCreated] = useState<CreatedInvite | null>(null);
-  const [version, setVersion] = useState(0);
-  return (
-    <div className="flex flex-col gap-3">
-      {created !== null && (
-        <InviteResult
-          created={created}
-          onDone={() => {
-            setCreated(null);
-          }}
-        />
-      )}
-      {created === null && mode === 'closed' && (
-        <button
-          type="button"
-          className={`${PRIMARY} self-start`}
-          onClick={() => setMode('form')}
-          data-testid="members.invite.open"
-        >
-          {t('members.invite.open')}
-        </button>
-      )}
-      {created === null && mode === 'form' && (
-        <InviteForm
-          org={org}
-          state={state}
-          directory={directory}
-          onCreated={(result) => {
-            setCreated(result);
-            setMode('closed');
-            setVersion((v) => v + 1);
-          }}
-          onCancel={() => setMode('closed')}
-        />
-      )}
-      <InviteStatuses org={org} state={state} version={version} directory={directory} />
-    </div>
+    </Card>
   );
 }

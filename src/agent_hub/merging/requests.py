@@ -1,0 +1,423 @@
+"""Merge requests (ADR-1660 sections 2 and 3): one pinned merge.
+
+A person asks the hub to merge pull request `number` of `repo` into `base` at exactly `head_sha`. The request is pinned
+to the organization and workgroup of the route, the repository, number, base and head, the person (`actor_id`), the
+covering grant (`grant_id`) and the trusted policy version the hub held then (`policy_version`). It is accepted only
+when the hub's own records (ADR-1137, no GitHub read) show:
+
+- the repository is one of `MERGE_REPOS` and belongs to the workgroup's organization; the pull request is linked to a
+  task of this workgroup - otherwise `404 not_found`, never a hint that it exists elsewhere;
+- the pull request is open, into `base`, at `head_sha` - else `409 conflict` with the reason `not_open`,
+  `base_mismatch` or `stale_head`;
+- a grant covers person, repository and base (`403 forbidden`, reason `no_grant`), and the organization is not frozen
+  (`409 conflict`, reason `frozen`).
+
+`idempotency_key` makes a repetition safe: the same actor with the same key and the same pinned fields answers the
+first request unchanged; the same key with other fields is `409 conflict` `idempotency_mismatch`. At most one live
+request of an organization exists per pull request (`409 conflict` `duplicate`; the unique index `merge_request_live`
+decides, also between two concurrent requests). A session never requests a merge (`403 mode_needs_instruction`); the
+person's hosted orchestrator does for its person (ADR-1528).
+
+The hub's automatic paths enter the same queue through `enqueue_automatic` (`actor_kind` `hub`), pinned the same way.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, cast
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.recorder import unchanged
+from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.ids import uuid7
+from agent_hub.errors import HubError
+from agent_hub.mergepolicy import engine as merge_engine
+from agent_hub.merging import ENDED_SHOWN, MERGE_REPOS, freeze, grants, is_release, policy
+from agent_hub.orgs import rights
+
+Connection = psycopg.Connection[Any]
+AUDIT = "pr.merge_request"
+READ_AUDIT = "read.workgroup.merge_requests"
+AUTOMATIC = frozenset({"auto_merge", "merge_order", "coordinator"})
+LIVE_SHOWN = 500
+"""The newest live requests `list_requests` answers; `cut` says when older live ones were left out."""
+COLUMNS = (
+    "id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, origin, grant_id, order_id,"
+    " policy_version, idempotency_key, state, reason, cancel_requested, attempts, lease_until, merge_sha, created_at,"
+    " updated_at, ended_at, claim_id, enqueued_at, looked_at"
+)
+_LIST = (
+    f"(SELECT {COLUMNS} FROM hub.merge_request WHERE wg_id = %(wg)s AND state IN ('queued', 'running')"
+    " ORDER BY created_at DESC, id DESC LIMIT %(live)s)"
+    f" UNION ALL (SELECT {COLUMNS} FROM hub.merge_request WHERE wg_id = %(wg)s"
+    " AND state IN ('merged', 'refused', 'cancelled', 'failed') ORDER BY created_at DESC, id DESC LIMIT %(ended)s)"
+    " ORDER BY created_at DESC, id DESC"
+)
+_ONE = f"SELECT {COLUMNS} FROM hub.merge_request WHERE id = %s AND wg_id = %s"
+"""One request of a workgroup; `cancel` reads it, then locks it `FOR UPDATE` (a module constant, so the row-lock scan of
+`tests/platform/hub/contexts/test_row_locks.py` sees the table it locks)."""
+PULL = (
+    "SELECT p.state, p.base, p.head_sha, EXISTS (SELECT 1 FROM hub.core_pull_task ct"
+    " JOIN hub.task t ON t.id = ct.task_id WHERE ct.repo_id = r.id AND ct.number = p.number AND t.wg_id = %(wg)s)"
+    " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
+    " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated"
+)
+"""The hub reader's facts of a pull request of the organization's repository (ADR-1137): state, base, head and whether
+a task of the workgroup is linked to it; no row for a repository of another organization, one the hub reads only for
+the overview (`coordinated` false, ADR-1516 section 2) or an unknown number."""
+
+
+@dataclass(frozen=True)
+class Pull:
+    """The hub reader's facts of a pull request (`PULL`)."""
+
+    state: str
+    base: str
+    head_sha: str
+    linked: bool
+
+
+def pull(connection: Connection, *, org: UUID, wg: UUID, repo: str, number: int) -> Pull | None:
+    """The facts of `repo#number` as the hub's reader keeps them; None when the organization has no such pull
+    request."""
+    row = connection.execute(PULL, {"org": org, "wg": wg, "repo": repo, "number": number}).fetchone()
+    return None if row is None else Pull(str(row[0]), str(row[1]), str(row[2]), bool(row[3]))
+
+
+def view(row: tuple[Any, ...]) -> dict[str, Any]:
+    """The answer form of one request (`api/objects.json#/$defs/merge_request`)."""
+    (
+        ident,
+        _org,
+        _wg,
+        repo,
+        number,
+        base,
+        head,
+        actor_kind,
+        actor,
+        origin,
+        grant,
+        order,
+        version,
+        key,
+        state,
+        reason,
+        cancel,
+        attempts,
+        _lease,
+        merge_sha,
+        created,
+        updated,
+        ended,
+        _claim,
+        _enqueued,
+        _looked,
+    ) = row
+    return {
+        "id": str(ident),
+        "repo": repo,
+        "number": number,
+        "base": base,
+        "head_sha": head,
+        "actor_kind": actor_kind,
+        "actor_id": None if actor is None else str(actor),
+        "origin": origin,
+        "grant_id": None if grant is None else str(grant),
+        "order_id": None if order is None else str(order),
+        "policy_version": version,
+        "idempotency_key": key,
+        "state": state,
+        "reason": reason,
+        "cancel_requested": bool(cancel),
+        "attempts": attempts,
+        "merge_sha": merge_sha,
+        "created_at": format_time(created),
+        "updated_at": format_time(updated),
+        "ended_at": None if ended is None else format_time(ended),
+    }
+
+
+def audit(
+    connection: Connection,
+    row: tuple[Any, ...],
+    event: str,
+    *,
+    now: datetime,
+    actor: UUID | None,
+    result: str = "ok",
+) -> None:
+    """One `pr.merge_request` row: the request, its origin, its state after `event`, the reason and the attempt. No
+    repository or branch name (02-data-model.md section 2.9): the request's record names them."""
+    found = view(row)
+    append_audit(
+        connection,
+        AuditRow(
+            at=now,
+            actor_kind="hub" if actor is None else "user",
+            actor_id=actor,
+            action=AUDIT,
+            result=result,
+            org_id=cast(UUID, row[1]),
+            wg_id=cast(UUID, row[2]),
+            target_kind="merge_request",
+            target_id=found["id"],
+            detail={
+                "event": event,
+                "origin": found["origin"],
+                "state": found["state"],
+                "reason": found["reason"],
+                "attempts": found["attempts"],
+            },
+        ),
+    )
+
+
+def list_requests(connection: Connection, user: UUID, wg: UUID) -> dict[str, Any]:
+    """`GET /v1/workgroups/{wg}/merge-requests` (`wg:read`): the newest `LIVE_SHOWN` live requests and the newest
+    `ENDED_SHOWN` ended ones, newest first; `cut` when either list left older ones out."""
+    rights.require(connection, user, rights.WG_READ, wg_id=wg)
+    rows = connection.execute(_LIST, {"wg": wg, "live": LIVE_SHOWN + 1, "ended": ENDED_SHOWN + 1}).fetchall()
+    live = [row for row in rows if row[14] in ("queued", "running")]
+    ended = [row for row in rows if row[14] not in ("queued", "running")]
+    dropped = {id(found[-1]) for found, shown in ((live, LIVE_SHOWN), (ended, ENDED_SHOWN)) if len(found) > shown}
+    return {"requests": [view(row) for row in rows if id(row) not in dropped], "cut": bool(dropped)}
+
+
+def _same(row: tuple[Any, ...], repo: str, number: int, base: str, head: str) -> bool:
+    return (row[3], row[4], row[5], row[6]) == (repo, number, base, head)
+
+
+def _checked_pull(connection: Connection, *, org: UUID, wg: UUID, repo: str, number: int, base: str, head: str) -> None:
+    """The pull request's facts admit the request (module docstring), else the refusal."""
+    found = pull(connection, org=org, wg=wg, repo=repo, number=number)
+    if found is None or not found.linked:
+        raise HubError("not_found")
+    if found.state != "open":
+        raise HubError("conflict", detail={"reason": "not_open"})
+    if found.base != base:
+        raise HubError("conflict", detail={"reason": "base_mismatch"})
+    if found.head_sha != head:
+        raise HubError("conflict", detail={"reason": "stale_head"})
+
+
+def _insert(
+    connection: Connection,
+    *,
+    org: UUID,
+    wg: UUID,
+    repo: str,
+    number: int,
+    base: str,
+    head: str,
+    actor: UUID | None,
+    origin: str,
+    grant: UUID | None,
+    order: UUID | None,
+    key: str,
+    now: datetime,
+) -> tuple[Any, ...]:
+    row = connection.execute(
+        "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, origin,"
+        " grant_id, order_id, policy_version, idempotency_key, state, created_at, updated_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'queued', %s, %s)"
+        f" ON CONFLICT DO NOTHING RETURNING {COLUMNS}",
+        (
+            UUID(uuid7(int(now.timestamp() * 1000))),
+            org,
+            wg,
+            repo,
+            number,
+            base,
+            head,
+            "hub" if actor is None else "user",
+            actor,
+            origin,
+            grant,
+            order,
+            # the version of the hub's assessor (ADR-1688), also before the executor runs or while it is off
+            policy.current().version(connection, repo, base) or merge_engine.VERSION,
+            key,
+            now,
+            now,
+        ),
+    ).fetchone()
+    if row is None:  # a live request of the organization holds the pull request (`merge_request_live`)
+        raise HubError("conflict", detail={"reason": "duplicate"})
+    audit(connection, row, "queued", now=now, actor=actor)
+    return cast(tuple[Any, ...], row)
+
+
+def _lock(connection: Connection, org: UUID, repo: str, number: int) -> None:
+    """Serialize the requests of one pull request of an organization, so the checks and the insert see each other."""
+    connection.execute(
+        "SELECT pg_catalog.pg_advisory_xact_lock(hashtextextended(%s::text, 1660))", (f"{org}:{repo}#{number}",)
+    )
+
+
+def create(
+    connection: Connection,
+    user: UUID,
+    wg: UUID,
+    *,
+    repo: str,
+    number: int,
+    base: str,
+    head_sha: str,
+    key: str,
+    now: datetime,
+    session: bool = False,
+) -> dict[str, Any]:
+    """`POST /v1/workgroups/{wg}/merge-requests` (`wg:write`, module docstring)."""
+    rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
+    if session:
+        raise HubError("mode_needs_instruction")
+    org = cast(UUID, rights.wg_org(connection, wg))
+    name = repo.lower()
+    if name not in MERGE_REPOS:
+        raise HubError("request_invalid", detail={"pointers": ["/repo"]})
+    _lock(connection, org, name, number)
+    again = connection.execute(
+        f"SELECT {COLUMNS} FROM hub.merge_request WHERE wg_id = %s AND actor_kind = 'user' AND actor_id = %s"
+        " AND idempotency_key = %s",
+        (wg, user, key),
+    ).fetchone()
+    if again is not None:
+        if not _same(again, name, number, base, head_sha):
+            raise HubError("conflict", detail={"reason": "idempotency_mismatch"})
+        unchanged()
+        return view(again)
+    grant = grants.covering(connection, wg, person=user, repo=name, base=base, now=now)
+    if grant is None:
+        raise HubError("forbidden", detail={"reason": "no_grant"})
+    _checked_pull(connection, org=org, wg=wg, repo=name, number=number, base=base, head=head_sha)
+    if freeze.frozen(connection, org):
+        raise HubError("conflict", detail={"reason": "frozen"})
+    row = _insert(
+        connection,
+        org=org,
+        wg=wg,
+        repo=name,
+        number=number,
+        base=base,
+        head=head_sha,
+        actor=user,
+        origin="api",
+        grant=grant,
+        order=None,
+        key=key,
+        now=now,
+    )
+    return view(row)
+
+
+def enqueue_automatic(
+    connection: Connection,
+    wg: UUID,
+    *,
+    origin: str,
+    repo: str,
+    number: int,
+    base: str,
+    head_sha: str,
+    key: str,
+    now: datetime,
+    order: UUID | None = None,
+) -> dict[str, Any]:
+    """A merge request of the hub's own automatic paths (ADR-1660 section 3): auto-merge, a merge order or the
+    coordinator decided the merge. Never a release base (no blanket automatic merge into `staging` or `main`), and
+    pinned and checked like a person's request; the executor revalidates it the same way. The same `origin` and key
+    again answer the first request."""
+    if origin not in AUTOMATIC:
+        raise ValueError("origin")
+    name = repo.lower()
+    if name not in MERGE_REPOS:
+        raise HubError("request_invalid", detail={"pointers": ["/repo"]})
+    if is_release(base):
+        raise HubError("request_invalid", detail={"pointers": ["/base"]})
+    org = rights.wg_org(connection, wg)
+    if org is None:
+        raise HubError("not_found")
+    _lock(connection, org, name, number)
+    again = connection.execute(
+        f"SELECT {COLUMNS} FROM hub.merge_request WHERE wg_id = %s AND actor_kind = 'hub' AND origin = %s"
+        " AND idempotency_key = %s",
+        (wg, origin, key),
+    ).fetchone()
+    if again is not None:
+        if not _same(again, name, number, base, head_sha):
+            raise HubError("conflict", detail={"reason": "idempotency_mismatch"})
+        return view(again)
+    _checked_pull(connection, org=org, wg=wg, repo=name, number=number, base=base, head=head_sha)
+    if freeze.frozen(connection, org):
+        raise HubError("conflict", detail={"reason": "frozen"})
+    row = _insert(
+        connection,
+        org=org,
+        wg=wg,
+        repo=name,
+        number=number,
+        base=base,
+        head=head_sha,
+        actor=None,
+        origin=origin,
+        grant=None,
+        order=order,
+        key=key,
+        now=now,
+    )
+    return view(row)
+
+
+def _settled(row: tuple[Any, ...]) -> bool:
+    """A cancel changes nothing of the request `row`: it ended, or it runs or waits in its base's merge queue
+    (`enqueued_at`) and is marked `cancel_requested` already."""
+    state, marked, enqueued = row[14], bool(row[16]), row[24] is not None
+    return state not in ("queued", "running") or (marked and (state == "running" or enqueued))
+
+
+def cancel(
+    connection: Connection, user: UUID, wg: UUID, request: UUID, *, now: datetime, session: bool = False
+) -> dict[str, Any]:
+    """`POST /v1/workgroups/{wg}/merge-requests/{request}/cancel` (`wg:write`): the requesting person or an admin of the
+    organization. A queued request ends `cancelled` at once; a running one, and a queued one that waits in its base's
+    merge queue (`enqueued_at`), is marked `cancel_requested`, which the executor honours before its write or by taking
+    it out of the merge queue first; an ended one stays as it is.
+
+    A request the read finds ended, or marked already where a mark is what a cancel writes, is answered from that read
+    without a row lock: the lock made such a repetition a write transaction with a durable commit of its own that
+    changed nothing (ADR-1191 section 4). Only a request to change is locked and read again, so a request that ended or
+    was marked between the two reads stays as it is."""
+    rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
+    if session:
+        raise HubError("mode_needs_instruction")
+    row = connection.execute(_ONE, (request, wg)).fetchone()
+    if row is None:
+        raise HubError("not_found")
+    if row[8] != user and not rights.can(connection, user, rights.ORG_ADMIN, org_id=row[1]):
+        raise HubError("forbidden")
+    if _settled(row):
+        unchanged()
+        return view(row)
+    row = cast(tuple[Any, ...], connection.execute(f"{_ONE} FOR UPDATE", (request, wg)).fetchone())  # never deleted
+    if _settled(row):
+        unchanged()  # ended or marked between the read and the lock
+        return view(row)
+    if row[14] == "queued" and row[24] is None:
+        changed = connection.execute(
+            "UPDATE hub.merge_request SET state = 'cancelled', reason = 'cancelled', updated_at = %s, ended_at = %s"
+            f" WHERE id = %s RETURNING {COLUMNS}",
+            (now, now, request),
+        ).fetchone()
+    else:
+        changed = connection.execute(
+            f"UPDATE hub.merge_request SET cancel_requested = true, updated_at = %s WHERE id = %s RETURNING {COLUMNS}",
+            (now, request),
+        ).fetchone()
+    done = cast(tuple[Any, ...], changed)
+    audit(connection, done, "cancel", now=now, actor=user)
+    return view(done)

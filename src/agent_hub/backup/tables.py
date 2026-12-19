@@ -415,6 +415,12 @@ RULES: tuple[TableRule, ...] = (
     TableRule("auto_merge_release", "wg_id = ANY(%(wgs)s)"),
     # the merge orders of a person a workgroup keeps (ADR-1433)
     TableRule("auto_merge_order", "wg_id = ANY(%(wgs)s)"),
+    # merge grants, merge requests and the merge freeze (ADR-1660)
+    TableRule("merge_grant", "wg_id = ANY(%(wgs)s)"),
+    TableRule("merge_request", "wg_id = ANY(%(wgs)s)"),
+    TableRule("merge_freeze", "org_id = %(org)s"),
+    # the merge managers of the organization (ADR-1660, owner decision of 2026-12-18)
+    TableRule("merge_manager", "org_id = %(org)s"),
     TableRule("log_query", WG_ROWS),
     # the laptop bridge (ADR-904 stage S4a): the switch of the org's users, the releases to its workgroups and the
     # requests of its workgroups' sessions (their sealed answers, which only the workgroup's key holders open)
@@ -592,6 +598,12 @@ RULES: tuple[TableRule, ...] = (
     TableRule("pr_fix_state", ORG_ROWS),
     # the orders of the guard of open pull requests (ADR-1517): rows of the org
     TableRule("core_pull_order", ORG_ROWS),
+    # the intents of the shadow of the hub's pull request orchestration (ADR-1661): rows of the org, append-only (the
+    # writer may only read and insert, migration `20261218175158_pr_flow_intent`), so the rebuild never locks them
+    TableRule("core_pull_intent", ORG_ROWS, append_only=True),
+    # the runs of the recorded GitHub writes of the hub's pull request orchestration (ADR-1661 step 5): rows of the org,
+    # append-only as well (the writer may only read and insert, migration `20261218193540_core_pull_intent_run`)
+    TableRule("core_pull_intent_run", ORG_ROWS, append_only=True),
     # who took part in a pull request (ADR-650): rows of a workgroup, by their task
     TableRule("pr_involvement", WG_ROWS),
     # attachments of prompts (ADR-109): the chunks reference their object
@@ -603,9 +615,14 @@ RULES: tuple[TableRule, ...] = (
     TableRule("prompt_withdrawal", TASK_ROWS),
     # the anonymous daily counters of the web clients (ADR-086 section 5), hub-wide and kept (rule E-66)
     TableRule("ui_health_daily", ALL_ROWS),
+    # ... and their slots, which concurrent reports add to (20261219013056_ui_health_slot), likewise
+    TableRule("ui_health_slot", ALL_ROWS),
     # what the hub deleted or overwrote (rule E-66, `HISTORY_ROWS`)
     TableRule("row_history", HISTORY_ROWS, append_only=True, columns=HISTORY_EXPORT),
     TableRule("audit", ALL_ROWS, append_only=True),
+    # the first rows of reads that wait for their place in the chain (ADR-063 section 3 amendment of 2026-12-18): a
+    # restored hub appends the ones that still wait
+    TableRule("audit_read_wait", ALL_ROWS),
     TableRule("audit_checkpoint", ALL_ROWS, append_only=True),
     # the signed anchor after the removal of the legacy read rows (ADR-063 addendum of 2026-12-15), at most one
     TableRule("audit_anchor", ALL_ROWS, append_only=True),
@@ -656,6 +673,12 @@ EXCLUDED: Mapping[str, str] = {
         "the hub-wide stored verification of the audit chain (migration 20261215151724_audit_verify), derived from"
         " hub.audit: no org's data; the job's first step writes its row (no row: nothing verified yet), so a restored"
         " hub verifies its restored chain again from the start"
+    ),
+    "access_pending": (
+        "runtime state: the open model access decisions the hub makes right after the answers of the changes that left"
+        " them (migration 20261218193348_access_pending); the decisions themselves are in session_access and the"
+        " audit chain, a restored hub's next changes write such rows again, and the periodic review"
+        " (models.access_review) decides again for the live sessions it covers"
     ),
     "prompt_route_start": (
         "the starts of the prompt routing (migration 20261215234412_prompt_route_start), derived from the sessions,"

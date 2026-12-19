@@ -36,7 +36,7 @@ Since rule [E-66](../KONZEPT.md#e-66) (the hub does not delete, `02-data-model.m
   `inbox_drained`, live and in its kept rows, as a platform device drains other orgs' workgroups and the column is
   read only while a connection lasts) and the newest VM start queue
   (`device_vm_queue`) only of the devices the organization owns, with only the entries that name its own tasks;
-- the anonymous UI health counters (`ui_health_daily`, hub-wide, complete in every export);
+- the anonymous UI health counters (`ui_health_daily` and `ui_health_slot`, hub-wide, complete in every export);
 - the kept rows of `row_history` selected like the live rows they were (the org, its workgroups, users, devices,
   tasks and sessions; the history of a VM start queue under the same rule as the queue), and every row of kind `hub`
   (the community, the platform's invitations) in every export;
@@ -240,6 +240,7 @@ append-only sources; `--check` only compares (exit 1 on differences).
 Use it after a suspected projection bug; it
 never changes source rows.
 While the hub keeps running, its one transaction holds an EXCLUSIVE lock on every table that is not append-only, also with `--check`, so every request that writes to one of these tables waits until it ends (`agent_hub.backup.rebuild`).
+The one exception are the tables of `rebuild.NOT_PROJECTED` (`hub.audit_read_wait`): no rebuilder derives them, so the rebuild neither locks nor compares them, and a read that stores its waiting first row does not wait for it.
 The wait of these writers is open as a place under rule [E-87](../KONZEPT.md#e-87) until the owner decides or its repair is merged ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9).
 
 ## 5. Runner store wipe

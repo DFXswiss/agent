@@ -25,6 +25,7 @@ export const COVERS = [
   'list:task.charges',
   'tab:ci',
   'list:task.ci',
+  'tab:participants',
 ];
 
 const tab = (task: string, id: string) => `${task}?tab=${id}`;
@@ -78,7 +79,7 @@ test('tab:operations', async ({ volume }, info) => {
     id: 'tab:operations',
     path: tab(orgPath(volume.data, `/t/${volume.data.big_task}`), 'operations'),
     ready: (page) => page.getByTestId('operations.item').first(),
-    primary: (page) => page.getByTestId('operations.open').first(),
+    primary: (page) => page.getByTestId('operations.menu.more').first(),
     also: ['list:task.operations'],
   });
 });
@@ -109,17 +110,18 @@ test('tab:audit', async ({ volume }, info) => {
     id: 'tab:audit',
     path: tab(orgPath(volume.data, `/t/${volume.data.big_task}`), 'audit'),
     ready: (page) => page.getByTestId('audit.row').first(),
-    primary: (page) => page.getByTestId('audit.filter.apply'),
+    primary: (page) => page.getByTestId('audit.filter.action'),
     also: ['list:task.audit'],
   });
 });
 
-// what the volume task consumed (ADR-477): the summary and the breakdown of its many sessions (at most 1000 rows)
+// what the volume task consumed (ADR-477): the summary with the table of its many sessions and the breakdown of its
+// machines (at most 1000 rows)
 test('tab:consumption', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'tab:consumption',
     path: tab(orgPath(volume.data, `/t/${volume.data.big_task}`), 'consumption'),
-    ready: (page) => page.getByTestId('consumption.breakdown'),
+    ready: (page) => page.getByTestId('consumption.summary'),
     primary: (page) => page.getByTestId('consumption.reload'),
     also: ['list:task.consumption'],
   });
@@ -143,5 +145,15 @@ test('tab:charges', async ({ volume }, info) => {
     ready: (page) => page.getByTestId('charges.sessions'),
     primary: (page) => page.getByTestId('charges.reload'),
     also: ['list:task.charges'],
+  });
+});
+
+// the people of the volume task (the DFX Work design): who created it, its person and who started its many sessions
+test('tab:participants', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'tab:participants',
+    path: tab(orgPath(volume.data, `/t/${volume.data.big_task}`), 'people'),
+    ready: (page) => page.getByTestId('task.people.card'),
+    primary: (page) => page.getByTestId('task.tabs.people'),
   });
 });

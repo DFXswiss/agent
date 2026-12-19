@@ -185,6 +185,47 @@ describe('e2e environment', () => {
     ).rejects.toThrow();
   });
 
+  it('hands a volume lane its start deadline, so it stops waiting for the other lane in time', async () => {
+    const base = join(WEB_DIR, 'node_modules', '.tmp');
+    mkdirSync(base, { recursive: true });
+    const dir = mkdtempSync(join(base, 'hub-args-'));
+    try {
+      const script = join(dir, 'hub.cjs');
+      const seen = join(dir, 'argv.json');
+      writeFileSync(
+        script,
+        `require('node:fs').writeFileSync(${JSON.stringify(seen)}, JSON.stringify(process.argv.slice(2))); process.exit(5);`,
+      );
+      const run = (options: { volumeCache?: string; readyTimeoutMs?: number }) =>
+        startHub({ python: process.execPath, script, port: 9, rootKey: 'k', ...options });
+      await expect(run({ volumeCache: '/cache', readyTimeoutMs: 1_500_000 })).rejects.toThrow('exited with 5');
+      expect(JSON.parse(readFileSync(seen, 'utf8'))).toEqual([
+        '--port',
+        '9',
+        '--root-key',
+        'k',
+        '--volume-cache',
+        '/cache',
+        '--ready-within',
+        '1500',
+      ]);
+      // without the cache there is no other lane to wait for, without a wait no deadline
+      await expect(run({ readyTimeoutMs: 1_500_000 })).rejects.toThrow('exited with 5');
+      expect(JSON.parse(readFileSync(seen, 'utf8'))).toEqual(['--port', '9', '--root-key', 'k']);
+      await expect(run({ volumeCache: '/cache' })).rejects.toThrow('exited with 5');
+      expect(JSON.parse(readFileSync(seen, 'utf8'))).toEqual([
+        '--port',
+        '9',
+        '--root-key',
+        'k',
+        '--volume-cache',
+        '/cache',
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('maps every spelling of an app source', () => {
     expect(sourcePath('../../../../web/src/main.tsx')).toBe('src/main.tsx');
     expect(sourcePath('localhost-1/assets/src/ui/x.tsx')).toBe('src/ui/x.tsx');

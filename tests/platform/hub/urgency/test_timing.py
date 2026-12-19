@@ -55,13 +55,15 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device.features import MODEL_ACCESS_ORDER
 from agent_hub.features import Switches
+from agent_hub.http import timing
 from agent_hub.models import access
+from agent_hub.notifications import signals as worker
 from agent_hub.scheduler import settings
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import lock_task
 from agent_hub.urgency import jobs, rule
 from agent_hub.urgency import store as urgency
-from tests.platform.hub.conftest import HubDatabase, hub_environ
+from tests.platform.hub.conftest import HubDatabase, hub_environ, real_decisions
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import OPUS, _further
 from tests.platform.hub.orgs.support import REGISTERED, Actor
@@ -140,10 +142,31 @@ def timed(call: Callable[[], Any]) -> float:
     return (time.perf_counter() - start) * 1000
 
 
-def measured(call: Callable[[], Any]) -> list[float]:
-    """One warm-up, then `ROUNDS` calls measured each on its own."""
+def measured(call: Callable[[], Any], after: Callable[[], Any] = lambda: None) -> list[float]:
+    """One warm-up, then `ROUNDS` calls measured each on its own; `after` runs after each call, outside its measure
+    (the wait for the notification worker's decisions after the call's answer)."""
     call()
-    return [timed(call) for _ in range(ROUNDS)]
+    after()
+    found = []
+    for _ in range(ROUNDS):
+        found.append(timed(call))
+        after()
+    return found
+
+
+WORKER = "signal notifications"
+"""The owner of the notification worker's statements in the hub's recording (`agent_hub.notifications.signals`)."""
+
+
+def worker_figures() -> tuple[int, int, float]:
+    """The statements of the notification worker the hub recorded so far: their count, how many took over 100 ms and
+    the longest in ms (`agent_hub.http.timing`)."""
+    found = [item for item in timing.TIMINGS.snapshot().statements if item.owner == WORKER]
+    return (
+        sum(item.count for item in found),
+        sum(item.over for item in found),
+        max((item.largest for item in found), default=0.0) * 1000,
+    )
 
 
 def _ok(response: Any) -> Any:
@@ -318,10 +341,18 @@ WRITES = "SELECT (SELECT count(*) FROM hub.session_access), (SELECT count(*) FRO
 
 
 def _writes(keys: Keys, call: Callable[[], Any]) -> tuple[list[float], float, float]:
-    """`measured(call)` with the access rows and the audit rows a measured request writes, on average."""
+    """`measured(call)` with the access rows and the audit rows a measured request and the decisions it leaves for
+    right after its answer write, on average. The real notification worker makes those decisions
+    (`agent_hub.models.pending`); each call's are awaited outside the call's measure."""
     [before] = keys.rows(WRITES)
-    times = measured(call)
+    count, over, _longest = worker_figures()
+    with real_decisions(keys.hub):
+        times = measured(call, worker.wait)
     [after] = keys.rows(WRITES)
+    # every statement of the worker's decisions holds the bound as well (ADR-1191 section 2)
+    counted, overs, longest = worker_figures()
+    print(f"worker after the call: {counted - count} statements, {overs - over} over 100 ms, longest {longest:.1f} ms")
+    assert overs == over, f"{overs - over} statements of the worker over 100 ms, the longest {longest:.1f} ms"
     return times, (after[0] - before[0]) / (ROUNDS + 1), (after[1] - before[1]) / (ROUNDS + 1)
 
 
@@ -412,6 +443,8 @@ def _steady(keys: Keys, writer: Actor, task: str, sessions: list[str]) -> dict[s
         ),
         f"PUT /v1/subscriptions/{{id}} (credential store, {len(sessions)} live sessions)": _writes(keys, store_record),
         f"POST /v1/device/outbox (reading, {len(sessions)} sessions on it)": _writes(keys, push_reading),
+        # the status of the decisions left for after the answers (`access_decisions`, `agent_hub.models.pending`)
+        "GET /v1/me (access_decisions)": _writes(keys, lambda: _ok(browser.get("/v1/me"))),
     }
     consents = iter([_live(keys) for _ in range(ROUNDS + 1)])
 
@@ -434,14 +467,10 @@ def _steady(keys: Keys, writer: Actor, task: str, sessions: list[str]) -> dict[s
 
 
 def _bound(figures: dict[str, tuple[list[float], float, float]], report: str) -> None:
-    """The calls that hold the bound on the base's own code hold it (the others do not there either: the pull request
-    text names the figures)."""
-    bound_calls = {
-        name: times
-        for name, (times, _rows, _audits) in figures.items()
-        if name.startswith(("PUT /v1/tasks/{task}/fields", "POST /v1/tasks", "placement"))
-    }
-    assert all(max(times) < BOUND_MS for times in bound_calls.values()), report
+    """Every measured call holds the bound, every single request of it (ADR-1191 section 2), and so does every
+    statement of the notification worker that made the decisions right after the answers (`agent_hub.models.pending`,
+    one session per transaction, checked by `_writes` for each call): no call is left out."""
+    assert all(max(times) < BOUND_MS for times, _rows, _audits in figures.values()), report
 
 
 @pytest.mark.usefixtures("bound")

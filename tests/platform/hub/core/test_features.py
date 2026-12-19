@@ -61,6 +61,12 @@ ALL = frozenset(
         "open_pull_guard",
         "pull_supervision",
         "tests_in_run_vm",
+        "merge_requests",
+        "merge_executor",
+        "hub_pr_orchestration",
+        "hub_pr_merge_handoff",
+        "hub_pr_live",
+        "merge_criteria_hub",
     }
 )
 """The features `FILE` switches on in `dev` and for a hub outside the three environments: every known one."""
@@ -139,6 +145,12 @@ def test_the_features_the_hub_knows() -> None:
         "open_pull_guard",
         "pull_supervision",
         "tests_in_run_vm",
+        "merge_requests",
+        "merge_executor",
+        "hub_pr_orchestration",
+        "hub_pr_merge_handoff",
+        "hub_pr_live",
+        "merge_criteria_hub",
     )
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
     assert features.PULLS_STALE_BY_PERSON == "pulls_stale_by_person"
@@ -169,6 +181,16 @@ def test_the_features_the_hub_knows() -> None:
     assert features.PULL_SUPERVISION not in features.KIND_FEATURES.values()
     assert features.TESTS_IN_RUN_VM == "tests_in_run_vm"
     assert features.TESTS_IN_RUN_VM not in features.KIND_FEATURES.values()
+    assert (features.MERGE_REQUESTS, features.MERGE_EXECUTOR) == ("merge_requests", "merge_executor")
+    assert features.MERGE_EXECUTOR not in features.KIND_FEATURES.values()
+    assert features.HUB_PR_ORCHESTRATION == "hub_pr_orchestration"
+    assert features.HUB_PR_ORCHESTRATION not in features.KIND_FEATURES.values()
+    assert features.HUB_PR_MERGE_HANDOFF == "hub_pr_merge_handoff"
+    assert features.HUB_PR_MERGE_HANDOFF not in features.KIND_FEATURES.values()
+    assert features.HUB_PR_LIVE == "hub_pr_live"
+    assert features.HUB_PR_LIVE not in features.KIND_FEATURES.values()
+    assert features.MERGE_CRITERIA_HUB == "merge_criteria_hub"
+    assert features.MERGE_CRITERIA_HUB not in features.KIND_FEATURES.values()
 
 
 def test_auto_fix_conflicts_is_a_feature_with_its_sealed_event_kind() -> None:
@@ -230,8 +252,11 @@ def test_switches_of_an_environment() -> None:
             changed(("features",), {}),
             "features misses keys: ai_value, auto_fix_conflicts, coordinator_base_merge, coordinator_check_triage,"
             " coordinator_light_on_push, coordinator_review1_scope, coordinator_review_carry, cost_monitoring,"
-            " device_capacity_charts, device_retirement, direct_messages, mac_booking, milestones, multi_agent,"
-            " open_pull_guard, pull_supervision, pulls_stale_by_person, referral, repo_overview,"
+            " device_capacity_charts, device_retirement, direct_messages, hub_pr_live, hub_pr_merge_handoff,"
+            " hub_pr_orchestration, mac_booking,"
+            " merge_criteria_hub, merge_executor, merge_requests, milestones, multi_agent, open_pull_guard,"
+            " pull_supervision,"
+            " pulls_stale_by_person, referral, repo_overview,"
             " start_device_capacity, start_net_free, task_glance, task_handling, tests_in_run_vm, urgency_quota_pause,"
             " vm_classes, work_management, workspace_usage",
         ),
@@ -391,6 +416,12 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "open_pull_guard",
                 "pull_supervision",
                 "tests_in_run_vm",
+                "merge_requests",
+                "merge_executor",
+                "hub_pr_orchestration",
+                "hub_pr_merge_handoff",
+                "hub_pr_live",
+                "merge_criteria_hub",
             }
         ),
     )

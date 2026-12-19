@@ -488,6 +488,7 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
         expected.append((table, f"{table}_removed", "O", 1 | 8, f"{table}_removed"))
     # ... and the anonymous UI counters, never deleted, also by the previous hub code
     expected.append(("ui_health_daily", "ui_health_daily_kept", "O", 1 | 2 | 8, "keep_in_place"))
+    expected.append(("ui_health_slot", "ui_health_slot_kept", "O", 1 | 2 | 8, "keep_in_place"))
     # the owner of a request nonce's key before its insert, for the export (migration 20261210092541_removed_archives)
     expected.append(("request_nonce", "request_nonce_owner", "O", 1 | 2 | 4, "request_nonce_owner"))
     # and the model binding of a session that never changes, before an update of its columns (ADR-791, migration
@@ -513,6 +514,11 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
     # link and after a task is closed or opened again (ADR-1137 section 7, migration 20261214231556_core_pull_claimed;
     # 4 = insert, 16 = update)
     expected.append(("core_pull", "core_pull_claimed", "O", 1 | 2 | 4, "core_pull_claimed"))
+    # rule E-66: a read's first row that waits for its place in the chain is never deleted, and only its chain place is
+    # set, once, before every update and delete and before a truncate, also by the previous hub code (ADR-063 section 3
+    # amendment of 2026-12-18, migration 20261218173012_audit_read_wait)
+    expected.append(("audit_read_wait", "audit_read_wait_kept", "A", 1 | 2 | 8 | 16, "audit_read_wait_kept"))
+    expected.append(("audit_read_wait", "audit_read_wait_no_truncate", "A", 2 | 32, "audit_read_wait_kept"))
     expected.append(("core_pull_task", "core_pull_task_claims", "O", 1 | 4, "core_pull_claimed"))
     expected.append(("task", "task_core_pull_claims", "O", 1 | 16, "core_pull_claimed"))
     # and the time of the newest change of a core pull request: set before an insert or update of the pull request, and
@@ -558,3 +564,41 @@ def test_triggers_fire_in_replica_mode(migrated_db: HubDatabase, table: str) -> 
         for statement in _changes(table):
             with pytest.raises(psycopg.errors.RaiseException):
                 admin.execute(statement)
+
+
+WAITING_ROW = (
+    "INSERT INTO hub.audit_read_wait (at, actor_kind, action, result, detail)"
+    " VALUES (now(), 'user', 'read.me', 'ok', '{}'::jsonb) RETURNING id"
+)
+"""A read's first row that waits for its place in the chain (migration 20261218173012_audit_read_wait)."""
+
+
+@pytest.mark.parametrize("replica", [False, True])
+def test_a_waiting_read_row_changes_only_its_chain_place_once(migrated_db: HubDatabase, *, replica: bool) -> None:
+    """The guard of `hub.audit_read_wait` (`hub.audit_read_wait_kept`, enabled always): for the owner, who holds every
+    privilege, also under `session_replication_role = replica`, the database refuses a delete, a truncate, a change of
+    any other column and every change of the chain place but the first setting; that one setting passes."""
+    with migrated_db.admin() as admin:
+        if replica:
+            admin.execute("SET session_replication_role = replica")
+        found = admin.execute(WAITING_ROW).fetchone()
+        assert found is not None
+        row = found[0]
+        refused_before = (
+            ("DELETE FROM hub.audit_read_wait WHERE id = %s", (row,)),
+            ("TRUNCATE hub.audit_read_wait", None),
+            ("UPDATE hub.audit_read_wait SET action = 'read.org' WHERE id = %s", (row,)),
+            ("UPDATE hub.audit_read_wait SET chained_seq = 7, detail = '{\"x\": 1}'::jsonb WHERE id = %s", (row,)),
+        )
+        for statement, params in refused_before:
+            with pytest.raises(psycopg.errors.RaiseException):
+                admin.execute(statement, params)
+        admin.execute("UPDATE hub.audit_read_wait SET chained_seq = 7 WHERE id = %s", (row,))
+        for statement, params in (
+            ("UPDATE hub.audit_read_wait SET chained_seq = 8 WHERE id = %s", (row,)),
+            ("UPDATE hub.audit_read_wait SET chained_seq = NULL WHERE id = %s", (row,)),
+            ("DELETE FROM hub.audit_read_wait WHERE id = %s", (row,)),
+        ):
+            with pytest.raises(psycopg.errors.RaiseException):
+                admin.execute(statement, params)
+        assert admin.execute("SELECT chained_seq FROM hub.audit_read_wait WHERE id = %s", (row,)).fetchone() == (7,)

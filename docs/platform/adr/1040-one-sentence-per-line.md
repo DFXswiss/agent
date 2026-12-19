@@ -75,7 +75,7 @@ A sentence that ends with `:` or `;` has no boundary by design.
 
 Exemptions, each named in the check:
 
-- **Protected names** (`EXEMPT_NAMES`): every file named `agents.md` in any case (`AGENTS.md`, `docs/platform/agents.md`, `web/public/agents.md`), which a platform session can neither check out nor write nor commit (ADR-045, ADR-492).
+- **Protected names** (`EXEMPT_NAMES`): every file named `agents.md` in any case (`AGENTS.md` and the former copies of the guide in `docs/platform/` and `web/public/`), which a platform session can neither check out nor write nor commit (ADR-045, ADR-492).
 - **Legacy files** (`EXEMPT_FILES`, `EXEMPT_PREFIXES`): the 27 Markdown files outside the platform areas of ADR-001 that `tests/platform/test_legacy_untouched.py` freezes, 16 named files and the 11 of the pilot:
   `README.md`, `PROTOCOL.md`, `KEY-PROTOCOL.md`, `RECORD-PROTOCOL.md`, six files of `docs/` (`a38-job-adapters.md`, `conflict-mandate.md`, `device-protocol.md`, `github-accounts.md`, `github-app-company-identity.md`, `team-record.md`),
   the six legacy skills (`skills/session-store/SKILL.md`, `src/agent_cli/skills/*/SKILL.md`) and the 11 tracked Markdown files of the Browser Use pilot `pilots/browser_use/` (six of them `bench/prompts/*.md`).

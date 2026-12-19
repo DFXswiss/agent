@@ -3,6 +3,7 @@
 Status: Accepted (2026-12-16; the owner's change of the automatic placement objective, through the task owner's agent).
 Amends [ADR-819](819-one-load-score-per-device.md) sections 4, 7 and 11 and its open decision 3, [ADR-1284](1284-the-least-strained-device-first.md) decision 2 and 3 (the order after the strain), [ADR-631](631-a-task-moves-off-a-device-short-of-room.md) section 7 (the child's device) and [ADR-538](538-a-runner-is-only-hardware.md) section 4c point 4 (the device of a central build).
 Changes the rule [E-71](../KONZEPT.md#e-71) as recorded there on 2026-12-16.
+Since rule [E-92](../KONZEPT.md#e-92) (2026-12-19, [ADR-1774](1774-every-vm-is-self-contained-and-placed-independently.md)) the "required affinity" of a session's work VMs, browser VMs, test runs and CI VMs below and the binding of a child to its parent are implementation gaps (ADR-1774 section 5), not decisions; the text below records the built state.
 
 - [KONZEPT](../KONZEPT.md): [E-71](../KONZEPT.md#e-71), [E-78](../KONZEPT.md#e-78), [E-76](../KONZEPT.md#e-76), [E-89](../KONZEPT.md#e-89)
 - Deviates from DESIGN.md: no
@@ -34,6 +35,8 @@ Every path of the hub that gives a device work, and what this decision does with
 - Path: the re-scheduling of waiting sessions (`agent_hub.scheduler.reschedule`), the attempt after a failed start (`choose(avoid=...)`)
   - Now: each session's transaction counts again after the lock, so a round spreads; the avoided device stays avoided.
 - Path: the successor after a device failure (`failover.sweep.target`) and after a runner below the minimum version (`failover.outdated.decision`)
+  - Now: the occupancy order, after the lock.
+- Path: the successor of a resting monitor session whose device lacks the key epochs of its check (`failover.keyless.handle`, through `failover.outdated.decision`, ADR-940 §5)
   - Now: the occupancy order, after the lock.
 - Path: a child of a `subagent.request` (`operations.placement.device_for`) and its attempt after a refusal (`sessions.child_retry.device_for`)
   - Now: the parent's device keeps the child while it has room, is not strained and is as little occupied as the best other candidate with room; otherwise the least occupied candidate takes it.

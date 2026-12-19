@@ -51,7 +51,8 @@ test('an admin adds an existing account by its account code without the person c
   expect(await bobPage.evaluate(() => navigator.clipboard.readText())).toBe(code);
   // the admin types it (after a malformed one) and admits
   await visit(page, `/o/${ada.org}/members`);
-  await page.getByTestId('members.admit.open').click();
+  await page.getByTestId('members.invite.open').click();
+  await page.getByTestId('members.add.mode.admit').click();
   await find(page, 'nope');
   await expect(page.getByTestId('members.admit.error')).toHaveText('Code not valid');
   await find(page, code);
@@ -68,7 +69,8 @@ test('an admin adds an existing account by its account code without the person c
 
   await expect(page.getByTestId('members.item')).toHaveCount(2);
   // the same code again
-  await page.getByTestId('members.admit.open').click();
+  await page.getByTestId('members.invite.open').click();
+  await page.getByTestId('members.add.mode.admit').click();
   await expect(page.getByTestId('members.admit.done')).toHaveCount(0);
   await find(page, code);
   await expect(page.getByTestId('members.admit.error')).toHaveText('This account is a member already.');

@@ -89,7 +89,7 @@ export function ChoiceMenu({
                   type="button"
                   role="menuitemradio"
                   aria-checked={choice.current === true}
-                  className="flex min-h-11 w-full items-center gap-2 px-3 text-left text-sm text-theme-text hover:bg-theme-surface-sunken focus-visible:bg-theme-accent-surface focus-visible:outline-none aria-checked:font-semibold"
+                  className="flex min-h-11 w-full items-center gap-2 px-4 text-left text-sm text-theme-text hover:bg-theme-surface-sunken focus-visible:bg-theme-accent-surface focus-visible:outline-none aria-checked:font-semibold"
                   onClick={() => {
                     close(true);
                     if (choice.current !== true) onChoose(choice.id);
@@ -102,7 +102,7 @@ export function ChoiceMenu({
               </li>
             ))
           ) : (
-            <li role="none" className="px-3 py-2 text-sm text-theme-text-muted" data-testid={`${testId}.note`}>
+            <li role="none" className="px-4 py-2 text-sm text-theme-text-muted" data-testid={`${testId}.note`}>
               {choices.note}
             </li>
           )}

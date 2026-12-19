@@ -2,7 +2,8 @@
 // run of tool calls: `⎿  1 action not run · permission denied` and `│ Reason: PreToolUse:Grep hook error: <reason>`.
 // Every other decision and the summaries of the routine calls (ADR-086 section 3) are the platform's own: the detailed
 // transcript (Ctrl+O) shows them as dim `⎿` lines with their time; the tab Chat shows only the denials.
-import { formatEventTime, formatNumber, localTimeZone } from '../../../core/i18n';
+import { logTime } from '../../../core/calm/time';
+import { formatNumber, localTimeZone } from '../../../core/i18n';
 import { isRecord } from '../../../core/registry';
 import type { TimelineItem } from '../../../core/chat/timeline';
 import { useNow } from '../../countdown/useNow';
@@ -82,7 +83,7 @@ export function HookLine({ item }: { readonly item: TimelineItem }) {
       t('claude.hook.decision', { hook: hookName(body), decision: field(body, 'decision') ?? 'none' }) +
       (reason === null ? '' : ` (${reason})`);
   }
-  const time = item.at === 0 ? '' : ` · ${formatEventTime(item.at, { locale, timeZone: localTimeZone(), now })}`;
+  const time = item.at === 0 ? '' : ` · ${logTime(item.at, { locale, timeZone: localTimeZone(), now })}`;
   return (
     <Branch color={CLAUDE.inactive} testId="claude.hook">
       <span data-decision={field(body, 'decision') ?? 'none'} data-testid="chat.hook">

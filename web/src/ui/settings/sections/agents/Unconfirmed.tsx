@@ -10,6 +10,7 @@ import { requestErrorCode } from '../../../../core/requests/client';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import { Dialog } from '../../../screens/members/Dialog';
+import { DialogActions } from '../../../responsive/Sheet';
 import { useDirectory } from '../../../screens/tasks/hooks';
 import { useAppEnv } from '../../../shell/context';
 import { useReason } from '../github/reason';
@@ -43,7 +44,7 @@ function Org({ org }: { readonly org: string }) {
     }
   };
   return (
-    <li className="flex flex-wrap items-center gap-3 py-2" data-testid="agents.unconfirmed.item" data-org={org}>
+    <li className="flex flex-wrap items-center gap-4 py-2" data-testid="agents.unconfirmed.item" data-org={org}>
       <span className="min-w-0 flex-1 break-words font-medium" data-testid="agents.unconfirmed.name">
         {name ?? t('agents.unconfirmed.unnamed')}
       </span>
@@ -69,16 +70,7 @@ function Org({ org }: { readonly org: string }) {
               {t('agents.unconfirmed.dialog.failed', { reason: reason(failure) })}
             </p>
           )}
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              className={PRIMARY}
-              onClick={() => void confirm()}
-              disabled={busy}
-              data-testid="agents.unconfirmed.dialog.confirm"
-            >
-              {t('agents.unconfirmed.dialog.confirm', { name })}
-            </button>
+          <DialogActions>
             <button
               type="button"
               className={BUTTON}
@@ -88,7 +80,16 @@ function Org({ org }: { readonly org: string }) {
             >
               {t('agents.dialog.cancel')}
             </button>
-          </div>
+            <button
+              type="button"
+              className={PRIMARY}
+              onClick={() => void confirm()}
+              disabled={busy}
+              data-testid="agents.unconfirmed.dialog.confirm"
+            >
+              {t('agents.unconfirmed.dialog.confirm', { name })}
+            </button>
+          </DialogActions>
         </Dialog>
       )}
     </li>
@@ -104,9 +105,8 @@ export function Unconfirmed() {
   const list = useMemo(() => unconfirmedOrgs(app.store), [app, orgs, userId]);
   if (list.length === 0) return null;
   return (
-    <section className="flex flex-col gap-1 rounded border border-amber-500 p-3" data-testid="agents.unconfirmed">
-      <h3 className="font-semibold">{t('agents.unconfirmed.title')}</h3>
-      <p className="text-sm text-gray-700">{t('agents.unconfirmed.about')}</p>
+    <section className="flex flex-col gap-2" data-testid="agents.unconfirmed">
+      <h3 className="text-sm font-semibold text-gray-900">{t('agents.unconfirmed.title')}</h3>
       <ul className="flex flex-col divide-y divide-gray-200">
         {list.map((org) => (
           <Org key={org} org={org} />

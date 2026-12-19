@@ -1,0 +1,283 @@
+"""The reads and the one write of the shadow job (ADR-1661 step 2): `hub.core_pull` in, `hub.core_pull_intent` out.
+
+- `candidates`: the pull requests a pass plans - the open pull requests of listed, coordinated core repositories in the
+  order of their repository and number after a position, and at the start of a cycle those closed or merged within
+  `ENDED_WINDOW` (their runs are cancelled once).
+- `read_pull`: the view of one pull request (`events.View`) as the hub's reader keeps it (ADR-1137): the reader folds
+  GitHub's deliveries and its reconciliation into `hub.core_pull`, so the row is the reconciled state, and the view is
+  never `tied`. `conflict` is GitHub's `conflict` for exactly the current head and base (`mergeable_current`). `fork`
+  comes from the hub's own facts of the head (`hub.core_pull_facts`, ADR-1316 P5); without facts of exactly this head
+  it is unknown and counts as a fork, so nothing is dispatched or cancelled on a guess. `left` (ADR-1661 section 8)
+  is the heads the pull request left in the order the reader recorded them - the old values of its `head` rows of
+  `hub.core_pull_change`, the newest `events.LEFT_LIMIT` - so the planner gives a head the branch returns to and
+  leaves again, or closes on, a new cancel; `previous_head` is the last of them, the head the pull request left last,
+  but only when that move came after the job's first record of the pull request or the job recorded an intent of the
+  head left: a head left before the job saw it and never recorded by it gets no cancel, as `events.reconcile` starts a
+  new view without one (the reader's and the job's times come from two clocks, so a recorded head always counts).
+  Only a pull request whose head changes the reader never recorded takes `previous_head` from the newest intent
+  recorded for another head while it was current - every intent but a `ci_cancel`, which a pass records for the head
+  it left at the same instant as the new head's intents, so their order would be a guess.
+  `cycle` (ADR-1661 section 8) is the number of times the reader saw the pull request reopened (its `reopened` rows
+  of `hub.core_pull_change`), so a pull request closed and reopened on the same head is a new open cycle.
+- `read_done`: what the hub recorded for the view's head (`plan.Done`). An intent of the mode `shadow` counts as
+  carried out when it was recorded, since nothing carries it out; one of the mode `live` (ADR-1661 step 5) once
+  `prflow.live` claimed or recorded it, whatever the outcome, at the time of its first row (the claim; one value per
+  intent, however many rows its run has), or - when it never ran within
+  `LIVE_WINDOW` - at its record, so the recovery, the fix and the question to a person follow a write that did not
+  happen as they follow one that did not help. `dispatched_at` and `rerun_at` are those times of the newest
+  `ci_dispatch`/`ci_recover` and `ci_rerun`, the dispatches and `recovered` only of the view's open cycle (the
+  intent's detail `cycle`, `0` for an intent without one); the statuses count as recorded, so a write that failed is
+  not planned again for the same head. `transitions` counts every recorded `ready` and `draft_hold` of the head (the
+  attempt of the next one), but `last_transition` is the newest that holds: a `shadow` one, or a `live` one that was
+  claimed - whatever GitHub answered, so a refused or failed write is not retried - or has not run and can still run
+  within `LIVE_WINDOW`; a `live` one that never reached GitHub, recorded `stale` or expired unrun, releases the
+  transition, so the planner records the next attempt under a new key. `transition_shown`: the
+  reader showed the result of that newest holding `ready` or `draft_hold` of the head - the view is a draft after a
+  hold or Ready after a Ready, or the reader recorded that `draft` change after the intent (`hub.core_pull_change`),
+  so a person's next Ready click on a held head is held back again. `light_seen`: the reader keeps a check run of the
+  head (`hub.core_check`); a commit status - the hub's own `agent/hub` among them - is no run.
+- `record_new`: the planned intents in a mode (`SHADOW` or `LIVE`), once per key and organization
+  (`INSERT ... ON CONFLICT DO NOTHING`); the intents that were new.
+
+Every statement reads or writes one pull request through an index, or at most `limit` candidates; none takes a lock
+a request waits for (ADR-1191 section 3). The rows hold metadata only (the migration `20261218175158_pr_flow_intent`).
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any, cast
+from uuid import UUID
+
+from psycopg import Connection
+
+from agent_hub.crypto.ids import uuid7
+
+from .events import LEFT_LIMIT, View
+from .plan import Done, Intent
+
+FIRST = (UUID(int=0), 0)
+"""The position before every pull request."""
+ENDED_WINDOW = timedelta(hours=1)
+"""How long after its close a pull request is still planned, so its runs are cancelled once."""
+KEYS_LIMIT = 500
+"""The most keys `read_done` reads for one pull request, its newest: a head gets a few dozen intents at most, and one
+with more keeps its newest statuses and transitions."""
+SHADOW = "shadow"
+"""The mode of an intent that stays a record (ADR-1661 step 2)."""
+LIVE = "live"
+"""The mode of an intent `prflow.live` carries out (ADR-1661 step 5)."""
+LIVE_WINDOW = timedelta(hours=1)
+"""How long after its record `prflow.live` still carries out a `live` intent (`live.LIVE_WINDOW`); one that has not
+run by then never runs."""
+
+_OPEN = (
+    "SELECT p.repo_id, p.number FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
+    " WHERE p.state = 'open' AND r.unlisted_at IS NULL AND r.coordinated AND r.full_name IS NOT NULL"
+    " AND (p.repo_id, p.number) > (%s, %s)"
+    " ORDER BY p.repo_id, p.number LIMIT %s"
+)
+_ENDED = (
+    "SELECT p.repo_id, p.number FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
+    " WHERE p.state <> 'open' AND p.closed_at > %s"
+    " AND r.unlisted_at IS NULL AND r.coordinated AND r.full_name IS NOT NULL"
+    " ORDER BY p.closed_at, p.repo_id, p.number LIMIT %s"
+)
+_PULL = (
+    "SELECT p.org_id, r.full_name, r.alias, p.head_sha, p.base, p.head, p.state, p.draft, p.labels, p.updated_at,"
+    " p.mergeable = 'conflict' AND p.mergeable_current AND p.mergeable_head_sha = p.head_sha,"
+    " EXISTS (SELECT 1 FROM hub.core_check c WHERE c.repo_id = p.repo_id AND c.head_sha = p.head_sha"
+    "   AND c.kind = 'check_run'),"
+    " (SELECT (f.facts->>'fork')::boolean FROM hub.core_pull_facts f"
+    "   WHERE f.repo_id = p.repo_id AND f.number = p.number AND f.head_sha = p.head_sha),"
+    " (SELECT i.head_sha FROM hub.core_pull_intent i WHERE i.repo_id = p.repo_id AND i.number = p.number"
+    "   AND i.head_sha <> p.head_sha AND i.kind <> 'ci_cancel' ORDER BY i.recorded_at DESC, i.id DESC LIMIT 1),"
+    " (SELECT count(*) FROM hub.core_pull_change c WHERE c.repo_id = p.repo_id AND c.number = p.number"
+    "   AND c.kind = 'reopened'),"
+    " (SELECT array_agg(h.from_value ORDER BY h.at, h.id) FROM (SELECT c.from_value, c.at, c.id"
+    "   FROM hub.core_pull_change c WHERE c.repo_id = p.repo_id AND c.number = p.number AND c.kind = 'head'"
+    "   AND c.from_value IS NOT NULL ORDER BY c.at DESC, c.id DESC LIMIT %s) h),"
+    " (SELECT c.at FROM hub.core_pull_change c WHERE c.repo_id = p.repo_id AND c.number = p.number"
+    "   AND c.kind = 'head' AND c.from_value IS NOT NULL ORDER BY c.at DESC, c.id DESC LIMIT 1),"
+    " (SELECT min(i.recorded_at) FROM hub.core_pull_intent i WHERE i.repo_id = p.repo_id AND i.number = p.number),"
+    " (SELECT EXISTS (SELECT 1 FROM hub.core_pull_intent i WHERE i.repo_id = p.repo_id AND i.number = p.number"
+    "   AND i.head_sha = h.from_value) FROM (SELECT c.from_value FROM hub.core_pull_change c"
+    "   WHERE c.repo_id = p.repo_id AND c.number = p.number AND c.kind = 'head' AND c.from_value IS NOT NULL"
+    "   ORDER BY c.at DESC, c.id DESC LIMIT 1) h)"
+    " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
+    " WHERE p.repo_id = %s AND p.number = %s AND r.unlisted_at IS NULL AND r.coordinated AND r.full_name IS NOT NULL"
+)
+_SHOWN = (
+    "SELECT EXISTS (SELECT 1 FROM hub.core_pull_change c WHERE c.repo_id = %s AND c.number = %s AND c.kind = 'draft'"
+    " AND c.at > %s AND c.to_value = %s)"
+)
+"""The reader recorded the pull request's change to the draft state `to_value` after an instant (`read_done`)."""
+_DONE = (
+    "SELECT i.key, i.kind, i.head_sha, i.detail, i.recorded_at,"
+    " CASE WHEN i.mode = 'shadow' THEN i.recorded_at"
+    "   ELSE COALESCE(r.ran_at, CASE WHEN i.recorded_at <= %(expired)s::timestamptz THEN i.recorded_at END) END,"
+    " i.mode = 'shadow' OR COALESCE(r.good,"
+    "   %(expired)s::timestamptz IS NULL OR i.recorded_at > %(expired)s::timestamptz)"
+    " FROM hub.core_pull_intent i"
+    " LEFT JOIN LATERAL (SELECT min(x.ran_at) AS ran_at, bool_or(x.outcome = 'claimed') AS good"
+    "   FROM hub.core_pull_intent_run x WHERE x.org_id = i.org_id AND x.key = i.key) r ON true"
+    " WHERE i.repo_id = %(repo)s AND i.number = %(number)s AND i.head_sha = ANY(%(heads)s) AND i.org_id = %(org)s"
+    " ORDER BY i.recorded_at DESC, i.id DESC LIMIT %(limit)s"
+)
+"""What the hub recorded for the heads: per intent its time of record, the time it counts as carried out (module
+docstring) and whether it holds as a transition - a `shadow` one always, a `live` one once it was claimed (whatever
+its outcome), or while it has not run and can still run; a `stale` one never holds."""
+_RECORD = (
+    "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
+    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (org_id, key) DO NOTHING"
+)
+
+
+@dataclass(frozen=True)
+class Pull:
+    """One pull request as the job plans it: its organization, the names its repository is listed by, its view and
+    whether the reader saw any check run of its head."""
+
+    org_id: UUID
+    repo_id: UUID
+    full_name: str
+    alias: str | None
+    view: View
+    light_seen: bool
+
+
+def candidates(
+    connection: Connection[Any], limit: int, now: datetime, after: tuple[UUID, int] = FIRST
+) -> tuple[list[tuple[UUID, int]], list[tuple[UUID, int]]]:
+    """At most `limit` open pull requests after `after` (the pass's position follows them), and - when the pass starts
+    a cycle (`after` is `FIRST`) - at most `limit` closed or merged within `ENDED_WINDOW` (module docstring). Two
+    statements, each on a partial index of its own (`core_pull_open_number` and `core_pull_ended`)."""
+    rows = connection.execute(_OPEN, (after[0], after[1], limit)).fetchall()
+    found = [(cast(UUID, row[0]), int(row[1])) for row in rows]
+    ended: list[tuple[UUID, int]] = []
+    if after == FIRST:
+        rows = connection.execute(_ENDED, (now - ENDED_WINDOW, limit)).fetchall()
+        ended = [(cast(UUID, row[0]), int(row[1])) for row in rows]
+    return found, ended
+
+
+def _previous(left: tuple[str, ...], row: Sequence[Any]) -> str | None:
+    """The head the view left last (module docstring): the reader's newest head change, when the move came after the
+    job's first record of the pull request or the job recorded an intent of the head left - a head left before the job
+    saw it and never recorded by it gets no cancel, as `events.reconcile` starts a new view without one; the reader's
+    and the job's times come from two clocks, so a recorded head always counts. The newest intent of another head only
+    for a pull request whose head changes the reader never recorded."""
+    intended, moved_at, first_seen, recorded = row[13], row[16], row[17], row[18]
+    if not left:
+        return None if intended is None else str(intended)
+    after = moved_at is not None and first_seen is not None and moved_at > first_seen
+    return left[-1] if after or recorded else None
+
+
+def read_pull(connection: Connection[Any], repo_id: UUID, number: int) -> Pull | None:
+    """The pull request (module docstring), None when its repository is no longer listed or coordinated."""
+    row = connection.execute(_PULL, (LEFT_LIMIT, repo_id, number)).fetchone()
+    if row is None:
+        return None
+    fork = True if row[12] is None else bool(row[12])
+    left = tuple(str(head) for head in row[15] or ())
+    previous = _previous(left, row)
+    view = View(
+        repo=str(row[1]),
+        number=number,
+        head_sha=str(row[3]),
+        base=str(row[4]),
+        head_ref=str(row[5]),
+        state=str(row[6]),
+        draft=bool(row[7]),
+        fork=fork,
+        labels=tuple(row[8] or ()),
+        at=row[9],
+        previous_head=previous,
+        conflict=bool(row[10]),
+        cycle=int(row[14]),
+        left=left,
+    )
+    return Pull(cast(UUID, row[0]), repo_id, str(row[1]), row[2], view, bool(row[11]))
+
+
+def _shown(connection: Connection[Any], pull: Pull, last: Any) -> bool:
+    """The reader showed the result of the transition `last` (a row of `_DONE`) after it was recorded (module
+    docstring, `read_done`)."""
+    draft = last[1] == "draft_hold"
+    if pull.view.draft == draft:
+        return True
+    found = connection.execute(_SHOWN, (pull.repo_id, pull.view.number, last[4], "true" if draft else "false"))
+    row = found.fetchone()
+    return bool(row is not None and row[0])
+
+
+def read_done(connection: Connection[Any], pull: Pull, now: datetime | None = None) -> Done:
+    """What the hub recorded for the head and the head it left (module docstring); without `now` a `live` intent that
+    has not run counts as not carried out."""
+    view = pull.view
+    expired = None if now is None else now - LIVE_WINDOW
+    heads = [view.head_sha] if view.previous_head is None else [view.head_sha, view.previous_head]
+    params = {
+        "expired": expired,
+        "repo": pull.repo_id,
+        "number": view.number,
+        "heads": heads,
+        "org": pull.org_id,
+        "limit": KEYS_LIMIT,
+    }
+    # the newest `KEYS_LIMIT` rows, read newest first and taken oldest first, so a head with more intents never loses
+    # its newest statuses and transitions
+    rows = connection.execute(_DONE, params).fetchall()[::-1]
+    keys = frozenset(str(row[0]) for row in rows)
+    own = [row for row in rows if row[2] == view.head_sha]
+    cycle = str(view.cycle)
+    ci = [row for row in own if row[1] in ("ci_dispatch", "ci_recover") and str(row[3].get("cycle", "0")) == cycle]
+    dispatched = sorted(row[5] for row in ci if row[5] is not None)
+    reruns = sorted(row[5] for row in own if row[1] == "ci_rerun" and row[5] is not None)
+    transitions = [row for row in own if row[1] in ("ready", "draft_hold")]
+    holding = [row for row in transitions if row[6]]
+    statuses = [row[3] for row in own if row[1] == "status"]
+    status = statuses[-1].get("description") if statuses else None
+    last = holding[-1] if holding else None
+    return Done(
+        keys=keys,
+        dispatched_at=dispatched[-1] if dispatched else None,
+        recovered=any(row[1] == "ci_recover" and row[5] is not None for row in ci),
+        light_seen=pull.light_seen,
+        rerun_at=reruns[-1] if reruns else None,
+        transitions=len(transitions),
+        last_transition=None if last is None else "ready" if last[1] == "ready" else "draft_hold",
+        transition_shown=last is not None and _shown(connection, pull, last),
+        status=None if status is None else str(status),
+        status_writes=len(statuses),
+    )
+
+
+def record_new(
+    connection: Connection[Any], pull: Pull, intents: Sequence[Intent], now: datetime, mode: str = SHADOW
+) -> list[Intent]:
+    """The intents in `mode`, each once per key (module docstring); those that were new, in their order."""
+    added: list[Intent] = []
+    for intent in intents:
+        cursor = connection.execute(
+            _RECORD,
+            (
+                uuid7(),
+                pull.org_id,
+                pull.repo_id,
+                pull.view.number,
+                intent.head_sha,
+                intent.kind,
+                intent.key,
+                mode,
+                json.dumps(dict(intent.detail), sort_keys=True),
+                now,
+            ),
+        )
+        if cursor.rowcount:
+            added.append(intent)
+    return added

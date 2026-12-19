@@ -279,7 +279,7 @@ def test_the_coverage_rule() -> None:
     assert covered("delete", "request_nonce", "")  # archived (the replay window)
     assert covered("delete", "push_key", "")  # exempt: a secret
     # a table the hub never removes from takes no delete and no SET NULL, only its additive upsert
-    for table in ("usage_daily", "operation", "ui_health_daily"):
+    for table in ("usage_daily", "operation", "ui_health_daily", "ui_health_slot"):
         assert not covered("delete", table, ""), table
         assert not covered("null", table, "x"), table
         assert covered("update", table, ""), table
@@ -856,6 +856,8 @@ def test_the_bump_columns_are_a_seventh_argument_only_where_a_table_has_some() -
     assert bumped.columns() == {"device_id", "announced_at", "seen_at"}
     assert {table for table, found in HISTORY.items() for kept in found if kept.bumped} == {
         "dfx_issuer",
+        # ADR-1660 section 4: a look at a request in the merge queue (20261219035921_merge_request_enqueued)
+        "merge_request",
         "personal_rules_use",
         # ADR-1137 section 4: a re-read that changes nothing but its time and source (20261214110324_core_pulls)
         "core_repo",
@@ -900,6 +902,13 @@ def test_ui_health_counters_are_never_deleted(writer: Connection) -> None:
     )
     assert writer.execute("DELETE FROM hub.ui_health_daily").rowcount == 0
     assert writer.execute("SELECT count(*) FROM hub.ui_health_daily").fetchone() == (1,)
+    # ... and their slots (20261219013056_ui_health_slot)
+    writer.execute(
+        "INSERT INTO hub.ui_health_slot (day, version, view, slot, reports, blocks, blocked_ms, max_bucket)"
+        " VALUES ('2026-01-01', '0.1.0', 'home', 3, 1, 1, 1, 1)"
+    )
+    assert writer.execute("DELETE FROM hub.ui_health_slot").rowcount == 0
+    assert writer.execute("SELECT count(*) FROM hub.ui_health_slot").fetchone() == (1,)
 
 
 # --- the keep tables -----------------------------------------------------------------------------------------------

@@ -4,6 +4,11 @@
 The platform merges a pull request with auto-merge into an allowed base once every condition of ADR-695 §3 holds on
 exactly its current head; the hub decides, the device that watches the pull request reads the facts and carries the
 merge out with the organization's separate merge account (§10, decision D4).
+While the hub runs its merge executor with the shared provider of DFX Agent's one App, `merge_criteria_hub` is on and the hub keeps the workgroups' own merge constraints ([ADR-1660](../adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) sections 3 and 5, ADR-1316 D-7), the hub's executor carries the merge out instead of the device, with the hub's one merge writer.
+Without the kept constraints the device keeps carrying it out.
+Before an operator switches `merge_executor` off or the shared provider is taken away, the executor's live requests of auto-merge are drained: no request of origin `auto_merge` or `merge_order` is `queued` or `running` any more (`GET /v1/workgroups/{wg}/merge-requests`).
+A request written already (running, in a base's merge queue, or queued again after an unclear write) is let go only by the executor, and its link stays `merging` until the executor runs again.
+The order: first `merge_criteria_hub` off, which ends the hand-over in every process, so no report hands a new attempt over and each report stops its handed request; then wait until the still running executor has let every marked request go; only then `merge_executor` off or the shared provider away.
 Since the owner decision of 2026-12-14 (ADR-695, "Owner decision of 2026-12-14: merge by default") it is on by default: the hub merges every finished pull request into `develop` without a setting or a mode, since ADR-1276 only one whose head is in a class (section "Only changes that alter nothing in production").
 The classes are tests only, a bug fix, and a feature behind a switch that stays off on staging and production.
 Only the merge account (steps 1 to 3) is needed; until it is named, nothing merges and every pull request shows `no_merge_account`.
@@ -221,6 +226,8 @@ every pull request a person set `off`.
 - Shown: `guard` for a pull request of a repository in `a38.guard_removed`
   - Meaning: the gate posted `agent/approval` on the head and it is not `success` (a missing one holds nothing there since the owner decision of 2026-12-14: the hub checks Review 1 and Review 2 itself)
   - Remedy: read the gate's check run on the head; it is red while a check the ruleset requires is missing or red
+  - Since the hub-only merge of 2026-12-18 `a38.guard_removed` names `DFXswiss/agent`, `app`, `backend`, `front-api`, `wallet-api`, `packages` and `docs` (ADR-871, addendum of 2026-12-18); no `A38 / report` status is waited for there any more
+  - In any other repository `guard` means the guard's status `A38 / report (<base>)` is missing, pending or red; a repository whose guard was retired belongs into `a38.inline` and `a38.guard_removed` of the approval policy (a person's change of a protected path)
 - Shown: `review1`
   - Meaning: no Review 1 comment the guard counts names the head, or it reports a defect
   - Remedy: the task's session posts Review 1 for exactly this head

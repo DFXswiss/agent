@@ -150,7 +150,7 @@ export function AttachButton({
       />
       <button
         type="button"
-        className="min-h-11 rounded border border-gray-300 px-3 disabled:opacity-50"
+        className="min-h-11 rounded border border-gray-300 px-4 disabled:opacity-50"
         disabled={disabled}
         onClick={() => input.current!.click()}
         data-testid={`${testId}.button`}

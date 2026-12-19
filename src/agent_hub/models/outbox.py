@@ -26,7 +26,10 @@ handlers claimed with `BASE_KINDS`, ADR-037).
   new order is announced with the hint `reconcile {}`, as for every order the hub changes from an outbox item of this
   area.
 - `quota` (an extension after the usage area's handler): a stored reading of a subscription - a further one or the
-  owner's own - is a new reading of its access, as a token file's (`_read`). A reading of the second program's login
+  owner's own - is a new reading of its access, as a token file's (`_read`). A reading of the owner's own
+  subscription that the usage endpoint refused (`unavailable`: a setup token above all) is no reading of it, but the
+  windows read before it no longer count, so the sessions that wait on it are decided again. A reading of the second
+  program's login
   (`family`) while `multi_agent` is off is ignored, as the usage area's handler drops it
   (`agent_hub.usage.binding.family_ignored`).
 - `dfx_key_state` (platform devices only): `issuer: true` enters the device in `hub.dfx_issuer`, `false` removes it
@@ -66,11 +69,11 @@ its limit in the push and finds the sessions concerned (`limits.sessions_on`), b
 decision made again locks the task rows of those sessions, and the push may hold the lock of the audit chain already
 - from its events, which are stored first (`agent_hub.outbox.process` rule 2, `agent_hub.events.store`), or from the
 decision of an earlier item -, while every other writer of a session takes the task row first
-(`agent_hub.sessions.transitions.apply`): the two could wait for each other. The handler leaves the decision in
-`item.later`, and the route runs it after the commit of the push in a transaction of its own
-(`agent_hub.models.occasions.reported`, as `credential_stored` does for a stored record), which locks the task rows
-first, sends the hint `reconcile {}` and publishes the notification rows after its own commit. A decision that
-fails there is logged and leaves the stored fact. What decides again then:
+(`agent_hub.sessions.transitions.apply`): the two could wait for each other. The handler keeps one open row of
+`hub.access_pending` per session in the push (`agent_hub.models.pending`, as a stored record does), and the
+notification worker decides each session right after the answer in a short transaction of its own, which locks the
+task row first, sends the hint `reconcile {}` and publishes the notification rows after its own commit. A decision
+that fails there is logged and leaves the stored fact. What decides again then:
 
 - after an observation that made a limit, and after a refusal: the periodic job, within its period of 60 s
   (`occasions.review`, `limits.undecided`: every live session whose order names an access with a limit that holds
@@ -86,7 +89,7 @@ fails there is logged and leaves the stored fact. What decides again then:
 key, so `limits.sessions_on` never finds it. A reading may end what left it without an access (the block of a token
 file or of a record, a subscription used up without a known release), so every reading - and every success that ended
 a block - also leaves the decision for the live
-sessions without an access that its access may serve (`_serve`, `occasions.read`: the owner's sessions for an own
+sessions without an access that its access may serve (`_serve`, `occasions.serving`: the owner's sessions for an own
 subscription, the sessions of the organizations a further subscription is released for or the operator's token files
 are granted to) - only while such a session exists, and after a look without locks.
 """
@@ -103,7 +106,7 @@ from psycopg.types.json import Jsonb
 from agent_hub.central import channel, relay
 from agent_hub.central import store as central_store
 from agent_hub.errors import HubError
-from agent_hub.models import access, dfx, limits, occasions, quotas
+from agent_hub.models import access, dfx, limits, pending, quotas
 from agent_hub.notifications import rules
 from agent_hub.outbox.base import Handler, ItemContext, moment, session_on_device
 from agent_hub.outbox.bodies import (
@@ -147,15 +150,10 @@ Reading = tuple[str, list[dict[str, Any]], datetime]
 
 
 def _again(item: ItemContext, trigger: str, sessions: Sequence[UUID]) -> None:
-    """Leave the decision made again for `sessions` for after the commit of the push (module docstring: "Deciding
-    again"), with the time the push was received."""
-    now = item.now
-
-    def decide(context: Any) -> None:
-        occasions.reported(context, sessions, now, trigger=trigger)
-
-    if sessions:
-        item.later.append(decide)
+    """Leave the decision made again for `sessions` for right after the answer of the push (module docstring:
+    "Deciding again"), with the time the push was received: one open row per session in the push's transaction
+    (`agent_hub.models.pending.sessions`)."""
+    pending.sessions(item.connection, item.effects, sessions, trigger, item.now)
 
 
 def _read(item: ItemContext, readings: list[Reading]) -> None:
@@ -181,17 +179,13 @@ def _read(item: ItemContext, readings: list[Reading]) -> None:
 
 
 def _serve(item: ItemContext, keys: Sequence[str], *, trigger: str = access.READING) -> None:
-    """Leave for after the commit of the push the decision for the live sessions without an access that a reading of
-    the accesses `keys` - or a success that ended a block of one (`trigger` `observation`) - may serve
-    (`occasions.read`): an order without an access names no access key, so `limits.sessions_on` never finds its
-    session. Nothing is left while no live session is without an access."""
-    now = item.now
-
-    def decide(context: Any) -> None:
-        occasions.read(context, keys, now, trigger=trigger)
-
+    """Leave for right after the answer of the push the decision for the live sessions without an access that a
+    reading of the accesses `keys` - or a success that ended a block of one (`trigger` `observation`) - may serve
+    (`occasions.serving`, one open row per access, `agent_hub.models.pending.accesses`): an order without an access
+    names no access key, so `limits.sessions_on` never finds its session. Nothing is left while no live session is
+    without an access."""
     if keys and limits.unserved(item.connection):
-        item.later.append(decide)
+        pending.accesses(item.connection, item.effects, keys, trigger, item.now)
 
 
 def operator_quota(item: ItemContext, body: OperatorQuotaBody) -> None:
@@ -221,13 +215,20 @@ def quota_read(item: ItemContext, body: QuotaBody) -> None:
     it - for a reading of a further program's own login (`family`) under that family's own key
     (`limits.own_key(owner, family)`, `own:<family>:<owner>`), never the first program's. While `multi_agent` is off
     such a reading is ignored here as in the usage area's handler (`binding.family_ignored`): it ends no limit and
-    leaves no decision."""
-    if body.unavailable or binding.family_ignored(body.family):
+    leaves no decision. A reading of the owner's own subscription the usage endpoint refused (`unavailable`) ends no
+    limit either, but the usage area dropped the windows read before it (`hub.quota_snapshot`) or stored it as the
+    family's reading, and released the observed limit (`hub.quota_limit`): those of a former login - a new version is
+    polled at once - no longer hold its sessions, so the hub decides again for the sessions that wait on it."""
+    if binding.family_ignored(body.family):
         return
     if body.family is not None:
         key = limits.own_key(body.owner_id, body.family)
     else:
         key = body.subscription_id or limits.own_key(body.owner_id)
+    if body.unavailable:
+        if body.subscription_id is None:
+            _again(item, access.READING, limits.sessions_on(item.connection, [key], waiting=True))
+        return
     _read(item, [(key, [entry.model_dump() for entry in body.windows], moment(body.fetched_at))])
 
 

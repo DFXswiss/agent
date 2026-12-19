@@ -103,17 +103,23 @@ def outcome(
     switches: Switches,
     effects: Effects,
 ) -> tuple[dict[str, Any], list[str]]:
-    """`POST /v1/device/fix-orders/{id}` (module docstring): the answer and the events audited."""
+    """`POST /v1/device/fix-orders/{id}` (module docstring): the answer and the events audited.
+
+    An outcome that changes nothing by the order's first read - a repeated one, or one of an order that is not open -
+    is answered from that read and takes no lock: a row lock is a write of the transaction, whose commit waits for a
+    flush of the write-ahead log (ADR-1191 section 4), and such an outcome writes nothing else. Its answer is the order
+    as that read saw it, the state a request a moment earlier would have locked; an outcome that changes the order
+    locks it and decides on the locked row, as before."""
     order = store.order_of(connection, order_id)
-    if order is not None:  # the pull request's decision row first, then the order (`store.hold`)
-        store.hold(connection, order.pull_id, order.org_id, wait=True)
+    if order is not None and not unchanged_by(order, body):
+        store.hold(connection, order.pull_id, order.org_id, wait=True)  # the decision row first, then the order
         order = store.order_of(connection, order_id, lock=True)
     newest = None if order is None else store.newest_session(connection, order.task)
     wg = None if order is None else connection.execute("SELECT wg_id FROM hub.task WHERE id = %s", (order.task,))
     wg_id = None if wg is None else cast(tuple[Any, ...], wg.fetchone())[0]
     if order is None or newest is None or newest[2] != device or not view.reads_wg(str(wg_id)):
         raise HubError("not_found")
-    if order.state not in store.OPEN or (body.outcome == "handed" and order.state == store.HANDED):
+    if unchanged_by(order, body):
         unchanged()  # a repeated outcome, or one of an order that is not open: nothing changes, nothing is audited
         return {"state": order.state}, []
     session = UUID(body.session_id)  # the order's session, with every outcome (ADR-1088 section 13)
@@ -141,6 +147,11 @@ def outcome(
         store.notify(decision, order)
     decision.flush()
     return {"state": order.state}, decision.events
+
+
+def unchanged_by(order: store.Order, body: OutcomeRequest) -> bool:
+    """Whether the outcome changes nothing: the order is not open, or a `handed` repeats its state."""
+    return order.state not in store.OPEN or (body.outcome == "handed" and order.state == store.HANDED)
 
 
 def lost(decision: store.Decision, order: store.Order) -> store.Order:

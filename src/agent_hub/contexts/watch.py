@@ -118,7 +118,8 @@ itself. It decides centrally **who** watches what and keeps the result:
   (`untold`, shown with the link; `basis` says what `since` is) with the hub's own reason first - no sealed body, no
   main session, a session on no device or on a device that is not online, a session that ended while the conflict
   waits - then the device's; the job
-  `contexts.pr_watch_untold` audits it on the task once per reason (`untold_pass`), also when no device reports at all.
+  `contexts.pr_watch_untold` audits it on the task once per reason (`untold_scan`, then each link in a transaction of
+  its own, `untold_link`), also when no device reports at all.
 - **Auto-fix** (ADR-1088, feature `auto_fix_conflicts`): the decision is the hub's own on its central pull request state
   (`agent_hub.autofix`). While the switch is on, an item carries `auto_fix {open, fixing}`: whether the link's watching
   task has an order that is open, or taken while its turn runs, and the pull requests (`owner/name#n`) of those orders
@@ -193,7 +194,7 @@ an idle or suspended one to the branch keeper's round (module docstring, "Bound"
 BOUND_S = 900
 """The bound (ADR-608, "Worst-case delay"): a link of an open task whose current conflict no session of the task was
 told of for this long, or that no report read for this long, is `untold` with its reason (`untold`), shown with the
-link and audited once per reason (`untold_pass`)."""
+link and audited once per reason (`untold_link`)."""
 WORKING_ROLES = ("created", "adopted", "pushed", "rebased", "resolved_conflicts", "asked")
 """The roles of `hub.pr_involvement` (ADR-650) by which a task works on a pull request; a link whose own task is closed
 is watched for the open task that took part in it last in one of them (module docstring, "Adopted links")."""
@@ -1167,37 +1168,45 @@ def tasks_untold(connection: Connection, task_ids: Sequence[UUID | str], *, now:
     past the bound (`_untold`), in one query for all of them (ADR-1191; `agent_hub.attention.store.refresh_all`): the
     input of a task's attention record `blocked/conflict_untold` (`agent_hub.attention.derive`, rule 6), which names a
     merge conflict. A link no report read past the bound - never reported, `checking`, or a `clean` read that is old -
-    claims no conflict: it is `untold` with its reason on the link (`untold`) and audited (`untold_pass`), and leaves
+    claims no conflict: it is `untold` with its reason on the link (`untold`) and audited (`untold_link`), and leaves
     the task's record as it is. Whether a device is online decides only the reason, not this; the scope reads only each
     task's links in a conflict of its own workgroup, never every link of a workgroup."""
+    return tasks_untold_sent(connection, task_ids, now=now)()
+
+
+def tasks_untold_sent(
+    connection: Connection, task_ids: Sequence[UUID | str], *, now: datetime
+) -> Callable[[], set[UUID]]:
+    """`tasks_untold` with its statement sent now and its answer read by the returned function: in a pipeline the
+    caller sends further statements before it waits for this one (`agent_hub.attention.store.read_inputs_all`)."""
     scope = (
         "l.wg_id IN (SELECT wg_id FROM hub.task WHERE id = ANY(%(tasks)s::uuid[]))"
         f" AND l.wg_id = (SELECT wg_id FROM hub.task WHERE id = {_TASK}) AND {_TASK} = ANY(%(tasks)s::uuid[])"
         " AND w.state = 'conflict'"
     )
     tasks = [UUID(str(task_id)) for task_id in task_ids]
-    rows = connection.execute(_UNTOLD.format(scope=scope), {"tasks": tasks, "online": now}).fetchall()
-    return {cast(UUID, row[14]) for row in rows if _untold(row, now) is not None}
+    sent = connection.execute(_UNTOLD.format(scope=scope), {"tasks": tasks, "online": now})
+    return lambda: {cast(UUID, row[14]) for row in sent.fetchall() if _untold(row, now) is not None}
 
 
 UNTOLD_EVENT = "untold"
-"""The `pr.conflict` event of a link past the bound (`untold_pass`), with its `reason`."""
+"""The `pr.conflict` event of a link past the bound (`untold_link`), with its `reason`."""
 _AUDITED = (
     "SELECT c.n FROM unnest(%s::uuid[], %s::text[], %s::int[], %s::text[], %s::timestamptz[]) WITH ORDINALITY"
     " AS c(task_id, tag, epoch, reason, since, n) WHERE EXISTS (SELECT 1 FROM hub.audit a WHERE a.task_id = c.task_id"
     " AND a.action = %s AND a.target_id = c.tag AND a.at >= c.since AND a.detail ->> 'event' = %s"
     " AND a.detail ->> 'reason' = c.reason AND (a.detail ->> 'epoch')::int = c.epoch)"
 )
-"""The positions (from 1) of the candidates `(task, tag, epoch, reason, since)` of `untold_pass` that were audited with
-their reason since the time they count from: one query for the whole pass, under the audit lock."""
+"""The positions (from 1) of the candidates `(task, tag, epoch, reason, since)` that were audited with their reason
+since the time they count from, under the audit lock (`untold_link`: one candidate, its link)."""
 
 
 def _refresh_tasks(connection: Connection, conflicted: set[UUID]) -> list[UUID]:
-    """The tasks whose attention record `untold_pass` derives again, from the stored state alone (review 2): those whose
-    record is `blocked/conflict_untold` (it may have ended), and the idle tasks among `conflicted` - the watching tasks
-    of a link in a stored conflict past the bound - whose record is not (yet) that. A refresh that failed in one pass
-    (an exception, a restart) is so made up by the next; a task whose record stays another one by a rule before rule 6
-    is derived again in every pass, which changes nothing."""
+    """The tasks whose attention record a pass (`untold_scan`) derives again, from the stored state alone (review 2):
+    those whose record is `blocked/conflict_untold` (it may have ended), and the idle tasks among `conflicted` - the
+    watching tasks of a link in a stored conflict past the bound - whose record is not (yet) that. A refresh that
+    failed in one pass (an exception, a restart) is so made up by the next; a task whose record stays another one by a
+    rule before rule 6 is derived again in every pass, which changes nothing."""
     found = connection.execute(
         "SELECT a.task_id FROM hub.task_attention a WHERE a.category = 'blocked' AND a.reason = 'conflict_untold'"
         " UNION SELECT t.id FROM hub.task t LEFT JOIN hub.task_attention a ON a.task_id = t.id"
@@ -1209,7 +1218,8 @@ def _refresh_tasks(connection: Connection, conflicted: set[UUID]) -> list[UUID]:
 
 
 def _lock_audit(connection: Connection) -> None:
-    """The audit lock of `untold_pass`, taken after its scan (a seam the tests use to commit a report in between)."""
+    """The audit lock of `untold_link`, taken after the pass's scan (a seam the tests use to commit a report in
+    between)."""
     connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
 
 
@@ -1229,20 +1239,21 @@ def _keys(links: list[tuple[UUID, int, str]], online: datetime) -> dict[str, Any
 def _reread(
     connection: Connection, scanned: list[tuple[UUID, int, str]], *, now: datetime, online: datetime
 ) -> list[tuple[tuple[Any, ...], dict[str, Any]]]:
-    """The links the scan of `untold_pass` named, read again under the audit lock with their `hub.pr_link` rows held
-    `FOR UPDATE SKIP LOCKED` in key order (`untold_pass`): `(row, untold)` of those still past the bound, in the order
-    of the links.
+    """The links the scan of a pass named (`untold_scan`; `untold_link` names one), read again under the audit lock with
+    their `hub.pr_link` rows held `FOR UPDATE SKIP LOCKED` in key order: `(row, untold)` of those still past the bound,
+    in the order of the links.
 
     Every writer of a link's watch row holds a lock on the link's row first: a report takes `FOR KEY SHARE` on the
     rows of all its links before anything else (`_lock`), also a first report that inserts the watch row of a link
     never reported, and `contexts.store.link_pr` (`forget_task`) and `pr unlink` (the row's cascade) lock the link's
     row. `FOR UPDATE` conflicts with each of these, so a link a writer holds right now is left out - neither audited
-    nor framed - and the next pass, a minute later, takes it; a writer that comes after the lock waits for the pass's
-    commit, and its frame follows the pass's. The pass never waits for a row: a report without a conflict item takes
-    no audit lock, locks its links' rows and may want the audit lock after them, so waiting would deadlock. The writers
-    that update a link's row (`POST /v1/device/pr-outcomes`, `completion.settle_watched`, `link_pr`, `pr unlink`,
-    auto-merge's `set_link`) wait at most for the pass's commit: none of them can hold the audit lock while the pass
-    holds it, and the pass takes no other lock after it."""
+    nor framed - and the next pass, a minute later, takes it; a writer that comes after the lock waits for the commit
+    of the link's transaction (`untold_link`), and its frame follows the pass's. The pass never waits for a row: a
+    report without a conflict item takes no audit lock, locks its links' rows and may want the audit lock after them,
+    so waiting would deadlock. The writers that update a link's row (`POST /v1/device/pr-outcomes`,
+    `completion.settle_watched`, `link_pr`, `pr unlink`, auto-merge's `set_link`) wait at most for the commit of the
+    link's transaction: none of them can hold the audit lock while the pass holds it, and the pass takes no other lock
+    after it."""
     keys = _keys(scanned, online)
     taken = [
         (row[0], row[1], row[2])
@@ -1261,70 +1272,120 @@ def _reread(
     return sorted(fresh, key=lambda found: (str(found[0][0]), found[0][1], found[0][2]))
 
 
-def untold_pass(
-    connection: Connection, *, now: datetime, online_seconds: int, effects: Effects
-) -> tuple[int, list[UUID]]:
-    """One pass of the job `contexts.pr_watch_untold` (module docstring, "Bound") over every link of an open task: the
-    number audited and the tasks whose attention record to derive again, chosen from the stored state in every pass
-    (`_refresh_tasks`), so a refresh that failed in an earlier pass is made up. A link past the bound is audited
-    `pr.conflict {epoch, event: untold, reason}` on its watching task (actor the hub, target the link) once per reason
-    since the time it counts from (`_since`), so its task and owner see why no session was told, and since when; each
-    link audited gets its `pr_watch` frame (`link_frame`, `effects`), so an open page shows the reason as the bound
-    passes. The hub tells no session itself: it cannot read the notice.
+def untold_scan(
+    connection: Connection, *, now: datetime, online_seconds: int
+) -> tuple[list[tuple[UUID, int, str]], list[UUID]]:
+    """The scan of one pass of the job `contexts.pr_watch_untold` (module docstring, "Bound") over every link of an
+    open task, in a transaction of its own that locks nothing: the links past the bound in key order, each audited
+    then in a transaction of its own (`untold_link`), and the tasks whose attention record to derive again, chosen from
+    the stored state in every pass (`_refresh_tasks`), so a refresh that failed in an earlier pass is made up.
 
-    The scan over every link runs before the audit lock and only names the links past the bound. Under the lock, their
-    `hub.pr_link` rows are held `FOR UPDATE SKIP LOCKED` and the links the pass holds are read again (`_reread`:
-    `_UNTOLD` for just these keys, then their `watch`). Every report locks its links' rows first, also the first report
-    of a link never reported, which has no watch row yet: a report that committed between the scan and the lock is
-    seen by the re-read, a report in flight makes the pass leave its link to the next pass (one minute later), and a
-    report that comes after the lock waits for the pass's commit, so its frame follows the pass's. So the pass never
-    audits `untold` after `told` and never sends a frame with a reason after the frame of a report that cleared it.
-    The pass never waits for a row (`_reread`). One query (`_AUDITED`) then finds the links audited already; the check
-    stays exact because the lock is held from that query to the commit, so a concurrent pass sees these audits."""
+    A link whose reason the scan finds audited already since the time it counts from (`_audited`, one statement for
+    all of them) is left out: `untold_link` would lock its row, find the same audit and write nothing, so each such
+    link cost a write transaction with a durable commit of its own and nothing else (ADR-1191 section 4; develop
+    82805c81 measured 403 such commits in every pass after the first over 401 links). Audit rows are never changed
+    or removed, so a link found audited stays audited for that reason and time; a report that changes the link after
+    the scan is taken by the next pass, as one that commits right after the link's transaction would be. A link not
+    found audited is decided under the audit lock and its row's lock as before."""
     online = load.online_after(now, online_seconds)
-    past = [row for row in connection.execute(_UNTOLD.format(scope="TRUE"), {"online": online}) if _untold(row, now)]
-    tasks = _refresh_tasks(connection, {cast(UUID, row[14]) for row in past if row[3] == "conflict"})
-    scanned = sorted({(row[0], row[1], row[2]) for row in past})
-    if not scanned:
-        return 0, tasks
+    past = [
+        (row, shown)
+        for row in connection.execute(_UNTOLD.format(scope="TRUE"), {"online": online})
+        if (shown := _untold(row, now)) is not None
+    ]
+    tasks = _refresh_tasks(connection, {cast(UUID, row[14]) for row, _shown in past if row[3] == "conflict"})
+    audited = _audited(connection, past)
+    links = {(row[0], row[1], row[2]) for n, (row, _shown) in enumerate(past, 1) if n not in audited}
+    return sorted(links), tasks
+
+
+_LAST_AUDITED = (
+    "SELECT l.task_id, l.target_id, (a.detail ->> 'epoch')::int, a.detail ->> 'reason', max(a.at)"
+    " FROM unnest(%s::uuid[], %s::text[]) AS l(task_id, target_id)"
+    " CROSS JOIN LATERAL (SELECT detail, at FROM hub.audit WHERE task_id = l.task_id AND target_id = l.target_id"
+    f" AND action = '{AUDIT}' AND detail ->> 'event' = '{UNTOLD_EVENT}' OFFSET 0) a GROUP BY 1, 2, 3, 4"
+)
+"""The newest `untold` audit of each link and reason of the scan's links (`_audited`), grouped: for each scanned pair of
+task and link one lookup of both columns in the partial index `audit_untold` (migration `20261219012054_audit_untold`,
+only `pr.conflict` rows of the event `untold`; the action and the event are literals, so every plan can take it). The
+lateral subquery with `OFFSET 0` is not pulled up into a join, so the plan stays one lookup per pair whatever the
+planner estimates and in a custom and a generic plan alike, and the time grows with the scanned links and their untold
+audits alone. A join of the pairs with the index scanned the whole index once its estimate was off (1.9 to 6.0 s with
+1,500,000 untold audits of other tasks); `task_id = ANY(...) AND target_id = ANY(...)` left the links to a filter
+that a generic plan compares element by element (Review 2 of #1725: 153.5 to 157.4 ms over 2,001 links from the
+eleventh execution of a connection on). Without that index the read went through every audit row of the scanned tasks
+(164.8 to 176.6 ms with 741,202 rows on one task) or of their organization (880 to 1,563 ms with 3,000,000 rows of
+other tasks of it), and one `_AUDITED` for all candidates could run as a nested loop of candidates times audits (100.1
+and 103.8 ms over 2,001 links): the reviews of #1725."""
+
+
+def _audited(connection: Connection, candidates: list[tuple[tuple[Any, ...], dict[str, Any]]]) -> set[int]:
+    """The positions (from 1) of the candidates `(row, untold)` of a scan whose reason was audited since the time they
+    count from - the decision of `_AUDITED`, from `_LAST_AUDITED`; none for no candidate."""
+    if not candidates:
+        return set()
+    links = sorted({(str(row[14]), row[2]) for row, _shown in candidates})
+    tasks, tags = [task for task, _tag in links], [tag for _task, tag in links]
+    newest = {
+        (str(task), tag, epoch, reason): at
+        for task, tag, epoch, reason, at in connection.execute(_LAST_AUDITED, (tasks, tags))
+    }
+    found = set()
+    for n, (row, shown) in enumerate(candidates, 1):
+        at = newest.get((str(row[14]), row[2], row[1], shown["reason"]))
+        if at is not None and at >= _since(row):
+            found.add(n)
+    return found
+
+
+def untold_link(
+    connection: Connection, link: tuple[UUID, int, str], *, now: datetime, online_seconds: int, effects: Effects
+) -> UUID | None:
+    """One link `(wg, epoch, tag)` of `untold_scan` in a transaction of its own: the task it audited, None when it
+    audited nothing. A link still past the bound is audited `pr.conflict {epoch, event: untold, reason}` on its
+    watching task (actor the hub, target the link) once per reason since the time it counts from (`_since`), so its
+    task and owner see why no session was told, and since when; it gets its `pr_watch` frame (`_send`, `effects`, sent
+    after the commit), so an open page shows the reason as the bound passes. The hub tells no session itself: it cannot
+    read the notice.
+
+    Under the audit lock the link's `hub.pr_link` row is held `FOR UPDATE SKIP LOCKED` and the link is read again
+    (`_reread`: `_UNTOLD` for just this key, then its `watch`). Every report locks its links' rows first, also the first
+    report of a link never reported, which has no watch row yet: a report that committed after the scan is seen by the
+    re-read, a report in flight makes the pass leave the link to the next pass (one minute later), and a report that
+    comes after the lock waits for this transaction's commit, so its frame follows the pass's. So the pass never audits
+    `untold` after `told` and never sends a frame with a reason after the frame of a report that cleared it, and never
+    waits for a row (`_reread`). The audit lock is taken before the row, so a report never waits for the pass's wait
+    for the audit lock; and as each link commits on its own, a report waits at most for this one link's re-read, audit
+    and commit, never for the other links of the pass (ADR-1191: #1656 measured a report's `FOR KEY SHARE` at 2,994.9
+    ms behind a pass that held every link's row to its end). One query (`_AUDITED`) finds whether the link was audited
+    already; the check stays exact because the lock is held from that query to the commit, so a concurrent pass sees
+    the audit."""
+    online = load.online_after(now, online_seconds)
     _lock_audit(connection)
-    candidates = _reread(connection, scanned, now=now, online=online)
-    kept: dict[tuple[str, int, str], Any] = {}
-    for wg_id in dict.fromkeys(cast(UUID, row[0]) for row, _shown in candidates):
-        keys = [(row[1], row[2]) for row, _shown in candidates if row[0] == wg_id]
-        found = watches(connection, wg_id, keys, now=now)
-        kept.update({(str(wg_id), epoch, tag): found.get((epoch, tag)) for epoch, tag in keys})
-    columns = (
-        [row[14] for row, _shown in candidates],
-        [row[2] for row, _shown in candidates],
-        [row[1] for row, _shown in candidates],
-        [shown["reason"] for _row, shown in candidates],
-        [_since(row) for row, _shown in candidates],
+    candidates = _reread(connection, [link], now=now, online=online)
+    if not candidates:
+        return None
+    [(row, shown)] = candidates
+    task_id, reason = cast(UUID, row[14]), shown["reason"]
+    columns = ([task_id], [row[2]], [row[1]], [reason], [_since(row)])
+    if connection.execute(_AUDITED, (*columns, AUDIT, UNTOLD_EVENT)).fetchall():
+        return None
+    append_audit(
+        connection,
+        AuditRow(
+            at=now,
+            actor_kind="hub",
+            action=AUDIT,
+            result="ok",
+            org_id=cast(UUID, row[15]),
+            wg_id=cast(UUID, row[0]),
+            task_id=task_id,
+            session_id=cast(UUID | None, row[10]),
+            target_kind="pr_link",
+            target_id=row[2],
+            detail={"epoch": row[1], "event": UNTOLD_EVENT, "reason": reason},
+        ),
     )
-    done = {position for (position,) in connection.execute(_AUDITED, (*columns, AUDIT, UNTOLD_EVENT)).fetchall()}
-    audited = 0
-    for position, (row, shown) in enumerate(candidates, start=1):
-        if position in done:
-            continue
-        task_id, reason = cast(UUID, row[14]), shown["reason"]
-        append_audit(
-            connection,
-            AuditRow(
-                at=now,
-                actor_kind="hub",
-                action=AUDIT,
-                result="ok",
-                org_id=cast(UUID, row[15]),
-                wg_id=cast(UUID, row[0]),
-                task_id=task_id,
-                session_id=cast(UUID | None, row[10]),
-                target_kind="pr_link",
-                target_id=row[2],
-                detail={"epoch": row[1], "event": UNTOLD_EVENT, "reason": reason},
-            ),
-        )
-        link = (str(row[0]), row[1], row[2])
-        _send(effects, cast(UUID, row[15]), link, kept[link], shown)
-        audited += 1
-        tasks.append(task_id)
-    return audited, list(dict.fromkeys(tasks))
+    kept = watches(connection, cast(UUID, row[0]), [(row[1], row[2])], now=now).get((row[1], row[2]))
+    _send(effects, cast(UUID, row[15]), (str(row[0]), row[1], row[2]), kept, shown)
+    return task_id

@@ -1,0 +1,270 @@
+"""U-HUB-mergepolicy (ADR-1688): the merge assessment as the merge executor's assessor - the pinned policy version,
+the read of the kept facts of exactly the requested head, fail-closed for every missing or stale fact, the verdicts
+that let a person's request and the hub's own requests pass, and its installation at the hub's start.
+
+Red on the old state: the executor's assessor was `policy.Unassessed`, which passed nothing.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import timedelta
+from types import SimpleNamespace
+from typing import Any, cast
+from uuid import UUID
+
+import pytest
+
+from agent_hub.automerge.rules import policy as approval
+from agent_hub.crypto.encoding import format_time
+from agent_hub.features import MERGE_CRITERIA_HUB, MERGE_EXECUTOR, Switches
+from agent_hub.mergepolicy import engine
+from agent_hub.mergepolicy.inputs import KEY, config_subset
+from agent_hub.merging import policy
+from agent_hub.merging.policy import Pinned
+from tests.platform.hub.mergepolicy.corpus import HEAD, NOW, REPOS, feature_facts, release_facts
+
+APP = REPOS[1]
+REPO_ID = UUID("01a28a0c-0000-7000-8000-000000000001")
+
+
+@pytest.fixture(autouse=True)
+def fail_closed() -> Iterator[None]:
+    policy.configure()
+    yield
+    policy.configure()
+
+
+def stored(facts: Any, gate: str | None = None, config: Any = ...) -> dict[str, Any]:
+    """The facts as `hub.core_pull_facts.facts` keeps them, with the inputs of the merge assessment."""
+    data = dataclasses.asdict(facts)
+    for name in ("head_key", "facts_key", "head_sha", "named_checks"):
+        data.pop(name)
+    data["head_at"] = format_time(facts.head_at)
+    data["merge_methods"] = list(facts.merge_methods)
+    data[KEY] = {"config": config_subset(APP.config()) if config is ... else config, "release_gate": gate}
+    return data
+
+
+def row(
+    facts: Any,
+    *,
+    origin: str = "api",
+    head_ref: str = "feature/x",
+    built_head: str = HEAD,
+    failure: str | None = None,
+    built_at: Any = None,
+) -> tuple[Any, ...]:
+    """A row of `engine._ROW`."""
+    built = NOW - timedelta(minutes=1) if built_at is None else built_at
+    return (origin, "develop", head_ref, HEAD, built_head, facts, True, failure, built, built, None, "ok", None, None,
+            REPO_ID, 42)  # fmt: skip
+
+
+class FakePool:
+    def __init__(self, found: tuple[Any, ...] | None) -> None:
+        self.found = found
+        self.asked: list[tuple[str, Any]] = []
+
+    @contextmanager
+    def connection(self) -> Iterator[Any]:
+        pool = self
+
+        class Connection:
+            def execute(self, sql: str, params: Any) -> Any:
+                pool.asked.append((sql, params))
+                return SimpleNamespace(fetchone=lambda: pool.found)
+
+        yield Connection()
+
+
+def request(base: str = "develop", head: str = HEAD) -> Pinned:
+    return Pinned("01a28a0c-0000-7000-8000-0000000000aa", APP.name.lower(), 42, base, head, engine.VERSION, 0)
+
+
+def held(connection: Any, request: Pinned) -> str | None:
+    """A check of the workgroup's kept constraints that finds them holding (the tests of the assessment itself)."""
+    return None
+
+
+def assessor(found: tuple[Any, ...] | None) -> engine.HubAssessor:
+    return engine.HubAssessor(FakePool(found), lambda: NOW, criteria_on_hub=True, criteria=held)
+
+
+def test_the_version_is_pinned_and_follows_the_shipped_policy(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert engine.VERSION.startswith("mp-")
+    assert len(engine.VERSION) == 67  # within the 128 of `hub.merge_request.policy_version`
+    assert engine._version() == engine.VERSION
+    assert assessor(None).version(None, "dfxswiss/app", "develop") == engine.VERSION
+    monkeypatch.setattr(approval, "SHIPPED", {**approval.SHIPPED, "check_name": "other"})
+    assert engine._version() != engine.VERSION
+
+
+def test_a_persons_request_of_a_clean_head_passes_with_the_method() -> None:
+    found = assessor(row(stored(feature_facts(APP, change_class="none")))).assess(request())
+    assert (found.passes, found.head_sha, found.policy_version, found.method) == (True, HEAD, engine.VERSION, "squash")
+    assert found.reasons == ()
+
+
+def test_the_read_is_one_statement_by_the_requests_key() -> None:
+    pool = FakePool(row(stored(feature_facts(APP))))
+    engine.HubAssessor(pool, lambda: NOW, criteria_on_hub=True, criteria=held).assess(request())
+    assert pool.asked == [(engine._ROW, ("01a28a0c-0000-7000-8000-0000000000aa",))]
+
+
+@pytest.mark.parametrize(
+    ("origin", "change_class", "passes", "reason"),
+    [
+        ("auto_merge", "tests", True, None),
+        ("auto_merge", "none", False, "person"),
+        ("coordinator", "none", False, "person"),
+        ("merge_order", "none", True, None),
+    ],
+)
+def test_the_hubs_own_requests_pass_only_unattended(
+    origin: str, change_class: str, passes: bool, reason: str | None
+) -> None:
+    found = assessor(row(stored(feature_facts(APP, change_class=change_class)), origin=origin)).assess(request())
+    assert found.passes is passes
+    assert found.reasons == (() if reason is None else (reason,))
+
+
+def test_a_failing_rule_refuses_with_its_code() -> None:
+    found = assessor(row(stored(feature_facts(APP, review2="defects")))).assess(request())
+    assert (found.passes, found.method, found.reasons) == (False, None, ("review2",))
+    assert found.head_sha == HEAD
+
+
+def test_a_release_needs_its_gate() -> None:
+    facts = release_facts(APP)
+    passed = assessor(row(stored(facts, "success"), head_ref="staging")).assess(request("main"))
+    assert (passed.passes, passed.method) == (True, "merge")
+    held = assessor(row(stored(facts, "pending"), head_ref="staging")).assess(request("main"))
+    assert (held.passes, held.reasons) == (False, ("release_gate",))
+    unread = assessor(row(stored(facts, None), head_ref="staging")).assess(request("main"))
+    assert (unread.passes, unread.reasons) == (False, ("release_gate",))
+
+
+def test_a_release_of_the_hubs_own_path_never_passes() -> None:
+    facts = release_facts(APP)
+    found = assessor(row(stored(facts, "success"), origin="auto_merge", head_ref="staging")).assess(request("main"))
+    assert (found.passes, found.reasons) == (False, ("person",))
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"built_head": "b" * 40},
+        {"failure": "moved"},
+        {"built_at": NOW - timedelta(hours=1)},
+    ],
+)
+def test_stale_facts_refuse(changes: dict[str, Any]) -> None:
+    found = assessor(row(stored(feature_facts(APP)), **changes)).assess(request())
+    assert found.passes is False
+    assert found.reasons == ("facts",)
+    assert found.head_sha == ""
+
+
+def test_facts_without_the_inputs_wait() -> None:
+    facts = stored(feature_facts(APP))
+    facts.pop(KEY)
+    found = assessor(row(facts)).assess(request())
+    assert (found.passes, found.reasons) == (False, ("stage",))
+    odd = {**stored(feature_facts(APP)), KEY: {"config": "x", "release_gate": 1}}
+    assert assessor(row(odd)).assess(request()).reasons == ("stage",)
+
+
+def test_a_moved_head_never_passes() -> None:
+    found = assessor(row(stored(feature_facts(APP)))).assess(request(head="c" * 40))
+    assert found.passes is False
+
+
+def test_an_unknown_request_refuses() -> None:
+    found = assessor(None).assess(request())
+    assert (found.passes, found.head_sha, found.reasons) == (False, "", ("pull_unknown",))
+
+
+def test_an_unloaded_policy_holds_a_release(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(approval, "SHIPPED", {"schema": "x"})
+    found = assessor(row(stored(release_facts(APP), "success"), head_ref="staging")).assess(request("main"))
+    assert (found.passes, found.reasons) == (False, ("release_head",))
+
+
+def test_inputs_of_names_why_facts_are_missing() -> None:
+    inputs, origin = engine.inputs_of(row(None), request(), NOW)
+    assert (inputs.facts, inputs.unread, inputs.config, origin) == (None, "not_read_yet", None, "api")
+    failed, _origin = engine.inputs_of(row(stored(feature_facts(APP)), failure="moved"), request(), NOW)
+    assert failed.unread == "moved"
+
+
+def context(*features: str) -> Any:
+    return SimpleNamespace(config=SimpleNamespace(features=Switches("dev", frozenset(features))), pool=FakePool(None),
+                           clock=lambda: NOW)  # fmt: skip
+
+
+def test_install_puts_the_assessor_in_place_and_keeps_the_writer() -> None:
+    writer = policy.Unconfigured()
+    policy.configure(writer_=writer)
+    assert engine.install(context()) is False
+    assert isinstance(policy.current(), policy.Unassessed)
+    assert engine.install(context(MERGE_EXECUTOR)) is True
+    assert isinstance(policy.current(), engine.HubAssessor)
+    assert policy.writer() is writer
+    engine.uninstall()
+    assert isinstance(policy.current(), policy.Unassessed)
+    assert policy.writer() is writer
+
+
+def test_without_the_owners_decision_d7_no_request_of_any_stage_passes() -> None:
+    """ADR-1316 D-7 (ADR-1660 section 5): the workgroup's merge criteria live with the device; until the owner switched
+    `merge_criteria_hub` on, every request fails on `merge_criteria` without a read - a feature, a release and a direct
+    one alike - and `install` takes the switch from the hub's features."""
+    pool = FakePool(row(stored(feature_facts(APP, change_class="none"))))
+    for base in ("develop", "staging", "main"):
+        found = engine.HubAssessor(pool, lambda: NOW).assess(request(base))
+        assert (found.passes, found.reasons, found.policy_version) == (False, ("merge_criteria",), engine.VERSION)
+    assert pool.asked == []
+    assert engine.install(context(MERGE_EXECUTOR)) is True
+    assert cast(engine.HubAssessor, policy.current()).criteria_on_hub is False
+    assert engine.install(context(MERGE_EXECUTOR, MERGE_CRITERIA_HUB)) is True
+    assert cast(engine.HubAssessor, policy.current()).criteria_on_hub is True
+    assert cast(engine.HubAssessor, policy.current()).criteria is engine.no_kept_criteria
+    assert engine.keeps_criteria() is False
+    engine.uninstall()
+
+
+def test_install_gives_the_assessor_the_hubs_check_of_the_kept_constraints(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`install` takes `WORKGROUP_CRITERIA`; `keeps_criteria` is true only once it is not the default."""
+    monkeypatch.setattr(engine, "WORKGROUP_CRITERIA", held)
+    assert engine.keeps_criteria() is True
+    assert engine.install(context(MERGE_EXECUTOR, MERGE_CRITERIA_HUB)) is True
+    assert cast(engine.HubAssessor, policy.current()).criteria is held
+    engine.uninstall()
+
+
+def test_the_hubs_own_conditions_never_stand_for_the_workgroups_constraints() -> None:
+    """ADR-1316 D-7 with the switch on: a clean head that every condition of the hub passes still fails on
+    `merge_criteria` while the hub keeps no constraints of the workgroup (the default check), and a kept constraint
+    that does not hold refuses with its own reason; the check reads in the same connection as the request."""
+    clean = row(stored(feature_facts(APP, change_class="none")))
+    pool = FakePool(clean)
+    found = engine.HubAssessor(pool, lambda: NOW, criteria_on_hub=True).assess(request())
+    assert (found.passes, found.head_sha, found.reasons) == (False, "", ("merge_criteria",))
+    assert engine.no_kept_criteria(None, request()) == "merge_criteria"
+    seen: list[tuple[Any, Pinned]] = []
+
+    def unmet(connection: Any, asked: Pinned) -> str | None:
+        seen.append((connection, asked))
+        return "merge_criteria_checks_green"
+
+    refused = engine.HubAssessor(FakePool(clean), lambda: NOW, criteria_on_hub=True, criteria=unmet).assess(request())
+    assert (refused.passes, refused.reasons) == (False, ("merge_criteria_checks_green",))
+    assert [asked for _connection, asked in seen] == [request()]
+    # an unknown request never reaches the check
+    assert engine.HubAssessor(FakePool(None), lambda: NOW, criteria_on_hub=True, criteria=unmet).assess(
+        request()
+    ).reasons == ("pull_unknown",)
+    assert len(seen) == 1

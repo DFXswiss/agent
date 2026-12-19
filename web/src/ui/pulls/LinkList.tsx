@@ -2,7 +2,7 @@
 // `useLinks` (each page followed by the hub's conflict auto-fix of its pull requests, ADR-1088,
 // `core/pulls/autoFix.ts`), which the workgroup's landing page, its full list (calm pages WP-6) and the task's tab
 // share, and shown by
-// `LinkList` in the task's tab: one `PullRow` each, the load state (`LinkState`: the load error with "Try again", the
+// `LinkList` in the task's tab: one `PullRow` each in the design's card table (`PullHead`), the load state (`LinkState`: the load error with "Try again", the
 // loading and the empty text), and "Load more" while the hub has further pages. The rows are a `WindowedList` (ADR-086
 // section 1, list `task.pulls`): at most `MAX_ROWS` rendered – and only the rendered rows read their state from the
 // device – over the hub's cursor pages.
@@ -23,9 +23,11 @@ import { WindowedList } from '../lists/WindowedList';
 import { MAX_ROWS, PAGE, sameValue } from '../screens/members/lists';
 import { useAppEnv } from '../shell/context';
 import { BUTTON } from './look';
-import { PullRow } from './PullRow';
+import { CARD } from '../calm/Card';
+import { PullHead, PullRow } from './PullRow';
 
-const ROW = 'min-w-0 px-3 py-2 [&:has([role=menu])]:[content-visibility:visible]';
+const ROW =
+  'min-w-0 px-4 py-2 [&:has([role=dialog])]:[content-visibility:visible] [&:has([role=menu])]:[content-visibility:visible]';
 
 /** The links of a list in its order (the same array while neither the list nor the links changed). */
 export function selectLinks(key: string) {
@@ -124,7 +126,7 @@ export interface LinkEntry {
 }
 
 export function LinkRow({ item }: { readonly item: LinkEntry }) {
-  return <PullRow org={item.org} link={item.link} writer={item.writer} showTask={item.showTask} />;
+  return <PullRow org={item.org} link={item.link} writer={item.writer} showTask={item.showTask} table />;
 }
 
 export const linkKey = (entry: LinkEntry) => `${entry.link.epoch} ${entry.link.tag}`;
@@ -151,25 +153,31 @@ export function LinkList({
   return (
     <div className="flex flex-col gap-2">
       <LinkState links={links} empty={t('pulls.empty.task')} />
-      <WindowedList
-        listId="task.pulls"
-        items={entries}
-        getKey={linkKey}
-        Row={LinkRow}
-        same={sameValue}
-        newest="start"
-        page={PAGE}
-        maxRows={MAX_ROWS}
-        testId="pulls.list"
-        testIds={{ loadMore: 'pulls.more' }}
-        className="flex flex-col divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white"
-        rowHeight="md"
-        // a row whose action menu is open (`ActionGroup`) paints beyond its own box (as in `FullListPage`)
-        rowClassName={ROW}
-        hasMore={list.nextCursor !== null}
-        loading={list.status === 'loading'}
-        onLoadMore={links.more}
-      />
+      {/* the design's card table: the head of the columns and the rows in one card */}
+      {entries.length > 0 && (
+        <div className={CARD}>
+          <PullHead />
+          <WindowedList
+            listId="task.pulls"
+            items={entries}
+            getKey={linkKey}
+            Row={LinkRow}
+            same={sameValue}
+            newest="start"
+            page={PAGE}
+            maxRows={MAX_ROWS}
+            testId="pulls.list"
+            testIds={{ loadMore: 'pulls.more' }}
+            className="flex flex-col divide-y divide-gray-200"
+            rowHeight="md"
+            // a row whose action menu is open (`ActionGroup`) paints beyond its own box (as in `FullListPage`)
+            rowClassName={ROW}
+            hasMore={list.nextCursor !== null}
+            loading={list.status === 'loading'}
+            onLoadMore={links.more}
+          />
+        </div>
+      )}
     </div>
   );
 }

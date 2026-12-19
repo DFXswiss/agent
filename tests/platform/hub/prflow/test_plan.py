@@ -1,0 +1,520 @@
+"""U-HUB-prflow plan: the intents of the hub's pull request orchestration and the release chains (ADR-1661 sections 4
+and 5; `agent_hub.prflow.plan`, `agent_hub.prflow.routes`), without a database."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+
+from agent_hub.prflow import plan as planner
+from agent_hub.prflow.events import View, fold, parse
+from agent_hub.prflow.plan import Assessment, Done, intent_key, plan
+from agent_hub.prflow.routes import Chain, classify
+
+NOW = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
+REPO = "invented-org/invented-core"
+HEAD = "a" * 40
+OLD = "b" * 40
+FULL = Chain.of(["develop", "staging", "main"])
+SHORT = Chain.of(["develop", "main"])
+MAIN_ONLY = Chain.of(["main"])
+
+
+def view(**changes: Any) -> View:
+    base = View(
+        repo=REPO,
+        number=7,
+        head_sha=HEAD,
+        base="develop",
+        head_ref="feature",
+        state="open",
+        draft=True,
+        fork=False,
+        labels=(),
+        at=NOW,
+    )
+    return replace(base, **changes)
+
+
+def assessment(**changes: Any) -> Assessment:
+    base = Assessment(
+        head_sha=HEAD,
+        review1="clean",
+        review2="clean",
+        light="passed",
+        ready_allowed=True,
+        merge_allowed=True,
+    )
+    return replace(base, **changes)
+
+
+def kinds(
+    current: View,
+    verdict: Assessment | None,
+    chain: Chain = FULL,
+    done: Done | None = None,
+    *,
+    now: datetime = NOW,
+    budget: int = 10,
+) -> list[str]:
+    return [intent.kind for intent in plan(current, verdict, chain, done or Done(), now=now, budget=budget).intents]
+
+
+def test_review_1_is_ordered_first() -> None:
+    assert kinds(view(), assessment(review1="missing", light="missing", review2="missing")) == ["review_1", "status"]
+
+
+def test_review_1_defects_are_fixed_before_anything_else() -> None:
+    assert kinds(view(), assessment(review1="defects", light="missing")) == ["fix_review", "status"]
+
+
+def test_light_checks_are_dispatched_once_after_a_clean_review_1() -> None:
+    verdict = assessment(light="missing", review2="missing")
+    assert kinds(view(), verdict) == ["ci_dispatch", "status"]
+    dispatched = intent_key(REPO, 7, HEAD, "ci_dispatch")
+    done = Done(keys=frozenset({dispatched}), dispatched_at=NOW)
+    assert kinds(view(), verdict, done=done) == ["status"]
+
+
+def test_a_lost_dispatch_is_recovered_once_after_the_wait() -> None:
+    verdict = assessment(light="missing", review2="missing")
+    done = Done(dispatched_at=NOW - timedelta(seconds=planner.CI_WAIT_SECONDS - 1))
+    assert kinds(view(), verdict, done=done) == ["status"]
+    done = Done(dispatched_at=NOW - timedelta(seconds=planner.CI_WAIT_SECONDS))
+    assert kinds(view(), verdict, done=done) == ["ci_recover", "status"]
+    done = Done(dispatched_at=NOW - timedelta(seconds=planner.CI_WAIT_SECONDS), recovered=True)
+    assert kinds(view(), verdict, done=done) == ["ask", "status"]
+
+
+def test_a_seen_run_that_is_gone_is_recovered_after_the_wait() -> None:
+    """The light run of the head was seen and is missing again (cancelled or deleted): recover, then ask."""
+    verdict = assessment(light="missing", review2="missing")
+    waiting = Done(dispatched_at=NOW - timedelta(seconds=planner.CI_WAIT_SECONDS - 1), light_seen=True)
+    assert kinds(view(), verdict, done=waiting) == ["status"]
+    gone = Done(dispatched_at=NOW - timedelta(hours=1), light_seen=True)
+    assert kinds(view(), verdict, done=gone) == ["ci_recover", "status"]
+    lost = replace(gone, recovered=True)
+    assert kinds(view(), verdict, done=lost) == ["ask", "status"]
+
+
+def test_ci_lost_is_asked_only_after_the_recovery_had_its_wait() -> None:
+    """`Done.recovered` means carried out; a recovery recorded but not carried out is waited for, never asked about."""
+    verdict = assessment(light="missing", review2="missing")
+    recover = intent_key(REPO, 7, HEAD, "ci_recover")
+    recorded = Done(keys=frozenset({recover}), dispatched_at=NOW - timedelta(hours=1))
+    assert kinds(view(), verdict, done=recorded) == ["status"]
+    carried_out = replace(recorded, recovered=True, dispatched_at=NOW - timedelta(seconds=planner.CI_WAIT_SECONDS - 1))
+    assert kinds(view(), verdict, done=carried_out) == ["status"]
+    waited = replace(carried_out, dispatched_at=NOW - timedelta(seconds=planner.CI_WAIT_SECONDS))
+    result = plan(view(), verdict, FULL, waited, now=NOW, budget=10)
+    assert [(intent.kind, intent.detail.get("reason")) for intent in result.intents] == [
+        ("ask", "ci_lost"),
+        ("status", None),
+    ]
+
+
+def test_a_reopened_pull_request_gets_new_ci_attempts_on_the_same_head() -> None:
+    """Closed (its runs cancelled) and reopened on the same head: a new dispatch, recovery, ask and cancel."""
+    verdict = assessment(light="missing", review2="missing")
+    first = plan(view(), verdict, FULL, Done(), now=NOW, budget=10)
+    closed = plan(view(state="closed"), verdict, FULL, Done(), now=NOW, budget=10)
+    keys = frozenset(intent.key for intent in (*first.intents, *closed.intents))
+    reopened = view(cycle=1)
+    after = plan(reopened, verdict, FULL, Done(keys=keys), now=NOW, budget=10)
+    dispatch = [intent for intent in after.intents if intent.kind == "ci_dispatch"]
+    assert dispatch[0].key == intent_key(REPO, 7, HEAD, "ci_dispatch", "cycle1")
+    assert dispatch[0].detail == {"cycle": "1"}
+    assert dispatch[0].key not in keys
+    late = Done(keys=keys, dispatched_at=NOW - timedelta(hours=1))
+    assert "ci_recover" in kinds(reopened, verdict, done=late)
+    asked = plan(reopened, verdict, FULL, replace(late, recovered=True), now=NOW, budget=10)
+    ask = [intent for intent in asked.intents if intent.kind == "ask"]
+    assert ask[0].key == intent_key(REPO, 7, HEAD, "ask", "ci_lostcycle1")
+    closed_again = plan(view(state="closed", cycle=1), verdict, FULL, Done(keys=keys), now=NOW, budget=10)
+    assert [intent.kind for intent in closed_again.intents] == ["ci_cancel"]
+    assert closed_again.intents[0].key == intent_key(REPO, 7, HEAD, "ci_cancel", "cycle1pull_closed")
+
+
+def test_a_reopen_never_cancels_the_same_departure_again() -> None:
+    """A to B (A cancelled), closed at B and reopened: the departure from A keeps its one key in the new open cycle; a
+    new departure from B in that cycle is a new cancel."""
+    verdict = assessment(review1="missing")
+    moved = view(head_sha=OLD, previous_head=HEAD, left=(HEAD,))
+    first = plan(moved, verdict, FULL, Done(), now=NOW, budget=10).intents
+    reopened = replace(moved, cycle=1)
+    again = plan(reopened, verdict, FULL, Done(), now=NOW, budget=10).intents
+    cancels = [(intent.key, intent.detail) for intent in again if intent.kind == "ci_cancel"]
+    assert cancels == [(intent_key(REPO, 7, HEAD, "ci_cancel"), {"reason": "head_moved", "cycle": "1"})]
+    assert cancels[0][0] in {intent.key for intent in first}
+    left_again = replace(reopened, head_sha=SHA_C, previous_head=OLD, left=(HEAD, OLD))
+    later = plan(left_again, verdict, FULL, Done(), now=NOW, budget=10).intents
+    assert [intent.key for intent in later if intent.kind == "ci_cancel"] == [intent_key(REPO, 7, OLD, "ci_cancel")]
+
+
+def test_a_fork_gets_no_ci() -> None:
+    assert kinds(view(fork=True), assessment(light="missing", review2="missing")) == ["status"]
+
+
+def test_review_2_waits_for_the_light_checks() -> None:
+    assert kinds(view(), assessment(light="pending", review2="missing")) == ["status"]
+    assert kinds(view(), assessment(light="failed", review2="missing")) == ["ci_rerun", "status"]
+    assert kinds(view(), assessment(review2="missing")) == ["review_2", "status"]
+    assert kinds(view(), assessment(review2="defects")) == ["fix_review", "status"]
+
+
+def test_a_red_light_check_is_rerun_once_then_fixed() -> None:
+    """ADR-1467 section 2: the fix comes only for a newer red attempt or after the wait, never on the old red run."""
+    verdict = assessment(light="failed", review2="missing")
+    rerun = intent_key(REPO, 7, HEAD, "ci_rerun")
+    assert kinds(view(), verdict) == ["ci_rerun", "status"]
+    recorded = Done(keys=frozenset({rerun}), status="light_failed", status_writes=1)
+    assert kinds(view(), verdict, done=recorded) == []
+    ran = replace(recorded, rerun_at=NOW - timedelta(seconds=60))
+    assert kinds(view(), verdict, done=ran) == []
+    assert kinds(view(), replace(verdict, light_red_after_rerun=True), done=ran) == ["fix_checks"]
+    waited = replace(ran, rerun_at=NOW - timedelta(seconds=planner.RERUN_WAIT_SECONDS))
+    assert kinds(view(), verdict, done=waited) == ["fix_checks"]
+    fixed = intent_key(REPO, 7, HEAD, "fix_checks")
+    assert kinds(view(), verdict, done=replace(waited, keys=frozenset({rerun, fixed}))) == []
+    assert kinds(view(fork=True), verdict) == ["status"]
+
+
+def test_a_red_run_that_may_not_be_rerun_is_fixed_at_once() -> None:
+    verdict = assessment(light="failed", review2="missing", light_rerunnable=False)
+    assert kinds(view(), verdict) == ["fix_checks", "status"]
+
+
+def test_a_recorded_rerun_that_never_ran_still_reaches_the_fix_once_the_run_may_not_be_rerun() -> None:
+    """The re-run was recorded but not carried out, and the run reached its third attempt meanwhile."""
+    rerun = intent_key(REPO, 7, HEAD, "ci_rerun")
+    verdict = assessment(light="failed", review2="missing", light_rerunnable=False)
+    assert kinds(view(), verdict, done=Done(keys=frozenset({rerun}))) == ["fix_checks", "status"]
+
+
+def test_an_unreadable_light_state_asks_a_person() -> None:
+    assert kinds(view(), assessment(light="unreadable", review2="missing")) == ["ask", "status"]
+
+
+def test_a_conflict_orders_the_base_merge_and_nothing_else() -> None:
+    result = plan(view(conflict=True), assessment(light="missing"), FULL, Done(), now=NOW, budget=10)
+    assert [intent.kind for intent in result.intents] == ["conflict", "status"]
+    assert result.explanation == "conflict"
+    release = view(head_ref="develop", base="staging", conflict=True, draft=False)
+    assert kinds(release, assessment()) == ["status"]
+
+
+def test_a_resolved_conflict_on_a_new_head_orders_no_second_base_merge() -> None:
+    conflicted = view(conflict=True)
+    pushed = fold(
+        conflicted,
+        parse(
+            {
+                "delivery": "merge-push",
+                "kind": "pull_request",
+                "repo": REPO,
+                "number": 7,
+                "at": NOW + timedelta(seconds=30),
+                "head_sha": OLD,
+                "state": "open",
+                "draft": True,
+                "base": "develop",
+                "head_ref": "feature",
+                "fork": False,
+                "labels": [],
+            },
+            now=NOW + timedelta(seconds=30),
+        ),
+    ).view
+    assert pushed.conflict is False
+    assert "conflict" not in kinds(pushed, assessment(head_sha=OLD, review1="missing"))
+
+
+def test_a_tied_view_plans_nothing() -> None:
+    result = plan(view(tied=True, previous_head=OLD), assessment(), FULL, Done(), now=NOW, budget=10)
+    assert (result.intents, result.deferred, result.explanation) == ((), (), "tied_awaiting_reconciliation")
+
+
+def test_a_stacked_pull_request_into_a_feature_branch_is_off_route() -> None:
+    stacked = view(base="feature-base", head_ref="feature-top")
+    result = plan(stacked, assessment(review1="missing"), FULL, Done(), now=NOW, budget=10)
+    assert [intent.kind for intent in result.intents] == ["status"]
+    assert result.explanation == "not_a_route_of_the_chain"
+
+
+def test_ready_and_merge_request() -> None:
+    assert kinds(view(), assessment()) == ["ready", "status"]
+    assert kinds(view(), assessment(ready_allowed=False)) == ["status"]
+    assert kinds(view(draft=False), assessment()) == ["merge_request", "status"]
+    assert kinds(view(draft=False), assessment(merge_allowed=False)) == ["status"]
+
+
+def test_a_hold_returns_a_ready_pull_request_to_draft_and_plans_nothing_else() -> None:
+    assert kinds(view(draft=False), assessment(holds=("hard_fail",))) == ["draft_hold", "status"]
+    assert kinds(view(), assessment(holds=("waits_for",), light="missing")) == ["status"]
+
+
+def test_a_moved_head_cancels_the_runs_of_the_head_it_left() -> None:
+    result = plan(view(previous_head=OLD), assessment(review1="missing"), FULL, Done(), now=NOW, budget=10)
+    assert [(intent.kind, intent.head_sha) for intent in result.intents][:1] == [("ci_cancel", OLD)]
+
+
+def test_a_closed_pull_request_cancels_and_plans_nothing_else() -> None:
+    assert kinds(view(state="closed"), assessment()) == ["ci_cancel"]
+    assert kinds(view(state="merged", previous_head=OLD), assessment()) == ["ci_cancel", "ci_cancel"]
+
+
+SHA_C = "c" * 40
+
+
+def moved(current: View, head: str, *, seconds: int, state: str = "open") -> View:
+    """`current` after a pull request event `seconds` after `NOW` with `head` and `state`."""
+    fields = {
+        "delivery": f"move-{seconds}",
+        "kind": "pull_request",
+        "repo": REPO,
+        "number": 7,
+        "at": NOW + timedelta(seconds=seconds),
+        "head_sha": head,
+        "state": state,
+        "draft": True,
+        "base": "develop",
+        "head_ref": "feature",
+        "fork": False,
+        "labels": [],
+    }
+    return fold(current, parse(fields, now=NOW + timedelta(seconds=seconds))).view
+
+
+def cancels(path: list[View]) -> list[tuple[str, str]]:
+    """The `ci_cancel` intents (head, reason) planned along `path`, each pass recording what the one before planned."""
+    keys: frozenset[str] = frozenset()
+    found: list[tuple[str, str]] = []
+    for current in path:
+        verdict = assessment(head_sha=current.head_sha, review1="missing")
+        result = plan(current, verdict, FULL, Done(keys=keys), now=NOW, budget=10)
+        keys |= {intent.key for intent in result.intents}
+        found += [(intent.head_sha, intent.detail["reason"]) for intent in result.intents if intent.kind == "ci_cancel"]
+    return found
+
+
+def test_a_head_the_branch_returns_to_and_leaves_again_is_cancelled_again() -> None:
+    """A, B, A, C: the second departure from A is a new cancel; the first keeps the key it always had."""
+    b = moved(view(), OLD, seconds=1)
+    back = moved(b, HEAD, seconds=2)
+    c = moved(back, SHA_C, seconds=3)
+    assert c.left == (HEAD, OLD, HEAD)
+    assert cancels([b, back, c, c]) == [(HEAD, "head_moved"), (OLD, "head_moved"), (HEAD, "head_moved")]
+    first = plan(b, assessment(head_sha=OLD), FULL, Done(), now=NOW, budget=10).intents[0]
+    assert first.key == intent_key(REPO, 7, HEAD, "ci_cancel")
+    again = plan(c, assessment(head_sha=SHA_C), FULL, Done(), now=NOW, budget=10).intents[0]
+    assert again.key == intent_key(REPO, 7, HEAD, "ci_cancel", "return1")
+
+
+def test_a_head_the_branch_returns_to_is_cancelled_when_the_pull_request_closes() -> None:
+    """A, B, A, closed: the close cancels A although A's departure was cancelled before."""
+    b = moved(view(), OLD, seconds=1)
+    back = moved(b, HEAD, seconds=2)
+    closed = moved(back, HEAD, seconds=3, state="closed")
+    assert cancels([b, back, closed, closed]) == [
+        (HEAD, "head_moved"),
+        (OLD, "head_moved"),
+        (HEAD, "pull_closed"),
+    ]
+    last = plan(closed, assessment(), FULL, Done(), now=NOW, budget=10).intents
+    assert [intent.key for intent in last] == [
+        intent_key(REPO, 7, OLD, "ci_cancel"),
+        intent_key(REPO, 7, HEAD, "ci_cancel", "pull_closedreturn1"),
+    ]
+    assert plan(view(state="merged"), assessment(), FULL, Done(), now=NOW, budget=10).intents[0].key == intent_key(
+        REPO, 7, HEAD, "ci_cancel", "pull_merged"
+    )
+
+
+def test_the_runs_of_a_chain_branch_are_never_cancelled() -> None:
+    release = view(head_ref="develop", base="staging", state="closed", previous_head=OLD)
+    assert kinds(release, assessment()) == []
+
+
+def test_a_stale_assessment_plans_only_the_status() -> None:
+    result = plan(view(), assessment(head_sha=OLD), FULL, Done(), now=NOW, budget=10)
+    assert [intent.kind for intent in result.intents] == ["status"]
+    assert result.explanation == "assessment_pending"
+    assert kinds(view(), None) == ["status"]
+
+
+def test_the_release_step_goes_to_a_person() -> None:
+    release = view(head_ref="develop", base="staging", draft=False)
+    result = plan(release, assessment(), FULL, Done(), now=NOW, budget=10)
+    merge = [intent for intent in result.intents if intent.kind == "merge_request"]
+    assert merge[0].detail == {"needs_person": "true", "route": "release_develop_to_staging"}
+    assert result.explanation == "release_needs_person"
+
+
+def test_clean_reviews_wait_for_green_light_checks_before_ready_or_merge() -> None:
+    release = view(head_ref="develop", base="staging", draft=False)
+    assert kinds(release, assessment(light="pending")) == ["status"]
+    assert kinds(view(), assessment(light="pending")) == ["status"]
+
+
+def test_a_release_step_orders_no_review_runs_or_dispatch() -> None:
+    release = view(head_ref="staging", base="main")
+    assert kinds(release, assessment(review1="missing", light="missing")) == ["status"]
+
+
+def test_a_repository_without_staging_releases_develop_to_main() -> None:
+    release = view(head_ref="develop", base="main", draft=False)
+    assert kinds(release, assessment(), SHORT) == ["merge_request", "status"]
+    assert kinds(view(head_ref="feature", base="main"), assessment(), SHORT) == ["status"]
+
+
+def test_a_main_only_repository_without_ci() -> None:
+    ordinary = view(base="main", draft=False)
+    assert kinds(ordinary, assessment(light="not_required"), MAIN_ONLY) == ["merge_request", "status"]
+    assert kinds(view(base="main"), assessment(light="not_required", review2="missing"), MAIN_ONLY) == [
+        "review_2",
+        "status",
+    ]
+
+
+def test_an_off_route_pull_request_gets_its_explanation_only() -> None:
+    result = plan(view(base="main", draft=False), assessment(), FULL, Done(), now=NOW, budget=10)
+    assert [intent.kind for intent in result.intents] == ["status"]
+    assert result.explanation == "not_a_route_of_the_chain"
+
+
+def test_the_budget_defers_writes_in_priority_order() -> None:
+    current = view(previous_head=OLD, draft=False)
+    result = plan(current, assessment(holds=("hard_fail",)), FULL, Done(), now=NOW, budget=1)
+    assert [intent.kind for intent in result.intents] == ["ci_cancel"]
+    assert [intent.kind for intent in result.deferred] == ["draft_hold", "status"]
+    nothing = plan(current, assessment(review1="missing"), FULL, Done(), now=NOW, budget=0)
+    assert [intent.kind for intent in nothing.intents] == ["review_1"]
+
+
+def test_planning_twice_is_idempotent() -> None:
+    first = plan(view(), assessment(light="missing", review2="missing"), FULL, Done(), now=NOW, budget=10)
+    done = Done(keys=frozenset(intent.key for intent in first.intents), dispatched_at=NOW)
+    second = plan(view(), assessment(light="missing", review2="missing"), FULL, done, now=NOW, budget=10)
+    assert second.intents == ()
+
+
+def test_a_changed_explanation_is_a_new_status() -> None:
+    first = plan(view(), assessment(review1="missing"), FULL, Done(), now=NOW, budget=10)
+    done = Done(keys=frozenset(intent.key for intent in first.intents))
+    second = plan(view(), assessment(review2="missing"), FULL, done, now=NOW, budget=10)
+    assert [intent.kind for intent in second.intents] == ["review_2", "status"]
+
+
+def test_an_explanation_that_returns_is_written_again() -> None:
+    """A -> B -> A: the head shows B, so A is a new status, not a key already recorded."""
+    first = plan(view(), assessment(review1="missing"), FULL, Done(), now=NOW, budget=10)
+    keys = {intent.key for intent in first.intents}
+    done = Done(keys=frozenset(keys), status="review1_missing", status_writes=1)
+    second = plan(view(), assessment(review1="defects"), FULL, done, now=NOW, budget=10)
+    keys |= {intent.key for intent in second.intents}
+    assert [intent.kind for intent in second.intents] == ["fix_review", "status"]
+    done = Done(keys=frozenset(keys), status="review1_defects", status_writes=2)
+    third = plan(view(), assessment(review1="missing"), FULL, done, now=NOW, budget=10)
+    assert [(intent.kind, intent.detail.get("description")) for intent in third.intents] == [
+        ("status", "review1_missing")
+    ]
+    unchanged = Done(keys=frozenset(keys), status="review1_missing", status_writes=3)
+    assert plan(view(), assessment(review1="missing"), FULL, unchanged, now=NOW, budget=10).intents == ()
+
+
+def test_hold_clear_hold_on_one_head() -> None:
+    """Ready, held back to draft, released, held again: every transition is a new intent of the same head."""
+    keys: set[str] = set()
+    last: Any = None
+    steps = [
+        (view(), assessment(), "ready"),
+        (view(draft=False), assessment(holds=("hard_fail",)), "draft_hold"),
+        (view(), assessment(), "ready"),
+        (view(draft=False), assessment(holds=("hard_fail",)), "draft_hold"),
+    ]
+    for transitions, (current, verdict, kind) in enumerate(steps):
+        done = Done(keys=frozenset(keys), transitions=transitions, last_transition=last)
+        result = plan(current, verdict, FULL, done, now=NOW, budget=10)
+        assert kind in [intent.kind for intent in result.intents]
+        keys |= {intent.key for intent in result.intents}
+        last = kind
+
+
+@pytest.mark.parametrize(
+    ("current", "verdict", "kind"),
+    [
+        (view(), assessment(), "ready"),
+        (view(draft=False), assessment(holds=("hard_fail",)), "draft_hold"),
+    ],
+)
+def test_a_view_that_has_not_caught_up_gets_no_second_transition(current: View, verdict: Assessment, kind: Any) -> None:
+    """The transition was recorded, the view still shows the state before it: no further intent on any pass."""
+    first = plan(current, verdict, FULL, Done(), now=NOW, budget=10)
+    keys = frozenset(intent.key for intent in first.intents)
+    for _ in range(3):
+        done = Done(keys=keys, transitions=1, last_transition=kind, status=first.explanation, status_writes=1)
+        again = plan(current, verdict, FULL, done, now=NOW, budget=10)
+        assert again.intents == ()
+
+
+def test_a_second_ready_click_on_a_held_head_is_returned_to_draft_again() -> None:
+    """The hold was recorded and the view showed the draft; a person marks the same held head Ready again."""
+    held = assessment(holds=("hard_fail",))
+    first = plan(view(draft=False), held, FULL, Done(), now=NOW, budget=10)
+    keys = frozenset(intent.key for intent in first.intents)
+    recorded = Done(keys=keys, transitions=1, last_transition="draft_hold", status=first.explanation, status_writes=1)
+    assert plan(view(draft=False), held, FULL, recorded, now=NOW, budget=10).intents == ()
+    shown = replace(recorded, transition_shown=True)
+    assert plan(view(), held, FULL, shown, now=NOW, budget=10).intents == ()
+    again = plan(view(draft=False), held, FULL, shown, now=NOW, budget=10)
+    assert [(intent.kind, intent.key) for intent in again.intents] == [
+        ("draft_hold", intent_key(REPO, 7, HEAD, "draft_hold", "1"))
+    ]
+    assert again.intents[0].key not in keys
+
+
+def test_a_shown_ready_is_not_repeated_after_a_person_returns_to_draft() -> None:
+    done = Done(transitions=1, last_transition="ready", transition_shown=True)
+    assert "ready" not in kinds(view(), assessment(), done=done)
+
+
+def test_keys_name_pull_request_head_kind_and_attempt() -> None:
+    keys = {
+        intent_key(REPO, 7, HEAD, "status", "a"),
+        intent_key(REPO, 7, HEAD, "status", "b"),
+        intent_key(REPO, 7, OLD, "status", "a"),
+        intent_key(REPO, 8, HEAD, "status", "a"),
+        intent_key("invented-org/other", 7, HEAD, "status", "a"),
+    }
+    assert len(keys) == 5
+
+
+@pytest.mark.parametrize(
+    ("chain", "head_ref", "base", "fork", "kind"),
+    [
+        (FULL, "feature", "develop", False, "ordinary"),
+        (FULL, "develop", "staging", False, "release"),
+        (FULL, "staging", "main", False, "release"),
+        (FULL, "develop", "main", False, "off_route"),
+        (FULL, "develop", "staging", True, "off_route"),
+        (FULL, "Develop", "staging", False, "off_route"),
+        (FULL, "feature", "staging", False, "off_route"),
+        (FULL, "staging", "develop", False, "off_route"),
+        (FULL, "develop", "develop", True, "ordinary"),
+        (SHORT, "develop", "main", False, "release"),
+        (MAIN_ONLY, "feature", "main", False, "ordinary"),
+        (MAIN_ONLY, "Main", "main", False, "off_route"),
+    ],
+)
+def test_classify(chain: Chain, head_ref: str, base: str, fork: bool, kind: str) -> None:
+    assert classify(chain, head_ref=head_ref, base=base, fork=fork).kind == kind
+
+
+def test_a_chain_names_each_branch_once() -> None:
+    with pytest.raises(ValueError, match="once"):
+        Chain.of(["develop", "develop"])
+    with pytest.raises(ValueError, match="once"):
+        Chain.of([])

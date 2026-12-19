@@ -1,19 +1,22 @@
 """U-HUB-telemetry: the anonymous UI health report `POST /v1/telemetry/ui` and its read by platform operators
 `GET /v1/platform/ui-health` (ADR-086 section 5, 03-api.md section 4.11, 08-monitoring.md section 6.1): daily counters
 per version and view type only, clamped values, unknown view types and versions the hub does not serve as `other`,
-a lock per day, every day kept (rule E-66) and 90 days read, closed bodies, the anonymous rate limit and the right
-`platform:inviter`."""
+one upsert per report and no lock of the day (ADR-1191), every day kept (rule E-66) and 90 days read, closed bodies,
+the anonymous rate limit and the right `platform:inviter`."""
 
 from __future__ import annotations
 
 import json
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import timedelta
 from typing import Any
 
 import pytest
 
 from agent_hub import __version__
+from agent_hub.http import limits
 from agent_hub.http.limits import ANONYMOUS_PER_MINUTE
 from agent_hub.registry import JOBS, concat_sequences
 from agent_hub.telemetry import store
@@ -36,14 +39,25 @@ def send(hub: HubHarness, body: Any, *, check: bool = True) -> Any:
     return hub.anon.post("/v1/telemetry/ui", json=body, extensions={"contract": check})
 
 
-def stored(hub: HubHarness) -> list[tuple[Any, ...]]:
+def counters(hub: HubHarness, where: str = "true", *params: Any) -> list[tuple[Any, ...]]:
+    """The counters of each day, version and view of the days `where` selects, the slots summed with the rows of the
+    previous hub code (`store.COUNTERS`), as `(day, version, view, reports, blocks, blocked_ms, max_bucket)`."""
     with hub.pool.connection() as connection:
-        return list(
-            connection.execute(
-                "SELECT day::text, version, view, reports, blocks, blocked_ms, max_bucket FROM hub.ui_health_daily"
-                " ORDER BY day, version, view"
-            ).fetchall()
-        )
+        found = connection.execute(
+            store.COUNTERS.format(where=where) + " ORDER BY day, version, view", params * 2
+        ).fetchall()
+    return [(row[0].isoformat(), row[1], row[2], *(int(value) for value in row[3:])) for row in found]
+
+
+def stored(hub: HubHarness) -> list[tuple[Any, ...]]:
+    return counters(hub)
+
+
+def slots(hub: HubHarness) -> list[tuple[str, int, int]]:
+    """The rows of `hub.ui_health_slot` as `(view, slot, reports)`."""
+    with hub.pool.connection() as connection:
+        found = connection.execute("SELECT view, slot, reports FROM hub.ui_health_slot ORDER BY view, slot").fetchall()
+    return [(str(row[0]), int(row[1]), int(row[2])) for row in found]
 
 
 def inviter(plat: Platform, hub: HubHarness) -> SignedClient:
@@ -87,34 +101,222 @@ def test_only_the_served_version_is_kept_by_name(hub: HubHarness) -> None:
     assert [(row[1], row[3]) for row in stored(hub)] == [(__version__, 2), ("other", 3)]
 
 
-def test_the_reports_of_a_day_wait_for_its_lock(hub: HubHarness) -> None:
-    """The count-then-insert of a day runs under a transaction-scoped advisory lock of that day."""
+FORMER_DAY_LOCK = 0x75695F68
+"""The first key of the advisory lock of a day the hub took before #1668 (`ui_h`, second key the day's ordinal): every
+report of a day waited there for the one before it, 502.8 ms behind a held lock in #1656."""
+HELD_S = 5
+"""How long `test_a_report_waits_for_no_lock_of_its_day` holds the former lock of the day while the report runs."""
+REPORTERS, EACH = 8, 10
+"""Clients that report at once, and reports per client (`test_reports_of_a_day_at_once_lose_nothing`)."""
+CROWD = 10
+"""More clients at once than slots, as many as the hub's pool of this suite has connections (`conftest.HUB_POOL`):
+the reports beyond the 8 slots add to the slot of their backend's process ID and wait there
+(`test_more_reports_at_once_than_slots_lose_nothing`)."""
+
+
+@pytest.fixture
+def unlimited(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The anonymous rate limit lifted: these tests send more reports than one source may in a minute."""
+    monkeypatch.setitem(limits.PER_MINUTE, "anonymous", 10_000_000)
+
+
+def stored_today(hub: HubHarness) -> list[tuple[Any, ...]]:
+    """The rows of the hub's day only, in the form of `stored`: a test at a volume of many days reads no other day."""
+    return counters(hub, "day = %s", hub.clock().date())
+
+
+def homes(hub: HubHarness) -> int:
+    """The reports of the view `home` counted on the hub's day."""
+    return sum(row[3] for row in stored_today(hub) if row[2] == "home")
+
+
+def beside_the_former_lock(hub: HubHarness) -> None:
+    """A report while a session holds the former lock of the day (`FORMER_DAY_LOCK`): it is answered and counted while
+    the lock is still held; one that waited for the lock fails after `HELD_S` instead of hanging."""
     day = hub.clock().date()
+    before = homes(hub)
+    statuses: list[int] = []
+    sent = threading.Thread(target=lambda: statuses.append(send(hub, report(home=(1, 300, 1))).status_code))
     with hub.pool.connection() as holder:
-        holder.execute("SELECT pg_advisory_lock(%s, %s)", (store.LOCK_ID, day.toordinal()))
-        sent = threading.Thread(target=lambda: send(hub, report(home=(1, 300, 1))))
-        sent.start()
-        sent.join(0.5)
-        assert sent.is_alive()  # waits for the day's lock
-        assert stored(hub) == []
-        holder.execute("SELECT pg_advisory_unlock(%s, %s)", (store.LOCK_ID, day.toordinal()))
-    sent.join(10)
+        holder.execute("SELECT pg_advisory_lock(%s, %s)", (FORMER_DAY_LOCK, day.toordinal()))
+        try:
+            sent.start()
+            sent.join(HELD_S)
+            assert not sent.is_alive(), "the report waits for the lock of its day"
+            assert homes(hub) == before + 1
+        finally:
+            holder.execute("SELECT pg_advisory_unlock(%s, %s)", (FORMER_DAY_LOCK, day.toordinal()))
+            sent.join(10)
+    assert statuses == [200]
+
+
+def at_once(hub: HubHarness, reporters: int = REPORTERS) -> list[tuple[Any, ...]]:
+    """`reporters` clients report the same views of one day at once, half of them naming the views in the reverse
+    order: no report fails (no deadlock: the upsert takes the rows in the sorted order of the views) and every count
+    is added; the rows of that day."""
+    before = {row[2]: row for row in stored_today(hub)}
+    views = {"home": (1, 300, 1), "task.chat": (2, 500, 2), "monitoring": (1, 250, 0)}
+    backwards = dict(reversed(views.items()))
+    statuses: list[int] = []
+    start = threading.Barrier(reporters)
+
+    def reporter(index: int) -> None:
+        body = report(**(views if index % 2 else backwards))
+        start.wait()
+        statuses.extend(send(hub, body).status_code for _ in range(EACH))
+
+    threads = [threading.Thread(target=reporter, args=(index,)) for index in range(reporters)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(60)
+    total = reporters * EACH
+    assert statuses == [200] * total
+    after = {row[2]: row for row in stored_today(hub)}
+
+    def added(view: str) -> tuple[int, int, int]:
+        old = before.get(view, (None, None, None, 0, 0, 0, 0))
+        return after[view][3] - old[3], after[view][4] - old[4], after[view][5] - old[5]
+
+    assert {view: added(view) for view in views} == {
+        "home": (total, total, 300 * total),
+        "monitoring": (total, total, 250 * total),
+        "task.chat": (total, 2 * total, 500 * total),
+    }
+    return list(after.values())
+
+
+def test_a_report_waits_for_no_lock_of_its_day(hub: HubHarness) -> None:
+    """ADR-1191: before #1668 every report of a day waited for the advisory lock of that day (`FORMER_DAY_LOCK`), 502.8
+    ms behind a held lock in #1656 and without a bound behind a longer holder; now nothing holds a report back there
+    (its time at a volume like production's: `test_ui_report_timing.py`)."""
+    beside_the_former_lock(hub)
     assert [row[3] for row in stored(hub)] == [1]
+
+
+def test_reports_of_a_day_at_once_lose_nothing(hub: HubHarness, unlimited: None) -> None:
+    """ADR-1191: reports at once add every count and never deadlock (their time at a volume like production's:
+    `test_ui_report_timing.py`)."""
+    assert [row[2] for row in at_once(hub)] == ["home", "monitoring", "task.chat"]
+
+
+def test_more_reports_at_once_than_slots_lose_nothing(hub: HubHarness, unlimited: None) -> None:
+    """More reporters than slots, as many as the hub's pool has connections: every count is added without a deadlock
+    (their time: `test_ui_report_timing.py`)."""
+    assert hub.pool.max_size == CROWD
+    assert [row[2] for row in at_once(hub, CROWD)] == ["home", "monitoring", "task.chat"]
+
+
+def test_reports_at_once_with_every_slot_taken_lose_nothing(hub: HubHarness, unlimited: None) -> None:
+    """Every slot taken: the reports at once all add to the slots of their processes and wait for each other there, and
+    still every count is added without a deadlock (their time: `test_ui_report_timing.py`)."""
+    with every_slot_taken(hub):
+        assert [row[2] for row in at_once(hub)] == ["home", "monitoring", "task.chat"]
+    assert {slot for _view, slot, _reports in slots(hub)} <= set(range(store.SLOTS))
+
+
+def beside_an_open_report(hub: HubHarness) -> None:
+    """A report of the same view while another report's transaction holds its rows uncommitted: it is answered and
+    counted before that one commits (ADR-1191, V35); one that waited for the rows fails after `HELD_S` instead of
+    hanging. Before `20261219013056_ui_health_slot` every report of a view waited there for the commit of the one
+    before it."""
+    before = homes(hub)
+    statuses: list[int] = []
+    sent = threading.Thread(target=lambda: statuses.append(send(hub, report(home=(1, 300, 1))).status_code))
+    with hub.pool.connection() as holder, holder.transaction():
+        store.record(holder, hub.clock().date(), "0.1.0", {"home": store.Counts(1, 200, 0)})
+        sent.start()
+        sent.join(HELD_S)
+        assert not sent.is_alive(), "the report waits for the commit of another report"
+        assert homes(hub) == before + 1  # the open report is not committed yet
+    sent.join(10)
+    assert statuses == [200]
+    assert homes(hub) == before + 2
+
+
+def test_a_report_waits_for_no_other_reports_commit(hub: HubHarness) -> None:
+    beside_an_open_report(hub)
+    # the open report took the first slot, the other one the next: two rows, summed by the read
+    assert slots(hub) == [("home", 0, 1), ("home", 1, 1)]
+    assert stored(hub) == [(hub.clock().date().isoformat(), "0.1.0", "home", 2, 2, 500, 1)]
+    # a later report takes the first slot again: its lock ended with the transaction that held it
+    assert send(hub, report(home=(1, 300, 1))).status_code == 200
+    assert slots(hub) == [("home", 0, 2), ("home", 1, 1)]
+
+
+@contextmanager
+def every_slot_taken(hub: HubHarness) -> Iterator[None]:
+    """A session holds the lock of every slot (as `SLOTS` reports at once would), so each report meanwhile adds to the
+    slot of its backend's process ID and waits for that slot's other writers until their commits."""
+    with hub.pool.connection() as holder:
+        holder.execute(
+            "SELECT pg_advisory_lock(%s, s) FROM generate_series(0, %s - 1) s", (store.SLOT_LOCK, store.SLOTS)
+        )
+        try:
+            yield
+        finally:
+            holder.execute("SELECT pg_advisory_unlock_all()")
+
+
+def test_with_every_slot_taken_a_report_adds_to_the_slot_of_its_process(hub: HubHarness) -> None:
+    """More reports at once than `SLOTS`: the report gets no slot's lock and adds to the slot of its backend's process
+    ID, still counted once."""
+    with every_slot_taken(hub), hub.pool.connection() as connection, connection.transaction():
+        store.record(connection, hub.clock().date(), "0.1.0", {"home": store.Counts(1, 300, 1)})
+        [(pid,)] = connection.execute("SELECT pg_backend_pid()").fetchall()
+    assert slots(hub) == [("home", int(pid) % store.SLOTS, 1)]
+    assert stored(hub) == [(hub.clock().date().isoformat(), "0.1.0", "home", 1, 1, 300, 1)]
+
+
+def test_the_read_sums_the_slots_with_the_rows_of_the_previous_hub_code(plat: Platform, hub: HubHarness) -> None:
+    """The previous hub code added to `hub.ui_health_daily`, and does so while it still runs beside the new one: its
+    rows count with the slots of the same day, version and view, and a day of its rows alone is read as it was."""
+    client = inviter(plat, hub)
+    today = hub.clock().date()
+    with hub.pool.connection() as connection:
+        connection.execute(
+            "INSERT INTO hub.ui_health_daily (day, version, view, reports, blocks, blocked_ms, max_bucket)"
+            " VALUES (%s, '0.1.0', 'home', 4, 6, 2000, 3), (%s, '0.1.0', 'home', 1, 1, 250, 0)",
+            (today, today - timedelta(days=1)),
+        )
+    beside_an_open_report(hub)
+    assert client.get("/v1/platform/ui-health", params={"days": "2"}).json()["rows"] == [
+        {
+            "day": today.isoformat(),
+            "version": "0.1.0",
+            "view": "home",
+            "reports": 6,
+            "count": 8,
+            "blocked_ms": 2500,
+            "max_bucket": 3,
+        },
+        {
+            "day": (today - timedelta(days=1)).isoformat(),
+            "version": "0.1.0",
+            "view": "home",
+            "reports": 1,
+            "count": 1,
+            "blocked_ms": 250,
+            "max_bucket": 0,
+        },
+    ]
 
 
 def test_counters_older_than_90_days_are_kept(hub: HubHarness) -> None:
     """Rule E-66: no job purges the counters any more, and a delete of the previous hub code changes nothing (the
-    trigger `ui_health_daily_kept`); the read stays bounded to its 90 days."""
+    triggers `ui_health_daily_kept` and `ui_health_slot_kept`); the read stays bounded to its 90 days."""
     assert not any(job.name.startswith("telemetry.") for job in concat_sequences(JOBS))
     assert send(hub, report(home=(1, 300, 1))).status_code == 200
     first = hub.clock().date()
     hub.clock.advance(86400 * 120)
     assert send(hub, report(home=(1, 300, 1))).status_code == 200
     with hub.pool.connection() as connection:
-        deleted = connection.execute(
-            "DELETE FROM hub.ui_health_daily WHERE day <= %s", (hub.clock().date() - timedelta(days=90),)
-        )
-        assert deleted.rowcount == 0
+        for table in ("ui_health_daily", "ui_health_slot"):
+            deleted = connection.execute(
+                f"DELETE FROM hub.{table} WHERE day <= %s",
+                (hub.clock().date() - timedelta(days=90),),
+            )
+            assert deleted.rowcount == 0, table
         assert store.rows(connection, hub.clock().date(), 90)["rows"][0]["day"] == hub.clock().date().isoformat()
         assert len(store.rows(connection, hub.clock().date(), 90)["rows"]) == 1
     assert [row[0] for row in stored(hub)] == [first.isoformat(), hub.clock().date().isoformat()]
