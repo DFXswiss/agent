@@ -207,7 +207,7 @@ A package depends on another when it cannot be built or tested without what the 
   - Why: the per-reader object, to which it adds the progress of the children
 - Package: WM-04
   - Depends on: WM-01
-  - Why: the theme choice is a new setting and control, gated by the switch
+  - Why: the theme choice is a new setting and control, on every hub whatever the switch says
 - Package: WM-05
   - Depends on: WM-02
   - Why: a column is a set of statuses of a workflow

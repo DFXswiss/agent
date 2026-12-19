@@ -2,6 +2,7 @@
 // local time, the log time without milliseconds and the time left until a reset, as a span and as its label.
 import { describe, expect, it } from 'vitest';
 import {
+  dayClock,
   durationUntil,
   exactDate,
   exactTime,
@@ -23,6 +24,32 @@ const NOW = Date.UTC(2026, 11, 8, 13, 0, 0);
 const relative = (locale: Locale, at: number, now = NOW, timeZone = ZURICH) =>
   relativeTime(at, { locale, timeZone, now });
 
+describe('dayClock', () => {
+  const clock = (locale: Locale, at: number) => dayClock(at, { locale, timeZone: ZURICH, now: NOW });
+
+  it('writes the time of day today, "Tomorrow" or the weekday in front otherwise, as the design\'s clock', () => {
+    // today (Tuesday, 8 December, in Zurich)
+    expect(clock('en', NOW - 5 * MINUTE)).toBe('13:55');
+    expect(clock('de', NOW - 5 * MINUTE)).toBe('13:55');
+    // tomorrow, with the locale's word, capitalized
+    expect(clock('en', NOW + DAY)).toBe('Tomorrow 14:00');
+    expect(clock('de', NOW + DAY)).toBe('Morgen 14:00');
+    // another day of the week around today: its short weekday in the locale's form ("Mo" or "Mo." by the ICU data)
+    const weekday = (locale: Locale, at: number) =>
+      new Intl.DateTimeFormat(locale, { timeZone: ZURICH, weekday: 'short' }).format(at);
+    expect(clock('en', NOW - DAY)).toBe('Mon 14:00');
+    expect(clock('de', NOW - DAY)).toBe(`${weekday('de', NOW - DAY)} 14:00`);
+    expect(clock('de', NOW - DAY)).toMatch(/^Mo\.? 14:00$/);
+    expect(clock('en', NOW + 3 * DAY)).toBe('Fri 14:00');
+    expect(clock('de', NOW + 3 * DAY)).toMatch(/^Fr\.? 14:00$/);
+    // beyond the week: the date
+    const far = NOW - 10 * DAY;
+    expect(clock('de', far)).toBe(`${exactDate(far, { locale: 'de', timeZone: ZURICH })} 14:00`);
+    // the calendar day of the zone decides: 23:30 in Zurich on the same date is still today
+    expect(clock('en', Date.UTC(2026, 11, 8, 22, 30))).toBe('23:30');
+  });
+});
+
 describe('relativeTime', () => {
   it('says "now" within a minute, before and after', () => {
     expect(relative('de', NOW)).toBe('jetzt');
@@ -33,16 +60,16 @@ describe('relativeTime', () => {
 
   it('counts whole minutes and hours below a day', () => {
     expect(relative('de', NOW - 5 * MINUTE)).toBe('vor 5 Min.');
-    expect(relative('en', NOW - 5 * MINUTE)).toBe('5 min. ago');
+    expect(relative('en', NOW - 5 * MINUTE)).toBe('5 min ago');
     expect(relative('de', NOW - (HOUR - 1))).toBe('vor 59 Min.');
     expect(relative('de', NOW - 3 * HOUR)).toBe('vor 3 Std.');
-    expect(relative('en', NOW - 3 * HOUR - 59 * MINUTE)).toBe('3 hr. ago');
+    expect(relative('en', NOW - 3 * HOUR - 59 * MINUTE)).toBe('3 h ago');
     expect(relative('de', NOW - (DAY - 1))).toBe('vor 23 Std.');
   });
 
   it('reads a time ahead the same way', () => {
     expect(relative('de', NOW + 5 * MINUTE)).toBe('in 5 Min.');
-    expect(relative('en', NOW + 2 * HOUR)).toBe('in 2 hr.');
+    expect(relative('en', NOW + 2 * HOUR)).toBe('in 2 h');
     expect(relative('de', NOW + DAY)).toBe('morgen');
     expect(relative('en', NOW + DAY)).toBe('tomorrow');
     expect(relative('de', NOW + 800 * DAY)).toBe('in 2 Jahren');

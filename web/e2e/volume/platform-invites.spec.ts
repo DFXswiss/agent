@@ -9,7 +9,7 @@ test('route:/platform/invites', async ({ volume }, info) => {
     id: 'route:/platform/invites',
     path: '/platform/invites',
     ready: (page) => page.getByTestId('platform-invites.item').first(),
-    primary: (page) => page.getByTestId('platform-invites.open'),
+    primary: (page) => page.getByTestId('platform-invites.submit'),
     also: ['list:platform-invites'],
   });
 });

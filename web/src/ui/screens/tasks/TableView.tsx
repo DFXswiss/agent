@@ -20,6 +20,11 @@
 //   scrolls sideways inside its frame, never the page.
 // - Grouped (ADR-455 section 5a, `Grouping.tsx`): one `<tbody>` per group with its header (name, count; a click
 //   collapses or expands it); the rows keep the table's order inside their group.
+// - Kept beside the list as the third view (owner decision, 2026-12-18: it carries functions the list has not), in the
+//   look of the design's tables: a card (radius 12), the quiet head with the shared sort arrow, 1 px lines between the
+//   rows, the title as medium text, and the task state as ring and word in its own column right after the title (the
+//   prototype's "Status", `STATE_COLUMN`: the page's own column, never chosen or kept by a saved view; its filter is
+//   the filter card's "Status"); the ticket's status is the column "Ticket status".
 // - The column "Handling" (ADR-1012) while the hub has the feature `task_handling` on: the hub's handling of each row,
 //   filtered in its header by the overview's handling filter (`HandlingFilter.tsx`); read-only (the task page changes
 //   it) and never part of a saved view (`handling.ts` `viewColumns`).
@@ -46,6 +51,8 @@ import {
 } from '../../../core/tasks/fields';
 import { groupRows, openRows, selectGroupKeys, ungrouped } from '../../../core/tasks/grouping';
 import { HANDLING_COLUMN, taskHandlingOn } from '../../../core/tasks/handling';
+import { STATE_COLUMN, WORK_STATES, type WorkState } from '../../../core/tasks/workStates';
+import { WorkStateWord } from './WorkStateLabel';
 import type { Label } from '../../../core/tasks/labels';
 import { PAGE_SIZE, titles } from '../../../core/tasks/list';
 import {
@@ -114,6 +121,7 @@ import { LabelPicker } from './LabelsDialog';
 import { Picker } from '../../lists/Picker';
 import type { RowProps } from '../../lists/WindowedList';
 import { scanPages, useSearchScan } from './scan';
+import { SortArrow } from '../../calm/ResponsiveTable';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { arranged, type GroupProps, GroupHeader, UnresolvedOpeners } from './Grouping';
 import { HandlingSelect } from './HandlingFilter';
@@ -132,7 +140,7 @@ export const TABLE_ROWS = 200;
 /** Pixels "Narrower" and "Wider" change a column by. */
 export const WIDTH_STEP = 40;
 
-const BUTTON = 'min-h-11 rounded border border-gray-300 px-3 text-sm disabled:opacity-50';
+const BUTTON = 'min-h-11 rounded border border-gray-300 px-4 text-sm disabled:opacity-50';
 const SMALL = 'min-h-11 min-w-11 rounded border border-gray-300 px-2 text-xs disabled:opacity-50';
 const INPUT = 'min-h-11 w-full min-w-0 rounded border border-gray-300 px-1 text-sm';
 /** Columns a person edits in a cell (with `field:` columns). */
@@ -239,6 +247,15 @@ export function shownColumns(config: TableConfig, fields: readonly FieldDef[]): 
   return config.columns.filter((column) => fieldOf(column) === null || known.has(column));
 }
 
+/** The shown columns with the task state's column after the title (first without a title column); a table without a
+ *  chosen column shows none. */
+export function withStateColumn(columns: readonly string[]): string[] {
+  const rest = columns.filter((column) => column !== STATE_COLUMN);
+  if (rest.length === 0) return [];
+  const at = rest.indexOf('title') + 1;
+  return [...rest.slice(0, at), STATE_COLUMN, ...rest.slice(at)];
+}
+
 /** Header, filter and cell texts of one table. */
 interface Names {
   /** The name a column shows: its display name (`TableConfig.titles`), else `base`. */
@@ -287,6 +304,8 @@ function sortKey(t: (key: string) => string, names: Names, row: TaskRow, column:
   if (typeof value === 'number') return value;
   if (typeof value === 'boolean') return value ? 1 : 0;
   if (column === 'status' || column === 'urgency') return codeRank(column, value as string);
+  // the task state in the design's order of the five states
+  if (column === STATE_COLUMN) return WORK_STATES.indexOf(value as WorkState);
   if (column === 'created' || column === 'activity') return value as string;
   const field = names.field(column);
   if (field?.type === 'date' || field?.type === 'text' || column === 'title') return value as string;
@@ -580,6 +599,8 @@ function ColumnFilterInput({
   const testId = `table.filter.${column}`;
   const current = config.filters.find((filter) => filter.column === column);
   const set = (filter: ColumnFilter) => onConfig({ ...config, filters: withFilter(config.filters, filter) });
+  // the task state is filtered by the filter card's "Status" (the hub's `work_state`), one control for one job
+  if (column === STATE_COLUMN) return null;
   // GitHub organisation and repository are the dashboard's own GitHub filters, the title column is its search (one
   // control per job; the dashboard leaves its controls out while these columns are shown, and a view keeps them as
   // `github_org`, `github_repo` and `search`)
@@ -1052,7 +1073,9 @@ export function TableView(props: TableViewProps) {
     void loadOverview(app.tasks, listWgs, listKey, true);
   }, [app, listWgs, listKey, signature]);
   const columnsKey = shownColumns(config, fields).join(',');
-  const columns = useMemo(() => (columnsKey === '' ? [] : columnsKey.split(',')), [columnsKey]);
+  // the chosen columns, and the task state as ring and word right after the title (the prototype's "Status"; the
+  // page's own column, never chosen, moved or kept by a view: `STATE_COLUMN`)
+  const columns = useMemo(() => withStateColumn(columnsKey === '' ? [] : columnsKey.split(',')), [columnsKey]);
   // the sealed values of every merged row: titles and task.meta, task.fields (bounded pages per workgroup, then each
   // row still unknown on its own, `loadTaskFields`)
   useEffect(() => {
@@ -1221,7 +1244,8 @@ export function TableView(props: TableViewProps) {
     return (
       <tr
         key={row.task_id}
-        className="border-b border-gray-100 align-top"
+        // the design's row: a 1 px line between rows, the quiet hover tint of the list's rows
+        className="border-b border-gray-200 align-top last:border-b-0 hover:bg-gray-50"
         data-testid="table.row"
         data-task={row.task_id}
       >
@@ -1260,9 +1284,14 @@ export function TableView(props: TableViewProps) {
                 />
               ) : (
                 <div className="flex min-h-11 flex-wrap items-center gap-1">
-                  {column === 'title' || column === 'number' ? (
+                  {column === STATE_COLUMN ? (
+                    // the task state as ring and word, the only status marker of the design (nothing while the hub
+                    // names none: the client derives no state)
+                    value !== null && <WorkStateWord state={value as WorkState} testId="table.value" />
+                  ) : column === 'title' || column === 'number' ? (
+                    // the title as the prototype's table shows it: the medium text, the link underlined on hover
                     <Link
-                      className="flex min-h-11 min-w-11 items-center text-blue-800 underline"
+                      className="flex min-h-11 min-w-11 items-center font-medium text-gray-900 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700"
                       to={`/o/${encodeURIComponent(row.org_id)}/t/${encodeURIComponent(row.task_id)}?tab=details`}
                       data-testid="table.value"
                     >
@@ -1338,14 +1367,19 @@ export function TableView(props: TableViewProps) {
       )}
       <UnresolvedOpeners rows={unresolved} />
       {/* positioned: visually hidden labels of an editor (`sr-only`, absolute) stay inside the scrolling frame */}
-      <div className="relative w-full overflow-x-auto rounded border border-gray-200" data-testid="table.frame">
+      {/* the design's card around the table (radius 12, a 1 px line, the surface), as the list's card table */}
+      <div
+        className="relative w-full overflow-x-auto rounded-lg border border-gray-200 bg-white"
+        data-testid="table.frame"
+      >
         <table className="table-fixed border-collapse text-sm" style={{ width: total }} data-testid="table.grid">
           <colgroup>
             {columns.map((column) => (
               <col key={column} style={{ width: width(column) }} />
             ))}
           </colgroup>
-          <thead className="bg-gray-50">
+          {/* the design's table head: on the card's surface, no tinted row, a 1 px line below, the small secondary text */}
+          <thead className="bg-white">
             <tr>
               {columns.map((column) => {
                 const direction = sort?.column === column ? sort.direction : null;
@@ -1353,19 +1387,23 @@ export function TableView(props: TableViewProps) {
                   <th
                     key={column}
                     scope="col"
-                    className="relative border-b border-gray-200 px-1 text-left font-medium"
+                    className="relative border-b border-gray-200 px-2 text-left text-xs font-medium text-gray-600"
                     aria-sort={direction === null ? 'none' : direction === 'asc' ? 'ascending' : 'descending'}
                     data-testid="table.header"
                     data-column={column}
                   >
                     <button
                       type="button"
-                      className="flex min-h-11 w-full items-center gap-1 truncate text-left"
+                      // the head of the design's tables (`ResponsiveTable`): the sorted column in the darker text, the
+                      // shared arrow beside its name
+                      className={`flex min-h-11 w-full items-center gap-1 truncate rounded text-left hover:text-gray-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700${
+                        direction === null ? '' : ' text-gray-900'
+                      }`}
                       onClick={() => cycleSort(column)}
                       data-testid="table.sort"
                     >
                       <span className="truncate">{names.column(column)}</span>
-                      {direction !== null && <span aria-hidden="true">{t(`ticketing.table.${direction}`)}</span>}
+                      <SortArrow direction={direction} />
                     </button>
                     <Resizer
                       width={width(column)}

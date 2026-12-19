@@ -881,6 +881,12 @@ describe('merge grants', () => {
     expect(body.until).toBe(new Date('2027-02-01T00:00').toISOString());
     // the end and the revocation are said in words
     expect(screen.getByTestId('merge.grants.until.line')).toHaveTextContent('until');
+    expect(screen.getAllByTestId('merge.grants.state')[1]).toHaveAttribute('data-state', 'release');
+    // Revoke is in the row's menu, named with the person, the repository and the base, and asks first
+    expect(screen.getAllByTestId('merge.grants.revoke.actions.more')[0]!).toHaveAccessibleName(
+      /dfxswiss\/agent, develop/,
+    );
+    expect(screen.getAllByTestId('merge.grants.revoke.actions.more')[0]!).toHaveAttribute('data-look', 'row');
     confirmDanger('merge.grants.revoke');
     await waitFor(() => expect(screen.getAllByTestId('merge.grants.row')[0]).toHaveAttribute('data-revoked', 'true'));
     expect(screen.getByTestId('merge.grants.revoked.line')).toHaveTextContent('Revoked');
@@ -1115,7 +1121,7 @@ describe('merge managers', () => {
     serveManagers(t, [manager(t)]);
     renderManagers(t, true, [OTHER]);
     expect(await screen.findByTestId('merge.managers.person.name')).toHaveTextContent('Olga');
-    expect(screen.getByTestId('merge.managers.end.actions.more')).toHaveAccessibleName('End: Olga');
+    expect(screen.getByTestId('merge.managers.end.actions.more')).toHaveAccessibleName('Actions for Olga');
     expect(screen.getByTestId('merge.managers.person.choice').closest('label')).toHaveTextContent('Bob');
   });
 
@@ -1143,9 +1149,10 @@ describe('merge managers', () => {
     fireEvent.click(screen.getByTestId('merge.managers.save'));
     await waitFor(() => expect(screen.getAllByTestId('merge.managers.row')).toHaveLength(2));
     expect(t.client.of(`POST /v1/orgs/${t.org}/merge-managers`)[0]!.body).toEqual({ person_id: OTHER });
-    // ending is a destructive action named with the person, confirmed in the shared dialog
+    // ending is a destructive action in the row's menu named with the person, confirmed in the shared dialog
     const menus = screen.getAllByTestId('merge.managers.end.actions.more');
-    expect(menus[0]).toHaveAccessibleName(/^End: /);
+    expect(menus[0]).toHaveAccessibleName(/^Actions for /);
+    expect(menus[0]).toHaveAttribute('data-look', 'row');
     fireEvent.click(menus[0]!);
     fireEvent.click(screen.getByTestId('merge.managers.end'));
     expect(screen.getByTestId('merge.managers.end.question')).toHaveTextContent('Grants already set stay.');

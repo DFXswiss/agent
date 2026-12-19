@@ -150,6 +150,10 @@ The badge of the tasks that wait for a decision of the user (`needs_decision_min
 It is never on both.
 Reason: the start page lists no task, and the landing page of "Tasks" lists these tasks under the situation "Waiting for me" (`?situation=mine`, the same counter).
 
+*Addendum 2026-12-18 (DFX Work design, owner instruction of 2026-12-17):* Home shows its card "Waiting for you" in both states of `start_net_free`, so the badge of the entry "Home" shows the count of that card (the hub's number of the person's tasks in the states "Waiting" and "Waiting for merge") in both states.
+While the switch is on, the entry "Tasks" also shows the badge of the decisions waiting for the person (`needs_decision_mine`).
+The decisions badge stays on one entry, "Tasks".
+
 ### 7. One place of each view
 
 Rule E-61 allows one presentation of a view.

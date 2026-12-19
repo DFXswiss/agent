@@ -30,15 +30,16 @@ import {
 } from '../../src/core/store/slices/attention';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import { putOperations } from '../../src/core/store/slices/operations';
-import { setLog } from '../../src/core/store/slices/orgs';
+import { orgEntry, setLog } from '../../src/core/store/slices/orgs';
 import { setActiveOrg } from '../../src/core/store/slices/session';
-import { putSession, type SessionRow } from '../../src/core/store/slices/tasks';
+import { putSession, putTasks, type SessionRow } from '../../src/core/store/slices/tasks';
 import { I18nProvider } from '../../src/ui/i18n';
 import { BottomNav } from '../../src/ui/responsive/BottomNav';
 import { EMPTY_DIRECTORY } from '../../src/core/tasks/directory';
 import { arrange } from '../../src/ui/screens/home/AttentionGroup';
 import { AttentionItem } from '../../src/ui/screens/home/AttentionItem';
 import { AttentionBadge } from '../../src/ui/screens/home/Badge';
+import { RETRY_MS } from '../../src/ui/screens/home/WaitingBadge';
 import { HomeScreen, HomeSituationScreen, REQUESTS_LIMIT, shownTile } from '../../src/ui/screens/home/HomeScreen';
 import { nav } from '../../src/ui/screens/home/nav';
 import { OTHER_ORGS_MS } from '../../src/ui/screens/home/Overview';
@@ -122,7 +123,7 @@ afterEach(() => {
 });
 
 function wrap(t: TaskWorld, children: ReactNode) {
-  const app = appStandIn({ store: t.store, tasks: t.context });
+  const app = appStandIn({ store: t.store, tasks: t.context, userId: t.me.id });
   return (
     <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n('en')}>{children}</I18nProvider>
@@ -130,7 +131,7 @@ function wrap(t: TaskWorld, children: ReactNode) {
   );
 }
 
-function mount(t: TaskWorld, path = `/o/${t.org}`) {
+function mount(t: TaskWorld, path = `/o/${t.org}/situation`) {
   const router = createMemoryRouter(
     [
       { path: '/o/:org', element: <HomeScreen /> },
@@ -271,7 +272,8 @@ describe('situation view', () => {
     await waitFor(() => expect(screen.getAllByTestId('attention.item')).toHaveLength(1));
     const lists = () => screen.getAllByTestId(/^attention\.group\.(?!scope$)/).map((node) => node.dataset.testid);
     expect(lists()).toEqual(['attention.group.situation:answer']);
-    expect(screen.getByTestId('attention.group.situation:answer')).toHaveTextContent('Waiting for an answer');
+    // the sub-page of the situations names the shown one in its title
+    expect(screen.getByTestId('home.situation.title')).toHaveTextContent(/^Waiting for an answer$/);
     // the title once, as the link to the task
     expect(within(entry('q')).getAllByTestId('tasks.row.title')).toHaveLength(1);
     expect(within(within(entry('q')).getByTestId('attention.open')).getByTestId('tasks.row.title')).toHaveTextContent(
@@ -324,32 +326,8 @@ describe('situation view', () => {
     expect(within(entry('w2')).getByTestId('attention.item.state')).toHaveTextContent(/^Agent is working$/);
     expect(within(entry('w2')).queryByTestId('attention.item.reason')).toBeNull();
     expect(within(entry('w2')).queryByTestId('attention.item.subagents')).toBeNull();
-    // the composer stands behind the one control "New task" right below the summary, closed once the organization
-    // has tasks; the address names it while it is open
-    const fresh = screen.getByTestId('home.new');
-    expect(fresh).toHaveAttribute('data-open', 'false');
-    expect(within(fresh).getByTestId('home.new.toggle')).toHaveTextContent(/^New task$/);
-    expect(screen.queryByTestId('attention.compose')).toBeNull();
-    expect(
-      screen.getByTestId('overview').compareDocumentPosition(fresh) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    expect(
-      fresh.compareDocumentPosition(screen.getByTestId('attention.group.situation:working')) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    fireEvent.click(within(fresh).getByTestId('home.new.toggle'));
-    expect(router.state.location.search).toBe('?show=working&new=1');
-    expect(within(screen.getByTestId('home.new.panel')).getByTestId('attention.compose')).toBeInTheDocument();
-    // the suggestions are behind a toggle once the organization has tasks
-    expect(screen.queryByTestId('composer.chips')).toBeNull();
-    fireEvent.click(screen.getByTestId('home.suggestions'));
-    expect(screen.getByTestId('composer.chips')).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId('home.new.toggle'));
-    expect(router.state.location.search).toBe('?show=working');
-    expect(screen.queryByTestId('attention.compose')).toBeNull();
-    // "Finished today": the tasks closed since local midnight, and the link to the default workgroup's tasks
+    // "Finished today": the tasks closed since local midnight
     fireEvent.click(count('done'));
-    expect(screen.getByTestId('home.all-tasks')).toHaveAttribute('href', `/o/${t.org}/w/${t.wg}`);
     await waitFor(() =>
       expect(t.client.calls.map((call) => call.target)).toContainEqual(
         expect.stringMatching(new RegExp(`^/v1/orgs/${t.org}/attention\\?situation=closed&.*since=`)),
@@ -378,12 +356,15 @@ describe('situation view', () => {
       open_total: 0,
     };
     serve(t, () => none);
-    mount(t);
-    await waitFor(() => expect(screen.getAllByTestId('attention.empty')).toHaveLength(1));
-    // "New task" stands open while the organization has no task yet, with the suggestions shown
+    const router = mount(t, `/o/${t.org}`);
+    // "New task" stands open on Home while the organization has no task yet, with the suggestions shown
     await waitFor(() => expect(screen.getByTestId('home.new')).toHaveAttribute('data-open', 'true'));
     expect(screen.getByTestId('composer.chips')).toBeInTheDocument();
     expect(screen.queryByTestId('home.suggestions')).toBeNull();
+    // the situations stand at their sub-page, linked once from Home
+    fireEvent.click(screen.getByTestId('home.situations'));
+    expect(router.state.location.pathname).toBe(`/o/${t.org}/situation`);
+    await waitFor(() => expect(screen.getAllByTestId('attention.empty')).toHaveLength(1));
     const texts: (string | null)[] = [];
     for (const name of ['answer', 'person', 'merge', 'decision', 'stuck', 'result', 'working', 'done']) {
       fireEvent.click(count(name));
@@ -407,7 +388,7 @@ describe('situation view', () => {
     const none = { ...SUMMARY, done_since: 0, open_total: 0 };
     let counters = none;
     serve(t, () => counters);
-    const router = mount(t);
+    const router = mount(t, `/o/${t.org}`);
     // it stands open because the organization has no task yet
     await waitFor(() => expect(screen.getByTestId('home.new')).toHaveAttribute('data-open', 'true'));
     // untouched, it closes with the first task (an answer of this visit that counts it)
@@ -454,7 +435,8 @@ describe('situation view', () => {
       await gate;
       return { total: now, orgs: [{ org_id: t.org, summary: now }] };
     });
-    mount(t);
+    // Home itself: this file's `mount` opens the sub-page of the situations by default
+    mount(t, `/o/${t.org}`);
     return { t, release };
   }
 
@@ -476,7 +458,7 @@ describe('situation view', () => {
     const none = { ...SUMMARY, done_since: 0, open_total: 0 };
     let counters = none;
     serve(t, () => counters);
-    const router = mount(t);
+    const router = mount(t, `/o/${t.org}`);
     // the person types into the composer of an org without a task; when its first task appears, it stays open for them
     await waitFor(() => expect(screen.getByTestId('home.new')).toHaveAttribute('data-open', 'true'));
     fireEvent.change(screen.getByTestId('composer.prompt'), { target: { value: 'Half a sentence' } });
@@ -576,7 +558,6 @@ describe('situation view', () => {
       `/subscriptions?login=${SUB}`,
     );
     await waitFor(() => expect(tile()).toHaveAttribute('data-count', '1'));
-    expect(screen.getByTestId('overview.total')).toHaveAttribute('data-count', '8');
     expect(within(group).queryByTestId('attention.empty')).toBeNull();
     // a new `subscription.attention` reloads the list at once - and with it the hub's count of the tile, so tile and
     // list follow the same reads (owner rule 2026-12-10)
@@ -706,7 +687,10 @@ describe('situation view', () => {
       cleanupAll();
       mount(w, `/o/${w.org}?show=decision`);
       // before the summary: both records opened, the list follows the browser statuses (the fallback): only `UNNAMED`
-      await waitFor(() => expect(w.client.of(HUB_SUMMARY)).toHaveLength(1));
+      // (the read of "Needs a decision"; the card "Model availability" reads the summary with its course as well)
+      await waitFor(() =>
+        expect(w.client.of(HUB_SUMMARY).filter((call) => !call.target.includes('step='))).toHaveLength(1),
+      );
       await waitFor(() => expect(shown()).toEqual([UNNAMED]));
       return { w, release };
     };
@@ -795,7 +779,9 @@ describe('situation view', () => {
     // with the hub's number; the list of tasks is not empty in words, and "Show all" of the tasks is not offered
     const many = await scene(5, 0);
     expect(shown(many.group)).toEqual([sub(0), sub(1), sub(2)]);
-    const all = within(many.group).getByTestId('attention.subscriptions.all');
+    // the way to all of them stands once, in the intro of the sub-page above the list
+    const all = screen.getByTestId('home.situation.subscriptions');
+    expect(within(many.group).queryByTestId('attention.subscriptions.all')).toBeNull();
     expect(all).toHaveTextContent(/^Show all 5 subscriptions that need you$/);
     expect(all).toHaveAttribute('href', '/subscriptions');
     expect(all).toHaveAttribute('data-total', '5');
@@ -804,8 +790,7 @@ describe('situation view', () => {
     // the tile keeps counting the tasks and the subscriptions
     await waitFor(() => expect(tile()).toHaveAttribute('data-count', '5'));
 
-    // nine tasks and three subscriptions: everything is shown, so neither link is offered (twelve entries of the
-    // tile, but nine tasks of the list)
+    // nine tasks and three subscriptions: everything is shown in the list (twelve entries of the tile, nine tasks)
     const nine = await scene(3, 9);
     expect(shown(nine.group)).toEqual([sub(0), sub(1), sub(2)]);
     expect(within(nine.group).queryByTestId('attention.subscriptions.all')).toBeNull();
@@ -813,15 +798,11 @@ describe('situation view', () => {
     expect(within(nine.group).queryByTestId('attention.overview.show-all')).toBeNull();
     await waitFor(() => expect(tile()).toHaveAttribute('data-count', '12'));
 
-    // twelve tasks and three subscriptions: the first ten tasks, and "Show all" names the tasks alone – what the
-    // sub-page lists
+    // twelve tasks and three subscriptions: the sub-page lists every task below the subscriptions
     const twelve = await scene(3, 12);
     expect(within(twelve.group).getAllByTestId('attention.subscription')).toHaveLength(3);
-    expect(within(twelve.group).getAllByTestId('attention.item')).toHaveLength(10);
-    const showAll = within(twelve.group).getByTestId('attention.overview.show-all');
-    expect(showAll).toHaveTextContent(/^Show all 12$/);
-    expect(showAll).toHaveAttribute('data-total', '12');
-    expect(showAll).toHaveAttribute('href', `/o/${twelve.w.org}/situation?show=decision`);
+    await waitFor(() => expect(within(twelve.group).getAllByTestId('attention.item')).toHaveLength(12));
+    expect(within(twelve.group).queryByTestId('attention.overview.show-all')).toBeNull();
     await waitFor(() => expect(tile()).toHaveAttribute('data-count', '15'));
   });
 
@@ -1270,10 +1251,10 @@ describe('agent tree', () => {
     expect(screen.getByTestId('attention.tree')).toHaveTextContent('Loading the agents…');
     await waitFor(() => expect(screen.getAllByTestId('attention.tree.node')).toHaveLength(4));
     expect(screen.getAllByTestId('attention.tree.node').map((node) => [node.textContent, node.dataset.depth])).toEqual([
-      ['Main agentWorking', '0'],
-      ['Subagent 1Working', '1'],
-      ['Subagent 1.1Idle', '2'],
-      ['Subagent 2Ended', '1'],
+      ['Main agentRunning', '0'],
+      ['Subagent 1Running', '1'],
+      ['Subagent 1.1Waiting', '2'],
+      ['Subagent 2Finished', '1'],
     ]);
     expect(screen.getByTestId('attention.tree.more')).toHaveTextContent('147 more');
     fireEvent.click(toggle);
@@ -1301,7 +1282,7 @@ describe('agent tree', () => {
     // a closed task reads the hub's "Closed" and when it was finished: a relative time on the line, the exact local
     // time in the detail (never milliseconds)
     expect(within(entry('d')).getByTestId('attention.item.state')).toHaveTextContent(/^Closed$/);
-    expect(within(entry('d')).getByTestId('attention.item.since')).toHaveTextContent(/^Finished 1 hr\. ago$/);
+    expect(within(entry('d')).getByTestId('attention.item.since')).toHaveTextContent(/^Finished 1 h ago$/);
     expect(within(entry('d')).getByTestId('attention.item.since.exact')).toHaveTextContent(/11\/21\/2026, 11:00$/);
     fireEvent.click(within(entry('d')).getByTestId('attention.item.toggle'));
     await waitFor(() =>
@@ -1402,8 +1383,6 @@ describe('window', () => {
 });
 
 describe('the one overview of all tasks', () => {
-  /** The figure of a situation of the summary: its name, its number and its hint. */
-  const figure = (name: string) => screen.getByTestId(`overview.open.figure.${name}`);
   /** The line of a situation behind "More situations": its number, its name and its hint. */
   const line = (name: string) => count(name).closest('li')!;
 
@@ -1427,13 +1406,15 @@ describe('the one overview of all tasks', () => {
     }));
     const router = mount(t);
     await waitFor(() => expect(count('stuck')).toHaveAttribute('data-count', '3'));
-    // the very first thing of the page, and the only set of counters on it
-    expect(screen.getByTestId('home.screen').firstElementChild).toBe(screen.getByTestId('overview'));
+    // the situations stand at their own sub-page (Home shows the five task states instead, `OrgCard`): their overview
+    // is the switch of its list, the only set of their counters on the page
+    expect(screen.getByTestId('home.situation')).toContainElement(screen.getByTestId('overview'));
+    expect(screen.queryByTestId('home.org-card')).toBeNull();
     expect(screen.queryByTestId('attention.counters')).toBeNull();
-    // one tile per situation instead of the collective "No agent" (HOT-53), then "Finished today": the six situations
-    // that need a person are the figures of the summary (ADR-796 C14) …
+    // one tile per situation instead of the collective "No agent" (HOT-53), then "Finished today", all of them behind
+    // "More situations", the six that need a person first: none is removed
     const tiles = () =>
-      screen.getAllByTestId(/^overview\.count\.(?!value$)[a-z_]+$/).map((node) => node.dataset.testid);
+      screen.queryAllByTestId(/^overview\.count\.(?!value$)[a-z_]+$/).map((node) => node.dataset.testid);
     const summary = [
       'overview.count.answer',
       'overview.count.person',
@@ -1442,23 +1423,9 @@ describe('the one overview of all tasks', () => {
       'overview.count.stuck',
       'overview.count.result',
     ];
-    expect(tiles()).toEqual(summary);
-    expect(
-      within(screen.getByTestId('overview.open.figures'))
-        .getAllByTestId(/^overview\.open\.figure\./)
-        .map((node) => node.dataset.testid),
-    ).toEqual(
-      ['answer', 'person', 'merge', 'decision', 'stuck', 'result'].map((name) => `overview.open.figure.${name}`),
-    );
-    for (const node of screen.getAllByTestId(/^overview\.open\.figure\./))
-      expect(within(node).getAllByTestId(/^overview\.count\.(?!value$)/)).toHaveLength(1);
-    // … and the other ones stand behind "More situations" with their number, closed while none of them is shown:
-    // none is removed
     const more = screen.getByTestId('overview.more');
-    expect(more).toHaveAttribute('data-open', 'false');
     expect(within(more).getByTestId('overview.more.toggle')).toHaveTextContent(/^More situations$/);
-    expect(within(more).getByTestId('overview.more.toggle')).toHaveAttribute('aria-expanded', 'false');
-    fireEvent.click(within(more).getByTestId('overview.more.toggle'));
+    // `count` opened it
     expect(screen.getByTestId('overview.more')).toHaveAttribute('data-open', 'true');
     expect(tiles()).toEqual([
       ...summary,
@@ -1467,19 +1434,13 @@ describe('the one overview of all tasks', () => {
       'overview.count.working',
       'overview.count.done',
     ]);
-    expect(
-      within(screen.getByTestId('overview.more.panel'))
-        .getAllByTestId(/^overview\.count\.(?!value$)/)
-        .map((node) => node.dataset.testid),
-    ).toEqual(['paused', 'todo', 'working', 'done'].map((name) => `overview.count.${name}`));
     expect(screen.queryByTestId('overview.count.no_agent')).toBeNull();
-    // a figure is the situation's name and its number; what the situation means stands once, below the heading of
-    // its list while it is shown, not six times in the summary
-    expect(figure('answer')).toHaveTextContent(/^Waiting for an answer1$/);
-    expect(figure('merge')).toHaveTextContent(/^Waiting for the merge1$/);
-    expect(figure('stuck')).toHaveTextContent(/^Stuck3$/);
-    expect(figure('result')).toHaveTextContent(/^Result ready2$/);
-    expect(screen.getByTestId('attention.group.scope')).toHaveTextContent(/^A question or an approval of the agent$/);
+    // a line is the situation's number, its name and what it means
+    expect(line('answer')).toHaveTextContent(/^1Waiting for an answer/);
+    expect(line('merge')).toHaveTextContent(/^1Waiting for the merge/);
+    expect(line('stuck')).toHaveTextContent(/^3Stuck/);
+    expect(line('result')).toHaveTextContent(/^2Result ready/);
+    expect(screen.getByTestId('home.situation.hint')).toHaveTextContent(/^A question or an approval of the agent$/);
     expect(line('working')).toHaveTextContent(/^1RunningAn agent is starting or working$/);
     expect(line('done')).toHaveTextContent(/^2Finished todaySince midnight – not among the open ones$/);
     // the number is the switch: it carries the value and names the situation for assistive technology
@@ -1488,12 +1449,8 @@ describe('the one overview of all tasks', () => {
     expect(count('working')).toHaveAccessibleName('Running: 1');
     fireEvent.click(screen.getByTestId('overview.more.toggle'));
     expect(screen.getByTestId('overview.more')).toHaveAttribute('data-open', 'false');
-    expect(tiles()).toEqual(summary);
+    expect(tiles()).toEqual([]);
     // the sum of the open tiles is every open task; "Finished today" is not part of it
-    expect(screen.getByTestId('overview.total')).toHaveAttribute('data-count', '8');
-    expect(screen.getByTestId('overview.total')).toHaveTextContent(
-      '8 open – across all your organizations and workgroups',
-    );
     expect(screen.getByTestId('home.dashboard')).toHaveAttribute('href', `/o/${t.org}/tasks`);
     // what needs a person is shown first
     expect(count('answer')).toHaveAttribute('aria-pressed', 'true');
@@ -1506,9 +1463,7 @@ describe('the one overview of all tasks', () => {
     expect(router.state.location.search).toBe('?show=merge');
     const merge = await screen.findByTestId('attention.group.situation:merge');
     await waitFor(() => expect(within(merge).getAllByTestId('attention.item')).toHaveLength(1));
-    expect(within(merge).getByTestId('attention.group.scope')).toHaveTextContent(
-      /^A pull request waits for its merge$/,
-    );
+    expect(screen.getByTestId('home.situation.hint')).toHaveTextContent(/^A pull request waits for its merge$/);
     // the card says what the tile says (#376: one state per card)
     expect(within(entry('m')).getByTestId('attention.item.state')).toHaveTextContent(/^Waiting for the merge$/);
     expect(t.client.calls.map((call) => call.target)).toContain(`/v1/orgs/${t.org}/attention?situation=merge&limit=50`);
@@ -1545,7 +1500,7 @@ describe('the one overview of all tasks', () => {
     // a second click keeps the tile; "Running" shows the running task
     fireEvent.click(count('result'));
     expect(router.state.location.search).toBe('?show=result');
-    expect(screen.getByTestId('overview.more')).toHaveAttribute('data-open', 'false');
+    expect(screen.getByTestId('overview.more')).toHaveAttribute('data-open', 'true');
     fireEvent.click(count('working'));
     await waitFor(() =>
       expect(screen.getAllByTestId('attention.item').map((node) => node.dataset.task)).toEqual(['w']),
@@ -1554,22 +1509,12 @@ describe('the one overview of all tasks', () => {
     expect(screen.getByTestId('overview.more')).toHaveAttribute('data-open', 'true');
     expect(screen.getByTestId('overview.count.working')).toHaveAttribute('aria-pressed', 'true');
     expect(count('result')).toHaveAttribute('aria-pressed', 'false');
-    // "By person" is a view of the same overview: the tiles stay, the people replace the list; a tile returns
-    fireEvent.click(screen.getByTestId('agents.switch.person'));
-    expect(router.state.location.search).toBe('?show=working&by=person');
-    expect(screen.getByTestId('overview.counts')).toBeInTheDocument();
-    expect(screen.queryByTestId('attention.group.situation:working')).toBeNull();
-    // no situation is shown by person: none is pressed and "More situations" is closed again
-    expect(screen.getByTestId('overview.more')).toHaveAttribute('data-open', 'false');
-    expect(count('working')).toHaveAttribute('aria-pressed', 'false');
-    fireEvent.click(screen.getByTestId('agents.switch.situation'));
-    expect(router.state.location.search).toBe('?show=working');
-    expect(screen.getByTestId('overview.more')).toHaveAttribute('data-open', 'true');
-    expect(screen.getByTestId('overview.count.working')).toHaveAttribute('aria-pressed', 'true');
-    fireEvent.click(screen.getByTestId('agents.switch.person'));
+    // "By person" leads to the page of every person (`/o/:org/people`), the list of the situations stays here
     fireEvent.click(count('answer'));
     expect(router.state.location.search).toBe('');
     expect(await screen.findByTestId('attention.group.situation:answer')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('agents.switch.person'));
+    expect(router.state.location.pathname).toBe(`/o/${t.org}/people`);
   });
 
   it('names the person a task waits for in "With a person"', async () => {
@@ -1593,11 +1538,10 @@ describe('the one overview of all tasks', () => {
     mount(t, `/o/${t.org}?show=stuck`);
     await waitFor(() => expect(count('answer')).toHaveAttribute('data-count', '2'));
     for (const name of TILES) expect(count(name)).toHaveAttribute('data-count', String(answer.total[TILE_FIELD[name]]));
-    expect(screen.getByTestId('overview.total')).toHaveAttribute('data-count', '5');
     expect(count('done')).toHaveAttribute('data-count', '1');
     // "Stuck" counts this organization's task only: tile and list count the same, nothing to explain
     expect(screen.queryByTestId('overview.elsewhere')).toBeNull();
-    expect(screen.getByTestId('attention.group.scope')).toHaveTextContent(/^Failed – somebody has to give it a push$/);
+    expect(screen.getByTestId('home.situation.hint')).toHaveTextContent(/^Failed – somebody has to give it a push$/);
     // "Waiting for an answer" counts the other organization's two
     fireEvent.click(count('answer'));
     // the other organizations are a detail of the summary (C6): behind a control that says how many they are
@@ -1611,18 +1555,13 @@ describe('the one overview of all tasks', () => {
     );
     const elsewhere = screen.getByTestId('overview.elsewhere.org');
     expect(elsewhere).toHaveAttribute('data-org', other);
-    expect(elsewhere).toHaveAttribute('href', `/o/${other}?show=answer`);
+    expect(elsewhere).toHaveAttribute('href', `/o/${other}/situation?show=answer`);
     expect(elsewhere).toHaveAttribute('data-count', '2');
     expect(elsewhere).toHaveTextContent('2 in another organization: Organization');
     // the tile counts 2, the list below shows this organization's none: the split stands right at the list, after
     // what the situation means
-    expect(screen.getByTestId('attention.group.scope')).toHaveTextContent(
-      /^A question or an approval of the agent · 0 here, 2 in other organizations – 2 together, as in the tile$/,
-    );
-    // by person the other organization is named with its open tasks, the hub's open_total
-    fireEvent.click(screen.getByTestId('agents.switch.person'));
-    expect(screen.getByTestId('overview.elsewhere.org')).toHaveAttribute('href', `/o/${other}`);
-    expect(screen.getByTestId('overview.elsewhere.org')).toHaveAttribute('data-count', '3');
+    expect(screen.getByTestId('home.situation.hint')).toHaveTextContent(/^A question or an approval of the agent$/);
+    expect(screen.getByTestId('home.situation.scope')).toHaveTextContent(/0 here, 2 in other organizations/);
   });
 
   it('loads the counters again every half minute and after a reconnect', async () => {
@@ -1655,11 +1594,9 @@ describe('the one overview of all tasks', () => {
     await waitFor(() => expect(t.client.of('GET /v1/me/attention/summary').length).toBeGreaterThan(0));
     expect(count('working')).toHaveTextContent('–');
     expect(count('working')).toHaveAttribute('data-count', '');
-    expect(screen.getByTestId('overview.total')).toHaveTextContent('Across all your organizations and workgroups');
-    expect(screen.getByTestId('overview.total')).toHaveAttribute('data-count', '');
     // without the hub's counters no organization is named: the list says what its situation means and no split
     expect(screen.queryByTestId('overview.elsewhere')).toBeNull();
-    expect(screen.getByTestId('attention.group.scope')).toHaveTextContent(/^A question or an approval of the agent$/);
+    expect(screen.getByTestId('home.situation.hint')).toHaveTextContent(/^A question or an approval of the agent$/);
     // an unknown tile: the first one
     expect(screen.getByTestId('attention.group.situation:answer')).toBeInTheDocument();
     expect(shownTile('merge')).toBe('merge');
@@ -1692,87 +1629,35 @@ describe('a calm landing page and the sub-page of a situation (ADR-796)', () => 
   const title = (t: TaskWorld, seq: number, task: string, text: string) =>
     verified(t, seq, { kind: 'task.meta', task, author: t.me.id }, { title: text });
 
-  it('shows the first ten entries with "Show all {n}" to the sub-page and no window', async () => {
+  it('lists every entry of a situation on its sub-page, linked once from Home, with the way back to Home', async () => {
     const t = await taskWorld();
     paged(t, ids(12), 50);
     // the hub counts twelve tasks of this organization in the tile
     serve(t, () => ({ ...SUMMARY, open_answer: 12 }));
-    const router = mount(t);
-    await waitFor(() => expect(shown()).toEqual(ids(10)));
-    expect(group()).toHaveAttribute('data-total', '12');
-    const overview = within(group()).getByTestId('attention.overview');
-    const list = within(overview).getByTestId('attention.list');
-    expect(list).toHaveAttribute('data-calm-list');
-    expect(within(list).getAllByTestId('attention.item')).toHaveLength(10);
-    // no window on a landing page: its entries are the items of the calm overview list (the building block), named
-    // by the heading of the list, without a control of a windowed list
-    expect(list.parentElement).not.toHaveAttribute('data-list');
-    expect(list.tagName).toBe('UL');
-    expect(list).toHaveAccessibleName('Waiting for an answer');
-    const items = within(list).getAllByTestId('attention.overview.item');
-    expect(items).toHaveLength(10);
-    expect(items.every((item) => item.tagName === 'LI' && item.hasAttribute('data-calm-item'))).toBe(true);
-    // the entry is the content of its item: the item frames it, the entry has no line or padding of its own
-    const firstEntry = within(list).getAllByTestId('attention.item')[0]!;
-    expect(firstEntry.parentElement).toBe(items[0]);
-    expect(firstEntry.tagName).toBe('DIV');
-    expect(firstEntry).not.toHaveClass('border-b');
-    for (const control of ['older', 'newer', 'newest', 'load-more'])
-      expect(screen.queryByTestId(`attention.list.${control}`)).toBeNull();
-    const all = await within(overview).findByTestId('attention.overview.show-all');
-    expect(all).toHaveTextContent(/^Show all 12$/);
-    expect(all).toHaveAttribute('data-total', '12');
-    expect(all).toHaveAttribute('href', `/o/${t.org}/situation?show=answer`);
-    expect(within(overview).queryByTestId('attention.overview.remainder')).toBeNull();
-    // the link leads to the sub-page of the situation: every entry, the way back to the same situation
-    fireEvent.click(all);
+    const router = mount(t, `/o/${t.org}`);
+    // Home shows no entry of a situation: the five task states are its summary, the situations one link away
+    const link = await screen.findByTestId('home.situations');
+    expect(link).toHaveAttribute('href', `/o/${t.org}/situation`);
+    expect(screen.getAllByTestId('home.situations')).toHaveLength(1);
+    expect(screen.queryByTestId('overview')).toBeNull();
+    expect(screen.queryByTestId('attention.item')).toBeNull();
+    fireEvent.click(link);
     expect(router.state.location.pathname).toBe(`/o/${t.org}/situation`);
-    expect(router.state.location.search).toBe('?show=answer');
     const page = screen.getByTestId('home.situation');
     expect(page).toHaveAttribute('data-calm-page', 'full-list');
     expect(within(page).getByTestId('home.situation.title')).toHaveTextContent(/^Waiting for an answer$/);
-    expect(within(page).getByTestId('home.situation.back')).toHaveAttribute('href', `/o/${t.org}?show=answer`);
+    expect(within(page).getByTestId('home.situation.back')).toHaveAttribute('href', `/o/${t.org}`);
     expect(within(page).getByTestId('home.situation.back')).toHaveTextContent('Home');
     expect(group()).toHaveTextContent('All tasks of this situation');
+    // every entry, in the windowed list of the sub-page (no first ten with "Show all")
     await waitFor(() => expect(shown()).toEqual(ids(12)));
     expect(within(page).queryByTestId('attention.overview')).toBeNull();
-    expect(within(page).queryByTestId('attention.group.scope')).toBeNull();
-  });
-
-  it('names no number of its own: "Show all" while the hub has more, the delivered number once it has no more', async () => {
-    const counters = (t: TaskWorld) =>
-      t.client.on('GET /v1/me/attention/summary', () => {
-        throw new HubError('unavailable', 503);
-      });
-    // the hub's counters are unknown and the hub has more entries than it delivered: the way on without a number
-    const more = await taskWorld();
-    paged(more, ids(12), 11);
-    counters(more);
-    mount(more);
-    await waitFor(() => expect(shown()).toEqual(ids(10)));
-    const remainder = screen.getByTestId('attention.overview.remainder');
-    expect(remainder).toHaveTextContent(/^Show all$/);
-    expect(remainder).toHaveAttribute('href', `/o/${more.org}/situation?show=answer`);
-    expect(screen.queryByTestId('attention.overview.show-all')).toBeNull();
-    expect(screen.queryByTestId('attention.list.load-more')).toBeNull();
-    // the hub delivered every entry: their number is the list's
+    expect(within(page).queryByTestId('attention.overview.show-all')).toBeNull();
+    // an address of the situation view of before opens the sub-page of the situation it named
     cleanupAll();
-    const whole = await taskWorld();
-    paged(whole, ids(12), 50);
-    counters(whole);
-    mount(whole);
-    await waitFor(() => expect(shown()).toEqual(ids(10)));
-    expect(screen.getByTestId('attention.overview.show-all')).toHaveTextContent(/^Show all 12$/);
-    expect(screen.queryByTestId('attention.overview.remainder')).toBeNull();
-    // a list of at most ten entries needs no way on
-    cleanupAll();
-    const few = await taskWorld();
-    paged(few, ids(10), 50);
-    counters(few);
-    mount(few);
-    await waitFor(() => expect(shown()).toEqual(ids(10)));
-    expect(screen.getByTestId('attention.overview')).toBeInTheDocument();
-    expect(screen.queryByTestId('attention.overview.more')).toBeNull();
+    const again = mount(t, `/o/${t.org}?show=answer`);
+    await waitFor(() => expect(again.state.location.pathname).toBe(`/o/${t.org}/situation`));
+    expect(again.state.location.search).toBe('?show=answer');
   });
 
   it('searches the titles of the loaded entries and orders them by title on the sub-page', async () => {
@@ -1918,17 +1803,16 @@ describe('a calm landing page and the sub-page of a situation (ADR-796)', () => 
     expect(screen.queryByTestId('home.situation')).toBeNull();
     act(() => t.store.update('me', (me) => ({ ...me, userId: t.me.id })));
     expect(screen.getByTestId('home.situation.title')).toHaveTextContent(/^Waiting for an answer$/);
-    expect(screen.getByTestId('home.situation.back')).toHaveAttribute('href', `/o/${t.org}?show=answer`);
+    expect(screen.getByTestId('home.situation.back')).toHaveAttribute('href', `/o/${t.org}`);
     await waitFor(() => expect(shown()).toEqual(['q']));
   });
 
-  it('links the subscriptions and, with work management, the open tasks by person in the head of the overview', async () => {
+  it('links, with work management, the open tasks by person in the head of the overview', async () => {
     const t = await world();
     mount(t);
     const overview = await screen.findByTestId('overview');
-    expect(within(overview).getByTestId('home.subscriptions')).toHaveAttribute('href', '/subscriptions');
-    expect(within(overview).getByTestId('home.subscriptions')).toHaveTextContent('AI subscriptions');
-    expect(screen.getAllByTestId('home.subscriptions')).toHaveLength(1);
+    // the user's AI subscriptions are linked from Home's card "Model availability", not here
+    expect(screen.queryByTestId('home.subscriptions')).toBeNull();
     // the hub has work management switched off: no link to its view
     expect(screen.queryByTestId('home.dashboard.people')).toBeNull();
     act(() =>
@@ -1954,10 +1838,26 @@ describe('a calm landing page and the sub-page of a situation (ADR-796)', () => 
   });
 });
 
+/** The hub's counters with `waiting` tasks of the reader in the states "Waiting" and "Waiting for merge" (the list of
+ *  Home's card "Waiting for you", whose number the badge of Home shows). */
+const waitingCounts = (waiting: number) => ({
+  by_status: { todo: 0, inProgress: waiting, completed: 0 },
+  by_urgency: { low: 0, normal: waiting, high: 0, urgent: 0 },
+  by_overview: { working: 0, waiting, no_agent: 0 },
+  by_situation: { answer: 0, person: 0, merge: 0, decision: 0, stuck: 0, paused: 0, result: 0, todo: 0, working: 0 },
+  total: waiting,
+});
+
 describe('badge and notifications', () => {
-  it('shows the decisions waiting for the user next to Home (sidebar, row and bottom bar)', async () => {
+  it('shows next to Home the number of Home\'s card "Waiting for you", from the hub (sidebar and bottom bar)', async () => {
     const t = await taskWorld();
-    t.client.on(`GET /v1/orgs/${t.org}/attention/summary`, () => ({ ...SUMMARY, needs_decision_mine: 0 }));
+    let waiting = 0;
+    t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, (_body, target) => {
+      // the list of the card: the reader's tasks in the overview `waiting`
+      expect(target).toContain('mine=');
+      expect(target).toContain('overview=waiting');
+      return waitingCounts(waiting);
+    });
     setActiveOrg(t.store, t.org);
     render(
       wrap(
@@ -1968,21 +1868,108 @@ describe('badge and notifications', () => {
         </MemoryRouter>,
       ),
     );
-    await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/attention/summary`)).toHaveLength(1));
+    await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/tasks/counts`).length).toBeGreaterThan(0));
     expect(screen.queryByTestId('shell.badge.attention')).toBeNull();
-    act(() => putSummary(t.store, t.org, { ...SUMMARY, needs_decision_mine: 3 }));
-    expect(screen.getAllByTestId('shell.badge.attention').map((node) => node.textContent)).toEqual([
-      '33 waiting for your decision',
-      '33 waiting for your decision',
-    ]);
-    act(() => putSummary(t.store, t.org, { ...SUMMARY, needs_decision_mine: 120 }));
-    expect(screen.getAllByTestId('shell.badge.attention')[0]).toHaveTextContent('99+');
+    waiting = 3;
+    act(() => t.store.update('connection', (connection) => ({ ...connection, round: connection.round + 1 })));
+    await waitFor(() =>
+      expect(screen.getAllByTestId('shell.badge.attention').map((node) => node.textContent)).toEqual([
+        '33 waiting for you',
+        '33 waiting for you',
+      ]),
+    );
+    waiting = 120;
+    act(() => t.store.update('connection', (connection) => ({ ...connection, round: connection.round + 1 })));
+    await waitFor(() => expect(screen.getAllByTestId('shell.badge.attention')[0]).toHaveTextContent('99+'));
+  });
+
+  it("reads its count with the page once the organization is verified, as Home's card does", async () => {
+    const t = await taskWorld();
+    const log = orgEntry(t.store.getState().orgs, t.org).log!;
+    // the first load: the organization is known, its log not verified yet
+    act(() =>
+      t.store.update('orgs', (orgs) => ({
+        ...orgs,
+        byId: { ...orgs.byId, [t.org]: { ...orgs.byId[t.org]!, log: null } },
+      })),
+    );
+    t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () => waitingCounts(2));
+    render(wrap(t, <AttentionBadge org={t.org} />));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(t.client.of(`GET /v1/orgs/${t.org}/tasks/counts`)).toHaveLength(0);
+    expect(screen.queryByTestId('shell.badge.attention')).toBeNull();
+    // the log arrives: the count is read at once, without a reload
+    act(() => setLog(t.store, t.org, log));
+    await waitFor(() => expect(screen.getByTestId('shell.badge.attention')).toHaveAttribute('data-count', '2'));
+  });
+
+  it('follows an organization joined after the page loaded and the changes of its tasks, without a reload', async () => {
+    const t = await taskWorld();
+    const log = orgEntry(t.store.getState().orgs, t.org).log!;
+    // the page loads before the user joined: no active organization, its log not there
+    act(() =>
+      t.store.update('orgs', (orgs) => ({
+        ...orgs,
+        byId: { ...orgs.byId, [t.org]: { ...orgs.byId[t.org]!, log: null } },
+      })),
+    );
+    let waiting = 2;
+    t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () => waitingCounts(waiting));
+    render(
+      wrap(
+        t,
+        <MemoryRouter>
+          <Nav entries={nav} />
+          <BottomNav entries={nav} />
+        </MemoryRouter>,
+      ),
+    );
+    expect(screen.queryByTestId('shell.badge.attention')).toBeNull();
+    // the join: the organization becomes active, then its log is verified
+    act(() => setActiveOrg(t.store, t.org));
+    act(() => setLog(t.store, t.org, log));
+    await waitFor(() =>
+      expect(screen.getAllByTestId('shell.badge.attention').map((badge) => badge.dataset.count)).toEqual(['2', '2']),
+    );
+    // later in the session a task of the organization changes (a row from any list of the app): read again
+    waiting = 3;
+    act(() => putTasks(t.store, [taskRow(t, { task_id: 'joined', main_session_id: null, state: 'waiting' })]));
+    await waitFor(() =>
+      expect(screen.getAllByTestId('shell.badge.attention').map((badge) => badge.dataset.count)).toEqual(['3', '3']),
+    );
+  });
+
+  it('reads a count that failed again after a while instead of showing nothing until a reload', async () => {
+    const t = await taskWorld();
+    let fail = true;
+    t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return waitingCounts(5);
+    });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      render(wrap(t, <AttentionBadge org={t.org} />));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      expect(t.client.of(`GET /v1/orgs/${t.org}/tasks/counts`)).toHaveLength(1);
+      expect(screen.queryByTestId('shell.badge.attention')).toBeNull();
+      fail = false;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(RETRY_MS);
+      });
+      expect(screen.getByTestId('shell.badge.attention')).toHaveAttribute('data-count', '5');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('reads the counters of the badge again after a reconnect', async () => {
     const t = await taskWorld();
     let mine = 1;
-    t.client.on(`GET /v1/orgs/${t.org}/attention/summary`, () => ({ ...SUMMARY, needs_decision_mine: mine }));
+    t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () => waitingCounts(mine));
     render(wrap(t, <AttentionBadge org={t.org} />));
     await waitFor(() => expect(screen.getByTestId('shell.badge.attention')).toHaveAttribute('data-count', '1'));
     // the frames sent while the channel was down are not replayed: the counters are read again

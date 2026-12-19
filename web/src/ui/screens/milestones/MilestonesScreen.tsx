@@ -1,7 +1,9 @@
 // The milestones of an organization (ADR-1049 section 9, a calm page of ADR-796):
 //
-// - `/o/:org/milestones` (`MilestonesScreen`), the one place of the milestone list: the hub's counts of the open
-//   milestones (open, at risk, overdue), then the open milestones by target as the hub orders them, at most ten (one
+// - `/o/:org/milestones` (`MilestonesScreen`), the one place of the milestone list, as the prototype's page: the head
+//   with "Create" and "Every milestone", the filter card (search over the titles shown, the hub's workgroup, the order
+//   by target or by title), the hub's counts of the open milestones (open, at risk, overdue) as ring tiles in one card -
+//   a tile shows only the milestones of its state (`?state=`, cleared with the filter card's "Reset") -, then the card of the open milestones by target as the hub orders them, at most ten (one
 //   read of ten), each with its title, its state in words, its target (relative, the exact time on request), the hub's
 //   figures as a sentence and the responsible person; "Show all {n}" with the hub's `counts.live` (C3), the reached and
 //   cancelled ones as a line of their own with the hub's `counts.ended`, and "Create" for whoever may create one
@@ -11,7 +13,8 @@
 //   and one task (`?task=`, the way from a task) as filters, read from the hub page by page ("Load more"), a search
 //   over the opened titles and the order by target or by title.
 // Every value is the hub's; the page reloads it with the data and keeps nothing.
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import '../../../core/i18n/lazy/calm';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
 import { type Listed, listMilestones, milestoneErrorCode } from '../../../core/milestones/api';
@@ -20,9 +23,13 @@ import { creatableScopes } from '../../../core/milestones/rights';
 import type { Directory } from '../../../core/tasks/directory';
 import type { FilterDef } from '../../calm/FilterBar';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
-import { type Figure, Overview, OverviewList } from '../../calm/Overview';
+import { Card } from '../../calm/Card';
+import { OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
+import { RingMark, TONE_RING } from '../../calm/ring';
+import { type Tone, TONE_TEXT } from '../../calm/tone';
+import { FIELD_CONTROL, FIELD_LABEL, SELECT_FIELD } from '../tasks/TasksFilterCard';
 import { TimeLabel } from '../../calm/TimeLabel';
-import { useQueryParam } from '../../calm/useQuery';
+import { type UrlFilters, useQueryParam, useUrlFilters } from '../../calm/useQuery';
 import { useLiveReload } from '../../hooks/useLiveReload';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
@@ -39,13 +46,21 @@ import {
   useMilestoneList,
   useMilestoneName,
 } from './parts';
+import { Info } from '../../calm/Info';
+import { PAGE, PageHead } from '../../calm/Page';
 
 /** The open milestones the overview shows: one read of ten (C3). */
 export const OVERVIEW_READ = 10;
 
-const MAIN = 'mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4 p-4';
+const MAIN = PAGE;
 const LINK = 'inline-flex min-h-11 min-w-0 items-center font-medium text-blue-800 underline [overflow-wrap:anywhere]';
-const PRIMARY_LINK = 'inline-flex min-h-11 items-center self-start rounded bg-blue-700 px-4 text-white';
+const PRIMARY_LINK = 'inline-flex min-h-11 items-center rounded bg-blue-700 px-4 text-sm font-medium text-white';
+/** A quiet tool of the head (the prototype's ghost button). */
+const GHOST_LINK =
+  'inline-flex min-h-11 items-center rounded px-4 text-sm font-medium text-gray-700 hover:bg-gray-100 ' +
+  'hover:text-gray-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 md:min-h-10';
+/** A way on below the rows of a card. */
+const MORE_LINK = 'inline-flex min-h-11 items-center text-sm font-medium text-blue-800 hover:underline md:min-h-8';
 
 /** A milestone of a list with what its row needs from the page. */
 interface Row {
@@ -95,78 +110,291 @@ function useOrgPage(org: string) {
   return { ready: state !== null && userId !== null, directory, creatable, state, userId };
 }
 
+/** The keys of the landing page's filters in the address. */
+const LANDING_FILTERS: readonly string[] = ['q', 'wg', 'sort', 'state'];
+
+/** The states of the tiles (the prototype's `milestoneTiles`) and the ring of each word. */
+const TILE_STATES = ['open', 'at_risk', 'overdue'] as const;
+type TileState = (typeof TILE_STATES)[number];
+const TILE_RING: Readonly<Record<TileState, Tone>> = { open: 'neutral', at_risk: 'warn', overdue: 'bad' };
+
+const TILE =
+  'grid min-h-11 min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-lg border border-gray-200 ' +
+  'bg-white px-4 py-2 text-left hover:border-gray-400 focus-visible:outline focus-visible:outline-2 ' +
+  'focus-visible:outline-blue-700 aria-pressed:border-blue-700 aria-pressed:bg-blue-50 md:min-h-24 md:grid-cols-1 ' +
+  'md:grid-rows-[auto_1fr] md:items-stretch md:p-4';
+
+/** The hub's counts of the open milestones as the design's tiles in one card, each with the ring of its word; a tile
+ *  shows only the milestones of its state in the list below (a second click or "Clear" shows all again), as the
+ *  filter card's state in the address (`?state=`). */
+function MilestoneTiles({
+  counts,
+  selected,
+  onSelect,
+}: {
+  readonly counts: Counts;
+  readonly selected: TileState | null;
+  readonly onSelect: (state: TileState | null) => void;
+}) {
+  const { t, locale } = useI18n();
+  const value: Readonly<Record<TileState, number>> = {
+    open: counts.open,
+    at_risk: counts.at_risk,
+    overdue: counts.overdue,
+  };
+  return (
+    <Card
+      title={t('milestone.title')}
+      tools={
+        selected === null ? undefined : (
+          <button
+            type="button"
+            className="inline-flex min-h-11 items-center rounded px-2 text-sm font-medium text-gray-700 hover:bg-gray-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 md:min-h-8"
+            onClick={() => onSelect(null)}
+            data-testid="milestones.tiles.clear"
+          >
+            {t('milestone.tiles.clear')}
+          </button>
+        )
+      }
+      testId="milestones.tiles"
+    >
+      <div
+        role="group"
+        aria-label={t('milestone.tiles.label')}
+        className="grid min-w-0 auto-rows-fr grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-2 px-4 pb-4 md:grid-cols-[repeat(auto-fit,minmax(180px,1fr))] md:gap-4"
+        data-testid="milestones.overview.figures"
+      >
+        {TILE_STATES.map((state) => {
+          const tone: Tone = state !== 'open' && value[state] > 0 ? TILE_RING[state] : 'neutral';
+          return (
+            <button
+              key={state}
+              type="button"
+              className={TILE}
+              aria-pressed={selected === state}
+              onClick={() => onSelect(selected === state ? null : state)}
+              data-testid={`milestones.overview.figure.${state}`}
+            >
+              <span className="flex min-w-0 items-start gap-2 text-xs leading-4 text-gray-600 md:min-h-8">
+                <RingMark kind={TONE_RING[TILE_RING[state]]} />
+                <span className="min-w-0">{t(`milestone.state.${state}`)}</span>
+              </span>
+              <span
+                className={`text-xl font-bold tabular-nums tracking-tight md:self-end md:text-[32px] md:leading-none ${TONE_TEXT[tone]}`}
+                data-tone={tone}
+              >
+                {formatNumber(value[state], locale)}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </Card>
+  );
+}
+
+/** The workgroups of the org the user reads (the choices of the filter "Workgroup"). */
+function useReadableWorkgroups(page: ReturnType<typeof useOrgPage>): readonly string[] {
+  return useMemo(() => {
+    const view = page.state;
+    if (view === null || page.userId === null) return [];
+    return view.readableScopes(page.userId).flatMap(([scope, id]) => (scope === 'wg' ? [id] : []));
+  }, [page.state, page.userId]);
+}
+
+/** The filter card of the landing page as the prototype's (`PROTO.filterCard`): the search over the titles shown, the
+ *  workgroup (the hub's `wg`), the order by target or by title; every field applies on change, "Reset" only while one
+ *  is set. The values stand in the address (`?q=`, `?wg=`, `?sort=`). */
+function MilestoneFilters({
+  page,
+  filters,
+}: {
+  readonly page: ReturnType<typeof useOrgPage>;
+  readonly filters: UrlFilters;
+}) {
+  const { t } = useI18n();
+  const { q: query = '', wg = '', sort = '' } = filters.values;
+  const onQuery = (value: string | null) => filters.write({ q: value });
+  const onWg = (value: string | null) => filters.write({ wg: value });
+  const onSort = (value: string | null) => filters.write({ sort: value });
+  const searchId = useId();
+  const wgId = useId();
+  const sortId = useId();
+  const workgroups = useReadableWorkgroups(page);
+  return (
+    <form
+      role="search"
+      aria-label={t('milestone.filter.card')}
+      className="flex min-w-0 flex-wrap items-end gap-4 rounded-lg border border-gray-200 bg-white p-4"
+      onSubmit={(event) => event.preventDefault()}
+      data-testid="milestones.filters"
+    >
+      <span className="flex w-full min-w-0 flex-col gap-2 md:w-auto md:flex-[2_1_320px]">
+        <label htmlFor={searchId} className={FIELD_LABEL}>
+          {t('milestone.all.search')}
+        </label>
+        <input
+          id={searchId}
+          type="search"
+          className={FIELD_CONTROL}
+          value={query}
+          autoComplete="off"
+          onChange={(event) => onQuery(event.target.value === '' ? null : event.target.value)}
+          data-testid="milestones.filter.search"
+        />
+      </span>
+      <span className={SELECT_FIELD}>
+        <label htmlFor={wgId} className={`${FIELD_LABEL} truncate`}>
+          {t('milestone.filter.wg')}
+        </label>
+        <select
+          id={wgId}
+          className={`${FIELD_CONTROL} truncate pr-10`}
+          value={wg}
+          onChange={(event) => onWg(event.target.value === '' ? null : event.target.value)}
+          data-testid="milestones.filter.wg"
+        >
+          <option value="">{t('calm.filter.all')}</option>
+          {workgroups.map((id) => (
+            <option key={id} value={id}>
+              {page.directory.workgroups.get(id) ?? t('milestone.wg.unnamed')}
+            </option>
+          ))}
+        </select>
+      </span>
+      <span className={SELECT_FIELD}>
+        <label htmlFor={sortId} className={`${FIELD_LABEL} truncate`}>
+          {t('milestone.filter.sort')}
+        </label>
+        <select
+          id={sortId}
+          className={`${FIELD_CONTROL} truncate pr-10`}
+          value={sort}
+          onChange={(event) => onSort(event.target.value === '' ? null : event.target.value)}
+          data-testid="milestones.filter.sort"
+        >
+          <option value="">{t('milestone.sort.target')}</option>
+          <option value="title">{t('milestone.sort.title')}</option>
+        </select>
+      </span>
+      {filters.active.length > 0 && (
+        <button
+          type="button"
+          className="inline-flex h-11 flex-none items-center self-end rounded px-4 text-sm font-medium text-gray-700 hover:bg-gray-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 md:h-10"
+          onClick={filters.reset}
+          data-testid="milestones.filter.reset"
+        >
+          {t('calm.filter.reset')}
+        </button>
+      )}
+    </form>
+  );
+}
+
 export function MilestonesScreen() {
   const { org } = useParams() as { readonly org: string };
   const { t, locale } = useI18n();
   const page = useOrgPage(org);
-  const read = useMilestoneList(org, { state: 'open', limit: OVERVIEW_READ });
-  const rows = useMemo(
-    () => (read.value?.items ?? []).map((listed): Row => ({ org, listed, directory: page.directory })),
-    [read.value, org, page.directory],
-  );
-  const counts = read.value?.counts;
-  const figures: Figure[] =
-    counts === undefined
-      ? []
-      : [
-          { id: 'open', label: t('milestone.state.open'), value: formatNumber(counts.open, locale) },
-          {
-            id: 'at_risk',
-            label: t('milestone.state.at_risk'),
-            value: formatNumber(counts.at_risk, locale),
-            ...(counts.at_risk > 0 && { tone: 'warn' as const }),
-          },
-          {
-            id: 'overdue',
-            label: t('milestone.state.overdue'),
-            value: formatNumber(counts.overdue, locale),
-            ...(counts.overdue > 0 && { tone: 'bad' as const }),
-          },
-        ];
+  const name = useMilestoneName();
+  const filters = useUrlFilters(LANDING_FILTERS);
+  const { q: query = '', wg = '', sort = '', state: stateValue = '' } = filters.values;
+  // the state a tile chose (`?state=`): open shows every open milestone, at risk and overdue only theirs
+  const tile: TileState | null = (TILE_STATES as readonly string[]).includes(stateValue)
+    ? (stateValue as TileState)
+    : null;
+  const read = useMilestoneList(org, { state: 'open', limit: OVERVIEW_READ, ...(wg !== '' && { wg }) });
+  const rows = useMemo(() => {
+    const needle = query.trim().toLocaleLowerCase(locale);
+    const found = (read.value?.items ?? [])
+      .map((listed): Row => ({ org, listed, directory: page.directory }))
+      // the tile and the search narrow the rows the page holds; the order by target is the hub's
+      .filter((row) => tile === null || tile === 'open' || row.listed.milestone.state === tile)
+      .filter((row) => needle === '' || name(row.listed.profile).toLocaleLowerCase(locale).includes(needle));
+    return sort === 'title'
+      ? [...found].sort((a, b) => name(a.listed.profile).localeCompare(name(b.listed.profile), locale))
+      : found;
+  }, [read.value, org, page.directory, query, sort, tile, name, locale]);
   // a failed read is the shared error page (06-web.md section 12.6): not found and forbidden alike "not available"
   if (read.code !== null) return <LoadError code={read.code} testId="milestones.error" retry={read.reload} />;
   return (
     <main className={MAIN} data-testid="milestones.screen">
-      <header className="flex flex-col gap-1">
-        <h1 className="text-2xl font-semibold">{t('milestone.title')}</h1>
-        <p className="text-sm text-gray-700">{t('milestone.intro')}</p>
-      </header>
-      {page.ready && page.creatable.length > 0 && (
-        <Link className={PRIMARY_LINK} to={milestonePath(org, undefined, 'new')} data-testid="milestones.create">
-          {t('milestone.create')}
-        </Link>
-      )}
+      {/* the design's head: the heading, its primary action and "Every milestone" as a quiet tool */}
+      <PageHead
+        info={
+          <Info topic={t('milestone.title')} testId="milestones.info">
+            {t('milestone.intro')}
+          </Info>
+        }
+        title={t('milestone.title')}
+        tools={
+          <>
+            {page.ready && page.creatable.length > 0 && (
+              <Link className={PRIMARY_LINK} to={milestonePath(org, undefined, 'new')} data-testid="milestones.create">
+                {t('milestone.create')}
+              </Link>
+            )}
+            <Link className={GHOST_LINK} to={milestonePath(org, undefined, 'all')} data-testid="milestones.every">
+              {t('milestone.all.title')}
+            </Link>
+          </>
+        }
+        testId="milestones.head"
+      />
+      <MilestoneFilters page={page} filters={filters} />
       {read.value === null && <Loading testId="milestones.loading" />}
       {read.value !== null && (
-        <Overview
-          figures={figures}
-          // "Show all {n}" with the hub's number of the open list (C3); the ended ones are a remainder group of their
-          // own, the full list filtered by its state, with the hub's number of them
-          total={read.value.counts.live}
-          allTo={milestonePath(org, undefined, 'all')}
-          {...(read.value.counts.ended > 0 && {
-            remainder: {
-              label: t('milestone.overview.ended', { count: formatNumber(read.value.counts.ended, locale) }),
-              to: milestonePath(org, undefined, 'all?state=ended'),
-            },
-          })}
-          testId="milestones.overview"
-        >
-          {rows.length === 0 ? (
-            <p className="text-gray-600" data-testid="milestones.empty">
-              {t('milestone.overview.empty')}
-            </p>
-          ) : (
-            <OverviewList
-              items={rows}
-              getKey={rowKey}
-              Row={MilestoneRow}
-              label={t('milestone.overview.list')}
-              rowAttributes={rowAttributes}
-              testId="milestones.list"
-            />
-          )}
-        </Overview>
+        <>
+          <MilestoneTiles counts={read.value.counts} selected={tile} onSelect={(state) => filters.write({ state })} />
+          {/* no number beside the title: the rows are the read's first open milestones narrowed by the tile and the
+              search in the browser; the hub's counts are the tiles' and "Show all" (rule E-58) */}
+          <Card title={t('milestone.overview.list')} testId="milestones.open">
+            {rows.length === 0 ? (
+              <p className="px-4 pb-4 text-gray-600" data-testid="milestones.empty">
+                {t(filters.active.length > 0 ? 'calm.list.none' : 'milestone.overview.empty')}
+              </p>
+            ) : (
+              <OverviewList
+                items={rows}
+                getKey={rowKey}
+                Row={MilestoneRow}
+                label={t('milestone.overview.list')}
+                rowAttributes={rowAttributes}
+                framed={false}
+                testId="milestones.list"
+              />
+            )}
+            {/* "Show all {n}" with the hub's number of the open list (C3); the ended ones are a remainder group of their
+                own, the full list filtered by its state, with the hub's number of them - in the card's inset below its
+                rows */}
+            {(read.value.counts.live > OVERVIEW_LIMIT || read.value.counts.ended > 0) && (
+              <div
+                className="flex min-w-0 flex-wrap gap-x-6 border-t border-gray-200 px-4 py-2"
+                data-testid="milestones.open.more"
+              >
+                {read.value.counts.live > OVERVIEW_LIMIT && (
+                  <Link
+                    className={MORE_LINK}
+                    to={milestonePath(org, undefined, 'all')}
+                    data-testid="milestones.open.show-all"
+                    data-total={read.value.counts.live}
+                  >
+                    {t('calm.overview.show-all', { count: formatNumber(read.value.counts.live, locale) })}
+                  </Link>
+                )}
+                {read.value.counts.ended > 0 && (
+                  <Link
+                    className={MORE_LINK}
+                    to={milestonePath(org, undefined, 'all?state=ended')}
+                    data-testid="milestones.open.remainder"
+                  >
+                    {t('milestone.overview.ended', { count: formatNumber(read.value.counts.ended, locale) })}
+                  </Link>
+                )}
+              </div>
+            )}
+          </Card>
+        </>
       )}
     </main>
   );
@@ -334,7 +562,7 @@ export function MilestonesAllScreen() {
           <>
             {taskValue !== '' && (
               <p
-                className="flex min-w-0 flex-wrap items-center gap-x-3 text-sm text-gray-700"
+                className="flex min-w-0 flex-wrap items-center gap-x-4 text-sm text-gray-700"
                 data-testid="milestones.all.task"
               >
                 {t('milestone.all.task')}

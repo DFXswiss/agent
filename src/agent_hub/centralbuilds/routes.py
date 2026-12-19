@@ -9,7 +9,11 @@
 
 Both answer `{state}`, the build's state after the report (`agent_hub.centralbuilds.store`), `404 not_found` for a
 build that is not the caller's; the build's executor and device are told to read their desired state (`reconcile`) -
-except after `unreachable`, whose step the job orders again at its next poll.
+except after `unreachable`, whose step the job orders again at its next poll. The step `publish` of an external rule
+reports `published` with `digest` and `tag`: the signed manifest digest and the immutable revision tag it wrote.
+
+The newest image every external rule published, with its digest and revision tag, is listed with the build rules
+(`GET /v1/platform/build-rules`, field `published`, `store.published`).
 """
 
 from __future__ import annotations
@@ -41,8 +45,12 @@ class Closed(BaseModel):
 
 
 class StepReport(Closed):
+    """`digest` and `tag` only with `published` of an external rule, both or neither (`loop.on_step`)."""
+
     build_id: Annotated[StrictStr, Field(pattern=UUID_PATTERN)]
     step: Literal["judge", "fetch", "publish"]
+    digest: Annotated[StrictStr, Field(pattern=r"^sha256:[0-9a-f]{64}$")] | None = None
+    tag: Annotated[StrictStr, Field(pattern=r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$")] | None = None
     outcome: Literal[
         "build",
         "unchanged",
@@ -74,14 +82,18 @@ class DeviceReport(Closed):
 
 
 async def _run(
-    context: HubContext, work: Callable[[Any], dict[str, Any]], build_id: str, *, tell: bool = True
+    context: HubContext, work: Callable[[Any, list[loop.Build]], dict[str, Any]], *, tell: bool = True
 ) -> dict[str, Any]:
-    def run() -> tuple[dict[str, Any], loop.Build | None]:
-        with transaction(context.pool) as connection:
-            return work(connection), store.build_of(connection, build_id)
+    """One transaction per report with its one commit; the report hands back the build's newest row (`seen`), so no
+    statement reads it again (E-87, V18 of the hub call inventory)."""
 
-    answer, build = await asyncio.to_thread(run)
-    for who in () if build is None or not tell else (build.executor, build.device):
+    def run() -> tuple[dict[str, Any], list[loop.Build]]:
+        seen: list[loop.Build] = []
+        with transaction(context.pool) as connection:
+            return work(connection, seen), seen
+
+    answer, seen = await asyncio.to_thread(run)
+    for who in () if not seen or not tell else (seen[0].executor, seen[0].device):
         if who is not None:
             hint(UUID(who), "reconcile")
     return answer
@@ -93,10 +105,18 @@ async def post_step(context: Context, principal: ActiveDevice, body: StepReport)
     now, executor = context.clock(), device_id(principal)
     return await _run(
         context,
-        lambda connection: store.step_report(
-            connection, executor, body.build_id, step=body.step, outcome=body.outcome, reason=body.reason, now=now
+        lambda connection, seen: store.step_report(
+            connection,
+            executor,
+            body.build_id,
+            step=body.step,
+            outcome=body.outcome,
+            reason=body.reason,
+            now=now,
+            digest=body.digest,
+            tag=body.tag,
+            seen=seen,
         ),
-        body.build_id,
         tell=body.outcome != "unreachable",  # the step is ordered again at the job's next poll, not at once
     )
 
@@ -107,6 +127,7 @@ async def post_report(context: Context, principal: ActiveDevice, body: DeviceRep
     now, device = context.clock(), device_id(principal)
     return await _run(
         context,
-        lambda connection: store.device_report(connection, device, body.build_id, body.model_dump(), now),
-        body.build_id,
+        lambda connection, seen: store.device_report(
+            connection, device, body.build_id, body.model_dump(), now, seen=seen
+        ),
     )

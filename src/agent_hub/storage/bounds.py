@@ -222,6 +222,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "anonymous daily counters of the web clients per version and view, never deleted (E-66)",
         ),
+        "ui_health_slot": (
+            "record",
+            "anonymous daily counters of the web clients per version, view and one of 8 slots, never deleted (E-66)",
+        ),
         # --- rule E-66: what the hub deletes or overwrites (agent_hub.storage.history) ---
         "row_history": (
             "record",
@@ -520,6 +524,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "at most one per organization and intent key: per pull request and head a few dozen intents of the shadow"
             " of the hub's pull request orchestration (ADR-1661)",
+        ),
+        "core_pull_intent_run": (
+            "record",
+            "at most two per organization and recorded intent - the claim before the GitHub write and its outcome, or"
+            " one stale record - of the hub's pull request orchestration (ADR-1661 step 5)",
         ),
         "auto_merge_release": ("entity", "one per workgroup with an auto-merge switch (ADR-695)"),
         "auto_merge_order": ("entity", "the merge orders a person set for a workgroup, at most 50 open (ADR-1433)"),

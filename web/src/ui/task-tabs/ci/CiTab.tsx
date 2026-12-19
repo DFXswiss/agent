@@ -8,6 +8,7 @@
 // the contract (`core/ci/checks`); React renders it as text, so nothing from a pull request becomes markup or a link.
 // The live channel adds new states while the tab is open; a log exists only after its check ended. A red check shows
 // its failure tail, the last 8 KiB of its output with secrets masked (ADR-080 clarification of 2026-12-16), as text.
+import { Card } from '../../calm/Card';
 import '../../../core/i18n/lazy/ci';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
@@ -35,77 +36,129 @@ import type { TaskTabProps } from '../../registries/task-tabs';
 import { LoadError } from '../../screens/errors/pages';
 import { OpenJobMemory } from '../../screens/monitoring/JobMemory';
 import { useAppEnv } from '../../shell/context';
+import type { RingKind } from '../../calm/ring';
+import { StateLabel } from '../../calm/StateLabel';
+import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
 import { EventTime } from '../chat/EventTime';
+import { LINK } from '../../screens/task/look';
 
-const BADGE: Record<string, string> = {
-  held: 'bg-gray-100 text-gray-800',
-  queued: 'bg-gray-100 text-gray-800',
-  running: 'bg-blue-100 text-blue-900',
-  passed: 'bg-green-100 text-green-900',
-  failed: 'bg-red-100 text-red-900',
-  error: 'bg-red-100 text-red-900',
-  timed_out: 'bg-amber-100 text-amber-900',
-  cancelled: 'bg-gray-200 text-gray-800',
-  superseded: 'bg-gray-200 text-gray-800',
+/** The ring of a check's state (the design's ring and word). */
+const RING: Readonly<Record<string, RingKind>> = {
+  held: 'idle',
+  queued: 'idle',
+  running: 'work',
+  passed: 'ok',
+  failed: 'bad',
+  error: 'bad',
+  timed_out: 'bad',
+  cancelled: 'cancel',
+  superseded: 'cancel',
 };
 
 type Load = { readonly status: 'loading' | 'ready' | 'failed'; readonly code: string | null };
 
-function CheckRow({ run, check }: { readonly run: CiRun; readonly check: CiCheck }) {
+/** The state of a check with its reason, exit code and test counts (the cell "State" of the card table). */
+function CheckState({ check }: { readonly check: CiCheck }) {
   const { t } = useI18n();
-  const seconds = useSeconds();
   const summary = useSummaryText()(check.summary);
   const reason = check.reason === null ? null : t('ci.reason', { reason: t(`ci.reason.${check.reason}`) });
   return (
-    <tr
-      className="border-t border-gray-200 align-top"
-      data-testid="ci.check"
-      data-check={check.check}
-      data-state={check.state}
-      data-failed={String(ciFailed(check))}
-    >
-      <td className="py-1 pr-2 font-mono text-sm">{check.check}</td>
-      <td className="py-1 pr-2 text-sm">
-        <span className={`rounded px-1.5 py-0.5 text-xs ${BADGE[check.state]}`} data-testid="ci.check.state">
-          {t(`ci.state.${check.state}`)}
+    <span className="flex min-w-0 flex-wrap items-center gap-x-2">
+      <StateLabel label={t(`ci.state.${check.state}`)} ring={RING[check.state] ?? 'idle'} testId="ci.check.state" />
+      {reason !== null && (
+        <span className="text-xs text-gray-500" data-testid="ci.check.reason">
+          {reason}
         </span>
-        {reason !== null && (
-          <span className="ml-2 text-xs text-gray-600" data-testid="ci.check.reason">
-            {reason}
-          </span>
-        )}
-        {check.exit_code !== null && (
-          <span className="ml-2 text-xs text-gray-600" data-testid="ci.check.exit">
-            {t('ci.exit', { code: check.exit_code })}
-          </span>
-        )}
-        {summary !== null && (
-          <span className="ml-2 text-xs text-gray-600" data-testid="ci.check.summary">
-            {summary}
-          </span>
-        )}
-      </td>
-      <td className="py-1 pr-2" data-testid="ci.check.started">
-        {check.started_at === null ? t('ci.none') : <EventTime at={parseTime(check.started_at)} />}
-      </td>
-      <td className="py-1 pr-2 text-sm" data-testid="ci.check.duration">
-        {check.duration_ms === null ? t('ci.none') : t('ci.duration', { seconds: seconds(check.duration_ms) })}
-      </td>
-      <td className="py-1 text-sm" data-testid="ci.check.log">
-        {check.log !== null && check.job_id !== null ? (
-          <OpenLog
-            source={{ wg: run.wg, task: run.task, ref: check.job_id, log: check.log }}
-            label={t('ci.log.open')}
-          />
-        ) : (
-          <span className="text-gray-600">{t(CI_OPEN.has(check.state) ? 'ci.log.pending' : 'ci.log.none')}</span>
-        )}
-        {!CI_OPEN.has(check.state) && check.job_id !== null && <OpenJobMemory id={check.job_id} />}
-        {check.tail !== null && <FailureTail tail={check.tail} checkId={check.check_id} />}
-      </td>
-    </tr>
+      )}
+      {check.exit_code !== null && (
+        <span className="text-xs text-gray-500" data-testid="ci.check.exit">
+          {t('ci.exit', { code: check.exit_code })}
+        </span>
+      )}
+      {summary !== null && (
+        <span className="text-xs text-gray-500" data-testid="ci.check.summary">
+          {summary}
+        </span>
+      )}
+    </span>
   );
 }
+
+/** The duration of a check (the cell "Duration"). */
+function CheckDuration({ check }: { readonly check: CiCheck }) {
+  const { t } = useI18n();
+  const seconds = useSeconds();
+  return (
+    <span data-testid="ci.check.duration">
+      {check.duration_ms === null ? t('ci.none') : t('ci.duration', { seconds: seconds(check.duration_ms) })}
+    </span>
+  );
+}
+
+/** The log of a check, its memory and CPU timeline and its failure tail (the cell "Log"). */
+function CheckLog({ run, check }: { readonly run: CiRun; readonly check: CiCheck }) {
+  const { t } = useI18n();
+  return (
+    <span className="flex min-w-0 flex-col items-start gap-1" data-testid="ci.check.log">
+      {check.log !== null && check.job_id !== null ? (
+        <OpenLog source={{ wg: run.wg, task: run.task, ref: check.job_id, log: check.log }} label={t('ci.log.open')} />
+      ) : (
+        <span className="text-gray-600">{t(CI_OPEN.has(check.state) ? 'ci.log.pending' : 'ci.log.none')}</span>
+      )}
+      {!CI_OPEN.has(check.state) && check.job_id !== null && <OpenJobMemory id={check.job_id} />}
+      {check.tail !== null && <FailureTail tail={check.tail} checkId={check.check_id} />}
+    </span>
+  );
+}
+
+const checkKey = (check: CiCheck): string => check.check;
+const checkAttributes = (check: CiCheck) => ({
+  'data-testid': 'ci.check',
+  'data-check': check.check,
+  'data-state': check.state,
+  'data-failed': String(ciFailed(check)),
+});
+
+/** The checks of one run as the design's card table: the check, its state, start, duration and log (at most 20, the
+ *  limit of `.agent/ci.json`). */
+function CheckTable({ run }: { readonly run: CiRun }) {
+  const { t } = useI18n();
+  const columns: readonly Column<CiCheck>[] = [
+    {
+      id: 'check',
+      header: t('ci.col.check'),
+      kind: 'title',
+      cell: (check) => <span className="font-mono text-xs font-normal text-gray-900">{check.check}</span>,
+    },
+    { id: 'state', header: t('ci.col.state'), kind: 'status', cell: (check) => <CheckState check={check} /> },
+    {
+      id: 'started',
+      header: t('ci.col.started'),
+      kind: 'time',
+      cell: (check) => (
+        <span data-testid="ci.check.started">
+          {check.started_at === null ? t('ci.none') : <EventTime at={parseTime(check.started_at)} />}
+        </span>
+      ),
+    },
+    { id: 'duration', header: t('ci.col.duration'), kind: 'num', cell: (check) => <CheckDuration check={check} /> },
+    { id: 'log', header: t('ci.col.log'), cell: (check) => <CheckLog run={run} check={check} /> },
+  ];
+  return (
+    <ResponsiveTable
+      label={t('ci.title')}
+      columns={columns}
+      rows={run.checks}
+      getKey={checkKey}
+      limit={CHECKS_MAX}
+      rowAttributes={checkAttributes}
+      testId="ci.checks"
+    />
+  );
+}
+
+/** The most checks of a run (the limit of `.agent/ci.json`). */
+const CHECKS_MAX = 20;
 
 /**
  * The failure tail of a red check (ADR-080 clarification of 2026-12-16): the last 8 KiB of its output, secrets masked
@@ -120,7 +173,7 @@ function FailureTail({ tail, checkId }: { readonly tail: string; readonly checkI
       <p className="text-xs text-gray-600">{t('ci.tail.note')}</p>
       {checkId !== null && <NameWithId name={t('ci.tail.check')} id={checkId} testId="ci.check.tail.id" />}
       <pre
-        className="max-h-96 overflow-auto whitespace-pre-wrap break-all rounded bg-gray-50 p-2 font-mono text-xs"
+        className="max-h-96 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-gray-100 bg-gray-50 p-4 font-mono text-xs text-gray-600"
         data-testid="ci.check.tail.text"
       >
         {tail}
@@ -135,24 +188,22 @@ function RunView({ run, single }: { readonly run: CiRun; readonly single: boolea
   const state = runState(run);
   return (
     <section
-      className="flex flex-col gap-2 rounded border border-gray-300 p-2"
+      className="flex min-w-0 flex-col rounded-xl border border-gray-200 bg-white"
       data-testid="ci.run"
       data-run={run.run}
       data-state={state}
     >
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="font-medium" data-testid="ci.run.head">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 p-4">
+        <span className="min-w-0 font-semibold text-gray-900 [overflow-wrap:anywhere]" data-testid="ci.run.head">
           {t('ci.run.head', { repo: run.repo, number: run.number, sha: run.sha.slice(0, 12) })}
         </span>
-        <span className={`rounded px-1.5 py-0.5 text-xs ${BADGE[state]}`} data-testid="ci.run.state">
-          {t(`ci.run.state.${state}`)}
-        </span>
-        <span className="text-xs text-gray-600">{t('ci.run.queued')}</span>
+        <StateLabel label={t(`ci.run.state.${state}`)} ring={RING[state] ?? 'idle'} testId="ci.run.state" />
+        <span className="text-xs text-gray-500">{t('ci.run.queued')}</span>
         <EventTime at={parseTime(run.queued_at)} />
         {!single && (
           <Link
             to={{ pathname: location.pathname, search: `?tab=ci&run=${run.run}` }}
-            className="min-h-11 text-sm text-blue-800 underline"
+            className="ml-auto inline-flex min-h-11 items-center text-sm font-medium text-blue-800 hover:underline md:min-h-8"
             data-testid="ci.run.open"
           >
             {t('ci.run.open')}
@@ -160,33 +211,19 @@ function RunView({ run, single }: { readonly run: CiRun; readonly single: boolea
         )}
       </div>
       {single && run.replaced_by !== null && (
-        <p className="text-sm text-amber-900" data-testid="ci.run.replaced">
+        <p className="px-4 pb-4 text-sm text-gray-900" data-testid="ci.run.replaced">
           {t('ci.run.replaced')}{' '}
           <Link
             to={{ pathname: location.pathname, search: `?tab=ci&run=${run.replaced_by}` }}
-            className="min-h-11 text-blue-800 underline"
+            className="min-h-11 font-medium text-blue-800 hover:underline"
             data-testid="ci.run.newest"
           >
             {t('ci.run.newest')}
           </Link>
         </p>
       )}
-      <table className="w-full text-left">
-        <thead>
-          <tr className="text-xs text-gray-600">
-            <th className="pr-2 font-normal">{t('ci.col.check')}</th>
-            <th className="pr-2 font-normal">{t('ci.col.state')}</th>
-            <th className="pr-2 font-normal">{t('ci.col.started')}</th>
-            <th className="pr-2 font-normal">{t('ci.col.duration')}</th>
-            <th className="font-normal">{t('ci.col.log')}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {run.checks.map((check) => (
-            <CheckRow key={check.check} run={run} check={check} />
-          ))}
-        </tbody>
-      </table>
+      {/* the design's card table, its head on the card's surface with a line below it */}
+      <CheckTable run={run} />
     </section>
   );
 }
@@ -229,12 +266,18 @@ export function CiTab({ orgId, taskId }: TaskTabProps) {
   const current = useMemo(() => runs.filter((found) => found.replaced_by === null), [runs]);
   const shown = run === null ? current : runs.filter((found) => found.run === run);
   return (
-    <section className="flex flex-col gap-3" aria-label={t('ci.title')} data-testid="task.ci" data-status={load.status}>
-      <p className="text-sm text-gray-700">{t('ci.intro')}</p>
+    <section
+      className="flex min-w-0 flex-col gap-6"
+      aria-label={t('ci.title')}
+      data-testid="task.ci"
+      data-status={load.status}
+    >
+      {/* the design has no sentence under a heading: the explanation is for a screen reader */}
+      <p className="sr-only">{t('ci.intro')}</p>
       {run !== null && (
         <Link
           to={{ pathname: location.pathname, search: '?tab=ci' }}
-          className="min-h-11 self-start text-sm text-blue-800 underline"
+          className={`${LINK} self-start text-sm`}
           data-testid="ci.all"
         >
           {t('ci.run.all')}
@@ -249,9 +292,12 @@ export function CiTab({ orgId, taskId }: TaskTabProps) {
         </p>
       )}
       {shown.length === 0 && load.status === 'ready' && (
-        <p className="text-sm text-gray-600" data-testid="ci.empty">
-          {t(run === null ? 'ci.empty' : 'ci.run.missing')}
-        </p>
+        // the design's card "CI checks" with its one sentence in place of the rows
+        <Card title={t('ci.title')} titleId={`${taskId}-ci`} headBelow={8} testId="ci.empty.card">
+          <p className="px-4 pb-4 text-sm text-gray-600" data-testid="ci.empty">
+            {t(run === null ? 'ci.empty' : 'ci.run.missing')}
+          </p>
+        </Card>
       )}
       {run !== null && shown.length > 0 && <RunView run={shown[0]!} single />}
       {run === null && (
@@ -264,7 +310,7 @@ export function CiTab({ orgId, taskId }: TaskTabProps) {
           page={PAGE}
           maxRows={MAX_ROWS}
           testId="ci.runs"
-          className="flex flex-col gap-3"
+          className="flex flex-col gap-6"
           rowHeight="lg"
         />
       )}

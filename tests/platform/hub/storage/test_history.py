@@ -279,7 +279,7 @@ def test_the_coverage_rule() -> None:
     assert covered("delete", "request_nonce", "")  # archived (the replay window)
     assert covered("delete", "push_key", "")  # exempt: a secret
     # a table the hub never removes from takes no delete and no SET NULL, only its additive upsert
-    for table in ("usage_daily", "operation", "ui_health_daily"):
+    for table in ("usage_daily", "operation", "ui_health_daily", "ui_health_slot"):
         assert not covered("delete", table, ""), table
         assert not covered("null", table, "x"), table
         assert covered("update", table, ""), table
@@ -902,6 +902,13 @@ def test_ui_health_counters_are_never_deleted(writer: Connection) -> None:
     )
     assert writer.execute("DELETE FROM hub.ui_health_daily").rowcount == 0
     assert writer.execute("SELECT count(*) FROM hub.ui_health_daily").fetchone() == (1,)
+    # ... and their slots (20261219013056_ui_health_slot)
+    writer.execute(
+        "INSERT INTO hub.ui_health_slot (day, version, view, slot, reports, blocks, blocked_ms, max_bucket)"
+        " VALUES ('2026-01-01', '0.1.0', 'home', 3, 1, 1, 1, 1)"
+    )
+    assert writer.execute("DELETE FROM hub.ui_health_slot").rowcount == 0
+    assert writer.execute("SELECT count(*) FROM hub.ui_health_slot").fetchone() == (1,)
 
 
 # --- the keep tables -----------------------------------------------------------------------------------------------

@@ -1,0 +1,38 @@
+{
+  "by_status": {
+    "todo": 3,
+    "inProgress": 2,
+    "completed": 7
+  },
+  "by_urgency": {
+    "low": 1,
+    "normal": 8,
+    "high": 2,
+    "urgent": 1
+  },
+  "by_overview": {
+    "working": 2,
+    "waiting": 3,
+    "no_agent": 2
+  },
+  "by_situation": {
+    "answer": 1,
+    "person": 0,
+    "merge": 2,
+    "decision": 0,
+    "stuck": 1,
+    "paused": 0,
+    "result": 1,
+    "todo": 0,
+    "working": 2
+  },
+  "by_work_state": {
+    "merge": 2,
+    "waiting": 1,
+    "working": 2,
+    "noagent": 2,
+    "done": 5
+  },
+  "done_today": 0,
+  "total": 12
+}

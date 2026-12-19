@@ -249,6 +249,22 @@
         "local": false
       }
     },
+    "hub_pr_merge_handoff": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
+    },
+    "hub_pr_live": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
+    },
     "merge_criteria_hub": {
       "environments": {
         "dev": false,

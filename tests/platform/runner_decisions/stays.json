@@ -3,6 +3,15 @@
     "agent_guest.authguard": {
       "WINDOW_SECONDS": "GU-08"
     },
+    "agent_runner.central.archive": {
+      "TIMEOUT_S": "MQ-55"
+    },
+    "agent_runner.central.credsocket": {
+      "TIMEOUT_S": "MQ-55"
+    },
+    "agent_runner.central.external": {
+      "GIT_TIMEOUT_S": "MQ-55"
+    },
     "agent_guest.codex_stdio": {
       "CodexStdioSession._file_change_decision": "GU-04"
     },
@@ -286,6 +295,9 @@
     "RELAY_URL": "MQ-54",
     "RELAY_LISTEN": "MQ-54",
     "ARCHIVE_URL": "MQ-54",
-    "CENTRAL_BUILDS": "MQ-55"
+    "ARCHIVE_LISTEN": "MQ-54",
+    "ARCHIVE_TLS": "MQ-54",
+    "CENTRAL_BUILDS": "MQ-55",
+    "BUILD_CREDENTIALS_SOCKET": "MQ-55"
   }
 }

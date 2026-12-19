@@ -1,8 +1,9 @@
-// The marks of the task at a glance: a state is told by an icon and a word, never by its colour alone (06-web.md
-// section 12.3). The icons are drawn in `currentColor` (no colour of their own) and are hidden from assistive
-// technology, which reads the word. The tones are the calm tones of `ui/calm/tone.ts`; their surfaces are theme
-// tokens (`web/theme/tokens.ts`), so a pill reads in the light and in the dark theme.
+// The marks of the task at a glance: a state is told by the design's status ring and a word, never by its colour alone
+// (06-web.md sections 12.3 and 12.3a). The icons of the other marks (a link out, a revert) are drawn in `currentColor`
+// (no colour of their own) and are hidden from assistive technology, which reads the word. The tones are the calm tones
+// of `ui/calm/tone.ts` with the rings of `ui/calm/ring.tsx`, which read in the light and in the dark theme.
 import type { ReactNode } from 'react';
+import { type RingKind, RingMark, TONE_RING } from '../../../calm/ring';
 import type { Tone } from '../../../calm/tone';
 
 export type IconName =
@@ -98,16 +99,17 @@ export function Icon({ name, className = 'h-4 w-4' }: { readonly name: IconName;
   );
 }
 
-/** The surface, text and line of a pill in each tone (theme tokens: the same step reads in both themes). */
-export const PILL: Readonly<Record<Tone, string>> = {
-  neutral: 'border-gray-200 bg-gray-100 text-gray-700',
-  good: 'border-green-200 bg-green-50 text-green-800',
-  warn: 'border-amber-300 bg-amber-50 text-amber-800',
-  bad: 'border-red-200 bg-red-50 text-red-800',
-  busy: 'border-blue-200 bg-blue-50 text-blue-800',
+/** The ring of a state where the tone alone does not say it (a closed pull request is ended, not failed). */
+const ICON_RING: Partial<Readonly<Record<IconName, RingKind>>> = {
+  closed: 'cancel',
+  merge: 'done',
 };
 
-/** A state as an icon and a word on the surface of its tone. */
+/**
+ * A state as the design's one status marker (06-web.md section 12.3a, "Status"): the ring of its tone and its word, no
+ * surface, no pill. `icon` names the state's mark where the tone's ring does not say enough (`ICON_RING`); `large` is
+ * the state of the whole task in the head.
+ */
 export function Pill({
   tone,
   icon,
@@ -120,21 +122,21 @@ export function Pill({
   readonly icon: IconName;
   readonly children: ReactNode;
   readonly testId: string;
-  /** The code of the state: never shown, `data-state` of the pill. */
+  /** The code of the state: never shown, `data-state` of the mark. */
   readonly code?: string;
   readonly large?: boolean;
 }) {
   return (
     <span
-      className={`inline-flex max-w-full items-center gap-1.5 rounded-full border font-medium ${PILL[tone]} ${
-        large ? 'px-3 py-1 text-base' : 'px-2.5 py-0.5 text-sm'
+      className={`inline-flex min-w-0 max-w-full items-center gap-2 font-medium text-gray-900 ${
+        large ? 'text-base' : 'text-sm'
       }`}
       data-testid={testId}
       data-tone={tone}
       data-state={code}
     >
-      <Icon name={icon} className={large ? 'h-5 w-5' : 'h-4 w-4'} />
-      <span className="min-w-0 break-words">{children}</span>
+      <RingMark kind={ICON_RING[icon] ?? TONE_RING[tone]} />
+      <span className="min-w-0 [overflow-wrap:anywhere]">{children}</span>
     </span>
   );
 }

@@ -12,6 +12,7 @@ import { useI18n } from '../i18n';
 import type { RowAttributes, RowProps } from '../lists/WindowedList';
 import { Metric } from '../screens/monitoring/parts';
 import { Disclosure } from './Disclosure';
+import { RingMark, TONE_RING } from './ring';
 import { type Tone, TONE_TEXT } from './tone';
 
 /** The most items a list of a landing page shows, and the most summary figures of an overview. */
@@ -26,6 +27,8 @@ export interface Figure {
   readonly value: ReactNode;
   readonly hint?: string;
   readonly tone?: Tone;
+  /** The design's ring tile: the ring of this tone before the label (the prototype's `tileCard` with `ring`). */
+  readonly ring?: Tone;
 }
 
 /** The remainder group: a line that leads to its own page (`to`) or opens its content in place. */
@@ -56,27 +59,52 @@ export function Overview(props: OverviewProps) {
   const { figures = [], total = 0, limit = OVERVIEW_LIMIT, allTo, remainder, testId = 'calm.overview' } = props;
   const { t, locale } = useI18n();
   return (
-    <section className="flex min-w-0 flex-col gap-3" data-testid={testId}>
+    <section className="flex min-w-0 flex-col gap-4" data-testid={testId}>
+      {/* the summary as the design's tiles: as many as fit in a row (at least 180 px each, 140 px below `md`), equal
+          heights, the label above and the number at the foot; on a phone the label and the number share one line. An
+          inline summary keeps its figures side by side, each as wide as it is. */}
       {figures.length > 0 && (
         <dl
           className={
             props.inline === true
-              ? 'flex min-w-0 flex-wrap gap-x-6 gap-y-3'
-              : 'grid min-w-0 grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-3 lg:grid-cols-6'
+              ? 'flex min-w-0 flex-wrap gap-x-6 gap-y-4'
+              : 'grid min-w-0 auto-rows-fr grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-2 md:grid-cols-[repeat(auto-fit,minmax(180px,1fr))] md:gap-4'
           }
           data-testid={`${testId}.figures`}
         >
-          {figures.slice(0, OVERVIEW_FIGURES).map((figure) => (
-            <Metric key={figure.id} label={figure.label} testId={`${testId}.figure.${figure.id}`}>
-              <span
-                className={`block break-words text-xl font-semibold ${TONE_TEXT[figure.tone ?? 'neutral']}`}
-                data-tone={figure.tone ?? 'neutral'}
+          {figures.slice(0, OVERVIEW_FIGURES).map((figure) =>
+            props.inline === true ? (
+              <Metric key={figure.id} label={figure.label} testId={`${testId}.figure.${figure.id}`}>
+                <span
+                  className={`block break-words text-xl font-semibold ${TONE_TEXT[figure.tone ?? 'neutral']}`}
+                  data-tone={figure.tone ?? 'neutral'}
+                >
+                  {figure.value}
+                </span>
+                {figure.hint !== undefined && <span className="block text-xs text-gray-600">{figure.hint}</span>}
+              </Metric>
+            ) : (
+              <div
+                key={figure.id}
+                className="relative grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-lg border border-gray-200 bg-white px-4 py-2 has-[[aria-pressed=true]]:border-blue-700 has-[[aria-pressed=true]]:bg-blue-50 has-[button:hover]:border-gray-400 md:min-h-24 md:grid-cols-1 md:grid-rows-[auto_1fr] md:items-stretch md:p-4"
+                data-testid={`${testId}.figure.${figure.id}`}
               >
-                {figure.value}
-              </span>
-              {figure.hint !== undefined && <span className="block text-xs text-gray-600">{figure.hint}</span>}
-            </Metric>
-          ))}
+                <dt className="flex min-w-0 items-start gap-2 text-xs leading-4 text-gray-600 md:min-h-8">
+                  {figure.ring !== undefined && <RingMark kind={TONE_RING[figure.ring]} />}
+                  <span className="min-w-0">{figure.label}</span>
+                </dt>
+                <dd className="min-w-0 tabular-nums md:self-end">
+                  <span
+                    className={`block break-words text-xl font-bold tracking-tight md:text-[32px] md:leading-none ${TONE_TEXT[figure.tone ?? 'neutral']}`}
+                    data-tone={figure.tone ?? 'neutral'}
+                  >
+                    {figure.value}
+                  </span>
+                  {figure.hint !== undefined && <span className="block text-xs text-gray-600">{figure.hint}</span>}
+                </dd>
+              </div>
+            ),
+          )}
         </dl>
       )}
       {props.children}
@@ -119,6 +147,8 @@ export interface OverviewListProps<T> {
   readonly label: string;
   readonly limit?: number;
   readonly rowAttributes?: (item: T) => RowAttributes;
+  /** False: no frame of its own, for rows inside a card (the design's card table with a head of columns). */
+  readonly framed?: boolean;
   /** The test id of the list; its items are `<testId>.item`. */
   readonly testId?: string;
 }
@@ -130,7 +160,11 @@ export function OverviewList<T>(props: OverviewListProps<T>) {
   return (
     <ul
       aria-label={label}
-      className="flex min-w-0 flex-col divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white"
+      className={
+        props.framed === false
+          ? 'flex min-w-0 flex-col divide-y divide-gray-200'
+          : 'flex min-w-0 flex-col divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white'
+      }
       data-calm-list=""
       data-testid={testId}
     >
@@ -139,7 +173,7 @@ export function OverviewList<T>(props: OverviewListProps<T>) {
         return (
           <li
             key={getKey(item)}
-            className={`min-h-11 min-w-0 px-3 py-2 ${className}`}
+            className={`min-h-11 min-w-0 px-4 py-2 ${className}`}
             data-calm-item=""
             data-testid={`${testId}.item`}
             {...data}

@@ -6,8 +6,10 @@ request may need, so each one is bounded like a request's (ADR-1191 section 3). 
 requests outside the window (E-66 keeps them; the candidates' read must not walk them) and `ENDED_NEW` closed within
 it, both numbered below the `OPEN` open ones, and `PER_PULL` recorded intents of `HEADS` heads for each open pull
 request. The plans of the two candidate reads must use the partial indexes `core_pull_open_number` and
-`core_pull_ended`. Measured: both
-candidate statements, the view, what was recorded and the insert of a pass's intents - every call, never an average.
+`core_pull_ended`, and `CHANGES` changes of each open pull request in the reader's feed, whose reopened and draft rows
+the view's open cycle and the shown transition read through `core_pull_change_cycle`. Measured: both candidate
+statements, the view, what was recorded, the shown transition and the insert of a pass's intents - every call, never
+an average.
 """
 
 from __future__ import annotations
@@ -24,8 +26,11 @@ import pytest
 from agent_hub.crypto.ids import uuid7
 from agent_hub.prflow import store
 from agent_hub.prflow.plan import Intent, intent_key
-from tests.platform.hub.conftest import FixedClock
+from tests.platform.hub.conftest import FixedClock, HubDatabase
+from tests.platform.hub.quiet import quiet
 
+SEEDED = ("hub.core_repo", "hub.core_pull", "hub.core_pull_facts", "hub.core_pull_intent")
+"""The tables `_seed` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
 BOUND = 0.100
 CALLS = 20
 OPEN = 3_000
@@ -37,6 +42,9 @@ CLOSED = ENDED_OLD + ENDED_NEW
 """The closed pull requests take the numbers below the open ones, as a repository's history does: a read of the open
 candidates in the order of the unique key would step through all of them first."""
 ORG = UUID("01930000-0000-7000-8000-000000000002")
+SEEDED = ("hub.core_repo", "hub.core_pull", "hub.core_pull_facts", "hub.core_pull_intent", "hub.core_pull_change")
+CHANGES = 100
+"""The changes of each open pull request in the reader's feed (`hub.core_pull_change`), every 20th a reopen."""
 
 
 def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
@@ -83,7 +91,20 @@ def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
         " generate_series(1, %s::integer) AS k",
         (ORG, repo, now, CLOSED + 1, CLOSED + OPEN, HEADS, PER_PULL // HEADS),
     )
-    owner.execute("ANALYZE hub.core_pull, hub.core_pull_facts, hub.core_pull_intent, hub.core_repo")
+    # the change feed of each open pull request: mostly CI and comment changes, every 20th a reopen, the next a draft
+    owner.execute(
+        "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, to_value, cause)"
+        " SELECT gen_random_uuid(), %s, %s, n, %s::timestamptz - (k * interval '1 minute'),"
+        " CASE WHEN k %% 20 = 0 THEN 'reopened' WHEN k %% 20 = 1 THEN 'draft' WHEN k %% 2 = 0 THEN 'ci'"
+        "   ELSE 'comment' END,"
+        " CASE WHEN k %% 20 = 0 THEN 'open' WHEN k %% 40 = 1 THEN 'true' WHEN k %% 20 = 1 THEN 'false' ELSE 'x' END,"
+        " 'reconcile'"
+        " FROM generate_series(%s::integer, %s::integer) AS n, generate_series(1, %s::integer) AS k",
+        (ORG, repo, now, CLOSED + 1, CLOSED + OPEN, CHANGES),
+    )
+    owner.execute(
+        "ANALYZE hub.core_pull, hub.core_pull_facts, hub.core_pull_intent, hub.core_repo, hub.core_pull_change"
+    )
     return repo
 
 
@@ -98,9 +119,10 @@ def _each_call(label: str, call: Callable[[], object]) -> None:
 
 @pytest.mark.timing
 def test_every_statement_of_the_shadow_job_stays_within_100_ms(
-    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
 ) -> None:
     repo = _seed(owner, clock)
+    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     now = clock()
     opened, ended = store.candidates(writer, 200, now)
     assert (len(opened), len(ended)) == (200, ENDED_NEW)
@@ -115,14 +137,23 @@ def test_every_statement_of_the_shadow_job_stays_within_100_ms(
     pull = store.read_pull(writer, repo, middle)
     assert pull is not None
     assert pull.view.previous_head is not None
+    assert pull.view.cycle == CHANGES // 20
+    pull_plan = " ".join(str(row[0]) for row in writer.execute("EXPLAIN " + store._PULL, (repo, middle)).fetchall())
+    assert "core_pull_change_cycle" in pull_plan
     _each_call("read_pull", lambda: store.read_pull(writer, repo, middle))
     _each_call("read_done", lambda: store.read_done(writer, pull))
+    # the shown transition: no draft change after the instant, so the read walks every draft change of the pull request
+    shown = (repo, middle, now - timedelta(days=30), "never")
+    assert writer.execute(store._SHOWN, shown).fetchone() == (False,)
+    shown_plan = " ".join(str(row[0]) for row in writer.execute("EXPLAIN " + store._SHOWN, shown).fetchall())
+    assert "core_pull_change_cycle" in shown_plan
+    _each_call("shown", lambda: writer.execute(store._SHOWN, shown).fetchone())
     counter = iter(range(10_000))
 
     def record() -> None:
         attempt = str(next(counter))
         key = intent_key(pull.view.repo, middle, pull.view.head_sha, "status", attempt)
         with writer.transaction():
-            store.record(writer, pull, [Intent("status", key, pull.view.head_sha, {"description": attempt})], now)
+            store.record_new(writer, pull, [Intent("status", key, pull.view.head_sha, {"description": attempt})], now)
 
     _each_call("record", record)

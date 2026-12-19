@@ -32,7 +32,9 @@
   "column.workgroup": "Workgroup",
   "column.status": "Status",
   "column.owner": "Owner",
+  "column.person": "Person",
   "column.activity": "Letzte Aktivität",
+  "column.since": "Seit",
   "board.waiting": "Braucht eine Entscheidung",
   "board.working": "Läuft",
   "board.no_agent": "Kein Agent",
@@ -94,5 +96,17 @@
   "wg.all": "Alle Tasks von {name}",
   "wg.links": "Seiten der Workgroup",
   "wg.pulls": "Pull Requests",
-  "wg.whiteboard": "Whiteboard"
+  "wg.whiteboard": "Whiteboard",
+  "column.figure": "Verbrauch",
+  "preview.agent": "Agent",
+  "preview.created": "Erstellt",
+  "preview.pull": "Pull Request",
+  "preview.pulls": "{count} verknüpft, {open} offen",
+  "preview.repo": "Repository",
+  "preview.org": "Organisation",
+  "preview.none": "Keine",
+  "filter.card": "Tasks filtern",
+  "filter.mine": "Nur meine Tasks",
+  "filter.reset": "Zurücksetzen",
+  "filter.more": "Weitere Filter und Zahlen"
 }

@@ -12,6 +12,7 @@ export const SETTINGS_PAGES = {
   account: '/settings',
   preferences: '/settings/preferences',
   connections: '/settings/connections',
+  vault: '/settings/connections/vault',
   manage: '/subscriptions/manage',
   access: '/subscriptions/access',
   skills: '/o/:org/skills',
@@ -25,9 +26,10 @@ export const isSettingsPage = (value: unknown): value is SettingsPage =>
 
 /** The heading of each page (first-load texts). */
 export const PAGE_TITLES: Readonly<Record<SettingsPage, string>> = {
-  account: 'shell.page.account',
+  account: 'shell.page.account-title',
   preferences: 'shell.page.preferences',
   connections: 'shell.page.connections',
+  vault: 'shell.page.vault-title',
   manage: 'shell.page.manage',
   access: 'shell.page.access',
   skills: 'settings.skills.title',

@@ -11,7 +11,7 @@ import type { Invite, OrgState, Principal } from '../../src/core/log/state';
 import type { InviteRow } from '../../src/core/org/invites';
 import { EMPTY_DIRECTORY } from '../../src/core/tasks/directory';
 import { I18nProvider } from '../../src/ui/i18n';
-import { InviteSection } from '../../src/ui/screens/members/InviteSection';
+import { InviteStatuses } from '../../src/ui/screens/members/InviteSection';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { FakeClient } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
@@ -83,8 +83,9 @@ describe('the shared invitation-status fixture in the browser', () => {
     render(
       <AppEnvProvider value={{ app: appStandIn(app), credentials: {} as never, origin: 'https://hub.example' }}>
         <I18nProvider value={createI18n('en')}>
-          <InviteSection
+          <InviteStatuses
             org={ORG_ID}
+            version={0}
             state={logOf(ANSWER.invites as never)}
             directory={{
               ...EMPTY_DIRECTORY,
@@ -102,13 +103,17 @@ describe('the shared invitation-status fixture in the browser', () => {
         </I18nProvider>
       </AppEnvProvider>,
     );
-    const items = () => [...screen.getByTestId('members.invites.rows').querySelectorAll<HTMLElement>(':scope > li')];
+    const items = () => [
+      ...(screen.queryByTestId('members.invites.rows')?.querySelectorAll<HTMLElement>('tbody > tr[data-status]') ?? []),
+    ];
     await waitFor(() => expect(items()).toHaveLength(SHOWN.length));
     const rows = items();
     expect(rows.map((row) => row.dataset.status)).toEqual(SHOWN.map(([, status]) => status));
     const text = (row: HTMLElement) => within(row).getByTestId('members.invites.status').textContent;
     // the member the hub names as having joined (`accepted_by`) is shown by name
     expect(text(rows[3]!)).toContain('Sam');
-    expect(text(rows[4]!)).toBe('Accepted – Cleo is a member');
+    // an accepted one as the prototype words it: the member in the title, the status one word
+    expect(text(rows[4]!)).toBe('Accepted');
+    expect(within(rows[4]!).getByTestId('members.invites.for')).toHaveTextContent('Invitation for Cleo');
   });
 });

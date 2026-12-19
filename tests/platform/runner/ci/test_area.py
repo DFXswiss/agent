@@ -39,7 +39,7 @@ from agent_runner.ci.area import (
     schedule_of,
     spec_of,
 )
-from agent_runner.ci.build import IMAGE_PATH
+from agent_runner.ci.build import IMAGE_PATH, external_command
 from agent_runner.ci.build import command as build_command
 from agent_runner.ci.controller import target_of
 from agent_runner.ci.link import LinkRefused
@@ -1990,6 +1990,19 @@ def test_a_central_build_runs_from_the_head_file_and_leaves_the_image_for_the_up
     assert started["env"] == {}  # no credential and no repository: the platform's command only
     assert "runner.ci central_build_started" in log
     assert f"task_id={FIXED_TASK}" in log
+
+
+def test_a_central_build_of_an_external_rule_runs_the_external_command(
+    world: World, spool: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hub's order of an external image rule (`kind` `external`) runs that rule's fixed command, never the root
+    `Dockerfile`'s (ADR-538 section 4c, amendment of #1632)."""
+
+    world.scripts[external_command(SHA)] = (b"#1 DONE\n", "exited", 0)
+    world.built = BUILT
+    built, _log, _metered = _central(world, spool, central_order(kind="external"), monkeypatch)
+    assert built.outcome == "built"
+    assert world.started[-1]["command"] == external_command(SHA)
 
 
 def test_a_central_build_vm_belongs_to_the_fixed_task_and_its_session(

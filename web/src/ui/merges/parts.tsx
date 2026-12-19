@@ -102,8 +102,9 @@ export function PersonPicker({
     [candidates, t, directory, group, value, onChange, testId],
   );
   return (
+    // a field of the DFX Work design's form (`CARD_FORM`): at most 560 px, its legend the quiet label above it
     <fieldset
-      className="flex flex-col gap-1 text-sm"
+      className="flex min-w-0 max-w-[560px] flex-col gap-1"
       data-testid={testId}
       onKeyDown={(event) => {
         if (event.key === 'Enter' && event.target instanceof HTMLInputElement && event.target.type === 'search') {
@@ -111,7 +112,7 @@ export function PersonPicker({
         }
       }}
     >
-      <legend>{legend}</legend>
+      <legend className="text-xs text-gray-600">{legend}</legend>
       <Picker items={choices} getKey={choiceKey} text={choiceText} Row={PersonRow} testId={testId} label={search} />
     </fieldset>
   );

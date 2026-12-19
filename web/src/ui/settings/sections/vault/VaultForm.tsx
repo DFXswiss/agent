@@ -28,7 +28,7 @@ import { useReason } from '../github/reason';
 
 /** Single-line fields typed in a password field. */
 const SECRET = new Set(['password', 'key', 'imap_password', 'seed']);
-const INPUT = 'min-h-11 rounded border border-gray-400 px-3';
+const INPUT = 'min-h-11 rounded-[10px] border border-gray-300 bg-white px-4 text-sm';
 
 /** The expiry of a date field: the end of that day (UTC), or null. */
 export const expiryOfDate = (date: string): string | null => expiryOf(date === '' ? null : `${date}T23:59:59.000Z`);
@@ -105,8 +105,10 @@ export function VaultForm({
       spellCheck: false,
     };
     return (
-      <div key={id} className="flex flex-col gap-1">
-        <label htmlFor={control.id}>{mandatory && item === null ? t('vault-view.required', { label }) : label}</label>
+      <div key={id} className={`flex min-w-0 flex-col gap-1 ${MULTILINE.has(id) ? 'md:col-span-2' : ''}`}>
+        <label htmlFor={control.id} className="text-xs text-gray-500">
+          {mandatory && item === null ? t('vault-view.required', { label }) : label}
+        </label>
         {MULTILINE.has(id) ? (
           <textarea {...control} className={`${INPUT} min-h-24 py-2 font-mono text-sm`} />
         ) : (
@@ -117,15 +119,16 @@ export function VaultForm({
   };
   return (
     <form
-      className="flex flex-col gap-2 rounded border border-gray-200 p-3"
+      // the design's compact form: two fields side by side from `md`, the labels small above them
+      className={`grid min-w-0 grid-cols-1 gap-x-4 gap-y-2 md:grid-cols-2 ${item === null ? '' : 'rounded-lg border border-gray-200 p-4'}`}
       onSubmit={(event) => void save(event)}
       aria-label={t(item === null ? 'vault-view.form.add' : 'vault-view.form.change')}
       data-testid="vault.form"
     >
       {item === null && (
         <>
-          <label className="flex flex-col gap-1">
-            <span>{t('vault-view.form.kind')}</span>
+          <label className="flex min-w-0 flex-col gap-1">
+            <span className="text-xs text-gray-500">{t('vault-view.form.kind')}</span>
             <select
               className={INPUT}
               value={kind}
@@ -139,8 +142,8 @@ export function VaultForm({
               ))}
             </select>
           </label>
-          <label className="flex flex-col gap-1">
-            <span>{t('vault-view.form.name')}</span>
+          <label className="flex min-w-0 flex-col gap-1">
+            <span className="text-xs text-gray-500">{t('vault-view.form.name')}</span>
             <input
               className={INPUT}
               value={name}
@@ -148,8 +151,8 @@ export function VaultForm({
               data-testid="vault.form.name"
             />
           </label>
-          <label className="flex flex-col gap-1">
-            <span>{t('vault-view.form.purpose')}</span>
+          <label className="flex min-w-0 flex-col gap-1">
+            <span className="text-xs text-gray-500">{t('vault-view.form.purpose')}</span>
             <input
               className={INPUT}
               value={purpose}
@@ -157,8 +160,8 @@ export function VaultForm({
               data-testid="vault.form.purpose"
             />
           </label>
-          <label className="flex flex-col gap-1">
-            <span>{t('vault-view.form.tags')}</span>
+          <label className="flex min-w-0 flex-col gap-1">
+            <span className="text-xs text-gray-500">{t('vault-view.form.tags')}</span>
             <input
               className={INPUT}
               value={tags}
@@ -168,8 +171,8 @@ export function VaultForm({
           </label>
         </>
       )}
-      <label className="flex flex-col gap-1">
-        <span>{t('vault-view.form.expires')}</span>
+      <label className="flex min-w-0 flex-col gap-1">
+        <span className="text-xs text-gray-500">{t('vault-view.form.expires')}</span>
         <input
           type="date"
           className={INPUT}
@@ -184,17 +187,17 @@ export function VaultForm({
           </span>
         )}
       </label>
-      <fieldset className="flex flex-col gap-2">
-        <legend className="font-medium">{t('vault-view.form.fields')}</legend>
+      <fieldset className="grid min-w-0 grid-cols-1 gap-x-4 gap-y-2 md:col-span-2 md:grid-cols-2">
+        <legend className="mb-2 text-sm font-semibold text-gray-900">{t('vault-view.form.fields')}</legend>
         {item !== null && (
-          <p id="vault-form-keep" className="text-sm text-gray-600">
+          <p id="vault-form-keep" className="text-sm text-gray-600 md:col-span-2">
             {t('vault-view.form.keep')}
           </p>
         )}
         {required.map((id) => field(id, true))}
         {optional.map((id) => field(id, false))}
       </fieldset>
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap gap-2 md:col-span-2">
         <button
           type="submit"
           className={PRIMARY}
@@ -208,7 +211,7 @@ export function VaultForm({
         </button>
       </div>
       {state.kind === 'error' && (
-        <p role="alert" data-testid="vault.form.failed" data-code={state.code}>
+        <p role="alert" className="md:col-span-2" data-testid="vault.form.failed" data-code={state.code}>
           {t('vault-view.save-failed', { reason: reason(state.code) })}
         </p>
       )}

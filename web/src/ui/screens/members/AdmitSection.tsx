@@ -1,11 +1,11 @@
-// "Add an existing account" (06-web.md section 7.1, ADR-060): the admin types the account code the person sees in its
-// settings, or picks one of the accounts registered through the admin's own platform invitations; chooses the role and
-// the workgroups (the default workgroup is always write), enters the person's name and admits with one button. The
-// name is the provisional name every member sees until the person's own one is written (ADR-073, `member.name`); an
-// open invitation the same account registered with is closed right after. The person does nothing; it finds the
-// organization the next time it opens the app. The identity shown before the button is the proven one (checked
-// against the platform log in `core/org/admit.ts`), never the hub's word. The invited accounts (up to the hub's cap)
-// are a searchable picker that renders a bounded number of them (`lists/Picker.tsx`).
+// "Add existing account" of the member dialog (06-web.md section 7.1, ADR-060): the admin types the account code the
+// person sees in its settings, or picks one of the accounts registered through the admin's own platform invitations;
+// chooses the role and the workgroups (the default workgroup is always write), enters the person's name and admits
+// with one button. The name is the provisional name every member sees until the person's own one is written (ADR-073,
+// `member.name`); an open invitation the same account registered with is closed right after. The person does nothing;
+// it finds the organization the next time it opens the app. The identity shown before the button is the proven one
+// (checked against the platform log in `core/org/admit.ts`), never the hub's word. The invited accounts (up to the
+// hub's cap) are a searchable picker that renders a bounded number of them (`lists/Picker.tsx`).
 import '../../../core/i18n/lazy/members';
 import { useEffect, useId, useState } from 'react';
 import { formatAccountCode } from '../../../core/crypto/identity';
@@ -16,15 +16,17 @@ import { closeSettledInvites, giveName } from '../../../core/org/names';
 import { displayName } from '../../../core/account/genesis';
 import type { OrgState } from '../../../core/log/state';
 import type { Directory } from '../../../core/tasks/directory';
+import { Info, InfoField } from '../../calm/Info';
 import { useI18n } from '../../i18n';
 import { Picker } from '../../lists/Picker';
 import type { RowProps } from '../../lists/WindowedList';
+import { DialogActions } from '../../responsive/Sheet';
 import { useAppEnv } from '../../shell/context';
-import { BUTTON, PRIMARY } from './ActionDialog';
+import { BUTTON, FIELD, LABEL, PRIMARY } from './ActionDialog';
 import '../../../core/i18n/lazy/names';
 
 /** An admitted account with its name and whether the name could be saved (else it can be entered at the entry). */
-interface Admitted {
+export interface Admitted {
   readonly identity: ProvenIdentity;
   readonly name: string;
   readonly named: boolean;
@@ -43,7 +45,7 @@ function InviteeRow({ item }: RowProps<Pick>) {
   return (
     <button
       type="button"
-      className={`${BUTTON} self-start font-mono`}
+      className={`${BUTTON} self-start font-mono text-sm`}
       onClick={() => item.pick(item.identity)}
       data-testid="members.admit.invitee"
     >
@@ -60,7 +62,8 @@ interface AdmitFormProps {
   readonly onCancel: () => void;
 }
 
-function AdmitForm({ org, state, directory, onDone, onCancel }: AdmitFormProps) {
+/** The form of "Add existing account" in the member dialog: find the account, then its fields, Cancel and "Add". */
+export function AdmitForm({ org, state, directory, onDone, onCancel }: AdmitFormProps) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
   const ids = { code: useId(), role: useId(), name: useId() };
@@ -119,21 +122,19 @@ function AdmitForm({ org, state, directory, onDone, onCancel }: AdmitFormProps) 
     setWgs(next);
   };
   return (
-    <section className="flex flex-col gap-3 rounded border border-gray-200 p-4" data-testid="members.admit.form">
-      <h2 className="font-semibold">{t('members.admit.title')}</h2>
-      <p className="text-sm text-gray-700">{t('members.admit.hint')}</p>
+    <div className="flex min-w-0 flex-col gap-4" data-testid="members.admit.form">
       <form
-        className="flex flex-wrap items-end gap-2"
+        className="flex min-w-0 flex-wrap items-end gap-2"
         onSubmit={(event) => {
           event.preventDefault();
           void look();
         }}
       >
-        <label htmlFor={ids.code} className="flex flex-col gap-1 font-medium">
+        <label htmlFor={ids.code} className={`${LABEL} min-w-0 flex-1 basis-60`}>
           {t('members.admit.code')}
           <input
             id={ids.code}
-            className="min-h-11 rounded border border-gray-300 px-2 font-mono uppercase"
+            className={`${FIELD} font-mono uppercase`}
             value={text}
             autoComplete="off"
             spellCheck={false}
@@ -145,10 +146,15 @@ function AdmitForm({ org, state, directory, onDone, onCancel }: AdmitFormProps) 
         <button type="submit" className={BUTTON} disabled={busy || text.trim() === ''} data-testid="members.admit.find">
           {t('members.admit.find')}
         </button>
+        <span className="flex h-11 shrink-0 items-center">
+          <Info topic={t('members.add.mode.admit')} testId="members.admit.info">
+            {t('members.admit.hint')}
+          </Info>
+        </span>
       </form>
       {invitees.length > 0 && (
-        <fieldset className="flex flex-col gap-1" data-testid="members.admit.invitees">
-          <legend className="font-medium">{t('members.admit.invitees')}</legend>
+        <fieldset className="flex min-w-0 flex-col gap-1" data-testid="members.admit.invitees">
+          <legend className="text-sm font-medium">{t('members.admit.invitees')}</legend>
           <Picker
             items={picks}
             getKey={pickKey}
@@ -160,63 +166,78 @@ function AdmitForm({ org, state, directory, onDone, onCancel }: AdmitFormProps) 
         </fieldset>
       )}
       {found !== null && (
-        <p className="font-mono" data-testid="members.admit.found">
+        <p className="font-mono text-xs text-gray-600" data-testid="members.admit.found">
           {t('members.admit.found', { code: formatAccountCode(found.accountCode) })}
         </p>
       )}
-      <label htmlFor={ids.name} className="flex flex-col gap-1 font-medium">
-        {t('names.give.label')}
-        <input
-          id={ids.name}
-          className="min-h-11 rounded border border-gray-300 px-2"
-          value={name}
-          maxLength={200}
-          autoComplete="off"
-          onChange={(event) => setName(event.target.value)}
-          data-testid="members.admit.name"
-        />
-      </label>
-      <p className="text-sm text-gray-700">{t('members.admit.name-hint')}</p>
-      <label htmlFor={ids.role} className="font-medium">
-        {t('members.invite.role')}
-      </label>
-      <select
-        id={ids.role}
-        className="min-h-11 rounded border border-gray-300 px-2"
-        value={role}
-        onChange={(event) => setRole(event.target.value as Role)}
-        data-testid="members.admit.role"
+      <InfoField
+        info={
+          <Info topic={t('names.give.label')} testId="members.admit.name.info">
+            {t('members.admit.name-hint')}
+          </Info>
+        }
       >
-        <option value="member">{t('members.role.member')}</option>
-        <option value="admin">{t('members.role.admin')}</option>
-      </select>
-      <fieldset className="flex flex-col gap-2">
-        <legend className="font-medium">{t('members.invite.workgroups')}</legend>
-        <p className="text-sm text-gray-700">
-          {t('members.invite.default', { name: directory.workgroups.get(state.defaultWg) ?? t('members.wg.unnamed') })}
-        </p>
-        {choices.map((wg) => (
-          <label key={wg} className="flex items-center justify-between gap-2">
-            <span>{directory.workgroups.get(wg) ?? t('members.wg.unnamed')}</span>
-            <select
-              className="min-h-11 rounded border border-gray-300 px-2"
-              value={wgs[wg] ?? ''}
-              onChange={(event) => choose(wg, event.target.value)}
-              data-testid={`members.admit.wg.${wg}`}
-            >
-              <option value="">{t('members.access.none')}</option>
-              <option value="read">{t('members.access.read')}</option>
-              <option value="write">{t('members.access.write')}</option>
-            </select>
-          </label>
-        ))}
-      </fieldset>
+        <label htmlFor={ids.name} className={LABEL}>
+          {t('names.give.label')}
+          <input
+            id={ids.name}
+            className={FIELD}
+            value={name}
+            maxLength={200}
+            autoComplete="off"
+            onChange={(event) => setName(event.target.value)}
+            data-testid="members.admit.name"
+          />
+        </label>
+      </InfoField>
+      {/* the default workgroup has no choice of access (always write): its (i) beside the role says so */}
+      <InfoField
+        info={
+          <Info topic={t('members.invite.role')} testId="members.admit.default.info">
+            {t('members.invite.default', {
+              name: directory.workgroups.get(state.defaultWg) ?? t('members.wg.unnamed'),
+            })}
+          </Info>
+        }
+      >
+        <label htmlFor={ids.role} className={LABEL}>
+          {t('members.invite.role')}
+          <select
+            id={ids.role}
+            className={FIELD}
+            value={role}
+            onChange={(event) => setRole(event.target.value as Role)}
+            data-testid="members.admit.role"
+          >
+            <option value="member">{t('members.role.member')}</option>
+            <option value="admin">{t('members.role.admin')}</option>
+          </select>
+        </label>
+      </InfoField>
+      {choices.map((wg) => (
+        <label key={wg} className={LABEL}>
+          {directory.workgroups.get(wg) ?? t('members.wg.unnamed')}
+          <select
+            className={FIELD}
+            value={wgs[wg] ?? ''}
+            onChange={(event) => choose(wg, event.target.value)}
+            data-testid={`members.admit.wg.${wg}`}
+          >
+            <option value="">{t('members.access.none')}</option>
+            <option value="read">{t('members.access.read')}</option>
+            <option value="write">{t('members.access.write')}</option>
+          </select>
+        </label>
+      ))}
       {code !== null && (
-        <p role="alert" className="text-red-800" data-testid="members.admit.error" data-code={code}>
+        <p role="alert" className="text-sm text-red-800" data-testid="members.admit.error" data-code={code}>
           {code === 'already_member' ? t('members.admit.already') : error(code).title}
         </p>
       )}
-      <div className="flex flex-wrap gap-3">
+      <DialogActions>
+        <button type="button" className={BUTTON} onClick={onCancel} data-testid="members.admit.cancel">
+          {t('members.cancel')}
+        </button>
         <button
           type="button"
           className={PRIMARY}
@@ -226,60 +247,7 @@ function AdmitForm({ org, state, directory, onDone, onCancel }: AdmitFormProps) 
         >
           {t('members.admit.submit')}
         </button>
-        <button type="button" className={BUTTON} onClick={onCancel} data-testid="members.admit.cancel">
-          {t('members.cancel')}
-        </button>
-      </div>
-    </section>
-  );
-}
-
-/** The admin's area to admit existing accounts. */
-export function AdmitSection({
-  org,
-  state,
-  directory,
-}: {
-  readonly org: string;
-  readonly state: OrgState;
-  readonly directory: Directory;
-}) {
-  const { t } = useI18n();
-  const [open, setOpen] = useState(false);
-  const [admitted, setAdmitted] = useState<Admitted | null>(null);
-  return (
-    <div className="flex flex-col gap-3">
-      {admitted !== null && (
-        <p role="status" className="rounded bg-green-50 p-3 text-green-900" data-testid="members.admit.done">
-          {t('members.admit.done', { name: admitted.name, code: formatAccountCode(admitted.identity.accountCode) })}
-          {!admitted.named && ` ${t('members.admit.unnamed')}`}
-        </p>
-      )}
-      {!open && (
-        <button
-          type="button"
-          className={`${PRIMARY} self-start`}
-          onClick={() => {
-            setAdmitted(null);
-            setOpen(true);
-          }}
-          data-testid="members.admit.open"
-        >
-          {t('members.admit.open')}
-        </button>
-      )}
-      {open && (
-        <AdmitForm
-          org={org}
-          state={state}
-          directory={directory}
-          onDone={(subject) => {
-            setAdmitted(subject);
-            setOpen(false);
-          }}
-          onCancel={() => setOpen(false)}
-        />
-      )}
+      </DialogActions>
     </div>
   );
 }

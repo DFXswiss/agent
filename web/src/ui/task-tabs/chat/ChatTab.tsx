@@ -1,7 +1,7 @@
-// Tab "Chat" of a task (06-web.md section 5.2): the usage slot, the timeline (task events by time, system rows,
-// countdowns), the queue of waiting instructions (ADR-083, `PromptQueue.tsx`) and – for writers – the composer with the
-// session controls; readers see "You have read access" and no controls (section 1: controls the rights do not allow
-// are not rendered). A main session that failed for want of model access shows the card that starts the connection
+// Tab "Chat" of a task (06-web.md section 5.2), in the order of the DFX Work design's conversation card: the usage slot,
+// for writers the composer with the session controls on top (readers see "You have read access" and no controls;
+// section 1: controls the rights do not allow are not rendered), the queue of waiting instructions (ADR-083,
+// `PromptQueue.tsx`), then the timeline (task events by time, system rows, countdowns) with the newest item first. A main session that failed for want of model access shows the card that starts the connection
 // (`ModelAccessCard`, ADR-079).
 import { useMemo } from 'react';
 import { loadChat } from '../../../core/chat/actions';
@@ -34,7 +34,12 @@ function ChatView({ task }: { readonly task: TaskRow }) {
   const { state, userId } = useOrgView(task.org_id);
   const writer = state !== null && userId !== null && state.canWriteWg(userId, task.wg_id);
   return (
-    <section className="flex flex-col gap-4" aria-label={t('task.chat.label')} data-testid="chat">
+    // the design's conversation card: the timeline and the composer on one surface
+    <section
+      className="flex min-w-0 flex-col gap-4 rounded-xl border border-gray-200 bg-white p-4"
+      aria-label={t('task.chat.label')}
+      data-testid="chat"
+    >
       <UsageSlot orgId={task.org_id} taskId={task.task_id} />
       {load?.status === 'error' && (
         <p className="text-sm text-red-800" role="alert" data-testid="chat.error" data-code={load.code}>
@@ -49,21 +54,26 @@ function ChatView({ task }: { readonly task: TaskRow }) {
           </button>
         </p>
       )}
-      <Timeline
-        listId="task.chat"
-        items={items}
-        paging={paging}
-        empty={t(load?.status === 'loading' ? 'task.chat.loading' : 'task.chat.empty')}
-      />
-      <ModelAccessCard task={task} main={main} userId={userId} />
-      <PromptQueue task={task} writer={writer} prompts={promptCount(items)} />
+      {/* the design's order: the composer on top, then what waits for it, then the conversation, newest first */}
       {writer ? (
         <ChatComposer task={task} main={main} />
       ) : (
-        <p className="rounded bg-gray-100 p-3 text-sm" data-testid="chat.read-only">
+        // a quiet line, no box (the prototype's `tp-quiet`)
+        <p className="text-xs text-gray-500" data-testid="chat.read-only">
           {t('task.chat.read-only')}
         </p>
       )}
+      <PromptQueue task={task} writer={writer} prompts={promptCount(items)} />
+      <ModelAccessCard task={task} main={main} userId={userId} />
+      <div className="border-t border-gray-200 pt-4">
+        <Timeline
+          listId="task.chat"
+          items={items}
+          paging={paging}
+          newestFirst
+          empty={t(load?.status === 'loading' ? 'task.chat.loading' : 'task.chat.empty')}
+        />
+      </div>
     </section>
   );
 }

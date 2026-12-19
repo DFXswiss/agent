@@ -1,0 +1,204 @@
+// U-WEB-calm-info (ADR-796 C6, REVIEW.md "Calm pages": nothing a page had is removed): the explanation that stood as a
+// sentence under a heading, field or control stays reachable behind the (i) beside it (`calm/Info.tsx`). The (i) is
+// a named button that opens the explanation in a sheet and closes it again; inside a dialog, Escape closes only the
+// explanation. Every restored text is wired to the (i) of its place and opens there, in English and German.
+import '../../../src/core/i18n/lazy/combination';
+import '../../../src/core/i18n/lazy/costs';
+import '../../../src/core/i18n/lazy/devices';
+import '../../../src/core/i18n/lazy/handling';
+import '../../../src/core/i18n/lazy/identities';
+import '../../../src/core/i18n/lazy/members';
+import '../../../src/core/i18n/lazy/merge';
+import '../../../src/core/i18n/lazy/milestone';
+import '../../../src/core/i18n/lazy/model';
+import '../../../src/core/i18n/lazy/monitoring';
+import '../../../src/core/i18n/lazy/monitors';
+import '../../../src/core/i18n/lazy/platform-fleet';
+import '../../../src/core/i18n/lazy/profiles';
+import '../../../src/core/i18n/lazy/pulls';
+import '../../../src/core/i18n/lazy/repos';
+import '../../../src/core/i18n/lazy/subscriptions';
+import '../../../src/core/i18n/lazy/subusage';
+import '../../../src/core/i18n/lazy/support';
+import '../../../src/core/i18n/lazy/value';
+import '../../../src/core/i18n/lazy/wg-settings';
+import { cleanup, fireEvent, screen } from '@testing-library/react';
+import { useState } from 'react';
+import { afterEach, describe, expect, it } from 'vitest';
+import { Card } from '../../../src/ui/calm/Card';
+import { Info, InfoField, InfoRow } from '../../../src/ui/calm/Info';
+import { PageHead } from '../../../src/ui/calm/Page';
+import { useI18n } from '../../../src/ui/i18n';
+import { Sheet } from '../../../src/ui/responsive/Sheet';
+import { readSource } from '../../helpers';
+import { mount } from './harness';
+
+afterEach(cleanup);
+
+/** Each restored text: the source that shows it, the test id of its (i) there and its catalog key. */
+const RESTORED: readonly (readonly [source: string, testId: string, key: string])[] = [
+  ['src/ui/screens/wg-settings/AutoMergeSection.tsx', 'wg-settings.auto-merge.info', 'wg-settings.auto-merge.intro'],
+  ['src/ui/screens/wg-settings/MacBookingSection.tsx', 'wg-settings.mac.info', 'wg-settings.mac.intro'],
+  ['src/ui/screens/wg-settings/MergeFields.tsx', 'wg-settings.merge.info', 'wg-settings.merge.hint'],
+  ['src/ui/screens/wg-settings/WgSettingsScreen.tsx', 'wg-settings.protected.info', 'wg-settings.protected.hint'],
+  ['src/ui/screens/wg-settings/WgSettingsScreen.tsx', 'wg-settings.repositories.info', 'wg-settings.repositories.hint'],
+  ['src/ui/screens/wg-settings/ProductionLogsSection.tsx', 'wg-settings.logs.info', 'wg-settings.logs.intro'],
+  ['src/ui/screens/wg-settings/ProfilesSection.tsx', 'wg-settings.profiles.info', 'profiles.hint'],
+  ['src/ui/screens/wg-settings/SupportSection.tsx', 'support.section.info', 'support.section.intro'],
+  ['src/ui/screens/wg-settings/AgentDefaultSection.tsx', 'wg-settings.agent-default.info', 'combination.wg.intro'],
+  ['src/ui/merges/MergeRequestSection.tsx', 'merge.confirm.release.info', 'merge.confirm.release.note'],
+  ['src/ui/merges/MergeRequestSection.tsx', 'merge.info', 'merge.intro'],
+  ['src/ui/merges/MergeRequestSection.tsx', 'merge.request.info', 'merge.progress.live'],
+  ['src/ui/merges/MergeGrantsSection.tsx', 'merge.grants.info', 'merge.grants.intro'],
+  ['src/ui/merges/MergeManagersSection.tsx', 'merge.managers.info', 'merge.managers.intro'],
+  ['src/ui/screens/devices/DevicesScreen.tsx', 'devices.retired.info', 'devices.retired.body'],
+  ['src/ui/task-tabs/details/TaskModel.tsx', 'task.model.info', 'model.task.next-turn'],
+  ['src/ui/task-tabs/details/TaskHandling.tsx', 'task.handling.info', 'handling.task.next'],
+  ['src/ui/screens/github-accounts/CompanyAccountsScreen.tsx', 'company-github.info', 'identities.company.intro'],
+  [
+    'src/ui/screens/github-accounts/CompanyAccountsScreen.tsx',
+    'company-github.register.info',
+    'identities.company.register.intro',
+  ],
+  ['src/ui/screens/members/AdmitSection.tsx', 'members.admit.info', 'members.admit.hint'],
+  ['src/ui/screens/members/AdmitSection.tsx', 'members.admit.name.info', 'members.admit.name-hint'],
+  ['src/ui/screens/members/AdmitSection.tsx', 'members.admit.default.info', 'members.invite.default'],
+  ['src/ui/screens/members/InviteSection.tsx', 'members.invite.default.info', 'members.invite.default'],
+  ['src/ui/screens/members/InviteSection.tsx', 'members.invite.message.info', 'members.invite.message.hint'],
+  ['src/ui/subscriptions/UrgencyHolds.tsx', 'subscriptions.urgency.info', 'subscriptions.urgency.held'],
+  ['src/ui/screens/subscriptions/SubscriptionsScreen.tsx', 'subscriptions.info', 'subscriptions.intro'],
+  ['src/ui/screens/platform-fleet/PlatformFleetScreen.tsx', 'platform-fleet.info', 'platform-fleet.intro'],
+  ['src/ui/screens/platform-fleet/PlatformFleetScreen.tsx', 'platform-fleet.info', 'platform-fleet.live'],
+  ['src/ui/screens/platform-fleet/PlatformFleetScreen.tsx', 'platform-fleet.info', 'platform-fleet.figure.vms.hint'],
+  ['src/ui/screens/repos/ReposScreen.tsx', 'repos.info', 'repos.intro'],
+  ['src/ui/screens/open-pulls/OpenPullsScreen.tsx', 'open-pulls.info', 'repos.open.intro'],
+  ['src/ui/screens/pull-overview/PullOverviewScreen.tsx', 'pull-overview.info', 'repos.setting.intro'],
+  ['src/ui/screens/costs/value/ValueScreen.tsx', 'value.info', 'value.intro'],
+  ['src/ui/screens/costs/value/ValueSubscriptionsScreen.tsx', 'value.subscriptions.info', 'value.subscriptions.intro'],
+  ['src/ui/subscriptions/UsageOverview.tsx', 'subusage.info', 'subusage.intro'],
+  ['src/ui/screens/costs/CostsScreen.tsx', 'costs.info', 'costs.intro'],
+  ['src/ui/screens/milestones/MilestonesScreen.tsx', 'milestones.info', 'milestone.intro'],
+  ['src/ui/screens/monitors/MonitorsScreen.tsx', 'monitors.info', 'monitors.intro'],
+  ['src/ui/screens/pulls/PullsScreen.tsx', 'pulls.info', 'pulls.intro'],
+  ['src/ui/screens/monitoring/UnassignedScreen.tsx', 'monitoring.unassigned.info', 'monitoring.unassigned.hint'],
+];
+
+/** The (i) with the text of `textKey` in the reader's locale, as a page shows it. */
+function Probe({ textKey }: { readonly textKey: string }) {
+  const { t } = useI18n();
+  return (
+    <Info topic="Topic" testId="probe">
+      {t(textKey, { name: 'Main', seconds: '15' })}
+    </Info>
+  );
+}
+
+describe('Info', () => {
+  it('is a named (i) that opens its explanation in a sheet, one paragraph per text, and closes it', () => {
+    mount(
+      <Info topic="Auto-merge" testId="probe">
+        {'First rule.'}
+        {'Second rule.'}
+      </Info>,
+    );
+    const button = screen.getByTestId('probe');
+    expect(button).toHaveAccessibleName('About “Auto-merge”');
+    expect(button).toHaveAttribute('aria-haspopup', 'dialog');
+    expect(screen.queryByTestId('probe.sheet')).toBeNull();
+    fireEvent.click(button);
+    expect(screen.getByRole('dialog', { name: 'Auto-merge' })).toBeInTheDocument();
+    const paragraphs = screen.getByTestId('probe.text').querySelectorAll('p');
+    expect([...paragraphs].map((item) => item.textContent)).toEqual(['First rule.', 'Second rule.']);
+    expect(screen.getByTestId('probe.close')).toHaveTextContent('Close');
+    fireEvent.click(screen.getByTestId('probe.close'));
+    expect(screen.queryByTestId('probe.sheet')).toBeNull();
+  });
+
+  it('is named in German', () => {
+    mount(
+      <Info topic="Auto-Merge" testId="probe">
+        {'Regel.'}
+      </Info>,
+      'de',
+    );
+    expect(screen.getByTestId('probe')).toHaveAccessibleName('Erklärung zu „Auto-Merge“');
+    fireEvent.click(screen.getByTestId('probe'));
+    expect(screen.getByTestId('probe.close')).toHaveTextContent('Schliessen');
+  });
+
+  it('inside a dialog closes only itself on Escape', () => {
+    function Dialog() {
+      const [open, setOpen] = useState(true);
+      return open ? (
+        <Sheet title="Outer" testId="outer" onClose={() => setOpen(false)}>
+          <Info topic="Field" testId="probe">
+            {'Rule.'}
+          </Info>
+        </Sheet>
+      ) : null;
+    }
+    mount(<Dialog />);
+    fireEvent.click(screen.getByTestId('probe'));
+    fireEvent.keyDown(screen.getByTestId('probe.sheet'), { key: 'Escape' });
+    expect(screen.queryByTestId('probe.sheet')).toBeNull();
+    expect(screen.getByTestId('outer')).toBeInTheDocument();
+  });
+
+  it('stands beside a heading, a field and the head of a page or card, outside their names', () => {
+    const info = (id: string) => (
+      <Info topic="Topic" testId={id}>
+        {'Rule.'}
+      </Info>
+    );
+    mount(
+      <>
+        <PageHead title="Page" info={info('page.info')} testId="page" />
+        <Card title="Card" info={info('card.info')} testId="card">
+          <InfoRow info={info('row.info')}>
+            <h3>Row</h3>
+          </InfoRow>
+          <InfoField info={info('field.info')}>
+            <label>
+              Field
+              <input />
+            </label>
+          </InfoField>
+        </Card>
+      </>,
+    );
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Page');
+    expect(screen.getByRole('heading', { level: 2 })).toHaveAccessibleName('Card');
+    expect(screen.getByRole('heading', { level: 3 })).toHaveAccessibleName('Row');
+    expect(screen.getByRole('textbox')).toHaveAccessibleName('Field');
+    for (const id of ['page.info', 'card.info', 'row.info', 'field.info'])
+      expect(screen.getByTestId(id)).toHaveAccessibleName('About “Topic”');
+  });
+
+  it('leaves a page head without an (i) as it was', () => {
+    mount(<PageHead title="Page" testId="page" />);
+    expect(screen.getByTestId('page.title').className).toContain('mr-auto');
+  });
+});
+
+describe('the restored explanations', () => {
+  it.each(RESTORED)('%s shows %s behind the (i) %s', (source, testId, key) => {
+    const text = readSource(source);
+    // the text is a child of the (i) of its place, not a sentence of the page
+    const at = text.indexOf(`testId="${testId}"`);
+    expect(at, `${testId} in ${source}`).toBeGreaterThan(-1);
+    const close = text.indexOf('</Info>', at);
+    expect(text.slice(at, close)).toContain(`t('${key}'`);
+  });
+
+  it.each(['en', 'de'] as const)('opens each text in %s', (locale) => {
+    for (const [, , key] of RESTORED) {
+      mount(<Probe textKey={key} />, locale);
+      fireEvent.click(screen.getByTestId('probe'));
+      const shown = screen.getByTestId('probe.text').textContent;
+      // the catalog's text, never its key
+      expect(shown, key).not.toContain(key);
+      expect(shown.length, key).toBeGreaterThan(20);
+      cleanup();
+    }
+  });
+});

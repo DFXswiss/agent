@@ -523,7 +523,11 @@ The hub measures it itself (`agent_hub.http.timing`); how an operator reads it i
 - **The watch of the served hub** (`agent_hub.http.loadwatch`), a thread of its own that writes on the same logger what no request line can show.
   - `hub.stall waited_ms= in_flight= oldest_ms= oldest="<method> <route>" stack="<module.function:line < ...>"` (WARNING): the event loop has not answered for longer than `AGENT_HUB_SLOW_REQUEST_MS`, repeated every 10 s while it lasts; `stack` names where the loop's thread is, code locations only.
   - `hub.stall_end ms=` (WARNING): the loop answered again after a stall.
-  - `hub.load reason=<reasons> in_flight= oldest_ms= oldest= threads_busy= threads_queued= threads= pool_size= pool_available= pool_waiting= pool_max= http_connections= loop_lag_ms= db_active= db_idle_in_transaction= db_lock_waits= db_oldest_transaction_ms=` (WARNING): every 10 s while the load is high.
+  - `hub.load reason=<reasons> in_flight= oldest_ms= oldest= threads_busy= threads_queued= threads= device_threads_busy= device_threads_queued=` and, in the same line,
+    `pool_size= pool_available= pool_waiting= pool_max= general_pool_size= general_pool_available= general_pool_waiting= general_pool_max=` and
+    `http_connections= loop_lag_ms= db_active= db_idle_in_transaction= db_lock_waits= db_oldest_transaction_ms=` (WARNING): every 10 s while the load is high.
+  - The worker threads have two lanes (`agent_hub.http.timing.TimedExecutor`): the work of the routes under `/v1/device/` runs on a device lane of its own, everything else on the general lane, so device calls never take the threads of a browser read; `threads_*` and `threads` count both lanes, `device_threads_*` the device lane alone.
+  - The connections follow the same lanes (`agent_hub.db.pool.HubPool`): `pool_*` is the device calls' pool of 10, `general_pool_*` the general pool of at most 10 (`GENERAL_POOL_MAX`) for every other borrower; a borrower waiting for either is `pool_waiting`.
   - The reasons are `pool_waiting`, `threads_queued`, `slow_request` (a request has waited longer than the bound) and `loop_lag` (the loop answered later than 100 ms).
   - The `db_*` fields count the hub database's sessions from `pg_stat_activity`, never a query text; `db=pool_exhausted` says that no connection was free to read them.
   - `hub.load reason=heartbeat ...` (INFO) without the `db_*` fields: at the start and every 5 minutes while the load is not high, so a gap in the log means the process wrote nothing.
@@ -1012,13 +1016,16 @@ At most once an hour, and only when it counted something, it sends
 
 The hub accepts at most 64 views and 8 KiB per report, clamps each view's values (`count` ≤ 100 000, `blocked_ms` ≤
 3 600 000, `max_bucket` ≤ 6), counts a view type it does not know (a newer client) as `other`, and adds the values to
-`hub.ui_health_daily` per UTC day, version and view type (`reports` counts the reports).
+`hub.ui_health_slot` per UTC day, version, view type and one of 8 slots (`reports` counts the reports; up to 8 reports
+at once take different slots and wait for no other report's commit, a report beyond them waits for the holders of the
+slot of its process; the read sums the slots and the rows the previous hub code kept in `hub.ui_health_daily`; hub
+migration `20261219013056_ui_health_slot`, ADR-1191).
 Nothing about the sender is
 stored (no user, org, device, address); only the version the hub serves (its own, the web client's `config.version`)
 is kept by name, every other version (a tab of an older build, an invented one) counts as `other`; a report adds its
 views with one atomic upsert, in the sorted order of the views, and waits for no lock of the day (ADR-1191); the rows
 are kept (rule [E-66](../KONZEPT.md#e-66): no job deletes
-them, and the trigger `ui_health_daily_kept` turns a delete of the previous hub code into nothing) and every org export
+them, and the triggers `ui_health_daily_kept` and `ui_health_slot_kept` turn a delete into nothing) and every org export
 carries them complete (hub-wide);
 the read below still covers at most 90 days; the anonymous rate limit (30/min per source: an IPv4 address or an IPv6 /64 network) applies.
 In the split form of a backup the hub-wide file carries them once.

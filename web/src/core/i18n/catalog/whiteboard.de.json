@@ -40,5 +40,7 @@
   "history.older": "{count} ältere Versionen – zeigen",
   "history.newer": "{count} neuere Versionen – zeigen",
   "history.newest": "Zur neuesten Version",
-  "diff.none": "Keine Zeile geändert."
+  "diff.none": "Keine Zeile geändert.",
+  "entries": "Einträge",
+  "item.actions": "Eintrag"
 }

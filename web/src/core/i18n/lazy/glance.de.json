@@ -103,5 +103,6 @@
   "reverted.label": "Die Änderung wurde zurückgenommen",
   "refresh.failed": "Die Übersicht konnte nicht aktualisiert werden: {reason}",
   "refresh.retry": "Nochmals versuchen",
-  "asof": "Gelesen"
+  "asof": "Gelesen",
+  "pulls.stages": "Wo jede Änderung steht"
 }

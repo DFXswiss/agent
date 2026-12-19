@@ -73,7 +73,7 @@ export function OrgNotice() {
   const { t } = useI18n();
   return (
     <p
-      className="rounded border border-amber-300 bg-amber-50 p-3 text-amber-950"
+      className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-amber-950"
       data-testid="devices.assign.org-notice"
     >
       {t('devices.org-notice')}
@@ -202,7 +202,7 @@ export function AssignPlatformDialog(props: {
       onDone={onClose}
       onClose={onClose}
     >
-      <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-4">
         <WorkgroupSelect
           choices={choices}
           value={wg}
@@ -222,7 +222,7 @@ export function AssignPlatformDialog(props: {
         {rows !== null && rows.length === 0 && <p data-testid="devices.assign.none">{t('devices.assign.none')}</p>}
         {rows !== null && rows.length > 0 && <Candidates rows={rows} chosen={chosen} onChoose={setChosen} />}
         {list.truncated && (
-          <p className="rounded bg-gray-100 p-3 text-gray-800" role="note" data-testid="devices.assign.truncated">
+          <p className="rounded bg-gray-100 p-4 text-gray-800" role="note" data-testid="devices.assign.truncated">
             {t('devices.assign.truncated')}
           </p>
         )}

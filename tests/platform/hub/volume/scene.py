@@ -56,7 +56,7 @@ tasks on 2026-12-16):
     reader's `task_pin`), point lookups (`operation` by the task's request, `agent`).
   - V16 (5): per task of its 50 and of their child tasks (`pr_link` three times, `task_key`, `task_mode`, `monitor`,
     `work_log`).
-  - M8 (2): per user (`host_bridge`, `host_release`).
+  - V27 (2): per user (`host_bridge`, `host_release`).
   - V7 (20): per task (its new task's `pr_link`, `operation`, `task_key`, `task_mode`, `monitor`, `work_log`,
     `urgency_hold`, `usage_counter`), per user (`credential`, `user_settings`), per organization (`dfx_key`,
     `org_task_handling`, `org_device`), per workgroup (`wg_agent_default`, `mac_booking`, a range over its `vm`), per

@@ -1,6 +1,6 @@
 {
-  "title": "Account",
-  "user-id": "Your user ID",
+  "title": "Profile",
+  "user-id": "User ID",
   "user-id.help": "DFX needs this ID, for example to make you a community moderator. It is not secret.",
   "copy": "Copy",
   "copied": "Copied.",

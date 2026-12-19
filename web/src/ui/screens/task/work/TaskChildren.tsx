@@ -290,7 +290,7 @@ export function TaskChildren({
           </span>
           <button
             type="button"
-            className="min-h-11 rounded border border-theme-border px-3 text-theme-text"
+            className="min-h-11 rounded border border-theme-border px-4 text-theme-text"
             onClick={() => {
               retried.current = true;
               setRound((value) => value + 1);
