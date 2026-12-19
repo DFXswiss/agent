@@ -205,7 +205,7 @@ The second review of this ADR's first pull request found seven defects, and the 
 - The queue refuses a release base, so a merge request with `needs_person` never enters it automatically; it stays a person's request through the Agent.
 - The executor revalidates every request with its own assessor, which stays `Unassessed` (every request refused `assessment_unavailable`) until the decision engine of ADR-1658 is wired into it.
 - As built in pull request #1674: the switch `hub_pr_merge_handoff` (set in `src/agent_hub/features.json`, read only while `hub_pr_orchestration` is on) makes the job hand each merge request it has just recorded to the queue (`agent_hub.prflow.handoff`), in a savepoint of the pull request's transaction.
-- Each outcome is counted per pass: `enqueued`, `needs_person`, `unlinked`, `not_production` (outside production nothing of a real DFX repository enters the queue, `merging.policy.real_dfx`) or `refused:<reason>` of the queue; a refused handoff is not tried again for the same head, and a person can always ask through the Agent.
+- Each outcome is counted per pass: `enqueued`, `needs_person`, `unlinked` or `refused:<reason>` of the queue; a refused handoff is not tried again for the same head, and a person can always ask through the Agent.
 - Live writes of the other intents wait for the call of the agent's one GitHub App installation (`dfx-agent`, the owner's decision of 2026-12-19, step 5 below) and for the parity of section 6.
 
 ## Addendum: steps 3 and 5 as built (pull request #1674)

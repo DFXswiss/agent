@@ -362,12 +362,7 @@ def test_facts_that_changed_at_execution_stop_the_merge(checkpoints: Checkpoints
     assert writer.calls == []
 
 
-def test_the_job_runs_a_pass_with_the_configured_seams(
-    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """As production, whose job keeps the configured writer (here a fake: nothing reaches GitHub); outside production
-    the job wires the simulator instead (`test_prd_only.py`)."""
-    monkeypatch.setattr(policy._Environment, "name", policy.PRODUCTION)
+def test_the_job_runs_a_pass_with_the_configured_seams(checkpoints: Checkpoints) -> None:
     engine, writer = Engine(), Writer()
     ident = queued(checkpoints, 67, engine)
     policy.configure(assessor=engine, writer_=writer)
@@ -611,7 +606,9 @@ def test_the_automatic_door_refuses_what_a_person_would_be_refused(checkpoints: 
         return caught.value.code, caught.value.detail
 
     assert refused(base="main") == ("request_invalid", {"pointers": ["/base"]})
-    assert refused(repo="dfxswiss/other") == ("request_invalid", {"pointers": ["/repo"]})
+    # a repository the organization does not keep is refused like an unknown pull request (its scope decides)
+    assert refused(repo="dfxswiss/other", key="auto-key-other-repo")[0] == "not_found"
+    assert refused(repo="not a name", key="auto-key-bad-name") == ("request_invalid", {"pointers": ["/repo"]})
     assert refused(head_sha="d" * 40)[1] == {"reason": "idempotency_mismatch"}
     assert refused(key="auto-key-other")[1] == {"reason": "duplicate"}
     assert refused(wg=uuid7(), key="auto-key-elsewhere")[0] == "not_found"
@@ -824,9 +821,7 @@ def test_the_job_wires_the_shared_provider_once_and_stays_fail_closed_without_it
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The writer only, on the hub's shared credential provider of the one App of DFX Agent: the assessor the hub's
-    start put in place (ADR-1688) stays; without the provider there is no writer and no other way to a token. As
-    production, the one environment with a provider; outside it see `test_prd_only.py`."""
-    monkeypatch.setattr(policy._Environment, "name", policy.PRODUCTION)
+    start put in place (ADR-1688) stays; without the provider there is no writer and no other way to a token."""
     hub = checkpoints.outbox.hub
     engine = Engine()
     policy.configure(assessor=engine)

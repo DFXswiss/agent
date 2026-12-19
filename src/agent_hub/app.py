@@ -146,11 +146,8 @@ def _merging_started(context: Any, config: HubConfig, *, run_jobs: bool) -> bool
     (ADR-1688), and auto-merge hands its orders to the executor in every process alike (ADR-1660 section 3); whether
     the assessor was put in place."""
     features = config.features
-    # real DFX repositories are production's alone (the owner's rule of 2026-12-19, `merging.policy.real_dfx`)
-    merging_policy.set_environment(features.environment)
     merging_policy.set_hand_over(
-        merging_policy.real_dfx()
-        and features.enabled(MERGE_EXECUTOR)
+        features.enabled(MERGE_EXECUTOR)
         and features.enabled(MERGE_CRITERIA_HUB)
         # the shared credential provider of the one App of DFX Agent, the writer's only way to a token
         and merging_jobs.tokens_of(context) is not None
@@ -165,7 +162,6 @@ def _merging_stopped(*, installed: bool) -> None:
     if installed:
         merge_engine.uninstall()
     merging_policy.set_hand_over(False)
-    merging_policy.set_environment("local")
 
 
 def create_app(

@@ -16,17 +16,6 @@ executor claims nothing. `configure` is the one place that sets others, for the 
 start sets the decision engine, `agent_hub.mergepolicy.engine.HubAssessor` (ADR-1688), while it runs its jobs with the
 switch `merge_executor` on; the executor's job sets the writer (`agent_hub.merging.jobs`) when the hub's start put
 the shared credential provider in place.
-
-Real DFX repositories are production's alone (the owner's rule of 2026-12-19): DEV and STG are development
-environments and have no real access to a DFX repository - no read, write, token or credential of the dfx-agent App.
-`set_environment` records the hub's environment at its start; `real_dfx` is true in `prd` only. Outside production the
-merge path is off: the executor's writer is the `Simulator`, a test double that works on synthetic fixture repositories
-(`SYNTHETIC_OWNER`) alone, never contacts GitHub and refuses every other repository (`NotProduction`); it is not
-available to the executor's passes and the hub's queue only admits the repositories of the mandate, so the executor
-claims nothing there. A simulator a DEV or STG hub runs end to end on synthetic fixtures does not exist yet (the queue
-would have to admit a synthetic repository there). `AppWriter` refuses to exist outside production, and
-`merging.jobs`, `executor.run_pass`, the coordinator's handoff (`agent_hub.prflow.handoff`) and auto-merge's hand-over
-(`agent_hub.app._merging_started`) check `real_dfx` themselves.
 """
 
 from __future__ import annotations
@@ -148,82 +137,6 @@ class Unconfigured:
         return True
 
 
-PRODUCTION = "prd"
-"""The one environment with real access to DFX repositories (module docstring)."""
-SYNTHETIC_OWNER = "synthetic-dfx"
-"""The owner of the synthetic fixture repositories the `Simulator` works on; no such owner exists on GitHub for DFX."""
-
-
-class NotProduction(Exception):
-    """A real DFX operation asked for outside production (module docstring): `code` `not_production`."""
-
-    code = "not_production"
-
-
-class _Environment:
-    """The environment of this hub process (`set_environment`); `local` until the hub's start sets it."""
-
-    name = "local"
-
-
-def set_environment(name: str) -> None:
-    """Record the hub's environment at its start (`agent_hub.app`), and in tests."""
-    _Environment.name = name
-
-
-def environment() -> str:
-    """The hub's environment (`set_environment`)."""
-    return _Environment.name
-
-
-def real_dfx() -> bool:
-    """Whether this hub may reach a real DFX repository: in production only (module docstring)."""
-    return _Environment.name == PRODUCTION
-
-
-def synthetic(repo: str) -> bool:
-    """Whether `repo` (`owner/name`) is a synthetic fixture repository (`SYNTHETIC_OWNER`)."""
-    return repo.lower().startswith(SYNTHETIC_OWNER + "/")
-
-
-class Simulator:
-    """The executor's writer outside production (module docstring), a test double: it works on synthetic fixture
-    repositories alone and in memory, never contacts GitHub, and refuses every other repository with `NotProduction`.
-    It is not available to the executor's passes, whose queue holds only the repositories of the mandate, so outside
-    production the merge path is off and a hub claims nothing; only tests call it."""
-
-    touches_github = False
-
-    def __init__(self) -> None:
-        self.merged: dict[tuple[str, int], str] = {}
-
-    def available(self) -> bool:
-        return False
-
-    @staticmethod
-    def _check(request: Pinned) -> None:
-        if not synthetic(request.repo):
-            raise NotProduction(request.repo)
-
-    def merged_at(self, request: Pinned) -> str | None:
-        self._check(request)
-        return self.merged.get((request.repo.lower(), request.number))
-
-    def merge(self, request: Pinned, method: str) -> Written:
-        self._check(request)
-        sha = f"{request.head_sha[:32]}{request.number:08x}"[:40]
-        self.merged[(request.repo.lower(), request.number)] = sha
-        return Written("merged", merge_sha=sha)
-
-    def queued(self, request: Pinned) -> bool:
-        self._check(request)
-        return False
-
-    def dequeue(self, request: Pinned) -> bool:
-        self._check(request)
-        return True
-
-
 class _InUse:
     """The assessor and the writer the hub process uses (fail-closed until `configure`)."""
 
@@ -252,9 +165,8 @@ def hands_over() -> bool:
     (`agent_hub.automerge.store.decide`): the hub runs with `merge_executor` and `merge_criteria_hub` on, has the
     shared provider of DFX Agent's one App (`merging.jobs.tokens_of`) and keeps the workgroups' own merge constraints
     (`mergepolicy.engine.keeps_criteria`; without them the executor refuses every request, ADR-1316 D-7, ADR-1660
-    section 5), which every process of the hub knows alike, whether it runs the executor's job or not. Never outside
-    production (`real_dfx`), whatever was set."""
-    return _HandOver.on and real_dfx()
+    section 5), which every process of the hub knows alike, whether it runs the executor's job or not."""
+    return _HandOver.on
 
 
 def set_hand_over(on: bool) -> None:

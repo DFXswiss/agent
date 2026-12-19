@@ -20,7 +20,7 @@ from agent_hub.automerge import store as automerge_store
 from agent_hub.crypto.ids import uuid7
 from agent_hub.features import MERGE_CRITERIA_HUB, MERGE_EXECUTOR, Switches
 from agent_hub.mergepolicy import engine as merge_engine
-from agent_hub.merging import policy
+from agent_hub.merging import executor, policy
 from agent_hub.merging import requests as merge_requests
 from tests.platform.hub.automerge.support import NUMBER
 from tests.platform.hub.automerge.test_decision import (
@@ -35,24 +35,26 @@ from tests.platform.hub.automerge.test_decision import (
     shown,
 )
 from tests.platform.hub.contexts.support import Checkpoints
+from tests.platform.hub.merging.support import Engine, Writer
+
+
+def merging_policy_configure(engine: Engine) -> None:
+    """The assessor a request is pinned to and the executor decides with (the writer is passed to the pass)."""
+    policy.configure(assessor=engine)
 
 
 @pytest.fixture(autouse=True)
 def handing_over() -> Iterator[None]:
-    """These tests run as production, the one environment that hands over (`policy.real_dfx`); the repositories are
-    fixtures of the test database and nothing reaches GitHub."""
-    policy.set_environment(policy.PRODUCTION)
     yield
     policy.set_hand_over(False)
-    policy.set_environment("local")
+    policy.configure()
 
 
 def core_repo(checkpoints: Checkpoints, name: str = "dfxswiss/agent") -> None:
     """The link's core repository under the name of a repository of the executor's mandate: a first report that orders
     nothing (the guard pending) maps the link to it, then it is renamed."""
     assert decided(checkpoints, merge_item(facts(guard="pending")))[0]["reason"] == "guard"
-    policy.set_environment(policy.PRODUCTION)  # after the hub's start, which sets both from its configuration
-    policy.set_hand_over(True)
+    policy.set_hand_over(True)  # after the hub's start, which sets it from its configuration
     checkpoints.outbox.desk.execute(
         "UPDATE hub.core_repo SET full_name = %s WHERE full_name = 'invented-org/invented-core'", name
     )
@@ -146,16 +148,58 @@ def test_a_freeze_orders_nothing_and_never_reaches_the_device(
     assert len(desk.rows("SELECT 1 FROM hub.merge_request")) == 1
 
 
-def test_a_repository_outside_the_mandate_keeps_the_devices_way(
+def test_a_repository_outside_the_organizations_scope_keeps_the_devices_way(
     checkpoints: Checkpoints,
 ) -> None:
+    """The organization's scope decides, no list: a repository the hub keeps for the organization only for the
+    overview (`coordinated` false) is no repository of its authorized scope, so the device keeps carrying it out."""
     ready(checkpoints)
-    policy.set_environment(policy.PRODUCTION)
-    policy.set_hand_over(True)  # the hub hands over, but not for a repository outside the mandate
-    [found] = decided(checkpoints, merge_item(facts()))  # `invented-org/invented-core`: not one of the eight
+    # a first report that orders nothing (the guard pending) maps the link to its core repository
+    assert decided(checkpoints, merge_item(facts(guard="pending")))[0]["reason"] == "guard"
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.core_repo SET coordinated = false WHERE full_name = 'invented-org/invented-core'"
+    )
+    policy.set_hand_over(True)
+    [found] = decided(checkpoints, merge_item(facts()))
     assert found["attempt"] is not None
     assert checkpoints.outbox.desk.rows("SELECT 1 FROM hub.merge_request") == []
     assert assignment(checkpoints)["attempt"] is not None
+
+
+def test_an_organizations_own_repository_goes_through_the_executor_to_the_writer(checkpoints: Checkpoints) -> None:
+    """Allowed fixture, end to end: a repository of the organization's own scope with a name no list names
+    (`invented-org/invented-core`) is handed to the executor, which writes it with the writer (a fake: nothing reaches
+    GitHub), and the next report settles the link `merged`."""
+    engine, writer = Engine(), Writer()
+    merging_policy_configure(engine)
+    ready(checkpoints)
+    policy.set_hand_over(True)
+    assert decided(checkpoints, merge_item(facts())) == [{"state": "merging", "reason": None, "attempt": None}]
+    [(repo, state)] = checkpoints.outbox.desk.rows("SELECT repo, state FROM hub.merge_request")
+    assert (repo, state) == ("invented-org/invented-core", "queued")
+    hub = checkpoints.outbox.hub
+    assert executor.run_pass(hub.pool, hub.clock, assessor=engine, writer=writer) == 1
+    assert len(writer.calls) == 1
+    assert decided(checkpoints, merge_item(facts())) == [{"state": "merged", "reason": None, "attempt": None}]
+
+
+def test_a_repository_that_left_the_organizations_scope_is_never_written(checkpoints: Checkpoints) -> None:
+    """Denied fixture: after the hand-over the organization's installation no longer authorizes the repository (the hub
+    unlisted it); the executor's revalidation right before the write finds no pull request of the organization's scope
+    and writes nothing."""
+    engine, writer = Engine(), Writer()
+    merging_policy_configure(engine)
+    ready(checkpoints)
+    policy.set_hand_over(True)
+    decided(checkpoints, merge_item(facts()))
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.core_repo SET unlisted_at = now() WHERE full_name = 'invented-org/invented-core'"
+    )
+    hub = checkpoints.outbox.hub
+    executor.run_pass(hub.pool, hub.clock, assessor=engine, writer=writer)
+    assert writer.calls == []
+    [(state,)] = checkpoints.outbox.desk.rows("SELECT state FROM hub.merge_request")
+    assert state != "merged"
 
 
 def test_without_the_hand_over_the_device_carries_the_order_out(checkpoints: Checkpoints) -> None:
@@ -556,8 +600,7 @@ def test_the_hand_over_waits_for_the_workgroups_kept_constraints(monkeypatch: py
     its executor while it keeps no workgroup constraints (the executor would refuse every request), so the device keeps
     carrying auto-merge out; once a check of the kept constraints is in place, it hands over; without the shared
     provider it never does."""
-    # production: outside it nothing is ever handed over (`tests/platform/hub/merging/test_prd_only.py`)
-    on = SimpleNamespace(features=Switches(policy.PRODUCTION, frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB})))
+    on = SimpleNamespace(features=Switches("dev", frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB})))
     with_tokens = SimpleNamespace(github_tokens=object())
     assert app._merging_started(with_tokens, cast(Any, on), run_jobs=False) is False
     assert policy.hands_over() is False

@@ -13,18 +13,9 @@ import httpx
 import pytest
 
 from agent_hub.config import ConfigError, load_config
-from agent_hub.merging import policy
 from agent_hub.merging.github_writer import READ, WRITE, AppWriter, WriterError
 from agent_hub.merging.policy import Pinned, TokenUnavailable
 from tests.platform.hub.conftest import hub_environ
-
-
-@pytest.fixture(autouse=True)
-def production(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The writer exists in production only (`policy.real_dfx`); every call here goes to the fake `GitHub` below, and
-    `test_prd_only.py` holds the non-production refusals."""
-    monkeypatch.setattr(policy._Environment, "name", policy.PRODUCTION)
-
 
 HEAD = "b" * 40
 MERGED = "c" * 40

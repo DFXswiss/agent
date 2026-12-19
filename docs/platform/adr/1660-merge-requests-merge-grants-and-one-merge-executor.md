@@ -42,7 +42,8 @@ What existed before this decision:
   It lets exactly that person request merges of pull requests of that repository into exactly that base.
 - Nothing else grants it: no role, no membership, no GitHub permission, no wildcard and no other grant.
   A person without a grant that covers the request is refused `403 forbidden` with the reason `no_grant`.
-- Only the eight repositories of the mandate are allowed (`MERGE_REPOS`): `dfxswiss/agent`, `dfxswiss/app`, `dfxswiss/backend`, `dfxswiss/front-api`, `dfxswiss/wallet-api`, `dfxswiss/packages`, `dfxswiss/docs` and `dfxswiss/intern`; any other is `request_invalid` `/repo`.
+- Access to a repository is a decision of the organization (the owner's clarification of 2026-12-19): a grant is a person's permission for a repository of the form `owner/name` (else `request_invalid` `/repo`), and it is used only within the organization's authorized scope, which every request and the executor check (section 2).
+  No list of repositories or tenants in the code or the schema decides (migration `20261219110644_merge_repo_scope`); a list such as the mandate's describes the inventory only.
 - A release base (`staging`, `main`) is an explicit release route: a grant for it is set only with `release: true`, and a grant with `release: true` names only a release base.
   A request into a release base needs a release grant of its own; a grant for `develop` never covers it.
 - Only an admin of the organization sets and revokes a grant (`org:admin`), never a session (`403 mode_needs_instruction`); the admin's hosted orchestrator acts for its admin ([ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md)).
@@ -55,7 +56,7 @@ What existed before this decision:
 - `POST /v1/workgroups/{wg}/merge-requests` (`wg:write`) with `{repo, number, base, head_sha, idempotency_key}` asks the hub to merge pull request `number` of `repo` into `base` at exactly `head_sha`.
 - The request is pinned to the organization and workgroup of the route, the repository, the number, the base, the head, the acting person (`actor_id`), the grant that covered it (`grant_id`) and the trusted policy version the hub held at that moment (`policy_version`, section 5).
 - It is accepted only when every fact holds in the hub's own records, read without GitHub (ADR-1137):
-  - the repository is in `MERGE_REPOS` and belongs to the organization of the workgroup (`hub.core_repo.org_id`); another organization's repository is `not_found`, never a hint that it exists;
+  - the repository is in the organization's authorized scope: the hub keeps it for the organization of the workgroup (`hub.core_repo.org_id`), listed and coordinated; another organization's repository is `not_found`, never a hint that it exists;
   - the pull request is linked to a task of this workgroup (`hub.core_pull_task`); otherwise `not_found`;
   - it is open and its base is `base` (`conflict` reason `not_open` or `base_mismatch`);
   - its head in the hub's reader is `head_sha` (`conflict` reason `stale_head`): a request for a head the hub has not seen, or no longer holds, is refused;
@@ -71,9 +72,8 @@ What existed before this decision:
 
 - Auto-merge (ADR-695), a merge order (ADR-1433) and the coordinator (ADR-1417) do not call a merge of their own once the executor is on: they enqueue a merge request with `actor_kind` `hub` and their `origin` (`auto_merge`, `merge_order`, `coordinator`) through `agent_hub.merging.requests.enqueue_automatic`, pinned the same way, and the executor treats it like a person's.
 - The API, the agent tool, the web client and the hosted orchestrator all use the route of section 2 (`origin` `api`); there is no second door.
-- Five conditions: the hub runs in production (`merging.policy.real_dfx`, section 7), the switches `merge_executor` and `merge_criteria_hub` (sections 5 and 7) are on, it has the shared provider of DFX Agent's one App (section 7), and it keeps the workgroups' own merge constraints (section 5, `mergepolicy.engine.keeps_criteria`).
-  Until all five hold, the existing device path of ADR-695 section 10 keeps carrying out the automatic merges unchanged, and nothing enqueues automatically.
-- With all five, auto-merge hands every attempt it orders for a repository of the mandate to the executor (`automerge.store`, "Executed by the hub"; pull request #1689): the device gets no order, and the executor's outcome settles the link at its next report.
+- Until the switches `merge_executor` and `merge_criteria_hub` (sections 5 and 7) are on, the hub has the shared provider of DFX Agent's one App (section 7) and it keeps the workgroups' own merge constraints (section 5, `mergepolicy.engine.keeps_criteria`), the existing device path of ADR-695 section 10 keeps carrying out the automatic merges unchanged, and nothing enqueues automatically.
+- With all four, auto-merge hands every attempt it orders for a repository of the mandate to the executor (`automerge.store`, "Executed by the hub"; pull request #1689): the device gets no order, and the executor's outcome settles the link at its next report.
   Only a refusal of exactly the head and a person's cancel count as `refused`, and nothing is ever given to the device instead.
   A freeze, any other live request on the pull request (a person's, another workgroup's, or one of the hub's own still being let go or from another path), or a pull request whose lock the report cannot take within 20 ms (a report waits so at most once) orders nothing that round; every other refusal or end of the hub's side counts as unclear.
   One report tries at most two hand-overs; its later ordered links order nothing and are decided at their next report, so a report of many finished links keeps its cost.
@@ -154,10 +154,6 @@ What existed before this decision:
 - It is the hub's one GitHub merge writer: a person's request, auto-merge, a merge order and the coordinator reach GitHub only through the executor and this writer (section 3).
   No other module of the hub holds a merge writer, a merge token or a variable of its own for one, and there is no App, installation or key of its own for merging.
 - Only the hub's shared provider holds the App's signing key; a token lives in the hub's memory only and is never handed to a device, a session, a work VM, a log line or an answer.
-- Real DFX repositories are production's alone (the owner's rule of 2026-12-19): DEV and STG are development environments with no real access to a DFX repository, and neither the dfx-agent App nor any other real DFX credential is ever provisioned there.
-  `merging.policy.real_dfx` is true in `prd` only, from the environment the hub's start records; outside it `AppWriter` cannot be built and asks no token, `merging.jobs.tokens_of` answers none, `executor.run_pass` runs no writer that reaches GitHub, the coordinator's handoff queues nothing for a real repository (`not_production`), and auto-merge hands nothing over.
-  Outside production the merge path is off: the executor's writer there is `merging.policy.Simulator`, a test double that works on synthetic fixture repositories (`synthetic-dfx/...`) alone, never contacts GitHub and is not available to the executor's passes, so a non-production hub claims no request.
-  A simulator that a DEV or STG hub runs end to end on synthetic fixtures does not exist yet: the merge tables admit only the repositories of the mandate, and admitting a synthetic one there is later work.
 - While the executor is off, requests and grants are recorded and shown, so the web client, the agent tool and the orchestration can be built and tested against them (sibling tasks 3, 4 and 6), and nothing merges through them.
 
 ## Consequences

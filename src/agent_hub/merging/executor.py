@@ -557,8 +557,6 @@ def run_pass(
     found_writer = policy.writer() if writer is None else writer
     if not found_writer.available():
         return 0
-    if getattr(found_writer, "touches_github", False) and not policy.real_dfx():
-        return 0  # a writer that reaches real DFX repositories never runs outside production (`policy.real_dfx`)
     moved = 0
     with pool.connection() as connection, connection.transaction():
         now = clock()

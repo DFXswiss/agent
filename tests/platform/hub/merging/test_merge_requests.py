@@ -115,10 +115,13 @@ def test_another_tenants_pull_request_and_an_unlinked_one_are_not_found(checkpoi
     assert ask(checkpoints, writer, 16) == (404, {"error": "not_found"})  # unknown to the reader
 
 
-def test_a_repository_outside_the_mandate_is_refused(checkpoints: Checkpoints) -> None:
+def test_a_repository_outside_the_organizations_scope_is_refused(checkpoints: Checkpoints) -> None:
+    """The organization's scope decides, no list (`test_org_scope.py`): a grant is a person's permission for a name of
+    the form `owner/name`; a request for a repository the organization does not keep is not found."""
     writer = checkpoints.scene.writer
-    assert grant(checkpoints, writer.id, repo="DFXswiss/other")[1]["detail"] == {"pointers": ["/repo"]}
-    assert ask(checkpoints, writer, 1, repo="DFXswiss/other")[1]["detail"] == {"pointers": ["/repo"]}
+    assert grant(checkpoints, writer.id, repo="DFXswiss/other")[0] == 200
+    status, body = ask(checkpoints, writer, 1, repo="DFXswiss/other")
+    assert (status, body["error"]) == (404, "not_found"), body
 
 
 def test_a_release_base_needs_a_release_grant_of_its_own(checkpoints: Checkpoints) -> None:

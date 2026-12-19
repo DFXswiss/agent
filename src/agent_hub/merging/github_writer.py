@@ -37,7 +37,6 @@ from typing import Any
 
 import httpx
 
-from agent_hub.merging import policy
 from agent_hub.merging.policy import ANSWER_SECONDS, Pinned, TokenSource, TokenUnavailable, Written
 from agent_hub.pulls.github_app import API_URL, API_VERSION, TIMEOUT_SECONDS
 
@@ -82,12 +81,7 @@ class WriterError(Exception):
 class AppWriter:
     """The writer of the executor with the one App of DFX Agent through the shared provider (module docstring)."""
 
-    touches_github = True
-    """It reaches real DFX repositories, so it exists in production only (`policy.real_dfx`)."""
-
     def __init__(self, tokens: TokenSource, *, transport: httpx.BaseTransport | None = None) -> None:
-        if not policy.real_dfx():
-            raise policy.NotProduction(policy.environment())
         self._tokens = tokens
         self._client = httpx.Client(
             base_url=API_URL,
@@ -110,10 +104,7 @@ class AppWriter:
     # --- the token -------------------------------------------------------------------------------------------------
 
     def _token(self, repo: str, scope: Mapping[str, str]) -> str:
-        """A token of exactly `repo` and `scope` from the shared provider (module docstring); never outside production
-        (`policy.real_dfx`), checked again before every call."""
-        if not policy.real_dfx():
-            raise WriterError(f"token_{policy.NotProduction.code}")
+        """A token of exactly `repo` and `scope` from the shared provider (module docstring)."""
         try:
             return self._tokens.token(repo, scope)
         except TokenUnavailable as refused:

@@ -5,7 +5,8 @@ to the organization and workgroup of the route, the repository, number, base and
 covering grant (`grant_id`) and the trusted policy version the hub held then (`policy_version`). It is accepted only
 when the hub's own records (ADR-1137, no GitHub read) show:
 
-- the repository is one of `MERGE_REPOS` and belongs to the workgroup's organization; the pull request is linked to a
+- the repository is in the organization's authorized scope - the hub keeps it for the organization's own
+  installation, listed and coordinated (`PULL`; no list of repositories decides); the pull request is linked to a
   task of this workgroup - otherwise `404 not_found`, never a hint that it exists elsewhere;
 - the pull request is open, into `base`, at `head_sha` - else `409 conflict` with the reason `not_open`,
   `base_mismatch` or `stale_head`;
@@ -36,7 +37,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.mergepolicy import engine as merge_engine
-from agent_hub.merging import ENDED_SHOWN, MERGE_REPOS, freeze, grants, is_release, policy
+from agent_hub.merging import ENDED_SHOWN, REPO_NAME, freeze, grants, is_release, policy
 from agent_hub.orgs import rights
 
 Connection = psycopg.Connection[Any]
@@ -278,7 +279,7 @@ def create(
         raise HubError("mode_needs_instruction")
     org = cast(UUID, rights.wg_org(connection, wg))
     name = repo.lower()
-    if name not in MERGE_REPOS:
+    if not REPO_NAME.fullmatch(name):
         raise HubError("request_invalid", detail={"pointers": ["/repo"]})
     _lock(connection, org, name, number)
     again = connection.execute(
@@ -335,7 +336,7 @@ def enqueue_automatic(
     if origin not in AUTOMATIC:
         raise ValueError("origin")
     name = repo.lower()
-    if name not in MERGE_REPOS:
+    if not REPO_NAME.fullmatch(name):
         raise HubError("request_invalid", detail={"pointers": ["/repo"]})
     if is_release(base):
         raise HubError("request_invalid", detail={"pointers": ["/base"]})

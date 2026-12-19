@@ -18,7 +18,7 @@ import pytest
 
 from agent_hub import features
 from agent_hub.crypto.ids import uuid7
-from agent_hub.merging import executor, policy
+from agent_hub.merging import executor
 from agent_hub.prflow import jobs, store
 from agent_hub.prflow.plan import Assessment, intent_key
 from tests.platform.hub.contexts.support import Checkpoints
@@ -49,16 +49,10 @@ def _shadow() -> Iterator[None]:
     jobs.ASSESSOR[0] = Clean()
     yield
     jobs.ASSESSOR[0] = shipped
-    policy.set_environment("local")
 
 
-def _sweep(
-    checkpoints: Checkpoints, switches: features.Switches = BOTH, environment: str = policy.PRODUCTION
-) -> dict[str, int]:
-    """One sweep as a hub of `environment`: production by default, the one environment whose handoff queues a request of
-    a real DFX repository (`merging.policy.real_dfx`); the repositories here are fixtures of the test database."""
+def _sweep(checkpoints: Checkpoints, switches: features.Switches = BOTH) -> dict[str, int]:
     hub = checkpoints.outbox.hub
-    policy.set_environment(environment)  # after the hub's start, which sets it from its configuration
     return jobs.sweep(SimpleNamespace(pool=hub.pool, clock=hub.clock, config=SimpleNamespace(features=switches)))
 
 
@@ -83,18 +77,6 @@ def test_a_recorded_merge_request_enters_the_queue_once(checkpoints: Checkpoints
     again = _sweep(checkpoints)
     assert not any(name.startswith("handoff:") for name in again)
     assert len(_requests(checkpoints)) == 1
-
-
-@pytest.mark.parametrize("environment", ["dev", "stg", "local"])
-def test_outside_production_a_real_repository_is_never_enqueued(checkpoints: Checkpoints, environment: str) -> None:
-    """The owner's rule of 2026-12-19: DEV and STG have no real access to a DFX repository, so the handoff queues
-    nothing for one; the intent stays recorded."""
-    pull(checkpoints, 7)
-    counted = _sweep(checkpoints, environment=environment)
-    assert counted.get("handoff:enqueued", 0) == 0
-    assert counted["handoff:not_production"] == 1
-    assert _recorded(checkpoints, "merge_request") == 1
-    assert _requests(checkpoints) == []
 
 
 def test_off_the_intent_is_recorded_and_nothing_is_enqueued(checkpoints: Checkpoints) -> None:

@@ -31,21 +31,13 @@ class _Wired:
 
 
 def tokens_of(context: Any) -> policy.TokenSource | None:
-    """The hub's shared credential provider (module docstring), None while the hub's start has none, and always None
-    outside production, where no real DFX credential may be used (`policy.real_dfx`)."""
-    if not policy.real_dfx():
-        return None
+    """The hub's shared credential provider (module docstring), None while the hub's start has none."""
     return cast(policy.TokenSource | None, getattr(context, "github_tokens", None))
 
 
 def wire(context: Any) -> bool:
     """Set the writer on the shared credential provider (module docstring), keeping the assessor in place; whether the
-    hub has one. Outside production the merge path is off: the writer is the `policy.Simulator`, a test double that is
-    never available to the executor and never contacts GitHub."""
-    if not policy.real_dfx():
-        policy.configure(assessor=policy.current(), writer_=policy.Simulator())
-        LOG.info("merging.execute wired the simulator: %s has no real DFX access", policy.environment())
-        return False
+    hub has one."""
     tokens = tokens_of(context)
     if tokens is None:
         return False

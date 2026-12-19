@@ -599,6 +599,7 @@
   "hub/merging/test_merge_managers_cutover.py": 3.0,
   "hub/merging/test_merge_managers_timing.py": 0.0,
   "hub/merging/test_merge_requests.py": 4.0,
+  "hub/merging/test_org_scope.py": 3.0,
   "hub/merging/test_merging_timing.py": 0.0,
   "hub/merging/test_pr_intents.py": 3.0,
   "hub/merging/test_pr_intents_timing.py": 0.0,

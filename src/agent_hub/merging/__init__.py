@@ -12,21 +12,17 @@
 
 from __future__ import annotations
 
+import re
+
 from agent_hub.operations.releases import RELEASE_BASES
 
-MERGE_REPOS = frozenset(
-    {
-        "dfxswiss/agent",
-        "dfxswiss/app",
-        "dfxswiss/backend",
-        "dfxswiss/front-api",
-        "dfxswiss/wallet-api",
-        "dfxswiss/packages",
-        "dfxswiss/docs",
-        "dfxswiss/intern",
-    }
-)
-"""The repositories of the owner's mandate (ADR-1660 section 1); the tables refuse any other (`CHECK`)."""
+REPO_NAME = re.compile(r"[a-z0-9_.-]{1,100}/[a-z0-9_.-]{1,100}")
+"""The form of a repository's full name in lower case (`owner/name`). It is no authorization: the hub admits a
+repository for a merge or a hand-over only when the organization's own installation authorizes it - the hub keeps it
+for that organization, listed and coordinated (`requests.PULL`, `automerge.hubfacts.Kept.in_scope`, and the executor's
+revalidation before every write) - and the workgroup's restrictions and the person's grant allow it. A grant is a
+person's permission for a repository of this form, used only within that scope. There is no list of repositories or
+tenants in the code."""
 ENDED_SHOWN = 100
 """The newest ended rows a list answers beside every live one; `cut` says when older ones were left out."""
 

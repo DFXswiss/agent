@@ -17,9 +17,6 @@ An outcome per intent:
   (a repository outside the mandate) or `not_found`. A refused handoff is not tried again for the same head: the next
   head is planned anew, and a person can always ask through the Agent.
 
-- `not_production`: the hub runs outside production (`agent_hub.merging.policy.real_dfx`, the owner's rule of
-  2026-12-19): DEV and STG have no real access to a DFX repository, so nothing enters the queue.
-
 Each call runs in a savepoint, so a refusal leaves the pull request's recorded intents in place. Off, nothing is called.
 """
 
@@ -31,7 +28,7 @@ from typing import Any, cast
 from uuid import UUID
 
 from agent_hub.errors import HubError
-from agent_hub.merging import policy, requests
+from agent_hub.merging import requests
 
 from .plan import Intent
 from .store import Pull
@@ -57,9 +54,6 @@ def hand_over(connection: Any, pull: Pull, intents: Sequence[Intent], now: datet
             continue
         if intent.detail.get("needs_person") != "false":
             outcomes.append("needs_person")
-            continue
-        if not policy.real_dfx() and not policy.synthetic(pull.full_name):
-            outcomes.append(policy.NotProduction.code)
             continue
         wg = workgroup(connection, pull)
         if wg is None:

@@ -22,7 +22,7 @@ from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
-from agent_hub.merging import ENDED_SHOWN, MERGE_REPOS, is_release, managers
+from agent_hub.merging import ENDED_SHOWN, REPO_NAME, is_release, managers
 from agent_hub.orgs import rights
 
 Connection = psycopg.Connection[Any]
@@ -136,7 +136,7 @@ def create(
     """`POST /v1/workgroups/{wg}/merge-grants` (module docstring); the same open grant again changes nothing."""
     org = manager_of(connection, user, wg, session=session)
     name = repo.lower()
-    if name not in MERGE_REPOS:
+    if not REPO_NAME.fullmatch(name):
         raise HubError("request_invalid", detail={"pointers": ["/repo"]})
     if release != is_release(base):
         raise HubError("request_invalid", detail={"pointers": ["/release"]})
