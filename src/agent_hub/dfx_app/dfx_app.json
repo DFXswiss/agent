@@ -15,7 +15,8 @@
         "pull_requests": "read",
         "checks": "read",
         "statuses": "read",
-        "actions": "read"
+        "actions": "read",
+        "issues": "read"
       }
     },
     "merge": {

@@ -83,7 +83,8 @@ Nor of [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) and
 - The rights of a workgroup and of a person - who may order a merge (ADR-1433), which task acts on which pull request (ADR-1661) - are checked in the hub by the calling component before it asks; the provider is the last gate, for the organization, the installation, the repository and the operation.
 - A permission the installation does not grant at the operation's level is refused (`permission_missing`), never silently narrowed.
 - The ten operations are:
-  - `pulls.read` (reader): metadata, contents, pull requests, checks, statuses and actions at read, GraphQL queries without mutations.
+  - `pulls.read` (reader): metadata, contents, pull requests, checks, statuses, actions and issues at read, GraphQL queries without mutations.
+    Issues at read serves the reconciliation's count of open issues (ADR-1137 section 3); GitHub refuses that count of a private repository without it, and the refusal nulls the whole repository of the answer.
   - `merge.read` (writer, protected): metadata and pull requests at read, the merge writer's reads of a pull request and of the merge queue.
   - `merge` and `merge.workflows` (writer, protected): contents and pull requests at write, and workflows at write only for a merge that changes `.github/workflows/`.
   - `status.hub`, `actions.dispatch`, `actions.runs`, `pull.comment` and `pull.lifecycle` (coordinator): exactly the writes of ADR-1661 - the status `agent/hub`, the dispatch of light workflows, cancel and re-run, a comment, and ready or draft.
