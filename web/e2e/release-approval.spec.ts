@@ -223,21 +223,24 @@ test('two allowlisted approval keys release once; a refused key, a new head and 
   const shownVoid = async (why: string) => {
     await go(pullPage);
     await expect(flow).toHaveAttribute('data-view', 'ready', { timeout: 60_000 });
+    // a void request counts nothing (its approvals never count again, ADR-1821 section 6): 0/2, never an active count
     await expect(count).toHaveAttribute('data-state', 'void');
-    await expect(count).toHaveAttribute('data-count', '1');
+    await expect(count).toHaveAttribute('data-count', '0');
     await expect(reason).toHaveAttribute('data-reason', why);
     await expect(give).toHaveCount(0);
   };
+  /** The hub's state of request `id`: state, reason, the approvals that count, and the approvals it keeps (E-66). */
   const stateOf = async (id: string) => {
     const found = (await approvals()).find((item) => item.request_id === id)!;
-    return [found.state, found.reason, found.count];
+    return [found.state, found.reason, found.count, found.approvals.length];
   };
-  /** Polls the hub's state of request `id` until its scheduled facts pass voided it. */
-  const voided = (id: string, why: string) =>
-    expect.poll(() => stateOf(id), { timeout: FACTS_PASS_MS, intervals: [2_000] }).toEqual(['void', why, 1]);
+  /** Polls the hub's state of request `id` until its scheduled facts pass voided it: it then counts nothing and keeps
+   *  its `kept` approvals. */
+  const voided = (id: string, why: string, kept: number) =>
+    expect.poll(() => stateOf(id), { timeout: FACTS_PASS_MS, intervals: [2_000] }).toEqual(['void', why, 0, kept]);
   const before = writes.length;
   releasePull(target, user.org, HEAD_2, TREE_2);
-  await voided(old.request_id, 'stale_head');
+  await voided(old.request_id, 'stale_head', 1);
   await shownVoid('stale_head');
   await expect(reason).toContainText('Staging has a new head');
   expect(writes).toHaveLength(before);
@@ -246,7 +249,7 @@ test('two allowlisted approval keys release once; a refused key, a new head and 
   await page.waitForTimeout(FACTS_PASS_MS);
   await shownVoid('stale_head');
   expect(writes).toHaveLength(before);
-  expect(await stateOf(old.request_id)).toEqual(['void', 'stale_head', 1]);
+  expect(await stateOf(old.request_id)).toEqual(['void', 'stale_head', 0, 1]);
 
   // a new head of staging: the device proposes anew; the page offers the new request at 0/2
   releasePull(target, user.org, HEAD_2, TREE_2);
@@ -286,20 +289,20 @@ test('two allowlisted approval keys release once; a refused key, a new head and 
   // not revived
   const closedBefore = writes.length;
   pullState(target, user.org, 'closed');
-  await voided(withdrawn.request_id, 'not_open');
+  await voided(withdrawn.request_id, 'not_open', 2);
   await shownVoid('not_open');
   await expect(reason).toContainText('no longer open');
   expect(writes).toHaveLength(closedBefore);
   pullState(target, user.org, 'open');
   await page.waitForTimeout(FACTS_PASS_MS);
   await shownVoid('not_open');
-  expect(await stateOf(withdrawn.request_id)).toEqual(['void', 'not_open', 1]);
+  expect(await stateOf(withdrawn.request_id)).toEqual(['void', 'not_open', 0, 2]);
 
   // the operator allowlists the withdrawn key again: the void request's count never rises, no gesture, no order, and
   // the page shows it void, never an active 2/2
   trust(trustDir, target, receiver.bareLine, [lineOf(first!), lineOf(second!)]);
   await page.waitForTimeout(TRUST_RELOAD_MS);
-  expect(await stateOf(withdrawn.request_id)).toEqual(['void', 'not_open', 1]);
+  expect(await stateOf(withdrawn.request_id)).toEqual(['void', 'not_open', 0, 2]);
   await shownVoid('not_open');
   await expect(count).not.toHaveText(/2\/2/);
   expect(writes).toHaveLength(closedBefore);
@@ -388,8 +391,8 @@ test('two allowlisted approval keys release once; a refused key, a new head and 
   expect([release[0]!.origin, release[0]!.base]).toEqual(['release', 'main']);
   // the requests of the old head and of the closed pull request stayed void with their reasons and approvals; theirs did
   // not count towards the new one
-  expect(await stateOf(old.request_id)).toEqual(['void', 'stale_head', 1]);
-  expect(await stateOf(withdrawn.request_id)).toEqual(['void', 'not_open', 1]);
+  expect(await stateOf(old.request_id)).toEqual(['void', 'stale_head', 0, 1]);
+  expect(await stateOf(withdrawn.request_id)).toEqual(['void', 'not_open', 0, 2]);
   expect(requests.filter((item) => item.state === 'ordered')).toHaveLength(1);
   expect(current.approvals).toHaveLength(2);
 });
