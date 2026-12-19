@@ -963,8 +963,8 @@ explicit manual start: `gh workflow run <workflow>.yml --ref <branch>` (Actions 
 They
 have no `pull_request` trigger: no pull request event, no label, no ready for review, no Review 1 comment, no push and
 no schedule starts them or a gate job of them ([ADR-863](../adr/863-heavy-suites-only-by-manual-start.md)).
-The one exception is the newest head of `staging`: the release gate starts each heavy suite there itself, once per head ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 8).
-Since [ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 9 the push to `staging` runs the heavy suites as the called workflows of one run of `release suites` (`.github/workflows/platform-release-suites.yml`), whose jobs show in the Checks of the release pull request, and the gate's own start is the fallback when no such run shows.
+The newest head of `staging` is no exception: a person starts each heavy suite there, and the release gate starts none ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 8, amended 2026-12-19).
+Since the amendment of 2026-12-19 of [ADR-1065](../adr/1065-a38-test-and-review-protocol.md) sections 8 and 9 (the default CI budget) neither a push nor the release gate starts a heavy suite: a person starts `release suites` (`.github/workflows/platform-release-suites.yml`) by hand on the staging head, its jobs show in the Checks of the release pull request, and the release gate stays pending until every heavy suite passed on exactly that head.
 Nothing is
 held, so nothing is released: `scripts/review_hold.py` only answers `released=false` to a workflow file from before
 ADR-863 that still runs its gate.
@@ -1020,7 +1020,7 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
     a moved head fails the first step, ADR-902); push to `develop`, `staging` or `main` (no paths filter), whose run of the head's commit is the release PR's (ADR-957); manual
   - Jobs: `static`: ubuntu-latest, a light check, Python 3.12, `pip install -q -e ".[platform,platform-test,login]"`, `make PYTHON=python3 platform-lint platform-types` (ruff, the migration series check `scripts/check_migrations.py`, mypy); the required A38 job `platform-static` of `.github/a38.json` runs the same commands
 - Workflow: `platform-runner.yml`
-  - Trigger: manual on any branch (ADR-863); on the newest staging head also called by `release suites` on the push to `staging` or on the release gate's fallback dispatch of `release suites` ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 9); a staging head from before `release suites` gets it dispatched on its own by the release gate (section 8)
+  - Trigger: manual on any branch (ADR-863); on the newest staging head also called by `release suites`, which a person starts by hand ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) sections 8 and 9 as amended 2026-12-19)
   - Jobs: `plan` (4 minutes): what the run tests (`scripts/ci_plan.py platform`: everything); `runner`: as many shards of `tests/platform` as `plan` computes (9 minutes each), on ubuntu-24.04 like `guest-linux` (on Ubuntu 26.04, which `ubuntu-latest` gave the shards on 8 December, the Chromium packages took a shard's whole 9 minutes), four xdist workers each, service `postgres:16` (port 55432,
     `AGENT_HUB_TEST_POSTGRES`) for the hub tests, ephemeral PG clusters for the runner tests, Node 24 with `npm ci --prefix contracts` for the contract harness, the OPAQUE binding `native/opaque` built in each shard (wheel cached under the hash of `native/opaque`, so no job waits for a build job), Chromium for the mailbox suites, `.coveragerc-platform`,
     every test but those marked `linux`, `live` or `timing`, uploads `.coverage.*`;
@@ -1031,10 +1031,10 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
     (`coverage-runner-*`, `coverage-timing-*`, `coverage-guest-linux`, never those of `test.yml` in the same run of the release suites), combines with path mapping, checks that every module of the gate is in the data (`scripts/ci_plan.py measured`) and enforces 100 % over everything. macOS is not needed:
     the macOS code paths run on Linux with injected tools
 - Workflow: `platform-guest-linux.yml`
-  - Trigger: `workflow_call` from a run of `platform-runner.yml` (by hand, or on the newest staging head by the release suites or the release gate), manual
+  - Trigger: `workflow_call` from a run of `platform-runner.yml` (by hand, or on the newest staging head by the release suites a person started), manual
   - Jobs: `guest-linux`: ubuntu-24.04, root via sudo, Landlock/systemd/nftables tests (marker `linux`), uploads `.coverage.linux.*`
 - Workflow: `platform-release-suites.yml` (`release suites`)
-  - Trigger: push to `staging`; dispatched on `staging` by the release gate as the fallback when no run of it shows at the staging head in time ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 9); manual (its suites run only on `staging`)
+  - Trigger: manual only, by a person on `staging` ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 9 as amended 2026-12-19; on any other branch its suites are skipped)
   - Jobs: one call per heavy suite (`test.yml`, `platform-runner.yml`, `platform-web.yml`, `platform-web-e2e.yml`), so their jobs show in the Checks of the release pull request `staging` -> `main`,
     and one `report <suite>` job per suite that dispatches the release gate on `main` once the suite ended, only when the gate file of `main` names this workflow ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 9)
 - Workflow: `platform-release-source.yml`
@@ -1043,11 +1043,11 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
     only then it checks out that head without credentials and runs `scripts/release-ancestry.sh`, which fails when head and base have more than one merge base (GitHub would judge the pull request against one of them and may report a false conflict, DFXswiss/app#1854) or, into `main`, when `main` has a commit outside the `staging` head that is no release merge of `staging`;
     GitHub starts no `pull_request` run while it reports the pull request as conflicting, so in that state the check has no run (a missing required check blocks; it does not pass), and the signal is `auto-release-pr.yaml`, which runs the same script on every push to `develop` or `staging` before it opens or keeps a release pull request and fails its run when it fails
 - Workflow: `platform-web.yml`
-  - Trigger: manual on any branch (ADR-889); on the newest staging head also called by `release suites` on the push to `staging` or on the release gate's fallback dispatch of `release suites` ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 9); a staging head from before `release suites` gets it dispatched on its own by the release gate (section 8)
+  - Trigger: manual on any branch (ADR-889); on the newest staging head also called by `release suites`, which a person starts by hand ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) sections 8 and 9 as amended 2026-12-19)
   - Jobs: a heavy suite (4 to 7 minutes measured; ADR-889 cites the runs) of two jobs side by side, each 9 minutes at most, so the runners' spread in speed fits into each (in one job run 50208265573 was cancelled at 9 minutes, about 35 % slower in every step):
     `web`: Node 24, `npm ci`, `npm run build:check`, `npm run lint`, `npm run typecheck`, `npm run build`; `vitest`: Node 24, `npm ci`, `npm run test:coverage` (Vitest thresholds; one worker per core)
 - Workflow: `platform-web-e2e.yml`
-  - Trigger: manual on any branch (ADR-854, ADR-863); on the newest staging head also called by `release suites` on the push to `staging` or on the release gate's fallback dispatch of `release suites` ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 9); a staging head from before `release suites` gets it dispatched on its own by the release gate (section 8)
+  - Trigger: manual on any branch (ADR-854, ADR-863); on the newest staging head also called by `release suites`, which a person starts by hand ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) sections 8 and 9 as amended 2026-12-19)
   - Jobs: `vitest`, one `shard` per shard of `web/e2e/shards/plan.ts`, and `merge`; the release gate counts the suite only when every one of them ran and passed (`REQUIRED_JOBS` of `platform-release-gate.yml`)
     - Why shards: in one job every lane, the hubs, PostgreSQL and the instrumented build shared four cores; run 50335808712 ended at its 90 minutes with 78 failures and 502 passed, run 50316507542 with 179 failures.
     - `vitest` (15 minutes): `npm run build:check`, `npm run test:coverage`; uploads the raw Vitest coverage for `merge`
@@ -1063,7 +1063,7 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
     - Wall time: about 5 minutes of setup and up to 55 minutes of tests per shard, then about 5 minutes of `merge`: at most 80 minutes for the run, below the 90 minutes of the single job before.
     - far longer than ten minutes, so never started by a pull request, a label, a schedule or a push other than the push to `staging` (the trigger above)
 - Workflow: `test.yml`
-  - Trigger: manual on any branch (ADR-863); on the newest staging head also called by `release suites` on the push to `staging` or on the release gate's fallback dispatch of `release suites` ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 9); a staging head from before `release suites` gets it dispatched on its own by the release gate (section 8)
+  - Trigger: manual on any branch (ADR-863); on the newest staging head also called by `release suites`, which a person starts by hand ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) sections 8 and 9 as amended 2026-12-19)
   - Jobs: `shard`: four shards of the legacy suite with coverage (7 minutes each); `timing`: the tests marked `timing` without coverage (7 minutes); `pytest`: runs unless cancelled, fails when a shard or `timing` did not pass, combines the coverage and checks `fail_under`
 
 - E2E, ATK, PERF and LIVE are not in GitHub CI (they need macOS with Lima and nested virtualization); they run on

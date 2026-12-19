@@ -992,16 +992,72 @@ def test_the_gate_holds_no_right_to_start_a_workflow() -> None:
     assert "/dispatches" not in GATE.read_text(encoding="utf-8")
 
 
-def test_no_light_check_starts_a_gate_run() -> None:
-    """A staging push runs the light checks; they start no gate run (default CI budget): only the heavy workflows,
-    which only a manual start runs, are `workflow_run` triggers, and only on request and completion."""
+LIGHT_PUSH_SKIP = (
+    "!(github.event.workflow_run.event == 'push' && github.event.workflow_run.run_attempt == 1 && "
+    "(github.event.workflow_run.name == 'platform-static' || github.event.workflow_run.name == 'platform-pr-check'))"
+)
+
+
+def _gate_job_runs(event: dict[str, Any]) -> bool:
+    """Evaluate the workflow_run part of the gate job's condition for one `workflow_run` payload (the only part this
+    rule changes): staging of this repository, and not the first attempt of a light check's push run."""
+    condition = " ".join(yaml.safe_load(GATE.read_text(encoding="utf-8"))["jobs"]["gate"]["if"].split())
+    assert LIGHT_PUSH_SKIP in condition
+    run = event
+    return (
+        run["head_repository"] == REPO
+        and run["head_branch"] == "staging"
+        and not (run["event"] == "push" and run["run_attempt"] == 1 and run["name"] in LIGHT.values())
+    )
+
+
+def test_the_gate_follows_every_judged_workflow_and_keeps_its_schedule() -> None:
+    """Release freshness: every judged workflow and the release suites stay `workflow_run` triggers with all three
+    types, and the schedule stays four times an hour (the fallback for a dropped event)."""
     data = yaml.safe_load(GATE.read_text(encoding="utf-8"))
     on = data.get("on", data.get(True))
     assert on["workflow_run"]["workflows"] == [
-        "test", "platform-runner", "platform-web", "platform-web-e2e", "release suites"
+        "platform-static", "platform-pr-check", "test", "platform-runner", "platform-web", "platform-web-e2e",
+        "release suites",
     ]
-    assert on["workflow_run"]["types"] == ["requested", "completed"]
-    assert on["schedule"] == [{"cron": "7 * * * *"}]
+    assert on["workflow_run"]["types"] == ["requested", "in_progress", "completed"]
+    assert on["schedule"] == [{"cron": "7,22,37,52 * * * *"}]
+
+
+@pytest.mark.parametrize(
+    ("name", "event", "attempt", "runs"),
+    [
+        # the staging push's own light runs: no gate run (default CI budget)
+        ("platform-static", "push", 1, False),
+        ("platform-pr-check", "push", 1, False),
+        # a re-run or a person's dispatch of a light check: judged at once, so no stale success stands
+        ("platform-static", "push", 2, True),
+        ("platform-pr-check", "push", 3, True),
+        ("platform-static", "workflow_dispatch", 1, True),
+        ("platform-pr-check", "workflow_dispatch", 1, True),
+        # every heavy run and the release suites: judged on every attempt
+        ("test", "workflow_dispatch", 1, True),
+        ("platform-web-e2e", "workflow_dispatch", 2, True),
+        ("release suites", "workflow_dispatch", 1, True),
+    ],
+)
+def test_only_the_first_attempt_of_a_light_push_run_starts_no_gate_run(
+    name: str, event: str, attempt: int, runs: bool
+) -> None:
+    payload = {"head_repository": REPO, "head_branch": "staging", "event": event, "run_attempt": attempt, "name": name}
+    assert _gate_job_runs(payload) is runs
+
+
+def test_a_rerun_of_a_light_check_on_a_passed_head_holds_the_gate_pending(tmp_path: Path) -> None:
+    """No stale success: a head that passed shows `pending` as soon as a re-run of a light check is requested, and
+    `failure` once it failed; the re-run's events start a judging run (above)."""
+    runs, jobs = green_runs()
+    runs["platform-static.yml"][0].update({"status": "in_progress", "conclusion": None, "run_attempt": 2})
+    run = run_release_gate(tmp_path / "running", runs=runs, jobs=jobs, event="workflow_run")
+    assert run.final() == "pending"
+    runs["platform-static.yml"][0].update({"status": "completed", "conclusion": "failure"})
+    run = run_release_gate(tmp_path / "failed", runs=runs, jobs=jobs, event="workflow_run")
+    assert run.final() == "failure"
 
 
 @pytest.mark.parametrize("workflow", sorted(HEAVY))

@@ -60,19 +60,27 @@
 # run of that suite in its group `<suite>-refs/heads/staging`. It reads the release pull request, the workflow runs of
 # the head and their jobs, the statuses of the head and the comments through the API, checks out nothing and runs no
 # code of the pull request. No two suites share a group, so none cancels another.
+# Transition: the required `pull_request` run uses main's file, so until the release that brings this amendment reaches
+# main, main's older gate still dispatches the release suites (or each missing suite) on staging when none shows at the
+# head; the release pull request of that release gets its suites that way once. From then on no gate file starts a
+# suite; the `workflow_run`, comment and schedule runs use this file of the default branch from its merge into develop.
 #
 # When it judges: (a) the release pull request staging -> main of this repository is opened, reopened, synchronized,
 # edited or marked ready; (b) a comment on a pull request is created, edited or deleted whose body holds the record
 # marker, or held it before the edit (`changes.body.from`, so editing the marker out of a record judges again); (c) a
-# run of one of the five heavy workflows (the four heavy suites and the release suites) on staging of this repository
-# is requested or completed - only a manual start runs them, so these runs are follow-ups of that start, never of a
-# push; the light checks of a staging push start no gate run of their own (default CI budget): the release pull
-# request's own event, the suites' events and reports, a record and the schedule judge them; (d) a dispatch on main -
-# by a person (Actions -> release gate -> Run workflow, branch main), or by the job `report <suite>` of a manually
-# started run of the release suites right after that suite ended, only when the file of main names the release suites,
-# so its status follows at once; (e) the schedule, once an hour off the full hour on the default branch, as the
-# fallback for an event GitHub delayed or dropped (the status then stays pending until the next event); a dispatch of
-# the gate on main judges at once. Every other event gives a skipped job. Every judging
+# run of one of the seven workflows (the six it judges and the release suites) on staging of this repository is
+# requested, in progress or completed, also a run that names no pull request (a manual run), so a suite shows `running`
+# while it runs - except the first attempt of a light check's `push` run (default CI budget, 2026-12-19): those two runs
+# belong to the staging push itself, and their six events judged nothing that waits for them, since a release head
+# passes only after its heavy suites, which a person starts after the push and whose own events, reports and the
+# schedule judge the head again; their job is skipped and takes no runner. A re-run of a light check (attempt 2 or
+# later) and a light run a person dispatched are judged at once, so a head that passed never keeps a stale `success`
+# while a newer run of a light check runs or failed; (d) a dispatch on main - by a person (Actions -> release gate ->
+# Run workflow, branch main), or by the job `report <suite>` of a manually started run of the release suites right
+# after that suite ended, only when the file of main names the release suites, so its status follows at once; (e) the
+# schedule, four times an hour off the full hour on the default branch, independent of any push: the fallback for an
+# event GitHub delayed or dropped (the status then stays pending until it), so a change is normally judged within about
+# 15 minutes; a dispatch of the gate on main judges at once. Every other event gives a skipped job. Every judging
 # run looks up the open release pull requests staging -> main of
 # this repository through the API, judges each, posts the statuses that changed and ends green; with none it posts
 # nothing. (b), (c) and (e) run the workflow file of the default branch, (a) the one of the pull request's merge commit
@@ -149,13 +157,12 @@ on:
     types: [opened, reopened, synchronize, edited, ready_for_review]
   issue_comment:
     types: [created, edited, deleted]
-  # only the heavy workflows, which only a manual start runs: a light check of a staging push starts no gate run
   workflow_run:
-    workflows: [test, platform-runner, platform-web, platform-web-e2e, release suites]
-    types: [requested, completed]
+    workflows: [platform-static, platform-pr-check, test, platform-runner, platform-web, platform-web-e2e, release suites]
+    types: [requested, in_progress, completed]
   workflow_dispatch:
   schedule:
-    - cron: "7 * * * *"
+    - cron: "7,22,37,52 * * * *"
 
 permissions:
   # reads the runs and their jobs; it dispatches nothing
@@ -180,7 +187,9 @@ jobs:
       (contains(github.event.comment.body, '<!-- A38-RELEASE-RECORD:v1 ') ||
       contains(github.event.changes.body.from, '<!-- A38-RELEASE-RECORD:v1 '))) ||
       (github.event_name == 'workflow_run' && github.event.workflow_run.head_repository.full_name == github.repository &&
-      github.event.workflow_run.head_branch == 'staging')
+      github.event.workflow_run.head_branch == 'staging' &&
+      !(github.event.workflow_run.event == 'push' && github.event.workflow_run.run_attempt == 1 &&
+      (github.event.workflow_run.name == 'platform-static' || github.event.workflow_run.name == 'platform-pr-check')))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
