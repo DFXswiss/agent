@@ -1360,6 +1360,10 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Its cold phase on #1755 at 11,800,000 rows (`AGENT_HUB_AUDIT_TIMING_VOLUME=production`), first executions in ms: scattered targets of about 1,000 rows alone 3.9, with `wg` 4.3, as a member 2.7; the organization's target 2.1, its leaf 3.2, its group behind the deep cursor 1.9.
   - Its three explained first executions at most 1.7 ms: a full page read 201 rows and never the window's size, a window that matches nothing 500 rows.
   - The same run: the 20 statements at most 3.6 ms first and 1.4 ms warm, the calls at most 16.5 ms; at 2,000,000 rows the cold phase at most 4.0 ms and the calls at most 9.6 ms (work VM with 8 cores, PostgreSQL 16, page cache of the load warm).
+- Again after the merge of develop, on 8df0dc0 at 11,800,000 rows (work VM with 4 cores, PostgreSQL 16 in Docker), with every scan of `hub.audit` in the 20 statements' plans asserted through the expected index: passed.
+  - Cold first executions: scattered targets alone 19.0, with `wg` 29.2, as a member 3.0; the organization's target 3.5, its leaf 17.4, its group behind the deep cursor 6.1 ms; the three explained ones at most 1.6 ms.
+  - The 20 statements at most 26.4 ms first and 0.9 ms warm without statistics, at most 1.8 ms first and 0.9 ms warm analyzed; the calls at most 7.1 ms, the end of a manager at most 5.9 ms.
+  - At 2,000,000 rows on the same VM: cold first executions at most 4.1 ms, the statements at most 2.3 ms, the calls at most 5.1 ms.
 
 ### V50
 
