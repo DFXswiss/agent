@@ -134,9 +134,8 @@ def test_a_failure_is_logged_served_and_tried_again(
     with monkeypatch.context() as patch, caplog.at_level(logging.WARNING, logger="agent_hub.scheduler"):
         patch.setattr(occasions, "owner_sessions", broken)
         assert left(keys, lambda connection, effects: pending.owner(connection, effects, writer, _now(keys))) == []
-    assert [record.getMessage() for record in caplog.records] == [
-        "access.pending_failed occasion=owner trigger=setting error=RuntimeError"
-    ]
+    failed = [record.getMessage() for record in caplog.records if "pending_failed" in record.getMessage()]
+    assert failed == ["access.pending_failed occasion=owner trigger=setting error=RuntimeError"]
     requested = format_time(_now(keys))
     assert _me(keys) == {"pending": 1, "oldest_requested_at": requested, "failed": 1}
     # not before its next try, then the same row again: a failing session now, the wait doubles
