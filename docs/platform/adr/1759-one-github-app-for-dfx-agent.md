@@ -18,7 +18,8 @@ Nor of [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) and
 ## Context
 
 - ADR-1316 D-1 left open how the hub writes to GitHub and recommended a second App held only by the hub.
-- ADR-1660 section 7 and pull request #1682 built the merge writer on such a separate merge App (`AGENT_HUB_MERGE_APP_*`), and `agent_hub.prflow.live` waits for that credential.
+- ADR-1660 section 7 first planned the merge writer on such a separate merge App; pull request #1682, merged into `develop`, built the writer (`agent_hub.merging.github_writer.AppWriter`) on a token source instead, `context.github_tokens` (`merging.policy.TokenSource`, `TokenUnavailable`), which nothing supplied yet, so the writer stayed fail-closed.
+- `agent_hub.prflow.live` has a writer for the coordination writes of ADR-1661 that waits for a call over the one App as well.
 - ADR-1137 gave the hub a separate read-only App for its reader.
 - The App "DFX Agent" (6080269, slug `dfx-agent`, owner DFXswiss) already exists, is installed on the organization and already is the source GitHub's rulesets require for `agent/approval` (ADR-871 section 1).
 - Its public record names the repository permissions actions, checks, contents, issues, pull requests, statuses and workflows at write, and metadata at read (checked by #1752 on 2026-12-19).
@@ -88,7 +89,8 @@ Nor of [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) and
 
 ### 6. One quota, retries and the request path
 
-- Every token of the installation shares one rate limit at GitHub, so the provider keeps one rate guard (the rule of ADR-1137 section 3) for every mint and request.
+- Every token of the installation shares one rate limit at GitHub, so the provider keeps one rate guard (the rule of ADR-1137 section 3) for every mint and for every request of its clients.
+- The merge executor's writer sends its requests with its own client and its token of exactly its scope (section 4), so the guard holds and observes only the mints of its tokens; the writer handles GitHub's rate limit itself (`rate_limited` as unclear, never repeated blindly, ADR-1660 section 4).
 - A rate-limit answer holds every operation until the time GitHub names, and the provider shows it (`quota`).
 - The provider retries nothing; the merge executor still never repeats an unclear write (ADR-1660 section 4), and a 401 drops only the token of its key.
 - The provider is used by the hub's jobs only: no Agent API route imports it (`tests/platform/hub/dfx_app/test_config.py`), so no request and no SQL statement waits for GitHub (ADR-1191, rule E-87).
@@ -98,12 +100,13 @@ Nor of [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) and
 
 Each consumer moves in its own pull request, behind its existing switch, and keeps its old path until parity is verified on that path:
 
-- The merge writer of #1682 (`agent_hub.merging.github_writer.AppWriter`) takes its tokens from `context.github_tokens` (section 4) instead of `AGENT_HUB_MERGE_APP_*`; the adaptation belongs to the task that owns #1682, and no separate merge App is configured anywhere.
+- The merge writer of #1682 (`agent_hub.merging.github_writer.AppWriter`, already on `develop`) takes its tokens from `context.github_tokens`, which this decision supplies (`HubTokens`, section 4) with the contract's own `merging.policy.TokenUnavailable`; no separate merge App is configured anywhere.
 - `agent_hub.prflow.live.GitHubWriter` takes its calls from the role `coordinator`: `status` through `status.hub`, `ready` and `draft_hold` through `pull.lifecycle`, `ci_cancel` and `ci_rerun` through `actions.runs`, `ci_dispatch` and `ci_recover` through `actions.dispatch`.
 - The approval gate of P10 writes `agent/approval` through the role `approval` when it moves into the hub process (ADR-1316 D-3).
 - The coordination part of the CI controller (P11a) moves to the hub and uses the role `coordinator`; its key copy on pool devices is then retired by the operator (ADR-538, rule E-62), never moved.
 - The reader of ADR-1137 moves to the role `reader` (#1765) and keeps its separate read-only App until then, on the production hub only.
 - The company record of ADR-681 and ADR-871, which acts for sessions through the central executor, is unchanged by this decision; its consumers (session operations, the approval gate on older runners, image builds) keep their path until their own work packages move them.
+- Open under the owner's rule of section 0: the company record of the central executor and the CI controller's key copy are outside the hub's boundary; whether a DEV or STG environment reaches DFX repositories through them is to be checked and closed in their own work packages, and this decision does not widen them.
 - Parity is proven with synthetic fixtures in the tests and, live, on the production hub only (section 9); nothing is verified with real DFX access on DEV or STG, nothing is uninstalled, and no installation, repository permission or member permission on GitHub changes.
 
 ### 8. Rollout and rollback on the production hub
@@ -133,7 +136,7 @@ Each consumer moves in its own pull request, behind its existing switch, and kee
 ## Consequences
 
 - ADR-1316 D-1 is decided: the production hub writes with the one App "DFX Agent", not with a second App, with its own key of that App on the hub, which is no runner device (rule E-62 is not touched).
-- ADR-1660 section 7 and the merge App of #1682 are superseded: `AGENT_HUB_MERGE_APP_*` is not configured on any hub.
+- ADR-1660 section 7's separate merge App is superseded: no hub configures a separate merge App, and the merge writer of #1682 takes its tokens from `context.github_tokens`.
 - ADR-1137 section 2 keeps its separate App until the reader's move (#1765), and only on the production hub: DEV and STG hold no reader App either (section 0).
 - A DEV or STG hub that still carries `AGENT_HUB_GITHUB_APP_*` refuses to start once this change is deployed there; the operator removes those settings first.
 - The runbook [hub-only-merge-github-enforcement.md](../runbooks/hub-only-merge-github-enforcement.md) carries the owner's steps on GitHub; this ADR carries the hub's side.

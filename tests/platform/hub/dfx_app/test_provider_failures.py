@@ -288,3 +288,35 @@ def test_install_reads_nothing_and_builds_no_provider(key: rsa.RSAPrivateKey) ->
     with pytest.raises(TokenUnavailable) as raised:
         installed.token("DFXswiss/agent", WRITE)
     assert raised.value.code == "not_configured"
+
+
+class NoNetwork(httpx.BaseTransport):
+    """A transport that fails the test on any request."""
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        raise AssertionError(f"no request may be sent: {request.method} {request.url.path}")
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "https://dev-agent.dfx.swiss",
+        "https://stg-agent.dfx.swiss",
+        "http://localhost:8788",
+        "https://hub.example.com",
+        "",
+    ],
+)
+def test_the_provider_itself_refuses_every_origin_but_production_without_a_request(
+    key: rsa.RSAPrivateKey, origin: str
+) -> None:
+    with pytest.raises(DfxAppError) as raised:
+        DfxAppProvider(
+            DfxAppCredentials(INSTALLATION, key),
+            identity_file.load(),
+            repos=REPOS,
+            tenant=TENANT,
+            origin=origin,
+            transport=NoNetwork(),
+        )
+    assert raised.value.code == "environment_refused"

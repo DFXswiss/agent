@@ -10,9 +10,12 @@ The integration contract of the merge executor's writer (`agent_hub.merging.gith
   or narrowed, and no installation-wide token exists on this path.
 - `HubTokens.drop(repo, permissions, token)`: forget that token after GitHub's `401`, only while it is still the kept
   one, so the next `token` exchanges a new one for the same scope.
-- Every refusal is `TokenUnavailable` with the provider's code (`not_configured`, `identity_mismatch`,
-  `installation_suspended`, `repo_outside_scope`, `permission_missing`, `scope_refused`, `throttled`, `rate_limited`,
-  `unreachable`, ...), never a token or a key.
+- Every refusal is the contract's own `merging.policy.TokenUnavailable` with the provider's code (`not_configured`,
+  `identity_mismatch`, `installation_suspended`, `repo_outside_scope`, `permission_missing`, `scope_refused`,
+  `throttled`, `rate_limited`, `unreachable`, ...), never a token or a key, so the writer turns it into its
+  `WriterError("token_<code>")` and the executor records the request as unwritten.
+- The writer sends its requests with its own client, so the provider's rate guard holds and observes only the mints
+  of its tokens, not the writer's requests (ADR-1759 section 6).
 - The token is only for the hub process's merge writer: it never reaches a log, a device, a session, a work VM or
   an answer of the Agent API, and the reader and every other role keep their scoped clients (`RoleView.client`).
 
@@ -31,16 +34,10 @@ from typing import Any
 from agent_hub.dfx_app import identity as identity_file
 from agent_hub.dfx_app import shared
 from agent_hub.dfx_app.provider import DfxAppError, DfxAppProvider
+from agent_hub.merging.policy import TokenUnavailable
 
 ROLE = "writer"
-
-
-class TokenUnavailable(Exception):
-    """No token for the asked scope: the provider's `code`, never a token or a key."""
-
-    def __init__(self, code: str) -> None:
-        super().__init__(code)
-        self.code = code
+__all__ = ["ROLE", "HubTokens", "TokenUnavailable", "install"]
 
 
 class HubTokens:
