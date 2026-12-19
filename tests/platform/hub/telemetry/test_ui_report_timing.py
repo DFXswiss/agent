@@ -1,7 +1,8 @@
 """U-HUB-telemetry (timing, ADR-1191 sections 2 and 6): `POST /v1/telemetry/ui` answers each report within 100 ms at the
-hub beside a held lock of the day of before #1668, beside another report's open transaction and with `REPORTERS`
-clients at once, and `GET /v1/platform/ui-health` answers within 100 ms for its default 7 and its longest 90 days - on
-a `hub.ui_health_slot` of `DAYS` days of every view in both kept versions in every one of its `SLOTS` slots, beside a
+hub beside a held lock of the day of before #1668, beside another report's open transaction, with `REPORTERS`
+clients at once and with `CROWD` (more than the slots, as many as the hub's pool has connections), and
+`GET /v1/platform/ui-health` answers within 100 ms for its default 7 and its longest 90 days - on a
+`hub.ui_health_slot` of `DAYS` days of every view in both kept versions in every one of its `SLOTS` slots, beside a
 `hub.ui_health_daily` of the same days (the rows the hub keeps after three years, rule E-66: 1,095 days x 2 versions x
 every view type, and the slots at their most), quieted before the timed calls (`tests/platform/hub/quiet.py`).
 
