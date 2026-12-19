@@ -220,6 +220,13 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Measured: 2026-12-16 by #1382, the volume test runs above; no call before V3 wrote the template task's queue, so every run measured its declared scene.
 - Not known: whether a single request over 100 ms (run 1 on a slow machine, run 5 on a quiet one, no statement over 100 ms) is the code or the machine; a run on a dedicated runner decides.
 - Repair: none yet.
+- #1859 changes the hold rule of a suspended session that this route, the attention refresh and the watchdog read: one `EXISTS` over `hub.session_access` by its primary key (`watchdog.HOLDS_SQL`, the column `main_order_waits` of `_INPUTS`), and the organization's credit for a session suspended for model quota without another hold.
+- Measured 2026-12-19 with `tests/platform/hub/monitorops/test_held_prompts_timing.py` on one 4-core work VM with PostgreSQL 16, interleaved base, head, base, head, 200 calls per route and statement after 20 warm ones (slowest, p99 and median in ms), base 6be6841, head the code of #1859.
+- Volume: that of `tests/platform/hub/monitorops/test_notices_timing.py` and 2,000 main sessions suspended for model quota on the measured device, every second one with a waiting access order; the measured task's session holds a prompt past `UNDELIVERED_AFTER` with its wait lifted, so each call reads the credit.
+- `GET /v1/tasks/{task}/queue` of that task: base 4.3, 4.3, 2.8 and 13.2, 10.3, 4.5; head 5.8, 5.5, 3.3 and 7.1, 6.6, 4.8.
+- `PUT /v1/tasks/{task}/fields` (status, the attention refresh): base 23.3, 20.6, 7.4 and 11.3, 11.2, 8.2; head 12.2, 11.2, 8.4 and 14.9, 14.7, 10.9.
+- The watchdog's statements, timed around each call on one connection (no route runs them): `_WATCHED` base 0.8, 0.8, 0.6 and 1.1, 1.1, 0.8, head 1.8, 1.7, 1.3 and 1.8, 1.7, 1.5; `_locked` with `_due` of the held session base 0.6, 0.5, 0.3 and 1.0, 1.0, 0.4, head 1.7, 1.6, 1.0 and 2.1, 2.1, 1.3.
+- No request or statement of #1859's measurement went over 100 ms.
 
 ### V4
 

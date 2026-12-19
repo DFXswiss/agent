@@ -707,6 +707,7 @@
   "hub/monitoring/test_stream.py": 9.4,
   "hub/monitoring/test_workvm.py": 7.8,
   "hub/monitorops/test_deadman.py": 10.2,
+  "hub/monitorops/test_held_prompts_timing.py": 0.0,
   "hub/monitorops/test_notices.py": 18.2,
   "hub/monitorops/test_notices_no_flush.py": 3.6,
   "hub/monitorops/test_notices_timing.py": 0.0,
