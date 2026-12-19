@@ -9,9 +9,14 @@ import { lazyScreen } from '../../lazy/screen';
 const TaskScreen = lazyScreen(() => import('./TaskScreen'), 'TaskScreen');
 const GlancePullsScreen = lazyScreen(() => import('./glance/GlancePullsScreen'), 'GlancePullsScreen');
 const ChildrenScreen = lazyScreen(() => import('./work/ChildrenScreen'), 'ChildrenScreen');
+const WatchersScreen = lazyScreen(() => import('./work/WatchersScreen'), 'WatchersScreen');
+const WorkLogsScreen = lazyScreen(() => import('./work/WorkLogsScreen'), 'WorkLogsScreen');
 
 export const routes: RouteObject[] = [
   { path: '/o/:org/t/:task', element: <TaskScreen /> },
   { path: '/o/:org/t/:task/pulls', element: <GlancePullsScreen /> },
   { path: '/o/:org/t/:task/children', element: <ChildrenScreen />, handle: WORK_ROUTE },
+  // the full lists of the watchers and of the work logs of a task (WM-17, calm pages C4), routes of the feature
+  { path: '/o/:org/t/:task/watchers', element: <WatchersScreen />, handle: WORK_ROUTE },
+  { path: '/o/:org/t/:task/worklogs', element: <WorkLogsScreen />, handle: WORK_ROUTE },
 ];

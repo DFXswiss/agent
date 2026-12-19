@@ -63,7 +63,7 @@ export function WorkNotificationsSection() {
   };
 
   return (
-    <div className="flex flex-col gap-2" data-testid="settings.work-notifications">
+    <div className="flex flex-col gap-2" data-testid="settings.work-notifications.switches">
       <p className="text-sm text-theme-text-muted">{t('watching.preferences.intro')}</p>
       <ul className="flex flex-col gap-1">
         {shown.map(({ key }) => {
