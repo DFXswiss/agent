@@ -18,14 +18,17 @@ import asyncio
 from typing import Any, cast
 from uuid import UUID
 
+from fastapi import Request
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
 from agent_hub import signals
 from agent_hub.agents import orchestrator
 from agent_hub.agents.identity import actor
 from agent_hub.agents.keys import key_id_of as agent_key_id
-from agent_hub.agents.scope import session_paired
+from agent_hub.agents.scope import session_paired, steps_confirmable
+from agent_hub.auth.keys import Principal
 from agent_hub.errors import HubError
+from agent_hub.features import STEP_CONFIRMATION
 from agent_hub.events.notify import announce
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
@@ -41,6 +44,7 @@ from agent_hub.orgs.append import (
     trust_entry,
 )
 from agent_hub.orgs.genesis import Created, create_org
+from agent_hub.stepconfirm.gate import BODY_KEY, Outcome, Step, admit
 from agent_hub.stream.publish import Audience, AudienceKind, close_keys, publish
 from agent_hub.workgroups import session_vm
 
@@ -287,15 +291,40 @@ def _append(context: HubContext, org_id: UUID, appender: Appender, body: AppendR
         return result
 
 
-@router.post("/v1/orgs/{org}/log", auth="browser", right="per_entry_type", max_body=EVENT_BATCH_BYTES)
-async def post_log(context: Context, principal: CurrentPrincipal, org: str, body: AppendRequest) -> dict[str, Any]:
+LOG_ROUTE = "/v1/orgs/{org}/log"
+
+
+async def _trust_gate(context: HubContext, principal: Principal, request: Request) -> None:
+    """The person's confirmation of an organization (ADR-082 section 9.1, a `trust` entry): while the feature
+    `step_confirmation` is on, an active agent of its user - a local agent or the hosted orchestrator - writes it only
+    with the person's step confirmation of exactly this request, as every step of the person (ADR-1750 gap G1,
+    `agent_hub.stepconfirm.gate`); an account without a passkey and the feature off keep the rule before it: an agent
+    paired to a session is refused (ADR-1528 section 3), a local agent writes it."""
+    if (
+        principal.kind == "agent"
+        and principal.attributes.get("state") == "active"
+        and context.config.features.enabled(STEP_CONFIRMATION)
+        and steps_confirmable(principal)
+    ):
+        raw = request.scope.get(BODY_KEY)
+        step = Step.of("POST", LOG_ROUTE, request.url.path, request.scope.get("query_string", b""), bytes(raw or b""))
+        agent = cast(UUID, principal.attributes.get("agent_id"))
+        if await asyncio.to_thread(admit, context, user_id(principal), agent, step) is Outcome.ADMITTED:
+            return
+    if session_paired(principal):
+        raise HubError("forbidden")
+
+
+@router.post(LOG_ROUTE, auth="browser", right="per_entry_type", max_body=EVENT_BATCH_BYTES)
+async def post_log(
+    context: Context, principal: CurrentPrincipal, org: str, body: AppendRequest, request: Request
+) -> dict[str, Any]:
     org_id = _org_id(org)
     for index, entry in enumerate(body.entries):
         if browser_refuses(entry.get("body")):
             raise HubError("request_invalid", detail={"pointers": [f"/entries/{index}"]})
-    if session_paired(principal) and any(trust_entry(entry.get("body")) for entry in body.entries):
-        # the person's confirmation of an organization (ADR-082 section 9.1) stays with the person (ADR-1528 section 3)
-        raise HubError("forbidden")
+    if any(trust_entry(entry.get("body")) for entry in body.entries):
+        await _trust_gate(context, principal, request)
     result = await asyncio.to_thread(_append, context, org_id, user_of(principal), body)
     await publish_append_async(context, result)
     return {"head": result.head.to_json()}

@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/me-step-confirmation-confirm-post.request.json",
+  "title": "POST /v1/me/step-confirmations/{confirmation_id}/confirm request",
+  "description": "Body of POST /v1/me/step-confirmations/{confirmation_id}/confirm (ADR-1750 gap G1): a fresh assertion of an active sign-in passkey of the caller over the challenge of POST /v1/me/recovery/begin, checked as before a further passkey is added (04-crypto.md section 5.6). Only a browser session sends it: no agent confirms a step of the person.",
+  "type": "object",
+  "properties": {
+    "assertion": {
+      "type": "object",
+      "properties": {
+        "ceremony_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "credential_id": {
+          "$ref": "../common.json#/$defs/credential_id"
+        },
+        "authenticator_data": {
+          "$ref": "../common.json#/$defs/b64u",
+          "type": "string",
+          "maxLength": 8192
+        },
+        "client_data_json": {
+          "$ref": "../common.json#/$defs/b64u",
+          "type": "string",
+          "maxLength": 8192
+        },
+        "signature": {
+          "$ref": "../common.json#/$defs/b64u",
+          "type": "string",
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "ceremony_id",
+        "credential_id",
+        "authenticator_data",
+        "client_data_json",
+        "signature"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "assertion"
+  ],
+  "additionalProperties": false
+}

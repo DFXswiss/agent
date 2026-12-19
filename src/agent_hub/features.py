@@ -204,6 +204,13 @@ protected branches and separate duties live in the device-held workgroup setting
 executor's assessor fails every request on `merge_criteria`, so the hub merges nothing; on, it applies the workgroup's
 own constraints as the hub keeps them (`mergepolicy.engine.HubAssessor.criteria`) and still fails on `merge_criteria`
 while it keeps none; the hub's own conditions never stand for them. No route is behind it."""
+STEP_CONFIRMATION = "step_confirmation"
+"""The person's single-use confirmation of a step of the person (ADR-1750 gap G1, `agent_hub.stepconfirm`): an active
+agent of an account with a passkey - a local agent and the hosted orchestrator alike - takes a route of
+`agents.scope.ORCHESTRATOR_EXCEPTIONS` (and the trust entry of `POST /v1/orgs/{org}/log`) only with a confirmation the
+person gave with a fresh passkey assertion for exactly that request; the three routes of `/v1/me/step-confirmations`
+serve the person and the agents. Off, none of the routes exists and the gate is as before: a local agent takes these
+steps with its signed request and an agent paired to a session is refused them; rows stored while it was on stay."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -239,6 +246,7 @@ FEATURES = (
     HUB_PR_MERGE_HANDOFF,
     HUB_PR_LIVE,
     MERGE_CRITERIA_HUB,
+    STEP_CONFIRMATION,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

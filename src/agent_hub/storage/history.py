@@ -577,6 +577,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the merge managers of an organization (ADR-1660 amendment of 2026-12-18, 20261218190121_merge_managers):
         # ended, never deleted
         "merge_manager": (Kept(ORG, ("id",)),),
+        # the person's step confirmations (ADR-1750 gap G1, 20261219174500_step_confirmation): decided and used,
+        # never deleted
+        "step_confirmation": (Kept(_user(), ("id",)),),
         # the merge constraints the hub keeps of a workgroup (ADR-1316 D-7, 20261219132049_wg_merge_constraints): one
         # row per workgroup, overwritten by the next publication, never deleted
         "wg_merge_constraints": (Kept(WG, ("wg_id",)),),

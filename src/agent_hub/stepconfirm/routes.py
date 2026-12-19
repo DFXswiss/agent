@@ -1,0 +1,59 @@
+"""Routes of the person's step confirmations (ADR-1750 gap G1; feature `step_confirmation`; `person`):
+
+- `GET /v1/me/step-confirmations` (`user`): the user's open confirmations, for the web client and the user's agents.
+- `POST /v1/me/step-confirmations/{confirmation_id}/confirm` (`user`, a browser session only: an entry of
+  `agents.scope.EXCEPTIONS`): the person's confirmation with a fresh passkey assertion.
+- `POST /v1/me/step-confirmations/{confirmation_id}/decline` (`user`): the person's or an agent's decline.
+
+Off, none of them exists. The gate that stores and consumes the confirmations is in the request pipeline
+(`agent_hub.stepconfirm.gate`, `agent_hub.http.pipeline`), never in a handler.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any, cast
+from uuid import UUID
+
+from agent_hub.auth.fields import Empty, Strict
+from agent_hub.features import STEP_CONFIRMATION
+from agent_hub.http.context import Context, CurrentPrincipal, HubContext
+from agent_hub.http.routing import HubRouter
+from agent_hub.me.recovery_code import RecoveryAssertion
+from agent_hub.stepconfirm import person
+from agent_hub.workgroups.routes import path_id
+
+router = HubRouter()
+PATH = "/v1/me/step-confirmations"
+
+
+class ConfirmRequest(Strict):
+    """`{assertion}`: a passkey assertion over the challenge of a `POST /v1/me/recovery/begin` ceremony."""
+
+    assertion: RecoveryAssertion
+
+
+def _open(context: HubContext, user: UUID) -> dict[str, Any]:
+    with context.pool.connection() as connection:
+        return person.open_confirmations(connection, user, context.clock())
+
+
+@router.get(PATH, auth="browser", right="user", read_resource="me.step_confirmations", feature=STEP_CONFIRMATION)
+async def get_step_confirmations(context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
+    return await asyncio.to_thread(_open, context, cast(UUID, principal.principal_id))
+
+
+@router.post(PATH + "/{confirmation_id}/confirm", auth="browser", right="user", feature=STEP_CONFIRMATION)
+async def post_step_confirmation_confirm(
+    context: Context, principal: CurrentPrincipal, confirmation_id: str, body: ConfirmRequest
+) -> dict[str, Any]:
+    user, ident = cast(UUID, principal.principal_id), path_id(confirmation_id)
+    return await asyncio.to_thread(person.confirm, context, user, ident, body.assertion)
+
+
+@router.post(PATH + "/{confirmation_id}/decline", auth="browser", right="user", feature=STEP_CONFIRMATION)
+async def post_step_confirmation_decline(
+    context: Context, principal: CurrentPrincipal, confirmation_id: str, _body: Empty
+) -> dict[str, Any]:
+    user, ident = cast(UUID, principal.principal_id), path_id(confirmation_id)
+    return await asyncio.to_thread(person.decline, context, user, ident)

@@ -348,6 +348,14 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The platform offers no such model: `agent-platform models --org <org_id>` lists the models you can choose, "
         "which accesses offer each now and why not, and the models the provider does not offer at all."
     ),
+    ("hub_refused", "confirmation_required"): (
+        "This is a step of the person (ADR-1750): ask your user to confirm it in the web client (Settings, "
+        '"Confirmations", with the passkey) before `expires_at`, then run exactly the same command again; the '
+        "confirmation holds for this one request only. `agent-platform confirmations list` shows the open ones."
+    ),
+    ("hub_refused", "confirmation_declined"): (
+        "Your user declined this step; nothing was changed. Do not repeat it unless your user asks for it again."
+    ),
     ("hub_refused", "task_owner_only"): (
         "Only the task's owner chooses its model (the task runs on the owner's model access): ask the owner, or create "
         "a task of your own with `agent-platform task create --model <model_id>`."

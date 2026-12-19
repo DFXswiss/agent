@@ -837,6 +837,14 @@
       ],
       "origin": "hub",
       "source": "03-api §4.1"
+    },
+    {
+      "code": "confirmation_required",
+      "statuses": [
+        403
+      ],
+      "origin": "hub",
+      "source": "ADR-1750 §5 (G1)"
     }
   ]
 }

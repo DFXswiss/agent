@@ -13,7 +13,9 @@ For an HTTP request it
 4. runs the signature gate (a failed attempt counts against the source's failed-signature limit), then the limit of
    the key, and refuses query parameters the route does not declare (`400 request_invalid`, API paths),
 5. enforces the route's authentication class (`401 signature_missing` without a signature, `403 forbidden` for the
-   wrong kind of key),
+   wrong kind of key) and, while the feature `step_confirmation` is on, the person's step confirmation of an agent's
+   request on a step of the person (`step_gated`, `agent_hub.stepconfirm.gate`: admitted once with the person's
+   confirmation of exactly that request, else `403 confirmation_required`),
 6. calls the route with the body replayed, signs every non-streaming response to a signed request with
    `agent-response-v1`, answers an exception of the route with `503 unavailable` (never its text),
 7. records the read of an authenticated `GET` with a `read_resource` before its answer leaves the hub (the first read
@@ -38,6 +40,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from typing import cast
 from urllib.parse import parse_qsl
 from uuid import UUID
 
@@ -48,7 +51,7 @@ from starlette.routing import BaseRoute
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from agent_hub.agents.keys import touch
-from agent_hub.agents.scope import agent_allowed, session_paired
+from agent_hub.agents.scope import ACTIVE, agent_allowed, needs_confirmation, session_paired, steps_confirmable
 from agent_hub.agents.store import source_key
 from agent_hub.audit.chain import ACTING_AGENT
 from agent_hub.audit.recorder import Recording, recording
@@ -56,7 +59,7 @@ from agent_hub.auth.gate import PendingSignature, SignedHeaders, response_header
 from agent_hub.auth.keys import AGENT_PREFIX, ANONYMOUS, DEVICE_PREFIX, SESSION_PREFIX, Principal
 from agent_hub.clock import epoch_seconds
 from agent_hub.errors import INTERNAL_ERROR, HubError, error_bytes
-from agent_hub.features import OFF, Switches
+from agent_hub.features import OFF, STEP_CONFIRMATION, Switches
 from agent_hub.http import timing
 from agent_hub.http.context import PENDING_KEY, PRINCIPAL_KEY, ROUTE_AUTH_KEY, SIGNED_KEY, HubContext
 from agent_hub.http.forwarded import client_address
@@ -71,12 +74,15 @@ from agent_hub.http.routing import (
     off_parameters,
 )
 from agent_hub.http.writelog import WRITE_METHODS, error_code, guard_row, settle
+from agent_hub.stepconfirm.gate import BODY_KEY, Outcome, Step, admit
 
 LOG = logging.getLogger("agent_hub.http")
 UNROUTED = RouteSpec(auth="anon", rights=("anon",), read_resource=None, max_body=REQUEST_BODY_BYTES, streaming=False)
 REQUIRED_KIND = {"browser": "session", "device": "device", "agent": "agent", "root": "root"}
 POLICY_VIOLATION = 1008
 SOURCE_KEY = "agent_hub.source"
+STEP_GATED_KEY = "agent_hub.step_gated"
+"""Whether the person's step confirmation decides the request (`step_gated`); its gate runs after the query check."""
 _QUERY_NAMES: dict[int, frozenset[str]] = {}
 
 
@@ -121,15 +127,23 @@ def key_kind(key_id: str) -> str:
 
 
 def check_auth(
-    spec: RouteSpec, principal: Principal, *, signed: bool, method: str = "GET", path: str | None = None
+    spec: RouteSpec,
+    principal: Principal,
+    *,
+    signed: bool,
+    method: str = "GET",
+    path: str | None = None,
+    confirmed_steps: bool = False,
 ) -> None:
     """The authentication class of the route (the right itself is checked by the area's handler).
 
     An active agent (ADR-056) passes every route a browser session of its user passes, except the WebAuthn
-    ceremonies (`agent_hub.agents.scope`)."""
+    ceremonies (`agent_hub.agents.scope`); `confirmed_steps`: the person's step confirmation decides the request
+    (`step_gated`), so an agent paired to a session is not refused its step here."""
     if principal.kind == "agent":
         state = principal.attributes.get("state")
-        if not agent_allowed(method, path or "", spec.auth, state, in_session=session_paired(principal)):
+        in_session = session_paired(principal)
+        if not agent_allowed(method, path or "", spec.auth, state, in_session=in_session, confirmed_steps=confirmed_steps):
             raise HubError("forbidden")
         return
     if spec.auth == "anon" or (spec.auth == "device_enroll" and signed):
@@ -141,6 +155,20 @@ def check_auth(
     if principal.kind == REQUIRED_KIND.get(spec.auth):
         return
     raise HubError("signature_missing" if principal.kind == "anonymous" else "forbidden")
+
+
+def step_gated(switches: Switches, spec: RouteSpec, principal: Principal, method: str, path: str | None) -> bool:
+    """Whether the person's step confirmation decides this request (ADR-1750 gap G1, `agent_hub.stepconfirm.gate`):
+    the feature `step_confirmation` is on, the principal is an active agent of its user (a local agent or the hosted
+    orchestrator, `scope.steps_confirmable`) and the route is a step of the person (`scope.needs_confirmation`)."""
+    return (
+        principal.kind == "agent"
+        and principal.attributes.get("state") == ACTIVE
+        and path is not None
+        and switches.enabled(STEP_CONFIRMATION)
+        and needs_confirmation("GET" if method == "HEAD" else method, path, spec.auth)
+        and steps_confirmable(principal)
+    )
 
 
 def query_names(route: BaseRoute) -> frozenset[str]:
@@ -333,12 +361,28 @@ class HubPipeline:
         scope[SIGNED_KEY] = signed
         self._limit(context, principal.kind, str(principal.key_id))
         scope[PRINCIPAL_KEY] = principal  # known from here on: a refusal of a write is audited (ADR-063)
-        check_auth(spec, principal, signed=True, method=scope.get("method", "GET"), path=path)
+        method = scope.get("method", "GET")
+        gated = step_gated(context.config.features, spec, principal, method, path)
+        check_auth(spec, principal, signed=True, method=method, path=path, confirmed_steps=gated)
+        scope[STEP_GATED_KEY] = gated
         agent = acting_agent(principal)
         if agent is not None and principal.attributes.get("state") == "active":
             # the use of an agent is recorded only for a verified signature (review L2, decisions KOR-24)
             await asyncio.to_thread(touch, context, agent)
         return principal
+
+    async def _confirm_step(
+        self, context: HubContext, scope: Scope, spec: RouteSpec, principal: Principal, body: bytes, *, path: str
+    ) -> None:
+        """The person's step confirmation of an agent's request on a step of the person (`step_gated`), before the
+        route runs: admitted once with a confirmed one, else refused (`agent_hub.stepconfirm.gate.admit`). An account
+        without a passkey keeps the gate without the feature (`check_auth` without `confirmed_steps`)."""
+        method = str(scope.get("method", "GET"))
+        step = Step.of(method, path, str(scope["path"]), bytes(scope.get("query_string", b"")), body)
+        agent = acting_agent(principal)
+        outcome = await asyncio.to_thread(admit, context, cast(UUID, principal.principal_id), cast(UUID, agent), step)
+        if outcome is Outcome.NO_PASSKEY:
+            check_auth(spec, principal, signed=True, method=method, path=path)
 
     async def _http(self, scope: Scope, receive: Receive, send: Send) -> None:
         context: HubContext = self.hub.state.hub
@@ -353,9 +397,12 @@ class HubPipeline:
             signed = signed_headers(scope)
             self._precheck(context, scope, spec, signed)
             body = await read_body(scope, receive, spec.max_body)
+            scope[BODY_KEY] = body
             principal = await self._authenticate(context, scope, spec, signed, body, path=route_path(match.route))
             scope[PRINCIPAL_KEY] = principal
             check_query(match.route, scope, context.config.features)
+            if scope.get(STEP_GATED_KEY):
+                await self._confirm_step(context, scope, spec, principal, body, path=str(route_path(match.route)))
         except ClientGone:
             return
         except HubError as error:

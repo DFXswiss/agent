@@ -1,0 +1,92 @@
+// The person's confirmations of steps of the person (ADR-1750 gap G1, feature `step_confirmation`): while the switch is
+// on, an agent of the user - a local agent or the hosted orchestrator - takes a step of the person (removing a passkey,
+// revoking an agent, rotating the credential key, the owner's approvals, the trust of an organization) only after the
+// person confirmed exactly that request here with a fresh passkey assertion. Only the Agent API is read and written:
+// `GET /v1/me/step-confirmations`, `POST .../{id}/confirm {assertion}` (the proof of `freshAssertion`, as before a
+// further passkey) and `POST .../{id}/decline {}`. The agent tool's twin is `agent_platform/security.py`.
+import { isRecord } from '../registry';
+import type { Credentials } from './ceremony';
+import { freshAssertion } from './proof';
+import type { SignedRequest } from './recover';
+
+export const STEP_CONFIRMATION = 'step_confirmation';
+const PATH = '/v1/me/step-confirmations';
+
+/** One open confirmation: the agent whose request it is, the step (method and route template), its target. */
+export interface StepConfirmation {
+  readonly id: string;
+  readonly agentId: string;
+  readonly method: string;
+  readonly route: string;
+  readonly target: string;
+  readonly createdAt: number;
+  readonly expiresAt: number;
+}
+
+/** The catalog key (`confirmations.step.<key>`) of each step in words, by `METHOD route`; another step shows as is. */
+export const STEP_WORDS: Readonly<Record<string, string>> = {
+  'POST /v1/me/agents': 'agent-confirm',
+  'DELETE /v1/me/agents': 'agents-revoke',
+  'DELETE /v1/me/agents/{agent_id}': 'agent-revoke',
+  'DELETE /v1/passkeys/{credential_id}': 'passkey-remove',
+  'POST /v1/me/approval-passkeys/register/begin': 'approval-key-add',
+  'POST /v1/me/approval-passkeys/register/finish': 'approval-key-add',
+  'DELETE /v1/me/approval-passkeys/{credential_id}': 'approval-key-remove',
+  'PUT /v1/me/bundles/{slot}': 'bundle-replace',
+  'POST /v1/me/credentials/rotate': 'credentials-rotate',
+  'PUT /v1/vault/items/{id}/confirmations/{operation}': 'vault-confirm',
+  'PUT /v1/vault/items/{id}/vm/sessions/{session}': 'vault-session-confirm',
+  'PUT /v1/vault/items/{id}/vm': 'vault-vm',
+  'PUT /v1/vault/items/{id}/send': 'vault-send',
+  'PUT /v1/mailboxes/{id}/write': 'mailbox-write',
+  'POST /v1/sessions/{session}/orchestrator': 'session-orchestrator',
+  'POST /v1/agent-pairings/{pairing_id}/orchestrator-handover': 'orchestrator-handover',
+  'POST /v1/orgs/{org}/log': 'org-trust',
+};
+
+const time = (value: unknown): number | null => {
+  if (typeof value !== 'string') return null;
+  const ms = Date.parse(value);
+  return Number.isNaN(ms) ? null : ms;
+};
+
+/** The open confirmations of the answer, newest first as the hub sends them; malformed rows are left out. */
+export function parseConfirmations(answer: unknown): StepConfirmation[] {
+  const rows = isRecord(answer) && Array.isArray(answer.confirmations) ? answer.confirmations : [];
+  const found: StepConfirmation[] = [];
+  for (const row of rows) {
+    if (!isRecord(row)) continue;
+    const createdAt = time(row.created_at);
+    const expiresAt = time(row.expires_at);
+    const { confirmation_id: id, agent_id: agentId, method, route, target } = row;
+    if (
+      typeof id !== 'string' ||
+      typeof agentId !== 'string' ||
+      typeof method !== 'string' ||
+      typeof route !== 'string' ||
+      typeof target !== 'string' ||
+      createdAt === null ||
+      expiresAt === null
+    )
+      continue;
+    found.push({ id, agentId, method, route, target, createdAt, expiresAt });
+  }
+  return found;
+}
+
+/** `GET /v1/me/step-confirmations`. */
+export async function loadConfirmations(request: SignedRequest): Promise<StepConfirmation[]> {
+  return parseConfirmations(await request('GET', PATH));
+}
+
+/** `POST /v1/me/step-confirmations/{id}/confirm` with a fresh passkey assertion (a cancelled gesture rejects with
+ *  `CeremonyCancelled`). */
+export async function confirmStep(request: SignedRequest, credentials: Credentials, id: string): Promise<void> {
+  const assertion = await freshAssertion(request, credentials);
+  await request('POST', `${PATH}/${encodeURIComponent(id)}/confirm`, { body: { assertion } });
+}
+
+/** `POST /v1/me/step-confirmations/{id}/decline`. */
+export async function declineStep(request: SignedRequest, id: string): Promise<void> {
+  await request('POST', `${PATH}/${encodeURIComponent(id)}/decline`, { body: {} });
+}

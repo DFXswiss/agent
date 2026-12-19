@@ -134,6 +134,11 @@
     "body": "Dieser Browser ist der Community noch nicht beigetreten.",
     "action": "Lade die Seite neu und versuche es noch einmal."
   },
+  "confirmation_required": {
+    "title": "Bestätigung nötig",
+    "body": "Dieser Schritt der Person braucht deine Bestätigung genau dieser Anfrage mit deinem Passkey.",
+    "action": "Bestätige sie unter Einstellungen, Bestätigungen, und wiederhole dann die Anfrage."
+  },
   "conflict": {
     "title": "Schon vorhanden",
     "body": "Ein gleicher Eintrag besteht schon.",

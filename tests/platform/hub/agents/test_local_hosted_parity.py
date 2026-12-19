@@ -23,10 +23,19 @@ the guard also fails on an entry that no longer differs, so the list only shrink
 from __future__ import annotations
 
 import re
+import uuid
 from pathlib import Path
 from typing import Any
 
+import pytest
+
+from agent_hub import features
 from agent_hub.agents import scope
+from agent_hub.auth.keys import Principal
+from agent_hub.errors import HubError
+from agent_hub.features import Switches
+from agent_hub.http.pipeline import check_auth, step_gated
+from agent_hub.http.routing import RouteSpec
 from agent_hub.profiles import model
 from agent_platform import cli, connector, relay
 from tests.platform.hub.agents.test_scope import routes
@@ -36,6 +45,12 @@ ROOT = Path(__file__).resolve().parents[4]
 G1 = "G1"
 """ADR-1750 gap G1: a step of the account's security or a person's approval that a local agent takes with its signed
 request and the hosted orchestrator is refused. Closed only by one requirement for both sides (ADR-1750 section 3)."""
+
+STEP_ON = Switches(features.LOCAL, frozenset({features.STEP_CONFIRMATION}))
+"""A hub with the feature `step_confirmation` on (ADR-1750 gap G1 closed behind the switch): a local agent and the
+hosted orchestrator take the steps of the person alike, each with the person's confirmation of the request."""
+STEP_OFF = Switches("stg")
+"""A hub with every feature off: the built behaviour before G1, which the switch keeps exactly."""
 
 GAPS: dict[tuple[str, str], str] = {
     ("POST", "/v1/me/agents"): G1,
@@ -55,24 +70,23 @@ GAPS: dict[tuple[str, str], str] = {
     ("POST", "/v1/sessions/{session}/orchestrator"): G1,
     ("POST", "/v1/agent-pairings/{pairing_id}/orchestrator-handover"): G1,
 }
-"""The routes the gate admits for a local agent and refuses an agent paired to a session: exactly the open gap G1,
-written out here (never read from `agents.scope.ORCHESTRATOR_EXCEPTIONS`), so a new refusal of one side fails until
-its change names its gap, and a closed one fails until it is removed."""
+"""The routes the gate admits for a local agent and refuses the hosted orchestrator while the feature
+`step_confirmation` is off: exactly the gap G1 as it was built, written out here (never read from
+`agents.scope.ORCHESTRATOR_EXCEPTIONS`), so a new refusal of one side fails until its change names its gap, and a
+closed one fails until it is removed."""
+GAPS_BY_SWITCH: dict[str, dict[tuple[str, str], str]] = {"off": GAPS, "on": {}}
+"""The one-sided routes of the gate per state of the switch `step_confirmation`: none while it is on (the person's step
+confirmation decides these routes for both sides alike), the built gap G1 while it is off."""
 
 TOOL_GAPS: dict[tuple[str, ...], str] = {
-    ("passkey", "remove"): G1,
     ("recovery", "new"): G1,
-    ("agents", "confirm"): G1,
-    ("agents", "revoke"): G1,
-    ("credentials", "rotate"): G1,
-    ("vault", "confirm"): G1,
-    ("vault", "decide"): G1,
-    ("vault", "send"): G1,
-    ("vault", "vm"): G1,
-    ("mailbox", "write"): G1,
     ("vnc",): G1,
 }
-"""The commands of `relay.SESSION_REFUSED` that are platform actions of the open gap G1."""
+"""The commands of `relay.SESSION_REFUSED` that are platform actions of the open gap G1. The other commands of G1
+(passkey remove, agents confirm and revoke, credentials rotate, vault confirm, decide, send and vm, mailbox write) run
+in a session since G1 was closed behind the switch: their hub route decides, as for a local agent. `recovery new` draws
+a new code each run and shows it on the agent's terminal, so the person's confirmation of one exact request cannot
+bind it and the person would never see the code; `vnc` takes over a screen with the user's own identity (ADR-106)."""
 
 OUT_OF_SCOPE: dict[tuple[str, ...], str] = {
     ("pair",): "pairing an agent of this computer (ADR-1750 section 2)",
@@ -107,10 +121,12 @@ LOCAL_OPTION_CLASSES: dict[tuple[str, ...], dict[str, str]] = {
     ("subscriptions", "login"): {"--vnc": G1},
     ("subscriptions", "check"): {"--click": G1},
     ("subscriptions", "mailbox"): {"--from-kas": G1},
-    ("org", "catch-up"): {"--trust": G1},
 }
 """Each option of `relay.LOCAL_OPTIONS`: `local` (this computer's `gh` login or a key file of this computer; the
-platform action itself, connecting with a token on stdin, stays with both) or an open gap."""
+platform action itself, connecting with a token on stdin, stays with both) or an open gap. `org catch-up --trust` runs
+in a session since G1 was closed behind the switch: the hub decides the trust entry with the person's confirmation for
+both sides (`agent_hub.orgs.routes.post_log`). The subscription options stay: the tool itself refuses them to every
+agent without the user's own identity (`vnc.human_only`), no hub route decides them."""
 
 PATH_OPTION_REASON = "a path of this computer; the platform actions with a file reach both sides (ADR-1750 gap G2)"
 
@@ -123,7 +139,7 @@ ORIGIN_PREDICATE = re.compile(
 `session_id`, the mark of an agent paired to a session). A net, not a proof: an SQL text that names the table and the
 column on different lines escapes it, and the review finds that."""
 ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
-    "agents/scope.py": (5, "the definitions of the predicates"),
+    "agents/scope.py": (7, "the definitions of the predicates"),
     "agents/hosted.py": (1, "the hosted orchestrator's own record (ADR-763), no admission of an action"),
     "agents/orchestrator.py": (11, "out of scope: pairing and handing over a session's agent (ADR-1750 section 2)"),
     "agents/store.py": (1, "out of scope: the claim of a pairing (ADR-1750 section 2)"),
@@ -131,7 +147,10 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
     "monitorops/notices.py": (1, "the delivery of a monitor notice to the hosted orchestrator's chat, no admission"),
     "sessions/starts.py": (2, "names the session a task's creating agent runs in; attribution, no admission"),
     "http/pipeline.py": (1, "the gate of `GAPS`"),
-    "orgs/routes.py": (1, "G1: the person's confirmation of an organization (`org catch-up --trust`)"),
+    "orgs/routes.py": (
+        1,
+        "the trust entry (`org catch-up --trust`): with the switch on the person's confirmation for both sides, off G1",
+    ),
     "hostbridge/routes.py": (5, "out of scope: the person's own laptop bridge (ADR-1750 section 2)"),
     "hostbridge/service.py": (3, "out of scope: the definition of the laptop bridge's check"),
     "modes/choice.py": (8, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
@@ -139,6 +158,7 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
     "automerge/routes.py": (3, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
     "autofix/routes.py": (1, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
     "merging/routes.py": (7, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
+    "mergepolicy/routes.py": (1, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
 }
 """Every file of `src/agent_hub` that branches on the connection origin, with its number of such calls and the reason
 the branch is no parity defect. A session rule tells an agent acting as a session (an orchestrator made from a
@@ -237,22 +257,87 @@ def leaf_commands() -> set[tuple[str, ...]]:
 # --- the hub's gate --------------------------------------------------------------------------------------------------
 
 
-def test_the_gate_differs_between_the_two_sides_only_by_the_open_gaps(hub: HubHarness) -> None:
+def agent(**marks: bool) -> Principal:
+    """An active agent as the resolver marks it: a local one (no marks), the hosted orchestrator (`orchestrator` and
+    `in_session`) or an agent of a session that is no hosted orchestrator (`in_session`, E-72)."""
+    return Principal(
+        kind="agent",
+        key_id="agent." + "0" * 32,
+        principal_id=uuid.uuid4(),
+        actor_kind="user",
+        attributes={"agent_id": uuid.uuid4(), "state": scope.ACTIVE, **marks},
+    )
+
+
+LOCAL = agent()
+HOSTED = agent(orchestrator=True, in_session=True)
+SESSION = agent(in_session=True)
+
+
+def passes(switches: Switches, spec: RouteSpec, who: Principal, method: str, path: str) -> bool:
+    """Whether the gate lets `who` reach the route (`pipeline.check_auth` as `_authenticate` calls it); a route the
+    step confirmation decides (`step_gated`) then needs the person's confirmation of the request, alike for every agent
+    it applies to."""
+    try:
+        check_auth(
+            spec,
+            who,
+            signed=True,
+            method=method,
+            path=path,
+            confirmed_steps=step_gated(switches, spec, who, method, path),
+        )
+    except HubError:
+        return False
+    return True
+
+
+@pytest.mark.parametrize("state", ["off", "on"])
+def test_the_gate_differs_between_the_two_sides_only_by_the_open_gaps(hub: HubHarness, state: str) -> None:
+    switches = STEP_ON if state == "on" else STEP_OFF
     differing = {
+        (method, path)
+        for method, path, spec in routes(hub)
+        if passes(switches, spec, LOCAL, method, path) != passes(switches, spec, HOSTED, method, path)
+    }
+    expected = GAPS_BY_SWITCH[state]
+    assert differing == set(expected), "a route differs for the two sides without a gap of ADR-1750, or a gap closed"
+    assert all(scope.ORCHESTRATOR_EXCEPTIONS[key] for key in differing)
+    # the plain predicate without the step confirmation is the gate with the switch off
+    plain = {
         (method, path)
         for method, path, spec in routes(hub)
         if scope.agent_allowed(method, path, spec.auth, scope.ACTIVE)
         != scope.agent_allowed(method, path, spec.auth, scope.ACTIVE, in_session=True)
     }
-    assert differing == set(GAPS), "a route differs for the two sides without a gap of ADR-1750, or a gap closed"
-    assert all(scope.ORCHESTRATOR_EXCEPTIONS[key] for key in differing)
+    assert plain == set(GAPS)
 
 
-def test_the_hosted_orchestrator_is_never_admitted_where_a_local_agent_is_not(hub: HubHarness) -> None:
+@pytest.mark.parametrize("state", ["off", "on"])
+def test_the_hosted_orchestrator_is_never_admitted_where_a_local_agent_is_not(hub: HubHarness, state: str) -> None:
     """Parity in the other direction: no route admits the session's agent and refuses a local one."""
+    switches = STEP_ON if state == "on" else STEP_OFF
     for method, path, spec in routes(hub):
-        if scope.agent_allowed(method, path, spec.auth, scope.ACTIVE, in_session=True):
-            assert scope.agent_allowed(method, path, spec.auth, scope.ACTIVE), (method, path)
+        if passes(switches, spec, HOSTED, method, path):
+            assert passes(switches, spec, LOCAL, method, path), (method, path)
+
+
+def test_with_the_switch_on_the_step_confirmation_decides_the_same_routes_for_both_sides(hub: HubHarness) -> None:
+    """The person's confirmation is one requirement for both sides: it decides exactly the steps of
+    `ORCHESTRATOR_EXCEPTIONS` for a local agent and the hosted orchestrator alike, none while the switch is off, and an
+    agent of a session that is no hosted orchestrator keeps the refusal (E-72, no parity case of ADR-1750)."""
+    gated_local, gated_hosted, refused_session = set(), set(), set()
+    for method, path, spec in routes(hub):
+        if step_gated(STEP_ON, spec, LOCAL, method, path):
+            gated_local.add((method, path))
+        if step_gated(STEP_ON, spec, HOSTED, method, path):
+            gated_hosted.add((method, path))
+        assert not step_gated(STEP_OFF, spec, LOCAL, method, path)
+        assert not step_gated(STEP_ON, spec, SESSION, method, path)
+        if passes(STEP_ON, spec, LOCAL, method, path) and not passes(STEP_ON, spec, SESSION, method, path):
+            refused_session.add((method, path))
+    assert gated_local == gated_hosted == set(GAPS)
+    assert refused_session == set(GAPS)
 
 
 # --- the handlers ----------------------------------------------------------------------------------------------------

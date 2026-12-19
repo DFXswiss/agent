@@ -3862,6 +3862,61 @@
     },
     {
       "method": "GET",
+      "path": "/v1/me/step-confirmations",
+      "name": "me-step-confirmations",
+      "section": "4.1",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/me-step-confirmations.request.json",
+      "response": "api/me-step-confirmations.response.json",
+      "read_resource": "me.step_confirmations",
+      "streaming": false,
+      "owner": "ADR-1750"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/me/step-confirmations/{confirmation_id}/confirm",
+      "name": "me-step-confirmation-confirm-post",
+      "section": "4.1",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {
+        "confirmation_id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/me-step-confirmation-confirm-post.request.json",
+      "response": "api/me-step-confirmation-confirm-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1750"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/me/step-confirmations/{confirmation_id}/decline",
+      "name": "me-step-confirmation-decline-post",
+      "section": "4.1",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {
+        "confirmation_id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/me-step-confirmation-decline-post.request.json",
+      "response": "api/me-step-confirmation-decline-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1750"
+    },
+    {
+      "method": "GET",
       "path": "/v1/workgroups/{wg}/mac-booking",
       "name": "workgroup-mac-booking",
       "section": "4.5",

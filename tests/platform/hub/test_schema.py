@@ -1271,6 +1271,22 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("ended_by", U),
         ("ended_at", TS),
     ],
+    # the person's step confirmations (ADR-1750 gap G1, migration 20261219174500_step_confirmation)
+    "step_confirmation": [
+        ("id", U),
+        ("user_id", U),
+        ("agent_id", U),
+        ("method", T),
+        ("route", T),
+        ("target", T),
+        ("request_sha256", B),
+        ("created_at", TS),
+        ("expires_at", TS),
+        ("decided_at", TS),
+        ("outcome", T),
+        ("proven_by", T),
+        ("used_at", TS),
+    ],
     # the merge constraints the hub keeps of a workgroup (ADR-1316 D-7, migration 20261219132049_wg_merge_constraints)
     "wg_merge_constraints": [
         ("wg_id", U),
@@ -4170,6 +4186,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "merge_freeze",  # overwritten, never deleted (E-66, migration 20261218170000_merge_requests)
             "access_pending",  # opened and closed again, never deleted (migration 20261218193348_access_pending)
             "merge_manager",  # ended, never deleted (E-66, migration 20261218190121_merge_managers)
+            "step_confirmation",  # decided and used, never deleted (E-66, migration 20261219174500_step_confirmation)
             "wg_merge_constraints",  # overwritten, never deleted (E-66, migration 20261219132049_wg_merge_constraints)
             "core_pull_facts",  # never deleted (E-66, migration 20261215213012_core_pull_facts)
             "pr_fix_setting",

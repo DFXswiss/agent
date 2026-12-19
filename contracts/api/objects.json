@@ -11440,6 +11440,108 @@
       ],
       "additionalProperties": false
     },
+    "step_confirmation": {
+      "type": "object",
+      "description": "ADR-1750 gap G1: an open confirmation of one request of an agent of the user on a step of the person (agents.scope.ORCHESTRATOR_EXCEPTIONS, or the trust entry of POST /v1/orgs/{org}/log): agent_id the agent, method and route the step, target the concrete path with its query; bound to the SHA-256 of the exact body, which the hub keeps and never answers",
+      "properties": {
+        "confirmation_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "agent_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "method": {
+          "type": "string",
+          "enum": [
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE"
+          ]
+        },
+        "route": {
+          "type": "string",
+          "pattern": "^/v1/[!-~]*$",
+          "maxLength": 256
+        },
+        "target": {
+          "type": "string",
+          "pattern": "^/v1/[!-~]*$",
+          "maxLength": 1024
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "expires_at": {
+          "$ref": "../common.json#/$defs/time"
+        }
+      },
+      "required": [
+        "confirmation_id",
+        "agent_id",
+        "method",
+        "route",
+        "target",
+        "created_at",
+        "expires_at"
+      ],
+      "additionalProperties": false
+    },
+    "step_confirmation_decided": {
+      "type": "object",
+      "description": "ADR-1750 gap G1: a step confirmation the person decided (outcome confirmed, with a passkey assertion) or the person or an agent declined (outcome declined)",
+      "properties": {
+        "confirmation_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "agent_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "method": {
+          "type": "string",
+          "enum": [
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE"
+          ]
+        },
+        "route": {
+          "type": "string",
+          "pattern": "^/v1/[!-~]*$",
+          "maxLength": 256
+        },
+        "target": {
+          "type": "string",
+          "pattern": "^/v1/[!-~]*$",
+          "maxLength": 1024
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "expires_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "confirmed",
+            "declined"
+          ]
+        }
+      },
+      "required": [
+        "confirmation_id",
+        "agent_id",
+        "method",
+        "route",
+        "target",
+        "created_at",
+        "expires_at",
+        "outcome"
+      ],
+      "additionalProperties": false
+    },
     "merge_criteria_values": {
       "type": "object",
       "description": "ADR-1316 D-7: the merge criteria of a workgroup's settings (contracts/events/settings.workgroup.json merge_criteria) with every field named, its default filled in: passed_verdicts of sessions with verdict_profile on exactly the head, checks_green, github_approvals of exactly the head",

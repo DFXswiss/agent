@@ -63,21 +63,14 @@ SESSION_REFUSED: dict[tuple[str, ...], str] = {
     ("pair",): "pairs an agent: the session's agent is paired by the guest, never by its model",
     ("register",): "registers an account or agent: the session's agent never replaces itself",
     ("recover",): "recovers an account on another computer: the account's security stays with the person",
-    # the passkey and the account's security
+    # the passkey and the account's security. Removing a passkey, confirming or revoking an agent, rotating the
+    # credential key and the person's approvals (vault confirm, decide, send and vm, mailbox write) are no entry since
+    # ADR-1750 gap G1: their hub route decides them for every agent of the user alike - with the person's single-use
+    # confirmation of the request while the switch `step_confirmation` is on, else as before (the hub refuses an
+    # agent paired to a session, `agents.scope.ORCHESTRATOR_EXCEPTIONS`).
     ("passkey", "add"): "adds a passkey: a WebAuthn ceremony of the person's authenticator",
-    ("passkey", "remove"): "removes a passkey: the account's security stays with the person",
-    ("recovery", "new"): "makes a new recovery code: the account's security stays with the person",
-    ("agents", "confirm"): "confirms a further agent of the account: the account's security stays with the person",
-    ("agents", "revoke"): "revokes an agent of the account: the account's security stays with the person",
-    ("credentials", "rotate"): "rotates the account's credential key: the account's security stays with the person",
-    # the person's approvals
-    ("vault", "confirm"): "the owner's confirmation of a held message: an approval of the person",
-    ("vault", "decide"): "the owner's decision on a held message: an approval of the person",
-    ("vault", "send"): "sets whether the owner confirms each message sent with the item: the person's approval",
-    ("vault", "vm"): "releases the item into the VMs and sets whether the owner confirms each session: the person's "
-    "approval",
-    ("mailbox", "write"): "releases sending from the mailbox and sets whether the owner confirms each mail: the "
-    "person's approval",
+    ("recovery", "new"): "makes a new recovery code and shows it on this terminal: the person would never see it, and "
+    "a new code each run cannot be bound to the person's confirmation of one request",
     # Merges (ADR-1660) are no entry since ADR-1750 (gap of the merge controls): the hub decides every merge write by
     # the agent that sends it (`agent_hub.merging.routes`, `modes.choice.session_agent`) - the hosted orchestrator
     # acts for its user like the user's local agents, and an orchestrator made from a session is refused there as a
@@ -114,9 +107,9 @@ LOCAL_OPTIONS: dict[tuple[str, ...], tuple[str, ...]] = {
     ("subscriptions", "login"): ("--vnc",),
     ("subscriptions", "check"): ("--click",),
     ("subscriptions", "mailbox"): ("--from-kas",),
-    # the person's confirmation of an organization (ADR-082 section 9.1, `agent_platform.trust`): the hub refuses its
-    # `trust` entry to an agent paired to a session as well (`agent_hub.orgs.routes.post_log`)
-    ("org", "catch-up"): ("--trust",),
+    # `org catch-up --trust`, the person's confirmation of an organization (ADR-082 section 9.1), is no entry since
+    # ADR-1750 gap G1: the hub decides its `trust` entry for every agent of the user alike
+    # (`agent_hub.orgs.routes.post_log`)
 }
 """Options of one command that act on the computer the tool runs on or are a step of the person (ADR-1528 section 3):
 refused in session mode, also abbreviated (`path_option`'s rule, within that command only); the command itself runs

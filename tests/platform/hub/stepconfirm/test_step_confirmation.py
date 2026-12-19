@@ -1,0 +1,251 @@
+"""U-HUB-stepconfirm (ADR-1750 gap G1, the decision of 2026-12-19): one requirement for both kinds of agent of a user.
+
+End to end through the hub's HTTP app: while the feature `step_confirmation` is on, a local agent and the hosted
+orchestrator of a user with a passkey are both refused a step of the person (`403 confirmation_required`), both
+admitted exactly once after the person confirmed exactly that request with a fresh passkey assertion, and refused
+again on its reuse, for another body, another target, after the expiry and after a decline; another user's
+confirmation never admits; an agent of a session that is no hosted orchestrator keeps the refusal; no agent confirms;
+with the switch off and for an account without a passkey the gate is as before. The step of these tests is the revoke
+of another agent of the user (`DELETE /v1/me/agents/{agent_id}`, a route of `agents.scope.ORCHESTRATOR_EXCEPTIONS`).
+"""
+
+from __future__ import annotations
+
+import secrets
+from datetime import timedelta
+from typing import Any
+from uuid import UUID
+
+import pytest
+from cryptography.hazmat.primitives.asymmetric import ec
+
+from agent_core.signing import b64url_decode, b64url_encode
+from agent_hub import features
+from agent_hub.features import Switches
+from agent_hub.stepconfirm import gate
+from tests.platform.hub.agents.support import stored_agent
+from tests.platform.hub.auth.authenticator import FakeAuthenticator, FakeCredential, point_of
+from tests.platform.hub.conftest import HubHarness, SignedClient, uuid7
+from tests.platform.hub.contexts.support import Checkpoints
+from tests.platform.hub.merging.support import hosted_client, local_client, session_client
+
+NO_CONTRACT = {"contract": False}
+WITHOUT_STEP = Switches(features.LOCAL, frozenset(features.FEATURES) - {features.STEP_CONFIRMATION})
+"""A hub with every feature on but `step_confirmation`."""
+
+
+class Person:
+    """The user `user_id` with a browser session and a passkey whose assertions the test signs."""
+
+    def __init__(self, hub: HubHarness, user_id: str, browser: SignedClient) -> None:
+        self.hub, self.user_id, self.browser = hub, user_id, browser
+        public = hub.config.public
+        self.authenticator = FakeAuthenticator(public.origin, public.rp_id)
+        key = ec.generate_private_key(ec.SECP256R1())
+        self.credential_id = secrets.token_bytes(16)
+        self.authenticator.credentials[self.credential_id] = FakeCredential(
+            self.credential_id, key, b"", secrets.token_bytes(32)
+        )
+        with hub.pool.connection() as connection:
+            connection.execute(
+                "INSERT INTO hub.passkey (credential_id, user_id, public_key, created_at, last_used_at)"
+                " VALUES (%s, %s, %s, %s, %s)",
+                (self.credential_id, UUID(user_id), point_of(key), hub.clock(), hub.clock()),
+            )
+
+    def assertion(self) -> dict[str, str]:
+        """A fresh assertion over the challenge of `POST /v1/me/recovery/begin`."""
+        started = self.browser.post("/v1/me/recovery/begin", json={})
+        assert started.status_code == 200, started.text
+        body = started.json()
+        signed = self.authenticator.get(self.credential_id, b64url_decode(body["challenge"]) or b"")
+        return {
+            "ceremony_id": body["ceremony_id"],
+            "credential_id": b64url_encode(self.credential_id),
+            "authenticator_data": b64url_encode(signed["authenticator_data"]),
+            "client_data_json": b64url_encode(signed["client_data_json"]),
+            "signature": b64url_encode(signed["signature"]),
+        }
+
+    def confirm(self, confirmation_id: str) -> Any:
+        path = f"/v1/me/step-confirmations/{confirmation_id}/confirm"
+        return self.browser.post(path, json={"assertion": self.assertion()})
+
+
+def person(checkpoints: Checkpoints) -> Person:
+    writer = checkpoints.scene.writer
+    return Person(checkpoints.outbox.hub, writer.id, writer.browser)
+
+
+def victim(hub: HubHarness, user: str) -> str:
+    """The path of the step: revoking another agent of `user`."""
+    return f"/v1/me/agents/{stored_agent(hub, UUID(user)).agent_id}"
+
+
+def required(response: Any) -> str:
+    """The confirmation a `403 confirmation_required` names."""
+    assert response.status_code == 403, response.text
+    body = response.json()
+    assert body["error"] == "confirmation_required", body
+    assert set(body["detail"]) == {"confirmation_id", "expires_at"}
+    return str(body["detail"]["confirmation_id"])
+
+
+def rows(hub: HubHarness, query: str, *params: object) -> list[tuple[Any, ...]]:
+    with hub.pool.connection() as connection:
+        return list(connection.execute(query, params).fetchall())
+
+
+@pytest.mark.parametrize("side", ["local", "hosted"])
+def test_both_sides_are_admitted_once_after_the_persons_confirmation(checkpoints: Checkpoints, side: str) -> None:
+    owner = person(checkpoints)
+    hub = owner.hub
+    agent = (local_client if side == "local" else hosted_client)(checkpoints, owner.user_id)
+    path = victim(hub, owner.user_id)
+    first = required(agent.delete(path))
+    assert required(agent.delete(path)) == first  # the identical open request is named again
+    listed = owner.browser.get("/v1/me/step-confirmations").json()["confirmations"]
+    assert [(item["confirmation_id"], item["method"], item["route"], item["target"]) for item in listed] == [
+        (first, "DELETE", "/v1/me/agents/{agent_id}", path)
+    ]
+    assert agent.get("/v1/me/step-confirmations").json()["confirmations"] == listed  # agents read the same list
+    confirmed = owner.confirm(first)
+    assert confirmed.status_code == 200, confirmed.text
+    assert confirmed.json()["outcome"] == "confirmed"
+    assert owner.browser.get("/v1/me/step-confirmations").json()["confirmations"] == []
+    admitted = agent.delete(path)
+    assert admitted.status_code == 200, admitted.text
+    # single use: the repetition is refused again with a new confirmation
+    assert required(agent.delete(path)) != first
+    steps = rows(
+        hub,
+        "SELECT detail->>'step', agent_id IS NOT NULL FROM hub.audit WHERE action = %s AND target_id = %s ORDER BY seq",
+        gate.AUDIT,
+        first,
+    )
+    assert steps == [("requested", True), ("confirmed", False), ("used", True)]
+    assert rows(hub, "SELECT used_at IS NOT NULL, proven_by FROM hub.step_confirmation WHERE id = %s", UUID(first)) == [
+        (True, b64url_encode(owner.credential_id))
+    ]
+
+
+def test_another_body_or_target_is_not_admitted(checkpoints: Checkpoints) -> None:
+    owner = person(checkpoints)
+    hub = owner.hub
+    agent = local_client(checkpoints, owner.user_id)
+    path, other = victim(hub, owner.user_id), victim(hub, owner.user_id)
+    ident = required(agent.delete(path))
+    assert owner.confirm(ident).status_code == 200
+    with_body = agent.request("DELETE", path, json={}, extensions=NO_CONTRACT)
+    assert required(with_body) != ident
+    assert required(agent.delete(other)) != ident
+    assert agent.delete(path).status_code == 200  # the confirmed exact request still passes once
+
+
+def test_an_expired_confirmation_admits_nothing(checkpoints: Checkpoints) -> None:
+    owner = person(checkpoints)
+    hub = owner.hub
+    agent = hosted_client(checkpoints, owner.user_id)
+    path = victim(hub, owner.user_id)
+    open_one = required(agent.delete(path))
+    hub.clock.advance(gate.TTL.total_seconds() + 1)
+    late = owner.confirm(open_one)
+    assert (late.status_code, late.json()["error"]) == (409, "conflict")
+    confirmed = required(agent.delete(path))
+    assert confirmed != open_one
+    assert owner.confirm(confirmed).status_code == 200
+    hub.clock.advance(gate.TTL.total_seconds() + 1)
+    assert required(agent.delete(path)) not in (open_one, confirmed)
+
+
+@pytest.mark.parametrize("decider", ["person", "agent"])
+def test_a_declined_request_is_refused_until_it_expires(checkpoints: Checkpoints, decider: str) -> None:
+    owner = person(checkpoints)
+    hub = owner.hub
+    agent = local_client(checkpoints, owner.user_id)
+    path = victim(hub, owner.user_id)
+    ident = required(agent.delete(path))
+    who = owner.browser if decider == "person" else agent
+    declined = who.post(f"/v1/me/step-confirmations/{ident}/decline", json={})
+    assert declined.status_code == 200, declined.text
+    assert declined.json()["outcome"] == "declined"
+    refused = agent.delete(path)
+    assert refused.status_code == 403
+    assert refused.json() == {"error": "forbidden", "detail": {"reason": "confirmation_declined"}}
+    assert owner.confirm(ident).status_code == 409  # a decided one is never confirmed afterwards
+    hub.clock.advance(gate.TTL.total_seconds() + 1)
+    required(agent.delete(path))
+
+
+def test_another_users_confirmation_never_admits(checkpoints: Checkpoints) -> None:
+    owner = person(checkpoints)
+    hub = owner.hub
+    admin = checkpoints.scene.admin
+    stranger = Person(hub, admin.id, admin.browser)
+    agent = local_client(checkpoints, owner.user_id)
+    path = victim(hub, owner.user_id)
+    ident = required(agent.delete(path))
+    foreign = stranger.confirm(ident)
+    assert (foreign.status_code, foreign.json()["error"]) == (404, "not_found")
+    assert stranger.browser.get("/v1/me/step-confirmations").json()["confirmations"] == []
+    # the stranger's own agent's request on the same path, confirmed by the stranger, admits only that agent
+    theirs = local_client(checkpoints, admin.id)
+    own = required(theirs.delete(path))
+    assert stranger.confirm(own).status_code == 200
+    assert required(agent.delete(path)) == ident
+
+
+def test_an_agent_of_a_session_that_is_no_hosted_orchestrator_keeps_the_refusal(checkpoints: Checkpoints) -> None:
+    owner = person(checkpoints)
+    agent = session_client(checkpoints, owner.user_id)
+    refused = agent.delete(victim(owner.hub, owner.user_id))
+    assert (refused.status_code, refused.json()) == (403, {"error": "forbidden"})
+    assert rows(owner.hub, "SELECT count(*) FROM hub.step_confirmation") == [(0,)]
+
+
+def test_no_agent_confirms_a_step(checkpoints: Checkpoints) -> None:
+    owner = person(checkpoints)
+    agent = hosted_client(checkpoints, owner.user_id)
+    ident = required(agent.delete(victim(owner.hub, owner.user_id)))
+    for client in (agent, local_client(checkpoints, owner.user_id)):
+        tried = client.post(f"/v1/me/step-confirmations/{ident}/confirm", json={"assertion": owner.assertion()})
+        assert (tried.status_code, tried.json()) == (403, {"error": "forbidden"})
+
+
+def test_an_account_without_a_passkey_keeps_the_gate_as_before(checkpoints: Checkpoints) -> None:
+    hub = checkpoints.outbox.hub
+    user = str(uuid7(hub.clock()))
+    local = stored_agent(hub, UUID(user)).client(hub)
+    assert local.delete(victim(hub, user)).status_code == 200
+    hosted = hosted_client(checkpoints, user)
+    refused = hosted.delete(victim(hub, user))
+    assert (refused.status_code, refused.json()) == (403, {"error": "forbidden"})
+    assert rows(hub, "SELECT count(*) FROM hub.step_confirmation") == [(0,)]
+
+
+@pytest.mark.parametrize("switches", [WITHOUT_STEP], ids=["step-confirmation-off"])
+def test_with_the_switch_off_the_gate_is_as_before(checkpoints: Checkpoints) -> None:
+    owner = person(checkpoints)
+    hub = owner.hub
+    assert local_client(checkpoints, owner.user_id).delete(victim(hub, owner.user_id)).status_code == 200
+    hosted = hosted_client(checkpoints, owner.user_id)
+    refused = hosted.delete(victim(hub, owner.user_id))
+    assert (refused.status_code, refused.json()) == (403, {"error": "forbidden"})
+    gone = owner.browser.get("/v1/me/step-confirmations", extensions=NO_CONTRACT)
+    assert gone.status_code == 404
+    assert rows(hub, "SELECT count(*) FROM hub.step_confirmation") == [(0,)]
+
+
+def test_the_hosted_orchestrator_needs_no_more_than_a_local_agent(checkpoints: Checkpoints) -> None:
+    """Parity: the same request of both sides needs the same one confirmation, and each its own."""
+    owner = person(checkpoints)
+    hub = owner.hub
+    path = victim(hub, owner.user_id)
+    local, hosted = local_client(checkpoints, owner.user_id), hosted_client(checkpoints, owner.user_id)
+    mine, its = required(local.delete(path)), required(hosted.delete(path))
+    assert mine != its  # bound to the agent: one agent's confirmation never admits the other
+    assert owner.confirm(its).status_code == 200
+    assert required(local.delete(path)) == mine
+    assert hosted.delete(path).status_code == 200
+    created = rows(hub, "SELECT expires_at - created_at FROM hub.step_confirmation WHERE id = %s", UUID(mine))
+    assert created == [(timedelta(minutes=5),)]
