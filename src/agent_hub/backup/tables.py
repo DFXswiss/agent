@@ -424,6 +424,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("merge_freeze", "org_id = %(org)s"),
     # the merge managers of the organization (ADR-1660, owner decision of 2026-12-18)
     TableRule("merge_manager", "org_id = %(org)s"),
+    # the merge constraints the hub keeps of each workgroup (ADR-1316 D-7)
+    TableRule("wg_merge_constraints", "wg_id = ANY(%(wgs)s)"),
     TableRule("log_query", WG_ROWS),
     # the laptop bridge (ADR-904 stage S4a): the switch of the org's users, the releases to its workgroups and the
     # requests of its workgroups' sessions (their sealed answers, which only the workgroup's key holders open)

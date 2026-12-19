@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-merge-constraints.response.json",
+  "title": "GET /v1/workgroups/{wg}/merge-constraints response",
+  "description": "Body of a successful response to GET /v1/workgroups/{wg}/merge-constraints (ADR-1316 D-7, ADR-1660 amendment of 2026-12-19): the merge constraints the hub keeps of the workgroup (null while none were published) and newest_seq, the scope_seq of the newest settings.workgroup event of the workgroup scope the hub holds (0: none). The hub applies them to its own merges only while they mirror that event (constraints.current).",
+  "type": "object",
+  "properties": {
+    "constraints": {
+      "anyOf": [
+        {
+          "$ref": "objects.json#/$defs/merge_constraints"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "newest_seq": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    }
+  },
+  "required": [
+    "constraints",
+    "newest_seq"
+  ],
+  "additionalProperties": false
+}

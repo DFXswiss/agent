@@ -3366,6 +3366,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.workgroup": {"properties": {}, "required": []},
     "read.workgroup.logs": {"properties": {}, "required": []},
     "read.workgroup.mac_booking": {"properties": {}, "required": []},
+    "read.workgroup.merge_constraints": {"properties": {}, "required": []},
     "read.workgroup.merge_grants": {"properties": {}, "required": []},
     "read.workgroup.merge_orders": {"properties": {}, "required": []},
     "read.workgroup.merge_requests": {"properties": {}, "required": []},
@@ -4859,6 +4860,27 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ],
         },
         "required": ["person_id", "release", "until"],
+    },
+    "workgroup.merge_constraints": {
+        "properties": {
+            "scope_seq": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "passed_verdicts": [{"type": "integer", "minimum": 0, "maximum": 2147483647}],
+            "verdict_profile": [{"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,39}$"}],
+            "checks_green": [{"type": "boolean"}],
+            "github_approvals": [{"type": "integer", "minimum": 0, "maximum": 2147483647}],
+            "separate_duties": [{"type": "boolean"}],
+            "protected_count": [{"type": "integer", "minimum": 0, "maximum": 100}],
+            "disputed": [{"type": "boolean"}],
+        },
+        "required": [
+            "scope_seq",
+            "passed_verdicts",
+            "verdict_profile",
+            "checks_green",
+            "github_approvals",
+            "separate_duties",
+            "protected_count",
+        ],
     },
     "workgroup.merge_order": {
         "properties": {

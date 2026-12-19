@@ -628,6 +628,9 @@ ADR1660_AUDIT = "workgroup.merge_grant workgroup.merge_grant_revoke org.merge_fr
 MERGE_MANAGER_AUDIT = "org.merge_manager org.merge_manager_end"
 """An admin appoints or ends a merge manager, who alone sets merge grants and freezes merges (ADR-1660, owner decision
 of 2026-12-18, contracts/changes/ADR-1660.md)."""
+MERGE_CONSTRAINTS_AUDIT = "workgroup.merge_constraints"
+"""A person publishes a workgroup's merge constraints (never a device, KONZEPT E-88), which the hub keeps for its own
+merges (ADR-1316 D-7, amendment of 2026-12-19, contracts/changes/ADR-1660.md)."""
 URGENCY_HOLD_AUDIT = "session.urgency_held session.urgency_released"
 """ADR-1148 section 8 (contracts/changes/URGENCY-HOLD.md): the hub held a main session by its task's urgency while
 the free subscription quota of its organization was low, and released it."""

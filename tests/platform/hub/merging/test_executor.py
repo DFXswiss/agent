@@ -277,6 +277,33 @@ def test_a_moved_head_a_new_policy_and_a_failed_assessment_stop_the_merge(checkp
     assert writer.calls == []
 
 
+@pytest.mark.parametrize(
+    ("refused", "reason"),
+    [
+        (("approvals_missing",), "approvals_missing"),
+        (("checks_not_green",), "checks_not_green"),
+        (("branch_protected",), "branch_protected"),
+        (("facts_unread",), "assessment_failed"),  # no facts of the head: unclear, never a refusal of it
+        (("merge_criteria",), "assessment_failed"),
+        (("review2_missing", "approvals_missing"), "assessment_failed"),  # the decision engine's own first reason
+    ],
+)
+def test_the_workgroups_criteria_name_their_refusal_of_the_head(
+    checkpoints: Checkpoints, refused: tuple[str, ...], reason: str
+) -> None:
+    """ADR-1316 D-7: a refusal of the workgroup's own criteria of exactly the head (`policy.HEAD_CRITERIA`) is the
+    request's reason itself, so auto-merge takes it as a refusal of the head; every other failure stays
+    `assessment_failed`."""
+    engine, writer = Engine(), Writer()
+    ident = queued(checkpoints, 98, engine)
+    engine.refuse = refused
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[:2] == ("refused", reason)
+    assert writer.calls == []
+    [row] = [row for row in audit_rows(checkpoints.outbox.desk, "pr.merge_request") if row[3]["event"] == "refused"]
+    assert row[3]["reason"] == reason
+
+
 def test_a_freeze_holds_the_queue_and_a_thaw_releases_it(checkpoints: Checkpoints) -> None:
     engine, writer = Engine(), Writer()
     ident = queued(checkpoints, 40, engine)
