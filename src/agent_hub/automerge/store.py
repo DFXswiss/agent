@@ -1111,7 +1111,7 @@ def _executed(
     or counted against the head after its attempts ran out or for another stop of the hub's side (`UNCLEAR`);
     `refused` (`rights_denied`, the code a device names for a rule the head broke) for a refusal of exactly the head
     (`HEAD_REFUSALS`) and a person's cancel. A cancel while the attempt's ground went (`gone`, `_gone`) is the hub's own
-    stop (`_stopped`) and `outdated` like it. `known`: the report's read of the request (`Prefetched.executed`), used
+    stop (`_stopped`) and `outdated` like it. `known`: the report's read of the request (`Prefetched.executed_of`), used
     when it names this attempt."""
     attempt = cast(UUID, state.attempt)
     if known is not None and known[0] == attempt:
@@ -1318,7 +1318,7 @@ def _stopped(
     attempt for its outcome only (`State.restarted`), so the executor's end of it never counts against the head. Only
     the executor lets a written request go (one counted or in a merge queue): while it does not run (switched off,
     without its App) such a link stays `merging`, which is why the runbook `auto-merge.md` drains them first.
-    `known`: the report's read of the request (`Prefetched.executed`); a request it read as marked already costs no
+    `known`: the report's read of the request (`Prefetched.executed_of`); a request it read as marked already costs no
     statement, and one it read as running is only marked (ADR-1191: a drain adds no statements per report)."""
     if not gone:
         return None

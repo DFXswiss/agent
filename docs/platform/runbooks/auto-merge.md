@@ -4,7 +4,8 @@
 The platform merges a pull request with auto-merge into an allowed base once every condition of ADR-695 §3 holds on
 exactly its current head; the hub decides, the device that watches the pull request reads the facts and carries the
 merge out with the organization's separate merge account (§10, decision D4).
-While the hub runs its merge executor with its merge App and `merge_criteria_hub` is on ([ADR-1660](../adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) section 3), the hub's executor carries the merge out instead of the device, with the hub's one merge writer.
+While the hub runs its merge executor with its merge App, `merge_criteria_hub` is on and the hub keeps the workgroups' own merge constraints ([ADR-1660](../adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) sections 3 and 5, ADR-1316 D-7), the hub's executor carries the merge out instead of the device, with the hub's one merge writer.
+Without the kept constraints the device keeps carrying it out.
 Before an operator switches `merge_executor` off or takes the merge App away, the executor's live requests of auto-merge are drained: no request of origin `auto_merge` or `merge_order` is `queued` or `running` any more (`GET /v1/workgroups/{wg}/merge-requests`).
 A request written already (running, in a base's merge queue, or queued again after an unclear write) is let go only by the executor, and its link stays `merging` until the executor runs again.
 The order: first `merge_criteria_hub` off, which ends the hand-over in every process, so no report hands a new attempt over and each report stops its handed request; then wait until the still running executor has let every marked request go; only then `merge_executor` off or the App away.
