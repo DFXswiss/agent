@@ -197,7 +197,10 @@ def _views(connection: Connection, rows: list[tuple[Any, ...]]) -> list[dict[str
                 "request_id": row[1],
                 "pull": int(row[4]),
                 "approvals": found[row[0]],
-                "count": counting[row[0]],
+                # the approvals that count now: none of a void request, whose approvals never count again (ADR-1821
+                # section 6), whatever the allowlist says later; its `pr.release_approval {event: void}` row keeps the
+                # count at the void
+                "count": 0 if row[5] == "void" else counting[row[0]],
                 "state": row[5],
                 "reason": _reason(row, merge, lapsed[row[0]]),
                 "merge_request": merge,

@@ -11,14 +11,18 @@ Red on the old state: the request stayed `open` with one approval until somebody
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from agent_hub.crypto.ids import uuid7
+from agent_hub.crypto.keys import ed25519_public_raw
+from agent_hub.deploy import sshsig
 from agent_hub.merging import requests
-from agent_hub.release import approvals, gate, jobs, stale
+from agent_hub.release import approvals, gate, jobs, stale, trust
 from agent_hub.release import facts as facts_module
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.merging.support import grant, repo_id
@@ -29,14 +33,18 @@ from tests.platform.hub.release.support import (
     TREE,
     Authenticator,
     Device,
+    allow,
+    allowed_signers_line,
     approve,
     configure_mailbox,
     enroll,
     facts,
+    fingerprint_of,
     path,
     release_pull,
     release_text,
     scene_release,
+    withdraw,
 )
 from tests.platform.hub.release.test_release_facts import Tokens, answer, reader
 from tests.platform.hub.tasks.support import audit_rows
@@ -99,7 +107,8 @@ def test_an_observed_change_voids_the_collecting_request(checkpoints: Checkpoint
     move(checkpoints)
     assert len(_sweep(checkpoints)) == 1
     [shown] = _listed(checkpoints)
-    assert (shown["state"], shown["reason"], shown["count"], len(shown["approvals"])) == ("void", reason, 1, 1)
+    # its approval is kept and shown, and counts no more; the audit row keeps the count at the void
+    assert (shown["state"], shown["reason"], shown["count"], len(shown["approvals"])) == ("void", reason, 0, 1)
     after = audit_rows(checkpoints.outbox.desk, approvals.AUDIT)
     assert after[: len(before)] == before  # earlier rows untouched
     [void] = after[len(before) :]
@@ -136,7 +145,9 @@ def test_a_void_request_never_collects_again_also_when_the_value_returns(checkpo
     stored = checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.release_approval")
     assert stored == [(1,)]
     assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.merge_request") == [(0,)]
-    # the device's next proposal is a new text with a new nonce: a new request, the old one stays void
+    # the device's next proposal, a second later, is a new text with a new nonce: a new request, the old one stays void
+    # (a later creation time: two requests of the same millisecond would list in the random order of their IDs)
+    checkpoints.outbox.hub.clock.advance(1)
     fresh = release_text(checkpoints.outbox.hub.clock())
     status, made = approve(checkpoints, writer, device, second, fresh)
     assert status == 200, made
@@ -277,7 +288,7 @@ def test_a_second_approval_right_after_a_revert_is_refused_and_not_counted(check
     status, refused = approve(checkpoints, writer, device, second, release)
     assert (status, refused["detail"]["reason"]) == (409, "stale_head")
     [shown] = _listed(checkpoints)
-    assert (shown["state"], shown["reason"], shown["count"]) == ("void", "stale_head", 1)
+    assert (shown["state"], shown["reason"], shown["count"]) == ("void", "stale_head", 0)
     assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.release_approval") == [(1,)]
     assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.merge_request") == [(0,)]
 
@@ -346,6 +357,68 @@ def test_the_executor_counts_only_approvals_with_their_delivered_entries(checkpo
     # the mailbox holds the entries of this request only: under another request ID none of them is delivered
     checkpoints.outbox.desk.execute("UPDATE hub.release_request SET request_id = %s", "0" * 64)
     assert _check_merge(checkpoints) == "release_unapproved"
+
+
+# --- a void request never counts again, whatever the allowlist says later ---
+
+
+def _shown(checkpoints: Checkpoints) -> tuple[str, Any, int, int]:
+    [shown] = _listed(checkpoints)
+    return shown["state"], shown["reason"], shown["count"], len(shown["approvals"])
+
+
+def test_a_void_request_never_counts_again_whatever_the_allowlist_says_later(
+    checkpoints: Checkpoints, tmp_path: Path
+) -> None:
+    """The case #1829's browser regression found: a request voided `not_open` at count 1 showed count 2 once a withdrawn
+    key was allowlisted again. Its approvals never count again (ADR-1821 section 6): `GET` shows count 0, also after
+    the withdrawn key returns, another key is added and the trust is reloaded from its files; nothing is ordered, no
+    further approval counts, and its audit rows - the void row with the count at the void - never change."""
+    writer, device, first, release = _collecting(checkpoints)
+    withdraw(first)  # the first key stops counting: the request is open at 0 of 2
+    assert _shown(checkpoints) == ("open", "key_not_allowlisted", 0, 1)
+    second = enroll(checkpoints, writer.id)
+    second_signature = second.approve(release)
+    status, one = approve(checkpoints, writer, device, second, release, signature=second_signature)
+    assert (status, one["state"], one["count"]) == (200, "open", 1)
+    release_pull(checkpoints, state="closed")
+    assert len(_sweep(checkpoints)) == 1
+    assert _shown(checkpoints) == ("void", "not_open", 0, 2)
+    audit = audit_rows(checkpoints.outbox.desk, approvals.AUDIT)
+    voided = {"event": "void", "pull": NUMBER, "state": "void", "reason": "not_open", "count": 1}
+    assert audit[-1][3] == voided  # the count at the void, kept as it was
+    allow(first)  # the withdrawn key is allowlisted again
+    assert _shown(checkpoints) == ("void", "not_open", 0, 2)
+    third = enroll(checkpoints, writer.id)  # another key is added
+    assert _shown(checkpoints) == ("void", "not_open", 0, 2)
+    # the trust reloaded from its files with all three keys
+    raw = ed25519_public_raw(device.key)
+    directory = tmp_path / "trust"
+    directory.mkdir(mode=0o755)
+    files = {
+        trust.ALLOWED_SIGNERS: "".join(allowed_signers_line(key) + "\n" for key in (first, second, third)),
+        trust.DEVICE_KEY: sshsig.ed25519_key_line(raw) + "\n",
+        trust.TARGET: f"{device.target}\n",
+    }
+    for name, text in files.items():
+        (directory / name).write_text(text, encoding="ascii")
+        os.chmod(directory / name, 0o644)
+    os.chmod(directory, 0o755)
+    assert trust.reload(directory, checkpoints.outbox.hub.config.public.rp_id, owner=os.getuid()) is None
+    assert all(gate.allowlisted(fingerprint_of(key)) for key in (first, second, third))
+    assert _shown(checkpoints) == ("void", "not_open", 0, 2)
+    # the pull request open again: still no gesture counts on the void request, and its retry answers it void at 0
+    release_pull(checkpoints)
+    for key in (first, third):
+        status, refused = approve(checkpoints, writer, device, key, release)
+        assert (status, refused["detail"]) == (409, {"reason": "request_void"}), refused
+    status, retried = approve(checkpoints, writer, device, second, release, signature=second_signature)
+    assert (status, retried["state"], retried["count"], retried["merge_request"]) == (200, "void", 0, None)
+    assert _shown(checkpoints) == ("void", "not_open", 0, 2)
+    assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.release_approval") == [(2,)]
+    assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.merge_request") == [(0,)]
+    assert audit_rows(checkpoints.outbox.desk, approvals.AUDIT) == audit  # no order, no row changed or added
+    assert [row[3]["event"] for row in audit] == ["approved", "approved", "void"]
 
 
 def _check_merge(checkpoints: Checkpoints) -> str | None:

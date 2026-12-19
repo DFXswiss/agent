@@ -155,7 +155,7 @@ def test_a_retry_of_an_approval_of_a_void_request_answers_it_void(checkpoints: C
         "reason": "stale_base"
     }
     status, body = approve(checkpoints, writer, device, key, release, seq=seq, proposal_sig=signed, signature=signature)
-    assert (status, body["state"], body["count"]) == (200, "void", 1)
+    assert (status, body["state"], body["count"], len(body["approvals"])) == (200, "void", 0, 1)
 
 
 def test_a_single_approval_orders_nothing(checkpoints: Checkpoints) -> None:
