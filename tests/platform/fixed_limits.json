@@ -795,6 +795,9 @@
   "src/agent_hub/models/limits.py": {
    "LIMIT_KEY": "integer"
   },
+  "src/agent_hub/models/pending.py": {
+   "RETRY_MAX_SECONDS": "time"
+  },
   "src/agent_hub/subscriptions/summary.py": {
    "MAX_AHEAD_S": "time"
   },
