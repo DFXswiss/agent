@@ -1381,6 +1381,7 @@ bearing on keys).
 - Concept: [E-91](KONZEPT.md#e-91)
   - Bearing on the key model: For the same user, a locally connected agent and the hosted orchestrator have the same platform actions ([ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md)): a rule on which agent of a user may act, not on keys.
     Personal confirmations and hardware-backed proofs, among them the per-device age keys and the YubiKeys, stay required of both sides alike, and a file of the hosted orchestrator's agent tool never exposes the agent's keys (gap G2).
+    The hosted orchestrator's agent tool takes files through its MCP call into a private stage and never opens a path its model names, so the agent's keys stay with the guest's account that holds them.
     No new key, no new key holder.
   - Status: none
   - Section: –
@@ -1392,9 +1393,9 @@ bearing on keys).
   - Status: none
   - Section: –
 - Concept: [E-93](KONZEPT.md#e-93)
-  - Bearing on the key model: Only the central synchronizer reads GitHub, and only the responsible central executors send approved writes.
-    Clients use the Agent API and need no GitHub credential for either operation.
-    The rule adds no key or key holder.
+  - Bearing on the key model: Only the central background synchronization reads GitHub, and the Agent database is the one source of GitHub data for every service and client: a rule on which component reads GitHub, not on keys.
+    The hub's GitHub credentials stay where [E-88](KONZEPT.md#e-88) and ADR-1137 keep them, and DFX's own credentials stay with DFX's per-device process of [E-92](KONZEPT.md#e-92); no client, session or device gains a GitHub credential.
+    No new key, no new key holder.
   - Status: none
   - Section: –
 - Concept: [A1](KONZEPT.md#a-1)

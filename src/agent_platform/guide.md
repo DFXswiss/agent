@@ -2764,7 +2764,15 @@ the path your prompt lists, with `--attach` (repeatable, at most 10 files per pr
 first prompt, stored and encrypted with the task, and its session finds them in its own workspace.
 `--attach` also
 passes a file on to a task you prompt, and `<task_id>:` before the path names another task whose prompt carries it.
-You cannot attach a file of your VM: `--file` is refused here.
+A file that is no attachment of your prompts goes with the call instead of a path (ADR-1750 gap G2): the MCP tool `run` takes `files`, plain names to their content in standard base64, and an option that reads a file (`--file`, `--private-key`) names such a name.
+An option that writes a file (`--output`, `--out`) names a plain file name, and the result returns what the command wrote as `outputs`, its paths to their content in base64 (at most 8 MiB in one result).
+Inside a session these options take nothing else: a path is refused (`not_in_session`), because the tool reads the agent's keys; a local MCP client may use the same form with `collect: true`.
+
+```json
+{"args": ["task", "prompt", "--task", "<task_id>", "--text", "See the report", "--file", "report.pdf"], "files": {"report.pdf": "<base64>"}}
+{"args": ["task", "attachment", "--task", "<task_id>", "--object", "<object_id>", "--output", "report.pdf"], "collect": true}
+{"args": ["test", "log", "<run_id>", "--session", "<session_id>", "--output", "run.log"], "collect": true}
+```
 
 ```sh
 agent-platform task create --wg <wg_id> --text "Fix what the screenshots show" \
