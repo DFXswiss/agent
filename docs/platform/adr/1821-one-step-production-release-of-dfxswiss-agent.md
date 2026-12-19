@@ -72,7 +72,7 @@ nonce 9f1c2a7e5b3d4c6a8e0f1a2b3c4d5e6f
 
 - `pull` is the positive decimal number of the pull request without leading zeros.
 - `base` is the head of `main`, which is the deployed commit, and the merge's first parent; `head` is the head of `staging` and the merge's second parent; `tree` is the tree of the merge of exactly these two (`git merge-tree --write-tree`).
-- The target's device writes the request, never the hub (D-2, the device protocol per ADR-849 and DFXServer/server#4175): it reads both branches into its mirror, computes the tree, reads the number of the one open pull request `staging` -> `main` with exactly this head read-only from GitHub, signs the text in the namespace `dfx-deploy-proposal` and seals it as a proposal of ADR-849's mailbox.
+- The target's device writes the request, never the hub (D-2, ADR-849's device protocol in its release variant): it reads both branches into its mirror, computes the tree, reads the number of the one open pull request `staging` -> `main` with exactly this head read-only from GitHub, signs the text in the namespace `dfx-deploy-proposal` and seals it as a proposal of ADR-849's mailbox.
 - The hub, the mailbox and the device API stay those of ADR-849 sections 3 and 4; this text is a second kind of proposal text, for the target `agent-core/agent-hub` only.
 - The sealed record of that one target may carry `release: true` (only with the repository `DFXswiss/agent` and the target `agent-core/agent-hub`), so the browser finds the target whose proposals are release texts.
 - The mark decides nothing: which target and which keys count is only the trusted configuration of section 10, checked by the hub, and the device's own allowlist.
@@ -129,7 +129,7 @@ nonce 9f1c2a7e5b3d4c6a8e0f1a2b3c4d5e6f
   - `repository`, `environment`, `target` and `branch` are its own mapping;
   - `M` is fetched from `main` itself, its parents are exactly `[base, head]` in this order and its tree is exactly `tree`; never the branch tip, never the staging commit;
   - the nonce was never seen before.
-- Only `M` goes to the gated hook `DFX_GATE_COMMIT` of the target's gate (DFXServer/dfxstuff #98, `DFX_GATE_KIND=release-merge`); a later head of `main` or a merge commit that does not match never deploys.
+- Only `M` goes to the gated hook `DFX_GATE_COMMIT` of the target's gate (the gate's release-merge hook, `DFX_GATE_KIND=release-merge`); a later head of `main` or a merge commit that does not match never deploys.
 
 ### 9. Facts in the background
 
@@ -141,7 +141,7 @@ nonce 9f1c2a7e5b3d4c6a8e0f1a2b3c4d5e6f
 Registration alone never counts: before the hub merges, both keys must be two distinct keys of the receiving device's own allowlist, and the target must be the one real production target an operator bound by hand.
 A target a workgroup member created through the Agent API never authorizes itself.
 
-- The hub reads a narrowly scoped trusted configuration from root-owned, read-only files on its own host agent-core, in the directory named by the setting `AGENT_HUB_RELEASE_TRUST_DIR` (an absolute path; without it no release counts).
+- The hub reads a narrowly scoped trusted configuration from root-owned, read-only files on its own production host, in the directory named by the setting `AGENT_HUB_RELEASE_TRUST_DIR` (an absolute path; without it no release counts).
 - The directory is owned by root, is a real directory and is not writable by group or others; it is mounted read-only into the hub.
 - It holds three regular files, no symlinks, owned by root, not writable by group or others, ASCII, at most 65,536 bytes each:
   - `allowed_signers`: an exact copy of the gate's own allowlist for `agent-core/agent-hub` in OpenSSH format;
@@ -162,7 +162,7 @@ A target a workgroup member created through the Agent API never authorizes itsel
 ## Settled points
 
 - **D-1 (implementation choice):** every existing GitHub approval and ruleset stays in live operation (section 7).
-- **D-2 (device protocol per ADR-849 and DFXServer/server#4175):** the device proposes the release text before the merge through ADR-849's sealed transport (section 3); the hub verifies independently, and no signature follows the merge.
+- **D-2 (device protocol per ADR-849 and the release variant of the gate's hub client):** the device proposes the release text before the merge through ADR-849's sealed transport (section 3); the hub verifies independently, and no signature follows the merge.
 - **D-3 (operational enrollment):** which approval keys the target's allowlist holds is the operators' enrollment, no blocker of this decision; with two keys enrolled through the platform, ADR-849 section 2's enrollment residual applies.
 - Until an operator confirmed it, the platform calls an approval key registered, never ready.
 
