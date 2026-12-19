@@ -37,6 +37,7 @@ from agent_hub.auth.keys import KeyResolver, check_resolvers
 from agent_hub.clock import Clock, system_clock
 from agent_hub.config import HubConfig
 from agent_hub.db.pool import GENERAL_POOL_MAX, open_pool
+from agent_hub.dfx_app import socket_key as dfx_socket_key
 from agent_hub.dfx_app import tokens as dfx_tokens
 from agent_hub.events import store as event_store
 from agent_hub.features import MERGE_CRITERIA_HUB, MERGE_EXECUTOR
@@ -237,6 +238,7 @@ def create_app(
             yield
         finally:
             await stream.stop()
+            dfx_socket_key.stop()  # a pending key delivery ends now, not at its deadline (ADR-1759 section 5)
             await runner.stop()
             _merging_stopped(installed=installed)
             await read_log.stop()
