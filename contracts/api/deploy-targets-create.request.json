@@ -39,7 +39,7 @@
   "$defs": {
     "record": {
       "type": "object",
-      "description": "the target's body sealed under the workgroup key (04-crypto.md section 4.4b, agent_hub.deploy.record): label, repository, environment, branch, gate target, reader_sk and an optional release flag, never readable by the hub",
+      "description": "the target's body sealed under the workgroup key (04-crypto.md section 4.4b, agent_hub.deploy.record): label, repository, environment, branch, gate target, reader_sk and an optional release mark (ADR-1821: true only for DFXswiss/agent and agent-core/agent-hub, a browser hint that decides nothing), never readable by the hub",
       "properties": {
         "header": {
           "type": "object",

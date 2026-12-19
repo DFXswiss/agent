@@ -605,7 +605,8 @@ hub refuses another, `epoch_stale`), `id` the target's ID, `ct` at most 4 KiB.
 The body is `{label, repository, environment:"prd", branch:"main", target, reader_sk, release?}`: `repository` and
 `target` in the forms of the deploy gate, `reader_sk` the 32 bytes (b64u) of the reader's X25519 private key whose public
 key the hub keeps as `reader_kem`, `release` true only for `DFXswiss/agent` and `agent-core/agent-hub` (the one-step
-release of the gate).
+release of the gate; the mark is defined by ADR-1821, which amends ADR-849 section 4 for that target: a hint for the
+browser that decides nothing, the gate alone decides).
 Authors: a writer of the workgroup or that writer's own-identity agent; the hub checks the form and the author's
 signature and opens nothing; readers check the author against the verified log.
 A target's body never changes: a change is a new target and the retirement of the old one (ADR-849 section 4).

@@ -121,7 +121,9 @@ def check_body(value: object) -> dict[str, object]:
     `environment` is `prd` and `branch` `main` (ADR-849 Q5), `repository` and `target` have the gate's forms,
     `reader_sk` is the 32-byte X25519 private key of the reader (b64u), `label` a printable name of at most 100
     characters, and `release` (optional, true) marks the one target whose gate runs the one-step release of
-    DFXswiss/agent, whose proposals may be `dfx-agent-release-v1` texts. Anything else is `header_invalid`.
+    DFXswiss/agent, whose proposals may be `dfx-agent-release-v1` texts (the mark of ADR-1821: only with
+    `DFXswiss/agent` and `agent-core/agent-hub`, a hint for the browser that decides nothing). Anything else is
+    `header_invalid`.
     """
     if not isinstance(value, dict):
         fail("header_invalid")
