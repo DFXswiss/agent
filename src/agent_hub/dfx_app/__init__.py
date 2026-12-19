@@ -10,7 +10,10 @@
   only with `AGENT_HUB_CORE_REPOS_ORG`; read at the hub's start (`agent_hub.config`). Neither is a secret: the key
   itself never comes from the environment or a file, only from the socket (`socket_key`), and the start refuses
   `AGENT_HUB_DFX_APP_KEY` in the environment, so no plaintext copy and no fallback exist (ADR-1759 section 5). Without
-  both settings the provider does not exist and every user of it stays fail-closed (`not_configured`).
+  both settings the provider does not exist and every user of it stays fail-closed (`not_configured`). With them, the
+  core pull reader reads through the provider (`reader_app`), so the reader App's settings (`AGENT_HUB_GITHUB_APP_*`)
+  must be gone: the start refuses both at once (no parallel credentials, ADR-1759 section 7).
+- `reader_app`: the core pull reader's client over the provider's role `reader`.
 """
 
 from __future__ import annotations
@@ -24,6 +27,9 @@ from agent_hub.config import (
     DFX_APP_INSTALLATION_ID,
     DFX_APP_KEY,
     DFX_APP_KEY_SOCKET,
+    GITHUB_APP_ID,
+    GITHUB_APP_INSTALLATION_ID,
+    GITHUB_APP_KEY,
     ConfigError,
 )
 
@@ -61,4 +67,9 @@ def credentials(environ: Mapping[str, str]) -> DfxAppDelivery | None:
         raise ConfigError(f"{DFX_APP_KEY_SOCKET} must be the absolute path of the secrets socket")
     if _value(environ, CORE_REPOS_ORG) is None:
         raise ConfigError(f"{DFX_APP_KEY_SOCKET} needs {CORE_REPOS_ORG}, the organization the App acts for")
+    if any(_value(environ, name) is not None for name in (GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID, GITHUB_APP_KEY)):
+        raise ConfigError(
+            f"{GITHUB_APP_ID}, {GITHUB_APP_INSTALLATION_ID} and {GITHUB_APP_KEY} must be unset with"
+            f" {DFX_APP_KEY_SOCKET}: the pull reader reads with the one App (no parallel credentials)"
+        )
     return DfxAppDelivery(installation_id=int(installation), socket=socket_path)

@@ -29,7 +29,9 @@ def b64(key: rsa.RSAPrivateKey) -> str:
 
 
 @contextmanager
-def serve(answer: bytes, *, hold: bool = False) -> Iterator[Path]:
+def serve(answer: bytes, *, hold: bool = False, trickle: float | None = None) -> Iterator[Path]:
+    """`trickle` sends the answer one byte at a time, `trickle` seconds apart (a service that never stalls a single
+    read long enough for a per-read timeout, but never finishes in time either)."""
     folder = Path(tempfile.mkdtemp(prefix="dfxs-", dir="/tmp"))
     path = folder / "s.sock"
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -51,7 +53,16 @@ def serve(answer: bytes, *, hold: bool = False) -> Iterator[Path]:
                 held.append(conn)
                 continue
             with conn:
-                conn.sendall(answer)
+                if trickle is None:
+                    conn.sendall(answer)
+                    continue
+                for index in range(len(answer)):
+                    if stop.wait(trickle):
+                        break
+                    try:
+                        conn.sendall(answer[index : index + 1])
+                    except OSError:
+                        break
 
     thread = threading.Thread(target=run, daemon=True)
     thread.start()
