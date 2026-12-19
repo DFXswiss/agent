@@ -489,7 +489,7 @@ def test_base_template_sets_the_disk_of_the_base() -> None:
 def test_the_smallest_disk_of_a_class_comes_from_the_catalogue() -> None:
     """Decision of 2026-12-15 (Review 1 of #1304): a base has the smallest disk of the device class's table."""
     assert service.smallest_disk_gib(vm_size.M6) == 15
-    assert service.smallest_disk_gib(vm_size.M5) == 25
+    assert service.smallest_disk_gib(vm_size.M5) == 15
 
 
 def base_world(tmp_path: Path, image_gib: int, *, vm_class: str = vm_size.M6) -> tuple[Bases, FakeLimactl, Path]:
@@ -507,7 +507,7 @@ def base_world(tmp_path: Path, image_gib: int, *, vm_class: str = vm_size.M6) ->
 
 @pytest.mark.parametrize(
     ("vm_class", "image_gib", "wanted"),
-    [(vm_size.M6, 3, 15), (vm_size.M5, 3, 25), (vm_size.M6, 50, 50), (vm_size.M5, 60, 60)],
+    [(vm_size.M6, 3, 15), (vm_size.M5, 3, 15), (vm_size.M6, 50, 50), (vm_size.M5, 60, 60)],
 )
 def test_a_base_has_the_smallest_disk_of_the_class_but_not_less_than_its_image(
     tmp_path: Path, vm_class: str, image_gib: int, wanted: int
@@ -523,7 +523,7 @@ def test_a_base_has_the_smallest_disk_of_the_class_but_not_less_than_its_image(
 
 def test_the_disk_of_a_base_without_its_image_or_in_self_mode(tmp_path: Path) -> None:
     bases = Bases(SlotCommand(()), "agent-", tmp_path / "w.yaml", tmp_path, vm_class=vm_size.M5)
-    assert asyncio.run(bases.disk_gib("agent-wimg-1")) == 25  # no exported disk (yet): the class's smallest
+    assert asyncio.run(bases.disk_gib("agent-wimg-1")) == 15  # no exported disk (yet): the class's smallest
     assert bases.disks == {}  # nothing kept until the exported disk is there
     with (tmp_path / "agent-wimg-1.img").open("wb") as disk:
         disk.truncate(40 * 1024**3)
@@ -603,7 +603,6 @@ def config(home: Path, **changes: Any) -> SimpleNamespace:
         "workvm_idle_seconds": 14400,
         "workvm_keep_stopped_seconds": 7200,
         "workvm_pool_size": 1,
-        "workvm_disk_quota_gib": 0,
         "vm_class": "M6",  # the device's class (`vm.device_class`)
         "workvm_queue_seconds": 900,
         "workvm_ssh_port_base": 47200,
@@ -1232,25 +1231,52 @@ async def insert_workvm(db: Any, vm: WorkVm) -> None:
     await records.insert(db, vm)
 
 
-def test_the_disk_room_counts_each_pool_entry_with_the_disk_given(
+def test_the_measured_figures_count_each_disk_once_on_its_volume(
     monkeypatch: pytest.MonkeyPatch, store_dsn: str
 ) -> None:
-    """ADR-1085 D3, review of #1304: the room of the device (`disk_room_of`) counts a pool entry with the disk a pool
-    clone holds (`WorkVms.pool_gib`, 70 GiB from a larger base), not the 60 GiB of the pool's cores; none on M5."""
-    monkeypatch.setattr(service, "disk_total_gib", lambda _home: 300)
+    """#1855 and its review of 2026-12-19: the device reports the raw free space of the container and of a legacy
+    work volume with a limit of its own (a quota shows as a size below the container's), and what each disk may still
+    take on the volume it lies on - a pool entry with the disk a pool clone holds (70 GiB from a larger base), counted
+    in full since APFS sharing is unknown; the session VMs' disk in flight lands in the container alone. Once the work
+    volume has no limit of its own, only the container is reported."""
+    gib = 1024**3
+    volumes = {"/home": (1000 * gib, 357 * gib), "/var/agent-workvm": (100 * gib, 85 * gib)}
 
-    async def run() -> list[int | None]:
+    def usage(path: str) -> Any:
+        total, free = volumes[path]
+        return SimpleNamespace(total=total, free=free)
+
+    async def run() -> list[Any]:
         db = await open_pool(store_dsn)
         try:
             await records.pool_add(db, records.Pooled("agent-pool", 0, "img", 8192, "ready", AT))
-            room = service.disk_room_of(vm_size.M6, db, lambda: "/home")
-            unbound = service.disk_room_of(vm_size.M5, db, lambda: "/home")
-            return [await room(70), await room(60), await unbound(70)]
+            measured = service.disk_measured_of(
+                db,
+                lambda: "/home",
+                lambda slot: "/var/agent-workvm/wp-wvm00/lima" if slot == 0 else None,
+                work_root="/var/agent-workvm",
+                usage=usage,
+                mounted=lambda path: path == "/var/agent-workvm",
+                allocated=lambda _home, _name: 6 * gib,
+                in_flight=lambda: 40,
+            )
+            capped = await measured(70)
+            volumes["/var/agent-workvm"] = (1000 * gib, 357 * gib)  # migrated: the container's size, no own limit
+            migrated = await measured(70)
+            return [capped, migrated]
         finally:
             await db.close()
 
-    reserve = capacity.HOST_DISK_RESERVE_GIB
-    assert asyncio.run(run()) == [300 - reserve - 70, 300 - reserve - 60, None]
+    capped, migrated = asyncio.run(run())
+    assert capped.heartbeat() == {
+        "disk_container_free_mib": 357 * 1024,
+        "disk_container_growth_mib": (70 + 40) * 1024,
+        "disk_work_free_mib": 85 * 1024,
+        "disk_work_growth_mib": 70 * 1024,
+    }
+    assert migrated.heartbeat() == {"disk_container_free_mib": 357 * 1024, "disk_container_growth_mib": 110 * 1024}
+    assert service.work_volume_limited(None, (1, 1)) is False
+    assert service.volume_bytes("/missing", lambda _path: (_ for _ in ()).throw(FileNotFoundError())) is None
 
 
 def test_free_memory_counts_held_workgroup_vms_and_work_vms(

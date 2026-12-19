@@ -177,10 +177,8 @@ from agent_runner.guestlink.client import GuestClient, Health
 from agent_runner.guestlink.errors import GuestError
 from agent_runner.vm import guest_stand, records
 from agent_runner.vm.capacity import (
-    LEGACY_VM_DISK_GIB,
     Candidate,
     Capacity,
-    booked_disk_gib,
     lru_victim,
     vm_footprint_mib,
 )
@@ -1261,22 +1259,17 @@ class VmManager:
         return running
 
     async def _restart_disk(self, vm_id: str) -> int:
-        """The disk a restart of the VM `vm_id` must book (ADR-1085 D3, addendum of 2026-12-15), read under the slot
-        lock from the store's row (`_slot`): a stopped VM books only what it really allocated
-        (`capacity.booked_disk_gib`), so its start books the rest of its disk, which a running VM may grow into -
-        checked against the disk room like a clone's disk (`_take_slot`). A `stopping` row books the same rest: its stop
-        may end before the VM runs again, and from then on it counts only with what it allocated (review 1 of #1306); as
-        long as it is `stopping` it counts twice, on the safe side. 0 for a row in any other state or gone, and on a
-        device of a class that is not sold (no disk bound)."""
+        """The disk a restart of the VM `vm_id` books, read under the slot lock from the store's row (`_slot`): a
+        stopped VM takes nothing more while it is stopped (`Pool.disk_room_gib`, #1855), so its restart books its whole
+        disk - what it may grow by once it runs, with the blocks it holds counted as possibly shared (APFS) - checked
+        against the measured room like a clone's disk (`_take_slot`). A `stopping` row books the same: its stop may end
+        before the VM runs again; as long as it is `stopping` it counts twice, on the safe side. 0 for a row in any
+        other state or gone."""
         env = self.env
-        if vm_size.overcommit(env.settings.vm_class):
-            return 0
         row = await records.get(env.db, vm_id)
         if row is None or row.state not in ("stopped", "stopping"):
             return 0
-        nominal = await records.disk_of(env.db, vm_id)
-        found = await asyncio.to_thread(env.allocated_gib, row.lima_name)
-        return nominal - booked_disk_gib("stopped", nominal, found)
+        return await records.disk_of(env.db, vm_id)
 
     async def _restart_failed(self, row: VmRow, exc: RunnerError | GuestError, *, set_aside: bool) -> NoReturn:
         env = self.env
@@ -1487,18 +1480,17 @@ class VmManager:
     async def _take_slot(self, wg_id: str | None, memory_mib: int, disk_gib: int = 0) -> str | None:
         """The checks under the device's lock (store reads and the host's measurement, never a Lima call) for a VM of
         `memory_mib` (its own size, `_slot`): None when the VM fits now, `yielding` when idle work VMs hold the room,
-        `short` when room must be given back. A clone's disk (`disk_gib`) must fit the device's disk room: the disks of
-        every VM that is not deleted never add up to more than the VM volume less its host reserve
-        (`Pool.disk_room_gib`, ADR-1085 D3), else `disk`."""
+        `short` when room must be given back. A clone's or a restart's disk (`disk_gib`) must fit the device's
+        measured disk room (`Pool.disk_room_gib`, #1855: the measured free space less what every running disk and every
+        disk in flight may still take), else `disk`; both disk checks are the same on every class."""
         env = self.env
         need = vm_footprint_mib(memory_mib)  # with its host share
         # no check of the CPU: a session the hub placed is not sent back because the device is busy (ADR-819 section 8)
         disk = env.disk_free_mib()
-        # the free disk a new VM needs: its disk on the sold class; on another class (M5) the former 20 GiB, so such a
-        # device takes as many VMs as before the packages
-        free_need_gib = LEGACY_VM_DISK_GIB if vm_size.overcommit(env.settings.vm_class) else env.settings.disk_gib
-        if disk is not None and disk < free_need_gib * 1024:
-            self._refuse(wg_id, "disk", disk_free_mib=disk, need_mib=free_need_gib * 1024)
+        # a passing refusal (a golden build fills the volume for a while): the free space holds the VM's disk now, the
+        # same on every class (#1855); the lasting check below counts what every disk may still take
+        if disk is not None and disk < env.settings.disk_gib * 1024:
+            self._refuse(wg_id, "disk", disk_free_mib=disk, need_mib=env.settings.disk_gib * 1024)
         if disk_gib:
             room = await self.pool.disk_room_gib()
             if room is not None and room < disk_gib:
