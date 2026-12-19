@@ -549,6 +549,7 @@
   "hub/github/test_device.py": 20.4,
   "hub/github/test_dfx_app_binding.py": 4.0,
   "hub/github/test_enablement.py": 16.0,
+  "hub/github/test_installation_timing.py": 30.0,
   "hub/github/test_migration.py": 1.5,
   "hub/github/test_personal.py": 26.3,
   "hub/github/test_tasks.py": 8.2,

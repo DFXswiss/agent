@@ -105,6 +105,11 @@ class AppWriter:
         request is claimed, assessed, put back or audited before the provider is ready."""
         return self._tokens.ready()
 
+    def organizations(self) -> frozenset[str]:
+        """The organizations a token can be given for now (`TokenSource.organizations`, memory only): the executor
+        claims only their requests (`policy.writable_orgs`), so another organization's request is never claimed."""
+        return self._tokens.organizations()
+
     # --- the token -------------------------------------------------------------------------------------------------
 
     def _token(self, request: Pinned, scope: Mapping[str, str]) -> str:

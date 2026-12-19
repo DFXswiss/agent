@@ -1642,6 +1642,14 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Measured: 2026-12-18 by #1673 with the client as the tests measure (an upper bound of ADR-1191 section 2), on one work VM with 4 cores (aarch64) and PostgreSQL 16; CI has not reported a figure of them.
 - #1673 named it M57, which #1754, merged beside it, gave to `GET /v1/orgs/{org}/pr-intents` (named M57 in ADR-1661 and the API specification as well); the ID is M58 since #1768.
 
+### M59
+
+- Calls: `PUT /v1/github-identities/{id}/installation` (ADR-1759 section 1, the organization's choice of the installation of its record's App) and `PUT /v1/github-identities/{id}` with the same App, whose upsert of `hub.github_app` #1759 changed (`records._store_app` keeps the choice of the same App).
+- Volume: 50,000 company records of other organizations, each holding the App with a chosen installation.
+- `PUT .../installation`, 200 calls after 20 warm ones, slowest / p99 / median in ms: a changed choice with its audit row 4.3 / 3.5 / 2.5, the same choice again 3.9 / 3.2 / 2.1; every statement of it at most 4.0 ms (the hub's own figures under the route).
+- `PUT /v1/github-identities/{id}` with the same App, 50 new versions: base (develop's upsert) 7.0 / 7.2 / 5.1, head 6.5 / 6.7 / 5.0; the upsert at most 0.2 ms in both.
+- Measured: 2026-12-19 by #1759 at the hub, from the request handed to the application to the last byte, in `tests/platform/hub/github/test_installation_timing.py` on a work VM with 1 core and PostgreSQL 16.
+
 ## Partly measured
 
 A call measured per request only on an older version of its code, only on a small scene, or only as a percentile, with no request or statement over 100 ms recorded: not held at a volume like production's; a recorded request or statement over 100 ms makes it a violation instead (owner order of 2026-12-19).
@@ -2053,8 +2061,8 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | PUT | `/v1/github-defaults/{scope}/{scope_id}` | browser | plain | not measured |
 | DELETE | `/v1/github-identities/{id}` | browser | plain | not measured |
 | GET | `/v1/github-identities/{id}` | browser | plain | not measured |
-| PUT | `/v1/github-identities/{id}` | browser | plain | open, section 5 |
-| PUT | `/v1/github-identities/{id}/installation` | browser | plain | not measured |
+| PUT | `/v1/github-identities/{id}` | browser | plain | open, section 5; holds [M59](#m59) |
+| PUT | `/v1/github-identities/{id}/installation` | browser | plain | holds [M59](#m59) |
 | PUT | `/v1/github-identities/{id}/primary` | browser | plain | not measured |
 | PUT | `/v1/github-identities/{id}/workgroups` | browser | plain | not measured |
 | POST | `/v1/github/webhooks` | anon | plain | not measured |

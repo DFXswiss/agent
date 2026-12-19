@@ -149,7 +149,7 @@ def test_install_reads_nothing_and_takes_the_processs_provider_at_each_call(
 ) -> None:
     shared.configure(None)
     assert tokens.install(SimpleNamespace(dfx_app=None, core_repos_org=None)) is None
-    installed = tokens.install(SimpleNamespace(dfx_app=object(), core_repos_org="org"))
+    installed = tokens.install(SimpleNamespace(dfx_app=object(), core_repos_org="org"), object())  # as the start
     assert isinstance(installed, HubTokens)
     with pytest.raises(TokenUnavailable) as raised:
         installed.token("DFXswiss/agent", WRITE, org=TENANT)
@@ -165,9 +165,11 @@ def test_install_reads_nothing_and_takes_the_processs_provider_at_each_call(
     shared.configure(made)  # the job built the provider: not ready before its first verification
     try:
         assert installed.ready() is False
+        assert installed.organizations() == frozenset()  # no organization's request is claimed yet
         assert not github.calls  # readiness is read from memory alone
         made.verify()  # the same job verifies: ready, with the same `HubTokens` and no restart
         assert installed.ready() is True
+        assert installed.organizations() == frozenset({made.tenant})  # only the provider's organization
         assert installed.token("DFXswiss/agent", WRITE, org=TENANT).startswith("ghs_")
     finally:
         shared.configure(None)

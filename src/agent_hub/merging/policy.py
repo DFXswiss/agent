@@ -86,6 +86,15 @@ class Writer(Protocol):
     def dequeue(self, request: Pinned) -> bool: ...
 
 
+def writable_orgs(writer: Writer) -> frozenset[str] | None:
+    """The organizations `writer` can write for now, read from memory (`AppWriter.organizations`: the organization
+    whose installation the shared provider holds while it is verified, else none); None for a writer without such a
+    limit (a test double, a simulator). The executor claims only requests of these organizations (`executor._BASES`),
+    so a request of an organization that cannot be written for is neither claimed, put back nor audited."""
+    organizations = getattr(writer, "organizations", None)
+    return None if organizations is None else frozenset(str(org) for org in organizations())
+
+
 class TokenUnavailable(Exception):
     """The shared credential provider gave no token for the asked scope: its `code` (for example `unconfigured`,
     `identity_mismatch`, `scope_refused`, `repository_refused`, `throttled`, `unreachable`), never a token or a key."""
@@ -104,9 +113,12 @@ class TokenSource(Protocol):
     raises `TokenUnavailable` when it cannot give exactly that; `drop` forgets a token GitHub refused (`401`), so the
     next `token` exchanges a new one for the same scope. `ready` tells from memory alone - no socket, network or
     database read - whether a token can be given now; the writer is available only while it is, so the executor
-    claims nothing before (ADR-1759 section 7)."""
+    claims nothing before (ADR-1759 section 7). `organizations` names, likewise from memory, the organizations a token
+    can be given for now (empty while not ready), so the executor claims no request of another organization."""
 
     def ready(self) -> bool: ...
+
+    def organizations(self) -> frozenset[str]: ...
 
     def token(self, repo: str, permissions: Mapping[str, str], *, org: str) -> str: ...
 

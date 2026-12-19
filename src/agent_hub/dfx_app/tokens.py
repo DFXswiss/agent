@@ -15,6 +15,9 @@ The integration contract of the merge executor's writer (`agent_hub.merging.gith
   a verification passed and no refusal stands since); the writer's `available()` is exactly this, so the merge
   executor claims, assesses and audits nothing before the provider is ready, after a refusal or a lost binding, and
   takes up the queue again by itself once the background job `dfx_app.verify` verifies - no restart, no extra attempt.
+- `HubTokens.organizations() -> frozenset[str]`: the organization the provider acts for while it is ready, else none
+  (memory only); the executor claims only requests of these organizations, so a request of another organization is
+  never claimed, put back or audited while this one's merges go on.
 - `HubTokens.drop(repo, permissions, token, *, org)`: forget that token after GitHub's `401`, only while it is still
   the kept one, so the next `token` exchanges a new one for the same scope; another organization drops nothing.
 - Every refusal is the contract's own `merging.policy.TokenUnavailable` with the provider's code (`not_configured`,
@@ -28,7 +31,7 @@ The integration contract of the merge executor's writer (`agent_hub.merging.gith
 - The token is only for the hub process's merge writer: it never reaches a log, a device, a session, a work VM or
   an answer of the Agent API, and the reader and every other role keep their scoped clients (`RoleView.client`).
 
-`install(config)` answers the `HubTokens` the hub's start puts on `HubContext.github_tokens`, before the merge
+`install(config, pool)` answers the `HubTokens` the hub's start puts on `HubContext.github_tokens`, before the merge
 assessment is installed and before any job runs (`agent_hub.app`), without reading anything: it takes the process's
 provider at each call (`shared.current`), which the job `dfx_app.verify` builds once the secrets socket handed over the
 key, with the organization's binding of its database; until then every `token` is refused with the reason. Without the
@@ -84,6 +87,12 @@ class HubTokens:
         provider = self._source()
         return provider is not None and provider.ready()
 
+    def organizations(self) -> frozenset[str]:
+        """The organizations a token can be given for now, memory only: the organization of the process's provider
+        while it is ready, else none (no key yet, a failed delivery, not verified, refused)."""
+        provider = self._source()
+        return frozenset({provider.tenant}) if provider is not None and provider.ready() else frozenset()
+
     def token(self, repo: str, permissions: Mapping[str, str], *, org: str) -> str:
         name = self._operation(permissions)
         provider = self._provider()
@@ -111,10 +120,12 @@ class HubTokens:
                 provider.drop_if(key, token)
 
 
-def install(config: Any) -> HubTokens | None:
+def install(config: Any, pool: Any = None) -> HubTokens | None:
     """The process's `context.github_tokens` (module docstring); None without the App's settings. It reads nothing:
     the provider comes from the job `dfx_app.verify` once the socket handed over the key, and until then every `token`
-    is refused with the reason (`not_configured`, `delivery_unavailable`, ...)."""
+    is refused with the reason (`not_configured`, `delivery_unavailable`, ...). `pool` is the hub's pool, as the start
+    passes it (`agent_hub.app`, the same call as #1759's eager form); the job's own build binds the organization with
+    the job's pool, so it is not read here."""
     if config.dfx_app is None or config.core_repos_org is None:
         return None
     return HubTokens()
