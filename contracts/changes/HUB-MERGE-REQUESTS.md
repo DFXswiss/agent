@@ -53,12 +53,11 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
 
 - Setting and revoking grants and freezing merges is a dedicated right, a merge manager of the organization, not `org:admin` itself; an admin of the organization appoints and ends merge managers, never a session.
 - The hub refuses a grant or freeze change of anyone else with `403 forbidden` and the reason `not_merge_manager`; the clients say it in words.
-- The agent tool: `merge managers --org`, `merge manager-set --org --person`, `merge manager-end <manager> --org`; the last two are refused in session mode.
+- The agent tool: `merge managers --org`, `merge manager-set --org --person`, `merge manager-end <manager> --org`; the hub refuses the last two only to an agent acting as a session (`mode_needs_instruction`), and the user's hosted orchestrator has them like the user's local agents (ADR-1750).
 - The web client: the section "Merge managers" in the merge part of the workgroup settings, the list for every reader, appointing and ending for an admin, ending confirmed in the shared dialog of destructive changes.
 
 ## What is still open
 
-- The hub's refusal of the merge routes to a session's agent also through the generic `agent-platform api` call, which the tool's session refusal does not cover.
 - The reason codes of ADR-1660 as a closed list in `contracts/enums/`; the clients have words for each, and an unknown code is shown as "another reason" with the code on request.
   - Before a request is taken: `no_grant`, `stale_head`, `base_mismatch`, `not_open`, `frozen`, `duplicate`, `idempotency_mismatch`.
   - Before the write: `rights_lost`, `grant_revoked`, `switch_off`, `order_ended`, `pull_unknown`, `policy_changed`, `assessment_unavailable`, `assessment_failed`, `cancelled`.

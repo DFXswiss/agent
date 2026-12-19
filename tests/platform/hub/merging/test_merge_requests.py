@@ -169,14 +169,18 @@ def test_a_local_agent_and_the_hosted_orchestrator_of_one_user_have_the_same_mer
     checkpoints: Checkpoints,
 ) -> None:
     """ADR-1750: the same user, rights, resource and input give a local agent and the hosted orchestrator the same
-    answer on every merge write - allowed with the user's grant and manager right, refused without them, and refused
-    to another user's agents of either kind (cross-user isolation); only an agent acting as a session is refused."""
+    answer on a merge request, a grant and the freeze - allowed with the user's grant and manager right, refused
+    without them, and refused alike to the agents of either kind of another user without `wg:write`; only an agent
+    acting as a session is refused. The other merge writes pass the same `session_agent` check."""
     scene_ = checkpoints.scene
     admin, writer = scene_.admin.id, scene_.writer.id
     for number in (31, 32, 33, 34):
         pull(checkpoints, number)
     local_writer, hosted_writer = local_client(checkpoints, writer), hosted_client(checkpoints, writer)
-    local_reader, hosted_reader = local_client(checkpoints, scene_.reader.id), hosted_client(checkpoints, scene_.reader.id)
+    local_reader, hosted_reader = (
+        local_client(checkpoints, scene_.reader.id),
+        hosted_client(checkpoints, scene_.reader.id),
+    )
     # without a grant: the same refusal on both sides
     assert ask(checkpoints, local_writer, 31) == ask(checkpoints, hosted_writer, 31)
     assert ask(checkpoints, local_writer, 31)[1]["detail"] == {"reason": "no_grant"}
