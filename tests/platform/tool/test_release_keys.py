@@ -1,6 +1,7 @@
-"""`agent-platform release keys` (ADR-1821, `agent_platform.security.release_keys`): the registered approval keys with
-the same fingerprint and allowed-signers line as the web client and the hub's reference (`agent_hub.deploy.sshsig`),
-how many distinct keys count towards the two, and a strict refusal of every malformed answer."""
+"""`agent-platform release keys` (ADR-1821, `agent_platform.security.release_keys`) as its user runs it, through the
+tool and its signed requests against the hub double: the registered approval keys with the same fingerprint and
+allowed-signers line as the web client and the hub's reference (`agent_hub.deploy.sshsig`), how many distinct keys
+count towards the two, a strict refusal of every malformed answer, and a refusal of the hub."""
 
 from __future__ import annotations
 
@@ -11,23 +12,12 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from agent_hub.deploy import sshsig
-from agent_platform import security
-from agent_platform.errors import PlatformError
 from agent_runner.crypto.encoding import b64u_encode
 
+from .conftest import Tool
+from .hubfake import HubFake, User
+
 RP = "agent.dfx.swiss"
-
-
-class Stub:
-    """An account whose only hub answer is `body` to `GET /v1/me/approval-passkeys`."""
-
-    def __init__(self, body: Any) -> None:
-        self.body = body
-        self.calls: list[tuple[str, str]] = []
-
-    def call(self, method: str, path: str, body: Any = None) -> Any:
-        self.calls.append((method, path))
-        return self.body
 
 
 def _point() -> bytes:
@@ -39,26 +29,31 @@ def _key(point: bytes, credential: str = "a2V5") -> dict[str, str]:
     return {"credential_id": credential, "public_key": b64u_encode(point), "created_at": "2026-12-19T10:00:00.000Z"}
 
 
-def test_lists_the_keys_with_the_reference_fingerprint_and_line() -> None:
+def _answer(hub: HubFake, status: int, body: Any) -> None:
+    hub.override("r_approval_passkeys", lambda request, _body: (status, body))
+
+
+def test_lists_the_keys_with_the_reference_fingerprint_and_line(tool: Tool, hub: HubFake, account: User) -> None:
+    code, empty = tool.run("release", "keys")
+    assert code == 0, empty
+    assert (empty["keys"], empty["registered"], empty["required"]) == ([], 0, 2)
     first, second = _point(), _point()
-    account = Stub({"rp_id": RP, "approval_passkeys": [_key(first), _key(second, "a2V5Mg")]})
-    answer = security.release_keys(account)  # type: ignore[arg-type]
-    assert account.calls == [("GET", "/v1/me/approval-passkeys")]
-    assert answer["registered"] == 2
-    assert answer["required"] == 2
-    for key, point in zip(answer["keys"], (first, second), strict=True):
+    hub.approval_keys = {account.id: [_key(first), _key(second, "a2V5Mg")]}
+    code, listed = tool.run("release", "keys")
+    assert code == 0, listed
+    assert listed["registered"] == 2
+    assert [key["credential_id"] for key in listed["keys"]] == ["a2V5", "a2V5Mg"]
+    for key, point in zip(listed["keys"], (first, second), strict=True):
         assert key["fingerprint"] == sshsig.fingerprint(sshsig.sk_key_blob(point, RP))
         assert key["line"] == sshsig.allowed_signers_line(point, RP)
-    assert answer["keys"][0]["credential_id"] == "a2V5"
 
 
-def test_counts_distinct_keys_up_to_two() -> None:
+def test_counts_distinct_keys_up_to_two(tool: Tool, hub: HubFake, account: User) -> None:
     point = _point()
-    assert security.release_keys(Stub({"rp_id": RP, "approval_passkeys": []}))["registered"] == 0  # type: ignore[arg-type]
-    same = Stub({"rp_id": RP, "approval_passkeys": [_key(point), _key(point, "b3RoZXI")]})
-    assert security.release_keys(same)["registered"] == 1  # type: ignore[arg-type]
-    three = Stub({"rp_id": RP, "approval_passkeys": [_key(_point(), f"a2V5{n}") for n in ("MQ", "Mg", "Mw")]})
-    assert security.release_keys(three)["registered"] == 2  # type: ignore[arg-type]
+    hub.approval_keys = {account.id: [_key(point), _key(point, "b3RoZXI")]}
+    assert tool.run("release", "keys")[1]["registered"] == 1
+    hub.approval_keys = {account.id: [_key(_point(), f"a2V5{n}") for n in ("MQ", "Mg", "Mw")]}
+    assert tool.run("release", "keys")[1]["registered"] == 2
 
 
 @pytest.mark.parametrize(
@@ -84,6 +79,15 @@ def test_counts_distinct_keys_up_to_two() -> None:
         {"rp_id": RP, "approval_passkeys": [_key(b"\x04" + bytes(64), f"a2V5{n:02d}") for n in range(21)]},
     ],
 )
-def test_refuses_a_malformed_answer(body: Any) -> None:
-    with pytest.raises(PlatformError):
-        security.release_keys(Stub(body))  # type: ignore[arg-type]
+def test_refuses_a_malformed_answer(tool: Tool, hub: HubFake, account: User, body: Any) -> None:
+    _answer(hub, 200, body)
+    code, refused = tool.run("release", "keys")
+    assert code != 0
+    assert refused["reason"] == "response_invalid"
+
+
+def test_reports_a_refusal_of_the_hub(tool: Tool, hub: HubFake, account: User) -> None:
+    _answer(hub, 503, {"error": "unavailable"})
+    code, refused = tool.run("release", "keys")
+    assert code != 0
+    assert refused["hub_error"] == "unavailable"
