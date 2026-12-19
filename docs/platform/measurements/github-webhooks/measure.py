@@ -2,12 +2,12 @@
 # agent-resources: cpus=1 memory=2GiB
 """ADR-1191 section 2 measurement of `POST /v1/github/webhooks` at the hub (follow-up of #1280).
 
-The hub runs as in production (`agent_hub.cli.HubServer` on uvicorn, one process, its own pool of 10 connections) on
-a local PostgreSQL 16 filled like production: `hub.github_hook` with `store.MAX_ACTIVE` (20) active hooks and retired
-ones, `hub.github_delivery` with two million deliveries, a year of `hub.github_delivery_count`, ten million rows of
-`hub.audit`, the core pull tables of `tests/platform/hub/pulls/test_pulls_read_timing.py` (the deliveries name a
-listed repository, so the hand-off to the pull reader writes), platform devices to hint and a certified platform key
-(the routed fields are sealed).
+The hub runs exactly as `agent-hub serve` starts it (`agent_hub.cli.build_server`: one process, its own pool, its
+jobs) on a local PostgreSQL 16 filled like production: `hub.github_hook` with `store.MAX_ACTIVE` (20) active hooks and
+retired ones, `hub.github_delivery` with two million deliveries, a year of `hub.github_delivery_count`, ten million
+rows of `hub.audit` (`AUDIT_ROWS`), the core pull tables of `tests/platform/hub/pulls/test_pulls_read_timing.py`
+(the deliveries name a listed repository, so the hand-off to the pull reader writes), platform devices to hint and a
+certified platform key (the routed fields are sealed).
 
 The measure is ADR-1191 section 2, taken in the hub's process for every single request: from the moment uvicorn hands
 the request (request line and headers) to the application - when it builds the request's `RequestResponseCycle`,
@@ -30,6 +30,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import json
+import math
 import os
 import secrets
 import signal
@@ -61,6 +62,9 @@ HOOKS_ACTIVE = store.MAX_ACTIVE
 HOOKS_RETIRED = 380
 DELIVERIES = 2_000_000
 AUDIT_ROWS = 10_000_000
+"""Below production's about 11.8 million (ADR-1191, 2026-12-14) because a work VM's disk holds no more: an append reads
+only the newest row by the primary key (`chain.append_audits`), whose B-tree has the same height at both counts
+(`report_audit_index`)."""
 COUNT_DAYS = 365
 DEVICES = 5
 OWNER = "dfxswiss"
@@ -74,7 +78,8 @@ SIZES = {"4KiB": 4 * 1024, "32KiB": 32 * 1024, "256KiB": 256 * 1024, "1MiB": MAX
 EVENTS = ("push", "pull_request", "check_run", "issue_comment")
 RUNS = 100
 PACE_S = 0.04
-"""Pause between sequential requests: at most 1,500 a minute, below the webhook limit of one source (3,000)."""
+"""Pause after each answer before the next sequential request: at most 1,500 a minute, below the webhook limit of one
+source (3,000)."""
 PLATFORM_KEY = platformkey.derive_platform_key(b"\x09" * 32, 1)
 
 
@@ -108,10 +113,35 @@ def prepare(admin_url: str, state: Path) -> None:
     line, code = run_migrate(database.migrate_env())
     assert code == 0, line
     seeded = _seed(database, datetime.now(UTC), pulls_seed)
+    seeded["audit_index"] = report_audit_index(params, database.name)
     state.mkdir(parents=True, exist_ok=True)
     (state / "env.json").write_text(json.dumps(hub_environ(database)), encoding="utf-8")
     (state / "hooks.json").write_text(json.dumps(seeded), encoding="utf-8")
     print(f"prepared {database.name}", flush=True)
+
+
+def report_audit_index(params: dict[str, Any], name: str) -> dict[str, float]:
+    """The height of `hub.audit_pkey` (`pageinspect`, as the superuser) and the rows it holds at that height: the
+    rows per leaf page times the leaf pages a root of that level can reach, with the fan-out of a full leaf (a bigint
+    key takes as much room in an inner page as in a leaf)."""
+    with psycopg.connect(**{**params, "dbname": name}, autocommit=True) as admin:
+        admin.execute("CREATE EXTENSION IF NOT EXISTS pageinspect")
+        level = int(admin.execute("SELECT level FROM bt_metap('hub.audit_pkey')").fetchone()[0])
+        leaves = int(
+            admin.execute(
+                "SELECT count(*) FROM bt_multi_page_stats('hub.audit_pkey', 1, -1) WHERE type = 'l'"
+            ).fetchone()[0]
+        )
+        rows = int(admin.execute("SELECT count(*) FROM hub.audit").fetchone()[0])
+    per_leaf = rows / leaves
+    found = {
+        "level": level,
+        "leaves": leaves,
+        "rows_per_leaf": round(per_leaf, 1),
+        "rows_at_this_height": round(per_leaf ** (level + 1)),
+    }
+    print(f"  audit_pkey: {found}", flush=True)
+    return found
 
 
 def _timed(connection: Any, what: str, statement: str, params: Any = None) -> None:
@@ -266,11 +296,9 @@ def head_of(env: dict[str, str]) -> str:
 
 
 def serve(state: Path, out: Path) -> None:
-    """The hub as `agent_hub.cli.build_server` builds it, the app wrapped by the measure of ADR-1191 section 2."""
-    import uvicorn
-
+    """The hub exactly as `agent-hub serve` starts it (`agent_hub.cli.build_server`: `timing.configure`, the app with
+    the frozen start heap, uvicorn's settings and `HubServer`), its app wrapped by the measure of ADR-1191 section 2."""
     from agent_hub import cli
-    from agent_hub.app import create_app
     from agent_hub.config import load_config
 
     for module_name in ("uvicorn.protocols.http.httptools_impl", "uvicorn.protocols.http.h11_impl"):
@@ -288,8 +316,9 @@ def serve(state: Path, out: Path) -> None:
         cycle.__init__ = init
 
     sink = out.open("a", encoding="utf-8", buffering=1)
-    config = load_config(json.loads((state / "env.json").read_text(encoding="utf-8")))
-    app = create_app(config)
+    environ = json.loads((state / "env.json").read_text(encoding="utf-8"))
+    server = cli.build_server(load_config({**environ, "AGENT_HUB_PORT": str(PORT)}))
+    app = server.config.app
 
     async def timed(scope: Any, receive: Any, send: Any) -> None:
         if scope["type"] != "http":
@@ -332,18 +361,11 @@ def serve(state: Path, out: Path) -> None:
                 result["done"] = True
                 record()
 
-    settings = uvicorn.Config(
-        timed,
-        host="127.0.0.1",
-        port=PORT,
-        lifespan="on",
-        proxy_headers=False,
-        server_header=False,
-        timeout_keep_alive=cli.KEEP_ALIVE_S,
-        log_level="warning",
-    )
-    print(f"http={settings.http} loop={settings.loop}", flush=True)
-    cli.HubServer(settings, app).run()
+    server.config.app = timed  # uvicorn loads the app from its config when it starts
+    for observer in cli.SERVER_OBSERVERS:  # as `cli.serve` does
+        observer(server)
+    print(f"http={server.config.http} loop={server.config.loop} port={server.config.port}", flush=True)
+    server.run()
 
 
 def _padded(payload: dict[str, Any], size: int) -> dict[str, Any]:
@@ -495,7 +517,7 @@ def report(path: Path) -> None:
     for case, found in cases.items():
         times = sorted(row["ms"] for row in found)
         codes = sorted({row["status"] for row in found})
-        p99 = times[min(len(times) - 1, int(len(times) * 0.99))]
+        p99 = times[max(0, math.ceil(len(times) * 0.99) - 1)]  # nearest rank
         over = sum(1 for value in times if value > 100)
         worst = max(worst, times[-1])
         print(
