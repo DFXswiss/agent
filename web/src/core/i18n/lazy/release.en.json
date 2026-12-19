@@ -64,6 +64,7 @@
   "approve.reason.request_ordered": "This request already has its two approvals; the hub merges it.",
   "approve.reason.frozen": "Merges are frozen in this organization.",
   "approve.reason.duplicate": "Another merge request of this pull request is open.",
+  "approve.reason.signature_undelivered": "The receiving device's mailbox does not hold this approval's signature yet, so the hub has not counted it. Your approval is kept on this page: \"Send the approval again\" puts the same signature into the mailbox first, then sends the same approval – no new confirmation with your key.",
   "approve.reason.other": "The hub refused the approval (reason {code}).",
   "targets.title": "Deploy targets",
   "targets.info": "A deploy target is a device that deploys to production only with two valid signatures of its own allowlist. The hub stores only public keys and a record sealed under the workgroup key; it holds no credential of the target.",

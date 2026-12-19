@@ -480,6 +480,38 @@ describe('a lost reply', () => {
     expect(screen.queryByTestId('release.approve.resend')).toBeNull();
     expect(screen.getByTestId('release.approve.give')).toBeVisible();
   });
+
+  it('keeps the approval the hub found undelivered, says why, and posts the same entry again before it', async () => {
+    const made = await lostReply();
+    const answerOf = made.hub.approve;
+    made.hub.approve = () => {
+      throw new HubError('conflict', 409, { reason: 'signature_undelivered' });
+    };
+    fireEvent.click(screen.getByTestId('release.approve.give'));
+    await waitFor(() =>
+      expect(screen.getByTestId('release.approve.notice')).toHaveAttribute('data-reason', 'signature_undelivered'),
+    );
+    expect(screen.getByTestId('release.approve.notice')).toHaveTextContent(
+      "The receiving device's mailbox does not hold this approval's signature yet",
+    );
+    expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-count', '0');
+    expect(screen.queryByTestId('release.approve.give')).toBeNull();
+    made.hub.approve = answerOf;
+    fireEvent.click(screen.getByTestId('release.approve.resend'));
+    await waitFor(() => expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-count', '1'));
+    expect(screen.getByTestId('release.approve.notice')).toHaveAttribute('data-kind', 'done');
+    const entries = made.t.client
+      .of(`POST /v1/deploy-targets/${made.target.id}/signatures`)
+      .map((call) => JSON.stringify(call.body));
+    expect(entries).toHaveLength(2);
+    expect(entries[1]).toBe(entries[0]);
+    const bodies = made.t.client
+      .of(`POST /v1/workgroups/${made.t.wg}/release-approvals`)
+      .map((call) => JSON.stringify(call.body));
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1]).toBe(bodies[0]);
+    expect(made.auth.state.gestures).toBe(1);
+  });
 });
 
 describe('what the action offers instead', () => {
