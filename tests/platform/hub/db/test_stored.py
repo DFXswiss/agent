@@ -7,6 +7,7 @@ from typing import Any
 import psycopg
 
 from agent_hub.db import stored
+from tests.platform.hub.conftest import HubDatabase
 
 FIRST, SECOND = "0190f0f0-0000-7000-8000-000000000001", "0190f0f0-0000-7000-8000-000000000002"
 INSERT = "INSERT INTO hub.principal (id, kind, created_at) VALUES (%s, 'user', now())"
@@ -54,3 +55,31 @@ def test_without_the_note_of_its_own_transaction_the_commit_waits(writer: psycop
     assert committed_with(writer, note=False) == "on"  # never noted on this connection
     assert committed_with(writer) == "off"
     assert committed_with(writer, note=False) == "on"  # the note of the transaction before ended with it
+
+
+def test_counts_that_vanish_with_a_dropped_table_are_a_change(migrated_db: HubDatabase) -> None:
+    """A table whose uncounted rows of an earlier transaction disappear from the counters with its `DROP` is no equal
+    count: compared table by table, the vanished count and the catalog's changed rows make the commit wait, whatever
+    the sum of all counts (Review 1 of #1737: 18 rows of a dropped table against 5 new rows and the catalog's)."""
+    with migrated_db.admin() as admin:
+        admin.execute("CREATE TABLE hub.counted_once (n int)")
+        admin.execute("CREATE TABLE hub.counted_twice (n int)")
+        admin.execute("INSERT INTO hub.counted_once SELECT generate_series(1, 18)")
+        assert committed_with(admin) == "off"  # the 18 rows stay in the connection's counters, noted as they are
+        dropped = (
+            ("INSERT INTO hub.counted_twice SELECT generate_series(1, 5)", ()),
+            ("DROP TABLE hub.counted_once", ()),
+        )
+        assert committed_with(admin, *dropped) == "on"
+        assert committed_with(admin, ("TRUNCATE hub.counted_twice", ())) == "on"
+
+
+def test_while_postgresql_counts_nothing_every_commit_waits(migrated_db: HubDatabase) -> None:
+    """`track_counts` off (a superuser's setting): no row is counted, so nothing is noted and a transaction that stores
+    a row commits and waits as every commit (Review 1 of #1737)."""
+    with migrated_db.admin() as admin:
+        admin.execute("SET track_counts = off")
+        assert committed_with(admin) == "on"
+        assert committed_with(admin, (INSERT, (FIRST,))) == "on"
+        admin.execute("SET track_counts = on")
+        assert committed_with(admin) == "off"
