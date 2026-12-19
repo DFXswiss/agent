@@ -66,6 +66,9 @@ PATH = "/v1/device/work-start"
 REPORT = "/v1/device/run-placements/report"
 CANCEL = "/v1/device/run-placements/cancel"
 TRIES = 20
+POLL_HOLD = 0.021
+"""How long a poll's transaction holds a ticket's row while a report waits for it (`_meeting`): the slowest placing
+poll measured here, 20.7 ms."""
 RUNNING = 600
 """Running placed runs added for the occupancy (two per device of the estate)."""
 ENDED = 200_000
@@ -373,9 +376,10 @@ def _meeting(
     mains: list[str],
     poll: Callable[[str, int], dict[str, Any]],
 ) -> None:
-    """`run report alive, meeting a poll`: the target's report while the source's poll of the same ticket runs. Both
-    lock the ticket's row and then the attempt's, so the report waits for the rest of the poll's transaction; measured
-    whole at the hub, by its path, `TRIES` times."""
+    """`run report alive, meeting a poll`: the target's report while a poll of the same ticket holds the ticket's row.
+    The hold is made certain: a transaction of its own locks the row as the poll does (`starts._dispatch_run`) for
+    `POLL_HOLD`, the slowest placing poll measured above, while the report runs (`_held_report`); the report must wait
+    for it (its time at the hub is at least the hold) and is measured whole at the hub, by its path, `TRIES` times."""
     hub = desk.hub
     name = "run report alive, meeting a poll"
     figures[name], answers[name] = [], []
@@ -407,18 +411,49 @@ def _meeting(
             target = fleet.client(devices[answer["device_id"]])
             target.post(REPORT, json={"placement_id": answer["placement_id"], "event": "accepted"})
             timed.clear()
-            polling = threading.Thread(target=lambda: poll(main, ticket))  # noqa: B023 - joined in this pass
-            polling.start()
-            response = target.post(REPORT, json={"placement_id": answer["placement_id"], "event": "alive"})
-            polling.join(30)
-            assert response.status_code == 200, response.text
-            figures[name].append([seconds for path, seconds in timed if path == REPORT][-1])
-            answers[name].append(str(response.json()["state"]))
+            responses = _held_report(hub, target, answer["placement_id"])
+            seconds = [found for path, found in timed if path == REPORT][-1]
+            assert seconds >= POLL_HOLD, seconds  # the report waited for the held row
+            figures[name].append(seconds)
+            answers[name].append(str(responses[0].json()["state"]))
             # the attempt ends (unmeasured), so its grant leaves the device for the next pass
             source = fleet.client(desk.scene.device)
             source.post(CANCEL, json={"placement_id": answer["placement_id"], "reason": "operation_ended"})
     finally:
         hub.app.middleware_stack = inner
+
+
+def _held_report(hub: Any, target: Any, placement: str) -> list[Any]:
+    """The report `alive` of `placement` sent while a transaction of its own holds the attempt's ticket row as a poll
+    does: the row is released only `POLL_HOLD` after the report is seen waiting for it (a lock not granted in
+    `pg_locks`). The one answer of the report, checked."""
+    responses: list[Any] = []
+    body = {"placement_id": placement, "event": "alive"}
+    reporter = threading.Thread(target=lambda: responses.append(target.post(REPORT, json=body)))
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "SELECT 1 FROM hub.work_start WHERE seq = (SELECT work_start FROM hub.run_placement WHERE id = %s)"
+            " FOR UPDATE",
+            (placement,),
+        )
+        reporter.start()
+        with hub.pool.connection() as watch:
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                # a lock another backend waits for (the report's row lock on the held ticket; `pg_locks` shows every
+                # role's locks, where `pg_stat_activity` hides another role's statement)
+                row = watch.execute("SELECT count(*) FROM pg_locks WHERE NOT granted").fetchone()
+                if row is not None and int(row[0]) >= 1:
+                    break
+                time.sleep(0.001)
+            else:
+                raise AssertionError("the report never waited for the held ticket row")
+        time.sleep(POLL_HOLD)  # the poll's transaction holds the row this much longer
+    reporter.join(30)
+    assert not reporter.is_alive()
+    assert len(responses) == 1
+    assert responses[0].status_code == 200, responses[0].text
+    return responses
 
 
 def _occupancy(desk: Desk, *, figures: dict[str, list[float]], answers: dict[str, list[str]]) -> None:
