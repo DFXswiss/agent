@@ -1,0 +1,525 @@
+"""The login container of the central executor's Linux host (`LOGIN_SANDBOX=container`, `login.container`; ADR-538
+section 2, ADR-100 section 3): the container's isolation, the readiness checks that refuse it, the sign-in boundary
+of its proxy and its lifecycle - removed on success, failure and cancellation. Synthetic doubles only: a recorded
+Docker client and local sockets; no engine, image or provider is reached."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agent_runner.login import container
+from agent_runner.login.sandbox import SandboxError
+
+IMAGE = "sha256:" + "ab" * 32
+VERSION = "1.99.0"
+PUBLIC = "93.184.216.34"
+
+
+class FakeDocker:
+    """A recorded Docker client: answers by the first word of the call; `run` can start a fake control socket."""
+
+    def __init__(self, **answers: tuple[int, str]) -> None:
+        self.calls: list[list[str]] = []
+        self.answers = {
+            "version": (0, "linux/arm64\n"),
+            "info": (0, json.dumps(["name=seccomp,profile=builtin", "name=cgroupns"])),
+            "image": (0, json.dumps({container.LABEL_PLAYWRIGHT: VERSION})),
+            "ps": (0, ""),
+            "run": (0, "c0ffee\n"),
+            "inspect": (0, "true\n"),
+            "rm": (0, ""),
+            **answers,
+        }
+        self.control: asyncio.Server | None = None
+        self.box: Path | None = None
+        self.confinement: dict[str, Any] = {}
+        """Changes of the container the fake engine reports back (`confined`)."""
+
+    async def __call__(self, argv: Sequence[str], timeout: float) -> tuple[int, str]:
+        self.calls.append(list(argv))
+        if argv[0] == "run":
+            source = next(item for item in argv if item.startswith("type=bind,"))
+            self.box = Path(source.split("source=", 1)[1].split(",", 1)[0])
+        if argv[0] == "inspect" and "{{json .}}" in argv:
+            return 0, json.dumps(confined(self.box, **self.confinement))
+        return self.answers[argv[0]]
+
+    def words(self) -> list[str]:
+        return [call[0] for call in self.calls]
+
+
+def confined(box: Path | None, **changes: Any) -> dict[str, Any]:
+    """`docker inspect` of a container the engine started exactly as `run_argv` asks (with `changes` to HostConfig,
+    or `Mounts`/`User` at their places)."""
+    host: dict[str, Any] = {
+        "Privileged": False,
+        "NetworkMode": "none",
+        "ReadonlyRootfs": True,
+        "CapDrop": ["ALL"],
+        "CapAdd": None,
+        "SecurityOpt": ["no-new-privileges"],
+        "PidMode": "",
+        "UTSMode": "",
+        "UsernsMode": "",
+        "IpcMode": "private",
+        "Binds": None,
+        "Devices": [],
+        "VolumesFrom": None,
+        "PortBindings": {},
+    }
+    mounts: Any = [{"Type": "bind", "Source": str(box), "Destination": container.MOUNT, "RW": True}]
+    user = container.CONTAINER_USER
+    for key, value in changes.items():
+        if key == "Mounts":
+            mounts = value
+        elif key == "User":
+            user = value
+        else:
+            host[key] = value
+    return {"HostConfig": host, "Mounts": mounts, "Config": {"User": user}}
+
+
+class Serving(FakeDocker):
+    """A fake engine whose `run` serves the container's control socket (a container that came up)."""
+
+    async def __call__(self, argv: Sequence[str], timeout: float) -> tuple[int, str]:
+        answer = await super().__call__(argv, timeout)
+        if argv[0] == "run":
+            source = next(item for item in argv if item.startswith("type=bind,"))
+            box = Path(source.split("source=", 1)[1].split(",", 1)[0])
+            self.control = await asyncio.start_unix_server(_echo, path=str(box / container.CONTROL_SOCKET))
+        return answer
+
+
+async def _echo(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    while data := await reader.read(1024):
+        writer.write(data)
+        await writer.drain()
+    writer.close()
+
+
+class FakePage:
+    viewport_size = {"width": 1, "height": 1}
+
+
+class FakeContext:
+    def __init__(self) -> None:
+        self.closed = False
+
+    async def new_page(self) -> FakePage:
+        return FakePage()
+
+    async def close(self) -> None:
+        self.closed = True
+
+
+class FakeBrowser:
+    def __init__(self) -> None:
+        self.context = FakeContext()
+        self.proxy: object = None
+
+    async def new_context(self, proxy: object) -> FakeContext:
+        self.proxy = proxy
+        return self.context
+
+
+class FakeChromium:
+    def __init__(self) -> None:
+        self.browser = FakeBrowser()
+        self.connected: dict[str, Any] = {}
+
+    async def connect(self, endpoint: str, **options: Any) -> FakeBrowser:
+        self.connected = {"endpoint": endpoint, **options}
+        # the endpoint is the executor's loopback bridge to the container's control socket: it carries bytes
+        host, port = endpoint.removeprefix("ws://").rstrip("/").split(":")
+        reader, writer = await asyncio.open_connection(host, int(port))
+        writer.write(b"ping")
+        await writer.drain()
+        assert await reader.readexactly(4) == b"ping"
+        writer.close()
+        return self.browser
+
+
+class FakeManager:
+    def __init__(self) -> None:
+        self.chromium = FakeChromium()
+        self.exited = False
+
+    async def __aenter__(self) -> FakeManager:
+        return self
+
+    async def __aexit__(self, *args: object) -> None:
+        self.exited = True
+
+
+def workdir(tmp_path: Path) -> Path:
+    found = tmp_path / "login-req1"
+    found.mkdir(mode=0o700)
+    return found
+
+
+def start(docker: FakeDocker, tmp_path: Path, manager: FakeManager | None = None, **options: Any) -> Any:
+    lines: list[str] = []
+
+    async def go() -> Any:
+        try:
+            return await container.start(
+                IMAGE,
+                "req1",
+                workdir(tmp_path),
+                lambda: manager or FakeManager(),
+                5.0,
+                lines.append,
+                run=docker,
+                machine="aarch64",
+                version=VERSION,
+                **options,
+            )
+        finally:
+            if docker.control is not None:
+                docker.control.close()
+
+    return asyncio.run(go()), lines
+
+
+def test_the_container_has_no_network_no_privilege_and_only_its_own_directory(tmp_path: Path) -> None:
+    argv = container.run_argv("agent-login-req1", "req1", IMAGE, tmp_path / "box")
+    text = " ".join(argv)
+    assert argv[0] == "run" and argv[-1] == IMAGE
+    for flag in (
+        "--network none",
+        "--cap-drop ALL",
+        "--security-opt no-new-privileges",
+        "--read-only",
+        "--pull never",
+        "--ipc private",
+        "--rm",
+        f"--user {container.CONTAINER_USER}",
+        "--label agent.login=req1",
+    ):
+        assert flag in text
+    assert not container.CONTAINER_USER.startswith("0:")
+    assert argv.count("--mount") == 1 and f"type=bind,source={tmp_path / 'box'},target=/run/login" in argv
+    for forbidden in ("--privileged", "--volume", "-v", "--env", "-e", "--cap-add", "docker.sock", "--network host"):
+        assert forbidden not in argv and forbidden not in text.replace("--network none", "")
+    assert "--memory" in argv and "--pids-limit" in argv and "--cpus" in argv
+
+
+@pytest.mark.parametrize("request_id", ["", "../x", "a b", "-x", "x" * 65, "a;rm"])
+def test_the_socket_paths_fit_a_unix_socket_address() -> None:
+    home = Path("/home/runner-account/.local/share/agent-runner/tmp")
+    request = "0193002d-0000-7000-8000-000000000042"
+    socket_path = container.box_path(home / f"login-{request}", request) / "mount" / container.CONTROL_SOCKET
+    assert len(str(socket_path).encode()) < 108
+    assert container.box_path(home / "login-a", "a") != container.box_path(home / "login-b", "b")
+
+
+def test_a_request_id_docker_cannot_name_is_refused(request_id: str) -> None:
+    with pytest.raises(SandboxError) as caught:
+        container.container_name(request_id)
+    assert caught.value.reason == "request_invalid"
+
+
+def test_the_docker_client_reads_no_login_of_the_executor(tmp_path: Path) -> None:
+    env = container.docker_env(tmp_path)
+    assert env == {"PATH": "/usr/bin:/bin", "DOCKER_CONFIG": str(tmp_path), "LC_ALL": "C"}
+    assert container.DOCKER.startswith("/")
+
+
+@pytest.mark.parametrize(
+    ("answers", "reason"),
+    [
+        ({"version": (1, "")}, "docker_unavailable"),
+        ({"version": (0, "linux/amd64\n")}, "docker_platform"),
+        ({"version": (0, "windows/arm64\n")}, "docker_platform"),
+        ({"info": (0, json.dumps(["name=cgroupns"]))}, "docker_seccomp"),
+        ({"info": (1, "")}, "docker_seccomp"),
+        ({"image": (1, "")}, "image_missing"),
+        ({"image": (0, json.dumps({container.LABEL_PLAYWRIGHT: "1.0.0"}))}, "image_version"),
+        ({"image": (0, "null")}, "image_version"),
+    ],
+)
+def test_an_engine_or_image_that_cannot_carry_a_login_refuses_before_anything_starts(
+    answers: dict[str, tuple[int, str]], reason: str, tmp_path: Path
+) -> None:
+    docker = FakeDocker(**answers)
+    with pytest.raises(SandboxError) as caught:
+        start(docker, tmp_path)
+    assert caught.value.reason == reason
+    assert "run" not in docker.words()
+    assert not container.box_path(tmp_path / "login-req1", "req1").exists()
+
+
+def test_a_docker_client_that_is_missing_or_hangs_refuses(tmp_path: Path) -> None:
+    async def missing(argv: Sequence[str], timeout: float) -> tuple[int, str]:
+        raise container.DockerError("docker_unavailable")
+
+    with pytest.raises(SandboxError) as caught:
+        asyncio.run(container.ready(missing, IMAGE, machine="aarch64", version=VERSION))
+    assert caught.value.reason == "docker_unavailable"
+    client = container.Docker(tmp_path, program=str(tmp_path / "no-docker"))
+    with pytest.raises(container.DockerError):
+        asyncio.run(client.call(["version"]))
+
+
+def test_a_login_gets_its_container_and_the_end_removes_it(tmp_path: Path) -> None:
+    docker = Serving()
+    manager = FakeManager()
+    lines: list[str] = []
+    seen: dict[str, object] = {}
+
+    async def go() -> None:
+        sandbox = await container.start(
+            IMAGE, "req1", workdir(tmp_path), lambda: manager, 5.0, lines.append, run=docker, machine="aarch64",
+            version=VERSION,
+        )
+        seen["sandbox"] = sandbox
+        seen["live"] = "agent-login-req1" in container._live
+        seen["calls"] = list(docker.calls)
+        await sandbox.close()
+        assert docker.control is not None
+        docker.control.close()
+
+    asyncio.run(go())
+    assert isinstance(seen["sandbox"], container.ContainerSandbox)
+    assert seen["live"] is True
+    docker_calls = seen["calls"]
+    assert isinstance(docker_calls, list)
+    assert [call[0] for call in docker_calls] == ["version", "info", "image", "ps", "run", "inspect"]
+    run = next(call for call in docker.calls if call[0] == "run")
+    assert "agent-login-req1" in run and "--network" in run
+    assert manager.chromium.connected["endpoint"].startswith("ws://127.0.0.1:")
+    options = json.loads(manager.chromium.connected["headers"]["x-playwright-launch-options"])
+    assert options["proxy"] == {"server": container.PROXY_IN_CONTAINER}
+    assert manager.chromium.browser.proxy == {"server": container.PROXY_IN_CONTAINER}
+    assert "container_started" in lines
+    assert docker.calls[-1] == ["rm", "--force", "agent-login-req1"]
+    assert manager.exited and manager.chromium.browser.context.closed
+    assert "agent-login-req1" not in container._live
+    assert not container.box_path(tmp_path / "login-req1", "req1").exists()
+
+
+@pytest.mark.parametrize(
+    ("change", "fault"),
+    [
+        ({"Privileged": True}, "privileged"),
+        ({"NetworkMode": "bridge"}, "network"),
+        ({"NetworkMode": "host"}, "network"),
+        ({"ReadonlyRootfs": False}, "rootfs"),
+        ({"CapDrop": None}, "capabilities"),
+        ({"CapAdd": ["SYS_ADMIN"]}, "capabilities"),
+        ({"SecurityOpt": None}, "no_new_privileges"),
+        ({"PidMode": "host"}, "namespaces"),
+        ({"UsernsMode": "host"}, "namespaces"),
+        ({"IpcMode": "host"}, "namespaces"),
+        ({"Binds": ["/var/run/docker.sock:/var/run/docker.sock"]}, "host_access"),
+        ({"Devices": [{"PathOnHost": "/dev/kvm"}]}, "host_access"),
+        ({"Mounts": []}, "mounts"),
+        ({"Mounts": [{"Type": "bind", "Source": "/", "Destination": container.MOUNT}]}, "mounts"),
+        ({"User": "0:0"}, "user"),
+        ({"User": ""}, "user"),
+    ],
+)
+def test_a_container_the_engine_did_not_confine_is_removed_before_any_page(
+    change: dict[str, Any], fault: str, tmp_path: Path
+) -> None:
+    docker = Serving()
+    docker.confinement = change
+    manager = FakeManager()
+    with pytest.raises(SandboxError) as caught:
+        start(docker, tmp_path, manager)
+    assert caught.value.reason == "container_unconfined"
+    assert docker.calls[-1] == ["rm", "--force", "agent-login-req1"]
+    assert manager.chromium.connected == {}
+    assert not container.box_path(tmp_path / "login-req1", "req1").exists()
+
+
+def test_the_confinement_read_back_names_every_fault(tmp_path: Path) -> None:
+    assert container.confinement_faults([confined(tmp_path)], tmp_path) == []
+    assert container.confinement_faults([], tmp_path) == ["inspect_invalid"]
+    assert container.confinement_faults([None], tmp_path) == ["inspect_invalid"]
+    both = container.confinement_faults([confined(tmp_path, Privileged=True, NetworkMode="host")], tmp_path)
+    assert both == ["privileged", "network"]
+
+
+def test_a_docker_client_another_account_may_change_is_refused(tmp_path: Path) -> None:
+    program = tmp_path / "docker"
+    program.write_text("#!/bin/sh\n", encoding="utf-8")
+    program.chmod(0o777)
+    with pytest.raises(container.DockerError) as caught:
+        container.trusted_client(str(program))  # writable by every account (and, outside root, not root's)
+    assert caught.value.reason == "docker_client_unsafe"
+    with pytest.raises(container.DockerError) as caught:
+        container.trusted_client(str(tmp_path / "missing"))
+    assert caught.value.reason == "docker_unavailable"
+
+
+def test_a_container_that_does_not_start_is_removed(tmp_path: Path) -> None:
+    docker = FakeDocker(run=(125, ""))
+    with pytest.raises(SandboxError) as caught:
+        start(docker, tmp_path)
+    assert caught.value.reason == "container_start"
+    assert docker.calls[-1] == ["rm", "--force", "agent-login-req1"]
+    assert not container.box_path(tmp_path / "login-req1", "req1").exists()
+    assert "agent-login-req1" not in container._live
+
+
+def test_a_container_that_ends_before_it_serves_is_removed(tmp_path: Path) -> None:
+    docker = FakeDocker(inspect=(0, "false\n"))
+    with pytest.raises(SandboxError) as caught:
+        start(docker, tmp_path)
+    assert caught.value.reason == "container_start"
+    assert docker.calls[-1] == ["rm", "--force", "agent-login-req1"]
+
+
+def test_a_browser_that_does_not_connect_removes_the_container(tmp_path: Path) -> None:
+    class Refusing(FakeManager):
+        async def __aenter__(self) -> Refusing:
+            raise ConnectionError("version mismatch")
+
+    docker = Serving()
+    manager = Refusing()
+    with pytest.raises(SandboxError) as caught:
+        start(docker, tmp_path, manager)
+    assert caught.value.reason == "ConnectionError"
+    assert docker.calls[-1] == ["rm", "--force", "agent-login-req1"]
+    assert manager.exited
+
+
+def test_a_cancelled_login_removes_its_container(tmp_path: Path) -> None:
+    docker = FakeDocker(inspect=(0, "true\n"))  # running, but its control socket never answers
+
+    async def go() -> None:
+        task = asyncio.ensure_future(
+            container.start(
+                IMAGE, "req1", workdir(tmp_path), FakeManager, 5.0, lambda _: None, run=docker, machine="aarch64",
+                version=VERSION,
+            )
+        )
+        while "run" not in docker.words():
+            await asyncio.sleep(0.01)
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+        await asyncio.sleep(0.05)
+
+    asyncio.run(go())
+    assert docker.calls[-1] == ["rm", "--force", "agent-login-req1"]
+    assert not container.box_path(tmp_path / "login-req1", "req1").exists()
+
+
+def test_the_sweep_removes_the_containers_of_a_former_process_only(tmp_path: Path) -> None:
+    docker = FakeDocker(ps=(0, "agent-login-old\nagent-login-live\nsomething-else\n"))
+    container._live.add("agent-login-live")
+    lines: list[str] = []
+    try:
+        asyncio.run(container.sweep(docker, lines.append))
+    finally:
+        container._live.discard("agent-login-live")
+    assert ["rm", "--force", "agent-login-old"] in docker.calls
+    assert ["rm", "--force", "agent-login-live"] not in docker.calls
+    assert ["rm", "--force", "something-else"] not in docker.calls
+    assert lines == ["container_swept"]
+
+
+# --- the sign-in boundary ---------------------------------------------------------------------------------------
+
+
+def proxy_exchange(tmp_path: Path, request: bytes, addresses: list[str], send: bytes = b"") -> tuple[bytes, list[Any]]:
+    """One request through the proxy: its answer, and the addresses it opened (to a local echo server)."""
+    opened: list[Any] = []
+
+    async def resolve(host: str, port: int) -> list[str]:
+        return addresses
+
+    async def go() -> bytes:
+        echo = await asyncio.start_server(_echo, "127.0.0.1", 0)
+        port = echo.sockets[0].getsockname()[1]
+
+        async def opener(address: str, wanted: int) -> Any:
+            opened.append((address, wanted))
+            return await asyncio.open_connection("127.0.0.1", port)
+
+        proxy = container.Proxy(tmp_path / "proxy.sock", lambda _: None, resolve, opener=opener)
+        await proxy.start()
+        try:
+            reader, writer = await asyncio.open_unix_connection(str(tmp_path / "proxy.sock"))
+            writer.write(request + send)
+            await writer.drain()
+            answer = await asyncio.wait_for(reader.read(4096), 2.0)
+            if send and answer.startswith(b"HTTP/1.1 200"):
+                answer += await asyncio.wait_for(reader.read(4096), 2.0)
+            writer.close()
+            return answer
+        finally:
+            await proxy.close()
+            echo.close()
+
+    return asyncio.run(go()), opened
+
+
+def test_the_proxy_tunnels_https_to_the_public_address_it_checked(tmp_path: Path) -> None:
+    answer, opened = proxy_exchange(
+        tmp_path, b"CONNECT signin.example:443 HTTP/1.1\r\nHost: signin.example:443\r\n\r\n", [PUBLIC], b"hello"
+    )
+    assert answer == b"HTTP/1.1 200 Connection Established\r\n\r\nhello"
+    assert opened == [(PUBLIC, 443)]  # the address it checked, no second resolution
+
+
+@pytest.mark.parametrize(
+    "addresses",
+    [
+        ["127.0.0.1"],
+        ["10.0.0.5"],
+        ["192.168.1.2"],
+        ["172.17.0.1"],
+        ["169.254.169.254"],
+        ["100.64.0.1"],
+        ["::1"],
+        ["fd00::1"],
+        ["::ffff:10.0.0.1"],
+        ["64:ff9b::a00:1"],
+        [PUBLIC, "10.0.0.5"],
+        [],
+    ],
+)
+def test_the_proxy_refuses_every_address_that_is_not_public(tmp_path: Path, addresses: list[str]) -> None:
+    answer, opened = proxy_exchange(tmp_path, b"CONNECT host.example:443 HTTP/1.1\r\n\r\n", addresses)
+    assert answer.startswith(b"HTTP/1.1 403 Forbidden")
+    assert opened == []
+
+
+@pytest.mark.parametrize(
+    ("request_head", "status"),
+    [
+        (b"CONNECT host.example:80 HTTP/1.1\r\n\r\n", b"403"),
+        (b"CONNECT host.example:22 HTTP/1.1\r\n\r\n", b"403"),
+        (b"GET http://host.example/ HTTP/1.1\r\n\r\n", b"405"),
+        (b"CONNECT host_example:443 HTTP/1.1\r\n\r\n", b"405"),
+        (b"CONNECT [::1]:443 HTTP/1.1\r\n\r\n", b"403"),
+        (b"CONNECT 10.1.2.3:443 HTTP/1.1\r\n\r\n", b"403"),
+    ],
+)
+def test_the_proxy_takes_connect_to_port_443_only(tmp_path: Path, request_head: bytes, status: bytes) -> None:
+    addresses = ["::1"] if b"[::1]" in request_head else ["10.1.2.3"] if b"10.1.2.3" in request_head else [PUBLIC]
+    answer, opened = proxy_exchange(tmp_path, request_head, addresses)
+    assert answer.startswith(b"HTTP/1.1 " + status)
+    assert opened == []
+
+
+def test_the_proxy_socket_is_only_in_the_logins_own_directory(tmp_path: Path) -> None:
+    async def go() -> int:
+        proxy = container.Proxy(tmp_path / "proxy.sock", lambda _: None)
+        await proxy.start()
+        mode = (tmp_path / "proxy.sock").stat().st_mode & 0o777
+        await proxy.close()
+        return mode
+
+    assert asyncio.run(go()) == 0o666

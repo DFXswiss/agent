@@ -132,7 +132,10 @@ def prepare(config: Config, host: Host, user: str | None) -> tuple[Config, str]:
 
 
 def install(config: Config, host: Host, *, user: str | None = None) -> Path:
-    """Write the plist and (re)load the daemon; returns the plist path."""
+    """Write the plist and (re)load the daemon; returns the plist path. A LaunchDaemon exists on macOS only: on the
+    central executor's Linux host (`Config.container_host`) this refuses with `service_unsupported`."""
+    if config.container_host:
+        raise RunnerError("service_unsupported")
     config, name = prepare(config, host, user)
     path = plist_path(config, host)
     _write_plist(path, plist_data(config, host, name))

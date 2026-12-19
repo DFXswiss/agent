@@ -4213,6 +4213,17 @@ covers that.
   - Decides: That the daemon ends itself for a restart when it cannot start a thread or open a file, or holds more than 4 GiB, for a minute, or when its sampling round hangs (not ended 10 s after its cancel at 60 s, or cut three times in a row, 2026-12-11); at most three times an hour.
     A device-process necessity of ADR-820 section 3.1: only the process sees its own limits and hangs.
   - Package: -
+- ID: MI-43
+  - Risk: low
+  - Verdict: stays
+  - Kind: threshold, policy-check, local-state
+  - Where: `src/agent_runner/config.py` `check_platform`, `_container_image`, `CONTAINER_HOST_REFUSED`, `Config.container_host` (setting `LOGIN_CONTAINER_IMAGE`); `src/agent_runner/login/container.py` `ready`, `Proxy`, `DOCKER_TIMEOUT_S`, `READY_TIMEOUT_S`, `READY_POLL_S`, `HEAD_TIMEOUT_S`, `CONNECT_TIMEOUT_S`, `MAX_TUNNELS`
+  - Decides: only the central executor's own Linux aarch64 host runs the runner outside macOS, and only with `LOGIN_SANDBOX=container`; there it runs no VM, reports no VM capacity and refuses the VM and operator secret settings, and each login's browser runs in a container of its own.
+    A physical necessity of ADR-820 section 3: only the host knows its own system and engine, and a nested login VM cannot run inside a VM.
+    The container's proxy takes HTTPS to public addresses only, a fixed boundary as for the work VMs; nothing is chosen.
+    The time limits bound one Docker call, one start or one proxy request, never a choice of the device.
+    No runner device runs it.
+  - Package: -
 - ID: MQ-10
   - Risk: low
   - Verdict: stays
@@ -5504,6 +5515,8 @@ covers that.
   - Items: CR-20
 - Module: `src/agent_runner/login/capture.py`
   - Items: none - helper script only
+- Module: `src/agent_runner/login/container.py`
+  - Items: MI-43
 - Module: `src/agent_runner/login/full_login.py`
   - Items: CR-22
 - Module: `src/agent_runner/login/mailcode.py`

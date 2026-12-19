@@ -2,7 +2,9 @@
 
 Every setting is an environment variable `AGENT_RUNNER_<NAME>`, read once at start. A missing required or
 invalid value raises `RunnerError("config_invalid", "<NAME>")`; the value itself is never echoed. The runner
-supports macOS only (R-3.6): any other platform raises `RunnerError("unsupported_os")` before a variable is read.
+supports macOS (R-3.6) and one more host: the central executor's own Linux aarch64 host, only with the explicit setting
+`LOGIN_SANDBOX=container` (ADR-538 sections 1 and 2; `check_platform`). Any other platform raises
+`RunnerError("unsupported_os")` before a variable is read.
 """
 
 from __future__ import annotations
@@ -10,6 +12,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import os
+import platform as host_platform
 import re
 import stat
 import uuid
@@ -30,8 +33,33 @@ DEFAULT_HOME_RELATIVE = ".local/share/agent-runner"
 DEFAULT_HOME = "~/" + DEFAULT_HOME_RELATIVE
 DEFAULT_LOGIN_ARGV = ("claude", "setup-token")
 DEFAULT_SUBSCRIPTION_LOGIN_ARGV = ("claude", "auth", "login", "--claudeai")
-LOGIN_SANDBOXES = ("vm", "process")
+LOGIN_SANDBOXES = ("vm", "process", "container")
 """The full login of a further subscription (ADR-092 section 1); `--email <address>` is appended when known."""
+CONTAINER_SANDBOX = "container"
+"""`LOGIN_SANDBOX=container`: one container per login on the central executor's Linux host (`login.container`; ADR-538
+section 2). It is the only setting that admits a Linux host, and only on aarch64 (`check_platform`); on macOS it is
+refused."""
+CONTAINER_PLATFORM = "linux"
+CONTAINER_MACHINES = ("aarch64", "arm64")
+"""`platform.machine()` of the Linux host a central executor may run on: aarch64 only."""
+CONTAINER_HOST_REFUSED = (
+    "GOLDEN_TEMPLATE",
+    "WORKVM_TEMPLATE",
+    "WORKVM_SLOTS_SELF",
+    "MAC_MDM_COMMAND",
+    "OPERATOR_SUBSCRIPTION_DIR",
+    "OPERATOR_SUBSCRIPTION_ORGS",
+    "OPERATOR_GITHUB_TOKEN_FILE",
+    "OPERATOR_GITHUB_USERS",
+    "OPERATOR_GITHUB_ORG",
+    "OPENROUTER_KEY_FILE",
+    "OPENROUTER_MANAGEMENT_KEY_FILE",
+)
+"""Settings a host with `LOGIN_SANDBOX=container` refuses (`config_invalid`): it runs no VM, no work VM and no dedicated
+Mac, and holds no operator secret file (central-executor.md sections 1 and 2)."""
+_CONTAINER_IMAGE_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+"""`LOGIN_CONTAINER_IMAGE`: the local image ID of the login container, `sha256:<64 hex>` (content-addressed: a name or tag
+could be moved to other content)."""
 DEFAULT_CLAUDE_TOKEN_URL = "https://platform.claude.com/v1/oauth/token"
 DEFAULT_CLAUDE_OAUTH_CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
 """Token endpoint and client ID the pinned Claude Code renews its login with (ADR-092 section 2)."""
@@ -127,6 +155,8 @@ NAMES = (
     "CLAUDE_OAUTH_CLIENT_ID",
     "LOGIN_AUTOMATION",
     "LOGIN_SANDBOX",
+    # The image of the login containers of `LOGIN_SANDBOX=container` (ADR-538 section 2)
+    "LOGIN_CONTAINER_IMAGE",
     "GUEST_OPERATOR_ROOT",
     "APPROVAL_GATE",
     "GOLDEN_TEMPLATE",
@@ -445,7 +475,11 @@ class Config:
     login_sandbox: str = "vm"
     """`LOGIN_SANDBOX`: where the mailbox automation drives its browser (ADR-100 section 3): `vm` - a login VM per
     login (the work VMs), `process` - a Chromium process of the device per login (devices without work VMs, the
-    hermetic end-to-end topology)."""
+    hermetic end-to-end topology), `container` - one container per login on the central executor's Linux aarch64 host
+    (`login.container`, ADR-538 section 2)."""
+    login_container_image: str | None = None
+    """`LOGIN_CONTAINER_IMAGE`: the local image ID (`sha256:<64 hex>`) of the login containers; required with
+    `LOGIN_SANDBOX=container` and refused without it."""
     ignored: tuple[str, ...] = ()
     """Retired settings (`RETIRED_NAMES`) that were set anyway; their values are not read."""
     translated: tuple[str, ...] = ()
@@ -489,11 +523,24 @@ class Config:
         """The encrypted checkpoint cache (KOR-33)."""
         return self.home / "contexts"
 
+    @property
+    def container_host(self) -> bool:
+        """The central executor's Linux host (`LOGIN_SANDBOX=container`): it provides no VM of any kind - no session,
+        work, login, CI or pool VM and no dedicated Mac - and reports no VM capacity, whatever the hub or a central
+        certificate says (ADR-538 sections 1 and 2)."""
+        return self.login_sandbox == CONTAINER_SANDBOX
 
-def check_platform(platform: str) -> None:
-    """Refuse every host except macOS (R-3.6)."""
-    if platform != SUPPORTED_PLATFORM:
-        raise RunnerError("unsupported_os")
+
+def check_platform(platform: str, env: Mapping[str, str] | None = None, machine: str | None = None) -> None:
+    """Refuse every host except macOS (R-3.6) and the central executor's Linux aarch64 host, which only the explicit
+    setting `LOGIN_SANDBOX=container` admits (`env`; `machine` is `platform.machine()`)."""
+    if platform == SUPPORTED_PLATFORM:
+        return
+    sandbox = (env or {}).get(PREFIX + "LOGIN_SANDBOX", "")
+    found = (host_platform.machine() if machine is None else machine).lower()
+    if platform == CONTAINER_PLATFORM and sandbox == CONTAINER_SANDBOX and found in CONTAINER_MACHINES:
+        return
+    raise RunnerError("unsupported_os")
 
 
 def load_config(
@@ -503,15 +550,16 @@ def load_config(
     device_kind: DeviceKind | None = None,
     require: frozenset[str] = HUB_NAMES,
     expand_user: Callable[[str], str] = os.path.expanduser,
+    machine: str | None = None,
 ) -> Config:
     """Validate `AGENT_RUNNER_*` from `env`.
 
     `device_kind` is the kind recorded in the device identity (None before enrollment); it selects the
     `LOGIN_AUTOMATION` and `GUEST_OPERATOR_ROOT` defaults (`on` only for `platform`) and refuses `OPENROUTER_KEY_FILE`
     and `OPENROUTER_MANAGEMENT_KEY_FILE` on org devices. `require` names the variables that must be set (default: the
-    hub settings needed by the daemon).
+    hub settings needed by the daemon). `machine` is `platform.machine()` of the host (tests name it).
     """
-    check_platform(platform)
+    check_platform(platform, env, machine)
     for key in sorted(env):
         known = (*NAMES, *RETIRED_NAMES, *REMOVED_CAPACITY_SETTINGS, *TRANSLATED_NAMES)
         if key.startswith(PREFIX) and key[len(PREFIX) :] not in known:
@@ -552,8 +600,9 @@ def load_config(
     if automation_raw not in ("on", "off"):
         raise RunnerError("config_invalid", "LOGIN_AUTOMATION")
     sandbox = raw("LOGIN_SANDBOX") or "vm"
-    if sandbox not in LOGIN_SANDBOXES:
+    if sandbox not in LOGIN_SANDBOXES or (sandbox == CONTAINER_SANDBOX and platform != CONTAINER_PLATFORM):
         raise RunnerError("config_invalid", "LOGIN_SANDBOX")
+    container_image = _container_image(raw, sandbox)
     operator_root_raw = raw("GUEST_OPERATOR_ROOT") or ("on" if device_kind == "platform" else "off")
     if operator_root_raw not in ("on", "off"):
         raise RunnerError("config_invalid", "GUEST_OPERATOR_ROOT")
@@ -602,6 +651,7 @@ def load_config(
         login_automation=automation_raw == "on",
         login_automation_set=raw("LOGIN_AUTOMATION") != "",
         login_sandbox=sandbox,
+        login_container_image=container_image,
         golden_template=_optional(
             raw("GOLDEN_TEMPLATE"), "GOLDEN_TEMPLATE", require, lambda v: _file(v, "GOLDEN_TEMPLATE")
         ),
@@ -645,6 +695,23 @@ def load_config(
         central_builds=_central_builds(raw, device_kind),
         build_credentials_socket=_credentials_socket(raw, device_kind),
     )
+
+
+def _container_image(raw: Callable[[str], str], sandbox: str) -> str | None:
+    """`LOGIN_CONTAINER_IMAGE` (ADR-538 section 2): required with `LOGIN_SANDBOX=container`, refused without it, the form
+    of `_CONTAINER_IMAGE_RE`. With the container sandbox every setting of `CONTAINER_HOST_REFUSED` is refused as well:
+    that host runs no VM and holds no operator secret file."""
+    value = raw("LOGIN_CONTAINER_IMAGE")
+    if sandbox != CONTAINER_SANDBOX:
+        if value:
+            raise RunnerError("config_invalid", "LOGIN_CONTAINER_IMAGE")
+        return None
+    for name in CONTAINER_HOST_REFUSED:
+        if raw(name):
+            raise RunnerError("config_invalid", name)
+    if not _CONTAINER_IMAGE_RE.fullmatch(value):
+        raise RunnerError("config_invalid", "LOGIN_CONTAINER_IMAGE")
+    return value
 
 
 ARCHIVE_URL_CHARS = 2048
@@ -861,6 +928,7 @@ def environment(config: Config) -> dict[str, str]:
         "MAC_MDM_COMMAND": config.mac_mdm_command,
         "MAC_OPERATORS": ",".join(sorted(config.mac_operators)) or None,
         "LOGIN_SANDBOX": None if config.login_sandbox == "vm" else config.login_sandbox,
+        "LOGIN_CONTAINER_IMAGE": config.login_container_image,
         "RELAY_URL": config.relay_url,
         "RELAY_LISTEN": None if config.relay_listen is None else f"{config.relay_listen[0]}:{config.relay_listen[1]}",
         "ARCHIVE_URL": config.archive_url,

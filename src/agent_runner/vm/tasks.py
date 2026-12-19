@@ -127,8 +127,16 @@ def build_manager(context: Any) -> VmManager:
         sync.pusher.notify()
         sync.ws.beat_soon()
 
+    # the central executor's Linux host runs no VM at all (`Config.container_host`): its Lima answers every call as
+    # missing and it keeps no warm VM, whatever a central certificate says (ADR-538 sections 1 and 2)
+    limactl = (
+        lima.refused_limactl
+        if config.container_host
+        else functools.partial(lima.run_limactl, env=dict(context.host.env))
+    )
+    central = (lambda: True) if config.container_host else functools.partial(role.current, context)
     env = VmEnv(
-        lima=lima.Lima(functools.partial(lima.run_limactl, env=dict(context.host.env)), prefix=config.vm_prefix),
+        lima=lima.Lima(limactl, prefix=config.vm_prefix),
         db=context.pool,
         settings=VmSettings.from_config(config),
         tokens=TokenStore(config.home / "vm"),
@@ -150,7 +158,7 @@ def build_manager(context: Any) -> VmManager:
         measured_now_mib=fresh_used_mib,
         host_load=HostLoad().measure,
         golden_records=config.home / "golden",
-        central=functools.partial(role.current, context),
+        central=central,
     )
     env.session_room = room.checker(
         env,
@@ -208,7 +216,15 @@ def _pass(context: Any) -> Callable[[str, Awaitable[object]], Awaitable[bool]]:
     return run
 
 
+def vm_free(context: Any) -> bool:
+    """The central executor's Linux host (`Config.container_host`): no VM pass runs there."""
+    return bool(getattr(getattr(context, "config", None), "container_host", False))
+
+
 async def run_pool(context: Any) -> None:
+    if vm_free(context):
+        await context.stopping.wait()
+        return
     manager = manager_for(context)
     # Once per daemon: after a restart of this task other VM work may be in flight, which a second
     # reconciliation would mistake for crash leftovers.
@@ -228,6 +244,9 @@ async def run_pool(context: Any) -> None:
 
 
 async def run_idle(context: Any) -> None:
+    if vm_free(context):
+        await context.stopping.wait()
+        return
     manager = manager_for(context)
     await manager.wait_reconciled()
     sleep, clock = context.host.sleep, context.host.clock

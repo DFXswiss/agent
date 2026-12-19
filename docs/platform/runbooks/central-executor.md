@@ -31,7 +31,8 @@ announced a central function.
   Reason: ADR-100 §3 wants every login in its own browser sandbox, separated from the other logins and from the central executor's keys; a container with its own user and no key mounts gives that separation for the minutes of a login.
   What it does not give compared to a VM is a kernel of its own: the container shares the hub host's kernel, so an escape through the kernel reaches the hub host; that is the remaining difference.
   Only if that difference is judged not enough, the login VMs run in a separate Lima VM next to the hub host's VM on the Mac that runs it, reached over the existing internal path and never nested; that needs its own VM definition in the operator's infrastructure records.
-  This is a target: `LOGIN_SANDBOX` has `vm` and `process` today; a container mode is not built yet and is a later step of ADR-538 P4.
+  The container mode is built as an opt-in setting, `LOGIN_SANDBOX=container` (pull request #1860, §2); nothing switches it on by itself.
+  Building it confirms nothing: the proposal stays open for the owner's confirmation, and the hub host's hold (§2) stays until then.
 - **D-538-4, still open:** whether Claude Code of the two login ways runs as a process of that host (as built today)
   or in a login VM, like the login's browser.
 - **D-538-1, still open - devices of an organization.**
@@ -47,7 +48,7 @@ announced a central function.
 - The host of D-538-2 is the hub host.
   Of the prerequisites of a platform device ([runner-installation.md §1](runner-installation.md#1-prerequisites)) these apply inside it: Claude Code at the golden's pin and the `login` extra - on this host they are **not** a legacy path: the login programs belong to the central executor (ADR-538 §2).
   These do not apply inside it: macOS, and Lima with the work image for the login VMs, because no login VM runs inside the hub host.
-  Once the container mode of the logins is built (a later step of ADR-538 P4), the hub host needs Docker for the login containers; it already runs Docker rootful.
+  For the container mode of the logins the hub host needs Docker for the login containers (it already runs Docker rootful, with seccomp), the `login` extra's Playwright and the local image of `src/agent_runner/login/image` built for that Playwright version (§2).
   The hub host is a Lima VM (`vmType: vz`, aarch64, a Linux guest from Lima's `docker-rootful` template with Docker rootful, 8 CPU, 16 GiB) on a Mac Studio M3 Ultra running macOS, with Lima 2.3.0 on the Mac that runs it (the operator's infrastructure records).
   The operator measures the exact releases with `cat /etc/os-release` inside the hub host and `sw_vers` on the Mac that runs it.
   The hub host is itself a vz VM, so login VMs inside it would need nested virtualization, which neither the owner's words of 2026-12-16 nor the proposal above uses: the logins run in containers on the hub host (the proposal, open for the owner's confirmation), or, if a VM is needed, in a separate Lima VM next to it on the Mac that runs it (the owner's words).
@@ -67,14 +68,28 @@ process of the host that holds the keys (ADR-538 §2, ADR-100 §3).
 The login VMs are the host's work VMs of the scope
 `login`; they need no setting of their own.
 The hub host is itself a VM: there no login runs in a nested VM, and by the proposal above, open for the owner's confirmation, the logins run in a container each.
-That mode of `LOGIN_SANDBOX` is not built yet (a later step of ADR-538 P4).
-Until it is built, no subscription login runs on the hub host: the logins stay where they run today, on the runner devices, which keep them until P6.
-For the hub host, step 3 (enrolment and certification) and step 4 (its central certificate) therefore wait until the container mode of the logins is built, and step 3 is done only when step 4 can follow at once.
-The reason: once a valid central certificate names it, the hub prefers it for new subscription logins and the checks (§4), and without that mode it has no sandbox to run them in; certified without a central certificate it would be an ordinary platform device that may receive sessions (§3).
+That mode of `LOGIN_SANDBOX` is built (pull request #1860) and is used only where a person sets it (below).
+Until the owner has confirmed the proposal and a person has approved its activation on the hub host, no subscription login runs on the hub host: the logins stay where they run today, on the runner devices, which keep them until P6.
+For the hub host, step 3 (enrolment and certification) and step 4 (its central certificate) therefore wait for that confirmation and approval, and step 3 is done only when step 4 can follow at once.
+The reason: once a valid central certificate names it, the hub prefers it for new subscription logins and the checks (§4), and without an approved sandbox it has none to run them in; certified without a central certificate it would be an ordinary platform device that may receive sessions (§3).
 This hold is the decision of pull request #1448 in reply to a review finding, open for the owner's confirmation; it is no decision of the owner.
+Pull request #1860 keeps it in force after the container mode was built, so that only a person's approval releases it.
 Its consequence: every central function needs a valid central certificate and no second central executor is allowed (§6).
-So until the container mode exists the measurement, the renewals, the hand-overs of renewals and of minted tokens, the relay and the operations of P4 that the central executor carries out (not those rule E-88 gives the hub) stay on the runner devices, and none of these functions of the central executor runs on the hub host.
+So until the hold ends the measurement, the renewals, the hand-overs of renewals and of minted tokens, the relay and the operations of P4 that the central executor carries out (not those rule E-88 gives the hub) stay on the runner devices, and none of these functions of the central executor runs on the hub host.
 The operator's secrets stay in their files on the runner devices, and no central secret is written before a valid central executor exists.
+
+**The hub host's settings, once the hold ends** (pull request #1860; nothing here is done before then):
+
+- The runner admits a Linux host only on aarch64 and only with `LOGIN_SANDBOX=container`; any other Linux setting answers `unsupported_os`, and macOS refuses `container`.
+- With it the host runs no VM of any kind, whatever the hub or a central certificate says: its Lima answers every call as missing, it keeps no warm VM, reports no VM capacity and no VM, has no work VMs and announces neither `ci.checks` nor `ci.central_build`.
+- It refuses the settings of VMs and of the operator's secret files (`config.CONTAINER_HOST_REFUSED`: `GOLDEN_TEMPLATE`, `WORKVM_TEMPLATE`, `WORKVM_SLOTS_SELF`, `MAC_MDM_COMMAND`, the `OPERATOR_*` settings, `OPENROUTER_KEY_FILE` and `OPENROUTER_MANAGEMENT_KEY_FILE`).
+- The image: on the hub host, `docker build --build-arg PLAYWRIGHT_VERSION=<version of the login extra's playwright> src/agent_runner/login/image` in a checkout of the release; its ID (`docker image inspect --format '{{.Id}}' <image>`, `sha256:<64 hex>`) is `LOGIN_CONTAINER_IMAGE`.
+  The runner never pulls an image and refuses one whose label `agent.login.playwright` is not its own Playwright version.
+- Each login then gets one container: its own unprivileged user, every capability dropped, `no-new-privileges`, a read-only root file system, no network of its own and no mount but one directory of that login with two sockets.
+  The browser reaches the internet only through the executor's proxy on one of them, which takes HTTPS to public addresses only; the container sees no key, store, setting or socket of the executor and no other login.
+  It is removed when the login ends, fails or is cancelled, and a container a former process left is removed before the next login.
+- `agent-runner service install` refuses on this host (`service_unsupported`): a LaunchDaemon exists on macOS only, and no service definition for Linux is part of this release.
+- Check: `agent-runner doctor` answers `os` ok `linux-container` and `login_container` ok `ready`, or the reason it refuses (`docker_unavailable`, `docker_platform`, `docker_seccomp`, `image_missing`, `image_version`, `image_unset`).
 
 Every runner of this release announces the central functions it can take (`central.requests`,
 `central.measurement`, and `central.relay` and `central.secrets` while `RELAY_URL` and `RELAY_LISTEN` are set); the hub uses them only for a device a valid central certificate names, so the announcement
@@ -85,7 +100,7 @@ Never name a host that provides VMs for sessions in a central certificate (step 
 
 ## 3. Enroll and certify
 
-On the hub host this step waits too (§2): no enrolment and no certification before the container mode of the logins is built and step 4 can follow at once.
+On the hub host this step waits too (§2): no enrolment and no certification before the hold of §2 ends and step 4 can follow at once.
 
 Exactly as a platform device ([device-certification.md §1](device-certification.md#1-platform-device)): platform
 invitation, `agent-runner enroll`, `agent-hub platform certify`.
@@ -99,7 +114,7 @@ The hub host must take no session in that window (rule E-78, rule E-88 and the o
 
 ## 4. Name it: the central certificate
 
-On the hub host this step waits until the container mode of the logins is built (§2): a valid central certificate makes the hub send new subscription logins and the checks to the host (below), and until that mode exists no login may run there.
+On the hub host this step waits until the hold of §2 ends: a valid central certificate makes the hub send new subscription logins and the checks to the host (below), and until then no login may run there.
 Every central function needs this certificate, so until then the measurement, the renewals, the hand-overs of renewals and of minted tokens, the relay and the operations of P4 that the central executor carries out (not those rule E-88 gives the hub) stay on the runner devices.
 The operator's secrets stay in their files on the runner devices, and no central secret is written before a valid central executor exists.
 
@@ -165,7 +180,7 @@ From this moment, once the executor's runner is connected:
   - Expected: no `store:github_minted`
 - What: Logins
   - Where: start a login of a further subscription in the web
-  - Expected: the request goes to the executor (its log shows the login); on the hub host the login runs in its own container (the container mode, once built, §2), never in a login VM; on another host of a central executor that is not itself a VM, the login VM starts on that host
+  - Expected: the request goes to the executor (its log shows the login); on the hub host the login runs in its own container (`LOGIN_SANDBOX=container`, §2; its log shows `container_started`), never in a login VM; on another host of a central executor that is not itself a VM, the login VM starts on that host
 
 **A hand-over that waits.**
 `runner.central handover_waiting … reason=no_executor` on a runner device: the device

@@ -276,6 +276,13 @@
       "HEALTH_INTERVAL": "WV-45",
       "INTERVAL": "WV-45"
     },
+    "agent_runner.login.container": {
+      "CONNECT_TIMEOUT_S": "MI-43",
+      "DOCKER_TIMEOUT_S": "MI-43",
+      "HEAD_TIMEOUT_S": "MI-43",
+      "READY_POLL_S": "MI-43",
+      "READY_TIMEOUT_S": "MI-43"
+    },
     "agent_runner.relay.loop": {
       "PASS_S": "MQ-54",
       "WINDOW_S": "MQ-54",
@@ -298,6 +305,7 @@
     "ARCHIVE_LISTEN": "MQ-54",
     "ARCHIVE_TLS": "MQ-54",
     "CENTRAL_BUILDS": "MQ-55",
-    "BUILD_CREDENTIALS_SOCKET": "MQ-55"
+    "BUILD_CREDENTIALS_SOCKET": "MQ-55",
+    "LOGIN_CONTAINER_IMAGE": "MI-43"
   }
 }
