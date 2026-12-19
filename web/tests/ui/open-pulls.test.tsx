@@ -830,6 +830,40 @@ describe('one entry "Pull Requests"', () => {
     expect(screen.getByTestId('open-pulls.repo.back')).toHaveAttribute('href', `/o/${t.org}/pulls`);
   });
 
+  it('keeps the loaded rows and the list while "Load more" reads the next page, busy until it lands', async () => {
+    const t = await taskWorld();
+    let release: (() => void) | null = null;
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-list`, (_body: unknown, target: string) => {
+      const after = new URL(target, 'https://hub.example').searchParams.get('after');
+      if (after === null) {
+        const pulls = Array.from({ length: 50 }, (_, index) => openPull(55 - index));
+        return { repo: 'example-org/app', open: 55, pulls, more: true, next: 6 };
+      }
+      const pulls = Array.from({ length: 5 }, (_, index) => openPull(5 - index));
+      return new Promise((resolve) => {
+        release = () => resolve({ repo: 'example-org/app', open: 55, pulls, more: false, next: null });
+      });
+    });
+    mount(t, PAGES, `/o/${t.org}/pulls/repos/example-org/app`);
+    const list = await screen.findByTestId('open-pulls.repo.rows');
+    await waitFor(() => expect(list).toHaveAttribute('data-total', '50'));
+    const button = screen.getByTestId('open-pulls.repo.rows.load-more');
+    button.focus();
+    fireEvent.click(button);
+    await waitFor(() => expect(release).not.toBeNull());
+    // while the next page is read, the same list with its loaded rows stays, and its button says it loads
+    expect(screen.getByTestId('open-pulls.repo.rows')).toBe(list);
+    expect(list).toHaveAttribute('data-total', '50');
+    expect(screen.getByTestId('open-pulls.repo.rows.load-more')).toHaveTextContent('Loading');
+    await act(async () => {
+      release!();
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(list).toHaveAttribute('data-total', '55'));
+    expect(screen.getByTestId('open-pulls.repo.rows')).toBe(list);
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
   it('shows no row while the hub holds no current read, and the refusal of a repository outside the setting', async () => {
     const t = await taskWorld();
     serveList(t, 'example-org/never', null);

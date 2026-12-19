@@ -16,7 +16,7 @@
 //   link the person follows; the page itself reads only the Agent API.
 // - An entry the setting does not name is the hub's `not_found`: the page says so and shows no row.
 import '../../../core/i18n/lazy/repos';
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useParams } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
 import { loadOpenList, type OpenList, type OpenPull } from '../../../core/repos/openCounts';
@@ -33,6 +33,8 @@ import { openPullsPath, usePersonChoice, usePersonFilter, useOrgRead } from './O
 export const PAGES_KEY = 'pages';
 /** The most pages the page loads (1,000 pull requests): beyond them "Load more" is gone. */
 export const MAX_PAGES = 20;
+/** The rows of one page of the hub (`agent_hub.pulls.overview.OPEN_LIST_MAX`). */
+const OPEN_LIST_PAGE = 50;
 const BADGE = 'rounded bg-gray-100 px-1.5 py-0.5 text-xs font-medium text-gray-700';
 
 /** The number of pages the address names: 1 for none or a malformed value, at most `MAX_PAGES`. */
@@ -126,8 +128,19 @@ export function RepoPullsScreen() {
     (tasks: TasksContext) => readPages(tasks, org, repo, pages, person),
     [org, repo, pages, person],
   );
-  const read = useOrgRead<OpenList>(org, `${repo}\n${pages}\n${person ?? ''}`, load);
+  // the read is the repository's and the person's: a further page keeps the rows on screen (the windowed list moves
+  // the focus to the first new row) and reads the pages again with one more; the newest `load` names the pages
+  const read = useOrgRead<OpenList>(org, `${repo}\n${person ?? ''}`, load);
+  const { reload } = read;
+  const asked = useRef(pages);
+  useEffect(() => {
+    if (asked.current === pages) return;
+    asked.current = pages;
+    reload();
+  }, [pages, reload]);
   const answer = read.answer;
+  // "Load more" is busy while the rows read are fewer than the pages asked for and the hub has more
+  const loading = answer !== null && answer.next !== null && answer.pulls.length < pages * OPEN_LIST_PAGE;
   const items = useMemo(
     (): readonly Row[] => (answer === null ? [] : answer.pulls.map((pull) => ({ ...pull, repo: answer.repo }))),
     [answer],
@@ -168,7 +181,10 @@ export function RepoPullsScreen() {
       }
       ready={answer !== null}
       hasMore={more}
-      onLoadMore={() => setPages(String(pages + 1))}
+      loading={loading}
+      onLoadMore={() => {
+        if (!loading) setPages(String(pages + 1));
+      }}
       empty={
         answer === null ? (
           <ReadState read={read} failed="repos.open.failed" loading="repos.open.loading" testId="open-pulls.repo" />
