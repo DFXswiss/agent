@@ -140,6 +140,7 @@ def orch(
     context: ControlContext,
     tool: FakeTool,
     reloads: Reloads,
+    *,
     depths: dict[str, int | None],
     ticks: Ticks,
     resumed: set[str],

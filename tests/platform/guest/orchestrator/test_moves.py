@@ -222,7 +222,13 @@ def test_an_import_only_where_it_fits(
 
 
 def test_a_wake_without_input_after_a_move_takes_the_import_reload_and_telegram(
-    orch: Orchestrator, context: ControlContext, tool: FakeTool, reloads: Reloads, resumed: set[str], session: Session
+    orch: Orchestrator,
+    context: ControlContext,
+    tool: FakeTool,
+    *,
+    reloads: Reloads,
+    resumed: set[str],
+    session: Session,
 ) -> None:
     """The case of 2026-12-19: the woken session resumed on the new VM and waits in its terminal (``prompt_delivering``;
     the runner reports it ``idle``). Before, the import was ``state_conflict`` (restore_failed, the claim stayed
@@ -248,6 +254,7 @@ def test_a_woken_main_session_waiting_resumed_can_be_paired_and_claimed(
     orch: Orchestrator,
     context: ControlContext,
     tool: FakeTool,
+    *,
     reloads: Reloads,
     depths: dict[str, int | None],
     resumed: set[str],
@@ -273,7 +280,8 @@ def test_a_woken_main_session_waiting_resumed_can_be_paired_and_claimed(
     resumed.add(SESSION_ID)
     orch.handover(SESSION_ID, HANDOVER)
     record = orch.record()
-    assert record is not None and record.phase == "claimed"
+    assert record is not None
+    assert record.phase == "claimed"
     assert tool.serving
     assert reloads.calls == [SESSION_ID]
 
@@ -313,6 +321,7 @@ def test_a_busy_turn_is_never_reloaded_and_another_waiting_orchestrator_is_kept(
     orch: Orchestrator,
     context: ControlContext,
     tool: FakeTool,
+    *,
     reloads: Reloads,
     resumed: set[str],
     ticks: Ticks,
@@ -337,7 +346,8 @@ def test_a_busy_turn_is_never_reloaded_and_another_waiting_orchestrator_is_kept(
         orch.keys(OTHER_ID, KEYS_INPUT)
     assert code(error) == "state_conflict"
     record = orch.record()
-    assert record is not None and record.session_id == SESSION_ID
+    assert record is not None
+    assert record.session_id == SESSION_ID
     # a restart of the control process keeps it as well
     orch.check()
     assert orch.record() == record
@@ -485,7 +495,8 @@ def test_the_state_directory_is_never_followed_through_a_link(tmp_path: Path) ->
     state_two = home / "state-two"
     state_two.symlink_to(tmp_path / "nowhere")
     _fresh_tool(state_two, []).stop()
-    assert not state_two.is_symlink() and not state_two.exists()
+    assert not state_two.is_symlink()
+    assert not state_two.exists()
 
 
 def test_a_regular_file_where_the_state_directory_belongs_is_replaced(tmp_path: Path) -> None:
@@ -496,17 +507,21 @@ def test_a_regular_file_where_the_state_directory_belongs_is_replaced(tmp_path: 
     assert (blocked / "state.json").read_bytes() == b"{}"
 
 
-def test_a_link_or_another_kind_inside_the_state_directory_fails_the_import(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The account owns the state directory and may swap a link in at any moment (between the emptying, a check and
-    the write): nothing is followed, and nothing outside is truncated, written or handed to it."""
-    elsewhere = tmp_path / "elsewhere"
-    elsewhere.mkdir()
-    (elsewhere / "agent.key").write_bytes(b"root's")
-    real_mkdir, real_open = os.mkdir, os.open
+@pytest.fixture
+def elsewhere(tmp_path: Path) -> Path:
+    """A directory outside the state with a file of root's that no import may touch."""
+    found = tmp_path / "elsewhere"
+    found.mkdir()
+    (found / "agent.key").write_bytes(b"root's")
+    return found
 
-    # a link appears where a folder belongs, after the state directory was emptied
+
+def test_a_link_planted_where_a_folder_belongs_fails_the_import(
+    tmp_path: Path, elsewhere: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The account owns the state directory and may plant a link after the emptying: nothing is followed."""
+    real_mkdir = os.mkdir
+
     def planted_mkdir(name: Any, mode: int = 0o777, *, dir_fd: int | None = None) -> None:
         if name == "keys":
             os.symlink(elsewhere, name, dir_fd=dir_fd)
@@ -518,12 +533,12 @@ def test_a_link_or_another_kind_inside_the_state_directory_fails_the_import(
         _fresh_tool(tmp_path / "state", []).import_state({"keys/agent.key": "a2V5"})
     assert error.value.code == "state_invalid"
     assert (elsewhere / "agent.key").read_bytes() == b"root's"
-    monkeypatch.setattr(os, "mkdir", real_mkdir)
 
-    # the state directory is swapped for a link after it was opened: the files land in the opened directory
+
+def test_a_state_directory_swapped_after_it_was_opened_keeps_the_writes_inside(
+    tmp_path: Path, elsewhere: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     swapped = tmp_path / "swapped"
-    owned: list[tuple[str, tuple[int, int]]] = []
-    tool = _fresh_tool(swapped, owned)
     real_fchmod = os.fchmod
 
     def swapping_fchmod(descriptor: int, mode: int) -> None:
@@ -533,13 +548,15 @@ def test_a_link_or_another_kind_inside_the_state_directory_fails_the_import(
             swapped.symlink_to(elsewhere, target_is_directory=True)
 
     monkeypatch.setattr(os, "fchmod", swapping_fchmod)
-    tool.import_state({"agent.key": "a2V5"})
-    monkeypatch.setattr(os, "fchmod", real_fchmod)
+    _fresh_tool(swapped, []).import_state({"agent.key": "a2V5"})
     assert (elsewhere / "agent.key").read_bytes() == b"root's"
     assert (tmp_path / "moved" / "agent.key").read_bytes() == b"key"
 
-    # a link where a file belongs is never written through
-    linked = tmp_path / "linked"
+
+def test_a_link_where_a_file_belongs_is_never_written_through(
+    tmp_path: Path, elsewhere: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_open = os.open
 
     def planting_open(path: Any, flags: int, mode: int = 0o777, *, dir_fd: int | None = None) -> int:
         if path == "agent.key" and dir_fd is not None:
@@ -548,13 +565,30 @@ def test_a_link_or_another_kind_inside_the_state_directory_fails_the_import(
         return real_open(path, flags, mode, dir_fd=dir_fd)
 
     monkeypatch.setattr(os, "open", planting_open)
-    with pytest.raises(OSError, match="symbolic links") as refused:
-        _fresh_tool(linked, []).import_state({"agent.key": "a2V5"})
-    assert refused.value.errno == errno.ELOOP  # O_NOFOLLOW refused the link
-    monkeypatch.setattr(os, "open", real_open)
+    with pytest.raises(ToolFailed) as refused:
+        _fresh_tool(tmp_path / "linked", []).import_state({"agent.key": "a2V5"})
+    assert refused.value.code == "state_invalid"  # O_NOFOLLOW refused the link
     assert (elsewhere / "agent.key").read_bytes() == b"root's"
 
-    # a hard link to a file elsewhere is never truncated or written
+
+def test_any_other_failure_to_open_a_state_file_is_raised_as_it_is(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_open = os.open
+
+    def denied_open(path: Any, flags: int, mode: int = 0o777, *, dir_fd: int | None = None) -> int:
+        if path == "agent.key":
+            raise PermissionError(errno.EACCES, "denied")
+        return real_open(path, flags, mode, dir_fd=dir_fd)
+
+    monkeypatch.setattr(os, "open", denied_open)
+    with pytest.raises(PermissionError):
+        _fresh_tool(tmp_path / "denied", []).import_state({"agent.key": "a2V5"})
+
+
+def test_a_hard_link_to_a_file_elsewhere_is_never_truncated(
+    tmp_path: Path, elsewhere: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     hard = tmp_path / "hard"
     hard.mkdir()
     os.link(elsewhere / "agent.key", hard / "agent.key")
@@ -565,6 +599,10 @@ def test_a_link_or_another_kind_inside_the_state_directory_fails_the_import(
     assert error.value.code == "state_invalid"
     assert (elsewhere / "agent.key").read_bytes() == b"root's"
 
+
+def test_a_failing_hand_over_or_another_kind_of_file_fails_the_import(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     # a hand-over that fails closes the opened directory and fails the import
     failing = LinuxTool(
         "/a",

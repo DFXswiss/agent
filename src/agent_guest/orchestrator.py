@@ -94,6 +94,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import errno
 import hashlib
 import json
 import os
@@ -480,7 +481,12 @@ class LinuxTool:
     def _write(self, parent: int, name: str, data: bytes, owner: tuple[int, int]) -> None:
         """The file ``name`` below the opened ``parent`` with ``data``, the account's and ``0600``: opened without
         following a link and checked (a regular file of one link) before it is truncated."""
-        handle = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=parent)
+        try:
+            handle = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=parent)
+        except OSError as failed:
+            if failed.errno in (errno.ELOOP, errno.EISDIR, errno.ENXIO):
+                raise ToolFailed("state_invalid") from None  # a link, a directory or a pipe without a reader
+            raise
         with os.fdopen(handle, "wb") as file:
             found = os.fstat(handle)
             if not stat.S_ISREG(found.st_mode) or found.st_nlink != 1:

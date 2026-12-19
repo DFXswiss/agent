@@ -135,7 +135,8 @@ def test_reload_takes_a_resumed_session_waiting_in_its_terminal(
     first = context.state.session(SESSION)
     assert manager.reload(SESSION, (CONFIG,), orchestrator.SENTENCE)
     second = context.state.session(SESSION)
-    assert first is not None and second is not None
+    assert first is not None
+    assert second is not None
     assert second.state == "prompt_delivering"  # nothing journaled: it still waits for its first prompt
     assert second.token_sha256 != first.token_sha256
     assert tmux_runner.subcommands().count("new-session") == 2
