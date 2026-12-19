@@ -21,12 +21,11 @@ failure is refused, counted per reason (`store.count`, outcome `refused`) and no
    kept is a replay as well: the hub has it already).
 
 An event the platform does not subscribe to is answered `{status: "ignored"}` and not stored. Every other one is
-stored (`store.record`, its routed fields only) and counted, in a transaction of its own that holds the delivery lock
-only for that (ADR-1191, V50 of the hub call inventory). After its commit, in the next transaction, a delivery of a
-listed core repository is handed to the hub's pull reader in memory (`agent_hub.pulls.handoff`, ADR-1137 section 3):
-what its payload carries is written into the core pull tables at once, and after that commit the reads it needs go into
-the reader's dirty queue; the stored delivery stays sealed. Then every active platform device gets the content-free
-hint `github_events`; it reads the feed. The answer is `{status: "stored", seq}`; GitHub only looks at
+stored (`store.record`, its routed fields only) and counted. In the same transaction a delivery of a listed core
+repository is handed to the hub's pull reader in memory (`agent_hub.pulls.handoff`, ADR-1137 section 3): what its
+payload carries is written into the core pull tables at once, and after the commit the reads it needs go into the
+reader's dirty queue; the stored delivery stays sealed. After the commit every active platform device gets the
+content-free hint `github_events`; it reads the feed. The answer is `{status: "stored", seq}`; GitHub only looks at
 the status code.
 
 **The feed** (`GET /v1/device/github-events`): `store.feed` - the deliveries after `after` (none without it: a device
@@ -159,24 +158,17 @@ async def post_delivery(request: Request, context: Context) -> dict[str, Any]:
         return {"status": "ignored"}
     found = deliveries.extract(event, payload)
 
-    def keep(connection: Any) -> int | None:
+    def work(connection: Any) -> tuple[int | None, list[UUID], list[handoff.Read]]:
         seq = store.record(connection, delivery_id, hook.id, found, now)
-        if seq is not None:
-            store.count(connection, "received", found.event, now)
-        return seq
+        if seq is None:
+            return None, [], []
+        store.count(connection, "received", found.event, now)
+        reads = handoff.hand_off_safely(connection, event, payload, seq, now)
+        return seq, _platform_devices(connection), reads
 
-    # the delivery alone under `store.LOCK`, which every delivery takes until its commit; the hand-off follows in a
-    # transaction of its own, so deliveries that arrive together never wait for each other's hand-off (V50 of
-    # docs/platform/hub-call-inventory.md, ADR-1191)
-    seq = await _in_transaction(context, keep)
+    seq, devices, reads = await _in_transaction(context, work)
     if seq is None:
         raise await _refuse(context, "replay")
-    stored = seq
-
-    def hand(connection: Any) -> tuple[list[handoff.Read], list[UUID]]:
-        return handoff.hand_off_safely(connection, event, payload, stored, now), _platform_devices(connection)
-
-    reads, devices = await _in_transaction(context, hand)
     handoff.enqueue(reads)
     for device in devices:
         hint(device, HINT)

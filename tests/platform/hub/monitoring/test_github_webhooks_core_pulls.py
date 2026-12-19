@@ -2,10 +2,9 @@
 state at once (ADR-1137 section 3, `POST /v1/github/webhooks` → `agent_hub.pulls.handoff`).
 
 The hub verifies the delivery as ADR-798 says, stores it sealed and hands its payload to the pull reader in memory: the
-pull request's fields and its checks are written in the next transaction, after the stored delivery committed and freed
-the delivery lock (V50 of the hub call inventory), and the reads it needs go into the dirty queue after that commit.
-A replay hands nothing over again, and a repository that is no listed core repository changes nothing. The repository
-names are invented."""
+pull request's fields and its checks are written in the same transaction and the reads it needs go into the dirty
+queue after the commit. A replay hands nothing over again, and a repository that is no listed core repository changes
+nothing. The repository names are invented."""
 
 from __future__ import annotations
 
@@ -161,32 +160,6 @@ def test_a_delivery_whose_hand_off_fails_is_stored_and_counted(
         ("received", "issues", 1),
         ("received", "pull_request", 1),
     ]
-
-
-def test_the_hand_off_runs_after_the_delivery_committed_and_freed_the_lock(
-    watch: Watch, queue: DirtyQueue, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """V50 (ADR-1191): a delivery holds the delivery lock only while it is stored, so the deliveries GitHub sends at
-    once never wait for each other's hand-off; the hand-off sees the delivery committed and the lock free."""
-    repo_id = core(watch)
-    secret = secret_of(create(admin(watch), owner="Invented-Org", watch=watch))
-    delivery = gh.deliver("issues", gh.issues(repo(), 3, "opened", 1000), secret)
-    seen: list[tuple[int, bool]] = []
-    original = handoff.HANDLERS["issues"]
-
-    def observing(hand: handoff.Hand) -> list[handoff.Read]:
-        committed = watch.desk.rows(
-            "SELECT count(*) FROM hub.github_delivery WHERE delivery_id = %s", delivery.delivery_id
-        )[0][0]
-        free = watch.desk.rows("SELECT pg_try_advisory_xact_lock(hashtext('hub.github_delivery'))")[0][0]
-        seen.append((int(committed), bool(free)))
-        return original(hand)
-
-    monkeypatch.setitem(handoff.HANDLERS, "issues", observing)
-    answer = send(watch, delivery)
-    assert (answer.status_code, answer.json()["status"]) == (200, "stored")
-    assert seen == [(1, True)]
-    assert waiting(queue) == [(Key.repo(repo_id), frozenset({"issues"}))]
 
 
 def test_a_repository_that_is_no_core_repository_changes_nothing(watch: Watch, queue: DirtyQueue) -> None:

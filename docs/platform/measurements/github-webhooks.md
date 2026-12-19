@@ -91,6 +91,26 @@ The longest time between uvicorn's hand-over and the start of the application wa
 - The job `supervision.sweep` logged one statement of 163.8 ms and 133.5 ms right after each start of the hub (`hub.statement owner="job supervision.sweep"`).
   It runs outside a request and no measured request waited for it, but by ADR-1191 section 3 a statement over 100 ms is a violation of its own; it is outside this measurement and needs its own follow-up.
 
+## Repair of V50 (#1866)
+
+The delivery lock itself stays: it orders the feed by `seq`.
+What changes is the work under it: `handoff.recompute_head` used to read and lock every pull request of a check's head and skip in Python those whose rollup did not change; it now reads and locks only the rows whose `ci` or `ci_counts` differ, the filter the same function already used for the listed branches.
+The checks of one CI run mostly leave the rollup as it is, so their hand-offs now read no pull request at all and hold the lock for a few statements.
+
+A first try moved the hand-off into a transaction of its own after the commit of the delivery, which made it worse in the case that went over (120 instead of 74 of the 160 requests of the 4 KiB burst over 100 ms): the hand-offs then waited for each other on the row locks of the same 1,000 pull requests and shared the one core.
+It is not part of the repair.
+
+Before and after on the same database and work VM, the hub started as `agent-hub serve`, 2,160 requests per run (`measure.py heads --shared` puts all pull requests of a repository on one head as the read timing seed has them, `heads` without it gives each its own):
+
+| Run | Heads | > 100 ms | Slowest ms | Burst 16 × 4 KiB max / median ms | Burst 4 × 1 MiB max / median ms |
+|---|---|---|---|---|---|
+| develop `6be68415` | shared | 78 (74 + 3 in the bursts, one `check_run` 4 KiB of 291.2 ms) | 291.15 | 151.50 / 96.95 | 108.42 / 66.28 |
+| #1866 | shared | 0 | 97.38 | 97.38 / 63.59 | 95.26 / 52.17 |
+| #1866 | own | 0 | 89.99 | 77.04 / 49.90 | 89.99 / 50.89 |
+
+Every request sent one at a time after the repair took at most 67.2 ms (shared heads, a 1 MiB push) and 42.4 ms (own heads).
+The bursts stay the closest to the bound on one core: sixteen hand-offs share it, each with its parse, statements and answer.
+
 ## Reproduce
 
 In a work VM (`agent-resources` of the scripts: 1 CPU, 2 GiB), from a checkout of this repository:
@@ -104,4 +124,5 @@ cd /root/agent
 /root/venv/bin/python docs/platform/measurements/github-webhooks/measure.py report /root/bench/run.jsonl
 ```
 
+`measure.py heads --admin <url> --state /root/bench [--shared]` switches the prepared database between the two kinds of heads.
 `prepare` takes about seven minutes on one core (the audit rows take five and a half) and leaves about 7 GB of database.
