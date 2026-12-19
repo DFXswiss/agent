@@ -9,12 +9,14 @@
 - **Leased and fenced**: a claim holds `lease_until` (`LEASE_SECONDS`) and a fresh `claim_id`; every later write of the
   claim matches that `claim_id`, so a worker whose lease ran out and whose request another worker claimed again changes
   nothing and writes nothing. A running request whose lease ran out returns to `queued` with one more attempt.
-- **Revalidated right before the write** (`revalidate`, in this order): a requested cancellation ends it `cancelled`;
-  a freeze puts it back to `queued` without an attempt; else it ends `refused` with `rights_lost`, `grant_revoked`,
+- **Revalidated right before the write** (`revalidate`, in this order): a requested cancellation ends it `cancelled`; a
+  freeze puts it back to `queued` without an attempt; else it ends `refused` with `rights_lost`, `grant_revoked`,
   `order_ended`, `switch_off`, `pull_unknown`, `not_open`, `base_mismatch`, `stale_head`, `assessment_unavailable`,
   `policy_changed`, or `assessment_failed` when the decision engine does not pass exactly this head with the pinned
-  policy version. The checks run once before the assessment and once after it; the second time also renews the lease,
-  which must still hold, so the write starts with a full lease (the writer answers within `policy.ANSWER_SECONDS`).
+  policy version - with the reason of the workgroup's own criteria instead when they refuse exactly the head
+  (`branch_protected`, `checks_not_green`, `approvals_missing`; `policy.HEAD_CRITERIA`, ADR-1316 D-7). The checks run
+  once before the assessment and once after it; the second time also renews the lease, which must still hold, so the
+  write starts with a full lease (the writer answers within `policy.ANSWER_SECONDS`).
 - **One write**: the writer gets the pinned head as GitHub's expected head SHA, so GitHub itself refuses a moved head.
   An unclear answer or a lost lease is never written again blindly: the request returns to `queued`, and every later
   attempt first asks the writer whether the pull request is already merged at the pinned head and then ends `merged`
@@ -42,6 +44,7 @@ index (`20261218170000_merge_requests`).
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -75,6 +78,8 @@ RECHECK_SECONDS = 60
 """How long an enqueued request waits between two looks at GitHub's merge queue, unless a cancel was asked."""
 READ_FAILED = "read_failed"
 """The reason of a retried request whose read of GitHub keeps failing (`_unread`)."""
+BLOCKER = re.compile(r"[a-z][a-z0-9_]{0,39}")
+"""The form of one code of `blockers` (migration `20261219171500_merge_request_blockers`)."""
 UNWRITTEN = "writer_unavailable"
 """The reason of a request the writer could not even begin (its token did not come): back without an attempt."""
 _EXPIRED = (
@@ -98,13 +103,16 @@ _RANK = f"(q.enqueued_at IS NOT NULL), {_SINCE}"
 longest ago (index `merge_request_next`), so a request in the merge queue never holds the others back."""
 _BASES = (
     f"SELECT q.org_id, q.repo, q.base FROM hub.merge_request q WHERE {_DUE}"
+    " AND (%(orgs)s::uuid[] IS NULL OR q.org_id = ANY(%(orgs)s::uuid[]))"
     " AND NOT EXISTS (SELECT 1 FROM hub.merge_request r WHERE r.org_id = q.org_id AND r.repo = q.repo"
     " AND r.base = q.base AND r.state = 'running')"
     f" GROUP BY q.org_id, q.repo, q.base ORDER BY min({_SINCE}), q.org_id, q.repo, q.base"
     " LIMIT %(limit)s"
 )
 """The bases a pass may claim, the most due request first (`_DUE`, `_RANK`): a base with a running request takes no
-place, so it starves no other of the pass."""
+place, so it starves no other of the pass; only of the organizations the writer can write for now
+(`policy.writable_orgs`, None for a writer without such a limit), so a request of an organization whose installation
+is not ready is neither claimed nor put back nor audited, and takes no place of a ready one."""
 _OLDEST = (
     f"SELECT {C} FROM hub.merge_request q WHERE q.org_id = %(org)s AND q.repo = %(repo)s AND q.base = %(base)s"
     f" AND {_DUE} ORDER BY {_RANK}, q.id LIMIT 1 FOR UPDATE SKIP LOCKED"
@@ -132,25 +140,40 @@ def pinned(row: tuple[Any, ...]) -> Pinned:
     )
 
 
+_UPDATE = "UPDATE hub.merge_request SET {sets} WHERE id = %s AND state = 'running' AND claim_id = %s RETURNING " + C
+"""The change of a running request of one claim, by its key (`_update`)."""
+END_SETS = "state = %s, reason = %s, blockers = %s, lease_until = NULL, claim_id = NULL, updated_at = %s, ended_at = %s"
+"""What `_end` sets (with `blockers`, ADR-1822): measured in `test_merging_timing.py`."""
+
+
 def _update(connection: Connection, row: tuple[Any, ...], sets: str, params: tuple[Any, ...]) -> tuple[Any, ...] | None:
     """Change the running request of the claim `row` holds; None when that claim no longer runs it (fenced)."""
     return cast(
         tuple[Any, ...] | None,
-        connection.execute(
-            f"UPDATE hub.merge_request SET {sets} WHERE id = %s AND state = 'running' AND claim_id = %s RETURNING {C}",
-            (*params, row[ID], row[CLAIM]),
-        ).fetchone(),
+        connection.execute(_UPDATE.format(sets=sets), (*params, row[ID], row[CLAIM])).fetchone(),
     )
 
 
-def _end(connection: Connection, row: tuple[Any, ...], state: str, reason: str | None, now: datetime) -> bool:
-    """End the claimed request; False when its claim no longer runs it (fenced: nothing written, nothing audited)."""
-    done = _update(
-        connection,
-        row,
-        "state = %s, reason = %s, lease_until = NULL, claim_id = NULL, updated_at = %s, ended_at = %s",
-        (state, reason, now, now),
-    )
+def blockers_of(reason: str | None, reasons: tuple[str, ...] = ()) -> list[str] | None:
+    """The codes a refused request keeps as `blockers` (ADR-1822): every failing rule the assessment named, in its
+    order, else the one reason; at most `requests.BLOCKERS_MAX`, only codes of the column's form."""
+    found = [code for code in dict.fromkeys(reasons or ((reason,) if reason else ())) if BLOCKER.fullmatch(code)]
+    return found[: requests.BLOCKERS_MAX] or None
+
+
+def _end(
+    connection: Connection,
+    row: tuple[Any, ...],
+    state: str,
+    reason: str | None,
+    now: datetime,
+    *,
+    reasons: tuple[str, ...] = (),
+) -> bool:
+    """End the claimed request; False when its claim no longer runs it (fenced: nothing written, nothing audited). A
+    refused request keeps every blocker (`blockers_of`): `reasons`, the assessment's failing rules, else `reason`."""
+    blockers = blockers_of(reason, reasons) if state == "refused" else None
+    done = _update(connection, row, END_SETS, (state, reason, blockers, now, now))
     if done is None:
         return False
     requests.audit(connection, done, state, now=now, actor=None, result="ok" if state == "merged" else "denied")
@@ -220,13 +243,15 @@ def revalidate(connection: Connection, row: tuple[Any, ...], now: datetime, asse
     return None
 
 
-def _settle(connection: Connection, row: tuple[Any, ...], reason: str, now: datetime) -> None:
+def _settle(
+    connection: Connection, row: tuple[Any, ...], reason: str, now: datetime, reasons: tuple[str, ...] = ()
+) -> None:
     if reason == REQUEUED:
         _requeue(connection, row, reason, now, attempt=False)
     elif reason == "cancelled":
         _end(connection, row, "cancelled", reason, now)
     else:
-        _end(connection, row, "refused", reason, now)
+        _end(connection, row, "refused", reason, now, reasons=reasons)
 
 
 def _lock_base(connection: Connection, org: Any, repo: str, base: str) -> bool:
@@ -320,6 +345,14 @@ def _passes(assessment: Assessment, request: Pinned) -> bool:
     )
 
 
+def _failed(assessment: Assessment) -> str:
+    """The reason of a failed assessment: the workgroup's own criteria's refusal of exactly the head
+    (`policy.HEAD_CRITERIA`: `branch_protected`, `checks_not_green`, `approvals_missing`) as it is, so the request names
+    what the head lacks; every other failure `assessment_failed`, its own reasons staying the decision engine's."""
+    first = assessment.reasons[0] if assessment.reasons and not assessment.passes else None
+    return first if first in policy.HEAD_CRITERIA else "assessment_failed"
+
+
 def _cleared(
     pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], assessor: Assessor, assessment: Assessment | None
 ) -> str | None:
@@ -333,10 +366,12 @@ def _cleared(
         if fresh is None or (assessment is not None and fresh[LEASE] <= now):
             return "lost"  # the lease ran out: another pass may hold the request; this one writes nothing
         reason = revalidate(connection, fresh, now, assessor)
+        reasons: tuple[str, ...] = ()
         if reason is None and assessment is not None and not _passes(assessment, pinned(fresh)):
-            reason = "assessment_failed"
+            reason = _failed(assessment)
+            reasons = () if assessment.passes else (assessment.blockers or assessment.reasons)
         if reason is not None:
-            _settle(connection, fresh, reason, now)
+            _settle(connection, fresh, reason, now, reasons)
             return reason
         if assessment is not None:
             _update(connection, fresh, "lease_until = %s", (now + timedelta(seconds=LEASE_SECONDS),))
@@ -557,6 +592,9 @@ def run_pass(
     found_writer = policy.writer() if writer is None else writer
     if not found_writer.available():
         return 0
+    orgs = policy.writable_orgs(found_writer)  # from memory: the organizations it can write for now
+    if orgs is not None and not orgs:
+        return 0
     moved = 0
     with pool.connection() as connection, connection.transaction():
         now = clock()
@@ -564,7 +602,11 @@ def run_pass(
             requests.audit(connection, expired, "lease_expired", now=now, actor=None)
             moved += 1
     with pool.connection() as connection:
-        params = {"limit": BASES_PER_PASS, "recheck": clock() - timedelta(seconds=RECHECK_SECONDS)}
+        params = {
+            "limit": BASES_PER_PASS,
+            "recheck": clock() - timedelta(seconds=RECHECK_SECONDS),
+            "orgs": None if orgs is None else sorted(orgs),
+        }
         bases = connection.execute(_BASES, params).fetchall()
     for org, repo, base in bases:
         claimed = _claim(pool, clock(), org, repo, base)

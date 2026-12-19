@@ -1,5 +1,5 @@
 {
-  "description": "Endpoints added by ADR-1660 (contracts/changes/ADR-1660.md): merge grants, merge requests and the merge freeze of the hub's single merge executor, and the merge managers of the owner decision of 2026-12-18 (03-api.md section 4.5).",
+  "description": "Endpoints added by ADR-1660 (contracts/changes/ADR-1660.md): merge grants, merge requests and the merge freeze of the hub's single merge executor, the merge managers of the owner decision of 2026-12-18 (03-api.md section 4.5), and the merge constraints the hub keeps of every workgroup (ADR-1316 D-7, amendment of 2026-12-19; section 4.5).",
   "rights": [
     "wg:read",
     "wg:write",
@@ -95,6 +95,22 @@
       "path": "/v1/orgs/{org}/merge-managers/{manager}/end",
       "rights": [
         "org:admin"
+      ],
+      "section": "4.5"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workgroups/{wg}/merge-constraints",
+      "rights": [
+        "wg:read"
+      ],
+      "section": "4.5"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/workgroups/{wg}/merge-constraints",
+      "rights": [
+        "wg:write"
       ],
       "section": "4.5"
     }

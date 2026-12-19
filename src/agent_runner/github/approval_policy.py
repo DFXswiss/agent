@@ -1,8 +1,9 @@
 """The approval policy of agent.dfx.swiss as code (ADR-871 section 3).
 
-`approval-policy.json` next to this module is the versioned policy: which repositories the approval gate
-(`approval_gate`) serves, and per base branch which head branches may target it (the release rule `develop` ->
-`staging` -> `main`; a listed head must be a branch of the repository itself, never a fork's branch of the same name),
+`approval-policy.json` next to this module is the versioned policy: which repositories its rule applies to (inventory,
+read by the approval gate `approval_gate` and the merge's review rule; never an access decision), and per base branch
+which head branches may target it (the release rule `develop` -> `staging` -> `main`; a listed head must be a branch
+of the repository itself, never a fork's branch of the same name),
 which reviews it needs (`a38`: the A38 guard's Review 1 and Review 2 rule; `none`: a release pull request, whose commits
 were reviewed in their own pull requests), optionally the model Review 2 must run with (`review2_model`, a model number;
 only with `a38`; read by the review rule of every merge, `review_rule`) and who merges (`agent` or `human`); the checks
@@ -12,11 +13,14 @@ rulesets' `integration_id`, read by the auto-merge facts of a repository whose g
 feature switch per environment (`environments`: `dev`, `stg`, `prd`, ADR-758); an environment whose switch is off runs
 no gate at all.
 
-**Real DFX repositories only in production** (owner rule of 2026-12-19, ADR-871 addendum): DEV and STG are
-development environments without any access to a real DFX repository. `parse` refuses a policy that switches `dev` or
-`stg` on while `repositories` names a repository of a real DFX owner (`REAL_OWNERS`, for example `DFXswiss/*`), so no
-policy edit can turn a non-production gate on against real repositories; `Policy.enabled` refuses it as well for a
-policy built without `parse`. Outside production the gate may only serve synthetic fixtures of other owners.
+**Access is the organization's decision, not this file's** (owner clarification of 2026-12-19, ADR-871 addendum):
+`repositories` and the `a38` lists describe which repositories the rule covers (inventory), never who may reach them.
+The gate reaches a repository only through a GitHub App record of an organization that the hub released to the device
+and whose installation covers the repository's owner (`approval_gate.apps`, `app_for`), with a token GitHub narrows to
+that one repository (`app.AppTokens`); without such a record it does nothing there (`no_app`). So an environment is
+isolated by the organization configuration and identities its hub holds - DEV and STG never get a record of a real DFX
+organization - and no owner, tenant or host name in code decides it. The switch of an environment only turns the gate
+on (`Policy.enabled`).
 
 A repository may only **narrow** its rule in its trusted default branch's `.github/agent-approval.json` (`override`):
 fewer bases, fewer heads, reviews where none were asked, a person's merge where the agent merged, the same Review 2
@@ -43,11 +47,6 @@ SCHEMA = "approval-policy/v1"
 PATH = Path(__file__).with_name("approval-policy.json")
 OVERRIDE_PATH = ".github/agent-approval.json"
 ENVIRONMENTS = ("dev", "stg", "prd")
-PRODUCTION = "prd"
-"""The one environment that may reach a real DFX repository (module docstring, "Real DFX repositories only in
-production")."""
-REAL_OWNERS = frozenset({"dfxswiss"})
-"""The GitHub owners (lower case) whose repositories are real DFX repositories: never served outside `PRODUCTION`."""
 RULE_KEYS = frozenset({"bases", "required_checks", "release_held_runs", "review2_waiver"})
 TOP_KEYS = frozenset({"schema", "check_name", "check_app_id", "environments", "repositories", "a38"}) | RULE_KEYS
 A38_KEYS = frozenset({"inline", "guard_removed", "accounts"})
@@ -158,14 +157,13 @@ class Policy:
         return named(self.a38_inline), named(self.a38_guard_removed)
 
     def enabled(self, environment: str | None) -> bool:
-        """The feature switch: on only for a known environment whose switch is true, and outside `PRODUCTION` only
-        while the policy serves no real DFX repository (module docstring)."""
-        if environment is None or self.environments.get(environment) is not True:
-            return False
-        return environment == PRODUCTION or not real_repositories(self.repositories)
+        """The feature switch: on only for a known environment whose switch is true. Which repositories the gate
+        reaches there is the organization's decision (module docstring), never this switch's."""
+        return environment is not None and self.environments.get(environment) is True
 
     def serves(self, repo: str) -> bool:
-        """Whether the gate serves `owner/name` (an exact name or `owner/*`, compared in lower case)."""
+        """Whether the rule covers `owner/name` (an exact name or `owner/*`, compared in lower case): inventory, not
+        access (module docstring)."""
         name = repo.lower()
         return any(fnmatch.fnmatchcase(name, pattern.lower()) for pattern in self.repositories)
 
@@ -180,12 +178,6 @@ def _object(value: Any, keys: frozenset[str], where: str, required: frozenset[st
     if missing:
         raise PolicyInvalid(f"{where} misses keys: {', '.join(sorted(missing))}")
     return value
-
-
-def real_repositories(patterns: tuple[str, ...]) -> tuple[str, ...]:
-    """The entries of `patterns` (`owner/name` or `owner/*`) that name a repository of a real DFX owner
-    (`REAL_OWNERS`, compared in lower case)."""
-    return tuple(pattern for pattern in patterns if pattern.split("/", 1)[0].lower() in REAL_OWNERS)
 
 
 def _bool(value: Any, where: str) -> bool:
@@ -268,13 +260,6 @@ def parse(data: Any) -> Policy:
     switches = _object(entry["environments"], frozenset(ENVIRONMENTS), "environments")
     environments = {name: _bool(switches[name], f"environments.{name}") for name in ENVIRONMENTS}
     repositories = _strings(entry["repositories"], PATTERN_RE, "repositories", empty=True)
-    real = real_repositories(repositories)
-    outside = [name for name in ENVIRONMENTS if name != PRODUCTION and environments[name]]
-    if real and outside:
-        raise PolicyInvalid(
-            f"environments.{outside[0]} must be false while repositories names a real DFX repository ({real[0]}):"
-            " only production reaches real DFX repositories"
-        )
     a38 = _object(entry["a38"], A38_KEYS | {ATTRIBUTION_KEY}, "a38", required=A38_KEYS)
     inline = _strings(a38["inline"], PATTERN_RE, "a38.inline", empty=True)
     removed = _strings(a38["guard_removed"], PATTERN_RE, "a38.guard_removed", empty=True)

@@ -24,6 +24,7 @@ selection (`guard_copy`), kept by `tests/platform/hub/automerge/rules/test_guard
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Generator, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -60,6 +61,25 @@ def markdown_only(entries: Sequence[Mapping[str, Any]] | None) -> bool:
 
 
 # -- the guard's reads, on the hub's answers of GitHub ---------------------------------------------------------------
+
+
+VERDICTS_MAX = 4096
+"""The blob verdicts `VERDICTS` holds at most, the least recently stored dropped first."""
+
+
+class Verdicts(OrderedDict[str, bool]):
+    """The PNG verdict of each baseline blob the visual carry read (`<repo>@<blob sha>` -> bool, no content), at most
+    `VERDICTS_MAX`: the hub reads a blob without its ETag (E-67), so each read costs budget, and a blob SHA names its
+    content, so its verdict never changes and a later build of the same head reads no blob again (ADR-1525)."""
+
+    def __setitem__(self, key: str, value: bool) -> None:
+        super().__setitem__(key, value)
+        self.move_to_end(key)
+        while len(self) > VERDICTS_MAX:
+            self.popitem(last=False)
+
+
+VERDICTS = Verdicts()
 
 
 class RateLimited(Exception):
@@ -222,7 +242,14 @@ async def covering_review_heads(  # noqa: PLR0912 - the guard's code
                 carried = await drive(
                     get,
                     visual_copy.cover(
-                        repo, declared, head, files, comments, author_id=author_id, guard_user_id=guard_user_id
+                        repo,
+                        declared,
+                        head,
+                        files,
+                        comments,
+                        author_id=author_id,
+                        guard_user_id=guard_user_id,
+                        verdicts=VERDICTS,
                     ),
                 )
                 if carried == visual_copy.UNAVAILABLE:

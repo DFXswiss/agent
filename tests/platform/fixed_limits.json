@@ -21,8 +21,20 @@
   "src/agent_hub/autofix/routes.py": {
    "PULLS_MAX": "answer"
   },
+  "src/agent_hub/merging/requests.py": {
+   "BLOCKERS_MAX": "answer"
+  },
   "src/agent_hub/coordinator/jobs.py": {
    "SWEEP_LIMIT": "page"
+  },
+  "src/agent_hub/dfx_app/binding.py": {
+   "MAX_CHOICES": "answer"
+  },
+  "src/agent_hub/dfx_app/identity.py": {
+   "MAX_FILE_BYTES": "size"
+  },
+  "src/agent_hub/dfx_app/socket_key.py": {
+   "MAX_BYTES": "size"
   },
   "src/agent_hub/openpulls/jobs.py": {
    "SWEEP_LIMIT": "page"
@@ -2325,6 +2337,9 @@
   "src/agent_hub/automerge/rules/guard_copy.py": {
    "MAX_FILES": "external"
   },
+  "src/agent_hub/automerge/rules/guard_reviews.py": {
+   "VERDICTS_MAX": "size"
+  },
   "src/agent_hub/automerge/rules/visual_copy.py": {
    "MAX_BASELINES": "answer",
    "MAX_BLOB_BYTES": "size",
@@ -2400,6 +2415,13 @@
   },
   "src/agent_hub/merging/managers.py": {
    "MAX_LIVE": "open"
+  },
+  "src/agent_hub/mergepolicy/constraints.py": {
+   "MAX_PATTERNS": "answer"
+  },
+  "src/agent_hub/mergepolicy/models.py": {
+   "COUNT_MAX": "integer",
+   "SEQ_MAX": "integer"
   },
   "src/agent_hub/prflow/events.py": {
    "MAX_LABELS": "external",
@@ -2898,6 +2920,20 @@
   "contracts/api/github-enablement-put.request.json": {
    "/properties/wg_ids/maxItems": "answer"
   },
+  "contracts/api/github-installation-put.request.json": {
+   "/properties/account_id/oneOf/0/maximum": "integer",
+   "/properties/installation_id/oneOf/0/maximum": "integer"
+  },
+  "contracts/api/github-installation-put.response.json": {
+   "/properties/account_id/oneOf/0/maximum": "integer",
+   "/properties/app_id/maximum": "integer",
+   "/properties/installation_id/oneOf/0/maximum": "integer"
+  },
+  "contracts/audit/github.installation.json": {
+   "/properties/account_id/anyOf/0/maximum": "integer",
+   "/properties/app_id/maximum": "integer",
+   "/properties/installation_id/anyOf/0/maximum": "integer"
+  },
   "contracts/api/github-identities-list.response.json": {
    "/properties/choices/maxItems": "answer",
    "/properties/defaults/maxItems": "answer",
@@ -3046,6 +3082,12 @@
    "/properties/seq/maximum": "integer"
   },
   "contracts/api/objects.json": {
+   "/$defs/merge_constraints/properties/protected_branches/maxItems": "answer",
+   "/$defs/merge_constraints/properties/scope_seq/maximum": "integer",
+   "/$defs/merge_constraints_publication/properties/protected_branches/maxItems": "answer",
+   "/$defs/merge_constraints_publication/properties/scope_seq/maximum": "integer",
+   "/$defs/merge_criteria_values/properties/github_approvals/maximum": "integer",
+   "/$defs/merge_criteria_values/properties/passed_verdicts/maximum": "integer",
    "/$defs/auto_fix_open/properties/fixing/maxItems": "answer",
    "/$defs/fix_order/properties/chat/properties/number/maximum": "integer",
    "/$defs/fix_order/properties/hold_s/maximum": "time",
@@ -3192,7 +3234,8 @@
    "/$defs/sprint_health/properties/tasks/properties/total/maximum": "integer",
    "/$defs/task_reader/properties/points_children/anyOf/0/maximum": "integer",
    "/$defs/task_reader/properties/points_total/anyOf/0/maximum": "integer",
-   "/$defs/merge_request/properties/attempts/maximum": "retry"
+   "/$defs/merge_request/properties/attempts/maximum": "retry",
+   "/$defs/merge_request/properties/blockers/anyOf/0/maxItems": "answer"
   },
   "contracts/api/operation-get.response.json": {
    "/properties/transitions/maxItems": "answer"
@@ -4467,6 +4510,7 @@
    "/properties/version/maximum": "integer"
   },
   "contracts/api/device-central-builds-reports-post.request.json": {
+   "/properties/placement/anyOf/0/maximum": "retry",
    "/properties/size/anyOf/0/maximum": "size"
   },
   "contracts/api/device-relay-grants-post.request.json": {
@@ -4778,6 +4822,15 @@
   "contracts/api/org-pr-intents.response.json": {
    "/properties/intents/maxItems": "page",
    "/properties/intents/items/properties/number/maximum": "integer"
+  },
+  "contracts/api/workgroup-merge-constraints.response.json": {
+   "/properties/newest_seq/maximum": "integer"
+  },
+  "contracts/audit/workgroup.merge_constraints.json": {
+   "/properties/github_approvals/maximum": "integer",
+   "/properties/passed_verdicts/maximum": "integer",
+   "/properties/protected_count/maximum": "answer",
+   "/properties/scope_seq/maximum": "integer"
   },
   "contracts/audit/pr.merge_request.json": {
    "/properties/attempts/maximum": "retry"

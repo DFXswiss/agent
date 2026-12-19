@@ -4,7 +4,7 @@ nothing.
 
 With it on, the hub's start has put the assessor in place (`agent_hub.mergepolicy.engine.install`, ADR-1688), and the
 first pass wires the writer once (`wire`): when the hub's start put the shared credential provider of the one App of
-DFX Agent in place (`context.github_tokens`, a `policy.TokenSource`, task #2218) the writer is
+DFX Agent in place (`context.github_tokens`, a `policy.TokenSource`) the writer is
 `github_writer.AppWriter` with it; without it the writer stays fail-closed (`policy.Unconfigured`) and the executor
 claims nothing. There is no other way to a token: no variable of a separate App, no installation-wide token.
 """
@@ -31,8 +31,12 @@ class _Wired:
 
 
 def tokens_of(context: Any) -> policy.TokenSource | None:
-    """The hub's shared credential provider (module docstring), None while the hub's start has none."""
-    return cast(policy.TokenSource | None, getattr(context, "github_tokens", None))
+    """The hub's shared credential provider (module docstring), None while the hub's start has none or the context's
+    `github_tokens` is anything but a provider (a `token` and a `drop` to call), so the writer stays fail-closed."""
+    tokens = getattr(context, "github_tokens", None)
+    if not (callable(getattr(tokens, "token", None)) and callable(getattr(tokens, "drop", None))):
+        return None
+    return cast(policy.TokenSource, tokens)
 
 
 def wire(context: Any) -> bool:

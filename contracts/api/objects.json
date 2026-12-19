@@ -11332,6 +11332,38 @@
               "type": "null"
             }
           ]
+        },
+        "blockers": {
+          "description": "ADR-1822: every rule that blocked a refused request, in the order of the assessment, one line each (code and one sentence for a person); null when the request was not refused or was refused before the hub kept them",
+          "anyOf": [
+            {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 20,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,39}$"
+                  },
+                  "text": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                },
+                "required": [
+                  "code",
+                  "text"
+                ],
+                "additionalProperties": false
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -11437,6 +11469,144 @@
         "set_at",
         "ended_by",
         "ended_at"
+      ],
+      "additionalProperties": false
+    },
+    "merge_criteria_values": {
+      "type": "object",
+      "description": "ADR-1316 D-7: the merge criteria of a workgroup's settings (contracts/events/settings.workgroup.json merge_criteria) with every field named, its default filled in: passed_verdicts of sessions with verdict_profile on exactly the head, checks_green, github_approvals of exactly the head",
+      "properties": {
+        "passed_verdicts": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "verdict_profile": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,39}$"
+        },
+        "checks_green": {
+          "type": "boolean"
+        },
+        "github_approvals": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        }
+      },
+      "required": [
+        "passed_verdicts",
+        "verdict_profile",
+        "checks_green",
+        "github_approvals"
+      ],
+      "additionalProperties": false
+    },
+    "merge_constraints_publication": {
+      "type": "object",
+      "description": "ADR-1316 D-7: the merge constraints of the settings.workgroup event scope_seq with the ID event_id, published in the clear by a holder of the workgroup key (scope_seq 0 and event_id null: the workgroup has no settings event, the defaults); protected_branches are the settings' patterns (* any characters but /)",
+      "properties": {
+        "scope_seq": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "event_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "merge_criteria": {
+          "$ref": "#/$defs/merge_criteria_values"
+        },
+        "separate_duties": {
+          "type": "boolean"
+        },
+        "protected_branches": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._/*+-]{1,200}$"
+          },
+          "maxItems": 100
+        }
+      },
+      "required": [
+        "scope_seq",
+        "event_id",
+        "merge_criteria",
+        "separate_duties",
+        "protected_branches"
+      ],
+      "additionalProperties": false
+    },
+    "merge_constraints": {
+      "type": "object",
+      "description": "ADR-1316 D-7: the merge constraints the hub keeps of a workgroup and applies to its own merges - those of the settings.workgroup event scope_seq/event_id (0/null: none), who published them (published_kind user, published_by the person's ID; no device publishes them, KONZEPT E-88) and when; current is true while that event is the newest settings.workgroup event of the workgroup scope the hub holds, else the hub refuses the workgroup's merges with merge_criteria; disputed is true once a publication named other constraints for the same event, and the hub then refuses the workgroup's merges with merge_criteria until the next settings event is published (fail closed)",
+      "properties": {
+        "scope_seq": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "event_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "merge_criteria": {
+          "$ref": "#/$defs/merge_criteria_values"
+        },
+        "separate_duties": {
+          "type": "boolean"
+        },
+        "protected_branches": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._/*+-]{1,200}$"
+          },
+          "maxItems": 100
+        },
+        "published_kind": {
+          "enum": [
+            "user"
+          ]
+        },
+        "published_by": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "published_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "current": {
+          "type": "boolean"
+        },
+        "disputed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "scope_seq",
+        "event_id",
+        "merge_criteria",
+        "separate_duties",
+        "protected_branches",
+        "published_kind",
+        "published_by",
+        "published_at",
+        "current",
+        "disputed"
       ],
       "additionalProperties": false
     }

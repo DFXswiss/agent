@@ -3,9 +3,8 @@
 # longer than the ten minutes an automatic run may take (ADR-552, ADR-854), so it runs only by hand, on any branch:
 # `gh workflow run platform-web-e2e.yml --ref <branch>`, or Actions -> platform-web-e2e -> Run workflow; never on a
 # pull request, a push or a schedule. The quick web checks of a pull request that touches the web client are in
-# platform-web.yml. The one exception: on the newest staging head, once per head, the release suites
-# (platform-release-suites.yml) call it on the push to staging (ADR-1065 section 9), or the release gate dispatches it
-# (ADR-1065 section 8).
+# platform-web.yml. On the newest staging head a person starts it through the release suites
+# (platform-release-suites.yml, ADR-1065 section 11).
 #
 # The suite runs in shards (web/e2e/shards/plan.ts): one job per shard, each on a runner of its own with its own
 # PostgreSQL and its own hubs, so no lane shares the runner's four cores with a lane of another shard (in one job all
@@ -17,7 +16,7 @@ name: platform-web-e2e
 
 on:
   workflow_dispatch:
-  # the release suites (platform-release-suites.yml) call it on a push to staging (ADR-1065 section 9)
+  # the release suites (platform-release-suites.yml) call it when a person starts them (ADR-1065 section 11)
   workflow_call:
 
 permissions:

@@ -37,6 +37,8 @@ from agent_hub.auth.keys import KeyResolver, check_resolvers
 from agent_hub.clock import Clock, system_clock
 from agent_hub.config import HubConfig
 from agent_hub.db.pool import GENERAL_POOL_MAX, open_pool
+from agent_hub.dfx_app import socket_key as dfx_socket_key
+from agent_hub.dfx_app import tokens as dfx_tokens
 from agent_hub.events import store as event_store
 from agent_hub.features import MERGE_CRITERIA_HUB, MERGE_EXECUTOR
 from agent_hub.http import handlers, timing
@@ -146,14 +148,18 @@ def _merging_started(context: Any, config: HubConfig, *, run_jobs: bool) -> bool
     (ADR-1688), and auto-merge hands its orders to the executor in every process alike (ADR-1660 section 3); whether
     the assessor was put in place."""
     features = config.features
+    tokens = merging_jobs.tokens_of(context)
     merging_policy.set_hand_over(
         features.enabled(MERGE_EXECUTOR)
         and features.enabled(MERGE_CRITERIA_HUB)
         # the shared credential provider of the one App of DFX Agent, the writer's only way to a token
-        and merging_jobs.tokens_of(context) is not None
+        and tokens is not None
         # without the workgroups' own constraints kept the executor refuses every request (ADR-1316 D-7): the device
         # keeps carrying auto-merge out instead
-        and merge_engine.keeps_criteria()
+        and merge_engine.keeps_criteria(),
+        # only the organizations the provider can give a writer's token for now are handed over, read per report from
+        # memory: the executor claims no other organization's request (`merging.policy.hand_over_orgs`)
+        writable=getattr(tokens, "organizations", None),
     )
     return run_jobs and merge_engine.install(context)
 
@@ -206,6 +212,8 @@ def create_app(
             resolvers=key_resolvers,
             limiter=RateLimiter(clock),
             read_log=read_log,
+            # the one App's tokens are in place before the merge assessment and before any job (ADR-1759 section 7)
+            github_tokens=dfx_tokens.install(config, active),
         )
         app.state.hub = context
         runner = JobRunner(job_list, context)
@@ -230,6 +238,7 @@ def create_app(
             yield
         finally:
             await stream.stop()
+            dfx_socket_key.stop()  # a pending key delivery ends now, not at its deadline (ADR-1759 section 5)
             await runner.stop()
             _merging_stopped(installed=installed)
             await read_log.stop()

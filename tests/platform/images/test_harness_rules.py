@@ -353,9 +353,6 @@ MANDATORY = [
     "## A moved target branch is never a reason to wait",
     "A moved target branch is never a reason to wait, to pause, to go idle, to defer tests or reviews, or to leave work"
     " unfinished - in every repository, whatever another rule says.",
-    "Merge the target into your branch only when GitHub reports a conflict for your pull request, when the platform"
-    " names a migration number your branch must change, or when the owner orders it, and then go on with your work at"
-    " once.",
     '"Final state", "final head" and "the end" always mean the state of your own change',
     "never a target branch that has stopped moving.",
     "When your change is finished, run its tests, reviews and reports now.",
@@ -472,6 +469,31 @@ def test_mandatory_statement(text: str, statement: str) -> None:
 @pytest.mark.parametrize("statement", FORBIDDEN)
 def test_no_statement_tells_the_session_to_give_up(text: str, statement: str) -> None:
     assert statement not in text
+
+
+DELETED_MERGE_RESTRICTION = [
+    # the owner's correction of 2026-12-19 (ADR-497 amendment): the restriction that a session merges its base into its
+    # own pull request's branch only on a conflict, a migration number or the owner's order is deleted, in both places
+    # it stood (the description of `github.merge_base` and the section on a moved target branch)
+    "Merge the target into your branch only",
+    "only when GitHub reports a conflict",
+    "when GitHub reports a conflict, the platform names a migration your branch must change, or the owner orders it",
+    "never only because the base moved",
+    "or when the owner orders it",
+]
+
+
+@pytest.mark.parametrize("statement", DELETED_MERGE_RESTRICTION)
+def test_no_restriction_on_merging_the_base_into_the_own_branch(text: str, statement: str) -> None:
+    # line breaks of the Markdown source are ordinary spaces
+    assert statement not in " ".join(text.split())
+
+
+def test_merge_base_description_names_no_precondition(text: str) -> None:
+    flat = " ".join(text.split())
+    dash = "\N{EN DASH}"
+    described = f"`github.merge_base` {dash} take the base into a pull request (every merge is a new head to review)"
+    assert f"- {described}: merges the base into the pull request's branch" in flat
 
 
 def test_every_operation_type_has_exactly_one_example(text: str) -> None:
@@ -595,6 +617,18 @@ def orchestrator_section(text: str) -> str:
 @pytest.mark.parametrize("statement", ORCHESTRATOR_DECIDES)
 def test_the_hosted_orchestrator_decides_obvious_choices_itself(text: str, statement: str) -> None:
     assert statement in orchestrator_section(text)
+
+
+def test_the_hosted_orchestrator_tells_the_hub_to_merge_on_its_users_order(text: str) -> None:
+    """ADR-1822 (the owner's order of 2026-12-19): the hosted orchestrator asks the hub to merge with `pr merge`, the
+    hub merges; its own merge operation stays refused."""
+    section = orchestrator_section(text)
+    assert (
+        "On your user's order to merge you tell the hub to merge (ADR-1822): `pr merge <owner>/<name>#<n>`" in section
+    )
+    assert "`pr merge --all --repo <owner>/<name>` for every ready one of a repository" in section
+    assert "never into `staging` or `main`" in section
+    assert "merges of your own (`github.merge`)" in section
 
 
 def test_the_hosted_orchestrator_asks_no_longer_for_every_decision(text: str) -> None:

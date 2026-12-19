@@ -1238,6 +1238,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("claim_id", U),
         ("enqueued_at", TS),
         ("looked_at", TS),
+        ("blockers", A),  # hub migration 20261219171500_merge_request_blockers (ADR-1822)
     ],
     "merge_freeze": [
         ("org_id", U),
@@ -1270,6 +1271,23 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("set_at", TS),
         ("ended_by", U),
         ("ended_at", TS),
+    ],
+    # the merge constraints the hub keeps of a workgroup (ADR-1316 D-7, migration 20261219132049_wg_merge_constraints)
+    "wg_merge_constraints": [
+        ("wg_id", U),
+        ("org_id", U),
+        ("scope_seq", BI),
+        ("event_id", U),
+        ("passed_verdicts", INT),
+        ("verdict_profile", T),
+        ("checks_green", BOOL),
+        ("github_approvals", INT),
+        ("separate_duties", BOOL),
+        ("protected_branches", A),
+        ("published_kind", T),
+        ("published_by", U),
+        ("published_at", TS),
+        ("disputed_at", TS),
     ],
     # auto-fix of conflicts (ADR-1088 as reworked, migration 20261214082911_pr_auto_fix): a person's setting of a pull
     # request of the central state, the hub's orders and blocked conflicts, and the newest version decided
@@ -1355,7 +1373,16 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("finished_at", TS),
     ],
     # the public part of a company record that holds a GitHub App (ADR-681, migration 0080_github_app)
-    "github_app": [("identity_id", U), ("app_id", BI), ("slug", T), ("set_by", U), ("set_at", TS)],
+    # and the installation the organization chose for it (ADR-1759 section 1, 20261219114809_github_app_installation)
+    "github_app": [
+        ("identity_id", U),
+        ("app_id", BI),
+        ("slug", T),
+        ("set_by", U),
+        ("set_at", TS),
+        ("installation_id", BI),
+        ("account_id", BI),
+    ],
     # GitHub's webhooks (ADR-798 addendum 1, migrations 0100_github_webhooks and 0102_github_delivery_sealed): the
     # hub's own secrets, the deliveries
     # with their routed fields only sealed for the platform key, and the daily counters
@@ -3669,11 +3696,13 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
             " AND (settled_at IS NULL))",
         ),
         ("pr_fix", "(session_id) WHERE (state = ANY (ARRAY['ordered'::text, 'handed'::text]))"),
-        # ADR-1517, migration 20261217203000_core_pull_orders
+        # ADR-1517, migrations 20261217203000_core_pull_orders and 20261219185000_open_pull_counts
         (
             "core_pull_order",
-            "(repo_id, number, head_sha, kind, COALESCE(session_id, '00000000-0000-0000-0000-000000000000'::uuid))",
+            "(repo_id, number, head_sha, kind)"
+            " WHERE (kind = ANY (ARRAY['gave_up'::text, 'waits'::text, 'no_task'::text]))",
         ),
+        ("core_pull_order", "(repo_id, number, head_sha, kind, ordered_at DESC)"),
         ("core_pull_order", "(session_id, ordered_at) WHERE (delivered_at IS NULL)"),
         # ADR-1661, migrations 20261218175158_pr_flow_intent and 20261218175406_core_pull_ended
         ("core_pull_intent", "(org_id, key)"),
@@ -4144,6 +4173,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "merge_freeze",  # overwritten, never deleted (E-66, migration 20261218170000_merge_requests)
             "access_pending",  # opened and closed again, never deleted (migration 20261218193348_access_pending)
             "merge_manager",  # ended, never deleted (E-66, migration 20261218190121_merge_managers)
+            "wg_merge_constraints",  # overwritten, never deleted (E-66, migration 20261219132049_wg_merge_constraints)
             "core_pull_facts",  # never deleted (E-66, migration 20261215213012_core_pull_facts)
             "pr_fix_setting",
             "pr_fix",
