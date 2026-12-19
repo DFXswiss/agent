@@ -9,6 +9,7 @@ import asyncio
 import io
 import json
 import tarfile
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -22,6 +23,7 @@ from agent_runner.ci.area import Area
 from agent_runner.github import snapshot
 from agent_runner.operations.extensions import OperationContext
 from agent_runner.store.migrate import migrate
+from agent_runner.subagents.guest_features import RUN_LIFETIME
 from agent_runner.workvm import lifetime
 from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.lifetime import HARD_CAP_SECONDS, MIN_SECONDS, Lifetime, Malformed, bounded, lifetime_for
@@ -32,7 +34,7 @@ from agent_runner.workvm.testrun import TestRuns as Runs
 from ..ci.kit import ORG as CI_ORG
 from ..ci.kit import PR_SESSION, PR_TASK, REPO, SHA
 from ..ci.kit import WG as CI_WG
-from .kit import START, World, session
+from .kit import START, VM_ID, World, session
 
 OP = "0193000a-0000-7000-8000-0000000000e1"
 ACTOR = "0193000a-0000-7000-8000-0000000000e3"
@@ -214,9 +216,56 @@ def world(runner_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> W
     return created
 
 
-def ctx(params: dict[str, Any]) -> OperationContext:
+def ctx(params: dict[str, Any], vm_id: str | None = None) -> OperationContext:
+    """The operation of `session()`; by default without a workgroup VM, so its guest counts as the current one
+    (`guest_features.current_guest`); `vm_id` names a VM whose golden says which guest it is (`guest`)."""
     op: Any = SimpleNamespace(id=OP, actor_id=ACTOR)
-    return OperationContext(context=None, operation=op, session=session(), params=params, data={}, attempt=1, env="env")
+    local = replace(session(), vm_id=vm_id)
+    return OperationContext(context=None, operation=op, session=local, params=params, data={}, attempt=1, env="env")
+
+
+async def guest(vms: WorkVms, changes: list[str]) -> None:
+    """The workgroup VM `VM_ID` of `session()` on a golden whose guest has the contract changes `changes`."""
+    async with vms.deps.db.connection() as conn:
+        await conn.execute(
+            "INSERT INTO runner.golden (version, lima_name, claude_version, guest_version, image_digest, state,"
+            " guest_changes) VALUES ('g-test', 'golden-test', '2.1.330', '0.100.0', 'sha256:x', 'ready', %s)",
+            (changes,),
+        )
+        await conn.execute(
+            "INSERT INTO runner.vm (id, lima_name, golden_version, state, control_token_hash, cpus, memory_mib)"
+            " VALUES (%s, 'wp-t-vm', 'g-test', 'running', 'x', 2, 4096)",
+            (VM_ID,),
+        )
+
+
+@pytest.mark.parametrize(
+    ("changes", "kept"),
+    [
+        ([], False),  # an older guest: its contracts know neither `lifetime` nor the reason
+        ([RUN_LIFETIME.name], True),  # a guest with the change gets the whole result
+    ],
+)
+def test_a_guest_without_the_contract_change_gets_the_result_it_knows(
+    world: World, changes: list[str], kept: bool
+) -> None:
+    world.scripts["forever"] = (b"x", "running", None)
+    host = Host(world)
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        await guest(vms, changes)
+        return await bound(vms, host, MIN_SECONDS).execute(ctx({"kind": "unit", "command": "forever"}, VM_ID))
+
+    result = world.run(body)
+    assert result["state"] == "timed_out"
+    if kept:
+        assert result["reason"] == "lifetime"
+        assert result["lifetime"]["reached"] is True
+    else:
+        assert result["reason"] is None
+        assert "lifetime" not in result
+    final = [body for _i, kind, body in world.events if kind == "test.run"][-1]
+    assert final["reason"] == "lifetime"  # the event of the hub keeps it either way
 
 
 async def quick(_seconds: float) -> None:
