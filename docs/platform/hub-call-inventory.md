@@ -25,7 +25,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 ## Coverage
 
 - Routes: 562 rows (route and method, recounted by #1729), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
-- Measured per request: 97 rows (recounted by #1732 from the route table, one more since #1733) - 30 with a violation (two of them, `POST /v1/device/outbox` and `POST /v1/device/pr-watch`, also open calls) and 67 held (three of them, `GET /v1/device/pull`, `GET /{rest:path}` and `PUT /v1/subscriptions/{id}`, also open calls; section [Held](#held)).
+- Measured per request: 97 rows (recounted by #1732 from the route table, one more since #1733) - 32 with a violation since #1738 (two of them, `POST /v1/device/outbox` and `POST /v1/device/pr-watch`, also open calls) and 65 held (three of them, `GET /v1/device/pull`, `GET /{rest:path}` and `PUT /v1/subscriptions/{id}`, also open calls; section [Held](#held)).
 - Partly measured: 25 rows (since #1568: the nine rows of [P8](#p8), two of them, `POST /v1/me/host/poll` and `POST /v1/orgs/{org}/log`, also open calls; since #1680 two more of [P5](#p5)).
 - Not measured: 325 rows besides the 115 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - Since #1733: `GET /v1/platform/ui-health` holds as [M50](#m50) with `POST /v1/telemetry/ui`, whose reports at once had requests over 100 ms on GitHub's runners on develop e326b1f2; up to 8 reports at once no longer wait for each other's commit.
@@ -34,9 +34,11 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - #1568 recounted them from the route table with its nine rows; #1595 removed a second, stale block of the partly and not measured counts its last merge had left and recounted them on `develop` ad2afe5.
 - How these counts came about: since #1382 P3 became M8 and M6 became the violation V12 on run 9 of its volume test, since #1437 the violation V15 of #1415 became M32, since #1433 three merge-order routes hold, since #1447 M7 became the violation [V16](#v16), since #1499 six routes are the violation [V17](#v17), since #1508 two routes hold.
 - Since #1395: `GET /v1/me/github-identities` holds as [M25](#m25).
-- Since #1433: the three merge-order routes `/v1/workgroups/{wg}/merge-orders` hold as [M34](#m34) to [M36](#m36).
+- Since #1433: the three merge-order routes `/v1/workgroups/{wg}/merge-orders` hold as [M34](#m34) to M36 (two of them the violation [V22](#v22) since #1738).
 - Since #1660: the eight routes of merge grants, merge requests and the merge freeze hold as [M49](#m49).
 - Since #1729: the cancel of a merge request and the revoke of a merge grant are the violation [V22](#v22) (requests over 100 ms on GitHub's runners on develop 82805c81), so six of the eight hold.
+- Since #1738: `POST /v1/workgroups/{wg}/merge-orders` and its `.../{order}/end` are the violation [V22](#v22) as well, until then held in M35 and M36.
+- The reasons: a new order took 123.6 and 110.0 ms on GitHub's runners on develop 23f7b0cd, the end of an order up to 270.4 ms on a work VM with a delayed disk; `GET /v1/workgroups/{wg}/merge-orders` holds as [M34](#m34).
 - Since #1687: the three merge-manager routes `/v1/orgs/{org}/merge-managers` hold as [M52](#m52); `GET /v1/orgs/{org}/audit` with the filter `target` is measured there too, the route without it stays not measured.
 - Since #1447: `GET /v1/workgroups/{wg}/tasks` is the violation [V16](#v16), until then the held entry M7, because its read of a task's children had requests over 100 ms.
 - Since #1499: six routes of auto-fix and pr-watch are the violation [V17](#v17), measured on GitHub's runners (one of them, `POST /v1/device/pr-watch`, also an open call).
@@ -520,13 +522,24 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 ### V22
 
 - Call: `POST /v1/workgroups/{wg}/merge-requests/{request}/cancel` of a queued request and `POST /v1/workgroups/{wg}/merge-grants/{grant}/revoke` of an open grant, each with its audit row, at the volume of [M49](#m49).
+- Call, since #1738: `POST /v1/workgroups/{wg}/merge-orders` with a new order and `POST /v1/workgroups/{wg}/merge-orders/{order}/end` of an open order, each with its audit row, at the volume of [M34](#m34).
 - Cells over 100 ms: warm, on GitHub's runners in platform-runner run 50408601991 (develop 82805c81, job 155529333235, 2026-12-18): the cancel 2 of 200 requests, 178.3 and 182.0 ms (median 10.3 ms), its `COMMIT` 171.5 ms in the service's log; the revoke 1 of 200, 110.6 ms.
-- Until #1729 both were held in [M49](#m49) (slowest 3.2 ms each, measured by #1660 on a work VM).
-- Cause: each makes exactly one durable commit, and it is necessary - the request's update and its audit row; the replay nonce's commit writes an unlogged table and waits for no flush of its own.
+- Cells over 100 ms of the new merge order: warm, on GitHub's runners in platform-runner run 50440132617 (develop 23f7b0cd, job 155634379132, 2026-12-19), `test_every_route_of_the_merge_orders_stays_below_100_ms`.
+- There 2 of 200 requests took 123.6 and 110.0 ms (median 5.7 ms, p99 109.1 ms); the same open order again 5.4 ms at most, the end of an order 12.5 ms at most in the same run.
+- Until #1729 the cancel and the revoke were held in [M49](#m49) (slowest 3.2 ms each, measured by #1660 on a work VM); until #1738 the new merge order was held in M35 and the end of an order in M36 (their records below).
+- Cause: each makes exactly one durable commit, and it is necessary - the request's insert or update and its audit row; the replay nonce's commit writes a row but waits for no flush of its own (`agent_hub.http.nonces`).
 - A request over the bound waited for a stall of the runner disk's flush of that one commit.
 - Measured by #1729 on one 4-core work VM with PostgreSQL 16 (`pg_walinspect`): the cancel 18 to 19 statements and 2,816 B of WAL (median), the revoke 20 to 21 statements and 2,344 B; slowest, p99 and median 9.4 / 7.1 / 4.5 ms and 6.1 / 6.0 / 4.1 ms.
 - #1729 removes the durable commit of their repetitions that change nothing ([M49](#m49)); the commit of a change stays, so these figures stay as they are.
-- Repair: none yet (a pull request of its own, ADR-1191 section 6).
+- Measured by #1738 on develop 23f7b0cd, one 4-core work VM with PostgreSQL 16 (`pg_walinspect`, the hub's statement figures `agent_hub.http.timing`), 50 requests: slowest 2.5 ms, median 2.2 ms.
+- A new merge order runs 23 statements (4 of them the pool's reset of a connection), writes 1,968 B of WAL (median) - the order's row with its 3 index entries and the audit row with its 7 - and makes one commit that waits for the flush.
+- The new merge order waits for no lock: the workgroup's advisory lock and the audit chain's lock are free in the test, and a repeat of the same open order writes nothing.
+- The end of an order makes the same one durable commit: the order's update with its row in `hub.row_history` and the audit row, 20 statements, 2,488 B of WAL (median); 50 requests slowest 2.3 ms, median 2.1 ms.
+- On a disk that delays each write by 60 ms (dm-delay under the WAL, `fdatasync` about 120 ms; 30 requests each): a new order 131.7 to 280.0 ms (median 146.1 ms), the end of an order 131.8 to 270.4 ms (median 144.6 ms), the same open order again 1.6 to 3.3 ms.
+- On the plain disk of that VM: a new order 2.3 to 3.0 ms, the end 2.3 to 4.4 ms, the same open order again 1.6 to 1.8 ms. The time of a request over the bound is the flush of its one commit.
+- Repair: none yet (a pull request of its own, ADR-1191 section 6); the one commit of a change stays durable (owner rule: no durability change, durable commits and audit rows stay).
+- Record of the former M35 (#1433, before #1738): a new order (with its audit row) 200 requests, median 5.7 ms, p99 7.3 ms, slowest 7.5 ms; the same open order again 200 requests, median 3.9 ms, slowest 6.2 ms; 0 over 100 ms; volume and measurement as [M34](#m34).
+- Record of the former M36 (#1433, before #1738): the end of an order (with its audit row) 200 requests, median 5.4 ms, p99 9.1 ms, slowest 9.2 ms; 0 of 200 over 100 ms; volume and measurement as [M34](#m34).
 
 ### V23
 
@@ -886,16 +899,6 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Measured: 2026-12-16 by #1433 at the hub, from the request handed to the application to the last byte, in the test `tests/platform/hub/automerge/test_merge_orders_timing.py` on a work VM with 4 cores.
 - The same test measured the pr-watch report and assignment of a candidate link, which read the covering order with every link (`orders.COVERING`): `POST /v1/device/pr-watch` slowest 12.6 ms, `GET /v1/device/pr-watch` slowest 7.3 ms.
 
-### M35
-
-- Call: `POST /v1/workgroups/{wg}/merge-orders`: a new order (with its audit row) 200 requests, median 5.7 ms, p99 7.3 ms, slowest 7.5 ms; the same open order again 200 requests, median 3.9 ms, slowest 6.2 ms; 0 over 100 ms.
-- Volume and measurement: as M34.
-
-### M36
-
-- Call: `POST /v1/workgroups/{wg}/merge-orders/{order}/end` (with its audit row): 200 requests, median 5.4 ms, p99 9.1 ms, slowest 9.2 ms; 0 of 200 over 100 ms.
-- Volume and measurement: as M34.
-
 ### M45
 
 - Call: `POST /v1/me/telegram/test` (ADR-1495 section 4) of an owner whose hosted orchestrator's session is live.
@@ -1203,7 +1206,7 @@ There is no P3 since #1382: its call `GET /v1/me/host` was measured at a volume 
 - The bridge: `PUT /v1/me/host` 2.9, 4.3 (10) before and 5.2, 6.9 (16) after; `PUT /v1/workgroups/{wg}/host` 3.1, 4.5 (12) and 5.6, 6.6 (18); `POST /v1/me/host/poll` 2.9, 3.7 (10) and 5.3, 5.8 (16); `POST /v1/me/host/answer` 2.9, 3.4 (10) and 5.2, 6.9 (16).
 - The refused poll answers at once: `require_personal` runs in the first round's transaction, before the hold of 20 s; the six more statements are the handler's work up to the refusal, among them that check's read of the agent by its primary key.
 - Measured besides, in the same runs: `PUT /v1/tasks/{task}/fields` with `urgency` ([P6](#p6)): person 7.0, 8.4 (23) before and 7.0, 9.4 (23) after, the orchestrator 403 2.5, 4.9 before and 7.1, 8.8 (25) after.
-- Besides as well: `PUT .../auto-fix` ([V17](#v17)): person 4.9, 7.0 (22) before and 4.8, 6.9 (22) after, the orchestrator 403 2.2, 3.3 before and 5.6, 6.8 (22) after; `POST .../merge-orders` ([M35](#m35)) and `.../end` ([M36](#m36)) by the admin: 4.2 to 5.0 median, slowest 6.0 ms, before and after.
+- Besides as well: `PUT .../auto-fix` ([V17](#v17)): person 4.9, 7.0 (22) before and 4.8, 6.9 (22) after, the orchestrator 403 2.2, 3.3 before and 5.6, 6.8 (22) after; `POST .../merge-orders` and `.../end` (then M35 and M36, since #1738 [V22](#v22)) by the admin: 4.2 to 5.0 median, slowest 6.0 ms, before and after.
 - The resolver's statement alone, by `EXPLAIN ANALYZE` on copied rows (300,000 sessions, 200,000 tasks, 100,000 agents): an index scan, 0.010 to 0.016 ms before and 0.009 to 0.014 ms after the added `a.session_id IS NOT NULL`.
 - 0 of the 900 requests of this entry over 100 ms.
 - Partly measured because only these cases are: the other modes, the monitor's other changes, the link's conditions, every other batch of the org log and the bridge's paths for the personal agent tool are not.
@@ -1859,8 +1862,8 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/workgroups/{wg}/merge-grants` | browser | plain | holds [M49](#m49) |
 | POST | `/v1/workgroups/{wg}/merge-grants/{grant}/revoke` | browser | plain | violation [V22](#v22) |
 | GET | `/v1/workgroups/{wg}/merge-orders` | browser | plain | holds [M34](#m34) |
-| POST | `/v1/workgroups/{wg}/merge-orders` | browser | plain | holds [M35](#m35) |
-| POST | `/v1/workgroups/{wg}/merge-orders/{order}/end` | browser | plain | holds [M36](#m36) |
+| POST | `/v1/workgroups/{wg}/merge-orders` | browser | plain | violation [V22](#v22) |
+| POST | `/v1/workgroups/{wg}/merge-orders/{order}/end` | browser | plain | violation [V22](#v22) |
 | GET | `/v1/workgroups/{wg}/merge-requests` | browser | plain | holds [M49](#m49) |
 | POST | `/v1/workgroups/{wg}/merge-requests` | browser | plain | holds [M49](#m49) |
 | POST | `/v1/workgroups/{wg}/merge-requests/{request}/cancel` | browser | plain | violation [V22](#v22) |
