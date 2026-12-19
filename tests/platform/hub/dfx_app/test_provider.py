@@ -18,6 +18,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_hub.dfx_app import identity as identity_file
+from agent_hub.dfx_app.binding import Binding
 from agent_hub.dfx_app.provider import (
     DEQUEUE,
     DRAFT,
@@ -38,8 +39,10 @@ from tests.platform.hub.dfx_app.support import (
     OTHER_ACCOUNT_ID,
     OTHER_INSTALLATION,
     OTHER_TENANT,
+    OURS,
     REPOS,
     TENANT,
+    THEIRS,
     Bindings,
     GitHub,
     jwt_claims,
@@ -154,27 +157,89 @@ def test_a_refused_verification_drops_every_kept_token(made: DfxAppProvider, git
         made.role("coordinator").client("status.hub", "DFXswiss/agent", tenant=TENANT)
 
 
-def test_the_installations_account_is_pinned_and_another_account_later_is_refused(
+def test_the_installation_must_be_on_exactly_the_account_the_organization_chose(
     made: DfxAppProvider, github: GitHub
 ) -> None:
     made.role("coordinator").client("status.hub", "DFXswiss/agent", tenant=TENANT)
     assert made.status()["account_id"] == ACCOUNT_ID
-    for swapped in (
-        {"id": OTHER_ACCOUNT_ID, "login": "DFXswiss", "type": "Organization"},  # same login, another account
-        {"id": ACCOUNT_ID, "login": OTHER_ACCOUNT, "type": "Organization"},  # a renamed or swapped login
-    ):
-        github.installation["account"] = swapped
+    # the same login on another account is another account: refused, every token dropped
+    github.installation["account"] = {"id": OTHER_ACCOUNT_ID, "login": "DFXswiss", "type": "Organization"}
+    with pytest.raises(DfxAppError) as raised:
+        made.verify()
+    assert raised.value.code == "installation_mismatch"
+    assert not made.kept_keys()
+    # the chosen account renamed on GitHub is still the chosen account (its ID): its new login names its repositories
+    github.installation["account"] = {"id": ACCOUNT_ID, "login": "DFXswiss-renamed", "type": "Organization"}
+    made.verify()
+    with pytest.raises(DfxAppError) as raised:
+        made.role("coordinator").client("status.hub", "DFXswiss/agent", tenant=TENANT)
+    assert raised.value.code == "repo_outside_account"
+
+
+# --- the organization's choice of its installation (ADR-1759 section 1) -------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("binding", "code"),
+    [
+        (Binding(), "installation_unbound"),  # the organization holds the App but chose no installation
+        (Binding(ambiguous=True), "installation_ambiguous"),  # two records, two choices: never one of them
+        (Binding(OTHER_INSTALLATION, ACCOUNT_ID), "installation_mismatch"),  # another installation than configured
+    ],
+)
+def test_without_exactly_the_configured_installation_chosen_nothing_is_asked_or_minted(
+    github: GitHub, key: rsa.RSAPrivateKey, binding: Binding, code: str
+) -> None:
+    made = provider(github, key, binding=Bindings(bound={(TENANT, APP_ID): binding}))
+    with pytest.raises(DfxAppError) as raised:
+        made.role("writer").client("merge", "DFXswiss/agent", tenant=TENANT, authorization=_merge())
+    assert raised.value.code == code
+    assert not github.calls  # decided by the organization's binding, before GitHub hears of it
+    assert (made.status()["dfx_app"], made.status()["code"]) == ("refused", code)
+
+
+def test_a_restart_with_a_switched_operator_setting_never_switches_the_installation_or_its_account(
+    key: rsa.RSAPrivateKey,
+) -> None:
+    """The organization chose installation 4242 on account 1001. After a restart the operator's setting names another
+    installation, one that GitHub would answer on another account: the hub refuses before any request, and keeps
+    refusing until the organization itself chooses that installation."""
+    bindings = Bindings()
+    first = GitHub()
+    provider(first, key, binding=bindings).role("writer").client(
+        "merge", "DFXswiss/agent", tenant=TENANT, authorization=_merge()
+    )
+    switched = other_org()  # the setting now names installation 5353 on account 2002
+    restarted = provider(switched, key, binding=bindings)
+    for _attempt in range(2):
         with pytest.raises(DfxAppError) as raised:
-            made.verify()
+            restarted.role("writer").client(
+                "merge", f"{OTHER_ACCOUNT}/service", tenant=TENANT, authorization=_merge(f"{OTHER_ACCOUNT}/service")
+            )
         assert raised.value.code == "installation_mismatch"
-        assert not made.kept_keys()
+    assert not switched.calls
+    # the organization's own choice of that installation (its admin, `PUT .../installation`) is what switches it
+    bindings.bound[(TENANT, APP_ID)] = THEIRS
+    restarted.verify()
+    restarted.role("coordinator").client("pull.comment", f"{OTHER_ACCOUNT}/service", tenant=TENANT)
+    assert [mint.path for mint in switched.mints()] == [f"/app/installations/{OTHER_INSTALLATION}/access_tokens"]
+
+
+def test_a_binding_naming_an_account_github_does_not_show_for_the_installation_is_refused(
+    github: GitHub, key: rsa.RSAPrivateKey
+) -> None:
+    made = provider(github, key, binding=Bindings(bound={(TENANT, APP_ID): Binding(INSTALLATION, OTHER_ACCOUNT_ID)}))
+    with pytest.raises(DfxAppError) as raised:
+        made.verify()
+    assert raised.value.code == "installation_mismatch"
+    assert not github.mints()
 
 
 # --- the organization's binding -----------------------------------------------------------------------------------
 
 
 def test_an_organization_that_does_not_hold_the_app_gets_nothing(github: GitHub, key: rsa.RSAPrivateKey) -> None:
-    bindings = Bindings(bound=set())
+    bindings = Bindings(bound={})
     made = provider(github, key, binding=bindings)
     with pytest.raises(DfxAppError) as raised:
         made.role("coordinator").client("status.hub", "DFXswiss/agent", tenant=TENANT)
@@ -194,13 +259,13 @@ def test_a_binding_the_organization_withdraws_drops_every_token(github: GitHub, 
         made.verify()
     assert raised.value.code == "org_not_bound"
     assert not made.kept_keys()
-    bindings.bound.add((TENANT, APP_ID))
+    bindings.bound[(TENANT, APP_ID)] = OURS
     made.verify()
     made.role("coordinator").client("status.hub", "DFXswiss/agent", tenant=TENANT)
 
 
 def test_a_failed_read_of_the_binding_mints_nothing_and_names_nothing(github: GitHub, key: rsa.RSAPrivateKey) -> None:
-    def broken(_org: str, _app: int) -> bool:
+    def broken(_org: str, _app: int) -> Binding | None:
         raise RuntimeError("database gone: secret detail")
 
     made = provider(github, key, binding=broken)
@@ -251,7 +316,7 @@ def test_a_repository_of_another_account_is_refused(made: DfxAppProvider, github
 
 def test_the_same_code_serves_two_organizations_each_only_within_its_own_decisions(key: rsa.RSAPrivateKey) -> None:
     first, second = GitHub(), other_org()
-    bindings = Bindings(bound={(TENANT, APP_ID), (OTHER_TENANT, APP_ID)})
+    bindings = Bindings(bound={(TENANT, APP_ID): OURS, (OTHER_TENANT, APP_ID): THEIRS})
     ours = provider(first, key, binding=bindings)
     theirs = provider(second, key, tenant=OTHER_TENANT, binding=bindings)
     # each reaches its own selected repositories with its own installation
@@ -286,7 +351,7 @@ def test_the_same_code_serves_two_organizations_each_only_within_its_own_decisio
         theirs.role("coordinator").client("pull.comment", f"{OTHER_ACCOUNT}/agent", tenant=OTHER_TENANT)
     assert raised.value.code == "not_granted"
     # withdrawing one organization's binding leaves the other untouched
-    bindings.bound.discard((OTHER_TENANT, APP_ID))
+    bindings.bound.pop((OTHER_TENANT, APP_ID))
     with pytest.raises(DfxAppError) as raised:
         theirs.verify()
     assert raised.value.code == "org_not_bound"

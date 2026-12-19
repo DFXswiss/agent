@@ -2099,6 +2099,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | DELETE | `/v1/github-identities/{id}` | browser | plain | not measured |
 | GET | `/v1/github-identities/{id}` | browser | plain | not measured |
 | PUT | `/v1/github-identities/{id}` | browser | plain | open, section 5 |
+| PUT | `/v1/github-identities/{id}/installation` | browser | plain | not measured |
 | PUT | `/v1/github-identities/{id}/primary` | browser | plain | not measured |
 | PUT | `/v1/github-identities/{id}/workgroups` | browser | plain | not measured |
 | POST | `/v1/github/webhooks` | anon | plain | not measured |

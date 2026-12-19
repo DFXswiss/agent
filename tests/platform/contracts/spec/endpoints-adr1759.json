@@ -1,0 +1,19 @@
+{
+  "description": "Endpoints of the one GitHub App of DFX Agent (ADR-1759 section 1): the installation an organization chose for the App of its company GitHub record.",
+  "rights": [
+    "user"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "PUT",
+      "path": "/v1/github-identities/{id}/installation",
+      "rights": [
+        "user"
+      ],
+      "section": "4.8"
+    }
+  ]
+}

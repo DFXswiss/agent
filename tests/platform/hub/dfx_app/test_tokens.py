@@ -18,7 +18,7 @@ from agent_hub.dfx_app import shared, tokens
 from agent_hub.dfx_app.identity import load
 from agent_hub.dfx_app.provider import DfxAppProvider
 from agent_hub.dfx_app.tokens import HubTokens, TokenUnavailable
-from tests.platform.hub.dfx_app.support import FULL, Bindings, GitHub, provider
+from tests.platform.hub.dfx_app.support import FULL, OTHER_TENANT, TENANT, Bindings, GitHub, provider
 
 READ = {"metadata": "read", "pull_requests": "read"}
 WRITE = {"contents": "write", "metadata": "read", "pull_requests": "write"}
@@ -49,11 +49,11 @@ def hub_tokens(made: DfxAppProvider) -> HubTokens:
 def test_the_writers_scopes_give_a_token_of_exactly_that_scope_and_repository(
     hub_tokens: HubTokens, github: GitHub, scope: dict[str, str]
 ) -> None:
-    token = hub_tokens.token("dfxswiss/APP", scope)
+    token = hub_tokens.token("dfxswiss/APP", scope, org=TENANT)
     assert token.startswith("ghs_")
     (mint,) = github.mints()
     assert mint.body == {"repositories": ["app"], "permissions": scope}
-    assert hub_tokens.token("DFXswiss/app", scope) == token
+    assert hub_tokens.token("DFXswiss/app", scope, org=TENANT) == token
     assert len(github.mints()) == 1
 
 
@@ -62,7 +62,7 @@ def test_the_writers_scopes_give_a_token_of_exactly_that_scope_and_repository(
 )
 def test_no_other_roles_scope_gives_a_raw_token(hub_tokens: HubTokens, github: GitHub, operation: str) -> None:
     with pytest.raises(TokenUnavailable) as raised:
-        hub_tokens.token("DFXswiss/agent", dict(load().operations[operation].permissions))
+        hub_tokens.token("DFXswiss/agent", dict(load().operations[operation].permissions), org=TENANT)
     assert raised.value.code == "scope_refused"
     assert not github.calls
 
@@ -81,53 +81,64 @@ def test_a_wider_or_narrower_scope_is_refused_never_adjusted(
     hub_tokens: HubTokens, github: GitHub, scope: dict[str, str]
 ) -> None:
     with pytest.raises(TokenUnavailable) as raised:
-        hub_tokens.token("DFXswiss/agent", scope)
+        hub_tokens.token("DFXswiss/agent", scope, org=TENANT)
     assert raised.value.code == "scope_refused"
     assert not github.calls
 
 
 def test_a_repository_of_another_account_is_refused(hub_tokens: HubTokens, github: GitHub) -> None:
     with pytest.raises(TokenUnavailable) as raised:
-        hub_tokens.token("someone-else/agent", WRITE)
+        hub_tokens.token("someone-else/agent", WRITE, org=TENANT)
     assert raised.value.code == "repo_outside_account"
     assert not github.mints()
 
 
 def test_a_repository_the_organization_did_not_select_is_refused(hub_tokens: HubTokens, github: GitHub) -> None:
     with pytest.raises(TokenUnavailable) as raised:
-        hub_tokens.token("DFXswiss/not-selected", WRITE)
+        hub_tokens.token("DFXswiss/not-selected", WRITE, org=TENANT)
     assert raised.value.code == "not_granted"
 
 
 def test_an_organization_without_the_app_gets_no_writer_token(github: GitHub, key: rsa.RSAPrivateKey) -> None:
-    unbound = provider(github, key, binding=Bindings(bound=set()))
+    unbound = provider(github, key, binding=Bindings(bound={}))
     hub_tokens = HubTokens(lambda: unbound)
     with pytest.raises(TokenUnavailable) as raised:
-        hub_tokens.token("DFXswiss/agent", WRITE)
+        hub_tokens.token("DFXswiss/agent", WRITE, org=TENANT)
     assert raised.value.code == "org_not_bound"
     assert not github.calls
+
+
+def test_another_organization_gets_no_token_and_drops_nothing(hub_tokens: HubTokens, github: GitHub) -> None:
+    first = hub_tokens.token("DFXswiss/agent", WRITE, org=TENANT)
+    sent = len(github.calls)
+    with pytest.raises(TokenUnavailable) as raised:
+        hub_tokens.token("DFXswiss/agent", WRITE, org=OTHER_TENANT)
+    assert raised.value.code == "cross_tenant"
+    hub_tokens.drop("DFXswiss/agent", WRITE, first, org=OTHER_TENANT)  # another organization drops nothing
+    assert hub_tokens.token("DFXswiss/agent", WRITE, org=TENANT) == first
+    assert len(github.calls) == sent
 
 
 def test_an_unexpected_identity_gives_no_token(hub_tokens: HubTokens, github: GitHub) -> None:
     github.app["id"] = 1
     with pytest.raises(TokenUnavailable) as raised:
-        hub_tokens.token("DFXswiss/agent", WRITE)
+        hub_tokens.token("DFXswiss/agent", WRITE, org=TENANT)
     assert raised.value.code == "identity_mismatch"
     assert not github.mints()
 
 
 def test_drop_forgets_only_the_refused_token(hub_tokens: HubTokens, github: GitHub) -> None:
-    first = hub_tokens.token("DFXswiss/agent", WRITE)
-    hub_tokens.drop("DFXswiss/agent", WRITE, "ghs_" + "y" * 40)
-    assert hub_tokens.token("DFXswiss/agent", WRITE) == first
-    hub_tokens.drop("DFXswiss/agent", WRITE, first)
-    second = hub_tokens.token("DFXswiss/agent", WRITE)
+    first = hub_tokens.token("DFXswiss/agent", WRITE, org=TENANT)
+    hub_tokens.drop("DFXswiss/agent", WRITE, "ghs_" + "y" * 40, org=TENANT)
+    assert hub_tokens.token("DFXswiss/agent", WRITE, org=TENANT) == first
+    hub_tokens.drop("DFXswiss/agent", WRITE, first, org=TENANT)
+    second = hub_tokens.token("DFXswiss/agent", WRITE, org=TENANT)
     assert second != first
     assert len(github.mints()) == 2
 
 
 def test_the_writers_tokens_never_share_a_key_with_the_reader(hub_tokens: HubTokens, made: DfxAppProvider) -> None:
-    hub_tokens.token("DFXswiss/agent", READ)
+    hub_tokens.token("DFXswiss/agent", READ, org=TENANT)
     made.role("reader").client("pulls.read", "DFXswiss/agent", tenant=made.tenant)
     assert {key.role for key in made.kept_keys()} == {"writer", "reader"}
     assert "token" not in repr(hub_tokens)
@@ -141,19 +152,26 @@ def test_install_reads_nothing_and_takes_the_processs_provider_at_each_call(
     installed = tokens.install(SimpleNamespace(dfx_app=object(), core_repos_org="org"))
     assert isinstance(installed, HubTokens)
     with pytest.raises(TokenUnavailable) as raised:
-        installed.token("DFXswiss/agent", WRITE)
+        installed.token("DFXswiss/agent", WRITE, org=TENANT)
     assert raised.value.code == "not_configured"
+    assert installed.ready() is False  # cold: the settings are there, the socket has not handed over the key yet
     shared.configure(None, "delivery_unavailable")
+    assert installed.ready() is False
     with pytest.raises(TokenUnavailable) as raised:
-        installed.token("DFXswiss/agent", WRITE)
+        installed.token("DFXswiss/agent", WRITE, org=TENANT)
     assert raised.value.code == "delivery_unavailable"
     assert not github.calls
-    shared.configure(provider(github, key))
+    made = provider(github, key)
+    shared.configure(made)  # the job built the provider: not ready before its first verification
     try:
-        assert installed.token("DFXswiss/agent", WRITE).startswith("ghs_")
+        assert installed.ready() is False
+        assert not github.calls  # readiness is read from memory alone
+        made.verify()  # the same job verifies: ready, with the same `HubTokens` and no restart
+        assert installed.ready() is True
+        assert installed.token("DFXswiss/agent", WRITE, org=TENANT).startswith("ghs_")
     finally:
         shared.configure(None)
 
 
 def test_drop_without_a_provider_does_nothing() -> None:
-    HubTokens(lambda: None).drop("DFXswiss/agent", WRITE, "ghs_" + "x" * 40)
+    HubTokens(lambda: None).drop("DFXswiss/agent", WRITE, "ghs_" + "x" * 40, org=TENANT)
