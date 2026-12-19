@@ -699,6 +699,8 @@ export function LogRow({
   const when = formatClock(startedAt(log), { locale, timeZone: localTimeZone(), now: app.tasks.now() });
   const duration = formatDuration(log.seconds);
   const correct = useRef<HTMLButtonElement>(null);
+  const voidButton = useRef<HTMLButtonElement>(null);
+  const item = useRef<HTMLLIElement>(null);
   const [editing, setEditing] = useState(false);
   const [pending, setPending] = useState(false);
   const [refused, setRefused] = useState<{ readonly reason: string; readonly text: string } | null>(null);
@@ -709,8 +711,10 @@ export function LogRow({
     setRefused(null);
     setPending(true);
     say(t('watching.void.pending', { duration, task }));
+    let accepted = false;
     try {
       await voidWorkLog(app.tasks, row, log.worklog_id);
+      accepted = true;
       say(t('watching.void.accepted', { duration, task }));
       onChanged();
     } catch (failure) {
@@ -720,11 +724,10 @@ export function LogRow({
       say(text);
     } finally {
       setPending(false);
-      // the row stays (a voided log is never removed): its first control, else the list keeps the focus
-      requestAnimationFrame(() => {
-        const item = document.querySelector<HTMLElement>(`[data-worklog="${log.worklog_id}"]`);
-        focusBack(item?.querySelector<HTMLElement>('button') ?? item ?? null);
-      });
+      // the row stays (a voided log is never removed) but loses its controls: the row itself takes the focus; after a
+      // refusal the "Void" button keeps it
+      if (accepted) item.current?.focus();
+      else focusBack(voidButton.current, item.current);
     }
   };
   const noteText =
@@ -739,6 +742,7 @@ export function LogRow({
         : note;
   return (
     <li
+      ref={item}
       className="flex min-w-0 flex-col gap-1 rounded border border-theme-border px-2 py-1"
       tabIndex={-1}
       data-testid="task.time.log.item"
@@ -785,6 +789,7 @@ export function LogRow({
             {t('watching.log.correct')}
           </button>
           <button
+            ref={voidButton}
             type="button"
             className={BUTTON}
             aria-label={t('watching.void.label', { duration, when })}
@@ -805,6 +810,8 @@ export function LogRow({
             say(text);
             setEditing(false);
             onChanged();
+            // the corrected log stays, replaced and without controls: its row takes the focus, never the body
+            item.current?.focus();
           }}
           onCancel={() => {
             setEditing(false);
@@ -819,7 +826,7 @@ export function LogRow({
           reason={refused.reason}
           onDismiss={() => {
             setRefused(null);
-            correct.current?.focus();
+            (voidButton.current ?? item.current)?.focus();
           }}
           testId="task.time.log.refused"
         />

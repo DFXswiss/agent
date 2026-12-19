@@ -82,12 +82,22 @@ describe('the watchers of the task', () => {
     await act(async () => answer.resolve(null));
     await waitFor(() => expect(screen.getByTestId('task.watchers.toggle')).toHaveAttribute('aria-pressed', 'false'));
     await waitFor(() => expect(screen.getByTestId('task.watchers.count')).toHaveTextContent('Nobody watches'));
+    // the reader is stale and read again (through the client's throttle): meanwhile the button keeps its place, the
+    // hub's answer and the focus, marked pending; the reader's answer ends the mark
+    expect(t.store.getState().readers.stale[TASK]).toBe(true);
     expect(screen.getByTestId('task.watchers.toggle')).toHaveFocus();
+    expect(screen.getByTestId('task.watchers.pending')).toBeInTheDocument();
+    const answerReader = () => act(() => putReaders(t.store, [{ task_id: TASK, watching }]));
+    answerReader();
+    expect(screen.queryByTestId('task.watchers.pending')).toBeNull();
     // watch again and stop again: the same sentence is said a second time
     fireEvent.click(screen.getByTestId('task.watchers.toggle'));
     await waitFor(() => expect(screen.getByTestId('task.watchers.toggle')).toHaveAttribute('aria-pressed', 'true'));
+    answerReader();
     fireEvent.click(screen.getByTestId('task.watchers.toggle'));
     await waitFor(() => expect(screen.getByTestId('task.watchers.toggle')).toHaveAttribute('aria-pressed', 'false'));
+    answerReader();
+    expect(screen.getByTestId('task.watchers.toggle')).toHaveFocus();
     said.stop();
     const stopped = said.texts.filter((text) => text === 'You no longer watch #9 Fix the login.');
     expect(stopped).toHaveLength(2);
@@ -204,7 +214,7 @@ describe('the time of the task', () => {
     fail = false;
     fireEvent.click(screen.getByTestId('task.time.log.form.save'));
     await waitFor(() => expect(screen.getByTestId('task.time.log.open')).toHaveFocus());
-    const sent = t.client.of(`POST /v1/tasks/${TASK}/worklogs`).map((call) => (call.body as { worklog_id: string }));
+    const sent = t.client.of(`POST /v1/tasks/${TASK}/worklogs`).map((call) => call.body as { worklog_id: string });
     expect(sent).toHaveLength(2);
     expect(sent[1]!.worklog_id).toBe(sent[0]!.worklog_id);
     expect(sent[0]).toMatchObject({ seconds: 5400, adjust: 'auto' });
@@ -232,7 +242,10 @@ describe('the time of the task', () => {
     }));
     t.client.on(`POST /v1/tasks/${TASK}/worklogs/${ME_LOG}/void`, () => {
       voided = true;
-      return { worklog: log(ME_LOG, t.me.id, { voided_at: '2026-12-14T11:00:00.000Z', voided_by: t.me.id }), time: { ...time, spent: 0 } };
+      return {
+        worklog: log(ME_LOG, t.me.id, { voided_at: '2026-12-14T11:00:00.000Z', voided_by: t.me.id }),
+        time: { ...time, spent: 0 },
+      };
     });
     mountWork(t, <TimeSection row={row} writer directory={EMPTY_DIRECTORY} />);
     fireEvent.click(await screen.findByTestId('task.time.log.void'));
@@ -250,7 +263,12 @@ describe('the notification preferences', () => {
     const t = await workWorld();
     setProfile(t.store, {
       ...t.store.getState().me.profile,
-      settings: { model_access: 'auto', model_id: null, locale: 'en', work_notifications: { assigned: true, mentioned: true, status: true, changed: true, due: true, sprint: true } },
+      settings: {
+        model_access: 'auto',
+        model_id: null,
+        locale: 'en',
+        work_notifications: { assigned: true, mentioned: true, status: true, changed: true, due: true, sprint: true },
+      },
     });
     t.client.on('PUT /v1/me/settings', (body) => ({
       model_access: 'auto',
@@ -266,7 +284,9 @@ describe('the notification preferences', () => {
     fireEvent.click(mentioned);
     await waitFor(() => expect(mentioned).toHaveAttribute('aria-checked', 'false'));
     expect(t.client.of('PUT /v1/me/settings')[0]!.body).toMatchObject({ work_notifications: { mentioned: false } });
-    expect(Object.keys((t.client.of('PUT /v1/me/settings')[0]!.body as { work_notifications: object }).work_notifications)).toEqual(['mentioned']);
+    expect(
+      Object.keys((t.client.of('PUT /v1/me/settings')[0]!.body as { work_notifications: object }).work_notifications),
+    ).toEqual(['mentioned']);
     expect(mentioned).toHaveFocus();
   });
 

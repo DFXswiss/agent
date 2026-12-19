@@ -73,16 +73,23 @@ export function WatchersSection({ row, writer, directory }: DetailSectionProps) 
   const [refused, setRefused] = useState<{ readonly reason: string; readonly text: string } | null>(null);
   const [said, say] = useSaid();
   const button = useRef<HTMLButtonElement>(null);
-  const watching = reader.status === 'ready' ? reader.reader.watching : undefined;
+  // the hub's answer to the person's own last change: shown while the reader is read again after it, so the button
+  // keeps its place and the focus (a stale reader is loading, never the value read before)
+  const [answered, setAnswered] = useState<boolean | undefined>(undefined);
+  const fresh = reader.status === 'ready' ? reader.reader.watching : undefined;
+  const watching = fresh ?? answered;
+  const reading = fresh === undefined && answered !== undefined;
+  const busy = pending || reading;
 
   const toggle = async () => {
-    if (pending || watching === undefined) return;
+    if (busy || watching === undefined) return;
     const on = !watching;
     setRefused(null);
     setPending(true);
     say(t('watching.pending'));
     try {
       await setWatching(app.tasks, row.task_id, on);
+      setAnswered(on);
       // the button shows the hub's answer: the reader is read again
       staleReaders(app.store, [row.task_id]);
       setRound((was) => was + 1);
@@ -106,7 +113,7 @@ export function WatchersSection({ row, writer, directory }: DetailSectionProps) 
               ref={button}
               type="button"
               aria-pressed={watching}
-              aria-disabled={pending || undefined}
+              aria-disabled={busy || undefined}
               className="inline-flex min-h-11 items-center rounded-lg border border-theme-border px-4 text-sm font-medium text-theme-text hover:bg-theme-surface-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-theme-focus md:min-h-8"
               onClick={() => void toggle()}
               data-testid="task.watchers.toggle"
@@ -114,7 +121,7 @@ export function WatchersSection({ row, writer, directory }: DetailSectionProps) 
             >
               {t(watching ? 'watching.unwatch' : 'watching.watch')}
             </button>
-            {pending && <PendingMark testId="task.watchers.pending" />}
+            {busy && <PendingMark testId="task.watchers.pending" />}
           </span>
         )}
         <WatcherSummary read={read} again={again} row={row} directory={directory} />
