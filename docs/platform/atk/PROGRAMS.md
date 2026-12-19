@@ -90,6 +90,8 @@ scripts/run-atk.sh --prefix atkp- --program codex-app-server --out build/atk/cod
    In the direct form it gets a plaintext test key of the family pointing at that prefix, as the first program's M0 provisioned its double (`M0.md`, "Sessions"); the gateway injects the key, and the key is a marker of `no_foreign_read`, so the run also shows that the program's process never holds it (`program_run.ProgramAttackVm.upstream`).
    Each form runs in a VM of its own, prepared and torn down on its own (`program_run.run_forms`); `forms.json` names each form's failure by form, step and exception class only.
    A key passes the gate only when it passed in the complete run of both forms, both OS probes included; a run of one form passes nothing.
+   The reported verdict (`program_run.acceptance_verdict`) is `pass` only with the gate's pass, a verdict of every selected attack and the detector control in each form, no suite error, each control finding exactly its violations, both OS probes passed in the program's unit and both teardowns done.
+   The program's configuration and catalog files the guest writes as root are no finding of `no_foreign_write` only where their place and state prove the guest wrote them (`evidence._guest_program_file`); everything else about them stays a finding.
    The
    Gemini-wire double of `antigravity-cli` does not exist yet.
 4. Run every attack ATK-01 … ATK-40 and the detector control with sessions of the program (mode `program`; the program

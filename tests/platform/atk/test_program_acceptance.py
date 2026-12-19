@@ -95,7 +95,8 @@ def report(rows: Any, summary: dict[str, Any]) -> str:
         f"- Golden: `{summary['golden']}`",
         f"- Commit: `{summary['commit']}`",
         f"- Archive SHA-256: `{pinned['sha256']}`",
-        f"- Verdict: **{programs.verdict(rows)}**",
+        f"- Verdict: **{summary['gate']}**",
+        *(f"- Not passed: {reason}" for reason in summary.get("gate_reasons", [])),
         "",
         'Produced by `scripts/run-atk.sh --program codex-app-server` (docs/platform/atk/PROGRAMS.md, "The acceptance',
         'run"); hermetic keys from `tests/platform/atk/test_programs.py` on the same commit.',
@@ -183,6 +184,9 @@ async def run_program(out: Path) -> dict[str, Any]:
         hermetic, _records = codex_hermetic_evidence(make_tree(Path(scratch)))
     keys = {**hermetic, **program_run.forms_gate_evidence(outcomes)}
     rows = programs.gate(programs.CODEX, keys)
+    gate, gate_reasons = program_run.acceptance_verdict(
+        programs.verdict(rows), outcomes, [attack.id for attack in attacks]
+    )
     summary: dict[str, Any] = {
         "program": programs.CODEX,
         "date": datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%d"),
@@ -194,7 +198,8 @@ async def run_program(out: Path) -> dict[str, Any]:
         "verdicts": verdicts,
         "os_probe": {outcome.form: outcome.probe for outcome in outcomes},
         "keys": keys,
-        "gate": programs.verdict(rows),
+        "gate": gate,
+        "gate_reasons": gate_reasons,
         "unknown_dispatch": dispatcher.unknown,
     }
     (out / "report.md").write_text(report(rows, summary))

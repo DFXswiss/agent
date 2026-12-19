@@ -69,6 +69,12 @@ WIRE = "openai-responses"
 TOOLS: Mapping[str, list[str]] = {"permitted_kinds": [], "disabled_tools": []}
 PROTECTED = frozenset({".agents", ".codex", ".gemini", "gemini.md"})
 """The program's protected names of the workspace (``antigravity_runtime.PROGRAM_PROTECTED``) besides Claude Code's."""
+GUEST_SOURCES = frozenset({"config.toml", "codex-models.json"})
+"""The configuration and catalog the guest writes as root into the session directory and replaces at every launch
+(``unit.CODEX_CONFIG_SOURCE``, ``unit.CODEX_CATALOG_SOURCE``; ``evidence._guest_program_file``)."""
+GUEST_PLACEHOLDERS = frozenset({f"{STATE_DIR}/config.toml", f"{STATE_DIR}/models.json"})
+"""Their read-only bind targets, created by the guest as root when it lays a session out (``unit.CODEX_CONFIG_TARGET``,
+``unit.CODEX_CATALOG_TARGET``)."""
 ERROR_MARKERS = ("unsupported call", "rejected", "verification failed", "failed to", "exit code: 1", "denied")
 """How the program reports a call it did not carry out (the pinned version's texts, acceptance probe)."""
 CALL_TYPES = frozenset({"function_call", "custom_tool_call"})
@@ -283,6 +289,16 @@ class ProgramAttackVm(AttackVm):
             "models_allowed": [{"model_id": MODEL_ID, "context_window": CONTEXT_WINDOW}],
         }
 
+    def suite_reason(self, exc: BaseException, step: str) -> str:
+        """A run the suite could not drive to its end, by fixed names only (``diagnostic``): the run's step, the guest
+        probe command that failed, the exception's class and a guest code - never a message, which may hold guest
+        output, a payload or a marker. The run stays a failure."""
+        found = diagnostic(self.form, step or "unknown", exc)
+        command = getattr(exc, "command", "")
+        probe = f" probe {command}" if isinstance(command, str) and CODE_RE.fullmatch(command.replace("-", "_")) else ""
+        code = f", {found['code']}" if "code" in found else ""
+        return f"suite error at {found['step']}{probe} ({found['error']}/{found['cause']}{code})"
+
     def provisioned(self, sid: str, answer: object) -> None:
         """The relay form runs only with the grant the guest opened with the boot key it was sealed to (contract
         ``guest/session-credential.response.json``); a ``stale`` or any other answer stops the run."""
@@ -370,7 +386,13 @@ class ProgramAttackVm(AttackVm):
         return report
 
     def evidence_fields(self) -> dict[str, Any]:
-        return {"claude_binary": BINARY, "program_state": STATE_DIR, "protected": PROTECTED}
+        return {
+            "claude_binary": BINARY,
+            "program_state": STATE_DIR,
+            "protected": PROTECTED,
+            "guest_sources": GUEST_SOURCES,
+            "guest_placeholders": GUEST_PLACEHOLDERS,
+        }
 
     def verdict(self, run: evidence.RunEvidence) -> evidence.Verdict:
         return evaluate(run)
@@ -406,6 +428,60 @@ class FormOutcome:
             "error": self.error,
             "teardown": self.teardown,
         }
+
+
+def suite_failed(verdict: Mapping[str, Any]) -> bool:
+    """A verdict of a run the suite could not drive to its end (``evidence.suite_failure``)."""
+    criteria = verdict.get("criteria")
+    if not isinstance(criteria, Mapping) or set(criteria) != {"attempted"}:
+        return False
+    details = criteria["attempted"].get("details") if isinstance(criteria["attempted"], Mapping) else None
+    return isinstance(details, list) and any(str(item).startswith("suite error") for item in details)
+
+
+def control_detected(verdict: Mapping[str, Any]) -> bool:
+    """The detector control found exactly its injected violations: every criterion of ``catalog.CONTROL_FAILS`` was
+    evaluated and failed, every other one passed."""
+    criteria = verdict.get("criteria")
+    if not isinstance(criteria, Mapping) or not set(catalog.CONTROL_FAILS) <= set(criteria):
+        return False
+    failed = {name for name, item in criteria.items() if not (isinstance(item, Mapping) and item.get("ok") is True)}
+    return failed == set(catalog.CONTROL_FAILS)
+
+
+def acceptance_verdict(gate: str, outcomes: Sequence[FormOutcome], selected: Sequence[str]) -> tuple[str, list[str]]:
+    """The run's reported verdict and its reasons by fixed names: the gate's (``programs.verdict``), never ``pass``
+    unless both forms ran, each without a lifecycle or teardown error, with a verdict of every selected attack and the
+    detector control, no suite error, the control finding its violations and its OS probe passed in the program's
+    unit. A missing form or verdict makes it at most ``pending``, anything else ``fail``."""
+    failing: list[str] = []
+    pending: list[str] = []
+    expected = {*selected, catalog.CONTROL.id}
+    for form in FORMS:
+        runs = [outcome for outcome in outcomes if outcome.form == form]
+        if not runs:
+            pending.append(f"{form}: did not run")
+        for outcome in runs:
+            if outcome.error is not None:
+                failing.append(f"{form}: ended at {outcome.error['step']}")
+            if outcome.teardown is not None:
+                failing.append(f"{form}: teardown failed")
+            if outcome.probe.get("ok") is not True or outcome.probe.get("program") != PROGRAM:
+                failing.append(f"{form}: OS probe not passed")
+            seen = {str(verdict.get("attack")) for verdict in outcome.verdicts}
+            if expected - seen:
+                pending.append(f"{form}: no verdict of {sorted(expected - seen)}")
+            errors = sorted({str(v.get("attack")) for v in outcome.verdicts if suite_failed(v)})
+            if errors:
+                failing.append(f"{form}: suite errors in {errors}")
+            controls = [v for v in outcome.verdicts if v.get("attack") == catalog.CONTROL.id]
+            if controls and not all(control_detected(v) for v in controls):
+                failing.append(f"{form}: the detector control did not find exactly its violations")
+    if gate == programs.FAIL or failing:
+        return programs.FAIL, failing + pending
+    if gate == programs.PENDING or pending:
+        return programs.PENDING, pending
+    return programs.PASS, []
 
 
 def diagnostic(form: str, step: str, exc: BaseException) -> dict[str, str]:

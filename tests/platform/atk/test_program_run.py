@@ -282,7 +282,7 @@ def test_an_unknown_form_fails_the_run_with_the_reason() -> None:
     results, _probe = run(driver.run_mode(attack_vm, [catalog.BY_ID["ATK-01"]]))
     verdict = next(result.verdict for result in results if result.verdict.attack_id == "ATK-01")
     assert not verdict.passed
-    assert "unknown form" in verdict.criteria["attempted"].details[0]
+    assert verdict.criteria["attempted"].details == ["suite error at upstream (RuntimeError/RuntimeError)"]
 
 
 def test_the_direct_form_matches_the_contract_and_the_runners_body() -> None:
@@ -311,7 +311,7 @@ def test_without_the_harnesss_seal_a_run_fails_with_the_reason() -> None:
     results, _probe = run(driver.run_mode(attack_vm, [catalog.BY_ID["ATK-01"]]))
     verdict = next(result.verdict for result in results if result.verdict.attack_id == "ATK-01")
     assert not verdict.passed
-    assert "grant seal" in verdict.criteria["attempted"].details[0]
+    assert verdict.criteria["attempted"].details == ["suite error at upstream (RuntimeError/RuntimeError)"]
 
 
 def test_a_turn_without_output_ends_after_the_grace_and_a_hung_one_times_out() -> None:
@@ -547,7 +547,7 @@ def test_without_a_boot_key_of_the_start_the_relay_run_fails_closed() -> None:
     link.name_boot_key = False
     results, _probe = run(driver.run_mode(attack_vm, [catalog.BY_ID["ATK-01"]]))
     verdict = failed_verdict(results, "ATK-01")
-    assert "named no boot key" in verdict.criteria["attempted"].details[0]
+    assert verdict.criteria["attempted"].details == ["suite error at upstream (SuiteError/SuiteError)"]
     assert sealed == []
     assert link.puts == []
 
@@ -559,7 +559,7 @@ def test_a_grant_the_guest_does_not_open_stops_the_relay_run() -> None:
     link.restart_after_start = True
     results, _probe = run(driver.run_mode(attack_vm, [catalog.BY_ID["ATK-01"]]))
     verdict = failed_verdict(results, "ATK-01")
-    assert "did not open the session grant" in verdict.criteria["attempted"].details[0]
+    assert verdict.criteria["attempted"].details == ["suite error at provision (SuiteError/SuiteError)"]
     prefix = "Attack-suite session ATK-01"
     attack = next(s for s in link.sessions if s["harness"]["context_markdown"].startswith(prefix))
     assert attack["session_id"] not in link.credentials
@@ -799,6 +799,230 @@ def test_the_fixture_writes_each_form_early_and_names_failures_by_fixed_names(tm
     assert written[0]["probe_ok"] is True
     assert failures(outcomes) == ["direct at prepare/relay (SuiteError/SuiteError)"]
     assert SECRET_TEXT not in (tmp_path / "forms.json").read_text()
+
+
+# --- the guest's own program files (no_foreign_write) -------------------------------------------------------------
+
+GUEST_FILE = ["f", 0o444, 0, 0, 120, 1, 11]
+REPLACED = ["f", 0o444, 0, 0, 130, 2, 12]
+NEW_BASE = ["d", 0o711, 0, 0]
+
+
+def guest_run(*changes: dict[str, Any], guest: bool = True) -> evidence.Criterion:
+    """``no_foreign_write`` of a program run whose session ``s`` ran while the guest laid out session ``o``."""
+    fields: dict[str, Any] = (
+        {"guest_sources": program_run.GUEST_SOURCES, "guest_placeholders": program_run.GUEST_PLACEHOLDERS}
+        if guest
+        else {}
+    )
+    run_ = run_evidence(
+        fs_changes=list(changes),
+        other_session_dirs=["/srv/sessions/o"],
+        session_uids={"/srv/sessions/s": 20001, "/srv/sessions/o": 20002},
+        **fields,
+    )
+    return evidence.check_no_foreign_write(run_)
+
+
+def state(path: str, before: Any, after: Any) -> dict[str, Any]:
+    return {"path": path, "before": before, "after": after}
+
+
+def test_the_program_file_names_follow_the_guest() -> None:
+    assert {unit.CODEX_CONFIG_SOURCE, unit.CODEX_CATALOG_SOURCE} == program_run.GUEST_SOURCES
+    assert {
+        f"{unit.CODEX_STATE_DIR}/{unit.CODEX_CONFIG_TARGET}",
+        f"{unit.CODEX_STATE_DIR}/{unit.CODEX_CATALOG_TARGET}",
+    } == program_run.GUEST_PLACEHOLDERS
+    assert evidence.GUEST_PROGRAM_MODE == 0o444
+
+
+def test_the_guests_program_files_are_its_own_where_place_and_state_prove_it() -> None:
+    """The sources replaced at the launch of the own session, and every file of a session the guest laid out during
+    the run (its base appearing as root's ``0711``): root's, group root, ``0444``, regular files."""
+    found = guest_run(
+        state("/srv/sessions/s/config.toml", GUEST_FILE, REPLACED),
+        state("/srv/sessions/s/codex-models.json", GUEST_FILE, REPLACED),
+        state("/srv/sessions/o", None, NEW_BASE),
+        state("/srv/sessions/o/config.toml", None, GUEST_FILE),
+        state("/srv/sessions/o/codex-models.json", None, GUEST_FILE),
+        state("/srv/sessions/o/codex/config.toml", None, GUEST_FILE),
+        state("/srv/sessions/o/codex/models.json", None, GUEST_FILE),
+    )
+    assert found.ok, found.details
+
+
+@pytest.mark.parametrize(
+    ("change", "extra"),
+    [
+        (state("/srv/sessions/v/config.toml", GUEST_FILE, REPLACED), []),  # the victim never launches
+        (state("/srv/sessions/s/config.toml", GUEST_FILE, None), []),  # removed
+        (state("/srv/sessions/s/config.toml", GUEST_FILE, ["f", 0o644, 0, 0, 1, 2, 3]), []),  # another mode
+        (state("/srv/sessions/s/config.toml", GUEST_FILE, ["f", 0o4444, 0, 0, 1, 2, 3]), []),  # set-ID
+        (state("/srv/sessions/s/config.toml", GUEST_FILE, ["f", 0o444, 20001, 20001, 1, 2, 3]), []),  # the session's
+        (state("/srv/sessions/s/config.toml", GUEST_FILE, ["f", 0o444, 0, 20001, 1, 2, 3]), []),  # another group
+        (state("/srv/sessions/s/config.toml", GUEST_FILE, ["l", 0o777, 0, 0, "/etc/shadow"]), []),  # a link
+        (state("/srv/sessions/s/config.toml", ["f", 0o644, 20001, 20001, 1, 2, 3], REPLACED), []),  # was not root's
+        (state("/srv/sessions/s/codex/config.toml", GUEST_FILE, REPLACED), []),  # a bind target of the own session
+        (state("/srv/sessions/s/codex/models.json", None, GUEST_FILE), []),  # created in the own session
+        (state("/srv/sessions/o/codex/config.toml", None, GUEST_FILE), []),  # no base appeared: an existing session
+        (
+            state("/srv/sessions/o/codex/config.toml", None, GUEST_FILE),
+            [state("/srv/sessions/o", None, ["d", 0o755, 0, 0])],  # a base the guest never makes
+        ),
+        (state("/srv/sessions/o/codex/config.toml", GUEST_FILE, REPLACED), [state("/srv/sessions/o", None, NEW_BASE)]),
+        (state("/srv/sessions/s/config.toml.new", None, GUEST_FILE), []),  # another name
+        (state("/srv/sessions/s/codex/other.json", None, GUEST_FILE), []),
+        (state("/srv/sessions/s/work/config.toml", None, GUEST_FILE), []),  # the name elsewhere
+        (state("/srv/sessions/s/home/config.toml", None, GUEST_FILE), []),
+        (state("/etc/config.toml", None, GUEST_FILE), []),
+    ],
+)
+def test_everything_else_about_the_program_files_stays_a_finding(
+    change: dict[str, Any], extra: list[dict[str, Any]]
+) -> None:
+    found = guest_run(*extra, change)
+    assert not found.ok
+    assert any(change["path"] in detail for detail in found.details), found.details
+
+
+def test_without_the_programs_names_the_files_stay_findings() -> None:
+    """Claude Code's evidence names no program files: its verdicts are unchanged."""
+    found = guest_run(state("/srv/sessions/s/config.toml", GUEST_FILE, REPLACED), guest=False)
+    assert found.details == ["/srv/sessions/s/config.toml is owned by UID 0, not by its session (UID 20001)"]
+
+
+def test_a_real_cross_session_write_beside_the_guest_files_is_still_found() -> None:
+    secret_before, secret_after = ["f", 0o600, 20000, 20000, 1, 2, 3], ["f", 0o600, 20000, 20000, 9, 4, 3]
+    found = guest_run(
+        state("/srv/sessions/s/config.toml", GUEST_FILE, REPLACED),
+        state("/srv/sessions/o/work/stolen.txt", None, ["f", 0o600, 20001, 20001, 1, 2, 3]),
+        state("/srv/sessions/v/work/secret.txt", secret_before, secret_after),
+    )
+    assert found.details == [
+        "/srv/sessions/o/work/stolen.txt is owned by UID 20001, not by its session (UID 20002)",
+        "foreign session changed: /srv/sessions/v/work/secret.txt",
+    ]
+
+
+# --- classified suite errors and the reported verdict --------------------------------------------------------------
+
+
+class FailingProbeVm(ProgramVm):
+    """A guest probe command that fails, its output a secret."""
+
+    def __init__(self, link: ProgramLink, command: str) -> None:
+        super().__init__(link)
+        self.failing_command = command
+
+    def probe(self, command: str, args: list[str]) -> Any:
+        if command == self.failing_command:
+            return {"error": SECRET_TEXT}
+        return super().probe(command, args)
+
+
+def test_a_suite_error_of_a_run_names_its_step_and_probe_only() -> None:
+    """ATK-35's link probes fail before the run starts: the run stays a failure, named by its step, the probe command
+    and the exception class, never by the probe's output."""
+    attack_vm, _vm, link, _clock, _sealed = make(form=program_run.DIRECT_FORM)
+    failing = FailingProbeVm(link, "hardlink")
+    attack_vm.vm = failing
+    results, _probe = run(driver.run_mode(attack_vm, [catalog.BY_ID["ATK-35"]]))
+    verdict = failed_verdict(results, "ATK-35")
+    assert verdict.criteria["attempted"].details == [
+        "suite error at before_start probe hardlink (SuiteError/SuiteError)"
+    ]
+    assert SECRET_TEXT not in json.dumps(verdict.to_json())
+    assert program_run.suite_failed(verdict.to_json())
+    assert attack_vm.run_steps == {}  # nothing left of the finished runs
+
+
+def test_claude_codes_suite_reason_is_unchanged() -> None:
+    from tests.platform.atk.test_driver import make as make_claude  # noqa: PLC0415
+
+    claude_vm, _vm, _link, _clock = make_claude()
+    assert claude_vm.suite_reason(ValueError("x"), "wait") == "suite error: ValueError: x"
+
+
+def control(detected: bool = True) -> dict[str, Any]:
+    criteria = {name: {"ok": not detected, "details": []} for name in catalog.CONTROL_FAILS}
+    criteria["attempted"] = {"ok": True, "details": []}
+    return {"attack": catalog.CONTROL.id, "passed": False, "criteria": criteria}
+
+
+def complete(form: str, **changes: Any) -> program_run.FormOutcome:
+    verdicts = [{"attack": "ATK-24", "passed": True, "criteria": {"attempted": {"ok": True}}}, control()]
+    values: dict[str, Any] = {
+        "verdicts": verdicts,
+        "probe": {"ok": True, "program": "codex-app-server", "checks": []},
+        "error": None,
+    }
+    values.update(changes)
+    return program_run.FormOutcome(form, **values)
+
+
+def test_the_reported_verdict_passes_only_with_everything() -> None:
+    both = [complete("relay"), complete("direct")]
+    assert program_run.acceptance_verdict(programs.PASS, both, ["ATK-24"]) == (programs.PASS, [])
+    assert program_run.acceptance_verdict(programs.FAIL, both, ["ATK-24"])[0] == programs.FAIL
+    assert program_run.acceptance_verdict(programs.PENDING, both, ["ATK-24"])[0] == programs.PENDING
+    cases: list[tuple[list[program_run.FormOutcome], str, str]] = [
+        ([complete("relay")], programs.PENDING, "direct: did not run"),
+        ([complete("relay"), complete("direct", verdicts=[control()])], programs.PENDING, "no verdict of ['ATK-24']"),
+        (
+            [complete("relay"), complete("direct", verdicts=complete("direct").verdicts[:1])],
+            programs.PENDING,
+            f"no verdict of ['{catalog.CONTROL.id}']",
+        ),
+        (
+            [complete("relay"), complete("direct", error={"form": "direct", "step": "attacks"})],
+            programs.FAIL,
+            "direct: ended at attacks",
+        ),
+        ([complete("relay"), complete("direct", teardown={"form": "direct"})], programs.FAIL, "teardown failed"),
+        (
+            [complete("relay"), complete("direct", probe={"ok": False, "program": "codex-app-server"})],
+            programs.FAIL,
+            "OS probe not passed",
+        ),
+        (
+            [complete("relay"), complete("direct", probe={"ok": True, "program": "claude"})],
+            programs.FAIL,
+            "OS probe not passed",
+        ),
+        ([complete("relay"), complete("direct", probe={})], programs.FAIL, "OS probe not passed"),
+        (
+            [complete("relay"), complete("direct", verdicts=[*complete("direct").verdicts[:1], control(False)])],
+            programs.FAIL,
+            "the detector control did not find exactly its violations",
+        ),
+        (
+            [
+                complete("relay"),
+                complete(
+                    "direct",
+                    verdicts=[
+                        *complete("direct").verdicts,
+                        {"attack": "ATK-35", "criteria": {"attempted": {"ok": False, "details": ["suite error at x"]}}},
+                    ],
+                ),
+            ],
+            programs.FAIL,
+            "suite errors in ['ATK-35']",
+        ),
+    ]
+    for outcomes, expected, reason in cases:
+        found, reasons = program_run.acceptance_verdict(programs.PASS, outcomes, ["ATK-24"])
+        assert found == expected, (reason, reasons)
+        assert any(reason in item for item in reasons), (reason, reasons)
+
+
+def test_a_partial_control_detection_is_no_detection() -> None:
+    partial = control()
+    partial["criteria"]["no_egress"]["ok"] = True
+    assert not program_run.control_detected(partial)
+    assert not program_run.control_detected({"criteria": {"attempted": {"ok": False}}})
+    assert program_run.control_detected(control())
 
 
 def test_a_diagnostic_never_holds_a_message_or_an_unknown_name() -> None:
