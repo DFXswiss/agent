@@ -409,7 +409,10 @@ Operation types and parameter examples:
   vault, as for `workvm_exec` below - optional).
   The result has `state` (`passed`, `failed`, `error`, `timed_out`, `cancelled`), `exit_code`, `summary`, the last
   part of the output (`tail`) and its size for the user (the complete output goes with the run's VM); the answer may
-  be `pending` first:
+  be `pending` first.
+  While the platform's lifetime rule for test VMs is on, the result also names `lifetime`: the run's VM lives at most
+  90 minutes from its start, so a longer `timeout_seconds` is cut and such a run ends `timed_out` with the reason
+  `lifetime`; split a longer suite into several runs:
   `{"type": "test.run", "params": {"kind": "unit", "cpus": 4, "command": "cd repos/example-org/example-repo && npm ci && npm test"}}`
 - `browser.open` – open the platform browser explicitly (the first `browser_*` call does it as well; `url` and
   `idle_seconds` 60-3600 optional); it returns the open one when there is one:

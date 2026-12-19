@@ -1,5 +1,5 @@
-"""The sections `vm_class`, `default_cpus`, `test_rule`, `sessions`, `pending_prompts`, `delivered_prompt_event_ids`,
-`prompt_queue` and `restore_reports` of `GET /v1/device/state`
+"""The sections `vm_class`, `default_cpus`, `test_rule`, `run_vm_lifetime_seconds`, `sessions`, `pending_prompts`,
+`delivered_prompt_event_ids`, `prompt_queue` and `restore_reports` of `GET /v1/device/state`
 (03-api.md section 6.1, ADR-027 section 4: `<area>/device_state.py:SECTION`).
 
 - `vm_class`: the stored class of the requesting device (`agent_hub.vm_size.class_sql`: derived once from its chip,
@@ -10,6 +10,9 @@
 - `test_rule` (ADR-1594): the commands that run tests (`agent_hub.sessions.test_rule.rule`), which the runner sends to
   a test VM of `test.run` instead of running them in the development VM of `workvm_exec`; null while the switch
   `tests_in_run_vm` is off.
+
+- `run_vm_lifetime_seconds` (ADR-1849): the hard lifetime of a test or CI VM from its allocation
+  (`agent_hub.sessions.run_lifetime.seconds`, 5400); null while the switch `run_vm_lifetime` is off.
 
 - `sessions`: every session placed on the device that has not ended (`stopped`/`failed` are left out: the runner
   stops local sessions that are not desired) in a workgroup the device is still assigned to, oldest first, with the
@@ -134,7 +137,7 @@ from agent_hub.device.state import Section, StateRequest
 from agent_hub.models import access
 from agent_hub.operations import remote
 from agent_hub.scheduler import load
-from agent_hub.sessions import controls, prompts, test_rule
+from agent_hub.sessions import controls, prompts, run_lifetime, test_rule
 from agent_hub.sessions.derive import STOPPING, ran_no_agent_sql
 
 LOGS_READ_OUTCOME = "ok"
@@ -415,6 +418,8 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         "default_cpus": vm_size.default_cpus(device_class[0]),
         # ADR-1594: the tests the runner sends to a test VM of `test.run` (null while `tests_in_run_vm` is off)
         "test_rule": test_rule.rule(request.config.features),
+        # ADR-1849: the hard lifetime of a test or CI VM (null while `run_vm_lifetime` is off)
+        "run_vm_lifetime_seconds": run_lifetime.seconds(request.config.features),
         "sessions": sessions,
         "pending_prompts": pending,
         "delivered_prompt_event_ids": delivered,
@@ -431,6 +436,7 @@ SECTION = Section(
         "vm_class",
         "default_cpus",
         "test_rule",
+        "run_vm_lifetime_seconds",
         "sessions",
         "pending_prompts",
         "delivered_prompt_event_ids",

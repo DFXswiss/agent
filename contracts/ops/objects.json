@@ -1569,14 +1569,46 @@
             "vm_lost",
             "cancelled",
             "vault_helper",
-            "vault_refused"
+            "vault_refused",
+            "lifetime"
           ]
         },
         {
           "type": "null"
         }
       ],
-      "description": "why a run ended error or cancelled; null otherwise (vault_helper: its VM's job helper places no vault items, an older work image; vault_refused: the hub refused a vault item when the run's turn came - ADR-904 stage S1c; both end the run before its job started, the sentence in tail)"
+      "description": "why a run ended error or cancelled, or timed_out by its VM's lifetime; null otherwise (vault_helper: its VM's job helper places no vault items, an older work image; vault_refused: the hub refused a vault item when the run's turn came - ADR-904 stage S1c; both end the run before its job started, the sentence in tail; lifetime: state timed_out because the hard lifetime of the run's VM left less than the requested time limit, ADR-1849)"
+    },
+    "test_run_lifetime": {
+      "type": "object",
+      "description": "ADR-1849: the hard lifetime of the run's VM, only while the hub names one (the switch run_vm_lifetime) - the bound from the VM's allocation, the deadline on the wall clock, whether the bound ended the run, and whether the VM's deletion is confirmed (deleted) or still repeated by the runner's sweep (pending)",
+      "properties": {
+        "limit_seconds": {
+          "type": "integer",
+          "minimum": 180,
+          "maximum": 5400
+        },
+        "deadline_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "reached": {
+          "type": "boolean"
+        },
+        "cleanup": {
+          "type": "string",
+          "enum": [
+            "deleted",
+            "pending"
+          ]
+        }
+      },
+      "required": [
+        "limit_seconds",
+        "deadline_at",
+        "reached",
+        "cleanup"
+      ],
+      "additionalProperties": false
     },
     "test_run_summary": {
       "anyOf": [
@@ -1767,6 +1799,9 @@
         },
         "resources": {
           "$ref": "#/$defs/workvm_resources"
+        },
+        "lifetime": {
+          "$ref": "#/$defs/test_run_lifetime"
         }
       },
       "required": [
