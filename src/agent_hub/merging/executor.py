@@ -251,7 +251,7 @@ def _running(connection: Connection, row: tuple[Any, ...], now: datetime) -> tup
 def _claim(pool: Pool, now: datetime, org: UUID, repo: str, base: str) -> tuple[Any, ...] | None:
     """Claim the oldest queued request of one base of an organization (module docstring), None when none may run. A
     request that waits in the merge queue is only looked at: it stays `queued`, and only its `looked_at` moves - a bump
-    column of its row history, so waiting adds no version (migration `20261219035921_merge_request_enqueued`)."""
+    column of its row history, so waiting adds no version (migration `20261219082641_merge_request_enqueued`)."""
     with pool.connection() as connection, connection.transaction():
         if not _lock_base(connection, org, repo, base):
             return None

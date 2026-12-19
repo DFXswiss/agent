@@ -145,19 +145,21 @@ A webhook missed in step 2 is refused (`401 signature_invalid`, counted per reas
 
 ### 2.2 The merge executor's writer (ADR-1660 section 7)
 
-The merge executor merges with the one existing GitHub App of DFX Agent (`dfx-agent`, App 6080269; the owner's decision of 2026-12-19, superseding a separate merge App of ADR-1316 D-1), through the hub's shared credential provider of task #2218: a short-lived token per repository of the mandate and per operation (`READ`, `WRITE` of `merging.github_writer`), never installation-wide.
+The merge executor merges with the one existing GitHub App of DFX Agent (`dfx-agent`, App 6080269; the owner's decision of 2026-12-19, superseding a separate merge App of ADR-1316 D-1), through the hub's shared credential provider (`merging.policy.TokenSource`).
+It asks for a short-lived token per repository of the mandate and per operation (`READ`, `WRITE` of `merging.github_writer`), never installation-wide.
 There is no App, installation, key or variable of its own for merging; no App is created and no key is copied for it.
 Without the shared provider the executor's writer stays fail-closed: it claims nothing, and every merge request waits (the assessor, ADR-1688, is put in place by the switch alone).
 
-1. **The shared provider** (task #2218): in place at the hub's start (`context.github_tokens`, `merging.policy.TokenSource`), bound to the verified identity of App 6080269 and its DFXswiss installation, refusing every scope but the asked repository and permissions.
+1. **The shared provider**: a `merging.policy.TokenSource` set as `context.github_tokens` in every hub process before `agent_hub.app._merging_started` runs; it must give only tokens of App 6080269's DFXswiss installation for exactly the asked repository and permissions.
+   Without it (`merging.jobs.tokens_of` is None) the writer stays `Unconfigured` and the executor claims nothing.
 2. **GitHub's side** stays as it is: no ruleset, branch protection, role or installation is changed by this runbook.
-5. **The switches**: `merge_requests` and `merge_executor` on for the environment in `src/agent_hub/features.json` (a reviewed change), then a release.
+3. **The switches**: `merge_requests` and `merge_executor` on for the environment in `src/agent_hub/features.json` (a reviewed change), then a release.
    The executor still refuses every request with `merge_criteria` until the switch `merge_criteria_hub` is on for the environment in the same way and the hub keeps the request's workgroup's own merge criteria, separate duties and protected branches (ADR-1316 D-7; they live in device-held settings, and the hub's own conditions never stand for them).
-6. Restart the hub; the log line `merging.execute wired the shared provider` says the executor runs with it.
-7. **The merge managers**: an admin of the organization appoints at least one merge manager (`POST /v1/orgs/{org}/merge-managers` `{person_id}`, ADR-1660 as amended on 2026-12-18); only a live merge manager sets grants (`merge-grants`) and freezes, everyone else is refused with `not_merge_manager`.
+4. Restart the hub; the log line `merging.execute wired the shared provider` says the executor runs with it.
+5. **The merge managers**: an admin of the organization appoints at least one merge manager (`POST /v1/orgs/{org}/merge-managers` `{person_id}`, ADR-1660 as amended on 2026-12-18); only a live merge manager sets grants (`merge-grants`) and freezes, everyone else is refused with `not_merge_manager`.
 
-Emergency stop: a merge manager (step 7) sends `PUT /v1/orgs/{org}/merge-freeze {"frozen": true}` at once; the workgroup's auto-merge switch stops the hub's own paths.
-Taking the shared provider away (task #2218) stops every write within the life of the last token it gave.
+Emergency stop: a merge manager (step 5) sends `PUT /v1/orgs/{org}/merge-freeze {"frozen": true}` at once; the workgroup's auto-merge switch stops the hub's own paths.
+Taking the shared provider away stops every write within the life of the last token it gave.
 
 ## 3. Database and start
 
