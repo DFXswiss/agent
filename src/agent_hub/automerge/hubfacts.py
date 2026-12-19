@@ -920,12 +920,6 @@ def kept_many(
     return found
 
 
-def kept(connection: Connection, key: tuple[str, int, str], now: datetime) -> Kept | None:
-    """The kept facts of the link's core pull request (`kept_many` of one link; the newest involvement row of the link
-    with a task link, as `reads.rows` maps it); None when they are not `fresh`."""
-    return kept_many(connection, [key], now).get(key)
-
-
 def named_checks(names: tuple[str, ...], found: Kept) -> str:
     """The state of the checks a link names (`rules.checks.named_state`) over the check runs and statuses of the head
     and the merge commit as `hub.core_check` keeps them: a status's state is its conclusion, `pending` while it is;
