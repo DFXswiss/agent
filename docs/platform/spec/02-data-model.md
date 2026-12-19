@@ -1006,6 +1006,42 @@ overwritten value (§2.10).
 The backup exports `board`, its columns and `sprint` before `task` (a task's sprint refers to a sprint, a sprint to its
 board).
 
+#### 2.4.12 The projections of the reports (WM-12, ADR-906 §7)
+
+Migration `20261219174310_reports` (`-- requires: 20261216091619_sprints`).
+IDs, codes, numbers and times only, no foreign key: every row is derived from `audit` by the job `reports.project`
+(`agent_hub.reports.projection`), its only writer besides the rebuilder `reports` of `agent-hub rebuild-projections`,
+which deletes the derived rows and computes them anew from `audit`.
+Class `projection` of §2.10 (`report_cursor`: `cursor`); the writer role has `SELECT`, `INSERT`, `UPDATE`, `DELETE`
+(`report_cursor`: no `DELETE`).
+Unlike the projections of point 3 of section 2, these are not written in the transaction of their source row: the
+audit row is appended last, under the global audit lock that every audited write waits for, and a projection written
+there would hold every writer of the hub; the job reads the chain by its key after the commits instead (its reasons:
+the docstring of `agent_hub.reports.projection`).
+The nil UUID as `wg_id` of `report_topic` and `report_sprint_series` is the sum over every workgroup of the scope.
+
+- Table: `report_cursor`
+  - Columns: `id` smallint PK CHECK 1, `seq` bigint NOT NULL CHECK >= 0 (the last audit row the job read), `stepped_at` timestamptz NOT NULL, `reached_at` timestamptz NULL (the last time the job stood at the head of the chain, answered as `projected_at`)
+- Table: `report_task`
+  - Columns: `task_id` uuid PK, `wg_id` uuid NOT NULL, `topic_id` uuid NULL, `category` text NULL CHECK in (`todo`,`inProgress`,`completed`), `status_id` uuid NULL, `sprint_id` uuid NULL, `points` integer NULL, `estimate_seconds` bigint NULL, `remaining_seconds` bigint NULL, `seq` bigint NOT NULL CHECK >= 1; index `report_task_sprint` (`sprint_id`) WHERE `sprint_id` IS NOT NULL
+  - Notes: what the audit said last of a task, the state its next row changes; no report reads it
+- Table: `report_topic`
+  - Columns: `topic_id` uuid, `wg_id` uuid, `bucket` timestamptz (the start of a quarter hour, UTC), `created` bigint NOT NULL, `resolved` bigint NOT NULL, `flow` jsonb NOT NULL CHECK an object; PK (`topic_id`, `wg_id`, `bucket`)
+  - Notes: the state at the end of the quarter hour: the tasks that entered the topic and those that reached `completed` in it, counted since the first row, and its tasks per status (`<category>` or `<category>/<status_id>`)
+- Table: `report_sprint_series`
+  - Columns: `sprint_id` uuid, `wg_id` uuid, `bucket` timestamptz, `tasks`, `points`, `seconds`, `done_tasks`, `done_points`, `done_seconds`, `logged_seconds` bigint NOT NULL; PK (`sprint_id`, `wg_id`, `bucket`)
+  - Notes: the sprint's tasks and done tasks in the three units of a board at the end of the quarter hour, and the seconds logged on its tasks
+- Table: `report_sprint`
+  - Columns: `sprint_id` uuid, `wg_id` uuid, `committed_tasks`, `committed_points`, `committed_seconds` bigint NOT NULL, `completed_tasks`, `completed_points`, `completed_seconds` bigint NULL; PK (`sprint_id`, `wg_id`)
+  - Notes: what the sprint held at its start and its done tasks at its completion
+- Table: `report_scope_wg`
+  - Columns: `scope_id` uuid, `wg_id` uuid; PK (`scope_id`, `wg_id`)
+  - Notes: the workgroups that have rows of a topic or a sprint
+
+The migration creates empty tables and touches no existing table or row; the job fills them from the audit rows that
+exist, in steps of at most 500 applied rows, each a short transaction of its own that takes no lock a request takes.
+The backup exports none of them: a restored hub projects its audit again.
+
 ### 2.5 Operations
 
 - Table: `operation`
@@ -1869,7 +1905,8 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
     `runner_usage_entity`, `runner_usage_last`, `runner_usage_2h`, `runner_usage_day` (recomputed from `metric_rollup`, whose rows `metric_rollup_removed` keeps, and from `metric_rollup_2h`)
 - Class: `projection`
   - Meaning: rebuilt from an append-only log
-  - Tables: `org` (also `platform_access_grant`), `org_member`, `org_member_span`, `org_device`, `wg`, `wg_access`, `wg_device`, `support_release` (from `membership_entry`); `support_person`, `platform_role`, `platform_policy` (from `platform_entry`); `whiteboard_entry` (from the events)
+  - Tables: `org` (also `platform_access_grant`), `org_member`, `org_member_span`, `org_device`, `wg`, `wg_access`, `wg_device`, `support_release` (from `membership_entry`); `support_person`, `platform_role`, `platform_policy` (from `platform_entry`); `whiteboard_entry` (from the events);
+    `report_task`, `report_topic`, `report_sprint_series`, `report_sprint`, `report_scope_wg` (from `audit`, by the job `reports.project`, §2.4.12)
 - Class: `seeded`
   - Meaning: a migration seeds it; the restore replaces the seeded row
   - Tables: `metric_rollup_cursor`, `prompt_steps_by_time`, `market_price`
@@ -1878,6 +1915,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
   - Tables: `event_audit_cover`, `scope_head`, `device_stream`, `task_counter`, `github_budget_word` (each executor's newest word on a GitHub budget; `github_budget_count` keeps each minute's lowest remaining, `20261212160512_github_budgets`), `github_app_word`, `github_owner_word` (each executor's newest word on an App's webhook events and on a hooked owner's open pull requests; same migration),
     `org_member_span_fill` (the cursor of the one-time fill of the membership spans, `20261215074814_org_member_span`)
   - Tables (ADR-1191): `audit_verify` (how far the job `audit.verify` verified the audit chain, `20261215151724_audit_verify`)
+  - Tables (ADR-906 §7): `report_cursor` (how far the job `reports.project` read the audit chain, `20261219174310_reports`)
 - Class: `additive`
   - Meaning: an update only adds
   - Tables: `usage_daily`, `usage_model_counter`, `token_usage` (ADR-896 §8), `reservation_counter`, `cost_hour` (ADR-1010), `metric_total`, `charge_daily`, `charge_person_daily` (every charge is in `charge`), `credit_account` (every booking is in `credit_entry`),

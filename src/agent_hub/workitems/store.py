@@ -118,7 +118,9 @@ topic offers and boards take only the configuration lock (`CONFIG_LOCK`), the ro
 lock, never 1, 2 or 2b. The dates (ADR-906 section 5) add no lock: their write is a field of the fields route (its
 task's row, 3), and the due-day job (`agent_hub.dates.due`) locks no task row - it inserts the keys of its own table
 `hub.task_due_day` (a second run waits there for the first one's commit) and its notifications, then takes the audit
-lock (4). So the advisory locks of this order never close a circle between two writers of this release
+lock (4). The projection job of the reports (`agent_hub.reports.projection`, ADR-906 section 7) takes none of these
+locks: it reads the audit rows after their commit and writes only its own tables under its own advisory lock, which it
+only tries. So the advisory locks of this order never close a circle between two writers of this release
 (`test_lock_order.py` records the order of every path); rows of tasks still can: a spread of ranks
 (`agent_hub.boards.ranks`) locks the rows of neighbours after the moved task's row, and a write that holds such a row
 and waits for the moved one meets the database's deadlock detection. The previous hub code, during a rollout or after

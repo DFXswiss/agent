@@ -1823,6 +1823,56 @@ Settled by the packages WM-12 (projections and reports; their pages by WM-13) an
 pull requests: routes and their fields, rights per route, audit and read actions, contracts, database tables and
 indexes, bounds, pages and their routes, commands and options, tests.
 
+**Built by WM-12** (amendment of this section; the contract is 03-api.md §4.6.15, the tables 02-data-model.md §2.4.12,
+the contract changes `contracts/changes/WM-12.md`).
+
+- **The projections** (`agent_hub.reports.projection`): the job `reports.project` reads the audit rows `task.create`,
+  `task.close`, `task.fields`, `task.worklog`, `task.worklog_void`, `sprint.start` and `sprint.complete` in the order
+  of `seq` from its cursor and keeps per task what they said last (`hub.report_task`), per topic, workgroup and quarter
+  hour the tasks that entered it, those resolved in it and its tasks per status (`hub.report_topic`), per sprint,
+  workgroup and quarter hour its tasks and done tasks in the three units of a board and the work logged on them
+  (`hub.report_sprint_series`), and per sprint and workgroup what it held at its start and its done tasks at its
+  completion (`hub.report_sprint`).
+  It starts at `seq` 0, so the past is projected as far back as the audit rows reach, and the rebuilder `reports` of
+  `agent-hub rebuild-projections` computes the same tables anew from the audit (a test compares them).
+  KONZEPT part D names the tables under E-66 (d).
+- **A job, not the writing transaction** - a deviation from point 3 of section 2 of 02-data-model.md, which writes a
+  projection in its source row's transaction: the audit row is appended last, under the global audit lock (place 4 of
+  `LOCK_ORDER`) that every audited write of the hub waits for, so a projection written there would lengthen every
+  writer's hold of that lock.
+  The job adds nothing to a request: no write path calls it, it takes no lock of `LOCK_ORDER`, only its own advisory
+  lock, which it only tries; `seq` is given under the audit lock held to the commit, so a cursor on `seq` misses no
+  committed row.
+  The price is a lag of seconds; every answer names `projected_at`.
+  It is no snapshot of the kind rejected above: it keeps the whole history at a quarter hour and fills the past.
+  While the feature is off the job does nothing and goes on from its cursor once it is on.
+- **Days in every time zone**: a stored row is the state at the end of its quarter hour (UTC), and every offset of a
+  zone in use since 1979 is a multiple of a quarter hour, so a reader's day ends at a row's bound in every zone; the
+  state at a day's end is one probe of the newest row before it, whatever the length of the history and the number of
+  tasks.
+- **Who counts** (invariant 2): every figure counts the tasks of the workgroups the reader reads, as sprint health does;
+  each series row exists per workgroup and once for all workgroups, and a report reads the latter only when the reader
+  reads every workgroup of the scope - the same figures with fewer probes.
+- **The five reports** (`agent_hub.reports.view`), each a route of `org:member` behind the switch:
+  burndown and burnup of a sprint (`GET /v1/orgs/{org}/sprints/{sprint}/reports/burndown|burnup?tz&from`, pages of at
+  most 92 days of the sprint with `next_from`), velocity of a board (`GET …/boards/{board}/reports/velocity?before&limit`,
+  the closed sprints newest first, 1 to 20 per page, default 7), cumulative flow and created against resolved of a topic
+  (`GET …/topics/{topic}/reports/cumulative-flow|created-resolved?tz&from&to`, at most 92 days, by default the
+  reader's 30 last days).
+  The figures are in the board's unit as sprint health counts it (`UNIT_SQL`: points, the remaining else the original
+  estimate, tasks); the burndown's ideal line falls from what the sprint held at its start to nothing at its last day;
+  `committed` is what a sprint held at its start, `completed` its done tasks at its completion.
+  A task "created" in a topic is one that entered it, by its creation in it or a move into it, and "resolved" one that
+  reached the category `completed` in it or entered it completed: an event count, so a task that leaves a topic stays
+  counted on its day there.
+- **Commands of the agent tool:** `report burndown|burnup --org --sprint --from`, `report velocity --org --board
+  --limit --before`, `report flow|created --org --topic --from --to` (`agent_platform.reports`), with the time zone of
+  the machine.
+- **Read actions:** `read.org.sprint.burndown`, `read.org.sprint.burnup`, `read.org.board.velocity`,
+  `read.org.topic.cumulative_flow`, `read.org.topic.created_resolved`.
+- **Not built here, with the package that owns it:** the report pages (WM-13), the report gadgets of dashboards
+  (WM-24).
+
 ### 8. Automation rules
 
 **Decision.**
