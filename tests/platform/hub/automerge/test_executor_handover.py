@@ -140,6 +140,7 @@ def test_a_repository_outside_the_mandate_and_a_hub_without_its_app_keep_the_dev
     checkpoints: Checkpoints,
 ) -> None:
     ready(checkpoints)
+    policy.set_hand_over(True)  # the hub hands over, but not for a repository outside the mandate
     [found] = decided(checkpoints, merge_item(facts()))  # `invented-org/invented-core`: not one of the eight
     assert found["attempt"] is not None
     assert checkpoints.outbox.desk.rows("SELECT 1 FROM hub.merge_request") == []
@@ -557,6 +558,31 @@ def test_a_drain_costs_no_statement_per_link(checkpoints: Checkpoints, monkeypat
         monkeypatch.setattr(automerge_store, name, "SELECT 1 / 0")
     [found] = decided(checkpoints, merge_item(facts()))
     assert (found["state"], found["attempt"]) == ("merging", None)
+
+
+def test_a_stale_read_marks_a_request_once(checkpoints: Checkpoints) -> None:
+    """A report that names a handed link twice after its facts moved, with the request running: the first item marks
+    the request; the second still has the report's read (running, not marked), runs the stop of a live request, which
+    finds nothing to mark, and audits nothing more."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    decided(checkpoints, merge_item(facts()))
+    ident = request_of(checkpoints)[0]
+    desk = checkpoints.outbox.desk
+    desk.execute(
+        "UPDATE hub.merge_request SET state = 'running', lease_until = now() + interval '1 minute', claim_id = %s"
+        " WHERE id = %s",
+        ident,
+        ident,
+    )
+    audits = "SELECT count(*) FROM hub.audit WHERE action = 'pr.merge_request'"
+    [(before,)] = desk.rows(audits)
+    found = decided(checkpoints, merge_item(facts(facts_key=OTHER_FACTS)), merge_item(facts(facts_key=OTHER_FACTS)))
+    assert [(entry["state"], entry["attempt"]) for entry in found] == [("merging", None), ("merging", None)]
+    assert desk.rows("SELECT state, cancel_requested FROM hub.merge_request WHERE id = %s", ident) == [
+        ("running", True)
+    ]
+    assert desk.rows(audits) == [(before + 1,)]
 
 
 def test_a_report_naming_a_handed_link_twice_gives_the_device_no_attempt(checkpoints: Checkpoints) -> None:
