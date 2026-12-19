@@ -56,7 +56,7 @@
   "hub/tasks/test_query_cost.py": 122.2,
   "hub/tasks/test_query_cost_checks.py": 80.0,
   "hub/telemetry/test_ui_report_timing.py": 3.0,
-  "hub/test_io_figures.py": 36.5,
+  "hub/test_io_figures.py": 69.4,
   "hub/urgency/test_timing.py": 108.5,
   "hub/urgency/test_timing_held.py": 116.7,
   "runner/ci/test_tail.py": 0.8,

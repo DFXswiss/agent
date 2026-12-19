@@ -191,8 +191,10 @@ IO_TEARDOWN_SECONDS = io_figures.POLL_SECONDS + io_figures.SNAPSHOT_SECONDS + 10
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_protocol(item: pytest.Item) -> Generator[None, None, None]:
     """A test marked `timing` keeps when its hard limit (pytest-timeout, `hard_limit` of `tests/platform/conftest.py`)
-    ends, less `IO_TEARDOWN_SECONDS`: the flush wait of its io figures starts no new reading after it, so the signal
-    never fires inside `pytest_runtest_makereport`, where it would end the run without the test's report."""
+    ends, less `IO_TEARDOWN_SECONDS`: the flush wait of its io figures starts no new reading after it, so the wait never
+    lets the signal fire inside `pytest_runtest_makereport`, where it would end the run without the test's report (a
+    call that fails in the last `IO_TEARDOWN_SECONDS` still takes its one reading, of at most
+    `io_figures.SNAPSHOT_SECONDS`, as before this wait)."""
     limit = hard_limit(item)
     if limit > 0 and item.get_closest_marker("timing") is not None:
         item.stash[_IO_DEADLINE] = time.monotonic() + limit - IO_TEARDOWN_SECONDS

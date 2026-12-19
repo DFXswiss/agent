@@ -11,7 +11,9 @@ idle within that second only 10 s later (PostgreSQL 16; the hub's pool keeps its
 of a failed call waits until the counters stayed the same for `SETTLE_SECONDS` before it takes its end, at most
 `SETTLE_LIMIT_SECONDS` per test, `WAIT_BUDGET_SECONDS` per test process and within the test's hard limit (the hub
 conftest's `pytest_runtest_protocol`); when they still changed, the section says so, and then up to the last second
-of each backend is missing at its end. A passed call waits for nothing. The beginning (`mark`, `begin`) waits for
+of each backend is missing at its end. Its last line says how long after the call the end was taken: what the server
+did until then (an autovacuum, a checkpoint, the test's own writes after the call) is counted as well. A passed call
+waits for nothing. The beginning (`mark`, `begin`) waits for
 nothing either, because that wait would cost every timing test 11 s: up to the last second of each backend's work
 before it (the seed, `quiet`'s own `VACUUM`) can still be unflushed there and is then counted into the measurement.
 The record of a single slow statement is the server's log (`log_min_duration_statement`, set by
@@ -141,22 +143,23 @@ def report(started: Snapshot | None, *, failed: bool = False, within: float | No
     return "\n".join([head, *lines, *([note] if note else [])])
 
 
-def _flushed(within: float | None) -> tuple[Snapshot | None, str | None]:
-    """The counters once they stayed the same for `SETTLE_SECONDS`, so every idle backend has added what it held,
-    with None; at the end of the wait allowed (`SETTLE_LIMIT_SECONDS`, what is left of `WAIT_BUDGET_SECONDS`, `within`)
-    the counters then, with a note that says so; None as soon as they cannot be read."""
+def _flushed(within: float | None) -> tuple[Snapshot | None, str]:
+    """The counters once they stayed the same for `SETTLE_SECONDS`, so every idle backend has added what it held; at
+    the end of the wait allowed (`SETTLE_LIMIT_SECONDS`, what is left of `WAIT_BUDGET_SECONDS`, `within`) the counters
+    then; None as soon as they cannot be read. The note says how long after the call they were taken - what the server
+    did until then, also after the call, is in the figures - and whether the wait ended first."""
     began = time.monotonic()
     allowed = min(SETTLE_LIMIT_SECONDS, WAIT_BUDGET_SECONDS - _waited[0], math.inf if within is None else within)
     ended = snapshot()
     steady = began
-    note = None
+    limited = ""
     while ended is not None and time.monotonic() - steady < SETTLE_SECONDS:
         if time.monotonic() - began >= allowed:
-            note = (
+            limited = (
                 f"  not flushed: the wait ended after {time.monotonic() - began:.1f} s (at most"
                 f" {SETTLE_LIMIT_SECONDS:.0f} s per test, {WAIT_BUDGET_SECONDS:.0f} s per test process, and within the"
                 f" test's hard limit) before the figures stayed the same for {SETTLE_SECONDS:.0f} s, so up to the last"
-                " second of each backend is missing"
+                " second of each backend is missing\n"
             )
             break
         time.sleep(POLL_SECONDS)
@@ -164,7 +167,11 @@ def _flushed(within: float | None) -> tuple[Snapshot | None, str | None]:
         if now != ended:
             ended, steady = now, time.monotonic()
     _waited[0] += time.monotonic() - began
-    return ended, note
+    taken = (
+        f"  end taken {steady - began:.1f} s after the call, the last change of the figures; what the server did until"
+        " then is counted, also after the call"
+    )
+    return ended, limited + taken
 
 
 def _number(value: Any) -> str:

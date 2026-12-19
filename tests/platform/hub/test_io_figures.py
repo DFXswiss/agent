@@ -66,7 +66,13 @@ def test_a_failed_call_counts_the_commits_its_idle_backend_flushes_later(hub_db:
     assert flushed is not None
     assert flushed.startswith("io figures since the measurement began (WAL fsync mean ")
     # whether the figures then stayed the same for 11 s within the limit depends on the server's own background work
-    # (the WAL of the fixture's CREATE DATABASE, autovacuum, checkpoints); the idle flush of the writer came either way
+    # (the WAL of the fixture's CREATE DATABASE, autovacuum, checkpoints); the idle flush of the writer came either way,
+    # 10 s after it went idle, and the section says when its end was taken
+    taken = re.search(r"\n  end taken (\d+\.\d) s after the call, the last change of the figures; ", flushed)
+    assert taken is not None, flushed
+    assert float(taken.group(1)) >= 8.0
+    assert at_once is not None
+    assert "end taken" not in at_once  # a passed call reads at once and says nothing of a wait
 
 
 @pytest.mark.timing
@@ -89,7 +95,8 @@ def test_the_wait_of_one_test_ends_at_its_limit_with_a_note(monkeypatch: pytest.
     took = time.monotonic() - began
     assert 1.0 <= took < io_figures.SETTLE_SECONDS
     assert found is not None
-    assert found.splitlines()[-1].startswith("  not flushed: the wait ended after 1.")
+    assert found.splitlines()[-2].startswith("  not flushed: the wait ended after 1.")
+    assert found.splitlines()[-1].startswith("  end taken ")
     assert (
         "(at most 1 s per test, 90 s per test process, and within the test's hard limit) before the figures stayed"
         " the same for 11 s, so up to the last second of each backend is missing"
@@ -104,12 +111,14 @@ def test_the_wait_ends_within_the_time_left_before_the_hard_limit() -> None:
     took = time.monotonic() - began
     assert 1.0 <= took < io_figures.SETTLE_SECONDS
     assert found is not None
-    assert found.splitlines()[-1].startswith("  not flushed: the wait ended after 1.")
+    assert found.splitlines()[-2].startswith("  not flushed: the wait ended after 1.")
+    assert found.splitlines()[-1].startswith("  end taken ")
     began = time.monotonic()
     found = io_figures.report(io_figures.begin(), failed=True, within=-5.0)  # the limit is (nearly) reached already
     assert time.monotonic() - began < 1.0
     assert found is not None
-    assert found.splitlines()[-1].startswith("  not flushed: the wait ended after 0.")
+    assert found.splitlines()[-2].startswith("  not flushed: the wait ended after 0.")
+    assert found.splitlines()[-1].startswith("  end taken ")
 
 
 @pytest.mark.timing
@@ -119,7 +128,8 @@ def test_a_process_that_used_its_budget_waits_no_more() -> None:
     found = io_figures.report(io_figures.begin(), failed=True)
     assert time.monotonic() - began < io_figures.SETTLE_SECONDS
     assert found is not None
-    assert found.splitlines()[-1].startswith("  not flushed: the wait ended after 0.")
+    assert found.splitlines()[-2].startswith("  not flushed: the wait ended after 0.")
+    assert found.splitlines()[-1].startswith("  end taken ")
 
 
 @pytest.mark.timing
@@ -209,6 +219,7 @@ def test_the_hook_waits_for_the_flush_only_after_a_failed_call(
     assert [name for name, _ in failed.sections] == ["io figures"]
     assert failed.sections[0][1].startswith("io figures since the measurement began")
     assert "not flushed" not in failed.sections[0][1]  # unchanged for 0.5 s within the 30 s of the limit
+    assert failed.sections[0][1].splitlines()[-1].startswith("  end taken ")
     assert io_figures._waited[0] >= 0.5
     del item.stash[loaded_conftest(item.config)._IO_DEADLINE]  # a run without a hard limit (`--timeout=0`)
     unlimited = makereport(item, "call", fails=True)
@@ -226,7 +237,7 @@ def test_the_hook_ends_the_wait_before_the_hard_limit_of_the_test(request: pytes
     began = time.monotonic()
     failed = makereport(item, "call", fails=True)  # no signal of the hard limit, no exception out of the hook
     assert 1.0 <= time.monotonic() - began < io_figures.SETTLE_SECONDS
-    assert failed.sections[0][1].splitlines()[-1].startswith("  not flushed: the wait ended after 1.")
+    assert failed.sections[0][1].splitlines()[-2].startswith("  not flushed: the wait ended after 1.")
 
 
 def protocol_deadline(item: pytest.Item) -> float | None:
