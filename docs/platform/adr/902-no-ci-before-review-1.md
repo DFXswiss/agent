@@ -26,7 +26,7 @@ Amended narrowly by [ADR-1478](1478-coordinator-light-checks-on-push.md) (the ow
   a heavy suite a person started by hand on develop, staging or main runs to its end; the deploy workflows keep their serialization.
   Only the bot-opened release pull requests keep their light checks without a Review 1 comment.
   ADR-1478 amends this summary narrowly: a task in the working mode `coordinator` starts the light checks of its own branch on push, in parallel with Review 1, without the label `ci` (section "Addendum: light checks on push for tasks in the working mode coordinator").
-  In GitHub Actions the gate is the workflow `ci after review 1`, which dispatches the light workflows for the verified head; in the CI controller every check of a head is held until that head's Review 1 comment exists.
+  In GitHub Actions the gate is the workflow `ci after review 1`, which dispatches only the missing light workflows for the verified head; in the CI controller every check of a head is held until that head's Review 1 comment exists.
   Two limits hold for every claim of this rule.
   First, a pull request's own changes to workflow files take effect before Review 1.
   A commit that adds or changes a workflow with a `pull_request` or `push` trigger starts that workflow on a runner before any review, and a run dispatched in the race between the gate's check and its dispatch runs the workflow file of the new tip,
@@ -132,9 +132,9 @@ and the pull request through the API, check out no code of it and build or test 
    Second, the stale merge commit of an older branch: the `pull_request` runs of a pull request use the workflow files of the merge commit GitHub computed for it, which can still hold the old workflow files for a while after this rule reached `develop`,
    so an event of a pull request from a branch created before this rule can start the old workflows on a runner before any review until GitHub recomputes the merge commit (a new push to the branch, or `develop` taken in); remedy: take `develop` into such a branch once.
 
-   The concurrency group of each light workflow is `<workflow name>-${{ github.ref }}` with `cancel-in-progress:
-   true`: a dispatched run on a branch, a push run of develop, staging or main, and the canceller of a push (point 3)
-   share it.
+   The concurrency group of each light workflow is `<workflow name>-${{ github.ref }}`.
+   A push to `develop` keeps a running check and replaces only the pending run.
+   Other events keep `cancel-in-progress: true`, including the feature branch canceller of point 3.
 2. **The gate** `ci-after-review-1.yml` (name `ci after review 1`, job `dispatch light checks`) runs on
    `issue_comment` (`created`) and by hand (`workflow_dispatch` with `pr`).
    Its job condition is true only for a
@@ -145,8 +145,10 @@ and the pull request through the API, check out no code of it and build or test 
    requests read) it reads the pull request and the comment through the API and requires that the comment's JSON head
    is the current head, `defects` is 0, the pull request is open, its head is a branch of this repository, and a draft
    carries the label `ci` (without case).
-   Then it runs `gh workflow run <file> --ref <head branch> -f pr=<n> -f
-   head=<sha>` for every light workflow (`platform-static.yml` only when the change touches the platform paths the script lists).
+   For each applicable light workflow the gate checks for an existing dispatch of the same repository, workflow, branch and head.
+   Both the requested commit in the run title and the actual commit must match.
+   It runs `gh workflow run <file> --ref <head branch> -f pr=<n> -f head=<sha>` only for a missing workflow (`platform-static.yml` only for the paths the script lists).
+   An incomplete dispatch history fails the gate and a failed check requires a manual retry.
    A light
    job of a dispatch whose head moved fails in its first step (point 1).
    Before each dispatch the gate reads the light workflow's file at the head SHA and dispatches only a file that declares the input `head`, with `head` and, where declared, `pr`: its first step then checks the head, and its run is in the group a newer commit's canceller joins.
@@ -483,9 +485,9 @@ The decision text, one sentence per line:
 - While the switch `coordinator_light_on_push` is on (`src/agent_hub/features.json`), the session of a task in the working mode `coordinator` starts the light workflows of its own pull request's branch with `github.workflow_dispatch` on the hub's Review 1 job, before any Review 1 comment.
 - The hub admits such a dispatch only for a task in the mode and only on the head branch of an open pull request of the task in the repository itself (check H4c), so no pull request from a fork gets one, and every other session's light dispatch is refused.
 - The light workflows' fail-closed first step stays: a dispatch runs only for the head that is the branch's tip.
-- The gate `ci after review 1` and its pinned script are unchanged; after the Review 1 comment it dispatches the light workflows of the head as before.
+- After the Review 1 comment the pinned gate script reuses matching dispatches, including running or finished coordinator checks, and dispatches only missing light workflows as described in section 1.
 - Heavy suites start only after Review 1, by hand (ADR-655, ADR-863).
-- Every task without the mode keeps this ADR unchanged.
+- A task outside coordinator mode still waits for Review 1 before its light checks start.
 
 ## Addendum: the CI controller dispatches the light checks of repositories without the gate
 
