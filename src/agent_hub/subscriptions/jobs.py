@@ -77,8 +77,13 @@ def keep(context: Any, reader: course.Reader, platform: Any) -> int:
     if not course.due(reader, None, now) and not course.stale(reader, now):
         return 0
     programs = context.config.features.enabled(MULTI_AGENT)
-    with transaction(context.pool) as connection:
-        rows = summary.rows_of(connection, reader.user, {}, platform, now, programs=programs)
+    try:
+        with transaction(context.pool) as connection:
+            rows = summary.rows_of(connection, reader.user, {}, platform, now, programs=programs)
+    except Exception:
+        # the other readers of the pass are not held up by it; the reader is tried again in the next pass
+        LOG.exception("subscriptions.courses: the rows of a reader could not be read; the next pass tries again")
+        return 0
     done = 0
     for item in course.due(reader, course.digest(rows.plain), now):
         try:

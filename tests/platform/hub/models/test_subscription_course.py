@@ -16,10 +16,12 @@ from __future__ import annotations
 
 import json
 import math
+import zlib
 from array import array
 from collections.abc import Iterator
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID
 
@@ -523,6 +525,30 @@ def test_a_course_that_fails_waits_and_holds_up_no_other(
     assert course.waited(course.Failure(now, 0), now) is True
 
 
+def test_a_reader_whose_rows_cannot_be_read_holds_up_no_other(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A failed read of a reader's rows is logged, and the other readers of the pass are computed; the reader is tried
+    again in the next pass."""
+    meter = keys.bill.meter
+    writer, reader = meter.scene.writer, meter.scene.reader
+    _summary(writer, range="1h")
+    _summary(reader, range="1h")
+    real = summary.rows_of
+
+    def failing(connection: Any, user: UUID, *args: Any, **kwargs: Any) -> summary.Rows:
+        if str(user) == writer.id:
+            raise RuntimeError("the database went away")
+        return real(connection, user, *args, **kwargs)
+
+    monkeypatch.setattr(summary, "rows_of", failing)
+    assert jobs.courses(keys.hub) == EVERY
+    assert "the rows of a reader could not be read" in caplog.text
+    assert keys.rows("SELECT DISTINCT user_id::text FROM hub.subscription_course") == [(reader.id,)]
+    monkeypatch.undo()
+    assert jobs.courses(keys.hub) == EVERY
+
+
 def test_the_job_rests_after_each_bit_of_work() -> None:
     """`Pace`: after `WORK_SECONDS` of work the job sleeps `REST_SECONDS`, and counts its work anew from then on."""
     clock = iter([0.0, 0.001, 0.002, 0.012, 0.013, 0.0145, 0.0245])
@@ -672,8 +698,33 @@ def test_the_parts_keep_every_figure_and_fold_as_the_rows_fold() -> None:
         {"category": "workspace", "provider": "openai", "values": [0.1, None]},
         {"category": "view", "provider": "claude", "values": [None, 10.0]},
     ]
-    with pytest.raises(ValueError, match="do not fit"):
+    with pytest.raises(ValueError, match="the figures do not fit"):
         course.pack(_parts([record], [], 2, [1.0], [0, 0]))
+    with pytest.raises(ValueError, match="the flags do not fit"):
+        course.pack(_parts([record], [], 2, [1.0, 2.0], [0]))
+    # parts cut short (a stored value that lost its tail) are refused, never read as fewer steps
+    whole = zlib.decompress(course.pack(parts))
+    with pytest.raises(ValueError, match="cut short"):
+        course.unpack(zlib.compress(whole[:-3]))
+
+
+def test_the_parts_are_stored_little_endian_on_every_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The figures of the parts are little-endian doubles whatever the byte order of the host (`course._little`): on a
+    big-endian host they are swapped, in a copy, and swapped back when read."""
+    values = array("d", [1.5, -2.25, math.nan])
+    assert course._little(values) is values  # a little-endian host stores them as they are
+    monkeypatch.setattr(course, "sys", SimpleNamespace(byteorder="big"))
+    swapped = course._little(values)
+    assert swapped is not values
+    assert swapped.tobytes() == b"".join(value.to_bytes(8, "big") for value in _words(values))
+    assert values.tobytes() == b"".join(value.to_bytes(8, "little") for value in _words(values))
+    assert course._little(swapped).tobytes() == values.tobytes()
+
+
+def _words(values: array[float]) -> list[int]:
+    """Each double of `values` as the integer of its eight bytes in little-endian order."""
+    raw = values.tobytes()
+    return [int.from_bytes(raw[index : index + 8], "little") for index in range(0, len(raw), 8)]
 
 
 def test_a_course_is_the_callers_own_and_the_table_takes_only_a_range_of_the_page(keys: Keys) -> None:
