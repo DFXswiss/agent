@@ -133,7 +133,8 @@ def check_body(value: object) -> dict[str, object]:
     if data["environment"] != "prd" or data["branch"] != "main":
         fail("header_invalid")
     for key, pattern in (("repository", REPOSITORY_RE), ("target", TARGET_RE)):
-        if not isinstance(data[key], str) or pattern.fullmatch(data[key]) is None:
+        found = data[key]
+        if not isinstance(found, str) or pattern.fullmatch(found) is None:
             fail("header_invalid")
     if not isinstance(data["reader_sk"], str) or len(b64u_decode(data["reader_sk"])) != 32:
         fail("header_invalid")

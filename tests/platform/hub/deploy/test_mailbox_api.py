@@ -19,6 +19,7 @@ import pytest
 
 from agent_hub.crypto.encoding import canonical
 from agent_hub.crypto.keys import ed25519_private, x25519_private
+from agent_hub.crypto.vectors import fixed
 from agent_hub.deploy import entries, mailbox, vectors
 from agent_hub.http import limits
 from tests.platform.hub.deploy.support import Bench, Device, second_time
@@ -55,7 +56,7 @@ def test_the_device_and_a_member_fill_and_read_the_mailbox(bench: Bench) -> None
     # the device opens the signature with its receive key, the reader every box
     header, opened = mailbox.open_entry(body["entries"][1]["entry"], "device", device.kem)
     assert header["kind"] == "signature"
-    assert opened["sig"].startswith("-----BEGIN SSH SIGNATURE-----")
+    assert str(opened["sig"]).startswith("-----BEGIN SSH SIGNATURE-----")
     proposal_header, read = mailbox.open_entry(body["entries"][0]["entry"], "reader", device.reader)
     assert mailbox.verify_device_body(proposal_header, read, device.sig.public_key().public_bytes_raw()) == text
     # pages: after and limit, `more` and `next`
@@ -281,9 +282,9 @@ def test_the_exact_requests_of_the_shared_vectors_pass(bench: Bench) -> None:
     proposal `POST` and its entries `GET`, sent exactly as `contracts/vectors/deploy-mailbox.json` records them."""
     keys = CASES["keys"]
     device = Device(
-        sig=ed25519_private(vectors.fixed("deploy/device/sig")),
-        kem=x25519_private(vectors.fixed("deploy/device/kem")),
-        reader=x25519_private(vectors.fixed("deploy/reader/kem")),
+        sig=ed25519_private(fixed("deploy/device/sig")),
+        kem=x25519_private(fixed("deploy/device/kem")),
+        reader=x25519_private(fixed("deploy/reader/kem")),
     )
     assert device.key_line == keys["device_key_line"]
     target = CASES["target"]
