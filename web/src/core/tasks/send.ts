@@ -39,6 +39,7 @@ import type { Identity } from '../crypto/keys';
 import type { Secret } from '../crypto/secret';
 import { signWrap, unwrapKey, verifyWrap, wrapKey } from '../crypto/wrap';
 import type { PlatformState } from '../log/platform';
+import type { TASK_WORKLOG } from '../work/kinds';
 import { buildBatch } from '../log/rotation';
 import { epochKey, ORG, type OrgState, WG } from '../log/state';
 import type { VerifiedLog } from '../log/verify';
@@ -154,16 +155,17 @@ function fail(code: string): never {
 }
 
 /**
- * A sealed task-level event of the user (`task.meta`, `task.fields`, `prompt`, `task.agent_name`) of a task in
- * workgroup `wg`.
+ * A sealed task-level event of the user (`task.meta`, `task.fields`, `prompt`, `task.agent_name`, and the note of a work
+ * log `task.worklog` with the log's ID as `ref`, ADR-906 section 9) of a task in workgroup `wg`.
  */
 export async function sealWg(
   context: TasksContext,
   org: string,
   wg: string,
   task: string,
-  kind: 'task.meta' | 'task.fields' | 'prompt' | 'task.agent_name',
+  kind: 'task.meta' | 'task.fields' | 'prompt' | 'task.agent_name' | typeof TASK_WORKLOG,
   body: unknown,
+  ref?: string,
 ): Promise<unknown> {
   const { userId, identity, log } = writer(context.store, org);
   const [epoch, key] = await workgroupKey(context, org, wg);
@@ -180,6 +182,7 @@ export async function sealWg(
     lh: log.head.seq,
     wg,
     task,
+    ...(ref !== undefined && { ref }),
   });
   return sealEvent(key, header, bodyJson(body), identity.sig.privateKey);
 }
