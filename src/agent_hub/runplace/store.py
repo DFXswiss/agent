@@ -504,6 +504,9 @@ def report(  # noqa: PLR0911 - each event, and an attempt past its transfer wind
         if found.state == "ended":  # a repeated `ended` (a target that restarted): the time its result stays open
             return {"state": "ended", "go": False, "keep_until": _keep_until(connection, found.id)}
         return {"state": found.state, "go": False}
+    gone = source_gone(connection, found, now)
+    if gone is not None and not (event == "started" and _started_elsewhere(connection, found)):
+        return _gone(connection, found, now, gone)  # a start of an operation that started elsewhere answers `duplicate`
     if found.state == "accepted" and found.accepted_at is not None and found.accepted_at <= now - TRANSFER_WINDOW:
         # the workspace did not arrive in the window: the hub ends the attempt whoever asks first - the target's report
         # as well as the source's poll (`settle`), so a silent source never leaves the wait to a device (rule E-76)
@@ -524,6 +527,58 @@ def report(  # noqa: PLR0911 - each event, and an attempt past its transfer wind
         raise HubError("request_invalid")
     _end(connection, found.id, "ended", None, now=now, outcome=outcome)
     return {"state": "ended", "go": False, "keep_until": format_time(now + RESULT_KEEP)}
+
+
+SOURCE_SESSION_LIVE = ("working", "idle", "prompt_delivering", "resuming")
+"""The session states in which its run's attempt goes on: `agent_hub.capacity.starts.LIVE`, in which a work start of
+the session is judged (a test keeps the two equal)."""
+SOURCE_GONE = "source_gone"
+"""The reason of an attempt ended before its start because its source no longer holds its ticket."""
+
+
+def source_gone(connection: Connection, found: Attempt, now: datetime) -> str | None:
+    """Why the source no longer holds the live attempt `found`, None while it does: the hub, not a device, ends an
+    attempt whose source is gone (rule E-76, logic-b at bfc7414). Its task `closed` (`task_closed`), its session in no
+    state of `SOURCE_SESSION_LIVE` (`session_ended`), its operation no longer accepted or executing
+    (`operation_ended`); before the start also its ticket closed or its grant lapsed (`source_gone`: the source renews
+    it with every poll, also while it streams the workspace, `agent_runner.runplace.source`, so a lapsed grant means a
+    source that stopped asking; `lapsed` grants the hub's own time away). One statement over primary keys."""
+    row = connection.execute(
+        "SELECT w.closed_at, w.expires_at, s.state, t.state, o.state FROM hub.work_start w"
+        " JOIN hub.session s ON s.id = w.session_id JOIN hub.task t ON t.id = s.task_id"
+        " JOIN hub.operation o ON o.id = %s WHERE w.seq = %s",
+        (found.operation_id, found.work_start),
+    ).fetchone()
+    if row is None:
+        return "operation_ended"
+    closed, expires, session_state, task_state, operation_state = row
+    if task_state == "closed":
+        return "task_closed"
+    if session_state not in SOURCE_SESSION_LIVE:
+        return "session_ended"
+    if operation_state not in LIVE_OPERATION:
+        return "operation_ended"
+    if found.state != "running" and (closed is not None or lapsed(expires, now)):
+        return SOURCE_GONE
+    return None
+
+
+def _gone(connection: Connection, found: Attempt, now: datetime, reason: str) -> dict[str, Any]:
+    """End the attempt `cancelled` with `reason` (`source_gone`), answered to its target, which stops and frees its VM.
+    Before the start and only for a lapsed grant the ticket stays open without a target: nothing ran, so a source that
+    asks again is judged anew; every other reason closes it."""
+    _end(connection, found.id, "cancelled", reason, now=now)
+    if reason == SOURCE_GONE:
+        connection.execute(
+            "UPDATE hub.work_start SET target = NULL, retry_at = %s WHERE seq = %s AND closed_at IS NULL",
+            (now, found.work_start),
+        )
+    else:
+        connection.execute(
+            "UPDATE hub.work_start SET closed_at = %s, target = NULL WHERE seq = %s AND closed_at IS NULL",
+            (now, found.work_start),
+        )
+    return {"state": "cancelled", "go": False}
 
 
 def _keep_until(connection: Connection, attempt_id: UUID) -> str:
@@ -565,11 +620,7 @@ def _started(
     the same token; never while another attempt of the operation started."""
     if token is None or len(token) != TOKEN_HEX:
         raise HubError("request_invalid")
-    started_elsewhere = connection.execute(
-        "SELECT 1 FROM hub.run_placement WHERE operation_id = %s AND id <> %s AND started_at IS NOT NULL",
-        (found.operation_id, found.id),
-    ).fetchone()
-    if started_elsewhere is not None:  # the operation started under another attempt: never a second start
+    if _started_elsewhere(connection, found):  # the operation started under another attempt: never a second start
         _end(connection, found.id, "cancelled", "duplicate", now=now)
         return {"state": "cancelled", "go": False}
     if found.state == "accepted":
@@ -587,6 +638,15 @@ def _started(
         _renew(connection, found.id, lease)
         return {"state": "running", "go": True}  # the first answer was lost: the same start, not a second one
     return {"state": found.state, "go": False}
+
+
+def _started_elsewhere(connection: Connection, found: Attempt) -> bool:
+    """Another attempt of the attempt's operation started (one statement over the operation's unique index)."""
+    row = connection.execute(
+        "SELECT 1 FROM hub.run_placement WHERE operation_id = %s AND id <> %s AND started_at IS NOT NULL",
+        (found.operation_id, found.id),
+    ).fetchone()
+    return row is not None
 
 
 def _renew(connection: Connection, attempt_id: UUID, lease: datetime) -> None:

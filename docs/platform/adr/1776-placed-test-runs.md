@@ -37,6 +37,7 @@ A device that refuses, goes silent or does not get the workspace within the tran
 Nothing eligible: the ticket waits with its reason (`ineligible`, `disk`, `busy`) and is judged again every retry, bounded by the backstop of WORK-START; the platform overview shows the reason (`GET /v1/platform/fleet`, `work_starts.reasons`).
 A ticket whose devices are left out only by that hold waits `refused` instead, which the backstop does not bound: the hold ends, and the attempts are bounded by `RUN_ATTEMPTS`.
 A running placed run counts on the device it runs on while its lease lives, and before its start its open grant counts it there, so the next placement weighs it (`agent_hub.scheduler.occupancy`).
+The source renews that grant with every ask, also while it streams the workspace, so a transfer longer than the ticket's lease leaves the target booked.
 
 ### 3. One authorization per operation
 
@@ -74,6 +75,7 @@ An attempt that stays accepted for the transfer window (1 h) without starting en
 A source offers the workspace whenever the hub answers that the attempt waits for it, also after its target's `S` (a target that lost it asks again); a target waits for the workspace while the hub keeps the attempt and keeps a sealed result until the hub's `keep_until`, its answer to `ended` - no time of a device decides these waits (E-76, ADR-820), and nothing starts without the hub's one `go`.
 A result is open for 30 minutes after the end; after that the hub answers `result_expired`, and the source ends the run `result_lost`; a silent target's lease ends its attempt `lost` (`vm_lost`).
 A restart of the session's device ends its placed run `error` (`restart`), as every run, and cancels the attempt at the hub.
+The hub ends a live attempt whose source no longer holds it on the target's next report, whether or not that cancel arrived: its session left its live states, its task closed or its operation ended (before and after the start), or before the start its ticket's grant lapsed past the hub's grace (`source_gone`); the attempt ends `cancelled` and the target stops, and after `source_gone` the ticket stays open, so a source that asks again is placed anew.
 The target needs no session row and nothing from the source to run: it makes the task's key for its own scratch files in its own store on first use (`agent_runner.taskkeys`), and its existing wipe sweep asks the hub about every task it holds a key of (`agent_runner.taskwipe.wipe.Wiper.sweep`), so the task's wipe reaches it as well.
 Its kept result is sealed to the source's key, which the target does not hold; it goes once taken or at the latest after 30 minutes, not with the wipe.
 

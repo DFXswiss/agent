@@ -369,6 +369,35 @@ def test_the_workspace_is_offered_on_every_answer_that_the_attempt_waits_for_it(
     assert all(end.sent and end.sent[0][:1] == stream.ORDER for end in ends)
 
 
+def test_the_source_keeps_its_ticket_while_the_workspace_streams(tmp_path: Path) -> None:
+    """A transfer may take longer than the ticket's lease (a large workspace, the wait for `S`): the source asks for its
+    ticket every `poll` seconds meanwhile, so the hub keeps the target booked with the run's VM and knows the source
+    holds the run (logic-b at bfc7414); the asks stop with the transfer, and a failed ask only logs."""
+    hub = Hub([placed("accepted"), placed("lost")], fail=set())
+    polls_seen = asyncio.Event()
+
+    class Slow(End):
+        async def recv(self) -> bytes | str:
+            await polls_seen.wait()  # `S` comes only after the source asked for its ticket during the stream
+            return await super().recv()
+
+    async def counting(path: str, body: Mapping[str, Any]) -> Mapping[str, Any]:
+        answer = await Hub.post(hub, path, body)
+        if hub.actions().count("poll") >= 4:
+            polls_seen.set()
+        if hub.actions().count("poll") == 3:
+            raise HubTransportError("unreachable")  # one failed keep ask: logged, the stream goes on
+        return answer
+
+    made, logs = make(hub, connect=streams(Slow([stream.STORED])), keep_sleep=lambda _s: asyncio.sleep(0.001))
+    made.post = counting
+    ended = go(made, exported(tmp_path))
+    assert (ended["state"], ended["reason"]) == ("error", "vm_lost")
+    assert hub.actions().count("poll") >= 4  # the first ask, at least two asks during the stream, the ask after it
+    assert "runner.runplace keep_failed error=HubTransportError" in logs
+    assert all(body.get("ticket") == hub.sent[0][1]["ticket"] for _path, body in hub.sent)
+
+
 def test_a_run_that_fails_after_its_placement_ends_its_attempt_and_its_ticket(tmp_path: Path) -> None:
     """A refusal of the hub, an empty export or a broken transfer ends the run: its live attempt is cancelled and its
     ticket closed, so no target keeps a VM for a run nobody follows (logic-b at 858711e)."""

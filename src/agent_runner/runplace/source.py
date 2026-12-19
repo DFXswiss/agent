@@ -14,7 +14,9 @@ follows the answer. One path for every placement, also one on this device itself
    socket, `agent_runner.runplace.stream`): the order, every part in order, `D`; the target answers `S` once it holds
    the whole workspace and checked it. A broken stream is begun again from the order while the attempt waits for it;
    nothing ran. The hub, not this device, decides how long an attempt may wait for its workspace and how often a run is
-   tried (`agent_hub.runplace.store.TRANSFER_WINDOW`, `RUN_ATTEMPTS`, rule E-76).
+   tried (`agent_hub.runplace.store.TRANSFER_WINDOW`, `RUN_ATTEMPTS`, rule E-76). While it streams, the source keeps
+   asking for its ticket every `poll` seconds (`_keep_ticket`): the ticket's grant books the target until the start, and
+   a grant that lapses tells the hub the source is gone (`agent_hub.runplace.store.source_gone`).
 3. **Follow**: the attempt `running` means the target started the command once (`agent_hub.runplace.store`); the run
    waits for `ended`. An attempt that ends before its start (`refused`, `lost`) is placed again by the hub, and the
    next answer names the new attempt; one `lost` after its start ends the run `error` with `vm_lost` - it never runs
@@ -115,6 +117,8 @@ class Source:
     follow_poll: float = FOLLOW_POLL
     placed: Callable[[str, str], Awaitable[None]] | None = None
     """Called with the run ID and the attempt once the hub placed it (the run's row keeps it for a restart)."""
+    keep_sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
+    """The real wait between two asks that keep the ticket while the workspace streams (`_keep_ticket`)."""
 
     async def run(
         self,
@@ -176,7 +180,7 @@ class Source:
             state = str(answer.get("state"))
             if state == "placed":
                 attempt = follow.attempt = answer
-                done = await self._step(run_id, order, exported, answer, follow=follow, record=record)
+                done = await self._step(run_id, order, exported, answer, body=body, follow=follow, record=record)
                 if done is not None:
                     follow.attempt = None  # the run ended with its attempt: nothing is left to end
                     return done
@@ -202,6 +206,7 @@ class Source:
         exported: Path,
         answer: Mapping[str, Any],
         *,
+        body: Mapping[str, Any],
         follow: _Follow,
         record: Callable[[Mapping[str, Any]], Awaitable[None]] | None,
     ) -> dict[str, Any] | None:
@@ -224,7 +229,12 @@ class Source:
             # `S` - a target that lost it (a restart, a start report that failed) asks again, and one that is starting
             # leaves the offer unpaired (`PAIR_SECONDS`); no time of this device decides it, and nothing runs without
             # the hub's one `go`
-            await self._transfer(order, exported, placement, target)
+            keeper = asyncio.ensure_future(self._keep_ticket(body))
+            try:
+                await self._transfer(order, exported, placement, target)
+            finally:
+                keeper.cancel()
+                await asyncio.gather(keeper, return_exceptions=True)
             await self.sleep(self.poll)
             return None
         if state == "ended":
@@ -268,6 +278,18 @@ class Source:
                     message=str(answer.get("message") or "No device can ever hold this VM size.")[:400],
                 )
             return answer
+
+    async def _keep_ticket(self, body: Mapping[str, Any]) -> None:
+        """Ask for the ticket every `poll` seconds while the workspace streams, its answers left to the next ask of
+        `_placed_run`: the hub renews the ticket's grant with each ask, so the target stays booked with the run's VM
+        (occupancy, bookings, one open grant per device) as long as this source holds the run, and a grant that lapses
+        tells the hub that the source is gone (`agent_hub.runplace.store.source_gone`; logic-b at bfc7414)."""
+        while True:
+            await self.keep_sleep(self.poll)
+            try:
+                await self.post(WORK_START, {**body, "action": "poll"})
+            except Exception as error:  # the next ask decides; a lapsed grant ends only an attempt that never ran
+                self.log(f"runner.runplace keep_failed error={type(error).__name__}")
 
     async def _close(self, body: Mapping[str, Any]) -> None:
         try:

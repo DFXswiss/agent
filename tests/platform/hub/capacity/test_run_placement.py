@@ -695,6 +695,79 @@ def test_heartbeats_keep_the_hub_serving_while_a_source_waits_in_its_stream(beat
     store.started()
 
 
+def test_the_source_session_states_are_those_in_which_a_work_start_is_judged() -> None:
+    assert store.SOURCE_SESSION_LIVE == starts.LIVE
+
+
+@pytest.mark.parametrize("asking", [True, False])
+def test_a_source_that_stops_asking_before_the_start_loses_the_attempt_on_the_targets_report(
+    scene: Moves, asking: bool
+) -> None:
+    """The source renews its ticket with every ask, also while it streams the workspace; the target's lease alone keeps
+    no attempt (logic-b at bfc7414). Once the ticket's grant lapsed (past the hub's grace, `lapsed`), the target's next
+    report ends the attempt `cancelled` (`source_gone`) and the target stops; nothing ran, so the ticket stays open and
+    a source that asks again is placed anew. A source that keeps asking keeps its attempt."""
+    _, session = scene.task(state="working")
+    op = operation(scene, session)
+    answer = poll(scene, session, op).json()
+    target = scene.fleet.client(_target_of(scene, answer))
+    pid = answer["placement_id"]
+    assert target.post(REPORT, json={"placement_id": pid, "event": "accepted"}).json()["state"] == "accepted"
+    for _ in range(4):  # 100 s: past the ticket's lease (30 s) and the hub's grace (one attempt lease, 90 s)
+        scene.desk.hub.clock.advance(25)
+        if asking:
+            assert poll(scene, session, op).json()["placement_state"] == "accepted"
+        assert target.post(REPORT, json={"placement_id": pid, "event": "alive"}).json()["state"] in (
+            "accepted",
+            "cancelled",
+        )
+    alive = target.post(REPORT, json={"placement_id": pid, "event": "alive"}).json()
+    if asking:
+        assert alive == {"state": "accepted", "go": False}
+        assert attempts(scene, session) == [(answer["device_id"], "accepted", None)]
+        return
+    assert alive == {"state": "cancelled", "go": False}
+    assert attempts(scene, session) == [(answer["device_id"], "cancelled", store.SOURCE_GONE)]
+    for device in (scene.short, scene.room):  # their capacity reports of before the 100 s are stale
+        scene.desk.online(device, ROOMY)
+    again = poll(scene, session, op).json()  # the source comes back: placed anew, the operation never ran
+    assert again["state"] == "placed"
+    assert again["placement_id"] != pid
+
+
+@pytest.mark.parametrize(
+    ("ended", "started"),
+    [("session", False), ("session", True), ("operation", False), ("operation", True)],
+)
+def test_the_target_stops_an_attempt_whose_session_or_operation_ended(scene: Moves, ended: str, started: bool) -> None:
+    """The hub ends a live attempt whose session left its live states or whose operation ended, on the target's next
+    report, before and after the start - not a device's word (logic-b at bfc7414): the attempt ends `cancelled`, the
+    ticket closes and the target stops its VM."""
+    _, session = scene.task(state="working")
+    op = operation(scene, session)
+    answer = poll(scene, session, op).json()
+    target = scene.fleet.client(_target_of(scene, answer))
+    pid = answer["placement_id"]
+    target.post(REPORT, json={"placement_id": pid, "event": "accepted"})
+    if started:
+        assert target.post(REPORT, json={"placement_id": pid, "event": "started", "token": "a" * 32}).json()["go"]
+    if ended == "session":
+        scene.desk.execute("UPDATE hub.session SET state = 'stopping' WHERE id = %s", session)
+    else:
+        scene.desk.execute("UPDATE hub.operation SET state = 'succeeded' WHERE id = %s", op)
+    reason = "session_ended" if ended == "session" else "operation_ended"
+    assert target.post(REPORT, json={"placement_id": pid, "event": "alive"}).json() == {
+        "state": "cancelled",
+        "go": False,
+    }
+    assert attempts(scene, session) == [(answer["device_id"], "cancelled", reason)]
+    assert scene.desk.rows(
+        "SELECT w.closed_at IS NOT NULL FROM hub.work_start w JOIN hub.run_placement p ON p.work_start = w.seq"
+        " WHERE p.id = %s",
+        pid,
+    ) == [(True,)]
+
+
 def test_a_report_that_meets_a_poll_of_its_ticket_waits_for_it_and_never_deadlocks(scene: Moves) -> None:
     """The source's poll locks the ticket and then its live attempt; the target's report (and the source's cancel) lock
     them in the same order, so a report that arrives while a poll holds the ticket waits for it - before it, the report
