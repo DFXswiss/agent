@@ -1,6 +1,7 @@
 # ADR-1774 section 1.4: a central build's VM the device refused is placed on another device
 
-Pull request #1847 (rule E-92). It closes the refusal path of the build VM's placement for central image builds; it changes no executor selection, no central record, no credential and no build policy, and gap V7 (the build's executor and its credentials come from one device's secrets socket) stays open.
+Pull request #1847 (rule E-92) closes the refusal path of the build VM's placement for central image builds.
+It changes no executor selection, no central record, no credential and no build policy, and gap V7 (the build's executor and its credentials come from one device's secrets socket) stays open.
 
 ## Changed
 

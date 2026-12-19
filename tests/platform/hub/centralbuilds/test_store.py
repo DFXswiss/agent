@@ -679,7 +679,12 @@ def test_a_refused_vm_goes_to_another_device_and_waits_visibly_on_one(  # noqa: 
         now = desk.hub.clock()
         assert store.device_report(connection, refusing, build, {"outcome": "started"}, now) == {"state": "building"}
         assert store.device_report(connection, refusing, build, _refused(build, 1), now) == {"state": "placing"}
-        assert _last_audit(connection) == {"build_id": build, "label": "api-beta", "state": "placing", "reason": "refused"}
+        assert _last_audit(connection) == {
+            "build_id": build,
+            "label": "api-beta",
+            "state": "placing",
+            "reason": "refused",
+        }
         assert store.device_orders(connection, refusing) == []  # the refusing device forgets its placement
         [ordered] = store.executor_orders(connection, UUID(executor.id))
         assert (ordered["state"], ordered["step"]) == ("placing", None)  # the executor serves no head meanwhile
@@ -692,15 +697,22 @@ def test_a_refused_vm_goes_to_another_device_and_waits_visibly_on_one(  # noqa: 
             _decide(desk, connection, {})
             placed = _newest(connection)
         assert (placed.state, placed.placements, placed.reason) == (loop.BUILDING, 2, None)
-        assert placed.device == (str(refusing) if targets == 1 else next(d.id for d in devices if d.id != str(refusing)))
+        assert placed.device == (
+            str(refusing) if targets == 1 else next(d.id for d in devices if d.id != str(refusing))
+        )
         [again] = store.device_orders(connection, UUID(placed.device))
         assert (again["placement"], again["state"]) == (2, "building")
-        assert [row[:2] for row in _rows(connection)[-3:]] == [("building", None), ("placing", "refused"), ("building", None)]
+        assert [row[:2] for row in _rows(connection)[-3:]] == [
+            ("building", None),
+            ("placing", "refused"),
+            ("building", None),
+        ]
 
 
 def test_a_stale_or_repeated_refusal_never_moves_a_later_placement(
     desk: Desk,
     executor: Actor,
+    *,
     runner: Actor,
     wired: list[dict[str, Any]],
     records: Any,
@@ -734,6 +746,7 @@ def test_a_stale_or_repeated_refusal_never_moves_a_later_placement(
 def test_a_refused_vm_is_not_placed_on_a_denied_device_and_other_failures_stay_final(
     desk: Desk,
     executor: Actor,
+    *,
     runner: Actor,
     wired: list[dict[str, Any]],
     records: Any,
@@ -768,6 +781,7 @@ def test_a_refused_vm_is_not_placed_on_a_denied_device_and_other_failures_stay_f
 def test_a_refused_build_of_a_removed_rule_ends_and_no_device_is_ordered_it(
     desk: Desk,
     executor: Actor,
+    *,
     runner: Actor,
     wired: list[dict[str, Any]],
     records: Any,
