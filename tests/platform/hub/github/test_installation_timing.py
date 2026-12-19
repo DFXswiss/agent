@@ -6,7 +6,11 @@ Each call is measured as ADR-1191 section 2 says, by the auto-fix timing test's 
 stack (`Timer`): `CALLS` calls that each change the choice (two choices in turn, so every call writes its row and its
 audit entry) and `CALLS` identical repeats (unchanged). Every statement of the route is taken from the hub's own figures
 (`agent_hub.http.timing.TIMINGS`, a fresh instance for the test): its largest single duration under the route's
-owner. The 99th percentile and the median are printed only as an aid for reports."""
+owner. The 99th percentile and the median are printed only as an aid for reports.
+
+The same test measures `PUT /v1/github-identities/{id}`, an open call of ADR-1191 section 5 whose App upsert this pull
+request changed (`records._store_app`): `RECORD_CALLS` new versions with the same App; the upsert is held to the bound,
+the call's figures are printed for `docs/platform/hub-call-inventory.md` ([M59](#m59))."""
 
 from __future__ import annotations
 
@@ -112,3 +116,40 @@ def test_the_installation_route_and_each_of_its_statements_stay_below_100_ms(
         (item.shape.text[:80], round(item.largest * 1000, 1)) for item in statements if item.largest >= BOUND_SECONDS
     ]
     assert slow == []
+    _the_record_write_with_the_same_app(studio, record, timer, figures_now)
+
+
+RECORD_CALLS = 50
+"""New versions of the record written with the same App (each with a fresh epoch of the org key, sealed before the
+call and outside the timer)."""
+
+
+def _the_record_write_with_the_same_app(studio: Studio, record: str, timer: Timer, found: timing.Timings) -> None:
+    """`PUT /v1/github-identities/{id}` (an open call of ADR-1191 section 5) writes the record's App row with the upsert
+    this pull request changed (`records._store_app`, which keeps the choice of the same App): every call and the upsert
+    measured; the upsert held to the bound, the call's figures printed for the inventory (its own state is open)."""
+    admin, hub = studio.scene.admin.browser, studio.hub
+    expected = 1
+    durations: list[float] = []
+    for version in range(2, 2 + RECORD_CALLS):
+        sealed = studio.company(record_id=record, version=version)
+        body = {
+            "owner_id": sealed["header"]["owner"],
+            "record": sealed,
+            "expected_version": expected,
+            "key": studio.key(sealed["header"]["epoch"]),
+            "app": APP,
+        }
+        hub.clock.advance(1)
+        before = len(timer.seen)
+        response = admin.put(f"/v1/github-identities/{record}", json=body)
+        assert response.status_code == 200, response.text
+        assert len(timer.seen) == before + 1
+        durations.append(timer.seen[-1])
+        expected = version
+    print("ms max/p99/median record write (same App)", [round(value, 1) for value in figures(durations)])
+    upserts = [item for item in found.snapshot().statements if item.shape.text.startswith("INSERT INTO hub.github_app")]
+    assert upserts, "the record write ran no upsert of its App"
+    for item in upserts:
+        print("statement ms largest", round(item.largest * 1000, 1), item.count, item.shape.text[:80])
+    assert all(item.largest < BOUND_SECONDS for item in upserts), [round(i.largest * 1000, 1) for i in upserts]
