@@ -4192,7 +4192,7 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - `repo` is `owner/name` (null while the hub holds no name for the row), `detail` only the planner's codes (`cycle`, `description`, `needs_person`, `reason`, `route`), never a text (KONZEPT E-67).
   - `outcome` is the outcome of the intent's run (`hub.core_pull_intent_run`): `done`, `stale`, `failed` or `refused:<code>`, `claimed` while the run has only its claim, null for an intent that never ran (every `shadow` one).
   - `summary` counts the listed intents per kind and per mode.
-  - One statement after the right's check, along the index `core_pull_intent_org_recorded` (hub-call inventory [M56](../hub-call-inventory.md#m56)).
+  - One statement after the right's check, along the index `core_pull_intent_org_recorded` (hub-call inventory [M57](../hub-call-inventory.md#m57)).
 
 ## 5. Browser live channel
 

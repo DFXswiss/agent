@@ -73,7 +73,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1729: the cancel of a merge request and the revoke of a merge grant are the violation [V22](#v22) (requests over 100 ms on GitHub's runners on develop 82805c81), so six of the eight hold.
 - Since #1738: `POST /v1/workgroups/{wg}/merge-orders` and its `.../{order}/end` are the violation [V22](#v22) as well, until then held in M35 and M36.
 - The reasons: a new order took 123.6 and 110.0 ms on GitHub's runners on develop 23f7b0cd, the end of an order up to 270.4 ms on a work VM with a delayed disk; `GET /v1/workgroups/{wg}/merge-orders` holds as [M34](#m34).
-- Since #1754: the new route `GET /v1/orgs/{org}/pr-intents` (ADR-1661, behind `hub_pr_orchestration`) holds as [M56](#m56); the counts above leave it out.
+- Since #1754: the new route `GET /v1/orgs/{org}/pr-intents` (ADR-1661, behind `hub_pr_orchestration`) holds as [M57](#m57); the counts above leave it out.
 - Since #1687: the three merge-manager routes `/v1/orgs/{org}/merge-managers` hold as [M52](#m52); `GET /v1/orgs/{org}/audit` with the filter `target` is measured there too, the route without it stays not measured.
 - Since #1447: `GET /v1/workgroups/{wg}/tasks` is the violation [V16](#v16), until then the held entry M7, because its read of a task's children had requests over 100 ms.
 - Since #1499: six routes of auto-fix and pr-watch are the violation [V17](#v17), measured on GitHub's runners (one of them, `POST /v1/device/pr-watch`, also an open call).
@@ -1589,7 +1589,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - #1496 at fbfa3a8, `_NAMED_SINCE` on the primary record's upload naming only, after `quiet`: 20.5 ms; `_NAMED_SINCE` alone 0.3 ms (2026-12-18, a 1-core work VM).
 - Measured: 2026-12-18 by #1496 on a 4-core work VM with PostgreSQL 16, `tests/platform/hub/credentials/test_own_login_store_timing.py`.
 
-### M56
+### M57
 
 - Call: `GET /v1/orgs/{org}/pr-intents` (ADR-1661, #1754, `agent_hub.prflow.view`), as an admin and as a member, 200 requests each after 20 warm ones, slowest / p99 / median in ms; 0 of 400 over 100 ms.
 - The statement after the right's check reads the organization's newest 201 intents along `core_pull_intent_org_recorded (org_id, recorded_at DESC, id DESC)` (hub migration `20261219082502_core_pull_intent_org_recorded`), each run's outcome along `core_pull_intent_run_key` and the repository's name from `hub.core_repo`.
@@ -2262,7 +2262,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/orgs/{org}/milestones/{milestone}/tasks/{link}/end` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/models` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/people/agents` | browser | plain | not measured |
-| GET | `/v1/orgs/{org}/pr-intents` | browser | plain | holds [M56](#m56) |
+| GET | `/v1/orgs/{org}/pr-intents` | browser | plain | holds [M57](#m57) |
 | GET | `/v1/orgs/{org}/pull-overview` | browser | plain | holds [M42](#m42) |
 | PUT | `/v1/orgs/{org}/pull-overview` | browser | plain | holds [M43](#m43) |
 | GET | `/v1/orgs/{org}/pulls` | browser | plain | violation [V37](#v37) |

@@ -247,7 +247,7 @@ The second review of this ADR's first pull request found seven defects, and the 
 ## Addendum: the Agent shows the shadow (pull request #1754)
 
 - The Agent shows the shadow read-only through the Agent API: `GET /v1/orgs/{org}/pr-intents` (`org:member`, behind `hub_pr_orchestration`, `agent_hub.prflow.view`) answers an organization's newest 200 recorded intents with their runs' outcomes, counts per kind and mode, and `cut`, as codes only (KONZEPT E-67).
-- It reads with one statement along the index `core_pull_intent_org_recorded` (hub migration `20261219082502_core_pull_intent_org_recorded`), measured within 100 ms on every call (`tests/platform/hub/prflow/test_view_timing.py`, hub-call inventory M56).
+- It reads with one statement along the index `core_pull_intent_org_recorded` (hub migration `20261219082502_core_pull_intent_org_recorded`), measured within 100 ms on every call (`tests/platform/hub/merging/test_pr_intents_timing.py`, hub-call inventory M57).
 
 ## Consequences
 
