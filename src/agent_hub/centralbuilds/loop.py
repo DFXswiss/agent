@@ -22,13 +22,13 @@ and what happened, without a database, so every rule of the section is one funct
   step with that reason and orders nothing new; `error` ends it with the executor's reason.
 - `retry` - the job's next pass orders a step reported `unreachable` again (its next attempt), at most `MAX_RETRIES`
   times per head; the report after the last one ends the build `error` with `unreachable`.
-- `place` - a build `placing` is placed on a runner device (`building`), at most `MAX_PLACEMENTS` times per head.
+- `place` - a build `placing` is placed on a runner device (`building`), at most `MAX_PLACEMENTS` times per build.
 - `on_device` - the device reported `built` (with the archive's size and SHA-256: `upload`, the executor takes the
   archive) or `failed` with its reason (`exit`, `timeout`, `oversized`, `error`), which ends the build. `refused` with
   the placement it was ordered (ADR-1774 section 1.4: the device provably refused the build's VM before it existed, so
   nothing ran) gives just that VM to another device: the build is `placing` again with the reason `refused` and keeps
-  the refusing device in the row, which every placement of the head leaves out until that device reports another
-  capacity (`agent_hub.centralbuilds.store.refusing`); the fourth placement's refusal ends it `error` with `refused`,
+  the refusing device in the row, which every placement of the head leaves out for five minutes
+  (`agent_hub.centralbuilds.store.refusing`); the fourth placement's refusal ends it `error` with `refused`,
   and the next poll judges the same head again (`on_head`), so the head waits for a device instead of ending. A refusal
   of another placement (late, repeated, of an earlier device) changes nothing.
 - `on_device_lost` - the device went offline before it reported `failed` or before the executor confirmed the complete

@@ -14,7 +14,8 @@ pass at the hub's connection pool from the first statement to the commit (`time.
   `CHANGED` rules at a time, as many as change in one minute at the most in production's handful of rules);
 - `steady`: the same heads again, nothing to write (the pass of nearly every minute);
 - `refused`: `CHANGED` builds placing again after their device refused the VM (ADR-1774 section 1.4), which every
-  pass reads in one statement (`store.still_refused`) and tries to place on another device while none can take them.
+  pass reads in one statement (`store.refusing`, `REFUSALS`) and tries to place on another device while none can take
+  them.
 
 The bound is asserted for every single pass; the figures are printed (`pytest -s`). Marked `timing`.
 """
@@ -139,14 +140,16 @@ VALUES (%(session)s, %(task)s, %(task)s, %(task)s, %(task)s, NULL, NULL, 0, 'sto
 
 def _refused(desk: Desk, executor: Actor, rules: list[str]) -> None:
     """ADR-1774 section 1.4: the newest build of each of `rules` placing again after its device refused the VM - the
-    device online and reported before the refusal, so every pass reads the refusals (`store.still_refused`) and asks for
-    another device. The fixed task has a main session (no `no_owner`) but its workgroup no device, so the builds stay
-    placing in every measured pass: the steady cost of a VM that waits visibly for another device."""
+    device's last capacity report (`hub.device.updated_at`) older than the refusal, so every pass reads the refusals
+    (`store.refusing`, statement `REFUSALS`), leaves that device out and asks for another device. The fixed task has a
+    main session (no `no_owner`) but its workgroup no device, so the builds stay placing in every measured pass: the
+    steady cost of a VM that waits visibly for another device."""
     device: Actor = desk.fleet.platform_device()[0]
     features(desk, device, store.DEVICE_FEATURE)
     online(desk, device, ago=30)
     with desk.hub.pool.connection() as connection:
         connection.autocommit = True
+        connection.execute("UPDATE hub.device SET updated_at = now() - interval '1 hour' WHERE id = %s", (device.id,))
         connection.execute(MAIN_SESSION, {"session": "01a27e33-0000-7000-8000-0000000000e5", "task": TASK_ID})
         for rule in rules:
             connection.execute(REFUSED_ROW, {"executor": executor.id, "device": device.id, "rule": rule})

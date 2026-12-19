@@ -30,10 +30,11 @@ decides each next row in one transaction (`decide`, the job `centralbuilds.loop`
    minimum runner version and has room for the rule's cores (a free VM slot and 2 GiB of the VM memory budget per
    core). Without one the build waits `placing`. A build a device gave back with `refused` (`loop.on_refused`, ADR-1774
    section 1.4: the device refused its VM before it existed) waits `placing` with the reason `refused` and that device
-   in its row, and every placement of its head leaves out each device that refused it and reported no other capacity
-   since (`refusing`): just that VM goes to another eligible device, nothing else moves, and while no device can take
-   it, it shows `refused` and is placed as soon as one can. The fourth refused placement ends the build `error` with
-   `refused`, and the next poll judges the same head again (`loop.judged_again`): nothing ran, so nothing repeats.
+   in its row, and every placement of its head leaves out each device that refused it within the last five minutes
+   (`refusing`, `REFUSAL_HOLD_S`): just that VM goes to another eligible device, nothing else moves, and while no device
+   can take it, it shows `refused` and is placed as soon as one can. The fourth refused placement ends the build
+   `error` with `refused`, and the next poll judges the same head again (`loop.judged_again`): nothing ran, so nothing
+   repeats, and the hold keeps the refusing devices out of the new build too.
 5. **Retries.** A step the executor reported `unreachable` is ordered again by the next pass, which raises its attempt
    (`loop.retry`) and tells the executor; the report itself orders nothing new, so the step repeats only with the
    hub's poll, and the sixth report ends the build `error` with `unreachable`.
@@ -86,7 +87,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
 
@@ -172,18 +173,23 @@ TASK_OWNERS = (
 """The organization, workgroup and newest main session of the fixed tasks of a device's orders (`with_owners`; the
 primary key of `hub.task`, the sessions of each task)."""
 ANNOUNCED = "SELECT id FROM hub.device WHERE id = ANY(%s::uuid[]) AND kind = 'platform' AND %s = ANY(features)"
+REFUSAL_HOLD_S = 300
+"""How long a device that refused a VM of a head stays out of that head's placements (`refusing`): five passes of the
+loop. The hub cannot see why a device refused (its disk, its admission), and the figures a runner reports change with
+nearly every heartbeat, so no report proves that the device would admit the VM now: the hold is a fixed time."""
+REFUSAL_ROWS = 64
+"""The newest rows of a rule `refusing` reads: more than the rule can write within `REFUSAL_HOLD_S` (a pass appends
+at most a few rows of a rule, a report one), so every refusal within the hold is among them, and the statement reads a
+fixed number of rows however long the rule's history grows."""
 REFUSALS = (
-    "SELECT r.rule_id::text, b.device_id::text FROM unnest(%s::uuid[], %s::text[]) AS r(rule_id, head)"
-    " JOIN hub.central_build b ON b.rule_id = r.rule_id AND b.head = r.head"
-    " JOIN hub.device d ON d.id = b.device_id"
-    " WHERE b.state = 'placing' AND b.reason = 'refused'"
-    " GROUP BY r.rule_id, b.device_id, d.updated_at"
-    " HAVING max(b.at) >= coalesce(d.updated_at, '-infinity'::timestamptz)"
+    "SELECT DISTINCT r.rule_id::text, b.device_id::text FROM unnest(%s::uuid[], %s::text[]) AS r(rule_id, head)"
+    " CROSS JOIN LATERAL (SELECT head, reason, device_id, at FROM hub.central_build WHERE rule_id = r.rule_id"
+    " ORDER BY n DESC LIMIT %s) AS b"
+    " WHERE b.head = r.head AND b.reason = 'refused' AND b.device_id IS NOT NULL AND b.at > %s"
 )
-"""The devices that refused a VM of a rule's head and reported no other capacity since their newest refusal
-(`refusing`): the rule's rows through its index (`central_build_rule`), the device by its primary key. A device's
-`updated_at` moves only when its reported capacity changes (`agent_hub.stream.presence.heartbeat`), so a heartbeat
-with the same capacity - which the device's refusal already contradicted - brings no device back."""
+"""The devices that refused a VM of a rule's head within the hold (`refusing`): the rule's newest `REFUSAL_ROWS` rows
+through its index (`central_build_rule`), whatever their state - the refusal that sends a build back to `placing` and
+the fourth one, which ends it `error` (`loop.on_refused`), alike."""
 REPLACES = "replace_refused"
 """The field of every device order by which the hub says it takes `refused` with the placement (`device_orders`,
 `agent_runner.ci.central_build.REPLACES`): a runner reports `refused` only to a hub that sends it."""
@@ -711,7 +717,9 @@ def _place(
             count, cores = placed.get(build.device, (0, 0))
             placed[build.device] = (count + 1, cores + (0 if version is None else int(version.field("cpus"))))
     held = refusing(
-        connection, [build for build in builds.values() if build.state == loop.PLACING and build.id not in changes.busy]
+        connection,
+        [build for build in builds.values() if build.state == loop.PLACING and build.id not in changes.busy],
+        now,
     )
     for rule_id, build in sorted(builds.items()):
         if build.state != loop.PLACING or build.id in changes.busy:
@@ -729,16 +737,18 @@ def _place(
             placed[device] = (count + 1, cores + int(version.field("cpus")))
 
 
-def refusing(connection: Connection, placing: list[loop.Build]) -> dict[str, frozenset[str]]:
+def refusing(connection: Connection, placing: list[loop.Build], now: datetime) -> dict[str, frozenset[str]]:
     """The devices each placing build's placement leaves out, by rule ID, in one statement (`REFUSALS`), none without a
-    placing build: every device that refused a VM of the build's head - of this build or of an earlier build of the same
-    head (`loop.judged_again`) - and reported no other capacity since its newest refusal (ADR-1774 section 1.4). So a
-    build goes to an eligible device that did not refuse it, and while there is none it waits `placing` and is placed
-    as soon as a device can take it: another one, or a refusing one once its reported capacity changed."""
+    placing build: every device that refused a VM of the build's head within `REFUSAL_HOLD_S` - of this build or of an
+    earlier build of the same head (`loop.judged_again`) - (ADR-1774 section 1.4). So a build goes to an eligible device
+    that did not refuse it, and while there is none it waits `placing` and is placed as soon as a device can take it:
+    another one, or a refusing one once its hold ended."""
     if not placing:
         return {}
     wanted = sorted({(build.rule_id, build.head) for build in placing})
-    rows = connection.execute(REFUSALS, ([rule for rule, _ in wanted], [head for _, head in wanted])).fetchall()
+    since = now - timedelta(seconds=REFUSAL_HOLD_S)
+    rules, heads = [rule for rule, _ in wanted], [head for _, head in wanted]
+    rows = connection.execute(REFUSALS, (rules, heads, REFUSAL_ROWS, since)).fetchall()
     found: dict[str, set[str]] = {}
     for rule_id, device in rows:
         found.setdefault(str(rule_id), set()).add(str(device))
