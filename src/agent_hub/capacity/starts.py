@@ -50,6 +50,7 @@ from agent_hub.capacity import disk, marks, rebalance, room
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import CAPACITY_MOVE, announced
 from agent_hub.errors import HubError, busy
+from agent_hub.runplace import store as runplace
 from agent_hub.scheduler import load, occupancy
 from agent_hub.scheduler.core import Candidate, judge
 from agent_hub.sessions.effects import Effects
@@ -103,8 +104,10 @@ class Request(BaseModel):
     session_id: UUID
     ticket: str = Field(pattern=r"^[0-9a-f]{16}$")
     cpus: int = Field(strict=True, ge=1, le=64)
-    kind: Literal["work", "ci"]
+    kind: Literal["work", "ci", "run"]
     action: Literal["poll", "refuse", "close"]
+    operation_id: UUID | None = None
+    """The `test.run` operation of a start of kind `run` (required there, refused on any other kind)."""
 
 
 def _admit(
@@ -248,6 +251,115 @@ def _move(
     return False
 
 
+def _admit_run(
+    db: room.Connection,
+    task: TaskRow,
+    device: UUID,
+    req: Request,
+    seq: int,
+    now: datetime,
+    *,
+    need: int,
+    disk_need: int,
+    online: int,
+    refused: bool,
+    turn: bool,
+) -> tuple[Verdict, dict[str, Any] | None]:
+    """A start of kind `run` placed by itself (rule E-92, ADR-1774 gaps V2 and V3, ADR-1776 section 2).
+
+    Every device of the task's workgroup is judged by the order of ADR-1452 (`judge` with the strain of point 7, the
+    occupancy read after the placement lock) - the caller's own device among them and never first because it is the
+    caller's. The first one that can take the start now wins: the caller when its disk fits, it holds no other grant,
+    it did not just refuse and no older ticket of it is due (`stay`); another device when it is a certified platform
+    device that announced `run.placed` and did not refuse or lose this ticket (`runplace.eligible_targets`), offers the
+    size with no other open grant, is not strained, holds the disk of the size in its own class now, and its reported
+    RAM covers the size and its bookings (`room.has_room`, the bookings read for at most `WEIGHED` devices, ADR-1191).
+    Such a device gets the attempt (`runplace.place`): the answer `placed`, and the session stays where it is - no
+    release, no move, no other VM touched. When none can take it now the ticket waits on the caller's reason
+    (`stay`), is judged again after `RETRY` like every ticket - so a device that comes free or comes online later takes
+    it - and the backstop bounds a wait for disk; `impossible` only when no device could ever hold the disk."""
+    caller = str(device)
+    source = room.device(db, device, now)
+    local_disk = disk.judge(source.capacity, disk_need)
+    free = caller in _offering(db, [caller], req.cpus, now)
+
+    def stay() -> Verdict:
+        if local_disk not in (disk.FITS, disk.YIELD):
+            return "waiting", DISK
+        if not free:
+            return "waiting", BUSY
+        if refused:
+            return "waiting", REFUSED
+        if turn:
+            return "waiting", TURN
+        return (GRANT_YIELD if local_disk == disk.YIELD else "grant"), None
+
+    read = load.candidates(db, task.wg_id, now, online)
+    found = load.inputs(db, task.wg_id, now, online, owner=task.owner_id, task=task.id, read=read)
+    candidates = load.with_model(db, found.candidates, load.task_model(db, task.id))
+    classes = runplace.eligible_targets(db, caller, [item.device_id for item in candidates], seq)
+    offering = _offering(db, list(classes), req.cpus, now)
+    sizes: dict[str, tuple[int, int]] = {}
+    for item in candidates:
+        cls = classes.get(item.device_id)
+        if item.device_id not in offering or cls is None or cls not in CLASSES or req.cpus not in CLASSES[cls].cpus:
+            continue
+        target_disk = disk.need_mib(req.cpus, cls)
+        if item.capacity.strain() or disk.judge(item.capacity, target_disk) != disk.FITS:
+            continue
+        sizes[item.device_id] = (memory_mib(req.cpus, cls), target_disk)
+    available = [item for item in candidates if item.device_id == caller or item.device_id in sizes]
+    ranked = judge(load.refreshed(db, available), now, strain=True)
+    weighed = 0
+    for _, item, _fit in ranked.eligible:
+        if item.device_id == caller:
+            if stay()[0] in ("grant", GRANT_YIELD) and local_disk == disk.FITS:
+                return stay(), None
+            continue  # the caller cannot take it now: the devices after it are weighed
+        target_need, target_disk = sizes[item.device_id]
+        if not room.has_room(item, target_need, 0):
+            continue
+        if weighed == WEIGHED:
+            break
+        weighed += 1
+        if not room.has_room(item, target_need, room.booked_mib(db, item.device_id, now)):
+            continue
+        assert req.operation_id is not None
+        attempt = runplace.place(
+            db,
+            work_start=seq,
+            operation_id=req.operation_id,
+            session_id=req.session_id,
+            task_id=task.id,
+            source=caller,
+            target=item.device_id,
+            cpus=req.cpus,
+            memory_mib=target_need,
+            disk_mib=target_disk,
+            now=now,
+        )
+        return ("placed", None), runplace.answer(attempt)
+    if local_disk == disk.NEVER and not any(
+        disk.judge(item.capacity, disk.need_mib(req.cpus, classes[item.device_id])) != disk.NEVER
+        for item in candidates
+        if classes.get(item.device_id) in CLASSES and req.cpus in CLASSES[classes[item.device_id]].cpus
+    ):
+        return (IMPOSSIBLE, DISK), None
+    return stay(), None
+
+
+def _placed_run(db: room.Connection, seq: int, now: datetime, *, closed: bool) -> dict[str, Any] | None:
+    """The answer of a run ticket whose start is placed on another device: its live attempt (settled at `now`: a lease
+    that ran out ends it, `runplace.settle`), or, once the ticket closed, the attempt that started. None: no attempt
+    lives, so the ticket is judged (or answered `closed`) as any other."""
+    if not closed:
+        attempt = runplace.live(db, seq)
+        if attempt is not None and runplace.settle(db, attempt, now) is not None:
+            db.execute("UPDATE hub.work_start SET expires_at=%s WHERE seq=%s", (now + LEASE, seq))
+            return runplace.answer(attempt)
+    return runplace.ended_outcome(db, seq)
+
+
 def _answered_busy(db: room.Connection, session: UUID, now: datetime) -> bool:
     """The session's newest release was asked within `BUSY_HOLD` and its device answered it `busy`."""
     row = db.execute(
@@ -348,6 +460,8 @@ def _lock_owner(db: room.Connection, device: UUID, req: Request, task_id: UUID) 
 def dispatch(  # noqa: PLR0911, PLR0912 - terminal, leased, waiting and ended tickets have separate outcomes
     db: room.Connection, device: UUID, req: Request, now: datetime, online: int, *, effects: Effects
 ) -> dict[str, Any]:
+    if (req.kind == "run") != (req.operation_id is not None):
+        raise HubError("request_invalid")
     task_id, vm_class = _owner(db, device, req)
     occupancy.lock(db)  # the audit lock while the request holds no row (module docstring, "Lock order")
     key = (req.session_id, req.ticket, device, req.kind)
@@ -355,7 +469,7 @@ def dispatch(  # noqa: PLR0911, PLR0912 - terminal, leased, waiting and ended ti
         return _close(db, key, now)
     task, session = _lock_owner(db, device, req, task_id)
     _task_id, state, task_state, depth, moved, held = session
-    if (req.kind == "work" and state not in LIVE) or task_state == "closed":
+    if (req.kind in ("work", "run") and state not in LIVE) or task_state == "closed":
         return _close(db, key, now)
     if vm_class is None or vm_class not in CLASSES or req.cpus not in CLASSES[vm_class].cpus:
         raise HubError("request_invalid")
@@ -371,15 +485,22 @@ def dispatch(  # noqa: PLR0911, PLR0912 - terminal, leased, waiting and ended ti
             return {"state": "closed"}
         inserted = db.execute(
             "INSERT INTO hub.work_start(session_id,ticket,caller,kind,cpus,memory_mib,disk_mib,created_at,"
-            "expires_at,retry_at) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING seq",
-            (*key, req.cpus, need, disk_need, now, now + LEASE, now),
+            "expires_at,retry_at,operation_id) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING seq",
+            (*key, req.cpus, need, disk_need, now, now + LEASE, now, req.operation_id),
         ).fetchone()
         assert inserted is not None
         seq, retry, created = inserted[0], now, now  # a new ticket has no grant, so no order to renew
     else:
         seq, cpus, memory, kind, target, closed, expires, retry, created, yielding = row
-        if (cpus, memory, kind) != (req.cpus, need, req.kind):
+        # a placed run books the RAM of its target's class (`runplace.place`): its cores and kind identify it
+        if (cpus, kind) != (req.cpus, req.kind) or (kind != "run" and memory != need):
             raise HubError("request_invalid")
+        if kind == "run":
+            placed = _placed_run(db, seq, now, closed=closed is not None)
+            if placed is not None:
+                return placed
+            if closed is None and target is not None and str(target) != str(device):
+                target = None  # the attempt on another device ended (`_placed_run` gave its grant back)
         if closed is not None:
             return {"state": "closed"}
         if target is not None and req.action == "poll" and not held and expires > now:

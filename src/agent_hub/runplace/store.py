@@ -1,0 +1,357 @@
+"""The hub's record of placed runs (rule E-92, ADR-1774 gaps V2 and V3, ADR-1776 section 2).
+
+A work start of kind `run` (a `test.run`, `agent_hub.capacity.starts`) is placed by itself: the hub judges every
+eligible device of the task's workgroup - the session's own device among them, never first because it is the
+session's - and takes the least loaded one that has room (ADR-1452's order). When that is another device, `place`
+records one **attempt** in `hub.run_placement` and the ticket's grant names that device: its RAM is booked there like
+every grant (`agent_hub.capacity.room.booked_mib`), and the device holds no second grant meanwhile
+(`agent_hub.capacity.starts._offering`). The session does not move, and no other VM is touched.
+
+**The life of an attempt** (each step one guarded `UPDATE`, so a repetition or a race changes nothing twice):
+
+- `placed`: the target lists it in `run_placements` of its desired state (`device_orders`) and gets the hint
+  `reconcile`. It has `ATTEMPT_LEASE` to accept it; every report renews the lease.
+- `accepted`: the target's physical check obtained the VM (`report` `accepted`). A refusal (`refused`, with the
+  device's reason) or a lease that ran out before the start (`lost`, `device_lost`) ends **only this attempt**: the
+  ticket's grant goes back, and the next poll of the source places the start again with the refused device left out
+  (`refused_targets`). The ticket keeps its place and its age, so a waiting or accepted run never holds a
+  reassignment back.
+- `running`: the target asks to start the command once the whole workspace opened (`report` `started` with a fresh
+  `start_token`). The hub answers `go: true` exactly once per attempt: to the first token, and again to the same token
+  (an answer that was lost); every other token gets `go: false`. The ticket closes then - the VM runs and its device's
+  samples count it from here. A lease that runs out while running ends the attempt `lost` and never places the start
+  again: the command may have run, and a run never runs twice (the source fails the operation `vm_lost`, like a run
+  whose VM went silent on its own device).
+- `ended` (`report` `ended` with the run's state), or `cancelled` by the source (`cancel`: its operation ended, its
+  session ended or its task closed).
+
+Only metadata is written: IDs, devices, size, states, reasons and times. The order, the parts and the result pass the
+relay in memory (`agent_hub.runplace.relay`) and are never stored (rule E-67).
+
+ADR-1191: every function issues a fixed, small number of statements over the primary key or the partial indexes of
+the live attempts (`run_placement_live`, `run_placement_target`, `run_placement_source`); nothing loops over a
+stream, a fleet or the history.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+from agent_hub.crypto import ids
+from agent_hub.crypto.encoding import format_time
+from agent_hub.device.features import RUN_PLACED
+from agent_hub.errors import HubError
+
+Connection = Any
+
+ATTEMPT_LEASE = timedelta(seconds=90)
+"""How long a target has between two reports of an attempt before the hub counts it `lost`: three of the target's
+report intervals (`agent_runner.runplace.target.REPORT_SECONDS`, 30 s)."""
+LIVE = ("placed", "accepted", "running")
+ENDED = ("ended", "refused", "lost", "cancelled")
+OUTCOMES = frozenset({"passed", "failed", "error", "timed_out", "cancelled"})
+EVENTS = frozenset({"accepted", "refused", "alive", "started", "ended"})
+REASON_LOST = "device_lost"
+REASON_CANCEL = frozenset({"operation_ended", "session_ended", "task_closed", "credit_exhausted", "restart"})
+TOKEN_HEX = 32
+
+
+@dataclass(frozen=True)
+class Attempt:
+    id: UUID
+    work_start: int
+    operation_id: UUID
+    session_id: UUID
+    task_id: UUID
+    source: UUID
+    target: UUID
+    cpus: int
+    state: str
+    expires_at: datetime
+    start_token: str | None
+
+
+_COLUMNS = "id, work_start, operation_id, session_id, task_id, source, target, cpus, state, expires_at, start_token"
+
+
+def _attempt(row: Iterable[Any]) -> Attempt:
+    return Attempt(*row)
+
+
+def new_id() -> UUID:
+    """A UUIDv7 for an attempt (the platform's ID form, `agent_hub.crypto.ids`)."""
+    return UUID(ids.uuid7())
+
+
+# -- the source's ticket ---------------------------------------------------------------------------------------------
+
+
+def eligible_targets(connection: Connection, source: str, devices: Iterable[str], work_start: int) -> dict[str, str]:
+    """`device -> vm_class` of the devices of `devices` a run of the ticket `work_start` may be placed on: active
+    certified platform devices (their keys are in every runner's verified platform log) that announced `run.placed`,
+    without an attempt of this ticket that ended `refused` or `lost` (a device that refused the start is not asked for
+    it again; it still takes other starts). Empty while the source itself is no such device: its runner could neither
+    seal to a target nor open a result. One statement."""
+    wanted = sorted({str(item) for item in devices} | {source})
+    rows = connection.execute(
+        "SELECT d.id::text, d.vm_class FROM hub.device d WHERE d.id = ANY(%s::uuid[]) AND d.state = 'active'"
+        " AND d.kind = 'platform' AND %s = ANY(d.features)"
+        " AND NOT EXISTS (SELECT 1 FROM hub.run_placement p WHERE p.work_start = %s AND p.target = d.id"
+        " AND p.state IN ('refused', 'lost'))",
+        (wanted, RUN_PLACED, work_start),
+    ).fetchall()
+    found = {str(row[0]): str(row[1]) for row in rows if row[1] is not None}
+    if source not in found:
+        return {}
+    found.pop(source)
+    return found
+
+
+def live(connection: Connection, work_start: int) -> Attempt | None:
+    """The ticket's live attempt, locked (`FOR UPDATE`), None without one."""
+    row = connection.execute(
+        f"SELECT {_COLUMNS} FROM hub.run_placement WHERE work_start = %s AND state = ANY(%s) FOR UPDATE",
+        (work_start, list(LIVE)),
+    ).fetchone()
+    return None if row is None else _attempt(row)
+
+
+def place(
+    connection: Connection,
+    *,
+    work_start: int,
+    operation_id: UUID,
+    session_id: UUID,
+    task_id: UUID,
+    source: str,
+    target: str,
+    cpus: int,
+    memory_mib: int,
+    disk_mib: int,
+    now: datetime,
+) -> Attempt:
+    """Record a new attempt of the ticket on `target` and grant the ticket there (module docstring). The caller holds
+    the placement lock and the ticket's row (`agent_hub.capacity.starts.dispatch`)."""
+    attempt_id = new_id()
+    expires = now + ATTEMPT_LEASE
+    connection.execute(
+        "INSERT INTO hub.run_placement (id, work_start, operation_id, session_id, task_id, source, target, cpus,"
+        " memory_mib, disk_mib, state, created_at, expires_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'placed', %s, %s)",
+        (attempt_id, work_start, operation_id, session_id, task_id, source, target, cpus, memory_mib, disk_mib, now,
+         expires),
+    )
+    connection.execute(
+        "UPDATE hub.work_start SET target = %s, memory_mib = %s, reason = NULL WHERE seq = %s",
+        (target, memory_mib, work_start),
+    )
+    return Attempt(attempt_id, work_start, operation_id, session_id, task_id, UUID(source), UUID(target), cpus,
+                   "placed", expires, None)
+
+
+def answer(attempt: Attempt) -> dict[str, Any]:
+    """The source's answer for a ticket whose start is placed on another device: the attempt, its target and its
+    state (`placed`, `accepted`, `running`). The source checks the target's keys in its own verified platform log."""
+    return {
+        "state": "placed",
+        "placement_id": str(attempt.id),
+        "device_id": str(attempt.target),
+        "placement_state": attempt.state,
+    }
+
+
+def settle(connection: Connection, attempt: Attempt, now: datetime) -> Attempt | None:
+    """The ticket's live attempt as it stands at `now`: one whose lease ran out before its start ends `lost` and its
+    grant goes back (None: place it again); one that ran out while running ends `lost` and the ticket closes (the
+    command may have run: never again). Returns the attempt while it lives."""
+    if attempt.expires_at > now:
+        return attempt
+    _end(connection, attempt.id, "lost", REASON_LOST, now)
+    if attempt.state == "running":
+        connection.execute(
+            "UPDATE hub.work_start SET closed_at = %s, target = NULL WHERE seq = %s AND closed_at IS NULL",
+            (now, attempt.work_start),
+        )
+    else:
+        _give_back(connection, attempt.work_start, now)
+    return None
+
+
+def _give_back(connection: Connection, work_start: int, now: datetime) -> None:
+    """The ticket's grant goes back after an attempt ended before its start: judged again at the next poll."""
+    connection.execute(
+        "UPDATE hub.work_start SET target = NULL, retry_at = %s, reason = 'refused' WHERE seq = %s"
+        " AND closed_at IS NULL",
+        (now, work_start),
+    )
+
+
+def _end(connection: Connection, attempt_id: UUID, state: str, reason: str | None, now: datetime,
+         outcome: str | None = None) -> bool:
+    row = connection.execute(
+        "UPDATE hub.run_placement SET state = %s, reason = %s, outcome = %s, ended_at = %s"
+        " WHERE id = %s AND state = ANY(%s) RETURNING id",
+        (state, reason, outcome, now, attempt_id, list(LIVE)),
+    ).fetchone()
+    return row is not None
+
+
+def ended_outcome(connection: Connection, work_start: int) -> dict[str, Any] | None:
+    """The newest attempt of the ticket once it ended while running (`lost` after its start, or `ended`): the source
+    then takes the result from the relay, or fails the run `vm_lost` (`lost`). None otherwise."""
+    row = connection.execute(
+        "SELECT id, target, state, reason, outcome FROM hub.run_placement WHERE work_start = %s"
+        " AND started_at IS NOT NULL ORDER BY created_at DESC LIMIT 1",
+        (work_start,),
+    ).fetchone()
+    if row is None:
+        return None
+    return {
+        "state": "placed",
+        "placement_id": str(row[0]),
+        "device_id": str(row[1]),
+        "placement_state": row[2],
+        "reason": row[3],
+        "outcome": row[4],
+    }
+
+
+# -- the attempt's devices -------------------------------------------------------------------------------------------
+
+
+def _locked(connection: Connection, attempt_id: UUID) -> Attempt | None:
+    row = connection.execute(
+        f"SELECT {_COLUMNS} FROM hub.run_placement WHERE id = %s FOR UPDATE", (attempt_id,)
+    ).fetchone()
+    return None if row is None else _attempt(row)
+
+
+def of_target(connection: Connection, device: UUID, attempt_id: UUID) -> Attempt:
+    """The attempt placed on the asking device; `404 not_found` for every other device (no hint that it exists)."""
+    found = _locked(connection, attempt_id)
+    if found is None or found.target != device:
+        raise HubError("not_found")
+    return found
+
+
+def of_source(connection: Connection, device: UUID, attempt_id: UUID) -> Attempt:
+    """The attempt whose session's device asks; `404 not_found` for every other device."""
+    found = _locked(connection, attempt_id)
+    if found is None or found.source != device:
+        raise HubError("not_found")
+    return found
+
+
+def report(
+    connection: Connection,
+    device: UUID,
+    *,
+    attempt_id: UUID,
+    event: str,
+    now: datetime,
+    reason: str | None = None,
+    token: str | None = None,
+    outcome: str | None = None,
+) -> dict[str, Any]:
+    """The target's report of an attempt (module docstring). Answers `{state}` with the attempt's state after the
+    report, and `go` for `started`. A report of an attempt that already ended changes nothing and answers its state,
+    so the target stops (a cancelled or lost attempt)."""
+    if event not in EVENTS:
+        raise HubError("request_invalid")
+    found = of_target(connection, device, attempt_id)
+    state = found.state
+    if state in ENDED:
+        return {"state": state, "go": False}
+    lease = now + ATTEMPT_LEASE
+    if event == "accepted":
+        if state == "placed":
+            connection.execute(
+                "UPDATE hub.run_placement SET state = 'accepted', accepted_at = %s, expires_at = %s WHERE id = %s",
+                (now, lease, found.id),
+            )
+            return {"state": "accepted", "go": False}
+        _renew(connection, found.id, lease)
+        return {"state": state, "go": False}
+    if event == "refused":
+        if state == "running":
+            raise HubError("request_invalid")  # a started run ends with `ended`, never by a refusal
+        _end(connection, found.id, "refused", reason or "refused", now)
+        _give_back(connection, found.work_start, now)
+        return {"state": "refused", "go": False}
+    if event == "alive":
+        _renew(connection, found.id, lease)
+        return {"state": state, "go": False}
+    if event == "started":
+        if token is None or len(token) != TOKEN_HEX:
+            raise HubError("request_invalid")
+        if state == "accepted":
+            connection.execute(
+                "UPDATE hub.run_placement SET state = 'running', started_at = %s, start_token = %s, expires_at = %s"
+                " WHERE id = %s AND state = 'accepted'",
+                (now, token, lease, found.id),
+            )
+            connection.execute(
+                "UPDATE hub.work_start SET closed_at = %s, target = NULL WHERE seq = %s AND closed_at IS NULL",
+                (now, found.work_start),
+            )
+            return {"state": "running", "go": True}
+        if state == "running" and found.start_token == token:
+            _renew(connection, found.id, lease)
+            return {"state": "running", "go": True}  # the first answer was lost: the same start, not a second one
+        return {"state": state, "go": False}
+    # ended
+    if outcome not in OUTCOMES or state != "running":
+        raise HubError("request_invalid")
+    _end(connection, found.id, "ended", None, now, outcome)
+    return {"state": "ended", "go": False}
+
+
+def _renew(connection: Connection, attempt_id: UUID, lease: datetime) -> None:
+    connection.execute("UPDATE hub.run_placement SET expires_at = %s WHERE id = %s", (lease, attempt_id))
+
+
+def cancel(connection: Connection, device: UUID, *, attempt_id: UUID, reason: str, now: datetime) -> dict[str, Any]:
+    """The source ends its attempt (module docstring): `cancelled` while it lives, the ticket closed; an attempt that
+    ended keeps its state. The target stops once its desired state no longer lists it."""
+    if reason not in REASON_CANCEL:
+        raise HubError("request_invalid")
+    found = of_source(connection, device, attempt_id)
+    if found.state in LIVE:
+        _end(connection, found.id, "cancelled", reason, now)
+        connection.execute(
+            "UPDATE hub.work_start SET closed_at = %s, target = NULL WHERE seq = %s AND closed_at IS NULL",
+            (now, found.work_start),
+        )
+        return {"state": "cancelled", "target": str(found.target)}
+    return {"state": found.state, "target": str(found.target)}
+
+
+def device_orders(connection: Connection, device: UUID) -> list[dict[str, Any]]:
+    """`run_placements` of the device's desired state: its live attempts with what it needs to carry one out - the
+    source to fetch from and seal to, the session and task the VM is billed to, the cores. Never the command, the
+    workspace or a credential: those come sealed from the source. One statement over `run_placement_target`."""
+    rows = connection.execute(
+        "SELECT p.id, p.operation_id, p.session_id, p.task_id, t.org_id, t.wg_id, p.source, p.cpus, p.state,"
+        " p.expires_at FROM hub.run_placement p JOIN hub.task t ON t.id = p.task_id"
+        " WHERE p.target = %s AND p.state = ANY(%s) ORDER BY p.created_at, p.id",
+        (device, list(LIVE)),
+    ).fetchall()
+    return [
+        {
+            "placement_id": str(row[0]),
+            "operation_id": str(row[1]),
+            "session_id": str(row[2]),
+            "task_id": str(row[3]),
+            "org_id": str(row[4]),
+            "wg_id": str(row[5]),
+            "source": str(row[6]),
+            "cpus": int(row[7]),
+            "state": str(row[8]),
+            "expires_at": format_time(row[9]),
+        }
+        for row in rows
+    ]

@@ -222,6 +222,13 @@ on it with the first child's session ID and names the reason in `get_subagent_re
 takes an instruction that names the first child (`sessions[].retry_of`). The hub creates an attempt only for a parent
 whose device announced it, places it only on a device that announced it and lists the fields only to such a device:
 the parser of an older runner refuses unknown fields of the device state."""
+RUN_PLACED = "run.placed"
+"""The runner takes part in placed runs (rule E-92, ADR-1774 gaps V2 and V3, ADR-1776): as a source it asks the hub for
+a `test.run` with a work start of kind `run` and follows the answer `placed` (the export streamed through the relay of
+`agent_hub.runplace.relay`, sealed to the target), and as a target it carries out the `run_placements` of its desired
+state. The hub places a run on another device only when the source and the target both announced it and both are
+certified platform devices (their keys come from the verified platform log); a device without it keeps every run on
+its own device as before."""
 MAX_FEATURES = 48
 """Room for every token a runner announces (at most 44 since `central.revocation`, ADR-538 step P4,
 `code.runner_outdated` (`agent_hub.compat.KNOWS_CODE`), `subagent.retry`, the owner's order of 2026-12-15,
