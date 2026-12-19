@@ -68,16 +68,22 @@ export function ApprovalKeys() {
     (method: string, target: string, options?: { body: unknown }) => app.client.request(method, target, options),
     [app],
   );
-  const read = useCallback(async () => {
-    try {
-      setLoad({ kind: 'ready', keys: (await loadApprovalKeys(request)).keys });
-    } catch (caught) {
-      setLoad({ kind: 'failed', code: errorCode(caught) });
-    }
-  }, [request]);
+  // every read of the list is one attempt; an answer of an attempt left already is dropped
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    void read();
-  }, [read]);
+    let live = true;
+    loadApprovalKeys(request).then(
+      (found) => live && setLoad({ kind: 'ready', keys: found.keys }),
+      (caught: unknown) => live && setLoad({ kind: 'failed', code: errorCode(caught) }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [request, attempt]);
+  const read = () => {
+    setLoad({ kind: 'loading' });
+    setAttempt((value) => value + 1);
+  };
 
   const add = async (place: KeyPlace) => {
     setBusy(true);
@@ -92,7 +98,7 @@ export function ApprovalKeys() {
       else if (caught instanceof Error && caught.name === 'InvalidStateError') setNotice(t('release.keys.exists'));
       else setNotice(error(errorCode(caught)).title);
     }
-    await read();
+    read();
     setBusy(false);
   };
 
@@ -113,7 +119,7 @@ export function ApprovalKeys() {
       {load.kind === 'failed' && (
         <div role="alert" className="flex flex-col gap-2" data-testid="release.keys.failed" data-code={load.code}>
           <p className="text-sm text-red-800">{error(load.code).title}</p>
-          <button type="button" className={`${BUTTON} self-start`} onClick={() => void read()}>
+          <button type="button" className={`${BUTTON} self-start`} onClick={read}>
             {t('release.keys.retry')}
           </button>
         </div>
