@@ -572,16 +572,16 @@ def run(context: Any) -> int:
     return project_pass(context.pool.connection, context.clock)
 
 
-_TABLES = ("report_task", "report_topic", "report_sprint_series", "report_sprint", "report_scope_wg")
-
-
 def rebuild(connection: Connection) -> int:
     """The rebuilder `reports` (`agent_hub.backup.rebuild`): the projection computed anew from the audit rows up to the
     cursor, inside the caller's transaction; the number of rows applied. The cursor stays, so a rebuild of a projection
     that the job kept equals it (`--check`)."""
     connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (REPORT_LOCK,))
-    for table in _TABLES:
-        connection.execute(f"DELETE FROM hub.{table}")
+    connection.execute("DELETE FROM hub.report_task")
+    connection.execute("DELETE FROM hub.report_topic")
+    connection.execute("DELETE FROM hub.report_sprint_series")
+    connection.execute("DELETE FROM hub.report_sprint")
+    connection.execute("DELETE FROM hub.report_scope_wg")
     through, _ = cursor(connection)
     after, applied = 0, 0
     while after < through:

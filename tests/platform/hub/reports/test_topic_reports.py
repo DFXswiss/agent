@@ -1,0 +1,83 @@
+"""U-HUB-reports (ADR-906 section 7; work package WM-12): the cumulative flow and created against resolved of a topic,
+computed from the audit rows by the job, each figure exact.
+
+The scene, every change at 12:00 UTC of its day: on 2026-11-21 three captured tasks enter the topic (`todo`), the first
+is moved to `inProgress` and the second completed; on the 22nd two more enter, the third is completed and the first
+moves to another topic.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from tests.platform.hub.reports.support import created, flow, later, series
+from tests.platform.hub.sprints.support import fields, in_topic, topic
+from tests.platform.hub.tasks.support import Desk
+
+WINDOW = {"from": "2026-11-20", "to": "2026-11-23"}
+
+
+def _scene(desk: Desk) -> dict[str, Any]:
+    main, other = topic(desk), topic(desk)
+    first = in_topic(desk, main, 3)
+    assert fields(desk, first[0], {"status": "inProgress"}).status_code == 200
+    assert fields(desk, first[1], {"status": "completed"}).status_code == 200
+    later(desk)
+    in_topic(desk, main, 2)
+    assert fields(desk, first[2], {"status": "completed"}).status_code == 200
+    assert fields(desk, first[0], {"topic_id": other}).status_code == 200
+    return {"topic": main, "other": other}
+
+
+def _bands(found: dict[str, Any]) -> list[tuple[str, Any]]:
+    return [
+        (day["day"], None if day["bands"] is None else [(b["category"], b["status_id"], b["count"]) for b in day["bands"]])
+        for day in found["days"]
+    ]
+
+
+def test_created_against_resolved(desk: Desk) -> None:
+    scene = _scene(desk)
+    found = created(desk, scene["topic"], **WINDOW)
+    assert series(found, "created", "resolved", "created_sum", "resolved_sum") == [
+        ("2026-11-20", 0, 0, 0, 0),
+        ("2026-11-21", 3, 1, 3, 1),
+        ("2026-11-22", 2, 1, 5, 2),
+        ("2026-11-23", None, None, None, None),
+    ]
+    assert found["figures"] == {"created": 5, "resolved": 2}
+    assert (found["from"], found["to"]) == ("2026-11-20", "2026-11-23")
+    moved = created(desk, scene["other"], **WINDOW)
+    assert series(moved, "created", "resolved")[1:3] == [("2026-11-21", 0, 0), ("2026-11-22", 1, 0)]
+
+
+def test_the_cumulative_flow(desk: Desk) -> None:
+    scene = _scene(desk)
+    found = flow(desk, scene["topic"], **WINDOW)
+    assert _bands(found) == [
+        ("2026-11-20", [("todo", None, 0), ("inProgress", None, 0), ("completed", None, 0)]),
+        ("2026-11-21", [("todo", None, 1), ("inProgress", None, 1), ("completed", None, 1)]),
+        ("2026-11-22", [("todo", None, 2), ("inProgress", None, 0), ("completed", None, 2)]),
+        ("2026-11-23", None),
+    ]
+    assert _bands(flow(desk, scene["other"], **WINDOW))[2] == ("2026-11-22", [("inProgress", None, 1)])
+
+
+def test_the_default_window_is_the_readers_last_thirty_days(desk: Desk) -> None:
+    scene = _scene(desk)
+    found = created(desk, scene["topic"])
+    assert (found["from"], found["to"], len(found["days"])) == ("2026-10-24", "2026-11-22", 30)
+    east = created(desk, scene["topic"], tz="Pacific/Kiritimati")
+    assert (east["from"], east["to"]) == ("2026-10-25", "2026-11-23")
+    assert series(east, "created")[-2:] == [("2026-11-22", 3), ("2026-11-23", 2)]
+
+
+def test_a_topic_without_rows_answers_zeros(desk: Desk) -> None:
+    empty = topic(desk)
+    found = flow(desk, empty, **WINDOW)
+    assert _bands(found) == [
+        ("2026-11-20", []),
+        ("2026-11-21", []),
+        ("2026-11-22", None),
+        ("2026-11-23", None),
+    ]

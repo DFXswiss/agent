@@ -2177,6 +2177,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/orgs/{org}/boards/{board}/backlog/tasks` | browser | plain | violation [V31](#v31) |
 | GET | `/v1/orgs/{org}/boards/{board}/columns/{column}/cards` | browser | plain | violation [V32](#v32) |
 | GET | `/v1/orgs/{org}/boards/{board}/lanes` | browser | plain | violation [V32](#v32) |
+| GET | `/v1/orgs/{org}/boards/{board}/reports/velocity` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/boards/{board}/sprints` | browser | plain | violation [V31](#v31) |
 | POST | `/v1/orgs/{org}/boards/{board}/unarchive` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/boards/{board}/view` | browser | plain | violation [V21](#v21) |
@@ -2245,6 +2246,8 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/orgs/{org}/sprints/{sprint}/archive` | browser | plain | violation [V31](#v31) |
 | POST | `/v1/orgs/{org}/sprints/{sprint}/complete` | browser | plain | violation [V31](#v31) |
 | GET | `/v1/orgs/{org}/sprints/{sprint}/health` | browser | plain | violation [V31](#v31) |
+| GET | `/v1/orgs/{org}/sprints/{sprint}/reports/burndown` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/sprints/{sprint}/reports/burnup` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/sprints/{sprint}/start` | browser | plain | violation [V31](#v31) |
 | POST | `/v1/orgs/{org}/sprints/{sprint}/unarchive` | browser | plain | violation [V31](#v31) |
 | GET | `/v1/orgs/{org}/support` | browser | plain | not measured |
@@ -2255,6 +2258,8 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/orgs/{org}/topics/{topic}/boards` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/topics/{topic}/keys/start` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/topics/{topic}/keys/{number}` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/topics/{topic}/reports/created-resolved` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/topics/{topic}/reports/cumulative-flow` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/topics/{topic}/timeline` | browser | plain | violation [V30](#v30) |
 | GET | `/v1/orgs/{org}/topics/{topic}/types` | browser | plain | not measured |
 | PUT | `/v1/orgs/{org}/topics/{topic}/types` | browser | plain | not measured |
