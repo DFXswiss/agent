@@ -1,6 +1,7 @@
 # ADR-1148: Pause tasks by urgency when the free subscription quota of their organization is low
 
 Status: Accepted (2026-12-14, a rule of the owner).
+Amended by [ADR-1517](1517-no-open-pull-request-without-a-working-session.md) §6 (2026-12-19): while `open_pull_guard` is on, a main session of a task working on an open pull request that waits for no person is never held (release cause `open_pull`).
 Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §4 point 3 (a main session may wait while an access is usable), [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §6 (one more reason and trigger of a wait), [ADR-076](076-situation-view-and-attention-categories.md) §2 (one more attention reason) and [ADR-640](640-business-agent.md) §2.4.
 
 - [KONZEPT](../KONZEPT.md): [E-41](../KONZEPT.md#e-41), [E-66](../KONZEPT.md#e-66), [E-70](../KONZEPT.md#e-70), [E-73](../KONZEPT.md#e-73), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78)

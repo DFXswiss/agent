@@ -2,6 +2,7 @@
 
 Status: Proposed (2026-12-17); amends [ADR-320](320-hosted-orchestrator.md) §3 (two reads more for the orchestrator), [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) P4 (a third kind of the hub's notices) and [ADR-1299](1299-no-work-for-a-device-below-the-minimum-runner-version.md) (runner version 4).
 Amended by [ADR-1490](1490-the-hub-supervises-unfinished-pull-request-work.md) §5: a head the supervision woke or escalated is skipped (section 5).
+Amended on 2026-12-19 (section 6): orders repeat hourly, blockers are counted, and the urgency hold never pauses a task working on an open pull request; this amends [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md) §2.
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-76](../KONZEPT.md#e-76), [E-83](../KONZEPT.md#e-83), [E-88](../KONZEPT.md#e-88), [E-89](../KONZEPT.md#e-89)
 - Deviates from DESIGN.md: no
@@ -74,6 +75,21 @@ The owner answered the orchestrator's finding that open draft pull requests of D
   A held lock makes the step `busy`, decided on the next pass; ADR-1490 §5 describes the lock order and the converse rule of the supervision.
 - With the switch `pull_supervision` off the guard reads no row of the supervision and acts as this ADR describes, whatever rows exist.
 - With the switch `pull_supervision` off the guard takes no lock of the pull request (`PULL_LOCK`) either.
+
+### 6. Amendment of 2026-12-19: again, counted, never paused
+
+The owner repeated the order three times on 2026-12-19: "jetzt sicherstellen dass zu jedem offenen agent repo pr auch effektiv eine session wirklich am arbeiten ist".
+Observed that day: prompts to suspended sessions stayed in the queue, and the quota pause of [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md) held tasks with an open pull request.
+
+- **Again**: the guard no longer stops after one order per head.
+  A session that ended its turn again gets the next `notice` once the last notice or start of that session was handed and is `REPEAT_AFTER` (one hour) old; an undelivered one is never ordered twice.
+  A task whose started session ended again gets the next `start` one hour after the last start; `gave_up` stays recorded once per head and the owner still sees the failed session.
+- **Counted**: a pull request the guard leaves alone because it waits for a named person is recorded once per head as the order `waits`, and one without a responsible task as `no_task` (`hub.core_pull_order`, no session; `no_task` also without a task).
+  Each is audited `pr.unattended` with that step: on the task for `waits`, on the pull request's row (target kind `core_pull`) for `no_task`, so the blockers are counted by `list_audit` and never hidden.
+- **Never paused**: while `open_pull_guard` is on, the urgency rule holds no main session of a task that works on an open pull request of a listed, coordinated core repository waiting for no person (a link by the title or in a working role, `openpulls.store.works_on_open_pull`).
+  The lookup is asked only where the rule would hold, after the hosted orchestrator's, and an open hold of such a session ends with the cause `open_pull` (`session.urgency_released`).
+  The quota pause is what kept suspended sessions from taking their prompts, so this exemption also lets those prompts be delivered.
+- Not covered still: the hub cannot open a task for a pull request without one, since a task's title and prompt are sealed for the hub; such a pull request is counted (`no_task`) for a person's orchestrator to capture a task.
 
 ## Consequences
 
