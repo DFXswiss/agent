@@ -65,7 +65,7 @@ The run's row and events stay on the session's device; the VM on the target belo
 ### 8. Timing (rule E-87, ADR-1191)
 
 Every new request is a few indexed statements; the WebSocket is timed to its accept.
-Measured at production volume (hub call inventory, entry M58): every call well under 100 ms, the slowest single request 19.4 ms.
+Measured at production volume (hub call inventory, entry M59): every call well under 100 ms, the slowest single request 19.4 ms.
 
 ## 9. Required and verified
 
