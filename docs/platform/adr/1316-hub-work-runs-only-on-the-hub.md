@@ -209,6 +209,14 @@ D-1 was left open by that mandate (it touches a secret); the owner decided it on
   The hub builds every other fact of the auto-merge itself.
   This is decision A of [ADR-695](695-auto-merge-per-task-and-pull-request.md) (P5): the coordinating session of the task chose it on 2026-12-15 while building pull request #1325 and asked the owner about it, who did not answer.
 
+### Amendment of D-7 (2026-12-19): the hub keeps the workgroup's constraints
+
+The owner ordered for the hub's own merges: the hub retains every existing merge constraint of a workgroup itself and applies it; it never substitutes weaker criteria.
+The device's check under the merge lock stays for the device's merges; for the hub's merges (ADR-1660) the hub keeps the constraints in the clear, published by a holder of the workgroup key - a person with `wg:write` after each save of the settings, through the Agent API - and accepted only for exactly the newest settings event the hub holds.
+No device publishes them: a device coordinates nothing ([E-88](../KONZEPT.md#e-88); [E-78](../KONZEPT.md#e-78), runner devices get no new functions), so there is no runner step and no device route for it, and a workgroup no person published keeps the device's way (fail-safe).
+With the switch `merge_criteria_hub` on, the hub checks them before its merge and refuses loudly with the rule's reason: no current constraints (`merge_criteria`), a protected base, passed verdicts (the hub cannot count them, so never met), or checks and approvals of exactly the head that its own fresh facts do not show.
+The details are in ADR-1660, amendment of 2026-12-19.
+
 ## Consequences
 
 - No behaviour changes with this decision itself; the work packages move the coordination.
