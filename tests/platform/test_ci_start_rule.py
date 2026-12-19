@@ -146,9 +146,9 @@ GUARD_REMOVED = ("a38-guard.yml", "a38-pr-event.yml")
 """The guard's workflow files this repository removed (ADR-871 section 7, phase 3); the consumer examples
 (`examples/a38-guard.yml`, `examples/a38-pr-event.yml`) stay for the repositories that still run the guard."""
 CONTROL_PINS = {
-    "auto-release-pr.yaml": "44a69b62c919a7bbe5e2ef67a953429cfe6d420218d121133ebb4bcdcd0c95b0",
-    "platform-release-source.yml": "7d54c94d67f83b0db0dcc455dc34aed395ed471d12366631497a88e8229b9d5e",
-    RELEASE_GATE_FILE: "443d28609c14be56e331902af2f6c1e5019da919e6843d7222c73f12da4f43f6",
+    "auto-release-pr.yaml": "091ba4428050ae3803e7e9c96b0728519438cbeb5e2287b6eedfa5ebfe340a05",
+    "platform-release-source.yml": "74571be7e48f62fa1f8be4ac09d4589f4a0a5a28bf8504bc09ce828301b0a193",
+    RELEASE_GATE_FILE: "4e1c9837fb83eba3429e059ede1696046546037729b917a3bc5f484c29d8c211",
 }
 """SHA-256 of the triggers and the jobs of each control workflow (`pin`): a new trigger, a new step, command, action,
 runner or job fails until the owner's rule covers it and the pin is updated here."""
@@ -164,11 +164,11 @@ SCRIPT = re.compile(
 """A path of a repository script in a command."""
 WF = ".github/workflows/"
 CONTROL_FILE_PINS = {
-    f"{WF}ci-after-review-1.yml": "ec3434d1cb67f039bdcad548008ac36f59aa8c449955bdd4dc6fbcc77ab19e38",
+    f"{WF}ci-after-review-1.yml": "ffc0cddf6b98740e32fa10d63f9b8f9bd83db619d6942aff680e4932b0aa61bb",
     f"{WF}ci-cancel.yml": "775fd4649c5485c18b246a6fcd922fbfb889ab6b4a087912b9ff5dc26fc36c15",
     f"{WF}ci-cancel-nothing.yml": "c70bc1f7bea3c3df4c007714784e0a458710f66187e114c771ed6b984004e776",
-    f"{WF}platform-release-source.yml": "05db067163d90303f127c307c6b838dc55beefcf0310860509868cee17d89286",
-    f"{WF}{RELEASE_GATE_FILE}": "f11c6ed7fe5a10fc827140494937b954bddb90b0e95313a6088c1c4311c43a5d",
+    f"{WF}platform-release-source.yml": "ca0719bdb6acfc4c41f0fc83d93e99681956b7961f48d64403d278c0be09e784",
+    f"{WF}{RELEASE_GATE_FILE}": "b46964dae063fe4713301b9c5724d1ee2a1bfc6ea259153b0b6c47544aa85308",
     f"{WF}{RELEASE_SUITES_FILE}": "630c16142b7d06fbc4899e53cef4c569f39e275501b16119c595904af559efc4",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
@@ -199,6 +199,7 @@ GATE_SCRIPT_CHANGED = "the gate's script is not the pinned script"
 GATE_SCRIPT_EXPRESSION = "the gate's script holds a ${{ expression"
 """Every value of the event reaches the gate's script through the step's `env`; an expression in the script would
 paste a comment's body, a title or a branch name into the code (script injection)."""
+LIGHT_CANCEL = "${{ github.event_name != 'push' || github.ref != 'refs/heads/develop' }}"
 LIGHT_NEEDS: dict[str, Any] = {}
 """The exact `needs` of each light job (`<file>/<job>` -> value); today none, so any `needs` is refused."""
 LIGHT_RUNS_ON = "ubuntu-latest"
@@ -441,7 +442,7 @@ ALLOWED_EVENTS = frozenset(
 `repository_dispatch`, `pull_request_target`, the review events and every other event are refused. The one exception:
 `merge_group` in a workflow of `QUEUE_FILES`, with exactly `QUEUE_TRIGGER` (ADR-1458)."""
 LIGHT_TRIGGER_SET = {
-    "workflow_dispatch": {"inputs": ["head", "pr"]},
+    "workflow_dispatch": {"inputs": ["extended", "head", "pr"]},
     "push": {"branches": ["develop", "staging", "main"]},
 }
 SIGNAL_TYPES = ["opened", "reopened", "synchronize", "edited", "ready_for_review"]
@@ -710,10 +711,11 @@ def _concurrency_breaches(name: str, data: dict[Any, Any], on: dict[str, Any]) -
             want = GROUP
         else:
             want = REF_GROUP
+        cancel_ok = cancel == LIGHT_CANCEL if name in LIGHT_FILES else cancel is True
         if group != normal(want):
             found.append(f"{name}: concurrency group is not {want}")
-        elif cancel is not True:
-            found.append(f"{name}: concurrency without cancel-in-progress: true")
+        elif not cancel_ok:
+            found.append(f"{name}: only a push of develop may keep a running light check (cancel-in-progress)")
     return found
 
 
@@ -1153,14 +1155,14 @@ def test_the_push_filter_model_refuses_what_it_does_not_cover(pattern: str) -> N
 def test_no_push_of_a_long_lived_branch_joins_a_target_s_group(name: str) -> None:
     """No canceller job keeps a group of its own for a push of develop, staging or main any more: such a push starts
     no run, so its push run of a light workflow and a heavy suite a person started there go on; a newer manual run of
-    the same suite, and a newer light push run, still replace the older one through the target's own group."""
+    the same suite still replaces its older run. Only a push of develop preserves a running light check."""
     workflows = committed()
     on = triggers(workflows[CANCEL_FILE])
     for branch in sorted(BRANCHES):
         assert not push_starts_a_run(on["push"], f"refs/heads/{branch}")
     assert "none-" not in canceller_group(workflows, name)
     assert "github.run_id" not in canceller_group(workflows, name)
-    assert workflows[name]["concurrency"]["cancel-in-progress"] is True
+    assert workflows[name]["concurrency"]["cancel-in-progress"] == (LIGHT_CANCEL if name in LIGHT_FILES else True)
 
 
 @pytest.mark.parametrize("name", sorted(HEAVY_SUITES))
@@ -3425,6 +3427,12 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     ),
     ("K-no-cancel", "platform-static.yml", lambda d: d["concurrency"].update({"cancel-in-progress": False}), "cancel"),
     (
+        "K-develop-cancels-running-sample",
+        "platform-pr-check.yml",
+        lambda d: d["concurrency"].update({"cancel-in-progress": True}),
+        "cancel-in-progress",
+    ),
+    (
         "K-light-with-workflow-call",
         "platform-static.yml",
         lambda d: (d[True].update({"workflow_call": None}), d["concurrency"].update({"group": "static"})),
@@ -3927,7 +3935,7 @@ def test_the_gate_reads_which_inputs_a_workflow_file_declares(text: str, inputs:
 @pytest.mark.parametrize("name", sorted(LIGHT_FILES))
 def test_the_committed_light_workflows_declare_pr_and_head(name: str) -> None:
     text = (WORKFLOWS / name).read_text(encoding="utf-8")
-    assert _gate_module()["dispatch_inputs"](text) == {"pr", "head"}
+    assert _gate_module()["dispatch_inputs"](text) == {"pr", "head", "extended"}
 
 
 SKIPPED = (
@@ -4680,6 +4688,15 @@ def test_the_gate_dispatches_every_light_workflow_with_the_verified_head(tmp_pat
 def test_the_gate_dispatches_platform_static_only_for_its_paths(tmp_path: Path) -> None:
     calls = run_gate(tmp_path, comments=[review_comment()], files=["docs/a38.md", "web/src/x.ts"])
     assert _dispatched(calls) == ["platform-pr-check.yml"]
+
+
+def test_concept_only_changes_get_the_current_head_check(tmp_path: Path) -> None:
+    files = ["docs/platform/KONZEPT.md", "docs/platform/spec/01-requirements.md", "CONTRIBUTING.md", "REVIEW.md"]
+    calls = run_gate(tmp_path, comments=[review_comment()], files=files)
+    assert _dispatched(calls) == ["platform-pr-check.yml"]
+    assert all("extended" not in " ".join(call) for call in calls)
+    tests = json.loads((ROOT / "tests/platform/light-consistency.json").read_text("utf-8"))
+    assert "tests/platform/test_key_model.py" in tests["platform"]
 
 
 @pytest.mark.parametrize(
@@ -5887,12 +5904,9 @@ HEAVY_CANCEL_RULE = (
 """Review 1 pass 7 (2); a heavy suite started by hand on develop, staging or main is no longer cancelled by the next
 push there (ADR-957, addenda): since the second addendum the trigger leaves those pushes out."""
 LIGHT_PUSH_REPLACE_RULE = (
-    "The newer light push run of such a branch still replaces the older one in its own group "
-    "(`<name>-refs/heads/<branch>`, `cancel-in-progress: true`), as a newer manual run of a heavy suite replaces the "
-    "older one on the same branch."
+    "On a push to `develop`, each light workflow finishes the running check and replaces its pending run with "
+    "the newest one in that group. Only the release head's own results count."
 )
-"""The push of develop, staging or main cancels through no canceller job, but its light workflows' own groups still
-replace the older light push run of that branch."""
 HEAVY_CANCEL_WRONG = (
     "ends with the next commit of that branch",
     "A heavy suite's canceller job also cancels on a push to develop",
@@ -6430,8 +6444,10 @@ def test_the_required_light_job_runs_the_release_build_checks_of_the_web_client(
     condition and no `continue-on-error` that could skip or soften it."""
     guard = json.loads((ROOT / ".github" / "pr-guard.json").read_text(encoding="utf-8"))
     assert ".github/workflows/platform-pr-check.yml" in guard["lifecycle"]["required_workflows"]
-    # 8: the job also runs the fast consistency tests (tests/platform/test_light_consistency.py)
-    assert committed()["platform-pr-check.yml"]["jobs"]["check"]["timeout-minutes"] == 8
+    assert committed()["platform-pr-check.yml"]["jobs"]["check"]["timeout-minutes"] == (
+        "${{ github.event_name == 'workflow_dispatch' && inputs.extended && 8 || "
+        "github.event_name == 'push' && 5 || 7 }}"
+    )
     steps = _pr_check_steps()
     step = _web_check_step()
     index = steps.index(step)

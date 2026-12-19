@@ -1,6 +1,6 @@
 """The fast consistency tests of the light check `platform-pr-check` (CONTRIBUTING.md "Heavy test suites").
 
-    python3 -I scripts/light_consistency.py platform|web
+    python3 -I scripts/light_consistency.py platform|web|ui
 
 A consistency test checks files of the repository - closed lists, contracts, ADR anchors, documentation, hygiene, pins -
 alone, together with the code they describe or through a double on the loopback interface, and needs no PostgreSQL,
@@ -15,6 +15,7 @@ develop.
   (`tests/platform/pytest.ini`) and four workers; run it before `npm ci` of the web client, since the hygiene scan walks
   `web/` and skips `node_modules` only after reading its tree.
 - `web`: the listed Vitest files of `web/tests` in the project `node` (no jsdom), after `npm ci` in `web/`.
+- `ui`: a bounded set of jsdom tests for the changed screens. On a combined head run the whole set.
 
 Every listed file must exist (a renamed test would otherwise drop out of the run unnoticed); the exit code is the one of
 the test run, 2 for a missing file, a wrong argument or an unfit environment. `tests/platform/test_light_consistency.py`
@@ -31,6 +32,7 @@ names it with its remedy and ends with 2 before any test runs; it changes no tes
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -45,6 +47,12 @@ SCHEMA = "light-consistency/v1"
 SUITES = ("platform", "web")
 WEB = ROOT / "web"
 PYTEST_WORKERS = "4"
+UI_TESTS = {
+    "tests/ui/open-pulls.test.tsx": ("src/ui/screens/open-pulls/", "src/core/i18n/lazy/repos."),
+    "tests/ui/release-keys.test.tsx": ("src/ui/release/", "src/core/release/", "src/core/i18n/lazy/release."),
+}
+"""A small, explicit list. Never expand an untrusted filename into a Vitest filter or start the full UI suite."""
+SHARED = ("src/ui/screens/pulls/", "src/ui/shell/", "src/core/config/", "src/core/store/", "tests/ui/setup.")
 INSTALL = 'python3 -m pip install -e ".[platform,platform-test]"'
 """The install step of the job `check` (`tests/platform/test_light_consistency.py` keeps both equal)."""
 
@@ -142,9 +150,58 @@ def command(suite: str, tests: list[str]) -> list[str]:
     return ["npx", "--no-install", "vitest", "run", "--project", "node", *tests]
 
 
+def ui_tests() -> list[str]:
+    """A dispatch on a feature branch compares snapshots, so a change on an earlier commit is included too.
+
+    A push, a combined release, or any uncertainty runs both files. The check never waits on a newer base.
+    """
+    ref = os.environ.get("GITHUB_REF", "")
+    if (
+        os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch"
+        or not ref.startswith("refs/heads/")
+        or ref in {"refs/heads/develop", "refs/heads/staging", "refs/heads/main"}
+    ):
+        return list(UI_TESTS)
+    try:
+        subprocess.run(
+            ["git", "fetch", "--quiet", "--no-tags", "--depth=1", "origin", "refs/heads/develop"],
+            cwd=ROOT,
+            check=True,
+            timeout=15,
+        )
+        diff = subprocess.check_output(
+            ["git", "diff", "--no-renames", "--name-only", "-z", "FETCH_HEAD", "HEAD", "--", "web/"],
+            cwd=ROOT,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return list(UI_TESTS)
+    paths = [os.fsdecode(path).removeprefix("web/") for path in diff.split(b"\0") if path]
+    return [
+        test
+        for test, prefixes in UI_TESTS.items()
+        if any(path == test or path.startswith(prefixes + SHARED) for path in paths)
+    ]
+
+
+def run_ui() -> int:
+    tests = ui_tests()
+    if not tests:
+        print("No change to the selected UI screens.")
+        return 0
+    for test in tests:
+        if not (WEB / test).is_file():
+            print(f"Missing UI check: {test}", file=sys.stderr)
+            return 2
+    run = ["npx", "--no-install", "vitest", "run", "--project", "ui", *tests]
+    return subprocess.run(run, cwd=WEB, check=False).returncode
+
+
 def main(argv: list[str]) -> int:
+    if argv == ["ui"]:
+        return run_ui()
     if len(argv) != 1 or argv[0] not in SUITES:
-        print(f"usage: light_consistency.py {'|'.join(SUITES)}", file=sys.stderr)
+        print(f"usage: light_consistency.py {'|'.join(SUITES)}|ui", file=sys.stderr)
         return 2
     suite = argv[0]
     tests = listed()[suite]

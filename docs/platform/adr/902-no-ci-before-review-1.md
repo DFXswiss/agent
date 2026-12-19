@@ -209,9 +209,9 @@ and the pull request through the API, check out no code of it and build or test 
    and `gh-readonly-queue/**`), so it shows no cancel check and cancels nothing
    through a canceller, because the push runs of these branches are the light checks themselves and a heavy suite a
    person started there runs to its end and reports on the commit it started on.
-   The newer light push run of such a branch still replaces the older one in its own group
-   (`<name>-refs/heads/<branch>`, `cancel-in-progress: true`), as a newer manual run of a heavy suite replaces the
-   older one on the same branch.
+   On a push to `develop`, each light workflow finishes the running check and replaces its pending run with the newest one in that group.
+   Only the release head's own results count.
+   New pushes to `staging` and `main` still cancel their older light runs, and a manual heavy run still replaces the older run of the same suite on the same branch.
    On a release
    pull request no canceller fires for a newer commit, so every workflow that runs for it has no `paths` or
    `paths-ignore` filter on its `pull_request` trigger and runs on `synchronize`: each newer commit that leaves the

@@ -87,7 +87,7 @@ jobs:
       contains(github.event.comment.body, '"defects":0') &&
       ((github.event.comment.user.type != 'Bot' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.comment.author_association)) || (github.event.comment.user.type == 'Bot' && contains(fromJSON('["dfx-agent[bot]"]'), github.event.comment.user.login))))
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 1
     steps:
       - name: Check the Review 1 comment of the head and dispatch the light checks
         shell: python3 -I {0}

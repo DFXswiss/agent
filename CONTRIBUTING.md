@@ -220,7 +220,9 @@ The review does not change files.
   the creation of a branch at an existing commit, such as the tip of `develop`, by the platform, by `git push` or on GitHub's web page, would otherwise put the six cancel checks on the release pull request whose head is that commit.
   So an empty commit, or a forced push to a commit with the same tree, does not cancel the runs of the older commit; they go on until they end or until the next push with a change, the close of the pull request or a newer run of the same target cancels them.
   The close of a pull request into `staging` or `main` starts no canceller run: such a pull request is a release pull request, its close ran on its head (the tip of `develop` or `staging`) and keyed only its own `refs/pull/<n>/merge`, in which no light workflow or heavy suite runs.
-  The newer light push run of such a branch still replaces the older one in its own group (`<name>-refs/heads/<branch>`, `cancel-in-progress: true`), as a newer manual run of a heavy suite replaces the older one on the same branch.
+  On a push to `develop`, each light workflow finishes the running check and replaces its pending run with the newest one in that group.
+  Only the release head's own results count.
+  New pushes to `staging` and `main` still cancel their older light runs, and a manual heavy run still replaces the older run of the same suite on the same branch.
   On a release pull request no canceller fires for a newer commit, so every workflow that runs for it has no `paths` or `paths-ignore` filter on its `pull_request` trigger and runs on `synchronize`:
   each newer commit that leaves the pull request without a merge conflict starts a newer run in the same group, which cancels the older run at once, also when the newer commit drops every change such a filter would match.
   Closing a pull request that GitHub reports as conflicting cancels nothing: GitHub starts no `pull_request` run for a pull request with a merge conflict, the close included, so no canceller runs and the runs of its last head go on until they end or a person cancels them (`gh run cancel <run id>`).
@@ -584,6 +586,31 @@ Choose automatic checks by the risk of the change, the value of early feedback a
 Prioritize fast checks that catch consequential failures and avoid duplicate work.
 Move all work beyond the budget to manually triggered workflows.
 Required checks remain required even when run manually.
+
+The following allocations are upper bounds in runner-minutes, including the update of an existing release pull request.
+
+- Feature PR after Review 1 — 1 for dispatch, 7 for `check` and at most 2 for `static` on matching paths.
+- Push to `develop` — 5 for `check`, 2 for `static`, 1 for opening release PRs and 1 for checking the release source.
+- Push to `staging` — the same 9 plus 1 for judging the release PR into `main`.
+- Push to `main` — 5 for `check` and 2 for `static`.
+
+`tests/platform/test_ci_budget.py` reads the job limits and checks these sums in the light suite.
+The review gate requests the same `check` for a documentation-only change as for a code change.
+The fast UI tests in `scripts/light_consistency.py` cover the affected PR overview and release approval screens on feature branches and both screens on the combined release head.
+On `develop` a burst of merges can replace waiting light runs without interrupting the running ones or serializing merges.
+The release PR takes both results from its current head.
+
+If a light job needs longer, start just its workflow in Actions with the branch, the full current `head` SHA and `extended` selected.
+The extended limits of 8 minutes for `check` and 9 for `static` require an explicit dispatch.
+No automatic trigger requests them.
+A timeout must be investigated and leaves the check unsatisfied.
+The manual `release suites` workflow on `staging` remains the entry point for the heavy suites including E2E.
+
+The repository owner can require these results on direct merges with the additive branch rules for [develop](docs/platform/runbooks/ci-rules/develop.json), [staging](docs/platform/runbooks/ci-rules/staging.json) and [main](docs/platform/runbooks/ci-rules/main.json).
+After the workflows reach each target, verify the contexts and the GitHub Actions app ID on a current head, then apply the matching file once as a separate repository ruleset.
+Retain existing approval rules and check that a missing result blocks a merge.
+The files require no base update and enable no merge queue.
+The conditional `static` job on feature branches remains subject to the review gate's path filter and the requirement to pass every started check.
 
 ## Local CI report (A38)
 

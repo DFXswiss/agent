@@ -94,6 +94,7 @@ LISTED = {
         "tests/platform/test_agent_ci_check.py",
         "tests/platform/test_agent_parity.py",
         "tests/platform/test_agent_person_parity.py",
+        "tests/platform/test_ci_budget.py",
         "tests/platform/test_ci_plan.py::test_the_committed_tables_name_every_test_file_of_the_plan",
         "tests/platform/test_ci_plan.py::test_the_timing_table_names_only_files_with_a_test_marked_timing",
         "tests/platform/test_ci_workflows.py",
@@ -278,9 +279,10 @@ def test_the_light_job_runs_every_listed_test() -> None:
     node = step_index(steps, uses="actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce")
     npm = step_index(steps, run="npm ci --prefix web")
     build = step_index(steps, name=BUILD_CHECK)
-    assert 0 < python < install < platform < node < npm < web < build
+    ui = step_index(steps, run="python3 -I scripts/light_consistency.py ui")
+    assert 0 < python < install < platform < node < npm < web < ui < build
     assert "make platform-web-check" in steps[build]["run"]
-    for index in (python, install, platform, node, npm, web):
+    for index in (python, install, platform, node, npm, web, ui):
         assert set(steps[index]) <= {"name", "run", "uses", "with"}, steps[index]
     assert steps[node]["with"]["node-version-file"] == "web/.nvmrc"
 
@@ -289,7 +291,10 @@ def test_the_light_job_stays_light() -> None:
     """The job keeps the limit of a light check (CONTRIBUTING.md: under about five minutes on the runner, borderline is
     heavy): its limit is at most eight minutes, and it calls no other script of the repository."""
     job = check_job()
-    assert job["timeout-minutes"] <= 8
+    assert job["timeout-minutes"] == (
+        "${{ github.event_name == 'workflow_dispatch' && inputs.extended && 8 || "
+        "github.event_name == 'push' && 5 || 7 }}"
+    )
     scripts = {found for step in job["steps"] for found in re.findall(r"scripts/[\w./-]+", str(step.get("run") or ""))}
     assert scripts == {"scripts/check_markdown.py", "scripts/light_consistency.py"}
 
@@ -348,6 +353,63 @@ def test_main_runs_the_listed_tests_and_returns_their_exit_code(
     expected = TOOL.command(suite, LISTED[suite])
     assert runs == [(expected, ROOT if suite == "platform" else ROOT / "web", False)]
     assert capsys.readouterr().out == "+ " + " ".join(expected) + "\n"
+
+
+@pytest.mark.parametrize(
+    ("paths", "names"),
+    [
+        (["docs/platform/KONZEPT.md"], []),
+        (["web/src/ui/screens/open-pulls/OpenPullsScreen.tsx"], ["open-pulls"]),
+        (["web/src/core/i18n/lazy/repos.de.json"], ["open-pulls"]),
+        (["web/tests/ui/open-pulls.test.tsx"], ["open-pulls"]),
+        (["web/src/ui/release/ApprovalKeys.tsx"], ["release-keys"]),
+        (["web/src/ui/screens/pulls/PullsScreen.tsx"], ["open-pulls", "release-keys"]),
+        (["web/src/ui/release/a.ts", "web/src/ui/screens/open-pulls/b.ts"], ["open-pulls", "release-keys"]),
+    ],
+)
+def test_ui_selection_on_a_feature(monkeypatch: pytest.MonkeyPatch, paths: list[str], names: list[str]) -> None:
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_dispatch")
+    monkeypatch.setenv("GITHUB_REF", "refs/heads/feature")
+    monkeypatch.setattr(subprocess, "run", lambda *args, **kw: None)
+    monkeypatch.setattr(subprocess, "check_output", lambda *args, **kw: b"\0".join(p.encode() for p in paths))
+    assert TOOL.ui_tests() == [f"tests/ui/{name}.test.tsx" for name in names]
+
+
+def test_ui_diff_failure_and_combined_heads_run_both_files(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(*args: Any, **kwargs: Any) -> None:
+        raise subprocess.TimeoutExpired("git", 15)
+
+    monkeypatch.setattr(subprocess, "run", fail)
+    monkeypatch.setenv("GITHUB_REF", "refs/heads/feature")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_dispatch")
+    expected = ["tests/ui/open-pulls.test.tsx", "tests/ui/release-keys.test.tsx"]
+    assert TOOL.ui_tests() == expected
+    monkeypatch.setattr(subprocess, "run", lambda *args, **kw: pytest.fail("unexpected fetch"))
+    for branch in ("develop", "staging", "main"):
+        monkeypatch.setenv("GITHUB_REF", f"refs/heads/{branch}")
+        for event in ("push", "workflow_dispatch"):
+            monkeypatch.setenv("GITHUB_EVENT_NAME", event)
+            assert TOOL.ui_tests() == expected
+
+
+def test_ui_command_propagates_failures(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    calls: list[list[str]] = []
+
+    def run(args: list[str], *, cwd: Path, check: bool) -> subprocess.CompletedProcess[str]:
+        assert cwd == ROOT / "web"
+        assert not check
+        calls.append(args)
+        return subprocess.CompletedProcess(args, 1)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert TOOL.main(["ui"]) == 1
+    assert calls == [["npx", "--no-install", "vitest", "run", "--project", "ui", *TOOL.UI_TESTS]]
+    monkeypatch.setattr(TOOL, "WEB", tmp_path)
+    assert TOOL.main(["ui"]) == 2
+    monkeypatch.setattr(TOOL, "ui_tests", lambda: [])
+    assert TOOL.main(["ui"]) == 0
+    assert len(calls) == 1
 
 
 def _checkout(root: Path, packages: tuple[str, ...] = ("agent_x",), scripts: tuple[str, ...] = ("agent-x",)) -> Path:

@@ -1,0 +1,131 @@
+"""Charge each automatic job to its originating event, including the jobs it starts in other workflows."""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+from tests.platform import ci_workflows
+
+ROOT = Path(__file__).resolve().parents[2]
+WORKFLOWS = ROOT / ".github" / "workflows"
+CHECK = "platform-pr-check.yml"
+STATIC = "platform-static.yml"
+REVIEW = "ci-after-review-1.yml"
+OPEN = "auto-release-pr.yaml"
+SOURCE = "platform-release-source.yml"
+GATE = "platform-release-gate.yml"
+# The Review 1 gate dispatches both jobs in the most expensive case. A release PR reuses its head's
+# push and adds source validation, plus the release judgment for staging -> main.
+FANOUT = {
+    "feature": (REVIEW, CHECK, STATIC),
+    "develop": (CHECK, STATIC, OPEN, SOURCE),
+    "staging": (CHECK, STATIC, OPEN, SOURCE, GATE),
+    "main": (CHECK, STATIC),
+    "merge_group": (CHECK,),
+}
+LIMIT = 600
+
+
+def automatic_minutes(name: str, job: dict[str, Any], *, push: bool) -> int:
+    """Read the actual job limits. Fail on an unfamiliar expression instead of guessing its upper bound."""
+    value = job["timeout-minutes"]
+    if name in (CHECK, STATIC):
+        match = re.fullmatch(
+            r"\$\{\{ github.event_name == 'workflow_dispatch' && inputs.extended && (\d+) \|\| "
+            r"(?:github.event_name == 'push' && (\d+) \|\| )?(\d+) \}\}",
+            str(value),
+        )
+        assert match, value
+        extended, on_push, ordinary = match.groups()
+        assert 0 < int(extended) <= 9
+        assert int(ordinary) > 0
+        if on_push is not None:
+            assert int(on_push) > 0
+        return int(on_push if push and on_push else ordinary)
+    if name == GATE:
+        assert value == "${{ github.event_name == 'pull_request' && 1 || 2 }}"
+        return 1  # Only the pull_request event belongs to this push.
+    assert type(value) is int
+    assert value > 0
+    return value
+
+
+def seconds(files: dict[str, Any], event: str) -> int:
+    total = 0
+    for name in FANOUT[event]:
+        jobs = files[name]["jobs"]
+        assert len(jobs) == 1, name
+        job = next(iter(jobs.values()))
+        assert "strategy" not in job, name
+        assert "uses" not in job, name
+        assert not job.get("continue-on-error"), name
+        total += 60 * automatic_minutes(name, job, push=event in {"develop", "staging", "main"})
+    return total
+
+
+@pytest.fixture(scope="module")
+def files() -> dict[str, Any]:
+    return {p.name: yaml.safe_load(p.read_text("utf-8")) for p in WORKFLOWS.glob("*.y*ml")}
+
+
+def test_budget_counts_parallel_jobs_and_release_updates(files: dict[str, Any]) -> None:
+    spent = {event: seconds(files, event) for event in FANOUT}
+    assert all(0 < total <= LIMIT for total in spent.values()), spent
+    assert spent == {"feature": 600, "develop": 540, "staging": 600, "main": 420, "merge_group": 420}
+    # Increasing just the PR opener by one minute must exceed the combined staging budget.
+    larger = {**files, OPEN: {"jobs": {"open": {"timeout-minutes": 2}}}}
+    assert seconds(larger, "staging") > LIMIT
+
+
+def test_no_unaccounted_automatic_or_heavy_work(files: dict[str, Any]) -> None:
+    # test_ci_workflows pins the branch filters, event types and job conditions of this inventory.
+    automatic = {
+        name
+        for name, workflow in files.items()
+        if name not in ci_workflows.DISABLED
+        and set(ci_workflows.events_of(workflow)) - {"workflow_call", "workflow_dispatch"}
+        and not ci_workflows.is_canceller(workflow, files)
+    }
+    assert automatic == {CHECK, STATIC, REVIEW, OPEN, SOURCE, GATE}
+    assert not ci_workflows.PLATFORM_CI
+    assert set(ci_workflows.triggers(files["platform-release-suites.yml"])) == {"workflow_dispatch"}
+    assert files[GATE]["permissions"]["actions"] == "read"
+    assert "workflow_run.run_attempt == 1" in files[GATE]["jobs"]["gate"]["if"]
+    assert "extended" not in (WORKFLOWS / REVIEW).read_text("utf-8")
+    for name in (CHECK, STATIC):
+        inputs = ci_workflows.triggers(files[name])["workflow_dispatch"]["inputs"]
+        assert inputs["extended"]["type"] == "boolean"
+        assert inputs["extended"]["default"] is False
+        assert inputs["head"]["required"] is True
+        assert files[name]["concurrency"] == {
+            "group": name.removesuffix(".yml") + "-${{ github.ref }}",
+            "cancel-in-progress": "${{ github.event_name != 'push' || github.ref != 'refs/heads/develop' }}",
+        }
+
+
+@pytest.mark.parametrize(
+    ("base", "checks"),
+    [
+        ("develop", ["check"]),
+        ("staging", ["check", "static", "release source branch"]),
+        ("main", ["check", "static", "release source branch", "release gate"]),
+    ],
+)
+def test_direct_merge_protection_has_no_queue_or_base_update(base: str, checks: list[str]) -> None:
+    path = ROOT / "docs/platform/runbooks/ci-rules" / f"{base}.json"
+    data = json.loads(path.read_text("utf-8"))
+    assert data["target"] == "branch"
+    assert data["enforcement"] == "active"
+    assert data["conditions"] == {"ref_name": {"include": [f"refs/heads/{base}"], "exclude": []}}
+    assert not data.get("bypass_actors")
+    (rule,) = data["rules"]
+    assert rule["type"] == "required_status_checks"
+    params = rule["parameters"]
+    assert params["strict_required_status_checks_policy"] is False
+    assert params["required_status_checks"] == [{"context": name, "integration_id": 15368} for name in checks]
