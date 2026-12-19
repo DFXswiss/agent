@@ -1011,8 +1011,10 @@ board).
 
 Migration `20261219174310_reports` (`-- requires: 20261216091619_sprints`).
 IDs, codes, numbers and times only, no foreign key: every row is derived from `audit` by the job `reports.project`
-(`agent_hub.reports.projection`), its only writer besides the rebuilder `reports` of `agent-hub rebuild-projections`,
-which deletes the derived rows and computes them anew from `audit`.
+(`agent_hub.reports.projection`), their only writer; `agent-hub reports-reset` deletes the derived rows and puts the
+cursor back to the first row in one short transaction, and the job computes them anew from `audit` in its steps.
+`agent-hub rebuild-projections` neither locks nor digests them (`agent_hub.backup.rebuild.NOT_PROJECTED`): computing
+them in its transaction, which locks every table it rebuilds, took 145 s per 2,000,000 audit rows.
 Class `projection` of §2.10 (`report_cursor`: `cursor`); the writer role has `SELECT`, `INSERT`, `UPDATE`, `DELETE`
 (`report_cursor`: no `DELETE`).
 Unlike the projections of point 3 of section 2, these are not written in the transaction of their source row: the

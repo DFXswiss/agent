@@ -2,9 +2,9 @@
 -- requires: 20261216091619_sprints
 --
 -- Every report figure of ADR-906 section 7 comes from a projection built from the audit rows; the job
--- `reports.project` (`agent_hub.reports.projection`) is the only writer of these tables, and the rebuilder `reports`
--- of `agent-hub rebuild-projections` computes them anew from `hub.audit` (class `projection` of 02-data-model.md
--- section 2.10; `hub.report_cursor` class `cursor`). Every column holds an ID, a code of a closed list, a number or a
+-- `reports.project` (`agent_hub.reports.projection`) is the only writer of these tables, and `agent-hub reports-reset`
+-- lets it compute them anew from `hub.audit` (class `projection` of 02-data-model.md section 2.10;
+-- `hub.report_cursor` class `cursor`). Every column holds an ID, a code of a closed list, a number or a
 -- time (02-data-model.md section 2.4.12); no name, no text (ADR-046).
 --
 -- - `hub.report_cursor`: the one row of how far the job read the chain (`seq`), when it last stepped and when it last
@@ -23,8 +23,8 @@
 -- Cost: five new tables and the cursor, empty at the migration; no existing table, row or lock of a request is touched.
 -- The job fills them from the existing audit rows after the deploy, in steps of at most 500 applied rows, each a short
 -- transaction of its own that takes no lock a request takes - no backfill in the migration and no long lock.
--- Nothing is deleted by a request or the job (E-66); the rebuild deletes and recomputes these derived rows, which the
--- audit keeps.
+-- Nothing is deleted by a request or the job (E-66); the reset deletes these derived rows, which the audit keeps, and
+-- the job computes them again.
 
 CREATE TABLE hub.report_cursor (
   id         smallint    PRIMARY KEY CHECK (id = 1),

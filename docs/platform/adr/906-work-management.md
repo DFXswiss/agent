@@ -1833,8 +1833,12 @@ the contract changes `contracts/changes/WM-12.md`).
   workgroup and quarter hour its tasks and done tasks in the three units of a board and the work logged on them
   (`hub.report_sprint_series`), and per sprint and workgroup what it held at its start and its done tasks at its
   completion (`hub.report_sprint`).
-  It starts at `seq` 0, so the past is projected as far back as the audit rows reach, and the rebuilder `reports` of
-  `agent-hub rebuild-projections` computes the same tables anew from the audit (a test compares them).
+  It starts at `seq` 0, so the past is projected as far back as the audit rows reach.
+  `agent-hub reports-reset` rebuilds them anew: one short transaction deletes the derived rows and puts the cursor
+  back to `seq` 0, and the job projects the audit again in its steps beside the running hub (2,000,000 audit rows in
+  264 s of steps of at most 22 ms); `agent-hub rebuild-projections` leaves these tables alone, since computing them
+  inside its transaction, which locks every table it rebuilds, took 145 s per 2,000,000 audit rows (tests compare the
+  job's tables with one computed anew, byte for byte).
   KONZEPT part D names the tables under E-66 (d).
 - **A job, not the writing transaction** - a deviation from point 3 of section 2 of 02-data-model.md, which writes a
   projection in its source row's transaction: the audit row is appended last, under the global audit lock (place 4 of

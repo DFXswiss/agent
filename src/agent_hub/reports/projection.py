@@ -2,8 +2,16 @@
 
 Every report figure comes from these tables, and they come from the audit rows alone: the job `reports.project`
 (`run`) reads the rows of `ACTIONS` in the order of `seq` from where it stopped (`hub.report_cursor`) and applies each to
-the tables below. Nothing else writes them, so they can be rebuilt from the audit at any time (`rebuild`, the rebuilder
-`reports` of `agent-hub rebuild-projections`), also for the time before this package: the job starts at `seq` 0.
+the tables below. Nothing else writes them, so they can be rebuilt from the audit at any time, also for the time before
+this package: the job starts at `seq` 0.
+
+**Rebuilt anew** by `agent-hub reports-reset` (`reset`, `agent_hub.reports.cli`): one short transaction deletes the
+derived rows and puts the cursor back to `seq` 0, and the job projects the audit again in its steps, beside the running
+hub - 2,000,000 audit rows in 264 s of steps of at most 22 ms (#1834). The tables are not part of `agent-hub
+rebuild-projections` (`agent_hub.backup.rebuild.NOT_PROJECTED`): that command holds `EXCLUSIVE` locks on every table it
+rebuilds for its whole transaction, and computing this projection there took 145 s per 2,000,000 audit rows, so every
+writer of the hub would wait that long. `rebuild` computes the same tables in one transaction; tests and the
+measurement at volume compare it with what the job kept, byte for byte.
 
 **Why a job and not the writing transaction.** 02-data-model.md section 2 point 3 updates a projection in the
 transaction of its source row. The audit row is appended last, under the global audit lock
@@ -81,7 +89,7 @@ Connection = psycopg.Connection[Any]
 ALL = UUID(int=0)
 """The workgroup of the rows that sum every workgroup of a scope."""
 REPORT_LOCK = 906012
-"""The advisory lock of a step of the job and of the rebuild (tried by a step, waited for by the rebuild only)."""
+"""The advisory lock of a step of the job, of `reset` and of `rebuild` (tried by a step, waited for by the other two)."""
 QUARTER = timedelta(minutes=15)
 """The length of a bucket: every offset of a time zone in use since 1979 is a multiple of it, so every day of a reader
 starts at the start of a bucket."""
@@ -575,16 +583,36 @@ def run(context: Any) -> int:
     return project_pass(context.pool.connection, context.clock)
 
 
-def rebuild(connection: Connection) -> int:
-    """The rebuilder `reports` (`agent_hub.backup.rebuild`): the projection computed anew from the audit rows up to the
-    cursor, inside the caller's transaction; the number of rows applied. The cursor stays, so a rebuild of a projection
-    that the job kept equals it (`--check`)."""
+def _clear(connection: Connection) -> int:
+    """Delete the derived rows under `REPORT_LOCK` (the caller's transaction); the number of rows deleted."""
     connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (REPORT_LOCK,))
-    connection.execute("DELETE FROM hub.report_task")
-    connection.execute("DELETE FROM hub.report_topic")
-    connection.execute("DELETE FROM hub.report_sprint_series")
-    connection.execute("DELETE FROM hub.report_sprint")
-    connection.execute("DELETE FROM hub.report_scope_wg")
+    deleted = 0
+    for statement in (
+        "DELETE FROM hub.report_task",
+        "DELETE FROM hub.report_topic",
+        "DELETE FROM hub.report_sprint_series",
+        "DELETE FROM hub.report_sprint",
+        "DELETE FROM hub.report_scope_wg",
+    ):
+        deleted += connection.execute(statement).rowcount
+    return deleted
+
+
+def reset(connection: Connection, now: datetime) -> int:
+    """`agent-hub reports-reset` (module docstring, "Rebuilt anew"): the derived rows deleted and the cursor back at
+    `seq` 0 without a time it reached the head, in one transaction; the job projects the audit again from there. The
+    number of rows deleted."""
+    with connection.transaction():
+        deleted = _clear(connection)
+        _store_cursor(connection, 0, now, None)
+    return deleted
+
+
+def rebuild(connection: Connection) -> int:
+    """The projection computed anew from the audit rows up to the cursor, inside the caller's transaction (module
+    docstring, "Rebuilt anew"); the number of rows applied. The cursor stays, so a rebuild of a projection the job kept
+    equals it."""
+    _clear(connection)
     through, _ = cursor(connection)
     after, applied = 0, 0
     while after < through:

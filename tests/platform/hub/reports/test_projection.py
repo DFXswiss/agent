@@ -170,11 +170,26 @@ def test_the_rebuild_equals_what_the_job_kept(desk: Desk) -> None:
     project(desk)
     kept = _tables(desk)
     assert kept["report_sprint"] and kept["report_topic"]
-    assert backup_rebuild.rebuilders()["reports"] is projection.rebuild
     with desk.hub.pool.connection() as connection, connection.transaction():
         applied = projection.rebuild(connection)
     assert applied > 0
     assert _tables(desk) == kept
+    # the reset deletes the derived rows and starts the cursor again; the job's passes then keep the same tables
+    with desk.hub.pool.connection() as connection:
+        deleted = projection.reset(connection, desk.hub.clock())
+    assert deleted == sum(len(rows) for rows in kept.values())
+    assert desk.rows("SELECT seq, reached_at FROM hub.report_cursor") == [(0, None)]
+    assert all(not rows for rows in _tables(desk).values())
+    project(desk)
+    assert _tables(desk) == kept
+
+
+def test_the_projection_is_no_part_of_the_locked_rebuild() -> None:
+    """`agent-hub rebuild-projections` neither locks nor digests nor rebuilds the tables of the reports."""
+    assert "reports" not in backup_rebuild.rebuilders()
+    tables = {"report_cursor", "report_task", "report_topic", "report_sprint_series", "report_sprint",
+              "report_scope_wg"}
+    assert tables <= backup_rebuild.NOT_PROJECTED
 
 
 @pytest.mark.parametrize("action", ["sprint.start", "sprint.complete"])
