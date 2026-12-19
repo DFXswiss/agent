@@ -23,7 +23,8 @@ announced a central function.
 - **The login sandbox on the hub host - the owner's words of 2026-12-16 and a proposal confirmed by the orchestrator on 2026-12-19 under the owner's standing rule** (ADR-538 §2).
   The owner's words (quoted verbatim): "ich kann nicht glauben dass es für sowas eine eigene vm braucht, und wenn dnn kannst ja ne extra lim vm dafür daneben aufbauen".
   They decide two things only: the owner doubts that a login needs a VM of its own, and if one is needed, it runs in a separate Lima VM next to the hub host.
-  The container per login below is the proposal of pull request #1448, worked out on the orchestrator's request to propose a lighter way; the orchestrator confirmed it on 2026-12-19 under the owner's standing rule of that day that the agents choose the professional option on technical questions themselves and bring only business decisions (money, production, irreversible steps) to the owner.
+  The container per login below is the proposal of pull request #1448, worked out on the orchestrator's request to propose a lighter way.
+  The orchestrator confirmed it on 2026-12-19 under the owner's standing rule of that day that the agents choose the professional option on technical questions themselves and bring only business decisions (money, production, irreversible steps) to the owner.
   The owner may reverse it.
   Decided: the logins of the central executor do not run in nested VMs inside the hub host's VM.
   Each login runs in its own container on the hub host, which already runs Docker: one container per login, removed with the login, under its own unprivileged user.
