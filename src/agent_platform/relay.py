@@ -18,7 +18,8 @@ every answer with the pinned hub key (`agent_runner.sync.http.HubClient`); only 
 - `refused_in_session(argv)`: the commands of the deny-list `SESSION_REFUSED` (the steps that stay with the person and
   the commands that act on this computer, ADR-1528), but the guest's own (`guest_command`: `pair --session`, `mcp
   --socket`, `telegram-prompt --session`), and every command with an option that writes or reads a path
-  (`PATH_OPTIONS`); every other command runs, as for the user.
+  (`PATH_OPTIONS`) other than one the MCP server staged for the call (`STAGED_INPUTS`, `STAGED_OUTPUTS`, ADR-1750 gap
+  G2); every other command runs, as for the user.
 - `not_in_session_next()`: the `next` of that refusal, naming the commands of both tables.
 """
 
@@ -28,6 +29,8 @@ import asyncio
 import contextlib
 import contextvars
 import json
+import os
+import re
 from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
 from typing import Any
 
@@ -110,7 +113,8 @@ SESSION_REFUSED: dict[tuple[str, ...], str] = {
     ("telegram-prompt",): "the guest's own command for a Telegram text of the user (`guest_command`)",
 }
 LOCAL_OPTIONS: dict[tuple[str, ...], tuple[str, ...]] = {
-    # `--from-gh` runs this computer's `gh auth token`; `--private-key` reads a key file of this computer
+    # `--from-gh` runs this computer's `gh auth token`; `--private-key` reads a key file of this computer (a key the
+    # MCP server staged for the call is admitted, `unstaged`)
     ("github", "connect"): ("--from-gh", "--private-key"),
     # the person's steps of a subscription login: taking over the screen of a check for humans (ADR-106 section 1),
     # a person's click into that check (E-39) and replacing the mailbox passwords at the provider (`owner_only`)
@@ -129,11 +133,22 @@ LOCAL_OPTIONS: dict[tuple[str, ...], tuple[str, ...]] = {
 refused in session mode, also abbreviated (`path_option`'s rule, within that command only); the command itself runs
 without them (`github connect` with a token on stdin, a subscription login without the screen or the click)."""
 PATH_OPTIONS = ("--output", "--config", "--file")
-"""Options that make the tool write or read a path of its own account: refused in session mode. `--output` and
-`--config` write (its key store among them); `--file` reads (ADR-908, ADR-835 §2 F1): the tool runs as `agent-orch`,
-which reads the agent's private keys, so `task prompt --file` would let the orchestrator's model attach them to a
-prompt. The orchestrator passes files on with `--attach` instead, which names an attachment of a prompt it received
-(`tasks.attached`) and reads no path."""
+"""Options that make the tool write or read a path of its own account: refused in session mode with any path the
+model names. `--output` and `--config` write (its key store among them); `--file` reads (ADR-908, ADR-835 §2 F1): the
+tool runs as `agent-orch`, which reads the agent's private keys, so `task prompt --file` with a path would let the
+orchestrator's model attach them to a prompt. The platform actions behind these options reach the orchestrator through
+the staged file transport instead (`STAGED_INPUTS`, `STAGED_OUTPUTS`, ADR-1750 gap G2): the MCP server's `run` writes
+the files the call carries into a fresh private stage directory and names only those paths, so no path the model chose
+is ever opened (`agent_platform.connector.stage`)."""
+STAGE_ENV = "AGENT_PLATFORM_STAGE"
+"""The stage directory of one `run` of the MCP server (`connector.stage`); set only by the server for the command it
+runs, never taken from the model's call."""
+STAGED_INPUTS = ("--file", "--private-key")
+"""Options that read a file and take a staged input file of the stage's `in` directory (ADR-1750 gap G2): the file of a
+prompt, of a task import, a workflow or several subscriptions, and the private key of a company GitHub App."""
+STAGED_OUTPUTS = ("--output", "--out")
+"""Options that write a file or a directory and take a staged path of the stage's `out` directory, whose files the
+server returns in its result (ADR-1750 gap G2): a saved attachment, a test log, a check's picture, live pictures."""
 BARE = frozenset({"--version", "--help", "-h"})
 
 _PATH: contextvars.ContextVar[str | None] = contextvars.ContextVar("agent_platform_relay", default=None)
@@ -189,10 +204,47 @@ def local_option(words: Sequence[str], argv: Sequence[str]) -> bool:
     )
 
 
-def refused_in_session(argv: Sequence[str]) -> bool:
+STAGED_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
+"""The name of a staged file: a plain file name, never a directory part, `.` or `..` (`connector.stage`)."""
+
+
+def staged_path(value: str, stage: str, kind: str) -> bool:
+    """Whether `value` is exactly `<stage>/<kind>/<name>` with a plain `STAGED_NAME`: a path the MCP server created for
+    this one call (`kind` `in` for an input, `out` for an output)."""
+    if not stage.startswith("/") or os.path.normpath(stage) != stage:
+        return False
+    parent, _, name = value.rpartition("/")
+    return parent == f"{stage}/{kind}" and STAGED_NAME.fullmatch(name) is not None
+
+
+def unstaged(argv: Sequence[str], stage: str | None) -> list[str]:
+    """`argv` without the staged path options of `stage` (`STAGED_INPUTS` on an `in` path, `STAGED_OUTPUTS` on an `out`
+    path), each with its value; the options must be written in full (`--file <path>` or `--file=<path>`). Without a
+    stage, `argv` as it is."""
+    if stage is None:
+        return list(argv)
+    rest: list[str] = []
+    index = 0
+    while index < len(argv):
+        arg = argv[index]
+        name, equals, value = arg.partition("=")
+        kind = "in" if name in STAGED_INPUTS else "out" if name in STAGED_OUTPUTS else None
+        if kind is not None and equals and staged_path(value, stage, kind):
+            index += 1
+            continue
+        if kind is not None and not equals and index + 1 < len(argv) and staged_path(argv[index + 1], stage, kind):
+            index += 2
+            continue
+        rest.append(arg)
+        index += 1
+    return rest
+
+
+def refused_in_session(argv: Sequence[str], stage: str | None = None) -> bool:
     """A command of `SESSION_REFUSED` (but the guest's own commands) and every command with a path-writing or
-    path-reading option, also an abbreviated one (module docstring); every other command runs."""
-    argv = list(argv)
+    path-reading option, also an abbreviated one (module docstring), unless the option names a path of the MCP server's
+    `stage` of this call (`unstaged`); every other command runs."""
+    argv = unstaged(argv, stage)
     if any(path_option(arg) for arg in argv):
         return True
     if guest_command(argv):
@@ -220,7 +272,9 @@ def not_in_session_next() -> str:
     )
     return (
         f"{NEXT['not_in_session']} In a session it runs every command but: {refused}; not {local}; and never with "
-        f"{options}."
+        f"{options} naming a path of this computer: the MCP tool `run` carries such files instead, its `files` "
+        "(name to base64) for an option that reads one and `collect` for an option that writes one, each option "
+        "naming only the file's name."
     )
 
 
