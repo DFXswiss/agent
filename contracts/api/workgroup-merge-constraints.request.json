@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-merge-constraints.request.json",
+  "title": "GET /v1/workgroups/{wg}/merge-constraints request",
+  "description": "GET /v1/workgroups/{wg}/merge-constraints carries no body (ADR-1316 D-7, ADR-1660 amendment of 2026-12-19).",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}

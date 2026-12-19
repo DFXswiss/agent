@@ -1,0 +1,10 @@
+{
+  "scope_seq": 42,
+  "passed_verdicts": 1,
+  "verdict_profile": "review",
+  "checks_green": true,
+  "github_approvals": 2,
+  "separate_duties": true,
+  "protected_count": 2,
+  "protected_branches": "main"
+}

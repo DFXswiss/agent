@@ -69,6 +69,7 @@
   "pull.unignore.named": "Nicht mehr ignorieren #{number} {title}",
   "pull.ignore.failed": "Die Änderung wurde abgelehnt: {error}",
   "open.label": "Offene Pull Requests je Repository",
+  "open.column.owner": "Organisation",
   "open.column.repo": "Repository",
   "open.column.open": "Offene PRs",
   "open.title": "Offene Pull Requests",
