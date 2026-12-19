@@ -13,9 +13,9 @@ where the hub times it (`agent_hub.http.timing.TimedConnection._timed_wait`)."""
 
 from __future__ import annotations
 
-from threading import local as thread_state
 from collections.abc import Callable
 from datetime import UTC, datetime
+from threading import local as thread_state
 from typing import Any, cast
 from uuid import UUID
 
