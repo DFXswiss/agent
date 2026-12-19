@@ -120,8 +120,7 @@ the parts of run 49736944530 that named theirs (develop f2d1c1e4: 2136 s in 43 f
 of 180 seconds plus the longest setup seen for the same steps (144 s) stays below 6 minutes (`TIMING_PART_MINUTES`),
 three minutes short of the job's limit of 9. How many parts the table takes, `timing_parts` computes for each run in the
 job `plan` (`timing_count`); no count of them is kept here, as it changes with every renewal of the table. The route
-tests of the
-second program's login measured 409 s in one file on 16 December; each now stands in a file of its own
+tests of the second program's login measured 409 s in one file on 16 December; each now stands in a file of its own
 (`tests/platform/hub/credentials/login_timing.py`). In run 49664884862
 three parts dealt by the shard table (seconds of whole files, not of their timing tests) each collected a third of the
 suite and two ran out of their 9 minutes before their last test; in run 49736944530 two of seven parts dealt by a table

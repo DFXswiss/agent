@@ -501,7 +501,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 ### V23
 
 - Call: `POST /v1/device/work-start` (WORK-START), the central admission of a VM start, on five paths: the renewal of a live grant, the poll of a waiting ticket, and a new ticket judged in full that ends in a grant on the caller's device, that asks a move where every device announced `capacity.move`, or whose targets are all booked full.
-- Cells over 100 ms: warm, on GitHub's x86_64 runners in the job `timing` of the release suites: in run 50292134000 (staging a0be4251) the admissions with move measured 64 to 77 ms and one of them 149.4 ms; in run 50208265573 up to about 121 ms; in run 50267049231 part 14 failed in both attempts (below).
+- Cells over 100 ms: warm, on GitHub's x86_64 runners in the job `timing` of the release suites: in run 50292134000 (staging a0be4251, which holds #1615 but not #1624 and #1650) the admissions with move measured 64 to 77 ms and one of them 149.4 ms; before #1615, in run 50208265573 up to about 121 ms and in run 50267049231 part 14 failed in both attempts (below).
 - Until #1731 this entry was M44 (held), although the lines below recorded those requests over 100 ms; the comments of migration `20261218024906_work_start_history` and of `agent_hub.storage.history` name it by that ID.
 - On the move path the first two tries asked a release; the rest met the bound of releases per source and round and got the grant.
 - On the last path every other device holds an open release mark (of a task that is not measured) whose booked need leaves it no room; every admission weighs exactly `starts.WEIGHED` (4) targets with their bookings and grants the start where it is (asserted: 80 reads for 20 requests).
@@ -529,7 +529,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Same test, work VM with 2 cores, three runs each, before (develop e1de2001) and after (1f7434f), the slowest at the hub: renewal 5.0, 4.8, 5.1 and 5.8, 7.5, 5.2 ms; waiting poll 4.2, 7.0, 4.4 and 4.0, 4.1, 3.4 ms; admission with grant 22.4, 33.9, 21.7 and 23.0, 24.1, 25.1 ms.
 - Admission with move 30.5, 28.3, 29.2 and 25.1, 32.8, 34.7 ms; booked full 26.0, 25.1, 24.8 and 25.5, 30.5, 28.7 ms; the three disk paths 12.3 to 16.7 and 14.9 to 18.3 ms; medians 3.0 to 23.1 ms after; 0 of 480 over 100 ms.
 - A start whose task or session row another writer holds answers `503` at once (`errors.busy`, `Retry-After: 1`) instead of waiting under the audit lock.
-- Repair: #1615, #1624 and #1650 (all merged on 2026-12-18), measured after them only on work VMs (every figure above measured with them is below 100 ms); that they hold on the release runners is not yet shown: a run of the job `timing` there with them decides.
+- Repair: #1615, #1624 and #1650 (all merged on 2026-12-18); #1615 alone did not hold on the release runners (149.4 ms with move in run 50292134000), and #1624 and #1650 are measured only on work VMs, where every figure above measured with them is below 100 ms; that the three together hold on the release runners is not yet shown: a run of the job `timing` there with all of them decides.
 
 ## Held
 
