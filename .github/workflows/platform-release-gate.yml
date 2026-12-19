@@ -250,8 +250,9 @@ jobs:
           SELF = "platform-release-gate.yml"
           JOB = "release gate run"
           BRANCH = "staging"
-          # the heavy suites of a staging head as called workflows of one push run (platform-release-suites.yml): its
-          # jobs show in the Checks of the release pull request; a suite's jobs are `<suite> / ...`, and the job
+          # the heavy suites of a staging head as called workflows of one run a person starts
+          # (platform-release-suites.yml):
+          # its jobs show in the Checks of the release pull request; a suite's jobs are `<suite> / ...`, and the job
           # `report <suite>` starts only after the suite ended
           SUITES = "platform-release-suites.yml"
           BEGUN = ("in_progress", "completed")

@@ -1061,7 +1061,7 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
     - A volume shard proves its data set only by a `seed-<project>.json` with the data set's `counts` (`validSeed`), the same files that are merged; another `seed-*` file proves nothing, and a `seed-*.json` that is no seed fails.
     - It then runs the gates of a whole run (`e2e/fixtures/gates.ts`, the same function the global teardown runs without shards) over the merged data: the volume gate over every shard's measurements and seeds (a volume shard without a valid seed file fails), the calm-page guard and the merged monocart gate of Vitest and every shard's browser coverage.
     - Wall time: about 5 minutes of setup and up to 55 minutes of tests per shard, then about 5 minutes of `merge`: at most 80 minutes for the run, below the 90 minutes of the single job before.
-    - far longer than ten minutes, so never started by a pull request, a label, a schedule or a push other than the push to `staging` (the trigger above)
+    - far longer than ten minutes, so never started by a pull request, a label, a schedule or a push (the trigger above: by hand only)
 - Workflow: `test.yml`
   - Trigger: manual on any branch (ADR-863); on the newest staging head also called by `release suites`, which a person starts by hand ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) sections 8 and 9 as amended 2026-12-19)
   - Jobs: `shard`: four shards of the legacy suite with coverage (7 minutes each); `timing`: the tests marked `timing` without coverage (7 minutes); `pytest`: runs unless cancelled, fails when a shard or `timing` did not pass, combines the coverage and checks `fail_under`

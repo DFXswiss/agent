@@ -125,7 +125,7 @@ Each conflict in one line, with the reading that keeps both rules:
 - Release review vs "release pull requests get no review comments" (`CONTRIBUTING.md:24`, `docs/platform/adr/902-no-ci-before-review-1.md:32`): the release review carries no A38 review marker, so it is no Review 1 or Review 2 comment, starts no gate and counts for no guard.
 - Stage 3 vs "a heavy suite that did not run is no missing check" (`CONTRIBUTING.md:25`): that sentence keeps holding for every pull request into `develop`; stage 3 is a condition of the merge into `main` only.
 - Stage 3 vs "a release pull request is outside the A38 scope" (`docs/platform/adr/758-three-environments-each-follows-its-branch.md:80`, `docs/a38.md:80`): that scope is the guard's (its report and review-record gates, `a38.exclude`) and stays; stage 3 is a merge condition the person who merges checks, and no guard judges it.
-- Stage 1 "every touched test runs" vs "a test that needs a database is heavy" (`CONTRIBUTING.md:90`): in this repository and the private API repository the unit tests need PostgreSQL, so they stay heavy, start only by hand and run at the latest in stage 3, where in this repository the push run of the release suites starts them (section 9), the release gate's start the fallback (section 8).
+- Stage 1 "every touched test runs" vs "a test that needs a database is heavy" (`CONTRIBUTING.md:90`): in this repository and the private API repository the unit tests need PostgreSQL, so they stay heavy, start only by hand and run at the latest in stage 3, where in this repository a person starts them through the release suites (sections 9 and 11).
 
 ### 7. The release gate shows each item (owner decision of 2026-12-14)
 

@@ -209,7 +209,7 @@ TRIGGERS: tuple[Trigger, ...] = (
                 "test.yml",
             )
         ),
-        "a person, the CI gate, the release gate or the CI controller starts a workflow by hand (ADR-902, ADR-1145)",
+        "a person, the CI gate, the release suites or the CI controller starts a workflow by hand (ADR-902, ADR-1145)",
         "hub",
     ),
     Trigger(
