@@ -1267,8 +1267,8 @@ agent-platform wg merge-orders --wg <wg_id> --person <user_id> --repo <owner>/<n
 A person with a merge grant asks it to merge exactly one head of one pull request; nobody merges on GitHub.
 `merge target` shows the pull request as the hub keeps it, and `merge request` sends only that base and full head.
 Grants and the freeze are set by a merge manager of the organization, a dedicated right an admin gives and ends.
-A session never asks for a merge, never grants one, never freezes merges and never appoints a merge manager: the tool
-refuses those commands there.
+A session never asks for a merge, never grants one, never freezes merges and never appoints a merge manager: the hub refuses those writes to an agent acting as a session (`mode_needs_instruction`).
+Your user's hosted orchestrator is no session there: it has these commands with your user's rights, like your user's local agents (ADR-1750).
 
 ```
 agent-platform merge target <owner>/<name>#<n> --wg <wg_id>          # base, head, state, draft as the hub keeps them: what you confirm

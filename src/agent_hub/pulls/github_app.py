@@ -168,8 +168,8 @@ def _id(name: str, value: str) -> int:
     return int(value)
 
 
-def _key(value: str) -> rsa.RSAPrivateKey:
-    rule = f"{GITHUB_APP_KEY} must be the base64 of an RSA private key in PEM, unencrypted, {MIN_KEY_BITS} bits or more"
+def _key(value: str, name: str = GITHUB_APP_KEY) -> rsa.RSAPrivateKey:
+    rule = f"{name} must be the base64 of an RSA private key in PEM, unencrypted, {MIN_KEY_BITS} bits or more"
     try:
         key = serialization.load_pem_private_key(base64.b64decode("".join(value.split()), validate=True), None)
     except (ValueError, TypeError, UnsupportedAlgorithm):
@@ -179,19 +179,23 @@ def _key(value: str) -> rsa.RSAPrivateKey:
     return key
 
 
-def credentials(environ: Mapping[str, str]) -> AppCredentials | None:
-    """The App's credentials from the environment; None when none of the three variables is set (module docstring)."""
-    app_id, installation_id, key = (
-        _value(environ, name) for name in (GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID, GITHUB_APP_KEY)
-    )
+def credentials(
+    environ: Mapping[str, str],
+    names: tuple[str, str, str] = (GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID, GITHUB_APP_KEY),
+) -> AppCredentials | None:
+    """The App's credentials from the environment; None when none of the three variables is set (module docstring).
+    `names`: the variables of the App's ID, the installation's ID and the key - the reader's by default, the hub's merge
+    App's for `agent_hub.merging.github_writer` (ADR-1660)."""
+    id_name, installation_name, key_name = names
+    app_id, installation_id, key = (_value(environ, name) for name in names)
     if app_id is None and installation_id is None and key is None:
         return None
     if app_id is None or installation_id is None or key is None:
-        raise ConfigError(f"{GITHUB_APP_ID}, {GITHUB_APP_INSTALLATION_ID} and {GITHUB_APP_KEY} must be set together")
+        raise ConfigError(f"{id_name}, {installation_name} and {key_name} must be set together")
     return AppCredentials(
-        app_id=_id(GITHUB_APP_ID, app_id),
-        installation_id=_id(GITHUB_APP_INSTALLATION_ID, installation_id),
-        key=_key(key),
+        app_id=_id(id_name, app_id),
+        installation_id=_id(installation_name, installation_id),
+        key=_key(key, key_name),
     )
 
 

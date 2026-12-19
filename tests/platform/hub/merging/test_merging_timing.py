@@ -10,21 +10,28 @@ Each call is measured as ADR-1191 section 2 says, by the auto-fix timing test's 
 stack (`Timer`, `Bench`), every one of `CALLS` calls of each route below 100 ms (section 1); the 99th percentile and the
 median are printed only as an aid for reports. The writes are measured on a fresh state each call, prepared through the
 owner's connection outside the timer: a new request (the measured pull request's live request cancelled before), its
-repetition with the same key (unchanged), a cancel of a fresh queued request and the cancel of a cancelled one
-(unchanged), a new grant (the timed grant revoked before), the same open grant again, the revoke of a fresh grant and
-the revoke of a revoked one (unchanged), a freeze (thawed before) and the same freeze again (unchanged)."""
+repetition with the same key (unchanged), a cancel of a fresh queued request, the cancel of a fresh request that waits
+in its base's merge queue (marked) and the cancel of a cancelled one (unchanged), a new grant (the timed grant revoked
+before), the same open grant again, the revoke of a fresh grant and the revoke of a revoked one (unchanged), a freeze
+(thawed before) and the same freeze again (unchanged)."""
 
 from __future__ import annotations
 
 import itertools
+import time
 from collections.abc import Callable
+from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
 
+from agent_hub.automerge import store as automerge_store
 from agent_hub.crypto.ids import uuid7
 from agent_hub.http import limits
+from agent_hub.mergepolicy import engine as merge_engine
+from agent_hub.merging import executor
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, SEEDED_PULLS, Bench, Timer, figures, ok
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import Checkpoints
@@ -115,14 +122,28 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
             (hub.clock(), hub.clock(), number),
         )
 
-    def queue_one() -> None:
+    def queue_one(enqueued: bool = False) -> None:
         end_live(CANCELLED)
         ident = uuid7()
+        at = hub.clock() if enqueued else None
         owner.execute(
             "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id,"
-            " origin, grant_id, idempotency_key, state, created_at, updated_at) VALUES (%s, %s, %s, 'dfxswiss/agent',"
-            " %s, 'develop', %s, 'user', %s, 'api', %s, %s, 'queued', %s, %s)",
-            (ident, org, wg, CANCELLED, HEAD, scene_.admin.id, own["id"], f"queued-{ident}", hub.clock(), hub.clock()),
+            " origin, grant_id, idempotency_key, state, created_at, updated_at, enqueued_at, looked_at) VALUES (%s, %s,"
+            " %s, 'dfxswiss/agent', %s, 'develop', %s, 'user', %s, 'api', %s, %s, 'queued', %s, %s, %s, %s)",
+            (
+                ident,
+                org,
+                wg,
+                CANCELLED,
+                HEAD,
+                scene_.admin.id,
+                own["id"],
+                f"queued-{ident}",
+                hub.clock(),
+                hub.clock(),
+                at,
+                at,
+            ),
         )
         fresh.append(ident)
 
@@ -192,6 +213,9 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
         "POST /v1/workgroups/{wg}/merge-requests/{request}/cancel": ticked(
             lambda: ok(admin.post(f"{requests_path}/{fresh[-1]}/cancel", json={}))
         ),
+        "POST /v1/workgroups/{wg}/merge-requests/{request}/cancel (enqueued)": ticked(
+            lambda: ok(admin.post(f"{requests_path}/{fresh[-1]}/cancel", json={}))
+        ),
         "POST /v1/workgroups/{wg}/merge-requests/{request}/cancel (repeated)": ticked(
             lambda: ok(admin.post(f"{requests_path}/{ended}/cancel", json={}))
         ),
@@ -213,6 +237,7 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
     bench.resets = {
         "POST /v1/workgroups/{wg}/merge-requests (new)": lambda: end_live(MEASURED),
         "POST /v1/workgroups/{wg}/merge-requests/{request}/cancel": queue_one,
+        "POST /v1/workgroups/{wg}/merge-requests/{request}/cancel (enqueued)": lambda: queue_one(enqueued=True),
         "POST /v1/workgroups/{wg}/merge-grants (new)": revoke_timed,
         "POST /v1/workgroups/{wg}/merge-grants/{grant}/revoke": grant_one,
         "PUT /v1/orgs/{org}/merge-freeze": thaw,
@@ -229,6 +254,123 @@ def test_every_route_of_merge_requests_stays_below_100_ms(
     measured = {name: bench.measure(name) for name in bench.routes}
     for name, durations in measured.items():
         print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
+    over = {
+        name: [round(value * 1000, 1) for value in durations if value >= BOUND_SECONDS]
+        for name, durations in measured.items()
+    }
+    assert not any(over.values()), {name: found for name, found in over.items() if found}
+
+
+JOB_VOLUME = f"""
+INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, origin, grant_id,
+  policy_version, idempotency_key, state, reason, created_at, updated_at, enqueued_at, looked_at)
+SELECT {V7}, %(org)s, %(wg)s, 'dfxswiss/wallet-api', n, 'b-' || (n %% 50), repeat('a', 40), 'user', %(admin)s, 'api',
+  {V7}, 'v1', 'queue-key-' || n, 'queued', 'enqueued', %(now)s, %(now)s, %(now)s, %(now)s
+  FROM generate_series(1, 500) n;
+INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, origin, grant_id,
+  policy_version, idempotency_key, state, created_at, updated_at)
+VALUES (%(measured)s, %(org)s, %(wg)s, 'dfxswiss/agent', 500, 'develop', repeat('b', 40), 'user', %(admin)s, 'api',
+  %(measured)s, 'v1', 'measured-key', 'queued', %(now)s, %(now)s);
+INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,
+  source_read_at, merge_sha)
+SELECT p.repo_id, p.number, p.org_id, p.head_sha, p.base, '{{"open": true}}'::jsonb, true, %(now)s, %(now)s,
+  md5(p.number::text) || repeat('0', 8)
+  FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id WHERE r.org_id = %(org)s
+  AND r.full_name = 'dfxswiss/agent';
+INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, conclusion, github_id, read_at)
+SELECT {V7}, %(org)s, r.id, CASE WHEN n <= 60 THEN repeat('b', 40) ELSE md5(n::text) || repeat('0', 8) END,
+  'check_run', 'check-' || n, 'completed', 'success', n, %(now)s
+  FROM hub.core_repo r, generate_series(1, 20000) n WHERE r.org_id = %(org)s AND r.full_name = 'dfxswiss/agent';
+ANALYZE hub.merge_request;
+ANALYZE hub.core_pull_facts;
+ANALYZE hub.core_check
+"""
+"""The job's own volume on top of `VOLUME`: 500 requests waiting in 50 merge queues of `dfxswiss/wallet-api`, the
+request the assessor's read is measured on, the hub's facts of the 1,000 pull requests of `dfxswiss/agent` and 20,000
+check runs (60 of the measured head)."""
+MEASURED_REQUEST = "01a28a0c-0000-7000-8000-0000000005aa"
+JOB_CALLS = 50
+
+
+@pytest.mark.timing
+def test_every_statement_of_the_executors_job_stays_below_100_ms(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1191 section 6 for the job `merging.execute` (outside every request, held to the same bound): the expired
+    leases, the bases of a pass, the next request of a base under its lock and the assessor's read (ADR-1688); and the
+    statements auto-merge's hand-over adds to the device report `POST /v1/device/pr-watch` (ADR-1660 section 3): the
+    executor's request of an attempt, alone and for every link of a report, the two stops, the lock timeout's two
+    statements, the freeze and the live
+    requests on the report's pull requests, both once per report and organization (`Link.handed` is read with
+    the link's state, the repository and base of the link's pull request with its kept facts, no statement of their
+    own), each of `JOB_CALLS` calls below 100 ms on the volume of `VOLUME` and `JOB_VOLUME`."""
+    prepare(checkpoints, owner, monkeypatch)
+    hub, scene_ = checkpoints.outbox.hub, checkpoints.scene
+    values = {"org": str(scene_.org), "wg": str(scene_.wg), "admin": scene_.admin.id, "now": hub.clock()}
+    values["measured"] = MEASURED_REQUEST
+    for statement in JOB_VOLUME.split(";"):
+        owner.execute(statement, values if "%(" in statement else None)
+    quiet(migrated_db, *SEEDED, "hub.core_pull_facts", "hub.core_check")
+    now = hub.clock()
+    recheck = now - timedelta(seconds=executor.RECHECK_SECONDS)
+    org = UUID(str(scene_.org))
+    stop = {"wg": scene_.wg, "key": "auto-" + str(uuid7()), "now": now}
+    statements: dict[str, tuple[str, Any]] = {
+        "executor._EXPIRED": (executor._EXPIRED, {"now": now}),
+        "executor._BASES": (executor._BASES, {"limit": executor.BASES_PER_PASS, "recheck": recheck}),
+        "executor._OLDEST (queued)": (
+            executor._OLDEST,
+            {"org": org, "repo": "dfxswiss/front-api", "base": "develop", "recheck": recheck},
+        ),
+        "executor._OLDEST (merge queue)": (
+            executor._OLDEST,
+            {"org": org, "repo": "dfxswiss/wallet-api", "base": "b-7", "recheck": now},
+        ),
+        "mergepolicy.engine._ROW": (merge_engine._ROW, (MEASURED_REQUEST,)),
+        # the device report's read of auto-merge's hand-over (ADR-1660 section 3): the executor's request of an
+        # attempt by its key
+        "automerge.store._EXECUTED": (automerge_store._EXECUTED, (scene_.wg, "auto-" + str(uuid7()))),
+        # the same for every link of a report of `ITEMS_MAX` links at once (`prefetch`)
+        "automerge.store._EXECUTED_MANY": (
+            automerge_store._EXECUTED_MANY,
+            {
+                "wgs": [scene_.wg] * 100,
+                "epochs": [1] * 100,
+                "tags": [f"{index:02d}" + "M" * 41 for index in range(100)],
+            },
+        ),
+        # the report's stops of a handed attempt (`_stopped`) and the hand-over's lock timeout (`_hand_over`)
+        "automerge.store._STOP_QUEUED": (automerge_store._STOP_QUEUED, stop),
+        "automerge.store._STOP_LIVE": (automerge_store._STOP_LIVE, stop),
+        "automerge.store._hand_over (current_setting)": ("SELECT current_setting('lock_timeout')", None),
+        "automerge.store._hand_over (lock_timeout)": (
+            "SELECT set_config('lock_timeout', %s, true)",
+            (automerge_store.HAND_OVER_LOCK_TIMEOUT,),
+        ),
+        # once per report and organization: the freeze (`_frozen`) and the live requests on the report's pull requests
+        # (`_held`), here the 100 pull requests of a report of `ITEMS_MAX` links, 50 of them held
+        "automerge.store._frozen (merging.freeze.frozen)": (
+            "SELECT frozen FROM hub.merge_freeze WHERE org_id = %s",
+            (org,),
+        ),
+        "automerge.store._HELD": (
+            automerge_store._HELD,
+            (org, ["dfxswiss/wallet-api"] * 100, list(range(451, 551))),  # 451 to 500 held by `JOB_VOLUME`
+        ),
+    }
+    measured: dict[str, list[float]] = {}
+    with hub.pool.connection() as connection:
+        for name, (sql, params) in statements.items():
+            durations = []
+            for _ in range(JOB_CALLS):
+                with connection.transaction(force_rollback=True):
+                    started = time.perf_counter()
+                    connection.execute(sql, params).fetchall()
+                    durations.append(time.perf_counter() - started)
+            measured[name] = durations
+            print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
+    with hub.pool.connection() as connection:  # the measured read found the request it is measured on
+        assert connection.execute(merge_engine._ROW, (MEASURED_REQUEST,)).fetchone() is not None
     over = {
         name: [round(value * 1000, 1) for value in durations if value >= BOUND_SECONDS]
         for name, durations in measured.items()
