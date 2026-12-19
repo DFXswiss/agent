@@ -1296,9 +1296,9 @@ _LAST_AUDITED = (
     " WHERE task_id = ANY(%s::uuid[]) AND action = %s AND detail ->> 'event' = %s GROUP BY 1, 2, 3, 4"
 )
 """The newest `untold` audit of each link and reason of the scan's tasks (`_audited`): one read of the tasks' rows of
-the action by the index `audit_task_action`, grouped, so its time grows with those rows alone - never with candidates
-times audits, as one `_AUDITED` for all candidates could where the planner chose a nested loop for it (Review 1 of
-#1725: 100.1 and 103.8 ms over 2,001 links)."""
+the action by an index of the audit's task (`audit_task_action`, `audit_task`), grouped, so its time grows with those
+rows alone - never with candidates times audits, as one `_AUDITED` for all candidates could where the planner chose a
+nested loop for it (Review 1 of #1725: 100.1 and 103.8 ms over 2,001 links)."""
 
 
 def _audited(connection: Connection, candidates: list[tuple[tuple[Any, ...], dict[str, Any]]]) -> set[int]:
