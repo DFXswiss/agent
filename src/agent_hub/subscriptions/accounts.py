@@ -2,9 +2,10 @@
 
 The hub never sees a token; the agent tool that uploads a login and the device that measures a subscription name its
 account as `account_ref` (`agent_runner.quota.account`). `hub.subscription_account` keeps the newest naming per record
-(`account_ref` None when a write named none; the newer `seen_at` wins, so a late reading of a replaced token does not
-name the old account again).
+(`account_ref` None when a write named none; for a measurement the newer `seen_at` wins, so a late reading of a
+replaced token does not name the old account again).
 A measurement that names the account an upload named already leaves that naming as it is (`same`).
+An upload replaces the stored naming also when its `seen_at` is ahead of the hub's time (`UPLOADED`).
 
 An account is **an organization's subscription for a user** when a further subscription record (of any owner) names
 it and the plaintext mirror of its use (`hub.subscription_use`) lists an organization the user and the record's owner
