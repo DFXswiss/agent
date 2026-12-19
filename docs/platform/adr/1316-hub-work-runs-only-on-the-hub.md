@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-12-15; rule E-88 of the owner).
 D-2 to D-6 of section 9 and the new D-7 were decided by the orchestrator on 2026-12-15 (22:15 CET, the recommended option for each) under the owner's mandate of 2026-12-15 (finish every open pull request, decide alone), and the owner may reverse each of them.
-D-1 is open: it touches a secret, which that mandate left out, so it waits for the owner's decision, and so do the work packages P6, P10 and P11a that need it.
+D-1 was decided by the owner on 2026-12-18 for the merge (P6) with a separate GitHub App of the hub; the owner superseded that App on 2026-12-19 (next line), and the hub's merge writer takes its tokens from the hub's shared credential provider of that one App, per repository and operation ([ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 7).
 Amended on 2026-12-19 by the owner's decision on D-1 ([hub-only-merge-github-enforcement.md](../runbooks/hub-only-merge-github-enforcement.md)): the hub writes with the one existing App "DFX Agent" (6080269) through a private key of its own, delivered through the per-device age/YubiKey process, with no further App and no copy of an existing key.
 The statements below that D-1 is open, and the exception to E-62 and KM-36 it names, are carried by the single-App work.
 That single-App work is [ADR-1759](1759-one-github-app-for-dfx-agent.md): one shared credential provider on the hub holds that key; section 9 keeps the question as it was asked.
@@ -34,7 +34,7 @@ Amends:
 - [ADR-820](820-a-device-decides-nothing.md): its split "the hub decides, the device carries out" no longer holds for coordination (section 7).
 - [ADR-538](538-a-runner-is-only-hardware.md) §1 and §6: a runner device takes orders only for the three kinds of execution; the branch keeper's round that §6 keeps on the runner moves to the hub.
 - [ADR-695](695-auto-merge-per-task-and-pull-request.md) §5 and §10: the hub merges itself; "the watching device carries the merge out" is replaced.
-- [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md): the hub's state of the pull requests becomes the source of coordination; whether the hub holds a second App that writes is the open decision D-1.
+- [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md): the hub's state of the pull requests becomes the source of coordination; the hub's second App that writes is its merge App of D-1, decided by the owner on 2026-12-18 for the merge.
 
 ## Context
 
@@ -142,9 +142,9 @@ A side effect of a session operation that serves coordination (for example the g
   Every item of `runner-logic-inventory.md` that belongs to coordination moves with the work package of this decision that moves its job, not with its ADR-820 package.
 - **ADR-538 §1**: a runner device "takes orders" only for the three kinds of section 1.
   **ADR-538 §6**: the branch keeper's round, which §6 keeps on the runner, leaves the runner (P9).
-- **ADR-695**: "the hub decides and the watching device carries the merge out" (§5, §10) becomes "the hub decides and merges"; the hub merges itself only once it holds a write credential (P6, open decision D-1), and the condition `criteria` is checked right before the merge call (D-7).
-- **ADR-1137**: the hub's reader stays read-only; the hub keeps every linked pull request of every repository its Apps are installed on (D-2); a write credential of the hub is the open decision D-1.
-- **[E-62](../KONZEPT.md#e-62) and KM-36** (`key-model.md`): unchanged until the owner decides D-1; a hub-held write App would be a further exception beside the read-only App of E-83, which only the owner can grant.
+- **ADR-695**: "the hub decides and the watching device carries the merge out" (§5, §10) becomes "the hub decides and merges"; the hub merges itself with its merge App (P6, decision D-1 of the owner of 2026-12-18, ADR-1660), and the condition `criteria` is checked right before the merge call (D-7; for the hub's own merges the owner's switch `merge_criteria_hub`, ADR-1660 section 5).
+- **ADR-1137**: the hub's reader stays read-only; the hub keeps every linked pull request of every repository its Apps are installed on (D-2); the hub's write credential is its separate merge App (D-1).
+- **[E-62](../KONZEPT.md#e-62) and KM-36** (`key-model.md`): the hub's merge App is the further exception beside the read-only App of E-83 that the owner granted with D-1 on 2026-12-18.
 - **[E-76](../KONZEPT.md#e-76)** and **[E-78](../KONZEPT.md#e-78)**: sharpened by E-88; a device that only runs CI, sessions and VMs is the "plain, interchangeable VM host" of E-78.
 
 ### 8. The work packages
@@ -157,7 +157,7 @@ The inventory lists them with their items:
 - P3: the watch's state comes from the hub's reader (ADR-1137) instead of the device's reads.
 - P4: a generic route for orders from the hub to a session; the hub writes every notice, also those the device writes itself today (the watch's `_told`, `automerge.tell_text` with the device's own notices, the keeper's `notice_of`, the monitor notices).
 - P5: the auto-merge facts are read on the hub, with loud read errors (section 4).
-- P6: the auto-merge is carried out on the hub (with the write credential of D-1, `criteria` as D-7 says); it waits for the owner's decision D-1.
+- P6: the auto-merge is carried out on the hub (with the write credential of D-1, `criteria` as D-7 says); the owner decided D-1 on 2026-12-18, and ADR-1660 builds the hub's merge executor with its merge App.
 - P7: the pull request text rule runs on the hub.
 - P8: outcomes and obligations of merged pull requests come from the hub's state.
 - P9: the branch keeper and the moved-target check run on the hub (D-4, D-5).
@@ -170,11 +170,13 @@ The inventory lists them with their items:
 
 The owner did not answer these questions.
 D-2 to D-6 and the new D-7 were decided by the orchestrator on 2026-12-15 (22:15 CET, the recommended option for each) under the owner's mandate of 2026-12-15 (finish every open pull request, decide alone); the owner may reverse each of them.
-D-1 is open: that mandate left out everything that touches a secret, so nobody decided it.
+D-1 was left open by that mandate (it touches a secret); the owner decided it on 2026-12-18 for the merge (header).
 
-- **D-1 A write credential on the hub (open, for the owner to decide).**
+- **D-1 A write credential on the hub (decided by the owner on 2026-12-18 for the merge; open for P10 and P11a).**
+  Decided: the hub merges with a GitHub App of its own (contents and pull requests write), separate from the read-only App of ADR-1137; the owner creates and installs it and keeps its key ([ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 7).
+  Checks write, commit statuses write and actions write (P10, P11a) are not part of it and still wait for the owner.
   Merge, ready marking and gate dispatch need a GitHub credential that can write, and so do check runs and commit statuses: the approval gate writes the check run `agent/approval`, and the CI controller writes statuses and check runs and dispatches the gate (`src/agent_runner/ci/github.py` lines 22, 79 and 83).
-  P6, P10 and P11a need it, and they wait for the owner's decision: no code, no App and no key is built for them until then.
+  P6, P10 and P11a need it; P10 and P11a wait for the owner's decision on their permissions, and no code, App or key is built for them until then.
   Recommendation: a second GitHub App held only by the hub, beside the read-only App of ADR-1137, as a further exception to [E-62](../KONZEPT.md#e-62) and KM-36.
   It would have exactly the write permissions needed: contents and pull requests write for the merge and the ready marking, actions write for the gate dispatch, checks write and commit statuses write.
   Its key would live in the hub's service environment like the key of the reader App, and creating and installing it would be an operator step.

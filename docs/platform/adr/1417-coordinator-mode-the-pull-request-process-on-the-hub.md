@@ -131,8 +131,8 @@ The session does not decide the next step; it ends its turn after each job.
 
 ### 6. The writes the hub cannot make yet, and the other gaps
 
-- **GitHub writes (open decision D-1 of ADR-1316).**
-  The hub holds no write credential, so every GitHub write of the process - the review comments, the label `ci`, `merge_base`, the closing comment, Ready - is an operation of the task's session (or of its review subagent) carried out on the hub's job.
+- **GitHub writes (decision D-1 of ADR-1316: decided by the owner on 2026-12-18 only for merges, ADR-1660; open for the label, the comment and Ready).**
+  The hub holds no write credential for these writes (its merge App writes only merges), so every GitHub write of the process - the review comments, the label `ci`, `merge_base`, the closing comment, Ready - is an operation of the task's session (or of its review subagent) carried out on the hub's job.
   With D-1 the hub makes the label, the closing comment and Ready itself, and the session keeps only the jobs that need the model.
 - **Review runs.**
   The hub cannot create a subagent session outside the operation pipeline today, so the session starts each review run on the hub's job; that costs one short turn per run.
@@ -182,4 +182,4 @@ One line each, for separate tasks after the comparison with established systems:
 
 - **The driver of ADR-840 on the device**: refused by E-76 and E-88.
 - **A new table for the machine's state**: `hub.task_mode.driver_state` exists for exactly this, with its history; a table of its own would add a migration and nothing else.
-- **The hub writes on GitHub with the read-only App of ADR-1137**: it cannot write; a write App is D-1, the owner's decision.
+- **The hub writes on GitHub with the read-only App of ADR-1137**: it cannot write; the hub's only write App is its merge App of ADR-1660 (D-1 for merges), never used for these writes.

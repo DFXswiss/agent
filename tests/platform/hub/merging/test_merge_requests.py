@@ -15,6 +15,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.crypto.encoding import format_time
+from agent_hub.mergepolicy import engine as merge_engine
 from agent_hub.merging import freeze, grants, requests
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
@@ -25,6 +26,8 @@ from tests.platform.hub.merging.support import (
     freeze_path,
     grant,
     grants_path,
+    hosted_client,
+    local_client,
     manage,
     pull,
     requests_path,
@@ -63,7 +66,9 @@ def test_a_granted_person_requests_one_pinned_merge(checkpoints: Checkpoints) ->
         "api",
         made["id"],
     )
-    assert (body["state"], body["attempts"], body["merge_sha"], body["policy_version"]) == ("queued", 0, None, None)
+    # pinned to the rules the hub decides with, also before its assessor is in place (`merge_engine.VERSION`)
+    assert (body["state"], body["attempts"], body["merge_sha"]) == ("queued", 0, None)
+    assert body["policy_version"] == merge_engine.VERSION
     listed = error(checkpoints.scene.reader.browser.get(requests_path(checkpoints)))
     assert listed[0] == 200
     assert [item["id"] for item in listed[1]["requests"]] == [body["id"]]
@@ -161,6 +166,49 @@ def test_only_a_merge_manager_grants_and_no_session_grants_or_requests(checkpoin
         403,
         {"error": "mode_needs_instruction"},
     )
+
+
+def test_a_local_agent_and_the_hosted_orchestrator_of_one_user_have_the_same_merge_controls(
+    checkpoints: Checkpoints,
+) -> None:
+    """ADR-1750: the same user, rights, resource and input give a local agent and the hosted orchestrator the same
+    answer on a merge request, a grant and the freeze - allowed with the user's grant and manager right, refused
+    without them, and refused alike to the agents of either kind of another user without `wg:write`; only an agent
+    acting as a session is refused. The other merge writes pass the same `session_agent` check."""
+    scene_ = checkpoints.scene
+    admin, writer = scene_.admin.id, scene_.writer.id
+    for number in (31, 32, 33, 34):
+        pull(checkpoints, number)
+    local_writer, hosted_writer = local_client(checkpoints, writer), hosted_client(checkpoints, writer)
+    local_reader, hosted_reader = (
+        local_client(checkpoints, scene_.reader.id),
+        hosted_client(checkpoints, scene_.reader.id),
+    )
+    # without a grant: the same refusal on both sides
+    assert ask(checkpoints, local_writer, 31) == ask(checkpoints, hosted_writer, 31)
+    assert ask(checkpoints, local_writer, 31)[1]["detail"] == {"reason": "no_grant"}
+    assert grant(checkpoints, writer)[0] == 200
+    # with the grant: each side's own request is queued as the user's, audited with its agent
+    local_status, local_body = ask(checkpoints, local_writer, 32)
+    hosted_status, hosted_body = ask(checkpoints, hosted_writer, 33)
+    assert (local_status, hosted_status) == (200, 200), (local_body, hosted_body)
+    assert (local_body["actor_id"], hosted_body["actor_id"]) == (writer, writer)
+    assert local_body["state"] == hosted_body["state"] == "queued"
+    # another user's agents of both kinds: the same refusal (the reader has no `wg:write` and no grant)
+    assert ask(checkpoints, local_reader, 34)[0] == ask(checkpoints, hosted_reader, 34)[0] == 403
+    # the freeze and the grants: a merge manager's agents of both kinds alike, nobody else's
+    local_admin, hosted_admin = local_client(checkpoints, admin), hosted_client(checkpoints, admin)
+    for client in (local_admin, hosted_admin):
+        for frozen in (True, False):
+            status, body = error(client.put(freeze_path(checkpoints), json={"frozen": frozen}))
+            assert status == 200, body
+    body = {"person_id": scene_.reader.id, "repo": REPO, "base": "develop"}
+    assert error(local_writer.post(grants_path(checkpoints), json=body)) == error(
+        hosted_writer.post(grants_path(checkpoints), json=body)
+    )
+    assert error(hosted_writer.put(freeze_path(checkpoints), json={"frozen": True}))[0] == 403
+    # an orchestrator made from a session stays a session
+    assert ask(checkpoints, session_client(checkpoints, writer), 34) == (403, {"error": "mode_needs_instruction"})
 
 
 def test_a_reader_cannot_request_and_only_the_requester_or_an_admin_cancels(checkpoints: Checkpoints) -> None:

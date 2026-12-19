@@ -1,20 +1,26 @@
 """The seams of the merge executor to the decision engine and to the writer (ADR-1660 sections 5 and 7).
 
 - `Assessor`: whether exactly one pull request at exactly one head may merge now, with the trusted policy version and
-  the merge method (the hub policy decision of the sibling task "Hub-only merge 1"). `version` names the trusted policy
-  version a new request is pinned to, read from the hub's own records only (it runs inside a request, ADR-1191).
+  the merge method. `version` names the trusted policy version a new request is pinned to without any read (it runs
+  inside a request, ADR-1191). The hub's assessor is `agent_hub.mergepolicy.engine.HubAssessor` (ADR-1688), the merge
+  assessment of ADR-1658; a request recorded before it is in place is pinned to its `VERSION` all the same
+  (`requests._insert`).
 - `Writer`: the single write of a merge, with the pinned head as GitHub's expected head SHA, and the read whether a pull
-  request is already merged at a head (after an unclear answer). Only the hub's isolated installation may hold its
-  credential (ADR-1316 D-1, the owner's open decision); no token reaches a device, a session or a work VM.
+  request is already merged at a head. The hub's writer is `agent_hub.merging.github_writer.AppWriter`, which merges
+  with the one GitHub App of DFX Agent through the hub's shared credential provider (`TokenSource`, the owner's
+  decision of 2026-12-19 superseding a separate merge App of ADR-1316 D-1): a token per repository and operation,
+  never installation-wide; no token reaches a device, a session or a work VM.
 
 Both ship fail-closed: `Unassessed` passes nothing (`assessment_unavailable`), `Unconfigured` is unavailable, so the
 executor claims nothing. `configure` is the one place that sets others, for the hub's start and for tests. The hub's
 start sets the decision engine, `agent_hub.mergepolicy.engine.HubAssessor` (ADR-1688), while it runs its jobs with the
-switch `merge_executor` on; the writer stays `Unconfigured` until the owner's decision D-1 of ADR-1316.
+switch `merge_executor` on; the executor's job sets the writer (`agent_hub.merging.jobs`) when the hub's start put
+the shared credential provider in place.
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -25,7 +31,8 @@ inside the executor's lease (`executor.LEASE_SECONDS`), which the executor renew
 
 @dataclass(frozen=True)
 class Pinned:
-    """A request as the executor hands it to the assessor and the writer."""
+    """A request as the executor hands it to the assessor and the writer: its pinned target, who asked (`person`: a
+    person under a grant, else the hub's own path of `origin`) and its attempts so far."""
 
     id: str
     repo: str
@@ -34,6 +41,9 @@ class Pinned:
     head_sha: str
     policy_version: str | None
     attempts: int
+    origin: str = "api"
+    person: bool = True
+    org: str = ""
 
 
 @dataclass(frozen=True)
@@ -49,8 +59,9 @@ class Assessment:
 
 @dataclass(frozen=True)
 class Written:
-    """The writer's answer: `merged` with the merge commit, `refused` with GitHub's code, or `unclear` (a timeout or
-    a lost answer: never retried blindly, ADR-1660 section 4)."""
+    """The writer's answer: `merged` with the merge commit, `enqueued` into the base's merge queue (ADR-1471: GitHub
+    merges it once its required check passed on the merge result), `refused` with GitHub's code, or `unclear` (a
+    timeout or a lost answer: never retried blindly, ADR-1660 section 4)."""
 
     outcome: str
     merge_sha: str | None = None
@@ -70,9 +81,34 @@ class Writer(Protocol):
 
     def merge(self, request: Pinned, method: str) -> Written: ...
 
+    def queued(self, request: Pinned) -> bool: ...
+
+    def dequeue(self, request: Pinned) -> bool: ...
+
+
+class TokenUnavailable(Exception):
+    """The shared credential provider gave no token for the asked scope: its `code` (for example `unconfigured`,
+    `identity_mismatch`, `scope_refused`, `repository_refused`, `throttled`, `unreachable`), never a token or a key."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+class TokenSource(Protocol):
+    """The hub's shared credential provider of the one GitHub App of DFX Agent (the owner's decision of 2026-12-19,
+    task #2218): a short-lived installation token limited to exactly one repository (`owner/name`, lower case) and
+    exactly the named repository permissions - never an installation-wide token or a token with other permissions,
+    also not as a fallback. `token` raises `TokenUnavailable` when it cannot give exactly that; `drop` forgets a token
+    GitHub refused (`401`), so the next `token` exchanges a new one for the same scope."""
+
+    def token(self, repo: str, permissions: Mapping[str, str]) -> str: ...
+
+    def drop(self, repo: str, permissions: Mapping[str, str], token: str) -> None: ...
+
 
 class Unassessed:
-    """No decision engine yet: no version, so the executor refuses every request (`assessment_unavailable`) before it
+    """No decision engine: no version, so the executor refuses every request (`assessment_unavailable`) before it
     would assess it, and an assessment never passes."""
 
     def version(self, connection: Any, repo: str, base: str) -> str | None:
@@ -83,7 +119,7 @@ class Unassessed:
 
 
 class Unconfigured:
-    """No write credential on the hub (ADR-1316 D-1): never available, never writes."""
+    """No shared credential provider on the hub (`TokenSource`): never available, never writes."""
 
     def available(self) -> bool:
         return False
@@ -93,6 +129,12 @@ class Unconfigured:
 
     def merge(self, request: Pinned, method: str) -> Written:
         return Written("refused", code="executor_unavailable")
+
+    def queued(self, request: Pinned) -> bool:
+        return False
+
+    def dequeue(self, request: Pinned) -> bool:
+        return True
 
 
 class _InUse:
