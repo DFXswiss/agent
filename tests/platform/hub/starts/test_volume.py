@@ -13,12 +13,16 @@ import pytest
 
 from agent_hub.sessions import starts as read
 from tests.platform.hub.attention.support import Situation
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.quiet import quiet
 
 OPEN, CLOSED = 1000, 2000
 WORKGROUPS = 10
 SECONDS = 5.0
 """Generous: the work device runs other suites in parallel; the read takes milliseconds on an idle machine."""
+SEEDED = ("hub.task", "hub.session")
+"""The tables the test's seed fills, quieted before the timed read (`tests/platform/hub/quiet.py`, CONTRIBUTING)."""
 
 V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
 """A random UUID with the version digit of a UUIDv7 (the contracts accept only those IDs)."""
@@ -44,7 +48,7 @@ FROM hub.session p CROSS JOIN generate_series(1, %(count)s) c WHERE p.org_id = %
 
 
 @pytest.mark.timing
-def test_hundreds_of_sessions_in_one_request(situation: Situation) -> None:
+def test_hundreds_of_sessions_in_one_request(situation: Situation, migrated_db: HubDatabase) -> None:
     scene, desk = situation.scene, situation.desk
     wgs = [new_id() for _ in range(WORKGROUPS)]
     with situation.hub.pool.connection() as connection, connection.transaction():
@@ -71,6 +75,7 @@ def test_hundreds_of_sessions_in_one_request(situation: Situation) -> None:
         connection.execute(_CHILDREN, {**values, "count": 3, "depth": 0})
         connection.execute(_CHILDREN, {**values, "count": 1, "depth": 1})
         connection.execute("ANALYZE hub.task, hub.session, hub.event")  # what autovacuum does after a load
+    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     readable = set(wgs[::2])
     started = time.monotonic()
     response = scene.reader.browser.get(f"/v1/orgs/{desk.org}/session-starts")

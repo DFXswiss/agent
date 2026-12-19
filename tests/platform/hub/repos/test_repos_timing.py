@@ -11,8 +11,10 @@ from collections.abc import Callable
 
 import pytest
 
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.quiet import quiet
 
 from .test_repos import SEALED, watches_path
 
@@ -22,6 +24,8 @@ TRIES = 20
 ACTIVE = 40
 REMOVED = 20_000
 DEVICES = 2_000
+SEEDED = ("hub.repo_watch", "hub.device", "hub.principal")
+"""The tables `_estate` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`, CONTRIBUTING)."""
 
 _WATCHES = """
 INSERT INTO hub.repo_watch (id, org_id, wg_id, epoch, sealed, added_by, added_at, removed_by, removed_at)
@@ -65,8 +69,11 @@ def _timed(call: Callable[[], object]) -> float:
 
 
 @pytest.mark.timing
-def test_the_watched_list_writes_answer_within_100_ms_at_production_volume(desk: Desk) -> None:
+def test_the_watched_list_writes_answer_within_100_ms_at_production_volume(
+    desk: Desk, migrated_db: HubDatabase
+) -> None:
     _estate(desk)
+    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     admin = desk.scene.admin.browser
     added, removed = 0.0, 0.0
     for _ in range(TRIES):

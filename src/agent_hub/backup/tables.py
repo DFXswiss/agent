@@ -415,6 +415,12 @@ RULES: tuple[TableRule, ...] = (
     TableRule("auto_merge_release", "wg_id = ANY(%(wgs)s)"),
     # the merge orders of a person a workgroup keeps (ADR-1433)
     TableRule("auto_merge_order", "wg_id = ANY(%(wgs)s)"),
+    # merge grants, merge requests and the merge freeze (ADR-1660)
+    TableRule("merge_grant", "wg_id = ANY(%(wgs)s)"),
+    TableRule("merge_request", "wg_id = ANY(%(wgs)s)"),
+    TableRule("merge_freeze", "org_id = %(org)s"),
+    # the merge managers of the organization (ADR-1660, owner decision of 2026-12-18)
+    TableRule("merge_manager", "org_id = %(org)s"),
     TableRule("log_query", WG_ROWS),
     # the laptop bridge (ADR-904 stage S4a): the switch of the org's users, the releases to its workgroups and the
     # requests of its workgroups' sessions (their sealed answers, which only the workgroup's key holders open)
@@ -592,6 +598,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("pr_fix_state", ORG_ROWS),
     # the orders of the guard of open pull requests (ADR-1517): rows of the org
     TableRule("core_pull_order", ORG_ROWS),
+    # the intents of the shadow of the hub's pull request orchestration (ADR-1661): rows of the org, append-only (the
+    # writer may only read and insert, migration `20261218175158_pr_flow_intent`), so the rebuild never locks them
+    TableRule("core_pull_intent", ORG_ROWS, append_only=True),
     # who took part in a pull request (ADR-650): rows of a workgroup, by their task
     TableRule("pr_involvement", WG_ROWS),
     # attachments of prompts (ADR-109): the chunks reference their object

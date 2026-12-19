@@ -599,7 +599,7 @@ In every other series the numbered rules stay.
   `released.txt` pull request (section 4) and replays develop's merge order in the dry run (section 5).
 - Docs: `docs/platform/spec/02-data-model.md` §6, `spec/05-runner.md` (branch keeper), `spec/16-ci-runners.md`
   (the check), `decisions/DR-01.md` (restore by column names instead of column order), `decisions/HUB-01.md` (§1 next
-  number, §3 step `files` and the meaning of `n`), `docs/platform/agents.md` and its
+  number, §3 step `files` and the meaning of `n`), the agent guide (`src/agent_platform/guide.md`, ADR-492) and its
   copies, `CONTRIBUTING.md`, `images/harness/RULES.md`, runbooks `hub-operation.md`, `export-restore.md` (export before
   each migrate) and `local-development-and-tests.md`; ADR-027 §5 and ADR-386 get "Superseded for ID series by ADR-504".
 

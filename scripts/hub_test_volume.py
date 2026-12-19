@@ -37,7 +37,8 @@ The data set is built the way the clients build it - nothing bypasses the encryp
   enroll and are certified like every device of the double (`create_device`); the foreign organizations are created
   through `create_org` by founders of their own, a private one with a platform invitation bound to its founder as a
   registration binds it; VMs and metric samples are rows without content, as the outbox stores them, and the samples
-  of the online devices are written again every few seconds, as a runner samples;
+  of the online devices are written again every few seconds, as a runner samples; the central work starts that wait
+  for the devices are rows of the hub's queue without content, as the hub stores a runner's ticket;
 - the subscriptions of the founder are records sealed under a credential key of its own (first epoch through the
   hub's `rotate`, records through `put_identity`, the use mirror through `set_use`); readings go through the hub's
   `store_reading`, usage through the statement of the hub's outbox handler (`agent_hub.subscriptions.outbox.UPSERT`).
@@ -65,6 +66,7 @@ from psycopg_pool import ConnectionPool
 from agent_guest import contentfree
 from agent_hub import vm_size
 from agent_hub.agents.store import acting_user
+from agent_hub.capacity import starts
 from agent_hub.community import crypto as community_format
 from agent_hub.community import distribution as community_keys
 from agent_hub.community import store as community_store
@@ -189,6 +191,13 @@ SAMPLE_ROW = (
     " cpus, mem_alarms) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, true, %s, %s, %s)"
     " ON CONFLICT DO NOTHING"
 )
+WORK_START_ROW = (
+    "INSERT INTO hub.work_start (session_id, caller, ticket, cpus, memory_mib, disk_mib, kind, created_at, expires_at,"
+    " retry_at, reason) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+)
+WORK_STARTS_PER_DEVICE = 12
+"""Central work starts that wait for each device of the fleet (`work_starts`): each of the hub's five reasons twice,
+and two not judged yet."""
 GIB = 1024**3
 Sample = tuple[str, str, str, str | None, float, int, str, int, list[str]]
 """A sampled entity of the fleet: kind, ID, device, session (a work VM's), CPU, memory in use, state, CPUs, memory
@@ -1776,7 +1785,8 @@ class Seeder:
         organizations and `fleet_vms` VMs over the devices in five of the six groups of the platform overview
         (`agent_hub.platform.fleet.GROUPS`): of 20 VMs 10 run for a workgroup, 3 wait in the pool, 4 are work VMs of
         sessions (on the online devices: the hub lists a work VM only while it is sampled), 2 are stopped and 1 is
-        broken. No runner reports a CI VM (the group `ci` is reserved), so the data set has none."""
+        broken. No runner reports a CI VM (the group `ci` is reserved), so the data set has none. Every device has
+        central work starts that wait for it (`work_starts`)."""
         org, own = self.org, self.device
         if org is None or own is None:
             raise RuntimeError("the volume data set is not seeded")
@@ -1812,11 +1822,46 @@ class Seeder:
             samples.append(("vm", vm, device, None, 0.1 if pool else 0.6, used, sampled, 4, alarms))
         with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
             cursor.executemany(VM_ROW, vms)
+            cursor.executemany(WORK_START_ROW, self.work_starts(devices, at))
         # the devices that are offline were sampled last ten minutes ago (stale); the online ones are sampled on
         self.sample([item for item in samples if item[2] not in online], at - timedelta(minutes=10))
         self.fleet_samples = [item for item in samples if item[2] in online]
         self.sample(self.fleet_samples, at)
         threading.Thread(target=self.sample_forever, daemon=True).start()
+
+    def work_starts(self, devices: Sequence[str], at: datetime) -> list[tuple[object, ...]]:
+        """The central work starts that wait for each of `devices` (WORK-DISK, `agent_hub.capacity.starts.waiting`): the
+        rows of the hub's queue without content (`hub.work_start`), as `POST /v1/device/work-start` stores a ticket
+        (one start of a live session asked by its device, without a grant), `WORK_STARTS_PER_DEVICE` per device,
+        asked over the last hour and judged with every reason the hub gives (`starts.REASONS`; every sixth not judged
+        yet), their lease a day ahead, so every row still waits while the lane runs - the rows of the platform
+        overview's section of central work starts and its sub-page `/platform/fleet/work-starts`. None without a live
+        session (a data set shrunk to none)."""
+        if not self.live:
+            return []
+        rows: list[tuple[object, ...]] = []
+        for number, device in enumerate(devices):
+            for index in range(WORK_STARTS_PER_DEVICE):
+                position = number * WORK_STARTS_PER_DEVICE + index
+                asked = at - timedelta(minutes=5 + (position * 7) % 55)
+                reason = None if index % 6 == 5 else starts.REASONS[index % len(starts.REASONS)]
+                cpus = (2, 4, 8)[index % 3]
+                rows.append(
+                    (
+                        self.live[position % len(self.live)][1],
+                        device,
+                        secrets.token_hex(8),
+                        cpus,
+                        cpus * 2048,
+                        cpus * 15 * 1024,
+                        "ci" if index % 4 == 3 else "work",
+                        asked,
+                        at + timedelta(days=1),
+                        at + timedelta(days=1),
+                        reason,
+                    )
+                )
+        return rows
 
     def foreign_orgs(self, count: int) -> list[str]:
         """`count` organizations the volume user is no member of, each with a founder of its own; two of three are

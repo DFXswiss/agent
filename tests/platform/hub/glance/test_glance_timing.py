@@ -12,9 +12,10 @@ from uuid import UUID
 import pytest
 
 from agent_hub.glance import read
-from tests.platform.hub.conftest import FIXED_NOW
+from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.pulls.timing_links import job_summary
+from tests.platform.hub.quiet import quiet
 
 REPOS, PULLS, CALLS = 50, 1000, 200
 P95_SECONDS = 0.100
@@ -50,10 +51,12 @@ SELECT {V7}, %(org)s, p.repo_id, p.number, p.number + 1, %(now)s
 FROM hub.core_pull p WHERE p.org_id = %(org)s AND p.state = 'merged' AND p.number %% 9 = 0;
 ANALYZE hub.core_repo, hub.core_pull, hub.core_pull_task, hub.core_pull_stage, hub.core_pull_revert
 """
+SEEDED = ("hub.core_repo", "hub.core_pull", "hub.core_pull_task", "hub.core_pull_stage", "hub.core_pull_revert")
+"""The tables `SEED` fills, quieted before the first timed read (`tests/platform/hub/quiet.py`, CONTRIBUTING)."""
 
 
 @pytest.mark.timing
-def test_a_glance_stays_below_100_ms_at_the_95th_percentile(ops: Ops) -> None:
+def test_a_glance_stays_below_100_ms_at_the_95th_percentile(ops: Ops, migrated_db: HubDatabase) -> None:
     created, _session = ops.session()
     task = UUID(created)
     [(org,)] = ops.desk.rows("SELECT org_id FROM hub.task WHERE id = %s", created)
@@ -80,6 +83,7 @@ def test_a_glance_stays_below_100_ms_at_the_95th_percentile(ops: Ops) -> None:
         for statement in SEED.split(";"):
             if statement.strip():
                 connection.execute(statement, params if "%(" in statement else None)
+    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     with ops.hub.pool.connection() as connection:
         found = read.glance(connection, task)
         # by operation: 4 in each of the 23 repositories named up to repo-3; by title: 7 in each repository

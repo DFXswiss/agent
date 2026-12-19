@@ -120,7 +120,7 @@ def lock_tasks(connection: Connection, task_ids: Sequence[UUID], *, key: bool = 
     names the task (an event, an involvement row, a link) holds that share and then waits for the audit lock, so a
     writer that holds the audit lock and waited for the share closed a cycle (the deadlocks of 2026-12-17)."""
     found = connection.execute(
-        f"SELECT {_COLUMNS} FROM hub.task WHERE id = ANY(%s::uuid[]) ORDER BY id {KEY_LOCK if key else ROW_LOCK}",
+        f"SELECT {_COLUMNS} FROM hub.task WHERE id = ANY(%b::uuid[]) ORDER BY id {KEY_LOCK if key else ROW_LOCK}",
         (list(task_ids),),
     ).fetchall()
     return {row[0]: _task(row) for row in found}
@@ -221,7 +221,7 @@ def _write_states(
     touched = ", last_activity_at = %s" if activity else ""
     connection.execute(
         "UPDATE hub.task SET state = %s, state_reason = %s, state_at = %s, closed_at = %s, completed_by = %s"
-        f"{touched} WHERE id = ANY(%s::uuid[])",
+        f"{touched} WHERE id = ANY(%b::uuid[])",
         (
             state,
             reason,
@@ -235,7 +235,7 @@ def _write_states(
     connection.execute(
         "INSERT INTO hub.task_transition (task_id, seq, state, reason, at, by_id) SELECT k.id,"
         " (SELECT COALESCE(MAX(t.seq), 0) + 1 FROM hub.task_transition t WHERE t.task_id = k.id), %s, %s, %s, %s"
-        " FROM unnest(%s::uuid[]) WITH ORDINALITY AS k(id, n) ORDER BY k.n",
+        " FROM unnest(%b::uuid[]) WITH ORDINALITY AS k(id, n) ORDER BY k.n",
         (state, reason, now, actor.id, ids),
     )
     for task in tasks:

@@ -1,0 +1,228 @@
+"""Helpers of the merge request suites (ADR-1660): a pull request of a repository of the mandate as the hub's reader
+keeps it, linked to a task of the scene's workgroup; the routes; a fake decision engine and a fake writer."""
+
+from __future__ import annotations
+
+import secrets
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
+from uuid import UUID
+
+from agent_hub.crypto.ids import uuid7
+from agent_hub.merging.policy import Assessment, Pinned, Written
+from tests.platform.hub.agents.support import stored_agent
+from tests.platform.hub.contexts.support import Checkpoints, error
+from tests.platform.hub.contexts.test_pr_watch import scene
+
+REPO = "DFXswiss/agent"
+"""A repository of the mandate, in another case: a request names it in any case."""
+HEAD = "b" * 40
+VERSION = "policy-v1"
+
+
+def grants_path(checkpoints: Checkpoints) -> str:
+    return f"/v1/workgroups/{checkpoints.scene.wg}/merge-grants"
+
+
+def requests_path(checkpoints: Checkpoints) -> str:
+    return f"/v1/workgroups/{checkpoints.scene.wg}/merge-requests"
+
+
+def freeze_path(checkpoints: Checkpoints) -> str:
+    return f"/v1/orgs/{checkpoints.scene.org}/merge-freeze"
+
+
+def repo_id(checkpoints: Checkpoints, org: str | None = None, name: str = "dfxswiss/agent") -> str:
+    """The listed core repository `name` of `org` (the scene's by default), created on first use."""
+    desk = checkpoints.outbox.desk
+    owner = org or str(desk.org)
+    rows = desk.rows("SELECT id::text FROM hub.core_repo WHERE org_id = %s AND full_name = %s", owner, name)
+    if rows:
+        return str(rows[0][0])
+    ident = uuid7()
+    desk.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds)"
+        " VALUES (%s, %s, %s, now(), 'ok', 60)",
+        ident,
+        owner,
+        name,
+    )
+    return str(ident)
+
+
+def pull(
+    checkpoints: Checkpoints,
+    number: int,
+    *,
+    task: str | None = None,
+    base: str = "develop",
+    head: str = HEAD,
+    org: str | None = None,
+) -> str:
+    """Pull request `number` of `dfxswiss/agent` as the reader keeps it, open into `base` at `head`, linked to `task`
+    (a new task of the scene when None); the task."""
+    desk = checkpoints.outbox.desk
+    if task is None:
+        task, _session = checkpoints.outbox.session()
+    repo = repo_id(checkpoints, org)
+    owner = org or str(desk.org)
+    desk.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s, %s,"
+        " 'Invented change', 'dev-one', false, 'open', %s, 'feature', %s, now(), now(), 'waiting', true, false, false,"
+        " now(), 'reconcile')",
+        uuid7(),
+        owner,
+        repo,
+        number,
+        base,
+        head,
+    )
+    desk.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
+        " VALUES (%s, %s, %s, %s, %s, 'title', now())",
+        uuid7(),
+        owner,
+        repo,
+        number,
+        task,
+    )
+    return task
+
+
+def set_pull(checkpoints: Checkpoints, number: int, **values: Any) -> None:
+    """Change the reader's facts of the pull request (`state`, `base`, `head_sha`)."""
+    desk = checkpoints.outbox.desk
+    for column, value in values.items():
+        desk.execute(
+            f"UPDATE hub.core_pull SET {column} = %s WHERE repo_id = %s AND number = %s",
+            value,
+            repo_id(checkpoints),
+            number,
+        )
+
+
+def managers_path(checkpoints: Checkpoints) -> str:
+    return f"/v1/orgs/{checkpoints.scene.org}/merge-managers"
+
+
+def manage(checkpoints: Checkpoints, person: str | None = None) -> dict[str, Any]:
+    """`POST .../merge-managers` by the admin: `person` (the admin by default) becomes a live merge manager (the owner
+    decision of 2026-12-18: only a manager sets grants and freezes); the manager."""
+    body = {"person_id": person or checkpoints.scene.admin.id}
+    status, made = error(checkpoints.scene.admin.browser.post(managers_path(checkpoints), json=body))
+    assert status == 200, made
+    return dict(made)
+
+
+def grant(checkpoints: Checkpoints, person: str, base: str = "develop", **extra: Any) -> tuple[int, Any]:
+    """`POST .../merge-grants` by the admin for `person`, the admin made a merge manager first (`manage`; the same live
+    manager again changes nothing)."""
+    manage(checkpoints)
+    body = {"person_id": person, "repo": REPO, "base": base, **extra}
+    return error(checkpoints.scene.admin.browser.post(grants_path(checkpoints), json=body))
+
+
+def ask(checkpoints: Checkpoints, actor: Any, number: int, key: str | None = None, **extra: Any) -> tuple[int, Any]:
+    """`POST .../merge-requests` by `actor` (an actor of the scene or an agent client)."""
+    body = {
+        "repo": REPO,
+        "number": number,
+        "base": "develop",
+        "head_sha": HEAD,
+        "idempotency_key": key or f"key-{number}-{secrets.token_hex(4)}",
+        **extra,
+    }
+    client = getattr(actor, "browser", actor)
+    return error(client.post(requests_path(checkpoints), json=body))
+
+
+def session_client(checkpoints: Checkpoints, user: str) -> Any:
+    """A client of an agent of `user` whose pairing belongs to a session (a session, ADR-082 section 6)."""
+    _task, session = scene(checkpoints)
+    hub = checkpoints.outbox.hub
+    agent = stored_agent(hub, UUID(user))
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.agent SET session_id = %s, device_id = %s, device_sig = %s WHERE id = %s",
+        session,
+        checkpoints.outbox.device.id,
+        secrets.token_bytes(64),
+        agent.agent_id,
+    )
+    return agent.client(hub)
+
+
+def switch_on(checkpoints: Checkpoints, enabled: bool = True) -> None:
+    """The workgroup's auto-merge switch of ADR-695 (`hub.auto_merge_release`), on or off."""
+    desk = checkpoints.outbox.desk
+    desk.execute(
+        "INSERT INTO hub.auto_merge_release (wg_id, org_id, enabled, set_by, set_at) VALUES (%s, %s, %s, %s, now())"
+        " ON CONFLICT (wg_id) DO UPDATE SET enabled = EXCLUDED.enabled",
+        desk.wg,
+        desk.org,
+        enabled,
+        checkpoints.scene.admin.id,
+    )
+
+
+def open_order(checkpoints: Checkpoints) -> str:
+    """An open merge order of ADR-1433 of the workgroup; its ID."""
+    desk, ident = checkpoints.outbox.desk, uuid7()
+    desk.execute(
+        "INSERT INTO hub.auto_merge_order (id, org_id, wg_id, person_id, repo, base, set_by, set_at)"
+        " VALUES (%s, %s, %s, %s, 'dfxswiss/agent', 'develop', %s, now())",
+        ident,
+        desk.org,
+        desk.wg,
+        checkpoints.scene.writer.id,
+        checkpoints.scene.admin.id,
+    )
+    return str(ident)
+
+
+@dataclass
+class Engine:
+    """A fake decision engine: `VERSION`, and a verdict that passes unless `refuse` names reasons; `during` runs inside
+    the assessment (another worker acting meanwhile)."""
+
+    version_now: str | None = VERSION
+    refuse: tuple[str, ...] = ()
+    method: str | None = "squash"
+    assessed: list[str] = field(default_factory=list)
+    during: Callable[[], None] | None = None
+
+    def version(self, connection: Any, repo: str, base: str) -> str | None:
+        return self.version_now
+
+    def assess(self, request: Pinned) -> Assessment:
+        self.assessed.append(request.id)
+        if self.during is not None:
+            self.during()
+        return Assessment(not self.refuse, request.head_sha, self.version_now, self.method, self.refuse)
+
+
+@dataclass
+class Writer:
+    """A fake writer that records its calls: `answer` is the next outcome, `done` what `merged_at` finds; `during` runs
+    inside the write (another worker acting meanwhile)."""
+
+    answer: str = "merged"
+    done: str | None = None
+    calls: list[tuple[str, str, str]] = field(default_factory=list)
+    on: bool = True
+    during: Callable[[], None] | None = None
+
+    def available(self) -> bool:
+        return self.on
+
+    def merged_at(self, request: Pinned) -> str | None:
+        return self.done
+
+    def merge(self, request: Pinned, method: str) -> Written:
+        self.calls.append((request.id, request.head_sha, method))
+        if self.during is not None:
+            self.during()
+        if self.answer == "merged":
+            return Written("merged", merge_sha="c" * 40)
+        return Written(self.answer, code="upstream_error" if self.answer == "unclear" else "merge_refused")

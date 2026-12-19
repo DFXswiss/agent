@@ -3954,7 +3954,9 @@ all still shown, in these places:
   Below them the region "Room for VMs" keeps measurement and reservation apart: the memory really free for VMs (`memory_measured_free_mib`, "measured"), the memory promised to VMs of what may be promised and the VMs waiting with their memory ("reserved").
   A runner before CAPACITY-STATE reports the room for new VMs already less its queue (`memory_free_mib`) instead of the measured free memory; it stands under its own name ("Room for new VMs (less its queue)"), never as measured.
   Each figure shows only where the runner reports it, the region not at all without any; for an offline device it says that the figures are its last report.
-  After the values of the host, a block "Scheduling: central work starts waiting" of its own shows the device's central waits, the oldest wait and the reasons in words, and its own queue in a sentence apart (`08-monitoring.md` §4.3); "not reported" for an older hub or runner, never zero.
+  After the values of the host, a block "Scheduling: central work starts waiting" of its own shows the device's central waits, the oldest wait and the reasons in words in one line that wraps, each label beside its value (a device with every reason keeps its page within the calm height).
+  The block shows the device's own queue in a sentence apart (`08-monitoring.md` §4.3).
+  The block reads "not reported" for an older hub or runner, never zero.
   The VMs of a group are a windowed list (list
   `platform.fleet.vms`, three at first, the rest by its control).
   A VM is one line – what it is in words ("Agent

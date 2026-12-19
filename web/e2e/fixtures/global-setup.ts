@@ -59,7 +59,8 @@ async function startLane(lane: string, rootKey: string, stops: Stop[]): Promise<
   stops.push(() => keeper.stop());
 }
 
-/** How long a volume lane may take to answer: waiting for the other lane's seed and restoring its entry. */
+/** How long a volume lane may take to answer: waiting for the other lane's seed and restoring its entry; the lane stops
+ *  waiting when a restore no longer fits this time and seeds its own data set (`--ready-within`, decisions/HOT-21.md). */
 const VOLUME_READY_MS = 25 * 60_000;
 
 /** Starts a volume lane in the background: its worker waits for it (`volume/data.ts`), a failure is written to

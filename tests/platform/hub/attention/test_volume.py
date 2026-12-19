@@ -13,7 +13,9 @@ import pytest
 
 from agent_hub.attention import jobs, read
 from tests.platform.hub.attention.support import Situation
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.quiet import quiet
 
 TASKS = 5000
 WORKGROUPS = 50
@@ -28,6 +30,9 @@ EXPECTED = {
     "closed": ("done", "closed"),
     "scheduling": ("needs_decision", "device_missing"),
 }
+SEEDED = ("hub.task", "hub.session", "hub.task_attention")
+"""The tables `_estate` and the backfill fill, quieted before the first timed page (`tests/platform/hub/quiet.py`,
+CONTRIBUTING)."""
 
 V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
 """A random UUID with the version digit of a UUIDv7 (the contracts accept only those IDs)."""
@@ -116,11 +121,12 @@ def _pages(situation: Situation, actor: Actor, category: str, **params: str) -> 
 
 
 @pytest.mark.timing
-def test_thousands_of_tasks_with_deep_subagent_trees(situation: Situation) -> None:
+def test_thousands_of_tasks_with_deep_subagent_trees(situation: Situation, migrated_db: HubDatabase) -> None:
     wgs, tasks = _estate(situation)
     assert jobs.backfill(situation.hub.app.state.hub) == TASKS
     with situation.hub.pool.connection() as connection:  # what autovacuum does after a bulk load
         connection.execute("ANALYZE hub.task, hub.session, hub.task_attention")
+    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     sessions = situation.desk.rows("SELECT count(*) FROM hub.session WHERE wg_id = ANY(%s::uuid[])", wgs)[0][0]
     assert sessions == TASKS * (1 + CHILDREN + CHILDREN * GRANDCHILDREN)
     scene = situation.scene

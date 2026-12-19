@@ -1,0 +1,7 @@
+{
+  "person_id": "0193002d-0000-7000-8000-000000000030",
+  "repo": "dfxswiss/app",
+  "base": "main",
+  "release": true,
+  "until": "2027-01-01T00:00:00.000Z"
+}
