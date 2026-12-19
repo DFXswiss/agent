@@ -137,6 +137,9 @@ def test_reversed_the_session_device_takes_its_own_run_by_the_same_path(scene: M
         "placement_id": answer["placement_id"],
         "device_id": scene.short.id,
         "placement_state": "placed",
+        "duplicate": False,
+        "reason": None,
+        "outcome": None,
     }
     assert scene.desk.rows("SELECT target::text FROM hub.work_start WHERE session_id = %s", session) == [
         (scene.short.id,)
@@ -173,7 +176,7 @@ def test_no_eligible_device_waits_visibly_and_never_grants_locally(scene: Moves)
     )
     _, session = scene.task(state="working")
     op = operation(scene, session)
-    assert poll(scene, session, op).json() == {"state": "waiting", "reason": "ineligible"}
+    assert poll(scene, session, op).json() == {"state": "unplaced", "reason": "ineligible"}
     assert scene.desk.rows("SELECT target, reason FROM hub.work_start WHERE session_id = %s", session) == [
         (None, "ineligible")
     ]
@@ -194,7 +197,7 @@ def test_a_refusal_holds_the_device_back_only_for_a_while(scene: Moves) -> None:
             REPORT, json={"placement_id": answer["placement_id"], "event": "refused", "reason": "disk"}
         )
         assert refused.json() == {"state": "refused", "go": False}
-    assert poll(scene, session, op).json() == {"state": "waiting", "reason": "ineligible"}
+    assert poll(scene, session, op).json() == {"state": "unplaced", "reason": "ineligible"}
     scene.desk.hub.clock.advance(int(store.REFUSAL_HOLD.total_seconds()) + 1)
     for device in (scene.short, scene.room):
         scene.desk.online(device, ROOMY)
@@ -319,3 +322,32 @@ def test_the_runs_of_a_moving_session_are_still_placed(scene: Moves) -> None:
     )
     op = operation(scene, session)
     assert poll(scene, session, op).json()["state"] == "placed"
+
+
+def test_the_target_reads_its_orders_in_its_desired_state(scene: Moves) -> None:
+    """The target lists the attempt in `run_placements` (no command, workspace or credential); a device that did not
+    announce `run.placed` gets no such section, and a cancelled attempt leaves the list."""
+    _, session = scene.task(state="working")
+    op = operation(scene, session)
+    answer = poll(scene, session, op).json()
+    target = scene.short if answer["device_id"] == scene.short.id else scene.room
+    orders = scene.fleet.client(target).get("/v1/device/state").json()["run_placements"]
+    assert [(order["placement_id"], order["operation_id"], order["source"], order["state"]) for order in orders] == [
+        (answer["placement_id"], op, scene.short.id, "placed")
+    ]
+    assert set(orders[0]) == {
+        "placement_id",
+        "operation_id",
+        "session_id",
+        "task_id",
+        "org_id",
+        "wg_id",
+        "source",
+        "cpus",
+        "state",
+        "expires_at",
+    }
+    scene.fleet.client(scene.short).post(CANCEL, json={"placement_id": answer["placement_id"], "reason": "restart"})
+    assert scene.fleet.client(target).get("/v1/device/state").json()["run_placements"] == []
+    scene.desk.execute("UPDATE hub.device SET features = array_remove(features, 'run.placed') WHERE id = %s", target.id)
+    assert "run_placements" not in scene.fleet.client(target).get("/v1/device/state").json()

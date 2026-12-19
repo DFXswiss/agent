@@ -2606,6 +2606,64 @@
           },
           "minItems": 0,
           "maxItems": 1000
+        },
+        "run_placements": {
+          "type": "array",
+          "maxItems": 256,
+          "description": "Rule E-92, ADR-1776: the live attempts of placed test runs the hub placed on this device, sent only to a device whose runner announced run.placed. The device carries each out (the sealed order, the workspace and the result travel over the stream of /v1/device/run-placements/{placement}/stream/{phase}/{role}) and stops one the list no longer names. Never a command, a workspace or a credential. Absent otherwise",
+          "items": {
+            "type": "object",
+            "properties": {
+              "placement_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "operation_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "session_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "task_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "org_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "wg_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "source": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "cpus": {
+                "$ref": "../common.json#/$defs/vm_cpus"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "placed",
+                  "accepted",
+                  "running"
+                ]
+              },
+              "expires_at": {
+                "$ref": "../common.json#/$defs/time"
+              }
+            },
+            "required": [
+              "placement_id",
+              "operation_id",
+              "session_id",
+              "task_id",
+              "org_id",
+              "wg_id",
+              "source",
+              "cpus",
+              "state",
+              "expires_at"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "required": [

@@ -259,6 +259,9 @@ def answer(attempt: Attempt) -> dict[str, Any]:
         "placement_id": str(attempt.id),
         "device_id": str(attempt.target),
         "placement_state": attempt.state,
+        "duplicate": False,
+        "reason": None,
+        "outcome": None,
     }
 
 
@@ -330,6 +333,7 @@ def ended_outcome(connection: Connection, work_start: int) -> dict[str, Any] | N
         "placement_id": str(row[0]),
         "device_id": str(row[1]),
         "placement_state": row[2],
+        "duplicate": False,
         "reason": row[3],
         "outcome": row[4],
     }

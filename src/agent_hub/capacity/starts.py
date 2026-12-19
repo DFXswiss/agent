@@ -66,6 +66,8 @@ GRANT_YIELD = "grant_yield"
 (`disk.YIELD`): the answer `{state: grant_yield}`, the hub's order to give that disk to the start (the runner claims
 only unassigned pool VMs, `agent_runner.vm.pool.Pool.claim_ready`)."""
 TURN, BUSY, DISK, MOVING, REFUSED = "turn", "busy", "disk", "moving", "refused"
+PENDING = "pending"
+"""The answer's reason of a run ticket not judged yet (never stored)."""
 INELIGIBLE = "ineligible"
 """A `test.run` no device of the workgroup may take as a placed run now (`_admit_run`); judged again every retry."""
 REASONS = (TURN, BUSY, DISK, MOVING, REFUSED, INELIGIBLE)
@@ -389,7 +391,7 @@ def _dispatch_run(  # noqa: PLR0911 - closed, duplicate, placed, waiting and end
     )
     need, disk_need = _run_sizes(req.cpus)
     row = db.execute(
-        "SELECT seq,cpus,operation_id,closed_at,retry_at,created_at FROM hub.work_start"
+        "SELECT seq,cpus,operation_id,closed_at,retry_at,created_at,reason FROM hub.work_start"
         " WHERE session_id=%s AND ticket=%s AND caller=%s AND kind=%s FOR UPDATE",
         key,
     ).fetchone()
@@ -402,9 +404,9 @@ def _dispatch_run(  # noqa: PLR0911 - closed, duplicate, placed, waiting and end
             (*key, req.cpus, need, disk_need, now, now + LEASE, now, req.operation_id),
         ).fetchone()
         assert inserted is not None
-        seq, retry, created = inserted[0], now, now
+        seq, retry, created, judged = inserted[0], now, now, None
     else:
-        seq, cpus, operation, closed, retry, created = row
+        seq, cpus, operation, closed, retry, created, judged = row
         if cpus != req.cpus or operation is None or str(operation) != str(req.operation_id):
             raise HubError("id_conflict")
         if closed is not None:
@@ -418,7 +420,7 @@ def _dispatch_run(  # noqa: PLR0911 - closed, duplicate, placed, waiting and end
         "UPDATE hub.work_start SET target=NULL,expires_at=%s,disk_mib=%s WHERE seq=%s", (now + LEASE, disk_need, seq)
     )
     if retry > now:
-        return {"state": "waiting"}
+        return {"state": "unplaced", "reason": judged or PENDING}
     ahead = db.execute(
         "SELECT 1 FROM hub.work_start WHERE closed_at IS NULL AND target IS NULL AND seq<%s AND caller=%s"
         " AND expires_at>%s AND retry_at BETWEEN %s AND %s AND reason IS DISTINCT FROM %s LIMIT 1",
@@ -435,7 +437,7 @@ def _dispatch_run(  # noqa: PLR0911 - closed, duplicate, placed, waiting and end
     if reason in BOUNDED and now - created >= BACKSTOP:
         return _end(db, seq, reason, waited(None, disk_need, req.cpus, now - created, reason), now)
     db.execute("UPDATE hub.work_start SET retry_at=%s,reason=%s WHERE seq=%s", (now + RETRY, reason, seq))
-    return {"state": "waiting", "reason": reason}
+    return {"state": "unplaced", "reason": reason}
 
 
 def _placed_run(db: room.Connection, seq: int, now: datetime, *, closed: bool) -> dict[str, Any] | None:
