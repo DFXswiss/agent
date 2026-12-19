@@ -341,6 +341,103 @@ def test_the_volume_seed_writes_the_setting_within_its_bound(desk: Desk, count: 
         assert answer["repos"][0]["repo"] == "DFXswiss/agent"
 
 
+def open_list(desk: Desk, status: int = 200, actor: Any = None, **params: str) -> Json:
+    extensions = NOT_CONTRACT if status != 200 else {}
+    response = (actor or desk.scene.reader).browser.get(
+        f"/v1/orgs/{desk.scene.org}/pulls/open-list", params=params, extensions=extensions
+    )
+    assert response.status_code == status, response.text
+    return dict(response.json())
+
+
+def test_the_open_list_of_a_repository_holds_exactly_the_pull_requests_its_count_counts(desk: Desk, seed: Seed) -> None:
+    """The owner's decision of 2026-12-19: the page of a selected repository lists exactly what its count counts -
+    drafts, another author and base, a release pull request, an ignored one and a repository read only for the
+    overview -, newest number first, in bounded pages, with GitHub's facts only."""
+    app = seed.repo("example-org/app", read_at=seed.now, coordinated=False)
+    seed.pull(app, 1)
+    seed.pull(app, 2, draft=True, **{"class": "draft"})
+    seed.pull(app, 3, author="another", base="main", counted=False)
+    seed.pull(app, 4, head="develop", base="staging", counted=False, release=True, **{"class": "release"})
+    seed.pull(app, 5, state="merged", merged_by="someone", merged_at=seed.now, closed_at=seed.now)
+    seed.pull(app, 6, state="closed", closed_at=seed.now)
+    ignored = seed.pull(app, 7)
+    seed.insert(
+        "core_pull_ignore",
+        {
+            "id": seed.id(),
+            "org_id": seed.org,
+            "user_id": str(desk.scene.reader.id),
+            "core_pull_id": ignored,
+            "created_at": seed.now,
+        },
+    )
+    seed.repo("example-org/never")
+    put(desk, ["Example-Org/App", "example-org/never"])
+    counted = {row["repo"]: row["open"] for row in get(desk, counts_path(desk))["repos"]}
+    answer = open_list(desk, repo="example-org/APP")
+    assert answer["repo"] == "Example-Org/App"
+    assert answer["open"] == counted["Example-Org/App"] == 5
+    assert [item["number"] for item in answer["pulls"]] == [7, 4, 3, 2, 1]
+    assert (answer["more"], answer["next"]) == (False, None)
+    by_number = {item["number"]: item for item in answer["pulls"]}
+    assert set(by_number[7]) == {
+        "number",
+        "title",
+        "author",
+        "draft",
+        "base",
+        "release",
+        "created_at",
+        "updated_at",
+        "ignored",
+    }
+    assert (by_number[7]["ignored"], by_number[4]["release"], by_number[2]["draft"]) == (True, True, True)
+    assert by_number[3]["author"] == "another"
+    # the ignore list is the caller's: another member sees the same rows, none of them ignored
+    other = open_list(desk, actor=desk.scene.writer, repo="example-org/app")
+    assert [item["number"] for item in other["pulls"]] == [7, 4, 3, 2, 1]
+    assert not any(item["ignored"] for item in other["pulls"])
+    # no current read: no count and no row, never a row that looks current
+    assert open_list(desk, repo="example-org/never") == {
+        "repo": "example-org/never",
+        "open": None,
+        "pulls": [],
+        "more": False,
+        "next": None,
+    }
+    # a repository the setting does not name, malformed values, a stranger
+    open_list(desk, status=404, repo="example-org/elsewhere")
+    open_list(desk, status=400, repo="no slash")
+    open_list(desk, status=400)
+    open_list(desk, status=400, repo="example-org/app", after="0")
+    open_list(desk, status=400, repo="example-org/app", after=str(2**31))
+    response = desk.scene.stranger.browser.get(
+        f"/v1/orgs/{desk.scene.org}/pulls/open-list", params={"repo": "example-org/app"}, extensions=NOT_CONTRACT
+    )
+    assert response.status_code == 404
+
+
+def test_the_open_list_pages_by_number_and_reads_no_other_organization(desk: Desk, seed: Seed) -> None:
+    app = seed.repo("example-org/app", read_at=seed.now)
+    for number in range(1, overview.OPEN_LIST_MAX + 6):
+        seed.pull(app, number)
+    elsewhere = seed.repo("example-org/app", org=seed.id(), read_at=seed.now)
+    seed.pull(elsewhere, 999)
+    put(desk, ["example-org/app"])
+    first = open_list(desk, repo="example-org/app")
+    assert first["open"] == overview.OPEN_LIST_MAX + 5
+    assert len(first["pulls"]) == overview.OPEN_LIST_MAX
+    assert first["pulls"][0]["number"] == overview.OPEN_LIST_MAX + 5
+    assert (first["more"], first["next"]) == (True, 6)
+    second = open_list(desk, repo="example-org/app", after=str(first["next"]))
+    assert [item["number"] for item in second["pulls"]] == [5, 4, 3, 2, 1]
+    assert (second["more"], second["next"]) == (False, None)
+    # every page names the same count; the other organization's row of that name is no row of this one
+    assert second["open"] == first["open"]
+    assert 999 not in [item["number"] for item in first["pulls"] + second["pulls"]]
+
+
 def test_another_organizations_setting_lists_nothing_for_the_reader(desk: Desk, seed: Seed) -> None:
     # the hub's core organization is another one (or none): the setting is stored, the reader's list stays as it is
     state = desk.hub.app.state

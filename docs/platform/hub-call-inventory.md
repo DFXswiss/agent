@@ -2227,6 +2227,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/orgs/{org}/pulls/ignores` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/pulls/ignores/{id}/remove` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/pulls/open-counts` | browser | plain | violation [V47](#v47) |
+| GET | `/v1/orgs/{org}/pulls/open-list` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/pulls/summary` | browser | plain | partly measured [P2](#p2) |
 | GET | `/v1/orgs/{org}/pulls/{owner}/{name}/{number}` | browser | plain | not measured |
 | PUT | `/v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix` | browser | plain | violation [V17](#v17) |

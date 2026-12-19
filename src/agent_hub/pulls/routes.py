@@ -18,9 +18,9 @@
 The open pull request overview of ADR-1516 (`agent_hub.pulls.overview`): `open-counts` answers, per repository of the
 organization's setting in its order, the pull requests GitHub lists as open, or null where no current read of that
 organization holds them; `open-list` answers one page of exactly those pull requests of one repository of the setting
-(`repo`, `owner/name` in any case; `after`, the number of the last row of the page before). The `PUT` of the setting writes the reader's list of the core organization in the same
-transaction (`agent_hub.pulls.sync.sync_in`) and sends the frame `pulls` after the commit, so the page and the reader
-follow the setting without a deploy.
+(`repo`, `owner/name` in any case; `after`, the number of the last row of the page before). The `PUT` of the setting
+writes the reader's list of the core organization in the same transaction (`agent_hub.pulls.sync.sync_in`) and sends the
+frame `pulls` after the commit, so the page and the reader follow the setting without a deploy.
 
 A member of any organization reads that organization's rows; only the organization of `AGENT_HUB_CORE_REPOS_ORG` has
 any (the job `pulls.sync_repos`), every other one answers empty. A malformed query value is `400 request_invalid` with
@@ -298,9 +298,7 @@ async def get_open_counts(context: Context, principal: CurrentPrincipal, org: st
     )
 
 
-@router.get(
-    "/v1/orgs/{org}/pulls/open-list", auth="browser", right="org:member", read_resource="org.pull_open_list"
-)
+@router.get("/v1/orgs/{org}/pulls/open-list", auth="browser", right="org:member", read_resource="org.pull_open_list")
 async def get_open_list(
     context: Context, principal: CurrentPrincipal, org: str, *, repo: str | None = None, after: str | None = None
 ) -> dict[str, Any]:
@@ -314,7 +312,7 @@ async def get_open_list(
         principal,
         org,
         "open_list",
-        lambda connection, org_id, user: overview.open_list(connection, org_id, user, name, page_after, now),
+        lambda connection, org_id, user: overview.open_list(connection, org_id, user, name, after=page_after, now=now),
     )
 
 

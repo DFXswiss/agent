@@ -18,7 +18,10 @@ READER = {
     "pulls/store.py": "the reader's list of the repositories it reads, every listed one (ADR-1137 sections 2 and 3)",
     "pulls/handoff.py": "the webhook hand-off writes every listed repository the reader reads (ADR-1137 section 3)",
     "pulls/sync.py": "the job that writes the reader's list itself, with `coordinated` (ADR-1516 section 2)",
-    "pulls/overview.py": "the counts of the overview, which take the repositories of the setting (ADR-1516 section 3)",
+    "pulls/overview.py": (
+        "the counts of the overview and the page of one repository's open pull requests, which take the repositories"
+        " of the setting (ADR-1516 sections 3 and 5)"
+    ),
 }
 """The modules that take every listed repository on purpose, with their reason."""
 

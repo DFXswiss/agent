@@ -174,7 +174,7 @@ def _json_time(value: str | None) -> str | None:
 
 
 def open_list(
-    connection: Connection, org_id: UUID, user: UUID, name: str, after: int | None, now: datetime
+    connection: Connection, org_id: UUID, user: UUID, name: str, *, after: int | None, now: datetime
 ) -> dict[str, Any]:
     """The answer of `GET /v1/orgs/{org}/pulls/open-list` (module docstring) for the repository `name` (`owner/name`
     in lower case) at the hub's time `now`; `not_found` when the setting does not name it."""

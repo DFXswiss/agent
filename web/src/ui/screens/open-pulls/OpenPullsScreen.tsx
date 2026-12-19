@@ -291,12 +291,7 @@ function RepoName({ org, repo, testId }: { readonly org: string; readonly repo: 
     );
   }
   return (
-    <Link
-      to={to}
-      className={REPO_LINK}
-      aria-label={t('repos.open.repo.open', { repo })}
-      data-testid={testId}
-    >
+    <Link to={to} className={REPO_LINK} aria-label={t('repos.open.repo.open', { repo })} data-testid={testId}>
       {name}
     </Link>
   );

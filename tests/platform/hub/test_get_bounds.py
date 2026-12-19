@@ -83,7 +83,7 @@ BOUNDS: dict[str, str] = {
     # per repository of that setting
     "/v1/orgs/{org}/pull-overview": "capped:50",
     "/v1/orgs/{org}/pulls/open-counts": "capped:50",
-    # the owner's decision of 2026-12-19: one page of one repository's open pull requests, `pulls.overview.OPEN_LIST_MAX`
+    # the owner's decision of 2026-12-19: a page of one repository's open pull requests (`overview.OPEN_LIST_MAX`)
     "/v1/orgs/{org}/pulls/open-list": "capped:50",
     # ADR-1035 amendment 1: the caller's own ignored pull requests, `pulls.ignores.IGNORE_MAX` per person and org
     "/v1/orgs/{org}/pulls/ignores": "capped:500",

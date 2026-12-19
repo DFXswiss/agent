@@ -19,16 +19,36 @@
         "type": "object",
         "properties": {
           "number": { "type": "integer", "minimum": 1 },
-          "title": { "type": "string", "maxLength": 300 },
-          "author": { "anyOf": [{ "type": "string", "maxLength": 100 }, { "type": "null" }] },
+          "title": { "type": "string" },
+          "author": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
           "draft": { "type": "boolean" },
-          "base": { "anyOf": [{ "type": "string", "maxLength": 255 }, { "type": "null" }] },
+          "base": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
           "release": { "type": "boolean" },
-          "created_at": { "anyOf": [{ "type": "string", "format": "date-time" }, { "type": "null" }] },
-          "updated_at": { "anyOf": [{ "type": "string", "format": "date-time" }, { "type": "null" }] },
+          "created_at": {
+            "anyOf": [
+              { "type": "string", "format": "date-time" },
+              { "type": "null" }
+            ]
+          },
+          "updated_at": {
+            "anyOf": [
+              { "type": "string", "format": "date-time" },
+              { "type": "null" }
+            ]
+          },
           "ignored": { "type": "boolean" }
         },
-        "required": ["number", "title", "author", "draft", "base", "release", "created_at", "updated_at", "ignored"],
+        "required": [
+          "number",
+          "title",
+          "author",
+          "draft",
+          "base",
+          "release",
+          "created_at",
+          "updated_at",
+          "ignored"
+        ],
         "additionalProperties": false
       }
     },

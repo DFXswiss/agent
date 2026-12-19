@@ -93,6 +93,19 @@ This section as the owner's decision of 2026-12-18 amends it; until then it held
 - The count "Open" of the repositories page of ADR-1137 is another figure (the pull requests from a feature branch into the counting base, without release pull requests and without those the reader ignores) of another list of repositories; neither page shows the other's figure, and the sentence of each page names what it counts.
 - The setting stays the one place of the list of repositories (section 1), and the counts stay the organization's own rows (section 3).
 
+### 5. One entry "Pull Requests"
+
+This section is the owner's decision of 2026-12-19.
+
+- The two lists of pull requests become one navigation entry "Pull Requests" at `/o/:org/pulls`; its landing page is the page of section 4, which shows repositories and their counts and no single pull request.
+- The page of section 4 moves there: `/o/:org/open-pulls` is replaced by `/o/:org/pulls` and `/o/:org/open-pulls/all` by `/o/:org/pulls/repos`, query and fragment kept; the entry "Open pull requests" is gone.
+- The landing page of the default workgroup that stood at `/o/:org/pulls` stays at `/o/:org/w/:wg/pulls` as a secondary page of the same entry, with its full list, its people and its obligations; `/o/:org/pulls/all`, `/o/:org/pulls/people` and `/o/:org/pulls/obligations` keep their meaning, and `/o/:org/pulls?people=1` of before leads to the default workgroup's page with the same query.
+- A repository of the setting opens its open pull requests inside the Agent at `/o/:org/pulls/repos/:owner/:name`, read with `GET /v1/orgs/{org}/pulls/open-list` (`org:member`).
+- That read is one statement over exactly the rows its count of section 3 counts, newest number first, at most 50 per page addressed by `after`; `open` is null and no row is listed while that count is null, and a repository the setting does not name is `404 not_found`.
+- The repositories page of ADR-1137 is no substitute: its reads take coordinated repositories only and leave out release pull requests and the ones the reader ignores, so it would not list what the count counts.
+- The page reads again on every frame `pulls`, on "Reload" and every 20 seconds while visible, one read at a time, the page of the address kept.
+- Each row holds GitHub's facts and whether the reader ignores it; the read joins no task, workgroup or review, so it widens neither the access to a workgroup nor to coordination; its statement is the second one that takes repositories with `coordinated` false (section 2).
+
 ## Rejected alternatives
 
 - The setting as the reader's only list, without `core_repos.json`: it would switch off A38 coordination for every core repository the setting leaves out.

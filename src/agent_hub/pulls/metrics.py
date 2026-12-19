@@ -2,13 +2,12 @@
 
 Every route of `agent_hub.pulls.routes` observes the time of its statement (with the right's check and the transaction
 around it) under its label `route` (`summary`, `pulls`, `pull`, `changes`, and `ignores` for the caller's ignore list of
-ADR-1035 amendment 1; `open_counts` and `overview` for the open pull request overview of ADR-1516). The histogram
-lives in the hub process,
-like the counters of a Prometheus client: cumulative since the start, per bucket, with `_sum` and `_count`. The job
-`storage.textfile` writes it into `agent_hub.prom` every minute (`agent_hub.storage.textfile.render`), and the alert
-rule `agent-hub-pulls-read-slow` fires while the p95 of a route stays above 100 ms. The counter
-`agent_hub_pulls_read_failures_total{code}` (`Failures`, ADR-1316 P5) counts the reader's failed reads.
-"""
+ADR-1035 amendment 1; `open_counts`, `open_list` and `overview` for the open pull request overview of ADR-1516). The
+histogram lives in the hub process, like the counters of a Prometheus client: cumulative since the start, per bucket,
+with `_sum` and `_count`. The job `storage.textfile` writes it into `agent_hub.prom` every minute
+(`agent_hub.storage.textfile.render`), and the alert rule `agent-hub-pulls-read-slow` fires while the p95 of a route
+stays above 100 ms. The counter `agent_hub_pulls_read_failures_total{code}` (`Failures`, ADR-1316 P5) counts the
+reader's failed reads."""
 
 from __future__ import annotations
 
@@ -17,7 +16,7 @@ import threading
 from collections.abc import Sequence
 
 NAME = "agent_hub_pulls_read_seconds"
-ROUTES = ("summary", "pulls", "pull", "changes", "ignores", "open_counts", "overview")
+ROUTES = ("summary", "pulls", "pull", "changes", "ignores", "open_counts", "open_list", "overview")
 BUCKETS = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5)
 """Upper bounds in seconds; 0.1 is the bound of ADR-1137 section 7."""
 

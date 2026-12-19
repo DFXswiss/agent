@@ -1,9 +1,10 @@
 """U-HUB-pull-overview (timing, ADR-1516, rule E-87): 50 repositories with 1,000 open pull requests each and the
-organization's setting at its 50 entries; 200 calls of each route of the open pull request overview - the counts, the
-setting, an unchanged save and a save that changes the list of the core organization (which writes the reader's list
-in its transaction) - through the hub app as a member's or an admin's signed request, on a real PostgreSQL. Each
-request is measured whole (signature, rights, audit, statement, encoding); the p95 stays below 100 ms in the hub's
-process, and the maximum per request is printed as the figure of ADR-1191 section 6."""
+organization's setting at its 50 entries; 200 calls of each route of the open pull request overview - the counts, a page
+of one repository's open pull requests, the setting, an unchanged save and a save that changes the list of the core
+organization (which writes the reader's list in its transaction) - through the hub app as a member's or an admin's
+signed request, on a real PostgreSQL. Each request is measured whole (signature, rights, audit, statement, encoding);
+the p95 stays below 100 ms in the hub's process, and the maximum per request is printed as the figure of ADR-1191
+section 6."""
 
 from __future__ import annotations
 
@@ -79,8 +80,14 @@ def test_every_route_of_the_overview_stays_below_100_ms_at_the_95th_percentile(
         step = 1 + next(flip) % (REPOS - 1)
         return admin.put(setting, json={"repos": SETTING[step:] + SETTING[:step]})
 
+    listed = f"/v1/orgs/{org}/pulls/open-list"
+    first = reader.get(listed, params={"repo": "example-org/repo-1"}).json()
+    assert (first["open"], len(first["pulls"]), first["more"]) == (PULLS - PULLS // 10, overview.OPEN_LIST_MAX, True)
     durations: dict[str, list[float]] = {
         "open-counts": measure(lambda: reader.get(counts)),
+        # the first page of a repository and a page deep in it (the owner's decision of 2026-12-19)
+        "open-list": measure(lambda: reader.get(listed, params={"repo": "example-org/repo-1"})),
+        "open-list deep": measure(lambda: reader.get(listed, params={"repo": "example-org/repo-50", "after": "101"})),
         "setting": measure(lambda: reader.get(setting)),
         "unchanged save": measure(lambda: admin.put(setting, json={"repos": SETTING})),
     }

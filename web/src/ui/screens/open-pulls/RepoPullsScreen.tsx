@@ -53,7 +53,10 @@ function PullLine({ repo, pull }: { readonly repo: string; readonly pull: OpenPu
       >
         #{pull.number}
       </a>
-      <span className="min-w-0 flex-1 text-sm text-gray-900 [overflow-wrap:anywhere]" data-testid="open-pulls.repo.title">
+      <span
+        className="min-w-0 flex-1 text-sm text-gray-900 [overflow-wrap:anywhere]"
+        data-testid="open-pulls.repo.title"
+      >
         {pull.title}
       </span>
       <span className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-gray-600">

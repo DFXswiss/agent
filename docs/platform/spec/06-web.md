@@ -258,8 +258,8 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/workgroups`
   - Screen: workgroups (§7.2)
   - Right: org:member (edit: admin)
-- Route: `/o/:org/pulls` and `/o/:org/w/:wg/pulls`
-  - Screen: pull requests of the default / a workgroup, a calm landing page: the summary, the ten that need a person first, "Fix conflicts" (§5.6, KOR-48, calm pages WP-6)
+- Route: `/o/:org/w/:wg/pulls`
+  - Screen: pull requests of a workgroup, a secondary page of the one entry "Pull Requests" (owner decision of 2026-12-19): the summary, the ten that need a person first, "Fix conflicts" (§5.6, KOR-48, calm pages WP-6); `/o/:org/pulls?people=1` of before is replaced by the default workgroup's `/o/:org/w/:wg/pulls?people=1`
   - Right: wg:read (link, fix: wg:write)
 - Route: `/o/:org/pulls/all` and `/o/:org/w/:wg/pulls/all`
   - Screen: its full list: every open pull request of the workgroup with search, the filters age, responsible person, state and auto-merge and three orders (§5.6)
@@ -276,8 +276,16 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/repos/:former`
   - Screen: none: an address of before with one segment (the watched repository `/o/:org/repos/:watch`, the retired manage page `/o/:org/repos/manage`; ADR-1137 section 9) is replaced by `/o/:org/repos`
   - Right: org:member
+- Route: `/o/:org/pulls` and `/o/:org/pulls/repos`
+  - Screen: the landing page of the one entry "Pull Requests" (ADR-1516 sections 4 and 5, owner decisions of 2026-12-18 and 2026-12-19), the open pull request overview, a calm page without exception
+    - heading, the hub's two figures, the first ten rows "Organization" / "Repository" / "Open PRs" of the setting with "Show all {n}", and every row on the sub-page
+    - each repository a link to its open pull requests, and a link to the pull request pages of the workgroups; a dash where the hub holds no count; one read at a time, live and every 20 s while visible
+  - Right: org:member
+- Route: `/o/:org/pulls/repos/:owner/:name`
+  - Screen: the open pull requests of one repository of the setting, exactly the ones its count counts, newest first in pages of 50 (`?after=`), with "First page", "Next page" and the way back; live and every 20 s while visible (ADR-1516 section 5)
+  - Right: org:member
 - Route: `/o/:org/open-pulls` and `/o/:org/open-pulls/all`
-  - Screen: the open pull request overview, a calm page without exception (ADR-1516 section 4, owner decision of 2026-12-18): heading, the hub's two figures, the first ten rows "Organization" / "Repository" / "Open PRs" of the setting with "Show all {n}", and every row on the sub-page; a dash where the hub holds no count; one read at a time, live and every 20 s while visible
+  - Screen: none: the former addresses of the overview are replaced by `/o/:org/pulls` and `/o/:org/pulls/repos`, query and fragment kept (ADR-1516 section 5)
   - Right: org:member
 - Route: `/o/:org/starts`
   - Screen: who started whom: the start tree of the sessions of the organization, pins (§5.3a, ADR-715)
