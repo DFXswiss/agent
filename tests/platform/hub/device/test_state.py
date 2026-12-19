@@ -174,6 +174,7 @@ def test_unassigned_platform_device(fleet: Fleet) -> None:
         "test_rule": test_rule.rule(fleet.hub.config.features),
         # ADR-1836: the cores of an ordinary work VM, and that this hub takes a work VM's purpose
         "work_max_cpus": work_cap.work_max_cpus(fleet.hub.config.features),
+        "work_cap_scopes": work_cap.work_cap_scopes(fleet.hub.config.features),
         "report_vm_purpose": True,
         "hub_time": "2026-11-21T12:00:00.123Z",
     }

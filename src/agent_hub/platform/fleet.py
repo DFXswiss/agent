@@ -113,6 +113,14 @@ TEST_KINDS = ("ci", "test_run")
 or `test_run` (the test VM of one `test.run`). They count apart from the ordinary work VMs (kind `work`)."""
 STOPPED = frozenset({"stopping", "stopped", "deleting"})
 """The VM states of the group `stopped`."""
+TEST_KIND_SQL = (
+    "(CASE WHEN EXISTS (SELECT 1 FROM hub.ci_vm c WHERE c.vm_id = w.entity_id AND c.session_id = w.session_id)"
+    " THEN 'ci' ELSE (SELECT t.purpose FROM hub.test_vm t WHERE t.vm_id = w.entity_id"
+    " AND t.session_id = w.session_id) END)"
+)
+"""The test kind of a listed work VM `w` by its ID and session, by the rule of the hourly kinds
+(`agent_hub.monitoring.rollup._HOUR_KIND`): `ci` when `hub.ci_vm` names it, else the purpose `hub.test_vm` names
+(`ci` or `test_run`), else NULL (an ordinary work VM). Two primary key probes per VM."""
 ENDED = "deleted"
 """The state of the one sample a runner sends for a test VM that ended (ADR-1836): such a VM is listed no more."""
 
@@ -255,8 +263,7 @@ def _summary(connection: Connection, now: datetime, online_seconds: int) -> dict
         " NULL::text AS test"
         " FROM hub.vm v JOIN hub.device d ON d.id = v.device_id"
         " WHERE v.state <> 'deleted' AND d.state <> 'removed' UNION ALL SELECT 'workvm', w.entity_id,"
-        " w.state = %(running)s, 0, (SELECT t.purpose FROM hub.test_vm t WHERE t.vm_id = w.entity_id"
-        " AND t.session_id = w.session_id) FROM"
+        f" w.state = %(running)s, 0, {TEST_KIND_SQL} FROM"
         " (SELECT DISTINCT ON (entity_id) entity_id, device_id, session_id, state FROM hub.metric_sample"
         " WHERE entity_kind = 'workvm' AND ts > %(grace)s ORDER BY entity_id, ts DESC) w"
         " JOIN hub.session s ON s.id = w.session_id JOIN hub.device d ON d.id = w.device_id"
@@ -358,8 +365,7 @@ def _vms(connection: Connection, devices: list[str], now: datetime) -> tuple[lis
     # sample says it ended is listed no more
     work = connection.execute(
         "SELECT w.entity_id, w.device_id, w.session_id, s.org_id, s.wg_id, w.state, w.cpus, w.mem_limit_bytes,"
-        " w.disk_limit_bytes, (SELECT t.purpose FROM hub.test_vm t WHERE t.vm_id = w.entity_id"
-        " AND t.session_id = w.session_id) FROM (SELECT DISTINCT ON (entity_id) entity_id, device_id, session_id,"
+        f" w.disk_limit_bytes, {TEST_KIND_SQL} FROM (SELECT DISTINCT ON (entity_id) entity_id, device_id, session_id,"
         " state, cpus, mem_limit_bytes, disk_limit_bytes FROM hub.metric_sample WHERE entity_kind = 'workvm'"
         " AND ts > %s AND device_id = ANY(%s::uuid[]) ORDER BY entity_id, ts DESC) w"
         " JOIN hub.session s ON s.id = w.session_id JOIN hub.device d ON d.id = w.device_id WHERE w.state <> %s"

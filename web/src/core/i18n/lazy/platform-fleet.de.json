@@ -144,7 +144,7 @@
   "group.empty": "Keine.",
   "group.ci.none": "Keine. Test-VMs der CI erscheinen, sobald ein Runner sie meldet.",
   "figure.tests": "Test-VMs",
-  "summary.tests": "Test-VMs: {ci} CI, {test_run} Testläufe (aktiv: {active_ci} CI, {active_test_run} Testläufe)",
+  "summary.tests": "CI: {ci} · Testlauf: {test_run} · aktiv: {active_ci} / {active_test_run}",
   "broken.note": "Nach einem fehlgeschlagenen Neustart beiseitegestellt; die Platte bleibt für die Analyse.",
   "org.private-of": "Privat – {name}",
   "org.private": "private Organisation einer anderen Person",

@@ -25,7 +25,7 @@ from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.sessions import moving
 from agent_runner.store.migrate import migrate
 from agent_runner.vm.lima import EXIT_TIMEOUT
-from agent_runner.workvm import browser, manager, sync
+from agent_runner.workvm import browser, manager, sync, work_cap
 from agent_runner.workvm import browser_records as rows
 from agent_runner.workvm.browser import Browsers, BrowserSettings, describe
 from agent_runner.workvm.jobs import ShellResult
@@ -779,6 +779,28 @@ def run_calls(world: World, steps: list[tuple[str, dict[str, Any]]], before: Any
     for answer in answers:
         conforms("#/$defs/output_browser", answer)
     return answers
+
+
+def test_a_browser_vm_above_the_hubs_cap_is_replaced_as_resized(world: World) -> None:
+    """ADR-1836: a browser opened with 4 cores before the hub capped ordinary work VMs at 1 takes no further action on
+    that VM: the next call replaces it with a 1-core VM and the reason `resized`; a browser opened under the cap starts
+    with 1 core."""
+    world.browser.script += [browser_answer()]
+
+    def cap(vms: WorkVms, _browsers: Browsers) -> Any:
+        async def run() -> None:
+            vms.deps.work_max_cpus = lambda: work_cap.Cap(1, frozenset({"task", "session", "browser"}))
+
+        return run()
+
+    run_calls(world, [("browser_snapshot", {}), ("hook", {"run": cap}), ("browser_snapshot", {})])
+    old, fresh = old_and_fresh(world)
+    assert old["delete_reason"] == "resized"
+    with psycopg.connect(world.dsn, autocommit=True) as conn:
+        sizes = dict(conn.execute("SELECT id, cpus FROM runner.workvm").fetchall())
+    assert (sizes[old["id"]], sizes[fresh["id"]]) == (browser.BROWSER_CPUS, 1)
+    assert ("restarted", "resized") in states(world)
+    assert any(line.startswith("runner.browser resized browser_id=") for line in world.logs)
 
 
 def test_a_timed_out_call_keeps_the_vm(world: World) -> None:

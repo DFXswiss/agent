@@ -42,7 +42,7 @@ TOOL = _forward.workvm_tool(
     "background processes, services and files only in the VM end, so run the declaring script first); the "
     "result's resources says which size and why. While the platform's one-core rule for work VMs is on (your "
     "session context names it in a line 'Work VM size'), every work VM has exactly 1 core and only that size is "
-    "offered: a larger cpus or declaration is refused with vm_size_invalid, so name no size; test.run keeps its "
+    "offered: a larger cpus or declaration is refused with params_invalid, so name no size; test.run keeps its "
     "sizes, and a larger work VM from before the rule starts no new job (collect, then workvm.release). vault names "
     "items of the "
     "agent vault the owner released for this task (agent-platform vault vm): each as env, a variable masked in "

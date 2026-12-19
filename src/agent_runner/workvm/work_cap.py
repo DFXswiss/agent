@@ -1,20 +1,18 @@
-"""The most cores of an ordinary work VM, as the hub names it (ADR-1836; 13-work-vm.md section 2.3).
+"""The most cores of an ordinary work VM, as the hub names it (ADR-1836; 13-work-vm.md section 12.0a).
 
-The hub names the cap in the device state (`work_max_cpus`, `agent_hub.sessions.work_cap`: 1 while the switch
-`work_vm_one_core` is on); the runner applies it and has none of its own (rule E-76, ADR-820). Without the field (an
-older hub, which has no such decision) or with null (the switch off) the sizes of the class table apply; a value in
-another form is a visible failure (`CapMissing`, `decision_missing work_max_cpus`): no new ordinary work VM and no new
-job starts then, never a silent default in either direction.
+The hub names the cap in the device state: `work_max_cpus` (1 while the switch `work_vm_one_core` is on) and the
+scopes it holds for, `work_cap_scopes` (`agent_hub.sessions.work_cap`); the runner applies both and has neither of its
+own (rule E-76, ADR-820). Without `work_max_cpus` (an older hub, which has no such decision) or with null (the switch
+off) the sizes of the class table apply. A value in another form, a cap without its scopes, and no device state at all
+(after a restart before the hub answered) are a visible failure (`CapMissing`, `decision_missing work_max_cpus`): no
+new work VM of a capped scope and no new job on one starts then, never a silent default in either direction.
 
-**Ordinary** is every work VM a session works in: the task and session VMs (scopes `task`, `session`) of
-`workvm.request`, `workvm_exec` and `workvm_browse`, of main sessions and subagents alike, and the platform browser
-(scope `browser`). **Exempt** are only the VMs the runner's own executors start for one dedicated run: the test VM of
-one `test.run` (scope `run`, `agent_runner.workvm.testrun`) and the VM of one CI check (scope `ci`,
-`agent_runner.ci.area`). A scope is set by the runner's code, never by a caller: `workvm.request` takes only `task` and
-`session` (`ops/workvm.request.params.json`), so no label, command, kind or declaration of a session makes a VM exempt.
-The login VMs of the providers (scope `login`) are no work VMs of a session and keep their size.
+The scope of a VM is set by the runner's code, never by a caller: `workvm.request` takes only `task` and `session`
+(`ops/workvm.request.params.json`), the test VM of one `test.run` has `run` (`agent_runner.workvm.testrun`) and the VM
+of one CI check `ci` (`agent_runner.ci.area`). So no label, command, kind or declaration of a session moves a VM out
+of the scopes the hub caps.
 
-`refusal` is the sentence of the refusal of a larger size, `drain` the one of a larger ordinary VM that exists from
+`refusal` is the sentence of the refusal of a larger size, `drain` the one of a larger capped VM that exists from
 before the switch: it takes no new job, but every tool that collects results or files (`workvm_output`, `workvm_kill`,
 `workvm_sync`, `workvm_status`) and `workvm.release` stay.
 """
@@ -22,18 +20,30 @@ before the switch: it takes no new job, but every tool that collects results or 
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 
 from agent_runner.workvm import resources
 
 FIELD = "work_max_cpus"
-ORDINARY_SCOPES = frozenset({"task", "session", "browser"})
-"""The scopes of ordinary work VMs (module docstring)."""
-EXEMPT_SCOPES = frozenset({"run", "ci"})
-"""The scopes of the dedicated test VMs (module docstring): one `test.run`, one CI check."""
+SCOPES_FIELD = "work_cap_scopes"
+TEST_SCOPES = frozenset({"run", "ci"})
+"""The scopes of the dedicated test VMs whose end the metrics report once (ADR-1836 section 4): one `test.run`, one CI
+check. A label of the samples only; the hub's `work_cap_scopes` decides what is capped."""
+
+
+@dataclass(frozen=True)
+class Cap:
+    """The hub's cap: the most cores of a work VM of one of `scopes`."""
+
+    cpus: int
+    scopes: frozenset[str]
+
+    def holds(self, scope: str) -> bool:
+        return scope in self.scopes
 
 
 class CapMissing(Exception):
-    """The device state names `work_max_cpus` in a form the runner cannot apply (rule E-76, ADR-820 §4 and §5)."""
+    """The device state names the cap in a form the runner cannot apply (rule E-76, ADR-820 §4 and §5)."""
 
 
 MISSING = (
@@ -41,16 +51,13 @@ MISSING = (
     " VM and no new job starts now. Try again in a minute; when it stays, tell the person."
 )
 """The sentence of the refusal while the cap is unreadable (printable ASCII)."""
-TESTS = (
-    " Tests that need more cores run in a test VM of test.run, which keeps its sizes (cpus 1, 2, 4, 8 or 12):"
-    " request test.run with the command instead."
-)
+TESTS = " Tests that need more cores run in a test VM of test.run, which keeps its sizes: request test.run instead."
 
 
-def of(desired: Mapping[str, object] | None) -> int | None:
+def of(desired: Mapping[str, object] | None) -> Cap | None:
     """The cap the device state names: None when the hub names none (null: the switch off; absent: an older hub).
-    `CapMissing` for any value other than a whole number of at least 1, and while the runner holds no device state at
-    all (`desired` None, after a restart before the hub answered): a start then never escapes a cap it has not read."""
+    `CapMissing` for a cap that is no whole number of at least 1, for one without a list of scope names, and while the
+    runner holds no device state at all (`desired` None): a start never escapes a cap it has not read."""
     if desired is None:
         raise CapMissing("no device state yet")
     found = desired.get(FIELD)
@@ -58,7 +65,10 @@ def of(desired: Mapping[str, object] | None) -> int | None:
         return None
     if type(found) is not int or found < 1:
         raise CapMissing(f"{FIELD} is {type(found).__name__}")
-    return found
+    scopes = desired.get(SCOPES_FIELD)
+    if not isinstance(scopes, list) or not scopes or not all(isinstance(item, str) and item for item in scopes):
+        raise CapMissing(f"{SCOPES_FIELD} is no list of scopes")
+    return Cap(found, frozenset(scopes))
 
 
 def reports_purpose(desired: Mapping[str, object] | None) -> bool:
@@ -78,23 +88,18 @@ def purpose(scope: str) -> str:
     return PURPOSES.get(scope, WORK)
 
 
-def ordinary(scope: str) -> bool:
-    """A VM of `scope` is an ordinary work VM (module docstring)."""
-    return scope in ORDINARY_SCOPES
-
-
-def refusal(cap: int, cpus: int, asked: str) -> str:
-    """The sentence of a refused size: `asked` names what asked for `cpus` cores (the call's cpus, a resource
-    declaration with its file and line)."""
+def refusal(cap: int, asked: str) -> str:
+    """The sentence of a refused size: `asked` names what asked for more cores and how many (the call's cpus, a
+    resource declaration with its file and line)."""
     return resources.printable(
-        f"Work VMs have exactly {cap} CPU core for now (the platform's one-core rule for ordinary work VMs);"
-        f" {asked} asks for {cpus}. Call again without cpus, or with cpus {cap}, and lower the resource declaration"
-        f" (agent-resources) to cpus={cap} or remove it.{TESTS}"
+        f"Work VMs have exactly {cap} CPU core for now (the platform's one-core rule for ordinary work VMs); {asked}."
+        f" Call again without cpus, or with cpus {cap}, and lower the resource declaration (agent-resources) to"
+        f" cpus={cap} or remove it.{TESTS}"
     )
 
 
 def drain(cap: int, workvm_id: str, cpus: int) -> str:
-    """The sentence for a larger ordinary VM from before the rule: no new job; collect, then release."""
+    """The sentence for a larger capped VM from before the rule: no new job; collect, then release."""
     return resources.printable(
         f"Work VMs have exactly {cap} CPU core for now (the platform's one-core rule for ordinary work VMs), and your"
         f" work VM {workvm_id} has {cpus}: it starts no new job. Its running jobs go on and its files stay: follow"

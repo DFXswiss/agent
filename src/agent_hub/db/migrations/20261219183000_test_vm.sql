@@ -27,8 +27,6 @@ CREATE TABLE hub.test_vm (
 );
 -- the test VMs recorded since the last rollup pass, whose hours the pass recomputes
 CREATE INDEX test_vm_recorded ON hub.test_vm (recorded_at);
--- the counts per purpose over a window (`agent_hub.platform.fleet`, the monitoring)
-CREATE INDEX test_vm_seen ON hub.test_vm (purpose, first_seen_at);
 -- the rows of an organization's sessions (the export)
 CREATE INDEX test_vm_session ON hub.test_vm (session_id);
 

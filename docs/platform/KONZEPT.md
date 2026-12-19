@@ -3800,8 +3800,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Eine Anforderung mit einer Zahl, die nicht in der Grössentabelle der Klasse steht, mit einem Grössennamen oder mit einem RAM oder einer Festplatte, die nicht zu dieser Grösse gehören, wird sofort abgelehnt; es gibt keine Rundung und keinen Ausweichwert.
      Voreinstellung (Entscheid des Auftraggebers vom 2026-12-15, in seinen Worten: „wenn man nichts mitgibt bekommt man 1 Kern“): Eine Anforderung einer VM, die keine Grösse nennt (keine Kerne und keine Ressourcen-Deklaration), bekommt 1 Kern, bei jedem Gast; der Hub gibt diesen Wert vor, das Gerät wendet ihn nur an ([ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md), Addendum 2026-12-15).
   3. **Alle Arten gleich.**
-     Session-VM, Arbeits-VM, Test-VM, Browser-VM, die VM eines Subagenten, vorbereitete VMs eines Pools und CI-Läufe für GitHub werden in diesem Punkt identisch behandelt.
-  4. **Die grösste passt auf die Mindesthardware.**
+     Session-VM, Arbeits-VM, Test-VM, Browser-VM, die VM eines Subagenten, vorbereitete VMs eines Pools und CI-Läufe für GitHub werden in diesem Punkt identisch behandelt.  4. **Die grösste passt auf die Mindesthardware.**
      Das grösste Paket, 12 Kerne und 24 GiB, passt auf einen M6 Mac Mini mit 32 GB ([E-79](#e-79) Punkt 2 und 3, [A25](#a-25) Punkt 5).
      Seit Punkt 12 soll die grösste Grösse der Klasse M6 allen RAM bekommen, den das Gerät für VMs hat, und ein ganzes Gerät belegen; damit passt sie auf die Mindesthardware.
      Das ist entschieden, aber noch nicht gebaut: bis dahin bekommt sie 24 GiB und belegt das Gerät nicht allein ([ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md), „What stays open“).

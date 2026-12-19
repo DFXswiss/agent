@@ -710,9 +710,9 @@ class Deps:
     test_rule: Callable[[], tests_rule.Rule | None] = field(default_factory=lambda: _no_test_rule)
     """The rule of the tests that run in a test VM of `test.run` (`test_rule.of` of the desired state, ADR-1594); None:
     the hub names none and nothing is checked; `test_rule.RuleMissing` for a value in another form."""
-    work_max_cpus: Callable[[], int | None] = field(default_factory=lambda: _no_work_cap)
-    """The most cores of an ordinary work VM (`work_cap.of` of the desired state, ADR-1836); None: the hub names none
-    and the class table applies; `work_cap.CapMissing` for a value in another form. Read at every check, so a switch
+    work_max_cpus: Callable[[], work_cap.Cap | None] = field(default_factory=lambda: _no_work_cap)
+    """The hub's cap of the work VMs of the scopes it names (`work_cap.of` of the desired state, ADR-1836); None: the
+    hub names none and the class table applies; `work_cap.CapMissing` for a value in another form. Read at every check, so a switch
     the hub flips reaches the next start, resume and job."""
     reports_purpose: Callable[[], bool] = field(default_factory=lambda: _no_purpose)
     """The hub takes the purpose of a work VM in its metric samples (`report_vm_purpose` of the desired state,
@@ -731,7 +731,7 @@ def _no_test_rule() -> tests_rule.Rule | None:
     return None
 
 
-def _no_work_cap() -> int | None:
+def _no_work_cap() -> work_cap.Cap | None:
     return None
 
 
@@ -1366,24 +1366,24 @@ class WorkVms:
                 need = await self._declared(env, session, str(command), str(params.get("cwd", WORKSPACE)))
             except CallFailed as failed:
                 raise OperationFailed(failed.error, message=failed.message) from None
-        found = self.size_for(need, requested)
+        # a subagent always gets its own VM: the VM's /workspace mirrors one workspace (decisions #19 M7)
+        scope = "session" if session.parent_id is not None else str(params.get("scope", "task"))
+        found = self.size_for(need, requested, scope=scope)
         defaulted = found is None
         if found is None:
             # no size named: the hub's default (KONZEPT E-84 point 2), never a reason to replace a VM the scope has
-            found = self.size_for(None, self.default_cpus())
+            found = self.size_for(None, self.default_cpus(), scope=scope)
         choice = cast(Choice, found)
-        # a subagent always gets its own VM: the VM's /workspace mirrors one workspace (decisions #19 M7)
-        scope = "session" if session.parent_id is not None else str(params.get("scope", "task"))
-        if scope == "task" and session.parent_id is None:
-            # the session asked for the task VM: its calls look there again, its own start in flight is given up
-            await self._leave_own_scope(session, reason="released")
-        started = self.deps.now()
         own = session.id if scope == "session" else None
         existing = await records.for_scope(self.deps.db, task_id=session.task_id, session_id=own)
         if existing is not None and (drain := self.drained(existing)) is not None:
             # a larger VM from before the hub's cap (ADR-1836): never handed out or resumed for work, never deleted
-            # here (its files stay until the session collected them and released it)
+            # here (its files stay until the session collected them and released it); refused before any side effect
             raise OperationFailed("limit_exceeded", message=drain)
+        if scope == "task" and session.parent_id is None:
+            # the session asked for the task VM: its calls look there again, its own start in flight is given up
+            await self._leave_own_scope(session, reason="released")
+        started = self.deps.now()
         previous: int | None = None
         if existing is not None and choice.cpus > existing.cpus and not defaulted:
             await self.check_new(session, cpus=choice.cpus)  # the new VM may start before the old one goes
@@ -1416,12 +1416,12 @@ class WorkVms:
             chosen = self._ran(choice.need, vm, previous, command)
             return self._result(vm, created=True, started=started, choice=chosen)
 
-    def size_for(self, need: Need | None, requested: int | None = None, *, ordinary: bool = True) -> Choice | None:
+    def size_for(self, need: Need | None, requested: int | None = None, *, scope: str = "task") -> Choice | None:
         """The cores for `need` and the `requested` cores (the larger of both) on this device, None when neither names
         any; more than the device gives is `limit_exceeded` with the sentence of a size above the limit
-        (`SIZE_LIMIT`) and what was asked for. An `ordinary` work VM (not the test VM of one `test.run`) is held to the
-        hub's cap (`work_cap`, ADR-1836): more cores, from the call's `cpus` or from a resource declaration, are
-        `vm_size_invalid` with the sentence that names what asked for them."""
+        (`SIZE_LIMIT`) and what was asked for. A VM of a `scope` the hub caps (`work_cap`, ADR-1836; the test VM of one
+        `test.run` sizes itself with its scope `run`) is held to the cap: more cores, from the call's `cpus` or from a
+        resource declaration, are `vm_size_invalid` with the sentence that names each source and its cores."""
         try:
             settings = self.deps.settings
             choice = resources.choose(need, requested, max_cpus=settings.max_cpus, vm_class=settings.vm_class)
@@ -1430,54 +1430,56 @@ class WorkVms:
         except vm_size.VmSizeInvalid as error:
             # a size, RAM or disk that is not one of the table of the device's class (ADR-1085 D15)
             raise OperationFailed(error.code, message=error.message) from None
-        if ordinary and choice is not None:
-            cap = self.work_cap()
-            if cap is not None and choice.cpus > cap:
-                declared = need is not None and need.cpus > cap
-                asked = (
-                    f"the resource declaration {', '.join(need.sources)} ({need.text()})"
-                    if declared and need is not None
-                    else f"cpus {choice.cpus}"
-                )
-                raise OperationFailed(vm_size.CODE, message=work_cap.refusal(cap, choice.cpus, asked))
+        if choice is not None:
+            cap = self.work_cap(scope)
+            if cap is not None and choice.cpus > cap.cpus:
+                asked = []
+                if requested is not None and requested > cap.cpus:
+                    asked.append(f"cpus {requested} asks for {requested}")
+                if need is not None and need.cpus > cap.cpus:
+                    sources = ", ".join(need.sources)
+                    asked.append(f"the resource declaration {sources} ({need.text()}) asks for {need.cpus}")
+                raise OperationFailed(vm_size.CODE, message=work_cap.refusal(cap.cpus, " and ".join(asked)))
         return choice
 
-    def work_cap(self) -> int | None:
-        """The most cores of an ordinary work VM the hub names (`work_max_cpus`, ADR-1836), None without a cap; a value
-        the runner cannot read is `workvm_unavailable` with `work_cap.MISSING`: nothing ordinary starts then, never
-        without the check (ADR-820 §4)."""
+    def work_cap(self, scope: str) -> work_cap.Cap | None:
+        """The hub's cap of a work VM of `scope` (`work_max_cpus` and `work_cap_scopes`, ADR-1836), None when the hub
+        names none or not for this scope. A cap the runner cannot read is `workvm_unavailable` with `work_cap.MISSING`
+        for every scope but a login VM (no work VM of a session, ADR-100): without the hub's scopes the runner does not
+        know which ones the cap spares, so nothing it might cap starts (ADR-820 §4)."""
         try:
-            return self.deps.work_max_cpus()
+            cap = self.deps.work_max_cpus()
         except work_cap.CapMissing as missing:
+            if scope == LOGIN_SCOPE:
+                return None
             self.deps.log(f"runner.workvm decision_missing field=work_max_cpus cause={missing}")
             raise OperationFailed("workvm_unavailable", message=work_cap.MISSING, cause="decision_missing") from None
+        return cap if cap is not None and cap.holds(scope) else None
 
     def within_cap(self, scope: str, cpus: int) -> None:
-        """A new VM of `scope` and `cpus` cores is admitted by the hub's cap (ADR-1836): an ordinary scope with more
-        cores is `vm_size_invalid` - for every path that starts one (a request, an implicit start, a resume, a queued
-        start, the browser), whatever asked for the size. The test VM of one `test.run` and the VM of one CI check are
-        exempt by their scope, which only the runner's own executors set."""
-        if not work_cap.ordinary(scope):
-            return
-        cap = self.work_cap()
-        if cap is not None and cpus > cap:
-            raise OperationFailed(vm_size.CODE, message=work_cap.refusal(cap, cpus, f"a work VM of scope {scope}"))
+        """A new VM of `scope` and `cpus` cores is admitted by the hub's cap (ADR-1836): a capped scope with more cores
+        is `vm_size_invalid` - for every path that starts one (a request, an implicit start, a queued start, the
+        browser), whatever asked for the size. The scopes the hub leaves out (the test VM of one `test.run`, the VM of
+        one CI check) are set only by the runner's own executors."""
+        cap = self.work_cap(scope)
+        if cap is not None and cpus > cap.cpus:
+            raise OperationFailed(
+                vm_size.CODE, message=work_cap.refusal(cap.cpus, f"a work VM of scope {scope} asks for {cpus}")
+            )
 
     def cores_for(self, scope: str, cpus: int) -> int:
         """The cores of a VM the runner sizes itself (the platform browser, `BROWSER_CPUS`): at most the hub's cap for
-        an ordinary scope (ADR-1836), else `cpus`."""
-        cap = self.work_cap() if work_cap.ordinary(scope) else None
-        return cpus if cap is None else min(cpus, cap)
+        a capped scope (ADR-1836), else `cpus`."""
+        cap = self.work_cap(scope)
+        return cpus if cap is None else min(cpus, cap.cpus)
 
     def drained(self, vm: WorkVm) -> str | None:
-        """The sentence for an ordinary work VM larger than the hub's cap (one from before the rule, ADR-1836): it takes
-        no new job and is not resumed for one; None when it may work."""
-        if not work_cap.ordinary(vm.scope):
+        """The sentence for a work VM of a capped scope larger than the cap (one from before the rule, ADR-1836): it
+        takes no new job and is not resumed for one; None when it may work."""
+        cap = self.work_cap(vm.scope)
+        if cap is None or vm.cpus <= cap.cpus:
             return None
-        cap = self.work_cap()
-        if cap is None or vm.cpus <= cap:
-            return None
-        return work_cap.drain(cap, vm.id, vm.cpus)
+        return work_cap.drain(cap.cpus, vm.id, vm.cpus)
 
     def default_cpus(self) -> int:
         """The cores the hub names in the device state for a VM request that names no size (`default_cpus`, 1 core:

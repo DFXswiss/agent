@@ -27,14 +27,16 @@ def _active(name: str) -> dict[str, Any]:
 def test_one_core_while_the_switch_is_on() -> None:
     assert work_cap.work_max_cpus(ON) == 1
     assert work_cap.work_max_cpus(Switches("dev", frozenset({WORK_VM_ONE_CORE, TESTS_IN_RUN_VM}))) == 1
+    # the hub names the capped scopes; the test VM of test.run, the CI VM and a login VM are not among them
+    assert work_cap.work_cap_scopes(ON) == ["task", "session", "browser"]
+    assert not {"run", "ci", "login"} & set(work_cap.work_cap_scopes(ON) or [])
 
 
 def test_no_cap_while_the_switch_is_off() -> None:
     """The rollback: the one line of the switch off, and the class table applies again."""
-    assert work_cap.work_max_cpus(OFF) is None
-    assert work_cap.work_max_cpus(Switches("prd")) is None
-    assert work_cap.work_max_cpus(Switches("dev", frozenset({TESTS_IN_RUN_VM}))) is None
-    assert work_cap.work_max_cpus(None) is None
+    for switches in (OFF, Switches("prd"), Switches("dev", frozenset({TESTS_IN_RUN_VM})), None):
+        assert work_cap.work_max_cpus(switches) is None
+        assert work_cap.work_cap_scopes(switches) is None
 
 
 def test_the_cap_follows_the_contract_of_the_device_state() -> None:
@@ -43,6 +45,11 @@ def test_the_cap_follows_the_contract_of_the_device_state() -> None:
     validator.validate(work_cap.work_max_cpus(OFF))
     for wrong in (0, 2, 4, "1", True, 1.5):
         assert not validator.is_valid(wrong), wrong
+    scopes = jsonschema.Draft202012Validator(_active("work_cap_scopes"))
+    scopes.validate(work_cap.work_cap_scopes(ON))
+    scopes.validate(work_cap.work_cap_scopes(OFF))
+    for wrong in ([], [""], "task", [1]):
+        assert not scopes.is_valid(wrong), wrong
     purpose = jsonschema.Draft202012Validator(_active("report_vm_purpose"))
     purpose.validate(work_cap.REPORT_VM_PURPOSE)
     assert not purpose.is_valid(False)

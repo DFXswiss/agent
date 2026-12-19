@@ -1296,13 +1296,15 @@ never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
 
 ### 12.0a Ordinary work VMs at one core (ADR-1836)
 - The hub names the cap of an ordinary work VM in the device state (`work_max_cpus`, `agent_hub.sessions.work_cap`):
-  1 while the switch `work_vm_one_core` is on, else null; the runner applies it (`workvm/work_cap.py`).
+  1 while the switch `work_vm_one_core` is on, else null, with the scopes it holds for (`work_cap_scopes`); the runner
+  applies both and has neither of its own (`workvm/work_cap.py`).
   Absent (an older hub) or null: the class table applies; a value in another form, or no device state yet: every
-  ordinary start and job is refused visibly (`decision_missing work_max_cpus`).
-- Ordinary are the scopes `task`, `session` and `browser`; the test VM of one `test.run` (scope `run`) and the VM of
+  start and job but a login VM's is refused visibly (`decision_missing work_max_cpus`).
+- The hub caps the scopes `task`, `session` and `browser`; the test VM of one `test.run` (scope `run`) and the VM of
   one CI check (scope `ci`) keep the class table's sizes; login VMs are not touched.
-- A larger `cpus` or resource declaration of an ordinary request is `vm_size_invalid` naming what asked for it, before
-  any VM is used; `obtain` and every try of the capacity queue check the cap again.
+- A larger `cpus` or resource declaration of a capped request is refused naming each source and its cores, before any
+  VM is used: `params_invalid` of `workvm_exec` and `workvm_browse`, `vm_size_invalid` of `workvm.request`; `obtain`
+  and every try of the capacity queue check the cap again.
 - An ordinary VM larger than the cap takes no new job and is not resumed for one (`unavailable`, `limit_exceeded` of
   `workvm.request`); `workvm_output`, `workvm_kill`, `workvm_sync` and `workvm_status` stay, and nothing deletes it.
 - While the device state carries `report_vm_purpose`, a work VM sample names its purpose (`work`, `test_run`, `ci`) and

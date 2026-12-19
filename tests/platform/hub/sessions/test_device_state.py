@@ -221,6 +221,7 @@ def test_children_and_unassigned_workgroups(world: World, fleet: Fleet) -> None:
             "default_cpus": 1,
             "test_rule": test_rule.rule(desk.hub.config.features),
             "work_max_cpus": work_cap.work_max_cpus(desk.hub.config.features),
+            "work_cap_scopes": work_cap.work_cap_scopes(desk.hub.config.features),
             "report_vm_purpose": True,
             "sessions": [],
             "pending_prompts": [],

@@ -212,7 +212,7 @@ MANDATORY = [
     # ADR-1836: while the one-core rule is on, ordinary work VMs offer only 1 core; test.run keeps its sizes
     "While the platform's one-core rule for work VMs is on, the context of your session says so",
     "has exactly 1 core, and only that size is offered.",
-    "`test.run` keeps its sizes for tests that need more cores.",
+    "name no size and lower or remove the declaration; `test.run` keeps its sizes",
     "A larger work VM from before the rule starts no new job",
     "Use the browser of the work VM with `mcp__platform__workvm_browse` for automation, tests and apps running in"
     " the work VM",

@@ -27,9 +27,22 @@ REPORT_VM_PURPOSE = True
 """The value of `report_vm_purpose` in every device state of this hub."""
 
 
+WORK_CAP_SCOPES = ("task", "session", "browser")
+"""The scopes of the ordinary work VMs the cap holds for: the task and session VMs of `workvm.request`, `workvm_exec`
+and `workvm_browse` (main sessions and subagents) and the platform browser. Not the test VM of one `test.run` (`run`),
+the VM of one CI check (`ci`) or a login VM (`login`): the runner sets those scopes itself, never a caller."""
+
+
 def work_max_cpus(switches: Switches | None) -> int | None:
     """`work_max_cpus` of the device state: `WORK_MAX_CPUS` while the switch is on, else None (the class table
     applies)."""
     if switches is None or not switches.enabled(WORK_VM_ONE_CORE):
         return None
     return WORK_MAX_CPUS
+
+
+def work_cap_scopes(switches: Switches | None) -> list[str] | None:
+    """`work_cap_scopes` of the device state: the scopes the cap holds for while the switch is on, else None."""
+    if work_max_cpus(switches) is None:
+        return None
+    return list(WORK_CAP_SCOPES)

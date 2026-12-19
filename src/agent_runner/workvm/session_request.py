@@ -22,8 +22,8 @@ def harness_line(cap: int) -> str:
     return (
         f"Work VM size: every work VM of this session (workvm_exec, workvm_browse, workvm.request and the platform"
         f" browser) has exactly {cap} CPU core for now; a cpus or resource declaration (agent-resources) above {cap}"
-        f" is refused with vm_size_invalid, so name no size. Tests that need more cores run with request_operation"
-        f" type test.run, which keeps the sizes 1, 2, 4, 8 or 12."
+        f" is refused (params_invalid of workvm_exec and workvm_browse, vm_size_invalid of workvm.request), so name no"
+        f" size. Tests that need more cores run with request_operation type test.run, which keeps its sizes."
     )
 
 
@@ -37,10 +37,10 @@ async def amend(context: Any, _session: LocalSession, request: dict[str, Any]) -
         cap = workvms.deps.work_max_cpus()
     except work_cap.CapMissing:
         return  # every ordinary start and job is refused with `work_cap.MISSING`, which says so itself
-    if cap is None:
+    if cap is None or not cap.holds("task"):
         return
     harness = request["harness"]
-    harness["context_markdown"] = str(harness["context_markdown"]).rstrip("\n") + "\n" + harness_line(cap)
+    harness["context_markdown"] = str(harness["context_markdown"]).rstrip("\n") + "\n" + harness_line(cap.cpus)
 
 
 AMENDERS = [RequestAmender("workvm.size", amend, on_resume=True)]

@@ -226,10 +226,11 @@ async def _ended(workvms: Any, at: datetime) -> tuple[WorkvmEntry, ...]:
     """One entry of state `deleted` for every test VM (`test.run`, scope `run`) and CI VM (scope `ci`) that ended since
     the previous round (ADR-1836 section 4), so the hub learns its purpose also when it ran between two rounds and was
     never sampled. The first round of a process looks back `ENDED_FIRST`; a VM reported twice across a restart is kept
-    once by the hub (`hub.test_vm`, keyed by VM and session)."""
+    once by the hub (`hub.test_vm`, keyed by VM and session). A round that finds more than `records.ENDED_LIMIT` reports
+    the oldest and goes on from the last one's end at the next round, so none is lost."""
     since = workvms.ended_through or at - ENDED_FIRST
-    workvms.ended_through = at
-    rows = await records.ended_since(workvms.deps.db, since, sorted(work_cap.EXEMPT_SCOPES))
+    rows, cut_at = await records.ended_since(workvms.deps.db, since, sorted(work_cap.TEST_SCOPES))
+    workvms.ended_through = at if cut_at is None else cut_at
     return tuple(
         WorkvmEntry(
             workvm_id=row.id,

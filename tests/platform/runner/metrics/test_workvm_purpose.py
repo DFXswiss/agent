@@ -112,9 +112,30 @@ def test_ended_rows_are_read_by_scope_and_time(world: World) -> None:
     async def body(vms: WorkVms) -> list[str]:
         vm = await vms.obtain(session(), scope=RUN_SCOPE, cpus=2)
         await vms.delete(vm, reason="run_ended")
-        found = await records.ended_since(vms.deps.db, START - timedelta(seconds=1), ["run", "ci"])
+        found, cut = await records.ended_since(vms.deps.db, START - timedelta(seconds=1), ["run", "ci"])
+        assert cut is None
         later = await records.ended_since(vms.deps.db, world.now + timedelta(seconds=1), ["run", "ci"])
-        assert later == []
+        assert later == ([], None)
         return [row.id for row in found]
 
     assert len(world.run(body)) == 1
+
+
+def test_a_cut_round_goes_on_from_the_last_vm_it_reported(world: World) -> None:
+    """Review 1 of #1836: more ended test VMs than one round reports are reported over the next rounds, none lost."""
+
+    async def body(vms: WorkVms) -> tuple[list[str], list[str], list[str]]:
+        made = []
+        for second in range(3):
+            world.now = START + timedelta(seconds=second + 1)
+            vm = await vms.obtain(session(), scope=RUN_SCOPE, cpus=1)
+            await vms.delete(vm, reason="run_ended")
+            made.append(vm.id)
+        first, cut = await records.ended_since(vms.deps.db, START, ["run"], limit=2)
+        assert cut is not None
+        rest, again = await records.ended_since(vms.deps.db, cut, ["run"], limit=2)
+        assert again is None
+        return made, [row.id for row in first], [row.id for row in rest]
+
+    made, first, rest = world.run(body)
+    assert first + rest == made

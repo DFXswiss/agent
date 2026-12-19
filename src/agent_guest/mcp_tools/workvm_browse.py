@@ -20,7 +20,7 @@ TOOL = _forward.workvm_tool(
     "fill types text into selector, both then read the page. wait_ms waits after loading. Obtains a work VM "
     "automatically if you have none, of cpus cores (1, 2, 4, 8 or 12; RAM and disk follow; without cpus 1 "
     "core; while the platform's one-core rule for work VMs is on, named in your session context as 'Work VM size', "
-    "only 1 core is offered and a larger cpus is refused with vm_size_invalid); while it is still starting the "
+    "only 1 core is offered and a larger cpus is refused with params_invalid); while it is still starting the "
     "answer is state starting: call again "
     "in a minute or follow the start with workvm_status. For complex flows (logins, several steps, assertions) write a "
     "Playwright script and run it with workvm_exec. This browser is neither recorded nor watched by the user and is "

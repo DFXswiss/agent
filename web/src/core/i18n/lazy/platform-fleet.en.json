@@ -144,7 +144,7 @@
   "group.empty": "None.",
   "group.ci.none": "None. CI test VMs appear as soon as a runner reports them.",
   "figure.tests": "Test VMs",
-  "summary.tests": "Test VMs: {ci} CI, {test_run} test runs (active: {active_ci} CI, {active_test_run} test runs)",
+  "summary.tests": "CI: {ci} · test run: {test_run} · active: {active_ci} / {active_test_run}",
   "broken.note": "Set aside after a failed restart; the disk is kept for the analysis.",
   "org.private-of": "Private – {name}",
   "org.private": "a private organization of another person",

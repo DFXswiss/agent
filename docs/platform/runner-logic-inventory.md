@@ -6440,4 +6440,4 @@ covers that.
 - Module: `src/agent_runner/workvm/volume.py`
   - Items: WV-22
 - Module: `src/agent_runner/workvm/work_cap.py`
-  - Items: none - applies the hub's cap of an ordinary work VM (`work_max_cpus` of the device state, ADR-1836) by the scope the runner's own executors set, and has no cap of its own
+  - Items: none - reads the hub's cap and the scopes it holds for (`work_max_cpus`, `work_cap_scopes` of the device state, ADR-1836) and has neither of its own

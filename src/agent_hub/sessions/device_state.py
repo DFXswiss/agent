@@ -12,7 +12,8 @@
   `tests_in_run_vm` is off.
 
 - `work_max_cpus` (ADR-1836): the most cores of an ordinary work VM (`agent_hub.sessions.work_cap`), 1 while the switch
-  `work_vm_one_core` is on, else null; `report_vm_purpose` (always true): this hub takes the purpose of a work VM in its
+  `work_vm_one_core` is on, else null, and `work_cap_scopes`, the scopes it holds for (null while off);
+  `report_vm_purpose` (always true): this hub takes the purpose of a work VM in its
   metric samples.
 
 - `sessions`: every session placed on the device that has not ended (`stopped`/`failed` are left out: the runner
@@ -421,6 +422,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         "test_rule": test_rule.rule(request.config.features),
         # ADR-1836: the cores of an ordinary work VM (null while `work_vm_one_core` is off)
         "work_max_cpus": work_cap.work_max_cpus(request.config.features),
+        "work_cap_scopes": work_cap.work_cap_scopes(request.config.features),
         "report_vm_purpose": work_cap.REPORT_VM_PURPOSE,
         "sessions": sessions,
         "pending_prompts": pending,
@@ -439,6 +441,7 @@ SECTION = Section(
         "default_cpus",
         "test_rule",
         "work_max_cpus",
+        "work_cap_scopes",
         "report_vm_purpose",
         "sessions",
         "pending_prompts",
