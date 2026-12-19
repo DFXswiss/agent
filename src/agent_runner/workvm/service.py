@@ -787,22 +787,27 @@ def disk_measured_of(
     measure = allocated or (lambda lima_home_dir, name: allocated_bytes_of(Path(lima_home_dir) / name))
 
     def read(
-        pool_gib: int, vms: list[dict[str, Any]], works: list[dict[str, Any]], pool: list[Any]
+        pool_gib: int,
+        vms: list[dict[str, Any]],
+        goldens: dict[str, str],
+        works: list[dict[str, Any]],
+        pool: list[Any],
     ) -> diskfit.Figures | None:
         container = volume_bytes(home(), usage)
         work = volume_bytes(work_root, usage) if mounted(work_root) else None
         limited = work_volume_limited(container, work)
-        disks = [
-            diskfit.Disk(int(row["gib"]) * GIB_BYTES, measure(home(), str(row["lima_name"])), work_volume=False)
-            for row in vms
-            if row["state"] != "stopped"  # it cannot grow; its restart books its disk as in flight
-        ]
+        # the session VMs that are not stopped (a stopped one cannot grow; its restart books its disk as in flight),
+        # each less what it provably wrote on its own beside its golden: a written block counts once
+        disks = diskfit.session_disks(vms, goldens, lambda name: measure(home(), name), GIB_BYTES)
         # the session VMs' disk in flight that no row shows yet (a clone, a restart): a transient reservation
         disks.append(diskfit.Disk(in_flight() * GIB_BYTES, None, work_volume=False))
         for slot, name, gib in [
             *((int(w["slot"]), str(w["lima_name"]), int(w["disk_gib"])) for w in works),
             *((entry.slot, entry.lima_name, pool_gib) for entry in pool),
         ]:
+            # a work VM's or pool entry's base lies in its slot's home, which the runner may not read (0700): what
+            # it shares is unknown, so its whole nominal size counts - also while it is stopped, since its resume is
+            # judged by nobody else (`_resume_queued`): its remaining growth stays reserved for it
             where = work_home(slot)
             on_work = where is not None and where.startswith(work_root + "/")
             found = None if where is None else measure(where, name)
@@ -813,9 +818,10 @@ def disk_measured_of(
 
     async def disk_measured_now(pool_gib: int) -> diskfit.Figures | None:
         vms = await vm_records.disks(db)
+        goldens = await vm_records.golden_names(db)
         works = await records.disks(db)
         pool = await records.pool(db)
-        return await asyncio.to_thread(read, pool_gib, vms, works, pool)
+        return await asyncio.to_thread(read, pool_gib, vms, goldens, works, pool)
 
     return disk_measured_now
 

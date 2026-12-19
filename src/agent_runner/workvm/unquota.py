@@ -7,15 +7,19 @@ removes or changes the quota of an existing volume. So its content moves, and th
 1. `plan` (the default, read-only): the source must be exactly one volume named `accounts.VOLUME_NAME` with a quota,
    mounted at `accounts.HOME_ROOT` by its own UUID (`diskutil info -plist UUID`: a source that is missing, named twice
    or mounted elsewhere - after a reboot `HOME_ROOT` may be the empty directory beneath it - refuses, so an empty
-   directory is never copied and taken for the data). It names what the homes hold (apparent bytes, `du -skA`, as a
-   copy may write them), the container's free space, the slot accounts that run a process (`pgrep -u`: exit 0 runs,
-   1 idle, anything else an error, never idle), a volume or journal left by an earlier run, and says `none` (no quota:
-   nothing to do), `blocked` with every reason, or `ready`.
+   directory is never copied and taken for the data). It names what the homes hold (allocated bytes, `du -sk -x`: per
+   file, so a block a clone shares with another file counts for each, as a copy writes it; never the apparent size,
+   which counts the holes of a sparse VM disk), the container's free space, the slot accounts that run a process
+   (`pgrep -u`: exit 0 runs, 1 idle, anything else an error, never idle), a volume or journal left by an earlier run,
+   and says `none` (no quota: nothing to do), `blocked` with every reason, or `ready`.
 2. `run` (root, only when `ready`): it adds the volume `NEW_NAME` without a quota at `STAGE` and checks that exactly
    that new volume hangs there without a quota, copies the homes with `ditto` (owners, modes, ACLs and extended
-   attributes kept) and compares a manifest of both trees entry by entry - each path with its kind, size, mode, owner,
-   group, link target and, for a regular file, its SHA-256 (`manifest`) -, and checks again that no slot account runs
-   a process. A difference stops before the swap: the source still serves, untouched, and the copy stays at `STAGE`.
+   attributes kept), keeps every file as sparse as its source (`allocated`: a copied file that holds more blocks than
+   its source plus `SLACK_BYTES` - a hole written as zeros - is written again in place with only its source's data
+   ranges, `resparse`; one that stays larger stops with `sparse_lost`), compares a manifest of both trees entry by
+   entry - each path with its kind, size, mode, owner, group, link target and, for a regular file, its SHA-256
+   (`manifest`) -, and checks again that no slot account runs a process. A difference stops before the swap: the source
+   still serves, untouched, and the copy stays at `STAGE`.
    Then it writes the journal `JOURNAL` (both UUIDs) and swaps by UUID: the source is renamed `OLD_NAME` and mounted at
    `KEPT`, the copy is renamed `accounts.VOLUME_NAME` and mounted at `HOME_ROOT`, and the `fstab` entry names it
    (`volume.repair`). Any failure from the journal on - a command, a check of a step or the `fstab` repair - restores
@@ -35,8 +39,10 @@ macOS facts (verified = read in the man pages of macOS 27; assumed = not run on 
   verb removes a quota.
 - verified (ditto(1)): `ditto SRC DST` copies the contents of SRC into DST and keeps ownership (as root), modes, ACLs
   and extended attributes.
-- verified (du(1)): `-A` reports the apparent size; verified (pgrep(1)): exit 0 when a process matched, 1 when none, 2
-  and 3 for an error.
+- verified (du(1)): without `-A` du reports the allocated blocks, `-x` stays on one volume; verified (pgrep(1)): exit
+  0 when a process matched, 1 when none, 2 and 3 for an error; verified (lseek(2)): `SEEK_DATA` and `SEEK_HOLE` find
+  the data ranges of a file. Assumed: whether `ditto` keeps holes on APFS (not documented): `resparse` makes it
+  irrelevant, and the check by allocated blocks refuses a copy that lost them.
 - assumed: the keys `ContainerReference`, `CapacityFree`, `Volumes`, `Name`, `APFSVolumeUUID`, `CapacityQuota` and
   `CapacityInUse` of `diskutil apfs list -plist`, and `VolumeName` and `MountPoint` of `diskutil info -plist` (a
   missing key refuses: `workvm_unquota unreadable`).
@@ -44,6 +50,7 @@ macOS facts (verified = read in the man pages of macOS 27; assumed = not run on 
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -75,6 +82,9 @@ DU = "/usr/bin/du"
 DITTO = "/usr/bin/ditto"
 PGREP = "/usr/bin/pgrep"
 CHUNK = 1 << 20
+SLACK_BYTES = CHUNK
+"""How many more allocated bytes a copied file may hold than its source (block size, metadata): far below a hole of a
+VM disk written as zeros."""
 
 
 @dataclass(frozen=True)
@@ -102,7 +112,8 @@ class Plan:
     """`none`, `blocked` or `ready`."""
     reasons: tuple[str, ...] = ()
     volume: Volume | None = None
-    apparent: int = 0
+    allocated: int = 0
+    """The allocated bytes the homes hold (`allocated_bytes`): what the copy needs."""
     free: int = 0
 
 
@@ -115,6 +126,10 @@ class Host:
     write_file: Callable[[str, str, int], None]
     manifest: Callable[[str], Manifest] = field(default=lambda path: manifest(path))  # noqa: PLW0108 - defined below
     repair: Callable[[], object] = field(default=lambda: None)
+    allocated: Callable[[str], Mapping[str, int]] = field(default=lambda path: allocated(path))  # noqa: PLW0108
+    resparse: Callable[[str, str, Sequence[str]], object] = field(
+        default=lambda source, copy, paths: resparse(source, copy, paths)  # noqa: PLW0108 - defined below
+    )
 
 
 def _out(result: object) -> tuple[int, str]:
@@ -201,9 +216,9 @@ def source(host: Host, state: Apfs) -> Volume:
     return named[0]
 
 
-def apparent_bytes(host: Host, path: str) -> int:
-    """The apparent size of everything under `path` (`du -skA -x`, one volume)."""
-    code, text = _out(host.run([DU, "-skA", "-x", path], COPY_TIMEOUT))
+def allocated_bytes(host: Host, path: str) -> int:
+    """The allocated blocks of everything under `path` (`du -sk -x`, one volume; module docstring, 1)."""
+    code, text = _out(host.run([DU, "-sk", "-x", path], COPY_TIMEOUT))
     first = text.split()[0] if text.split() else ""
     if code != 0 or not first.isdigit():
         raise RunnerError("workvm_unquota", "du")
@@ -249,6 +264,69 @@ def manifest(root: str) -> dict[str, tuple[object, ...]]:
     return found
 
 
+def _files(root: str) -> list[tuple[str, os.stat_result]]:
+    """Every regular file below `root` on its own volume, with its `lstat`."""
+    found: list[tuple[str, os.stat_result]] = []
+    device = os.lstat(root).st_dev
+    for top, dirs, files in os.walk(root):
+        dirs[:] = [name for name in dirs if os.lstat(os.path.join(top, name)).st_dev == device]
+        for name in files:
+            path = os.path.join(top, name)
+            info_ = os.lstat(path)
+            if stat.S_ISREG(info_.st_mode):
+                found.append((os.path.relpath(path, root), info_))
+    return found
+
+
+def allocated(root: str) -> dict[str, int]:
+    """The allocated bytes of every regular file below `root` (`st_blocks`), by its path relative to `root`."""
+    return {relative: info_.st_blocks * 512 for relative, info_ in _files(root)}
+
+
+def inflated(source: Mapping[str, int], copy: Mapping[str, int]) -> list[str]:
+    """The copied files that hold more blocks than their source plus `SLACK_BYTES`: a hole written as zeros."""
+    return sorted(path for path, size in copy.items() if size > source.get(path, 0) + SLACK_BYTES)
+
+
+def resparse(source_root: str, copy_root: str, paths: Sequence[str]) -> None:
+    """Write each copied file of `paths` again in place with only the data ranges of its source (`SEEK_DATA`,
+    `SEEK_HOLE`): its holes stay holes. The copy keeps its inode - owner, mode, ACLs and extended attributes - and gets
+    its source's times back; the source is only read."""
+    for relative in paths:
+        source_path, copy_path = os.path.join(source_root, relative), os.path.join(copy_root, relative)
+        info_ = os.lstat(source_path)
+        with open(source_path, "rb") as source, open(copy_path, "r+b") as copy:
+            copy.truncate(0)
+            offset = 0
+            while offset < info_.st_size:
+                try:
+                    start = os.lseek(source.fileno(), offset, os.SEEK_DATA)
+                except OSError as error:
+                    if error.errno == errno.ENXIO:  # no data after `offset`: the rest is a hole
+                        break
+                    raise
+                end = os.lseek(source.fileno(), start, os.SEEK_HOLE)
+                source.seek(start)
+                copy.seek(start)
+                left = end - start
+                while left > 0 and (chunk := source.read(min(CHUNK, left))):
+                    copy.write(chunk)
+                    left -= len(chunk)
+                offset = end
+            copy.truncate(info_.st_size)
+        os.utime(copy_path, ns=(info_.st_atime_ns, info_.st_mtime_ns), follow_symlinks=False)
+
+
+def sparse(host: Host) -> None:
+    """The copy at `STAGE` as sparse as the homes (module docstring, 2); `sparse_lost` when it cannot be."""
+    source = host.allocated(accounts.HOME_ROOT)
+    lost = inflated(source, host.allocated(STAGE))
+    if lost:
+        host.resparse(accounts.HOME_ROOT, STAGE, lost)
+        if inflated(source, host.allocated(STAGE)):
+            raise RunnerError("workvm_unquota", "sparse_lost")  # the source still serves, untouched
+
+
 def plan(host: Host, slot_accounts: Sequence[str]) -> Plan:
     """What `migrate` would do (module docstring, 1), read-only."""
     state = apfs(host)
@@ -261,10 +339,10 @@ def plan(host: Host, slot_accounts: Sequence[str]) -> Plan:
     running = busy(host, slot_accounts)
     if running:
         reasons.append("busy:" + ",".join(running))
-    apparent = apparent_bytes(host, accounts.HOME_ROOT)
-    if state.free < apparent + MARGIN_BYTES:
+    needed = allocated_bytes(host, accounts.HOME_ROOT)
+    if state.free < needed + MARGIN_BYTES:
         reasons.append("space")
-    return Plan("blocked" if reasons else "ready", tuple(reasons), serving, apparent, state.free)
+    return Plan("blocked" if reasons else "ready", tuple(reasons), serving, needed, state.free)
 
 
 def _must(host: Host, argv: Sequence[str], timeout: float = accounts.COMMAND_TIMEOUT) -> None:
@@ -337,6 +415,7 @@ def migrate(host: Host, slot_accounts: Sequence[str]) -> tuple[Plan, str]:
         raise RunnerError("workvm_unquota", "stage")
     new_uuid = created[0].uuid
     _must(host, [DITTO, accounts.HOME_ROOT, STAGE], COPY_TIMEOUT)
+    sparse(host)
     if host.manifest(STAGE) != host.manifest(accounts.HOME_ROOT):
         raise RunnerError("workvm_unquota", "verify")  # the source still serves, untouched
     if busy(host, slot_accounts) or not at(host, old_uuid, accounts.HOME_ROOT):

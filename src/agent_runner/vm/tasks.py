@@ -31,6 +31,7 @@ import json
 import os
 import subprocess
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import Any, cast
 
 from agent_runner import admission, registry
@@ -45,6 +46,7 @@ from agent_runner.vm import device_class, lima, records, room
 from agent_runner.vm.capacity import (
     NO_USAGE,
     Usage,
+    allocated_bytes,
     disk_free_mib,
     fresh_used_mib,
     measured_used_mib,
@@ -152,6 +154,7 @@ def build_manager(context: Any) -> VmManager:
         host_load=HostLoad().measure,
         golden_records=config.home / "golden",
         central=central,
+        allocated_of=lambda name: allocated_bytes(Path(home) / name),
     )
     env.session_room = room.checker(
         env,

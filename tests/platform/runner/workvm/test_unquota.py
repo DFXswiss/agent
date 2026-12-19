@@ -4,14 +4,18 @@ anything; the destructive steps run only here, in the simulation.
 
 The review of 028c032: the source is identified by UUID at its canonical mount point (never a name alone, never an
 empty directory after a reboot), pgrep errors are no idle, the copy is checked entry by entry, a failure at any step of
-the swap (also of the `fstab` repair) restores the source, and a rollback works from every step in between."""
+the swap (also of the `fstab` repair) restores the source, and a rollback works from every step in between. Review 1
+of #1855: the copy keeps every VM disk as sparse as its source - a hole written as zeros is written again with the
+source's data ranges alone, and a copy that stays larger never swaps; the space is planned by allocated bytes."""
 
 from __future__ import annotations
 
+import os
 import plistlib
 import subprocess
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import pytest
 
@@ -22,6 +26,9 @@ GIB = 2**30
 D = accounts.DISKUTIL
 SLOTS = ["wvm00", "wvm01"]
 TREE = {"wvm00/lima/vm/disk": ("file", 100, 0o600, 602, 601, "aa"), "wvm00": ("dir", 0o700, 602, 601)}
+DISK = "wvm00/lima/vm/disk"
+SPARSE = {DISK: 6 * GIB}
+"""The allocated bytes of the disk: 6 GiB written of its 30 GiB."""
 
 
 @dataclass
@@ -32,6 +39,7 @@ class Vol:
     mount: str | None
     bytes_: int = 0
     tree: dict[str, tuple[object, ...]] = field(default_factory=dict)
+    blocks: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass
@@ -46,6 +54,11 @@ class Fake:
     fail: set[tuple[str, ...]] = field(default_factory=set)
     """Command prefixes that fail (exit 1)."""
     copy_alters: bool = False
+    copy_inflates: bool = False
+    """`ditto` writes the disk's holes as zeros: its copy holds its whole 30 GiB."""
+    resparse_fails: bool = False
+    """The rewrite leaves the copy as large as before."""
+    resparsed: list[str] = field(default_factory=list)
     files: dict[str, str] = field(default_factory=dict)
     calls: list[tuple[str, ...]] = field(default_factory=list)
     repairs: int = 0
@@ -97,7 +110,9 @@ class Fake:
             source, target = self.at(args[1]), self.at(args[2])
             assert target is not None
             if source is not None:
-                target.bytes_, target.tree = source.bytes_, dict(source.tree)
+                target.bytes_, target.tree, target.blocks = source.bytes_, dict(source.tree), dict(source.blocks)
+                if self.copy_inflates:
+                    target.blocks[DISK] = 30 * GIB
                 if self.copy_alters:
                     target.tree["wvm00/lima/vm/disk"] = ("file", 100, 0o600, 602, 601, "bb")
                 self.free -= source.bytes_
@@ -112,6 +127,19 @@ class Fake:
         found = self.at(path)
         return {} if found is None else dict(found.tree)
 
+    def allocated(self, path: str) -> dict[str, int]:
+        found = self.at(path)
+        return {} if found is None else dict(found.blocks)
+
+    def resparse(self, source: str, copy: str, paths: Sequence[str]) -> None:
+        assert (source, copy) == (accounts.HOME_ROOT, unquota.STAGE)  # the source is only read
+        self.resparsed.extend(paths)
+        target, origin = self.at(copy), self.at(source)
+        assert target is not None
+        assert origin is not None
+        if not self.resparse_fails:
+            target.blocks.update({name: origin.blocks[name] for name in paths})
+
     def repair(self) -> None:
         self.repairs += 1
         if self.repair_fails:
@@ -122,14 +150,22 @@ class Fake:
             self.files[path] = text
 
         return unquota.Host(
-            run=self.run, read_file=self.files.get, write_file=write, manifest=self.manifest, repair=self.repair
+            run=self.run,
+            read_file=self.files.get,
+            write_file=write,
+            manifest=self.manifest,
+            repair=self.repair,
+            allocated=self.allocated,
+            resparse=self.resparse,
         )
 
 
 def device(free_gib: int = 500, held_gib: int = 80) -> Fake:
     return Fake(
         free=free_gib * GIB,
-        volumes=[Vol(accounts.VOLUME_NAME, "OLD", 100 * GIB, accounts.HOME_ROOT, held_gib * GIB, dict(TREE))],
+        volumes=[
+            Vol(accounts.VOLUME_NAME, "OLD", 100 * GIB, accounts.HOME_ROOT, held_gib * GIB, dict(TREE), dict(SPARSE))
+        ],
     )
 
 
@@ -202,7 +238,56 @@ def test_the_homes_move_and_the_source_is_kept_untouched() -> None:
     assert (kept.uuid, kept.name, kept.quota, kept.tree) == ("OLD", unquota.OLD_NAME, 100 * GIB, TREE)
     assert fake.repairs == 1
     assert fake.files[unquota.JOURNAL] == f'{{"old": "OLD", "new": "{uuid}"}}\n'
-    assert found.apparent == 80 * GIB
+    assert found.allocated == 80 * GIB
+
+
+def test_a_hole_written_as_zeros_is_made_a_hole_again() -> None:
+    """`ditto` wrote the disk's holes as zeros (30 GiB instead of 6): the copy of the disk is written again with its
+    source's data ranges alone, and the homes move as sparse as they were."""
+    fake = device()
+    fake.copy_inflates = True
+    unquota.migrate(fake.host(), SLOTS)
+    assert fake.resparsed == [DISK]
+    assert serving(fake).blocks == SPARSE
+    assert (fake.at(unquota.KEPT) or Vol("", "", 0, None)).blocks == SPARSE
+
+
+def test_a_copy_that_stays_larger_than_its_source_never_swaps() -> None:
+    fake = device()
+    fake.copy_inflates = fake.resparse_fails = True
+    with pytest.raises(RunnerError) as caught:
+        unquota.migrate(fake.host(), SLOTS)
+    assert caught.value.name == "sparse_lost"
+    assert serving(fake).uuid == "OLD"
+    assert not any(call[:2] == (D, "rename") for call in fake.calls)
+    assert unquota.JOURNAL not in fake.files
+
+
+def test_a_dense_copy_is_written_again_with_its_holes_on_a_real_file_system(tmp_path: Path) -> None:
+    """`allocated`, `inflated` and `resparse` on real files: a sparse disk (two written MiB in 64 MiB) copied densely is
+    written again with its holes, its content and times kept, and the source is only read."""
+    source_root, copy_root = tmp_path / "homes", tmp_path / "stage"
+    (source_root / "lima").mkdir(parents=True)
+    (copy_root / "lima").mkdir(parents=True)
+    disk = source_root / "lima" / "disk"
+    with open(disk, "wb") as handle:
+        handle.truncate(64 * 2**20)
+        handle.seek(8 * 2**20)
+        handle.write(b"a" * 2**20)
+        handle.seek(40 * 2**20)
+        handle.write(b"b" * 2**20)
+    os.utime(disk, ns=(1_700_000_000_000_000_000, 1_700_000_000_000_000_000))
+    (copy_root / "lima" / "disk").write_bytes(disk.read_bytes())  # a copy that wrote every hole as zeros
+    source_before = disk.read_bytes()
+    source = unquota.allocated(str(source_root))
+    if source["lima/disk"] >= 16 * 2**20:  # pragma: no cover - a file system without holes
+        pytest.skip("this file system keeps no holes")
+    assert unquota.inflated(source, unquota.allocated(str(copy_root))) == ["lima/disk"]
+    unquota.resparse(str(source_root), str(copy_root), ["lima/disk"])
+    copied = copy_root / "lima" / "disk"
+    assert copied.read_bytes() == source_before == disk.read_bytes()
+    assert unquota.inflated(source, unquota.allocated(str(copy_root))) == []
+    assert copied.stat().st_mtime_ns == 1_700_000_000_000_000_000
 
 
 def test_a_copy_that_differs_in_one_file_never_swaps() -> None:

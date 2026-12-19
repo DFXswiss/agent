@@ -14,10 +14,12 @@ The device reports measurements only, per volume, never a room or a reserve of i
   APFS quota until the volume is migrated): None once the work VMs' disks lie on the container without a limit;
 - of every VM disk that is not deleted, what it may still take (`Disk.growth`), summed per volume: once for the
   container (every disk lies in it) and once more for the work volume (the disks that lie on it). A disk takes at most
-  its nominal size; what it already wrote is out of the free space, but only blocks it holds on its own. APFS shares the
-  blocks of a clone with its base until the clone writes them, and the allocated blocks of a file do not tell which of
-  them are its own - so while that is not known (`private_known` false) the whole nominal size counts as growth: never
-  a promise of blocks a disk may still claim.
+  its nominal size; what it already wrote on its own is out of the free space and counts no second time (review 1 of
+  #1855: growth exactly once). APFS shares the blocks of a clone with its base until the clone writes them, and the
+  allocated blocks of a file do not tell which of them are its own; but every shared block is a block of the base, so
+  `allocated - base allocated` are its own at least (`Disk.shared_bytes`, the base's allocated bytes). While that bound
+  is not known - the base is gone, or the disk lies in a home the runner may not read - the whole nominal size counts
+  as growth: never a promise of blocks a disk may still claim.
 
 Bytes are exact; the reported MiB round free space down and growth up, so no rounding promises a byte that is not
 there. The hub computes the binding room per volume from these figures and its own reservations and headroom
@@ -26,8 +28,9 @@ there. The hub computes the binding room per volume from these figures and its o
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
+from typing import Any
 
 MIB = 1024 * 1024
 
@@ -43,14 +46,50 @@ class Disk:
     work_volume: bool
     """It lies on the work volume (a work, test, CI or browser VM or a pool entry of the work VMs); false: in the
     container outside it (a session VM)."""
-    private_known: bool = False
-    """`allocated_bytes` are blocks of this disk alone (no shared clone blocks): only then are they deducted."""
+    shared_bytes: int | None = None
+    """At most this many of `allocated_bytes` are shared with another file: the allocated bytes of the base it was
+    cloned from (0: a disk of its own); None: not known, nothing is deducted."""
+
+    @property
+    def own_bytes(self) -> int:
+        """The bytes it provably wrote on its own (`allocated - shared`, never below 0; 0 while either is unknown):
+        they are out of the measured free space already."""
+        if self.allocated_bytes is None or self.shared_bytes is None:
+            return 0
+        return max(self.allocated_bytes - self.shared_bytes, 0)
 
     @property
     def growth_bytes(self) -> int:
-        """What it may still take on its volume (module docstring)."""
-        own = self.allocated_bytes if self.private_known and self.allocated_bytes is not None else 0
-        return max(self.nominal_bytes - own, 0)
+        """What it may still take on its volume (module docstring): its nominal size less its own written bytes."""
+        return max(self.nominal_bytes - self.own_bytes, 0)
+
+
+def session_disks(
+    rows: Iterable[Mapping[str, Any]], goldens: Mapping[str, str], allocated: Callable[[str], int | None], gib: int
+) -> list[Disk]:
+    """The disks of the session VM rows (`vm.records.disks`: `lima_name`, `state`, `gib`, `golden_version`) that are
+    not stopped - a stopped one cannot grow, and its restart books its disk as in flight. Each lies in the container
+    beside its golden (`goldens`: version to Lima name, the same Lima home), measured by `allocated` (Lima name to
+    allocated bytes of its instance directory, None when unreadable); the golden's own allocated bytes bound what the
+    clone shares (`Disk.shared_bytes`), each golden measured once. `gib` is the bytes of one GiB."""
+    bases: dict[str, int | None] = {}
+
+    def base(version: str) -> int | None:
+        if version not in bases:
+            name = goldens.get(version)
+            bases[version] = None if name is None else allocated(name)
+        return bases[version]
+
+    return [
+        Disk(
+            int(row["gib"]) * gib,
+            allocated(str(row["lima_name"])),
+            work_volume=False,
+            shared_bytes=base(str(row.get("golden_version") or "")),
+        )
+        for row in rows
+        if row["state"] != "stopped"
+    ]
 
 
 @dataclass(frozen=True)

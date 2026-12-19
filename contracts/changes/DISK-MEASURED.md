@@ -12,7 +12,8 @@ the last physical check of a clone.
 - `disk_container_free_mib`: the free space of the APFS container of the VM storage, measured and rounded down.
   What the host holds - macOS, images, stores, the written blocks of every VM - is already out of it.
 - `disk_container_growth_mib`: what every VM disk that is not deleted may still take, summed and rounded up: its nominal
-  size less only the blocks known to be its own; blocks APFS may share count as not its own.
+  size less only the blocks known to be its own - its allocated blocks less those of the base it was cloned from, which
+  bound what it shares -; blocks APFS may share count as not its own, so a written block counts once.
 - `disk_work_free_mib` and `disk_work_growth_mib`: the same for a legacy work volume while it has a limit of its own (a
   former APFS quota); absent once the volume has none.
 - `vm_pool_cpus`: the cores of the device's ready agent pool VMs (`pool_ready`).

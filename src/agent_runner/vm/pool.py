@@ -74,7 +74,7 @@ from agent_runner.errors import RunnerError
 from agent_runner.guestlink import cursor
 from agent_runner.guestlink.client import GuestClient, Health
 from agent_runner.guestlink.errors import GuestError, GuestRefused
-from agent_runner.vm import records
+from agent_runner.vm import diskfit, records
 from agent_runner.vm.capacity import (
     NO_USAGE,
     SLOT_STATES,
@@ -207,6 +207,9 @@ def format_time(value: datetime) -> str:
     return value.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.") + f"{value.microsecond // 1000:03d}Z"
 
 
+GIB_BYTES = 1024**3
+
+
 @dataclass(frozen=True)
 class VmSettings:
     cpus: int
@@ -298,6 +301,9 @@ class VmEnv:
     """The other areas' measured counters of the heartbeat's capacity that need the daemon's context (their `FIGURES`,
     `registry.capacity_figures`: the disk figures of a work start, WORK-DISK.md); default: none."""
     session_room: Callable[[VmRow], Awaitable[Room]] = _room_unmeasured
+    allocated_of: Callable[[str], int | None] = lambda _name: None
+    """The allocated bytes of an instance directory of this Lima home by its name (`capacity.allocated_bytes`), None
+    when unknown (`diskfit.session_disks`; default: never known, every disk counts its whole nominal size)."""
     """The measured room of a running VM for one more session (`vm.room.checker`; default: room)."""
     placements: dict[str, int] = field(default_factory=dict)
     """Placements of sessions by reason (`agent_runner_vm_placements_total{reason}`, HOT-32)."""
@@ -732,16 +738,20 @@ class Pool:
         `agent_runner.vm.diskfit`): the measured free space of the VM volume's container (`VmEnv.disk_free_mib`: what
         the host and every VM already wrote is out of it, so nothing of that is subtracted again) less what every disk
         of the device may still take - each workgroup VM row that is neither deleted nor stopped (a stopped VM cannot
-        grow; what it wrote is out of the free space, and its restart books its disk again, `_restart_disk`), the other
-        areas' VMs (`Usage.disk_gib`) and those in flight without a row (the clones and restarts of `disk_reserved`,
-        the pool VMs being filled), each with its whole nominal disk, since APFS sharing of a clone's blocks is not
-        known. The same on
+        grow; what it wrote is out of the free space, and its restart books its disk again, `_restart_disk`) with its
+        nominal disk less what it provably wrote on its own (`diskfit.session_disks`: its allocated blocks less its
+        golden's, so a written block counts once), the other areas' VMs (`Usage.disk_gib`) and those in flight without
+        a row (the clones and restarts of `disk_reserved`, the pool VMs being filled) with their whole nominal disk.
+        The same on
         every device class: no reserve, no volume total and no class exception of the device's own; the hub judges by
         the same figures. None: the free space is not known (the hub's judgement stands). Call it under `slot_lock`."""
         free = self.env.disk_free_mib()
         if free is None:
             return None
-        rows = sum(int(row["gib"]) for row in await records.disks(self.env.db) if row["state"] != "stopped")
+        found = await records.disks(self.env.db)
+        goldens = await records.golden_names(self.env.db)
+        disks = await asyncio.to_thread(diskfit.session_disks, found, goldens, self.env.allocated_of, GIB_BYTES)
+        rows = -(-sum(disk.growth_bytes for disk in disks) // GIB_BYTES)  # rounded up: never a promised byte too many
         other = (await self.env.other_usage()).disk_gib
         return free // 1024 - (rows + other + self.disk_in_flight())
 

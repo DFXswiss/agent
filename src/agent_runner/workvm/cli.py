@@ -594,7 +594,7 @@ def cmd_unquota(args: argparse.Namespace, ctx: Any) -> int:
                 "serving": uuid,
                 "kept": unquota.OLD_NAME,
                 "kept_at": unquota.KEPT,
-                "copied_bytes": found.apparent,
+                "copied_bytes": found.allocated,
                 "next": "workvm install",
             },
         )
@@ -604,7 +604,7 @@ def cmd_unquota(args: argparse.Namespace, ctx: Any) -> int:
     fact: dict[str, object] = {
         "action": found.action,
         "quota_bytes": 0 if volume_ is None else volume_.quota,
-        "apparent_bytes": found.apparent,
+        "allocated_bytes": found.allocated,
         "free_bytes": found.free,
     }
     if found.reasons:

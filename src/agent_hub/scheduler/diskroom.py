@@ -95,12 +95,13 @@ RESERVED_SQL = (
 )
 """Per device: the disk of the work starts granted since its capacity last changed (`hub.work_start.granted_at`, index
 `work_start_granted_at`; a ticket judged again loses its grant time, a closed one keeps it) and of its session VMs
-created since then with the disk they hold (`hub.vm.disk_gib`, index `vm_device`). `hub.device.updated_at` moves with
-every changed capacity (`agent_hub.stream.presence.heartbeat`), and every new VM changes the measured growth: a VM is
-counted here until the first measurement that holds it, never twice. A grant whose start never cloned counts until that
-next change - on the safe side -, but never longer than `WINDOW`: the floor `%(floor)s` is also what keeps the
-statement within 100 ms (ADR-1191) - against the correlated bound alone the planner guessed a thousand grants per
-device, and at 300 devices the plan's JIT compilation took 93 of 99 ms for some 6 ms of index probes."""
+created since then with the disk they hold (`hub.vm.disk_gib`, index `vm_device_created` of the live rows).
+`hub.device.updated_at` moves with every changed capacity (`agent_hub.stream.presence.heartbeat`), and every new VM
+changes the measured growth: a VM is counted here until the first measurement that holds it, never twice. A grant whose
+start never cloned counts until that next change - on the safe side -, but never longer than `WINDOW`: the floor
+`%(floor)s` is also what keeps the statement within 100 ms (ADR-1191) - against the correlated bound alone the planner
+guessed a thousand grants per device, and at 300 devices the plan's JIT compilation took 93 of 99 ms for some 6 ms of
+index probes."""
 WINDOW = timedelta(minutes=10)
 """How long a grant or a new session VM counts at most (`RESERVED_SQL`): a device reports every 15 seconds, so a VM's
 disk is in its measured growth within a minute; a grant whose VM never came (refused, lapsed) frees its disk then."""

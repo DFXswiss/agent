@@ -209,18 +209,35 @@ decides whether a VM's disk fits.
 diskutil has no command that removes the quota of an existing volume, so a volume made before #1855 keeps it until
 its content moves to a volume without one, with supported commands only (`agent_runner.workvm.unquota`):
 1. Plan (read-only): `sudo env <runner settings> agent-runner workvm unquota`.
-   It prints `runner.workvm.unquota.plan action=none|blocked|ready` with the quota, what the homes hold (apparent
-   bytes, as a copy may write them) and the container's free space; `blocked` names every reason (`busy:<accounts>`:
-   work VMs still run; `space`: the container cannot hold the copy and 1 GiB; `leftover`: a volume of an earlier run).
-2. Stop the work VMs (no slot account may run a process: a running VM would change its disk during the copy).
-3. `sudo env <runner settings> agent-runner workvm unquota --run`: a new volume without a quota, the homes copied with
-   `ditto`, the copy checked (entries and apparent bytes), then the swap - the new volume serves at
-   `/var/agent-workvm`, the old one is kept as `AgentWorkVMQuota` at `/var/agent-workvm.quota`.
-   A copy that does not check out stops before the swap: the old volume still serves, untouched.
+   It prints `runner.workvm.unquota.plan action=none|blocked|ready` with the quota, what the homes hold
+   (`allocated_bytes`: the blocks the VM disks really hold, as the sparse copy writes them) and the container's free
+   space; `blocked` names every reason (`busy:<accounts>`: work VMs still run; `space`: the container cannot hold the
+   copy and 1 GiB; `leftover`: a volume or the journal of an earlier run).
+   The source must be the one volume `AgentWorkVM`, mounted at `/var/agent-workvm` by its UUID; after a reboot
+   without it the command refuses (`not_mounted`) and copies nothing.
+2. Stop the work VMs (no slot account may run a process: a running VM would change its disk during the copy; a `pgrep`
+   error counts as running).
+3. `sudo env <runner settings> agent-runner workvm unquota --run`: a new volume without a quota at
+   `/var/agent-workvm.open`, the homes copied with `ditto`, every VM disk kept as sparse as its source (a copied file
+   that holds more blocks than its source is written again with its source's data ranges alone; one that stays larger
+   stops with `sparse_lost`), the copy checked against a manifest of the source - every path with its kind, size,
+   mode, owner, group, link target and, for a file, its SHA-256 (`verify`) - and the slot accounts checked idle again.
+   Each of these stops before the swap: the old volume still serves, untouched, and the copy stays as
+   `AgentWorkVMOpen` for a person to look at or remove.
+   Then the journal `/var/db/agent-workvm-unquota.json` takes both volumes' UUIDs, and the swap runs by UUID: the new
+   volume serves at `/var/agent-workvm`, the old one is kept as `AgentWorkVMQuota` at `/var/agent-workvm.quota`, and
+   the `fstab` entry names the new one.
+   A failure of any step of the swap, also of the `fstab` entry, restores the old volume at once and answers
+   `restored`; when that restore fails too it answers `restore_failed` and keeps the journal: run step 5.
 4. `sudo env <runner settings> agent-runner workvm install --runner-account <runner>`: the sudoers rule names the new
    volume's UUID; then start the runner.
-5. Back, while the old volume is kept: `agent-runner workvm unquota --rollback` (no work VM running), then
-   `workvm install` again.
+5. Back, while the old volume is kept, and after `restore_failed`: `agent-runner workvm unquota --rollback` (no work VM
+   running).
+   It reads the journal and takes each step only where the volumes differ from the state before the swap, so it works
+   from any step in between: the copy as `AgentWorkVMOpen` at `/var/agent-workvm.open`, the old volume as
+   `AgentWorkVM` at `/var/agent-workvm`, the `fstab` entry naming it.
+   Data a work VM wrote after the swap stays on the copy.
+   Then `workvm install` again.
 6. Only after checking the new volume, a person removes the kept one: `sudo diskutil apfs deleteVolume
    AgentWorkVMQuota`.
    Nothing in the runner deletes a volume.

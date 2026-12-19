@@ -250,15 +250,23 @@ async def slot_rows(db: Any) -> list[tuple[str, int]]:
 
 
 async def disks(db: Any) -> list[dict[str, Any]]:
-    """`lima_name`, `state` and nominal `gib` of every workgroup VM that is not deleted (a row from before the packages
-    with `LEGACY_VM_DISK_GIB`): the session VMs' disks of the device's measured figures (`Pool.disk_room_gib`,
-    `workvm.service.disk_measured_of`, #1855), where a `stopped` one takes nothing more until its restart books it."""
+    """`lima_name`, `state`, nominal `gib` and `golden_version` of every workgroup VM that is not deleted (a row from
+    before the packages with `LEGACY_VM_DISK_GIB`): the session VMs' disks of the device's measured figures
+    (`Pool.disk_room_gib`, `workvm.service.disk_measured_of`, `diskfit.session_disks`, #1855), where a `stopped` one
+    takes nothing more until its restart books it."""
     return await _rows(
         db,
-        "SELECT lima_name, state, coalesce(disk_gib, %s) AS gib FROM runner.vm WHERE state <> 'deleted'"
-        " ORDER BY lima_name",
+        "SELECT lima_name, state, coalesce(disk_gib, %s) AS gib, golden_version FROM runner.vm"
+        " WHERE state <> 'deleted' ORDER BY lima_name",
         (LEGACY_VM_DISK_GIB,),
     )
+
+
+async def golden_names(db: Any) -> dict[str, str]:
+    """The Lima name of every golden by its version, whatever its state (`diskfit.session_disks`: a clone's blocks it
+    shares are the golden's; a retired golden whose instance is gone measures as unknown)."""
+    rows = await _rows(db, "SELECT version, lima_name FROM runner.golden")
+    return {str(row["version"]): str(row["lima_name"]) for row in rows}
 
 
 async def disk_of(db: Any, vm_id: str) -> int:
