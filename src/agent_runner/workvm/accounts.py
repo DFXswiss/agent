@@ -13,8 +13,10 @@ choose any home, including another slot's Lima home). This replaces the `sudo ..
 line of spec section 6.1 by `sudo -n -u <account> WRAPPER limactl-args...` (open point for the spec).
 
 macOS facts (verified = read in the man pages of macOS 27 on the build device; assumed = not run):
-- verified (diskutil(8)): `diskutil apfs addVolume CONTAINER APFS NAME -quota SIZE -mountpoint PATH`; a size without
-  suffix is an exact byte count; a custom mount point must already exist and needs root.
+- verified (diskutil(8)): `diskutil apfs addVolume CONTAINER APFS NAME -mountpoint PATH`; a custom mount point must
+  already exist and needs root. Without `-quota` the volume shares the whole container (owner order of 2026-12-19,
+  #1855: no aggregate disk quota; the hub allocates by the measured free space). diskutil has no command that removes
+  the quota of an existing volume: `agent_runner.workvm.unquota` moves such a volume's content to a new one.
 - verified (`diskutil info -plist /`): the key `APFSContainerReference` names the boot volume's container.
 - verified (visudo(8)): `visudo -c -f -` checks a sudoers text read from standard input.
 - assumed: the `dscl . -create` attribute names (`UserShell`, `RealName`, `UniqueID`, `PrimaryGroupID`,
@@ -341,20 +343,18 @@ def apfs_container(run: Run) -> str:
 
 
 def apfs_volume_commands(
-    container: str, quota_gib: int, volume_name: str = VOLUME_NAME, mountpoint: str = HOME_ROOT
+    container: str, volume_name: str = VOLUME_NAME, mountpoint: str = HOME_ROOT
 ) -> list[list[str]]:
-    """Commands adding the quota-bounded APFS volume of the work VM homes, mounted at `mountpoint`."""
+    """Commands adding the APFS volume of the work VM homes, mounted at `mountpoint`, without a quota: it shares the
+    container's whole free space (#1855)."""
     if not _CONTAINER_RE.fullmatch(container):
         raise _invalid("container")
-    if not 0 < quota_gib <= 1_000_000:
-        raise _invalid("quota_gib")
     if not _VOLUME_RE.fullmatch(volume_name):
         raise _invalid("volume_name")
     _path(mountpoint, "mountpoint")
-    quota = str(quota_gib * 2**30)
     return [
         ["/bin/mkdir", "-p", mountpoint],
-        [DISKUTIL, "apfs", "addVolume", container, "APFS", volume_name, "-quota", quota, "-mountpoint", mountpoint],
+        [DISKUTIL, "apfs", "addVolume", container, "APFS", volume_name, "-mountpoint", mountpoint],
         ["/usr/sbin/chown", "root:wheel", mountpoint],
         ["/bin/chmod", "0755", mountpoint],
     ]

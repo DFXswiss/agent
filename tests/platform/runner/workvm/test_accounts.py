@@ -327,7 +327,8 @@ def test_apfs_container_refuses(code: int, out: str) -> None:
 
 
 def test_apfs_volume_commands() -> None:
-    assert accounts.apfs_volume_commands("disk3", 200) == [
+    # no quota (#1855): the volume shares the container's whole free space
+    assert accounts.apfs_volume_commands("disk3") == [
         ["/bin/mkdir", "-p", "/var/agent-workvm"],
         [
             "/usr/sbin/diskutil",
@@ -336,8 +337,6 @@ def test_apfs_volume_commands() -> None:
             "disk3",
             "APFS",
             "AgentWorkVM",
-            "-quota",
-            str(200 * 2**30),
             "-mountpoint",
             "/var/agent-workvm",
         ],
@@ -347,16 +346,14 @@ def test_apfs_volume_commands() -> None:
 
 
 @pytest.mark.parametrize(
-    ("container", "quota", "name", "mount", "field"),
+    ("container", "name", "mount", "field"),
     [
-        ("disk3s1", 1, "AgentWorkVM", "/var/agent-workvm", "container"),
-        ("disk3", 0, "AgentWorkVM", "/var/agent-workvm", "quota_gib"),
-        ("disk3", 1_000_001, "AgentWorkVM", "/var/agent-workvm", "quota_gib"),
-        ("disk3", 1, "Agent Work", "/var/agent-workvm", "volume_name"),
-        ("disk3", 1, "AgentWorkVM", "relative", "mountpoint"),
+        ("disk3s1", "AgentWorkVM", "/var/agent-workvm", "container"),
+        ("disk3", "Agent Work", "/var/agent-workvm", "volume_name"),
+        ("disk3", "AgentWorkVM", "relative", "mountpoint"),
     ],
 )
-def test_apfs_volume_commands_refuses(container: str, quota: int, name: str, mount: str, field: str) -> None:
+def test_apfs_volume_commands_refuses(container: str, name: str, mount: str, field: str) -> None:
     with pytest.raises(RunnerError) as caught:
-        accounts.apfs_volume_commands(container, quota, name, mount)
+        accounts.apfs_volume_commands(container, name, mount)
     assert (caught.value.code, caught.value.name) == invalid(field)

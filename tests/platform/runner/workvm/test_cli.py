@@ -231,7 +231,7 @@ def cli(make_host: Callable[..., Any], runner_home: Path) -> Callable[..., tuple
     return call
 
 
-INSTALL = ("install", "--runner-account", "runner", "--quota-gib", "200")
+INSTALL = ("install", "--runner-account", "runner")
 
 
 def test_install_creates_everything(fake: FakeMachine, cli: Callable[..., tuple[int, str, str]]) -> None:
@@ -249,9 +249,10 @@ def test_install_creates_everything(fake: FakeMachine, cli: Callable[..., tuple[
         "runner.workvm.install step=watcher state=ok egress=utun3",
         "runner.workvm.install result=ok slots=2",
     ]
-    quota = str(200 * 2**30)
-    assert (accounts.DISKUTIL, "apfs", "addVolume", "disk3", "APFS", "AgentWorkVM", "-quota", quota,
+    # the volume has no quota (#1855): it shares the container's whole free space
+    assert (accounts.DISKUTIL, "apfs", "addVolume", "disk3", "APFS", "AgentWorkVM",
             "-mountpoint", "/var/agent-workvm") in fake.calls  # fmt: skip
+    assert not any("-quota" in call for call in fake.calls)
     assert (accounts.DSCL, ".", "-create", "/Groups/workvm", "PrimaryGroupID", "601") in fake.calls
     assert (accounts.DSCL, ".", "-create", f"{DS_USERS}/wvm00", "UniqueID", "602") in fake.calls
     assert (accounts.DSCL, ".", "-create", f"{DS_USERS}/wvm01", "UniqueID", "603") in fake.calls
@@ -333,13 +334,13 @@ def test_install_refuses_a_lima_config_it_cannot_give(
             "runner.error code=workvm_slots_self name=WORKVM_SLOTS_SELF",
         ),
         (
-            ("install", "--runner-account", "Bad Name", "--quota-gib", "1"),
+            ("install", "--runner-account", "Bad Name"),
             {},
             0,
             "runner.error code=workvm_accounts_invalid name=account",
         ),
         (
-            ("install", "--runner-account", "ghost", "--quota-gib", "1"),
+            ("install", "--runner-account", "ghost"),
             {},
             0,
             "runner.error code=workvm_account_missing name=runner_account",
@@ -701,7 +702,7 @@ def test_install_plan_changes_nothing(fake: FakeMachine, cli: Callable[..., tupl
     assert (code, err) == (0, "")
     lines = out.splitlines()
     assert lines[:7] == [
-        "runner.workvm.plan step=volume action=create path=/var/agent-workvm quota_gib=200",
+        "runner.workvm.plan step=volume action=create path=/var/agent-workvm quota=none",
         "runner.workvm.plan step=images path=/var/agent-workvm/images",
         "runner.workvm.plan step=group action=create name=workvm",
         "runner.workvm.plan step=accounts count=2 create=1",
@@ -734,7 +735,7 @@ def test_install_plan_with_present_parts_and_without_hook(
     code, out, _ = cli(*INSTALL, "--plan")
     assert code == 1
     lines = out.splitlines()
-    assert lines[0] == "runner.workvm.plan step=volume action=present path=/var/agent-workvm quota_gib=200"
+    assert lines[0] == "runner.workvm.plan step=volume action=present path=/var/agent-workvm quota=none"
     assert lines[2] == "runner.workvm.plan step=group action=present name=workvm"
     assert lines[-2:] == [
         f"runner.workvm.plan main_ruleset=untouched pf_conf=untouched anchor={firewall.ANCHOR} hook=missing",
@@ -1048,7 +1049,7 @@ def test_install_on_a_device_whose_volume_hangs_elsewhere_remounts_it(
     fake.volume_at = "/Volumes/AgentWorkVM"
     fake.fstab = "# keep\nUUID=OLD /var/agent-workvm apfs rw\nLABEL=Other /other apfs rw"
     plan_code, plan, _ = cli(*INSTALL, "--plan")
-    assert plan.splitlines()[0] == "runner.workvm.plan step=volume action=remount path=/var/agent-workvm quota_gib=200"
+    assert plan.splitlines()[0] == "runner.workvm.plan step=volume action=remount path=/var/agent-workvm quota=none"
     code, out, err = cli(*INSTALL)
     assert (plan_code, code, err) == (0, 0, "")
     assert out.splitlines()[0] == (
@@ -1080,10 +1081,21 @@ def test_install_mounts_an_unmounted_volume_and_stops_when_it_cannot(
     assert not any(call[:2] == (accounts.DISKUTIL, "unmount") for call in fake.calls)  # it hung nowhere
 
 
+def test_an_older_call_with_a_quota_still_installs_without_one(
+    fake: FakeMachine, cli: Callable[..., tuple[int, str, str]]
+) -> None:
+    """`--quota-gib` of a release before #1855 is accepted so its call still runs, and ignored: no volume gets a
+    quota any more, and the installation says so."""
+    code, out, err = cli(*INSTALL, "--quota-gib", "200")
+    assert (code, err) == (0, "")
+    assert out.splitlines()[0] == "runner.workvm.install step=quota action=ignored quota_gib=200"
+    assert not any("-quota" in call for call in fake.calls)
+
+
 def test_install_stops_when_the_volume_does_not_appear(
     fake: FakeMachine, cli: Callable[..., tuple[int, str, str]]
 ) -> None:
-    fake.answers[(accounts.DISKUTIL, "apfs", "addVolume", "disk3", "APFS", "AgentWorkVM", "-quota", str(200 * 2**30),
+    fake.answers[(accounts.DISKUTIL, "apfs", "addVolume", "disk3", "APFS", "AgentWorkVM",
                   "-mountpoint", "/var/agent-workvm")] = (0, "")  # fmt: skip
     code, _, err = cli(*INSTALL)
     assert (code, err) == (1, "runner.error code=workvm_volume name=missing\n")

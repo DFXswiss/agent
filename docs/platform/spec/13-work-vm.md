@@ -602,8 +602,9 @@ state file while it waits and asks systemd once, for its answer.
   VMs run, 05-runner.md §3.7 and §3.8; when every account is held, the least recently used idle VM gives its slot back
   at once; the former `WORKVM_SLOTS` is ignored) as macOS accounts,
   created by `agent-runner workvm install` (root): no login shell, hidden, own home `/var/agent-workvm/<account>`
-  (0700) holding the Lima home `lima/` (short socket paths), on the APFS volume `AgentWorkVM` with a quota
-  (`WORKVM_VOLUME_QUOTA_GIB`) so work VMs can never fill the device's main volume.
+  (0700) holding the Lima home `lima/` (short socket paths), on the APFS volume `AgentWorkVM` without a quota (#1855:
+  it shares the container's free space; the hub allocates by the measured disk, and a volume made before with a
+  quota moves to one without by `workvm unquota`).
   `_config/` of each Lima home
   belongs to the slot account (0700) like in any Lima home: Lima writes `_config/networks.yaml` at the first start
   (decision HOT-18, replacing the root-owned `_config` of KOR-29 M3).
@@ -1044,15 +1045,17 @@ machine-id at first boot (cloud-init new instance-id).
   (`credit_exhausted`).
   The tool waits within its `wait_seconds`; a queued request answers `unavailable` with "capacity
   queue" text and keeps the place.
-- Disk of the device (built, ADR-1085 D3, only on the sold class `M6`): the disks of every VM of the device that is not deleted - workgroup VMs, work, test, browser, login and CI VMs and the entries of both warm pools, stopped ones included - plus the request stay within the VM volume less `HOST_DISK_RESERVE_GIB` (40 GiB, 05-runner.md §3.4, `vm.capacity.disk_room_gib`, `Deps.disk_room_gib`).
-  A stopped workgroup VM counts only with what its instance really allocated (ADR-1085 D3 addendum of 2026-12-15); a work VM counts with its whole disk.
-  The workgroup VMs' disk in flight counts as well: a restart's growth and a clone before its row (`Admission.disk_in_flight`).
-  A device of class `M5` (the operator's own) has no such bound, and its quota below counts every VM with the disk of its former size (50 GiB up to 4 cores, 100 up to 8, 200 above), so it holds as many work VMs as before.
-  A request that does not fit waits like RAM, and a ready pool entry or the oldest stopped work VM gives its disk back first.
-- Disk quota (built): with `WORKVM_DISK_QUOTA_GIB` set (to the `--quota-gib` of the installation; 0 = not checked), the
-  allocated disk of all live work VMs plus the disk of a pool entry (60 GiB) per pool entry plus the request must stay within it as well; a request
-  that does not fit waits like RAM, and a ready pool entry gives its disk back first; the pool starts an entry only
-  when two disks of a pool entry still fit.
+- Disk of the device (built, #1855, contracts/changes/DISK-MEASURED.md): the device measures and the hub decides
+  (rule E-76).
+  The runner reports the free space of the container that holds the VM storage and what every VM disk
+  that is not deleted may still take (its nominal size less only the blocks known to be its own), per volume - also a
+  legacy work volume with a quota of its own -, and the hub grants a work start or places a session only where the
+  disk fits by those figures less what it granted on the device since they were measured; no host reserve, no class
+  exception and no quota of the device's own.
+  The runner keeps only the last physical check of a clone: the measured
+  free space holds the clone's own disk, at least the disk of its base (Lima never shrinks a disk).
+  A request that does
+  not fit waits like RAM, and a ready pool entry or the oldest stopped work VM gives its disk back first.
 - The organization RAM share is not built (decisions #31): one central queue; the per-task, -organization
   and -owner VM counts bound one organization.
 - Warm pool (stage b, built): `WORKVM_POOL_SIZE` (default 1, 0…16) started, unassigned clones of **4 cores** (`POOL_CPUS`, 8 GiB) of the
