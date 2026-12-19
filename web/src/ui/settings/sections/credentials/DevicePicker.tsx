@@ -95,7 +95,7 @@ export function DevicePicker({
       <label htmlFor={id}>{t('credentials.devices.label')}</label>
       <select
         id={id}
-        className="min-h-11 rounded border border-gray-400 px-3"
+        className="min-h-11 rounded border border-gray-400 px-4"
         value={phase.selected}
         onChange={(event) => setPhase({ ...phase, selected: event.target.value })}
         data-testid={`${testId}.devices.select`}

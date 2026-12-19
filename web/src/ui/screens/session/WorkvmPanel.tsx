@@ -31,7 +31,7 @@ function Facts({ vm, now }: { readonly vm: WorkvmState; readonly now: number }) 
   const { t, locale } = useI18n();
   const memory = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(vm.memory_mib / 1024);
   return (
-    <div className="flex flex-wrap gap-x-3 gap-y-1 text-sm text-gray-700">
+    <div className="flex flex-wrap gap-x-4 gap-y-2 text-sm text-gray-900">
       <span data-testid="workvm.panel.resources">
         {t('workvm.state.resources', {
           size: t(sizeText(vm).key, sizeText(vm).values),
@@ -77,14 +77,17 @@ export function WorkvmPanel({
   const panel = workvmPanel(states, requests, now);
   return (
     <section
-      className="flex flex-col gap-2 rounded border border-gray-200 p-3"
+      className="flex min-w-0 flex-col gap-4 rounded-xl border border-gray-200 bg-white p-4"
       aria-labelledby="workvm-panel-title"
       data-testid="workvm.panel"
       data-phase={panel.phase}
     >
-      <h2 id="workvm-panel-title" className="flex flex-wrap items-center gap-2 text-base font-semibold">
+      <h2
+        id="workvm-panel-title"
+        className="flex flex-wrap items-center gap-x-4 gap-y-2 text-lg font-bold tracking-tight text-gray-900"
+      >
         {t('workvm.panel.title')}
-        <span className="text-sm font-normal text-gray-700" data-testid="workvm.panel.state">
+        <span className="text-sm font-normal tracking-normal text-gray-600" data-testid="workvm.panel.state">
           {panel.phase === 'deleted' ? stateTitle(panel.vm!) : t(`workvm.panel.phase.${panel.phase}`)}
         </span>
       </h2>
@@ -103,7 +106,7 @@ export function WorkvmPanel({
       {(panel.phase === 'running' || panel.phase === 'stopped' || panel.phase === 'deleted') && (
         <Facts vm={panel.vm!} now={now} />
       )}
-      <p className="text-xs text-gray-600" data-testid="workvm.panel.note">
+      <p className="text-xs text-gray-500" data-testid="workvm.panel.note">
         {t(panel.phase === 'none' ? 'workvm.panel.none' : 'workvm.panel.release')}
       </p>
     </section>

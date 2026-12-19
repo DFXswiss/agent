@@ -103,5 +103,6 @@
   "reverted.label": "The change was taken back",
   "refresh.failed": "The overview could not be updated: {reason}",
   "refresh.retry": "Try again",
-  "asof": "As read"
+  "asof": "As read",
+  "pulls.stages": "Where each change is"
 }

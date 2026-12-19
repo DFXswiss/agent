@@ -87,7 +87,7 @@ export function LoginScreen() {
 
   return (
     <main className="mx-auto flex max-w-md flex-col gap-4 p-6" data-testid="login.page">
-      <h1 className="text-2xl font-semibold">{t('login.title')}</h1>
+      <h1 className="text-2xl font-bold tracking-tight">{t('login.title')}</h1>
       {status.step !== 'recovery' ? (
         <>
           <p>{t('login.explain')}</p>

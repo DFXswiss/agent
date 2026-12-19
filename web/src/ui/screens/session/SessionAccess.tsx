@@ -14,9 +14,10 @@
 // it: a token file by its label, a record as "My subscriptions" names it with the address of its account in brackets
 // (`fullName`), one the hub sent without a name by none.
 // Nothing is shown for a session the hub never decided for (an older hub).
+import { logTime } from '../../../core/calm/time';
 import { Link } from 'react-router-dom';
 import type { AccessCandidate, AccessDecision } from '../../../core/consumption/consumption';
-import { formatEventTime, localTimeZone } from '../../../core/i18n';
+import { localTimeZone } from '../../../core/i18n';
 import '../../../core/i18n/lazy/consumption';
 import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
@@ -74,7 +75,7 @@ export function SessionAccess({ session }: { readonly session: string }) {
   const rows = useSubscriptionRows(found?.chosen?.subscriptionId != null);
   const now = useNow(true, 60_000);
   if (found === null) return null;
-  const when = (at: number) => formatEventTime(at, { locale, timeZone: localTimeZone(), now });
+  const when = (at: number) => logTime(at, { locale, timeZone: localTimeZone(), now });
   const name = (chosen: AccessCandidate): string => {
     if (chosen.label !== null) return chosen.label;
     if (chosen.subscriptionId === null) return t('consumption.decision.unnamed');

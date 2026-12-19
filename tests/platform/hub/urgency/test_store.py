@@ -584,10 +584,25 @@ def test_two_holds_of_one_organization_never_deadlock_with_the_audit_chain(keys:
     second_task, second = started(keys)
     audited = threading.Event()
     errors: list[BaseException] = []
+    waiter: list[int] = []
+
+    def waits() -> None:
+        """Until the other transaction waits for a lock (`pg_locks`): the first commits then, not after a fixed sleep
+        that made the waiting statement a hub statement over the budget (`tests/platform/hub/statement_budget.py`)."""
+        deadline = time.monotonic() + 10
+        with keys.hub.pool.connection() as probe:
+            while (
+                not waiter
+                or probe.execute("SELECT 1 FROM pg_locks WHERE pid = %s AND NOT granted", waiter).fetchone() is None
+            ):
+                assert time.monotonic() < deadline, "the other hold never waited for the audit chain"
+                time.sleep(0.002)
 
     def begin(task: str, session: str, *, audit_first: bool) -> None:
         try:
             with keys.hub.pool.connection() as connection, connection.transaction():
+                if not audit_first:
+                    waiter.append(connection.info.backend_pid)
                 connection.execute("SET LOCAL lock_timeout = '5s'")
                 locked = lock_task(connection, task)
                 assert locked is not None
@@ -607,7 +622,7 @@ def test_two_holds_of_one_organization_never_deadlock_with_the_audit_chain(keys:
                         target=target,
                     )
                     audited.set()
-                    time.sleep(0.5)  # the other transaction begins its hold meanwhile and waits for the audit chain
+                    waits()  # the other transaction begins its hold meanwhile and waits for the audit chain
                 else:
                     assert audited.wait(5)
                 verdict = rule.judge(connection, found, on=True, figure=Figures(4.0, found.now))

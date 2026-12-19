@@ -58,6 +58,25 @@
       "minimum": 1,
       "maximum": 9007199254740991
     },
+    "body_offset": {
+      "type": "integer",
+      "description": "a character position in the text of an issue or pull request; the body of a full answer starts there",
+      "minimum": 0,
+      "maximum": 262144
+    },
+    "body_next_offset": {
+      "description": "full answer only: the body_offset that continues the body (the answer holds only part of a long body, so a session can read it), null when the answer reaches its end; a continued body is never counted as truncated",
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 262144
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "duration_ms": {
       "type": "integer",
       "description": "a measured duration in milliseconds",
@@ -163,7 +182,11 @@
         },
         "brief": {
           "type": "boolean",
-          "description": "true or absent: only state, draft, head, base, url, mergeable and the state of the head's checks - no body, files or comments (HOT-52: the full answer of a large pull request is too long to read); false: also body, files and comments"
+          "description": "true, or absent without body_offset: only state, draft, head, base, url, mergeable and the state of the head's checks - no body, files or comments (HOT-52: the full answer of a large pull request is too long to read); false: also body, files and comments, in an answer a session can read (a long body continues with body_offset)"
+        },
+        "body_offset": {
+          "$ref": "#/$defs/body_offset",
+          "description": "asks for the full answer (with brief false or absent; brief true with it is refused): the character of the body to start at, default 0 - the body_next_offset of the previous answer; above 0 the answer continues the body only (no files, comments or patches, mergeable as GitHub first answers it)"
         }
       },
       "required": [
@@ -611,7 +634,7 @@
     },
     "result_github_get_pull_request": {
       "type": "object",
-      "description": "patches at most 1 MiB in total; truncated when patches were left out; mergeable and mergeable_state as GitHub computes them (KOR-48, ADR-084 section 2): null while GitHub still computes it after the device read again after 1 s and 2 s, false = conflict with the base; absent in results of older runners",
+      "description": "patches at most 1 MiB in total; truncated when patches were left out; the result stays within 48 KiB of JSON, what a session reads in one answer: the body is cut first, to a part of at least one character that body_next_offset continues (not truncated), then the newest comments are left out and the last one is cut instead of left out, then the last files and the title (truncated); mergeable and mergeable_state as GitHub computes them (KOR-48, ADR-084 section 2): null while GitHub still computes it after the device read again after 1 s and 2 s, false = conflict with the base; absent in results of older runners",
       "properties": {
         "number": {
           "$ref": "#/$defs/number"
@@ -766,9 +789,15 @@
         "truncated": {
           "type": "boolean"
         },
+        "body_offset": {
+          "$ref": "#/$defs/body_offset"
+        },
+        "body_next_offset": {
+          "$ref": "#/$defs/body_next_offset"
+        },
         "brief": {
           "const": true,
-          "description": "the brief answer (brief true or absent) - body null, files and comments empty, truncated only for a cut title; checks set unless GitHub refused reading them"
+          "description": "the brief answer (brief true, or absent without body_offset) - body null, files and comments empty, truncated only for a cut title; checks set unless GitHub refused reading them"
         },
         "checks": {
           "type": "object",
@@ -2180,14 +2209,22 @@
         "comments_page": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 1000,
-          "description": "default 1"
+          "maximum": 100000,
+          "description": "default 1; at most 100000 comments deep: comments_page times comments_per_page is at most 100000 (1000 pages of 100, or the comment number itself for a page of one)"
         },
         "comments_per_page": {
           "type": "integer",
           "minimum": 1,
           "maximum": 100,
           "description": "default 100"
+        },
+        "body_offset": {
+          "$ref": "#/$defs/body_offset",
+          "description": "the character of the body to start at, default 0 - the body_next_offset of the previous answer; above 0 the answer continues the body only and reads no comments"
+        },
+        "comment_offset": {
+          "$ref": "#/$defs/body_offset",
+          "description": "only with comments_per_page 1: the character of the page's one comment to start at, default 0 - the comment_next_offset of the previous answer; not above 0 together with a body_offset above 0"
         },
         "github_identity": {
           "$ref": "../common.json#/$defs/uuid",
@@ -2533,7 +2570,7 @@
     },
     "result_github_get_issue": {
       "type": "object",
-      "description": "an issue with one page of its comments (oldest first); the result stays within 200 KiB of JSON (newest comments of the page, then the body are cut first, truncated)",
+      "description": "an issue with one page of its comments (oldest first); the result stays within 48 KiB of JSON, what a session reads in one answer: the body is cut first, to a part that body_next_offset continues (not truncated), then the newest comments of the page are left out (truncated, note) and the last one is cut instead of left out (truncated; on a page of several with note as well; on a page of one comment it starts at comment_offset and goes on with comment_next_offset, not truncated)",
       "properties": {
         "number": {
           "$ref": "#/$defs/number"
@@ -2659,16 +2696,35 @@
             {
               "type": "integer",
               "minimum": 2,
-              "maximum": 1000
+              "maximum": 100000
             },
             {
               "type": "null"
             }
           ],
-          "description": "the page to ask for next, null on the last page"
+          "description": "the page to ask for next, null on the last page and beyond 100000 comments deep"
         },
         "truncated": {
           "type": "boolean"
+        },
+        "body_offset": {
+          "$ref": "#/$defs/body_offset"
+        },
+        "body_next_offset": {
+          "$ref": "#/$defs/body_next_offset"
+        },
+        "comment_offset": {
+          "$ref": "#/$defs/body_offset",
+          "description": "a page of one comment (comments_per_page 1): the character its text starts at"
+        },
+        "comment_next_offset": {
+          "$ref": "#/$defs/body_next_offset",
+          "description": "a page of one comment: the comment_offset that continues its text (not truncated), null at its end"
+        },
+        "note": {
+          "type": "string",
+          "description": "why comments of the page were cut or left out, and how to read them",
+          "maxLength": 512
         }
       },
       "required": [
@@ -7204,9 +7260,15 @@
         "truncated": {
           "type": "boolean"
         },
+        "body_offset": {
+          "$ref": "#/$defs/body_offset"
+        },
+        "body_next_offset": {
+          "$ref": "#/$defs/body_next_offset"
+        },
         "brief": {
           "const": true,
-          "description": "the brief answer (brief true or absent) - body null, files and comments empty, truncated only for a cut title; checks set unless GitHub refused reading them"
+          "description": "the brief answer (brief true, or absent without body_offset) - body null, files and comments empty, truncated only for a cut title; checks set unless GitHub refused reading them"
         },
         "checks": {
           "type": "object",

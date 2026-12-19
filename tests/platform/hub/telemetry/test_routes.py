@@ -217,7 +217,7 @@ def test_reports_at_once_with_every_slot_taken_lose_nothing(hub: HubHarness, unl
 
 def beside_an_open_report(hub: HubHarness) -> None:
     """A report of the same view while another report's transaction holds its rows uncommitted: it is answered and
-    counted before that one commits (ADR-1191, M50); one that waited for the rows fails after `HELD_S` instead of
+    counted before that one commits (ADR-1191, V35); one that waited for the rows fails after `HELD_S` instead of
     hanging. Before `20261219013056_ui_health_slot` every report of a view waited there for the commit of the one
     before it."""
     before = homes(hub)

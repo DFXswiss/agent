@@ -1,19 +1,20 @@
 // The model of a task on the tab "Details" (ADR-641 sections 1, 3 and 7; 06-web.md section 5.2b): the model chosen for
 // the task (when none is chosen the default entry of `ModelChoice`, `useDefaultModel`: "Default (settings)" while the hub
-// has `task_handling` off, else "Default" with the line that names what applies) with its reason when no access offers
-// it now. The model the
+// has `task_handling` off, else "Default"; what that default runs on is named in the picker below its default entry,
+// never as a sentence under the card's value) with its reason when no access offers it now. The model the
 // task's main session runs on is shown once, in the head of its conversation (`claude-items`, rule E-61 of ADR-642),
 // not here. Labels come from the hub's list of the organization (`GET /v1/orgs/{org}/models`); a model the list does
-// not name shows Claude Code's name of its ID. Only the task's owner (`task_row.owner_id`), while a writer of the workgroup and the task is open, may
-// "Change" it with the picker of the form "New task" (`ModelChoice`), saved with `PUT /v1/tasks/{task}/model`
-// (the default entry clears it): the list describes the caller's own accesses and default, and the task runs on its
-// owner's accesses (the hub answers anyone else `403 forbidden`). For the same reason only the owner sees why the
-// chosen model is not offered now; everyone else sees the model read-only. The form says that a change applies to the
-// task's next session (a session keeps its model, ADR-791). A list that cannot be read is said with "Reload"; a refused change in the words of the error
+// not name shows Claude Code's name of its ID. Only the task's owner (`task_row.owner_id`), while a writer of the workgroup and the task is open, chooses
+// it in the design's select "Model" (the picker of the form "New task", `ModelChoice`), saved at once with
+// `PUT /v1/tasks/{task}/model` (the default entry clears it): the list describes the caller's own accesses and default,
+// and the task runs on its owner's accesses (the hub answers anyone else `403 forbidden`). For the same reason only the
+// owner sees why the chosen model is not offered now; everyone else sees the model read-only, as its label and value.
+// A change applies to the task's next session (a session keeps its model, ADR-791); the card says it behind the (i)
+// beside the select, not as a sentence under it. A list that cannot be read is said with "Reload"; a refused change in the words of the error
 // catalog. While the hub has `multi_agent` on, the picker offers only the models of the task's pinned provider family
 // (ADR-1027: the model changes only inside the family; the hub refuses anything else), and for a task without a pinned
 // combination - it runs the first program - only the models of the first program's families.
-import { useId, useState } from 'react';
+import { useState } from 'react';
 import { modelName } from '../../../core/chat/claude';
 import { modelLabel, modelState, setTaskModel } from '../../../core/tasks/models';
 import {
@@ -25,6 +26,7 @@ import {
 } from '../../../core/tasks/combination';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { requestErrorCode } from '../../../core/requests/client';
+import { Info, InfoField } from '../../calm/Info';
 import { DEFAULT_MODEL, ModelChoice, useDefaultModel, useModelText, useOrgModels } from '../../composer/ModelChoice';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
@@ -32,13 +34,12 @@ import { useReason } from '../../settings/sections/github/reason';
 import { useAppEnv } from '../../shell/context';
 import '../../../core/i18n/lazy/model';
 
-const BUTTON = 'min-h-11 rounded border border-gray-300 px-3 text-sm';
+import { BUTTON, FACT_LABEL, FACT_VALUE } from '../../screens/task/look';
 
 export function TaskModel({ row, writer }: { readonly row: TaskRow; readonly writer: boolean }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const reason = useReason();
-  const heading = useId();
   const models = useOrgModels(row.org_id);
   const list = models.status === 'ready' ? models.list : null;
   // with `multi_agent` on, the model changes only inside the task's pinned provider family (ADR-1027 section 4)
@@ -64,71 +65,67 @@ export function TaskModel({ row, writer }: { readonly row: TaskRow; readonly wri
   // and sees why a model is not offered now (module comment)
   const owner = useStore((state) => state.me.userId, app.store) === row.owner_id;
   const name = (id: string) => modelLabel(list, id) ?? modelName(id);
-  const known = owner ? list?.models.find((item) => item.modelId === chosen) : undefined;
+  // why the owner's chosen model is not offered now, where the owner reads it without the select (a closed task); the
+  // select says it itself
+  const known = owner && !writer ? list?.models.find((item) => item.modelId === chosen) : undefined;
   const why = known === undefined ? null : text.reason(modelState(known));
-  const [editing, setEditing] = useState(false);
-  const [value, setValue] = useState(DEFAULT_MODEL);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
-  const save = async () => {
+  // the owner chooses in place: the choice is saved at once and applies to the task's next session
+  const save = async (value: string) => {
     setBusy(true);
     setFailed(null);
     try {
       await setTaskModel(app.tasks, row.task_id, value === DEFAULT_MODEL ? null : value);
-      setEditing(false);
     } catch (error) {
       setFailed(requestErrorCode(error));
     } finally {
       setBusy(false);
     }
   };
+  const choosing = writer && owner;
   return (
-    <section
-      className="flex min-w-0 flex-col gap-3 rounded border border-gray-200 p-3"
-      aria-labelledby={heading}
-      data-testid="task.model"
-    >
-      <h2 id={heading} className="font-semibold">
-        {t('model.task.heading')}
-      </h2>
-      <dl className="grid grid-cols-1 gap-2 text-sm">
-        <div className="flex min-w-0 flex-col">
-          <dt className="text-xs text-gray-600">{t('model.task.chosen')}</dt>
-          <dd className="break-words" data-testid="task.model.chosen" data-model={chosen ?? ''}>
-            {chosen === null ? fallback.label : name(chosen)}
-            {why !== null && (
-              <span className="text-gray-600" data-testid="task.model.chosen.reason">
-                {` – ${why}`}
-              </span>
-            )}
-          </dd>
-          {chosen === null && order !== null && (
-            <dd className="text-xs text-gray-600" data-testid="task.model.chosen.order">
-              {order}
-            </dd>
-          )}
-        </div>
-      </dl>
-      {writer && owner && !editing && (
-        <button
-          type="button"
-          className={`${BUTTON} self-start`}
-          onClick={() => {
-            setValue(chosen ?? DEFAULT_MODEL);
-            setFailed(null);
-            setEditing(true);
-          }}
-          data-testid="task.model.change"
+    <section className="flex min-w-0 flex-col gap-2" aria-label={t('model.task.heading')} data-testid="task.model">
+      {choosing && offered !== null ? (
+        // the design's select "Model" (the prototype's `task-model`), its label the select's own; beside it the (i)
+        // that says when a change applies
+        <InfoField
+          info={
+            <Info topic={t('model.task.heading')} testId="task.model.info">
+              {t('model.task.next-turn')}
+            </Info>
+          }
         >
-          {t('model.task.change')}
-        </button>
+          <ModelChoice
+            list={offered}
+            value={chosen ?? DEFAULT_MODEL}
+            onChange={(value) => void save(value)}
+            disabled={busy}
+            defaultOrder={order}
+            testId="task.model.select"
+          />
+        </InfoField>
+      ) : (
+        <dl className="grid min-w-0 grid-cols-1">
+          <div className="flex min-w-0 flex-col gap-2">
+            <dt className={FACT_LABEL}>{t('model.task.heading')}</dt>
+            <dd className={FACT_VALUE} data-testid="task.model.chosen" data-model={chosen ?? ''}>
+              {chosen === null ? fallback.label : name(chosen)}
+              {why !== null && (
+                <span className="text-gray-600" data-testid="task.model.chosen.reason">
+                  {` – ${why}`}
+                </span>
+              )}
+            </dd>
+          </div>
+        </dl>
       )}
-      {editing && models.status === 'loading' && (
+      {choosing && models.status === 'loading' && (
         <p className="text-sm text-gray-600" data-testid="task.model.loading">
           {t('model.task.loading')}
         </p>
       )}
-      {editing && models.status === 'error' && (
+      {choosing && models.status === 'error' && (
         <div className="flex flex-col items-start gap-1">
           <p className="text-sm" role="alert" data-testid="task.model.load-failed" data-code={models.code}>
             {t('model.task.load-failed', { reason: reason(models.code) })}
@@ -136,41 +133,6 @@ export function TaskModel({ row, writer }: { readonly row: TaskRow; readonly wri
           <button type="button" className={BUTTON} onClick={models.reload} data-testid="task.model.reload">
             {t('model.task.reload')}
           </button>
-        </div>
-      )}
-      {editing && offered !== null && (
-        <div className="flex flex-col gap-2">
-          <ModelChoice
-            list={offered}
-            value={value}
-            onChange={setValue}
-            disabled={busy}
-            defaultOrder={order}
-            testId="task.model.select"
-          />
-          <p className="text-xs text-gray-600" data-testid="task.model.next-turn">
-            {t('model.task.next-turn')}
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              className="min-h-11 rounded bg-blue-700 px-3 text-white"
-              disabled={busy}
-              onClick={() => void save()}
-              data-testid="task.model.save"
-            >
-              {t('model.task.save')}
-            </button>
-            <button
-              type="button"
-              className={BUTTON}
-              disabled={busy}
-              onClick={() => setEditing(false)}
-              data-testid="task.model.cancel"
-            >
-              {t('model.task.cancel')}
-            </button>
-          </div>
         </div>
       )}
       {failed !== null && (

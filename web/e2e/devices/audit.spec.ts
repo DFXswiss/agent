@@ -32,14 +32,16 @@ test('the task tab shows the task rows and links the referenced events @R-7.6', 
   // the audit's task names carry the handle before the title (work management on in the suite's hub; 06-web.md
   // section 12.3a)
   await expect(rows.getByTestId('audit.row.task').first()).toHaveText('#1 Audit this task');
-  // a session event of the task links to the session detail
-  const sessionEvent = page.locator(`[data-testid="audit.row.event"][href="/o/${user.org}/s/${main.session_id}"]`);
-  await expect(sessionEvent.first()).toBeVisible();
+  // a session event of the task links to the session detail (in the row's dialog of its details)
+  const sessionRow = rows.filter({ has: page.getByTestId('audit.row.detail.open') }).first();
+  await sessionRow.getByTestId('audit.row.detail.open').click();
+  await expect(page.getByTestId('audit.row.event')).toBeVisible();
+  await page.getByTestId('audit.row.dialog.dismiss').click();
   // filters keep the tab
-  await page.getByTestId('audit.filter.action').fill('event');
-  await page.getByTestId('audit.filter.apply').click();
+  await page.getByTestId('audit.filter.action').selectOption('event');
   await expect(page).toHaveURL(/\?action=event&tab=audit$/);
   await expect(rows.first()).toHaveAttribute('data-action', 'event.append');
-  await rows.first().getByTestId('audit.row.event').click();
+  await rows.first().getByTestId('audit.row.detail.open').click();
+  await page.getByTestId('audit.row.event').click();
   await expect(page).toHaveURL(new RegExp(`/o/${user.org}/(t/${task}|s/${main.session_id})$`));
 });

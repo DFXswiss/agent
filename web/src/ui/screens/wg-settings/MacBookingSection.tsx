@@ -9,7 +9,6 @@
 // `wg mac-booking` reads and changes the same booking.
 import { useEffect, useId, useState } from 'react';
 import { formatUsd } from '../../../core/billing/billing';
-import { formatEventTime, localTimeZone } from '../../../core/i18n';
 import { requestErrorCode } from '../../../core/requests/client';
 import {
   type MacAgent,
@@ -23,14 +22,17 @@ import {
 } from '../../../core/wg-settings/macBooking';
 import { ActionGroup } from '../../calm/ActionGroup';
 import { NameWithId } from '../../calm/NameWithId';
+import { TimeLabel } from '../../calm/TimeLabel';
+import { TimeSentence } from '../../calm/TimeSentence';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
-import { ActionDialog } from '../members/ActionDialog';
+import { ActionDialog, BUTTON as KIT_BUTTON } from '../members/ActionDialog';
 import '../../../core/i18n/lazy/wg-settings';
+import { CARD_FORM, CARD_SECTION, CARD_TITLE, FORM_FIELD } from '../../calm/Card';
+import { Info, InfoRow } from '../../calm/Info';
 
-const BUTTON = 'min-h-11 self-start rounded border border-gray-400 px-4';
-const FIELD = 'min-h-11 rounded border border-gray-400 px-3';
+const BUTTON = `${KIT_BUTTON} self-start`;
 const REFUSALS: readonly string[] = ['exists', 'no_mac', 'other_device', 'booking_pending', 'minimum_not_passed'];
 
 interface SectionProps {
@@ -106,8 +108,19 @@ function Section({ wg, writer }: SectionProps) {
     }
   };
 
-  const time = (value: string) =>
-    formatEventTime(Date.parse(value), { locale, timeZone: localTimeZone(), now: app.tasks.now() });
+  // the kit's relative time, the exact one on demand (`TimeLabel`); in a sentence of the catalog `TimeSentence`
+  const time = (value: string, testId: string) => (
+    <TimeLabel at={Date.parse(value)} now={app.tasks.now()} testId={testId} />
+  );
+  const timeIn = (value: string, testId: string, text: (at: string) => string, exact = false) => (
+    <TimeSentence
+      text={text}
+      at={Date.parse(value)}
+      now={app.tasks.now()}
+      testId={testId}
+      {...(exact && { variant: 'exact' as const })}
+    />
+  );
   const usd = (micro: number | null) => (micro === null ? t('wg-settings.mac.no-price') : formatUsd(micro, locale));
   const message = (code: string) => (code.startsWith('mac.') ? t(`wg-settings.${code}`) : error(code).title);
 
@@ -126,11 +139,18 @@ function Section({ wg, writer }: SectionProps) {
     view !== null && Number.isInteger(wanted) && wanted >= view.hours.minimum && wanted <= view.hours.maximum;
 
   return (
-    <section className="flex flex-col gap-2" data-testid="wg-settings.mac" aria-labelledby={`${id}-title`}>
-      <h2 id={`${id}-title`} className="font-medium">
-        {t('wg-settings.mac.title')}
-      </h2>
-      <p className="text-sm text-gray-700">{t('wg-settings.mac.intro')}</p>
+    <section className={CARD_SECTION} data-testid="wg-settings.mac" aria-labelledby={`${id}-title`}>
+      <InfoRow
+        info={
+          <Info topic={t('wg-settings.mac.title')} testId="wg-settings.mac.info">
+            {t('wg-settings.mac.intro')}
+          </Info>
+        }
+      >
+        <h2 id={`${id}-title`} className={CARD_TITLE}>
+          {t('wg-settings.mac.title')}
+        </h2>
+      </InfoRow>
       {failed !== null && (
         <p role="alert" className="text-sm text-red-800" data-testid="wg-settings.mac.failed">
           {message(failed)}
@@ -153,7 +173,7 @@ function Section({ wg, writer }: SectionProps) {
           )}
           {writer && takers.length > 0 && (
             <form
-              className="flex flex-col gap-2"
+              className={CARD_FORM}
               onSubmit={(event) => {
                 event.preventDefault();
                 if (bookAgent !== '' && hoursValid) void act(() => bookMac(app.tasks, wg, bookAgent, wanted));
@@ -164,7 +184,7 @@ function Section({ wg, writer }: SectionProps) {
               </label>
               <select
                 id={`${id}-agent`}
-                className={FIELD}
+                className={FORM_FIELD}
                 value={bookAgent}
                 disabled={busy}
                 onChange={(event) => setAgent(event.target.value)}
@@ -183,7 +203,7 @@ function Section({ wg, writer }: SectionProps) {
                 id={`${id}-hours`}
                 type="number"
                 inputMode="numeric"
-                className={FIELD}
+                className={FORM_FIELD}
                 min={view.hours.minimum}
                 max={view.hours.maximum}
                 step={1}
@@ -224,16 +244,17 @@ function Section({ wg, writer }: SectionProps) {
               )}
             </dd>
             <dt>{t('wg-settings.mac.booked')}</dt>
-            <dd data-testid="wg-settings.mac.booked">{time(booking.startedAt ?? booking.createdAt)}</dd>
+            <dd data-testid="wg-settings.mac.booked">
+              {time(booking.startedAt ?? booking.createdAt, 'wg-settings.mac.booked.time')}
+            </dd>
             <dt>{t('wg-settings.mac.minimum-until')}</dt>
             <dd data-testid="wg-settings.mac.minimum-until">
-              {t('wg-settings.mac.minimum-until.value', {
-                time: time(booking.minimumUntil),
-                hours: booking.minimumHours,
-              })}
+              {timeIn(booking.minimumUntil, 'wg-settings.mac.minimum-until.time', (at) =>
+                t('wg-settings.mac.minimum-until.value', { time: at, hours: booking.minimumHours }),
+              )}
             </dd>
             <dt>{t('wg-settings.mac.ends')}</dt>
-            <dd data-testid="wg-settings.mac.ends">{time(booking.endsAt)}</dd>
+            <dd data-testid="wg-settings.mac.ends">{time(booking.endsAt, 'wg-settings.mac.ends.time')}</dd>
             <dt>{t('wg-settings.mac.minimum-charge')}</dt>
             <dd data-testid="wg-settings.mac.minimum-charge">
               {booking.minimumCharged || booking.state === 'pending'
@@ -250,7 +271,7 @@ function Section({ wg, writer }: SectionProps) {
               </label>
               <select
                 id={`${id}-holder`}
-                className={FIELD}
+                className={FORM_FIELD}
                 value={moveAgent}
                 disabled={busy}
                 onChange={(event) => setHolder(event.target.value)}
@@ -290,7 +311,12 @@ function Section({ wg, writer }: SectionProps) {
               />
               {!view.canEnd && (
                 <p className="text-sm text-gray-700" data-testid="wg-settings.mac.end.hint">
-                  {t('wg-settings.mac.end.hint', { time: time(booking.minimumUntil) })}
+                  {timeIn(
+                    booking.minimumUntil,
+                    'wg-settings.mac.end.hint.time',
+                    (at) => t('wg-settings.mac.end.hint', { time: at }),
+                    true,
+                  )}
                 </p>
               )}
               {ending && (
@@ -307,7 +333,12 @@ function Section({ wg, writer }: SectionProps) {
                   onClose={() => setEnding(false)}
                 >
                   <p data-testid="wg-settings.mac.end.text">
-                    {t('wg-settings.mac.end.confirm', { time: time(booking.endsAt) })}
+                    {timeIn(
+                      booking.endsAt,
+                      'wg-settings.mac.end.text.time',
+                      (at) => t('wg-settings.mac.end.confirm', { time: at }),
+                      true,
+                    )}
                   </p>
                 </ActionDialog>
               )}

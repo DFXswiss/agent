@@ -188,7 +188,7 @@ function FirstFailed({ code, retry }: { readonly code: string; readonly retry: (
       </span>
       <button
         type="button"
-        className="min-h-11 rounded border border-theme-border px-3 text-theme-text"
+        className="min-h-11 rounded border border-theme-border px-4 text-theme-text"
         onClick={(event) => {
           // the button goes while the page is read again: the focus waits on the page's search field, never the body
           event.currentTarget.closest('main')!.querySelector<HTMLElement>('input[type="search"]')!.focus();

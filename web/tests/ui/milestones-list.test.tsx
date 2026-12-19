@@ -44,10 +44,42 @@ describe('the overview', () => {
     expect(screen.getByTestId('milestones.overview.figure.at_risk')).toHaveTextContent('1');
     expect(screen.getByTestId('milestones.overview.figure.overdue')).toHaveTextContent('3');
     // six open ones fit, and none ended: no way on
-    expect(screen.queryByTestId('milestones.overview.show-all')).toBeNull();
-    expect(screen.queryByTestId('milestones.overview.remainder')).toBeNull();
-    // an admin creates milestones of the organization
+    expect(screen.queryByTestId('milestones.open.show-all')).toBeNull();
+    expect(screen.queryByTestId('milestones.open.remainder')).toBeNull();
+    // an admin creates milestones of the organization; "Every milestone" is the head's quiet tool
     expect(screen.getByTestId('milestones.create')).toHaveAttribute('href', `/o/${t.org}/milestones/new`);
+    expect(screen.getByTestId('milestones.every')).toHaveAttribute('href', `/o/${t.org}/milestones/all`);
+    // the counts as ring tiles in one card, the open ones in a card of their own
+    expect(within(screen.getByTestId('milestones.tiles')).getByTestId('milestones.overview.figures')).toBeVisible();
+    expect(screen.getByTestId('milestones.overview.figure.at_risk').querySelector('[data-ring]')).not.toBeNull();
+    expect(within(screen.getByTestId('milestones.open')).getAllByTestId('milestones.row')).toHaveLength(2);
+    // no number of the rows beside the list's title: the tiles and "Show all" carry the hub's counts (rule E-58)
+    expect(screen.queryByTestId('milestones.open.count')).toBeNull();
+    // the filter card: the search narrows the rows shown, the order by title is the page's, "Reset" only while set
+    expect(screen.queryByTestId('milestones.filter.reset')).toBeNull();
+    fireEvent.change(screen.getByTestId('milestones.filter.search'), { target: { value: 'nothing like it' } });
+    await waitFor(() => expect(screen.queryAllByTestId('milestones.row')).toHaveLength(0));
+    fireEvent.click(screen.getByTestId('milestones.filter.reset'));
+    await waitFor(() => expect(screen.getAllByTestId('milestones.row')).toHaveLength(2));
+    // the workgroup is the hub's filter
+    expect(screen.getByTestId('milestones.filter.wg')).toHaveValue('');
+    // a tile shows only the milestones of its state, as the filter card's state; a second click or "Clear" shows all
+    const atRisk = screen.getByTestId('milestones.overview.figure.at_risk');
+    expect(atRisk).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(atRisk);
+    expect(atRisk).toHaveAttribute('aria-pressed', 'true');
+    await waitFor(() =>
+      expect(screen.getAllByTestId('milestones.row').map((node) => node.dataset.milestone)).toEqual([M2]),
+    );
+    expect(screen.getByTestId('milestones.filter.reset')).toBeVisible();
+    fireEvent.click(atRisk);
+    await waitFor(() => expect(screen.getAllByTestId('milestones.row')).toHaveLength(2));
+    fireEvent.click(screen.getByTestId('milestones.overview.figure.overdue'));
+    // none of the rows held is overdue: the sentence of a filtered list
+    expect(await screen.findByTestId('milestones.empty')).toHaveTextContent('No entry matches this selection.');
+    fireEvent.click(screen.getByTestId('milestones.tiles.clear'));
+    await waitFor(() => expect(screen.getAllByTestId('milestones.row')).toHaveLength(2));
+    expect(screen.queryByTestId('milestones.tiles.clear')).toBeNull();
   });
 
   it('names the hub\'s number of the open list in "Show all {n}" and of the ended ones on their line', async () => {
@@ -58,10 +90,10 @@ describe('the overview', () => {
       counts: { open: 9, at_risk: 2, overdue: 1, live: 12, ended: 4, all: 16 },
     }));
     open(t, `/o/${t.org}/milestones`);
-    const all = await screen.findByTestId('milestones.overview.show-all');
+    const all = await screen.findByTestId('milestones.open.show-all');
     expect(all).toHaveTextContent('Show all 12');
     expect(all).toHaveAttribute('href', `/o/${t.org}/milestones/all`);
-    const ended = screen.getByTestId('milestones.overview.remainder');
+    const ended = screen.getByTestId('milestones.open.remainder');
     expect(ended).toHaveTextContent('Reached or cancelled: 4');
     expect(ended).toHaveAttribute('href', `/o/${t.org}/milestones/all?state=ended`);
   });

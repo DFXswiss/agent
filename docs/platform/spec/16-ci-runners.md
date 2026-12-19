@@ -2896,7 +2896,23 @@ GitHub Actions stays off (D-2 (e)); the DEV and STG hosts of a product repositor
    The checks and the push are those of `agent_runner.ci.publish` (`check_archive`, `Publisher.state`, `Publisher.retag`, `Publisher.publish`).
    The loop of the build rules at the hub, the credential steps of the central executor on the hub's orders, the build VM and the archives over the archive channel are ADR-538 section 4c points 2 to 5: the loop, the executor's steps and the device's build job are built (#1419, [central-executor.md section 10](../runbooks/central-executor.md#10-image-builds-the-loop-at-the-hub-p4-q3-part-b)).
    Their seams read the records of point 1 (`agent_hub.centralbuilds.seams`, `agent_runner.central.buildseams`): the hub reads the branch heads only of the rules the root signed, and orders a step only of an executor that announces `central.builds` and reported its channel.
-   The CI area's build without a repository is built (#1461); only the archive channel's transport (the executor's TLS front of D-538-6, task #1589 on agent.dfx.swiss) is not built, so no executor announces `central.builds` and no image is built yet.
+   The CI area's build without a repository is built (#1461), and the archive channel's transport of the image builds (D-538-6, #1632, `agent_runner.central.archive`): an executor announces `central.builds` only with `CENTRAL_BUILDS` and its channel provisioned (`ARCHIVE_URL`, `ARCHIVE_LISTEN`, `ARCHIVE_TLS`).
+   So nothing is built before the operator's steps of [central-executor.md](../runbooks/central-executor.md) sections 9 and 10.
+4. **External image rules** (ADR-538 section 4c, amendment of #1632): a rule with `kind` `external` builds a third party's source from a recipe directory (`path`) of the rule's repository, pinned and immutable, for a consumer that pins the image by digest.
+   - The recipe holds `Dockerfile` and `build.conf` (`REPO`, `TAG`, `COMMIT` of 40 hex, `REVISION`, `IMAGE`; read as text, never sourced); the rule names the allowed `sources`, the scan's `fail_on` (default `critical`), its `credentials` and no `tag`.
+     Its `credentials` name the secrets socket of the executor's own device and the names of the registry token, the registry account, the signing key and the build App's key there.
+   - Its credentials come only from that socket (`BUILD_CREDENTIALS_SOCKET`, `agent_runner.central.credsocket`), read once per step into memory, never from a central secret of the hub, the Vault or a GitHub secret.
+     A socket that is unset, missing, of another owner or mode or does not answer, or a value missing, twice or out of form, refuses the step before anything is read, built or written (`credential_socket_unavailable`, `credential_missing`, `credential_socket_invalid`).
+   - The hub needs no record for it: it starts `judge` on an executor that announces `central.builds.socket` (its socket set up and safe), else the build waits with the reason `no_socket_executor`; a branch rule still needs an executor that holds its records.
+   - Before it builds, the executor checks `REPO` against the signed `sources`, `IMAGE` against the rule's image, that `TAG` resolves peeled to `COMMIT` on the source remote, that every image of `FROM`, `COPY --from`, `ADD --from`, `RUN --mount` and the frontend BuildKit v0.29.0 detects is pinned by digest or an earlier stage, and every cargo build `--locked`.
+     A Dockerfile without `FROM`, that is a JSON document, whose `escape` directive is not `\`, or with `ONBUILD` or a heredoc is refused as well; its instructions and flags are read as BuildKit v0.29.0's parser reads them.
+     It fetches the source at `COMMIT` anonymously and checks the checked-out commit (`agent_runner.central.external`).
+   - The build VM runs `agent_runner.ci.build.external_command`: `--file recipe/Dockerfile` on the context `source`, `--platform linux/arm64`, the labels `org.opencontainers.image.source`, `.version` and `.revision` (`REPO`, `TAG`, `COMMIT`), then an SPDX SBOM with `syft` and a scan of it with `grype`, both pinned by version and SHA-256.
+     Put into the OCI archive as blobs named by the index's annotations; the VM gets no credential.
+   - After the archive checks the executor refuses an image whose user is empty, `root` or `0`, whose labels are not those values, without SBOM or scan, or with a finding of `fail_on` or above.
+   - It pushes by digest, signs the digest with the signing key of the socket in the form `cosign verify --key` checks, reads the signature and the digest back and verifies them, and only then writes the revision tag `<TAG>-<sha8>-r<REVISION>`, never `latest` and never again with another digest.
+     It reports the digest and the tag to the hub, which lists them in `published` of `GET /v1/platform/build-rules` and in the audit row `central_build.state`.
+   - A consumer pins exactly that digest and promotes it unchanged to the next environment; nothing is built again per environment.
 
 Tests:
 - `tests/platform/hub/central/test_build_secrets.py`: the two secrets, the operator's command and the executor's refusals;
@@ -2904,3 +2920,8 @@ Tests:
 - `tests/platform/runner/ci/test_build.py`: the command and an older configuration;
 - `test_install_builds.py`: the refusals, the warning and the strip check;
 - `test_publish.py`: archive checks and the push against `agent_doubles.ci.registry`, and the build op in `test_area.py`.
+- `tests/platform/runner/central/test_archive.py`: the archive channel of both ends, its refusals and a real TLS front;
+- `tests/platform/runner/central/test_external.py`, `test_builds_external.py`: the external rules' checks and steps;
+- `tests/platform/runner/ci/test_signing.py`: the signature and the immutable revision tag; `test_signing_registry.py` (live): the same against a local `registry:2`, verified with `cosign`;
+- `tests/platform/runner/central/test_credsocket.py`: the secrets socket against a fake of the secrets repository's `serve.sh`, and every refusal;
+- `tests/platform/hub/central/test_build_rules_external.py`: the format, the store and the operator's commands.

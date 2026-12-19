@@ -26,10 +26,9 @@ test('the admin writes the org board; a member reads it live without controls @R
   await openPage(bob.page, 'whiteboard');
   await expect(bob.page.getByTestId('whiteboard.readonly')).toBeVisible();
   await expect(bob.page.getByTestId('whiteboard.create')).toHaveCount(0);
-  // create (cancel first, then with Markdown and a link)
-  await page.getByTestId('whiteboard.create').click();
-  await page.getByTestId('whiteboard.editor.cancel').click();
-  await page.getByTestId('whiteboard.create').click();
+  // create in the inline "New entry" (no Cancel), with Markdown and a link
+  await expect(page.getByTestId('whiteboard.create')).toHaveText('New entry');
+  await expect(page.getByTestId('whiteboard.editor.cancel')).toHaveCount(0);
   await expect(page.getByTestId('whiteboard.editor.save')).toBeDisabled();
   await page
     .getByTestId('whiteboard.editor.text')
@@ -37,20 +36,25 @@ test('the admin writes the org board; a member reads it live without controls @R
   await page.getByTestId('whiteboard.editor.save').click();
   const adaEntry = item(page, 'Release plan');
   await expect(adaEntry.getByTestId('whiteboard.item.author')).toHaveText('Ada Admin');
-  await expect(adaEntry.getByTestId('whiteboard.item.time')).toHaveText(/^\d{2}:\d{2}:\d{2}\.\d{3}$/);
+  // the time relative to now, the exact time as its title
+  await expect(adaEntry.getByTestId('whiteboard.item.time')).toHaveText(/now/);
+  await expect(adaEntry.getByTestId('whiteboard.item.time')).toHaveAttribute('title', /\d{2}:\d{2}/);
   await expect(adaEntry.locator('strong')).toHaveText('Friday');
   await expect(adaEntry.locator('a')).toHaveAttribute('rel', 'noopener noreferrer nofollow');
   // the member's browser shows it live, without controls
   const bobEntry = item(bob.page, 'Release plan');
   await expect(bobEntry).toBeVisible();
+  await bobEntry.getByTestId('whiteboard.note.more').click();
+  await expect(bobEntry.getByTestId('whiteboard.item.history')).toBeVisible();
   await expect(bobEntry.getByTestId('whiteboard.item.edit')).toHaveCount(0);
   await expect(bobEntry.getByTestId('whiteboard.item.delete')).toHaveCount(0);
-  // edit: the text changes in both browsers and is marked as edited
+  // edit (the note's row menu): the text changes in both browsers and is marked as edited
+  await adaEntry.getByTestId('whiteboard.note.more').click();
   await adaEntry.getByTestId('whiteboard.item.edit').click();
-  await page
+  await adaEntry
     .getByTestId('whiteboard.editor.text')
     .fill('# Release plan\nShip **Monday**\n[Docs](https://example.com/docs)');
-  await page.getByTestId('whiteboard.editor.save').click();
+  await adaEntry.getByTestId('whiteboard.editor.save').click();
   await expect(adaEntry.getByTestId('whiteboard.item.edited')).toHaveText('edited');
   await expect(bobEntry.locator('strong')).toHaveText('Monday');
   // history newest first, the line diff per version on demand, also for the reader
@@ -77,14 +81,18 @@ test('the admin writes the org board; a member reads it live without controls @R
   await bob.page.getByTestId('whiteboard.history.close').click();
   await expect(bob.page.getByTestId('whiteboard.history')).toHaveCount(0);
   // delete: confirmation, then a muted row in both browsers; the history stays
+  await adaEntry.getByTestId('whiteboard.note.more').click();
   await adaEntry.getByTestId('whiteboard.item.delete').click();
   await adaEntry.getByTestId('whiteboard.item.delete.cancel').click();
+  await adaEntry.getByTestId('whiteboard.note.more').click();
   await adaEntry.getByTestId('whiteboard.item.delete').click();
   await adaEntry.getByTestId('whiteboard.item.delete.confirm').click();
   const deleted = page.locator('[data-testid="whiteboard.item"][data-type="entry"]');
   await expect(deleted.getByTestId('whiteboard.item.deleted')).toBeVisible();
   await expect(deleted.getByTestId('whiteboard.item.edit')).toHaveCount(0);
   await expect(bob.page.getByTestId('whiteboard.item.deleted')).toBeVisible();
+  await deleted.getByTestId('whiteboard.note.more').click();
+  await expect(deleted.getByTestId('whiteboard.item.edit')).toHaveCount(0);
   await deleted.getByTestId('whiteboard.item.history').click();
   await expect(page.getByTestId('whiteboard.history.version')).toHaveCount(3);
   await expect(page.getByTestId('whiteboard.history.action')).toHaveText(['Deleted', 'Edited', 'Created']);
@@ -115,7 +123,6 @@ test('workgroup boards follow wg write and read; no project level @R-12.1 @R-12.
   await levels.filter({ hasText: 'Research' }).click();
   await expect(page).toHaveURL(new RegExp(`/o/${org}/w/${research}/whiteboard$`));
   await expect(page.getByTestId('whiteboard.title')).toHaveText('Whiteboard of Research');
-  await page.getByTestId('whiteboard.create').click();
   await page.getByTestId('whiteboard.editor.text').fill('Research notes');
   await page.getByTestId('whiteboard.editor.save').click();
   await expect(item(page, 'Research notes')).toBeVisible();
@@ -126,9 +133,9 @@ test('workgroup boards follow wg write and read; no project level @R-12.1 @R-12.
   await expect(bob.page.getByTestId('whiteboard.item.edit')).toHaveCount(0);
   // ... and writes the default workgroup's board, where Ada sees it live
   await bob.page.getByTestId('whiteboard.level').filter({ hasText: 'Privat Ada Admin' }).click();
-  await bob.page.getByTestId('whiteboard.create').click();
   await bob.page.getByTestId('whiteboard.editor.text').fill('Bob was here');
   await bob.page.getByTestId('whiteboard.editor.save').click();
+  await item(bob.page, 'Bob was here').getByTestId('whiteboard.note.more').click();
   await expect(item(bob.page, 'Bob was here').getByTestId('whiteboard.item.edit')).toBeVisible();
   await page.getByTestId('whiteboard.level').filter({ hasText: 'Privat Ada Admin' }).click();
   await expect(item(page, 'Bob was here').getByTestId('whiteboard.item.author')).toHaveText('Bob Member');
@@ -162,9 +169,9 @@ test.describe('on a phone', () => {
   test('the board and its history work at phone size @R-12.1', async ({ page, baseURL, newContext }) => {
     const { org } = await team(page, newContext, baseURL!);
     await navigateInApp(page, `/o/${org}/whiteboard`);
-    await page.getByTestId('whiteboard.create').click();
     await page.getByTestId('whiteboard.editor.text').fill('Phone entry');
     await page.getByTestId('whiteboard.editor.save').click();
+    await item(page, 'Phone entry').getByTestId('whiteboard.note.more').click();
     await item(page, 'Phone entry').getByTestId('whiteboard.item.history').click();
     await expect(page.getByTestId('whiteboard.history.version')).toHaveCount(1);
     const width = await page.getByTestId('whiteboard.history').evaluate((box) => box.getBoundingClientRect().width);

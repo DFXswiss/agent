@@ -1,7 +1,8 @@
 // The countdown panel of a task's session start (06-web.md section 4.4) – a component for the task page's timeline
 // (WEB-05 embeds it): large digits with a progress ring, "Delayed" with the current step and a live elapsed time,
 // the real reason while the task waits, the status steps with device time and elapsed time, the one-line summary
-// "Ready in x s" once `working` is reached and, after `failed`, the catalog error with "Retry" (the same prompt as a
+// "Ready in x s" once `working` is reached (the design's quiet line of the timeline: the done ring and its words, no
+// tinted box) and, after `failed`, the catalog error with "Retry" (the same prompt as a
 // follow-up). While the task waits, the reason comes with the step the user can take (`Waiting.tsx`, ADR-075). No spinner. Announced through a polite live region every 5 s and on every step change (section 12.3).
 import { useState } from 'react';
 import { announcement, countdown, type CountdownView, digits, settled } from '../../core/tasks/countdown';
@@ -11,6 +12,7 @@ import { useI18n } from '../i18n';
 import { useAppEnv } from '../shell/context';
 import { Digits, Ring, StepRow, stepId, useSeconds } from './parts';
 import { useNow } from './useNow';
+import { StateLabel } from '../calm/StateLabel';
 import { ReasonText, WaitingAction } from './Waiting';
 import '../../core/i18n/lazy/countdown';
 
@@ -131,20 +133,19 @@ export function CountdownPanel({ task, onRetry }: CountdownPanelProps) {
     </p>
   );
   if (view.phase === 'ready') {
+    // the design's quiet line of the timeline: the done ring and its words, no tinted box
     return (
-      <section
-        className="rounded border border-green-200 bg-green-50 px-3 py-2 text-green-900"
-        data-testid="countdown.panel"
-        data-phase="ready"
-      >
-        <p data-testid="countdown.summary">{t('countdown.ready', { seconds: seconds(view.readyInMs!) })}</p>
+      <section className="py-2 pl-8 text-xs text-gray-500" data-testid="countdown.panel" data-phase="ready">
+        <p data-testid="countdown.summary">
+          <StateLabel label={t('countdown.ready', { seconds: seconds(view.readyInMs!) })} ring="done" code="ready" />
+        </p>
         {live}
       </section>
     );
   }
   return (
     <section
-      className="flex flex-col gap-4 rounded border border-gray-200 p-4"
+      className="flex flex-col gap-4 rounded-lg border border-gray-200 p-4"
       aria-label={t('countdown.label')}
       data-testid="countdown.panel"
       data-phase={view.phase}

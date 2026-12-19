@@ -22,9 +22,9 @@ export interface AgentNoticeProps {
 export function AgentNotice({ pairing, code, disabled }: AgentNoticeProps) {
   const { t } = useI18n();
   return (
-    <section className="flex flex-col gap-2 rounded border border-gray-300 p-3" data-testid="invite.agent">
+    <section className="flex flex-col gap-2 rounded-lg border border-gray-300 p-4" data-testid="invite.agent">
       <h3 className="font-semibold">{t('invite.agent.title')}</h3>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
         <dt className="text-gray-700">{t('connect.agent')}</dt>
         <dd className="break-words font-medium" data-testid="invite.agent.name">
           {pairing.name}
@@ -41,7 +41,11 @@ export function AgentNotice({ pairing, code, disabled }: AgentNoticeProps) {
       {pairing.mode === 'remote' ? (
         <RemoteWarning host={pairing.host} testId="invite.agent.remote-warning" />
       ) : (
-        <p role="note" className="rounded border border-amber-600 bg-amber-50 p-3" data-testid="invite.agent.warning">
+        <p
+          role="note"
+          className="rounded-lg border border-amber-600 bg-amber-50 p-4"
+          data-testid="invite.agent.warning"
+        >
           {t('connect.warning')}
         </p>
       )}

@@ -52,7 +52,7 @@ export function ModelAccessCard({
     );
   return (
     <div
-      className="rounded border border-amber-300 bg-amber-50 p-3 text-sm"
+      className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm"
       role="status"
       data-testid="chat.model-access"
     >

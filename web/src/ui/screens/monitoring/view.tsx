@@ -209,7 +209,7 @@ export function OverviewNotes({ view }: { readonly view: MonitoringData }) {
     <>
       <OverviewError view={view} />
       {overview?.truncated === true && (
-        <p className="rounded bg-gray-100 p-3 text-gray-800" data-testid="monitoring.truncated">
+        <p className="rounded bg-gray-100 p-4 text-gray-800" data-testid="monitoring.truncated">
           {t('monitoring.truncated', {
             shown: formatNumber(overview.sessions.length, locale),
             total: formatNumber(overview.sessions_total ?? overview.sessions.length, locale),
@@ -217,7 +217,7 @@ export function OverviewNotes({ view }: { readonly view: MonitoringData }) {
         </p>
       )}
       {overview?.devices_truncated === true && (
-        <p className="rounded bg-gray-100 p-3 text-gray-800" data-testid="monitoring.devices-truncated">
+        <p className="rounded bg-gray-100 p-4 text-gray-800" data-testid="monitoring.devices-truncated">
           {t('monitoring.devicesTruncated', { shown: formatNumber(overview.devices.length, locale) })}
         </p>
       )}
@@ -255,7 +255,7 @@ export function TreeList(props: { readonly view: MonitoringView; readonly testId
           status: 'monitoring.tree.status',
         }}
         labels={{ older: 'monitoring.tree.more', newer: 'monitoring.tree.above', newest: 'monitoring.tree.top' }}
-        className="flex flex-col gap-3"
+        className="flex flex-col gap-4"
         rowAttributes={treeRowAttributes}
         rowHeight="lg"
         empty={props.empty}

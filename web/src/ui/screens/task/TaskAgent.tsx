@@ -21,7 +21,8 @@ export function TaskAgent({ row, writer }: { readonly row: TaskRow; readonly wri
   }, [app, org, wg, task, missing]);
   return (
     <div className="flex flex-wrap items-center gap-2 text-sm">
-      <AgentName row={row} ids={IDS} className="font-medium" />
+      {/* the task's number is the head's sub-line: not again as the agent's handle */}
+      <AgentName row={row} ids={IDS} className="font-medium" handle={false} />
       {writer && <RenameAgent row={row} prefix="task.agent.rename" />}
     </div>
   );

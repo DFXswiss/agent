@@ -344,6 +344,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 }
             ],
             "reason": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}, {"type": "null"}],
+            # the image an external rule published (ADR-538 section 4c, amendment of #1632): its signed digest and its
+            # immutable revision tag, which a consumer pins
+            "digest": [{"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}],
+            "tag": [{"type": "string", "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$"}],
         },
         "required": ["build_id", "label", "state", "reason"],
     },

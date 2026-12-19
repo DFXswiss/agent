@@ -1,4 +1,4 @@
-// "Add passkey" (06-web.md section 3.6, 04-crypto.md section 5.6) with the unlocked identity in memory: a confirmation
+// "Add passkey" (in the dialog of the tool "Add a passkey" of the card "Passkeys"; 06-web.md section 3.6, 04-crypto.md section 5.6) with the unlocked identity in memory: a confirmation
 // with an existing passkey (`get()` over a `me/recovery/begin` challenge, restricted to the listed passkeys of the
 // account), signed `register/begin {add:true,
 // assertion}`, `create()` on this device or on another one (the platform's hybrid/QR and security-key
@@ -24,7 +24,8 @@ type State =
   /** The new passkey gave no PRF output and was removed again (`removed`: false if the hub refused). */
   | { readonly step: 'prf_required'; readonly removed: boolean };
 
-const BUTTON = 'min-h-11 rounded border border-gray-400 px-4 disabled:opacity-60';
+const BUTTON =
+  'min-h-11 rounded-lg border border-gray-300 bg-white px-4 text-sm font-medium text-gray-900 hover:bg-gray-50 disabled:opacity-60';
 
 export function AddPasskey() {
   const { app, credentials, origin } = useAppEnv();
@@ -83,8 +84,7 @@ export function AddPasskey() {
   };
 
   return (
-    <div className="flex flex-col gap-3" data-testid="passkeys.add" data-step={state.step}>
-      <h3 className="text-lg font-semibold">{t('passkeys.add.title')}</h3>
+    <div className="flex flex-col gap-4" data-testid="passkeys.add" data-step={state.step}>
       {state.step === 'prf_required' && (
         <PrfRequired
           context="add"
@@ -94,8 +94,7 @@ export function AddPasskey() {
       )}
       {state.step === 'idle' && (
         <>
-          <p>{t('passkeys.add.explain')}</p>
-          <div className="flex flex-wrap gap-3">
+          <div className="flex flex-wrap gap-4">
             <button
               type="button"
               className={BUTTON}
@@ -119,10 +118,10 @@ export function AddPasskey() {
       )}
       {state.step === 'confirm' && (
         <>
-          <p>{t('passkeys.add.confirm.explain')}</p>
+          <p className="text-sm text-gray-700">{t('passkeys.add.confirm.explain')}</p>
           <button
             type="button"
-            className="min-h-11 self-start rounded bg-blue-700 px-4 text-white disabled:opacity-60"
+            className="min-h-11 self-start rounded-lg bg-blue-700 px-4 text-sm font-medium text-white disabled:opacity-60"
             onClick={() => void confirm(state)}
             disabled={state.busy}
             data-testid="passkeys.add.confirm"
@@ -132,7 +131,7 @@ export function AddPasskey() {
         </>
       )}
       {state.step !== 'prf_required' && state.notice !== null && (
-        <p role="status" data-testid="passkeys.add.notice">
+        <p role="status" className="text-sm text-gray-700" data-testid="passkeys.add.notice">
           {state.notice}
         </p>
       )}

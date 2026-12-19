@@ -102,7 +102,7 @@ export function Failure({ code, testId }: { readonly code: string; readonly test
   return (
     <div
       role="alert"
-      className="flex min-w-0 flex-wrap items-center gap-x-3 text-red-800"
+      className="flex min-w-0 flex-wrap items-center gap-x-4 text-red-800"
       data-testid={testId}
       data-code={code}
     >

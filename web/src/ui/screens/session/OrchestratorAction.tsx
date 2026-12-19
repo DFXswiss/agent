@@ -1,4 +1,4 @@
-// "Make this session an orchestrator" on the session page (11-agent-access.md section 11, ADR-082 sections 6 and 9.6,
+// "Make this session an orchestrator" on the session page, the entry of the row menu of its head (the DFX Work design) (11-agent-access.md section 11, ADR-082 sections 6 and 9.6,
 // ADR-432: next to the owner's other orchestrators): offered only to the task owner, only for a running main session
 // (the hub's `running` of the session row, an older hub's row without it counts as not running;
 // contracts/changes/TASK-SESSION-FACTS.md), and only when the hub says the session may become one
@@ -15,15 +15,14 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import OrchestratorDialog from './OrchestratorDialog';
+import { RowMenu } from '../../calm/RowMenu';
 import '../../../core/i18n/lazy/analysis';
-
-const BUTTON = 'min-h-11 self-start rounded border border-gray-900 px-4';
 
 /** Why a session of an analysis task cannot become an orchestrator (ADR-097 section 2). */
 function AnalysisReason() {
   const { t } = useI18n();
   return (
-    <p className="text-sm text-gray-700" data-testid="orchestrator.analysis">
+    <p className="text-xs text-gray-500" data-testid="orchestrator.analysis">
       {t('analysis.orchestrator')}
     </p>
   );
@@ -56,16 +55,26 @@ export function OrchestratorAction({ entry, depth }: { readonly entry: SessionEn
   if (!view.available) return null;
   if (view.pairing?.state === 'active') {
     return (
-      <p className="text-sm font-semibold" data-testid="orchestrator.current">
+      <p className="text-xs text-gray-500" data-testid="orchestrator.current">
         {t('session.orchestrator.current')}
       </p>
     );
   }
   return (
     <>
-      <button type="button" className={BUTTON} onClick={() => setOpen(true)} data-testid="orchestrator.make">
-        {t('session.orchestrator.make')}
-      </button>
+      {/* the design's row menu of the head (the prototype's session menu) */}
+      <RowMenu
+        name={t('session.menu')}
+        items={[
+          {
+            id: 'orchestrator',
+            label: t('session.orchestrator.make'),
+            onSelect: () => setOpen(true),
+            testId: 'orchestrator.make',
+          },
+        ]}
+        testId="session.menu"
+      />
       {open && <OrchestratorDialog entry={entry} onClose={() => setOpen(false)} />}
     </>
   );

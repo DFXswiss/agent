@@ -24,6 +24,7 @@ from agent_hub.sessions.effects import Effects
 from agent_hub.stream import presence
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.events.support import Json
+from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import (
     DEEPSEEK,
@@ -197,7 +198,7 @@ def test_simultaneous_starts_on_two_devices_both_get_the_highest_figure_through_
     threads[0].start()
     assert decided.wait(30)
     threads[1].start()
-    threads[1].join(0.5)
+    until_waiting(hub.pool, what="the second start")  # not a fixed sleep (`lock_waits`)
     assert threads[1].is_alive()  # the second start waits for the first one's placement
     assert keys.rows("SELECT count(*) FROM hub.session_access") == [(0,)]
     go.set()

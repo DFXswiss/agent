@@ -490,7 +490,8 @@ describe('the agent on the task page', () => {
     const { router } = mount(
       t,
       [{ path: '/o/:org/t/:task', element: <TaskScreen /> }],
-      `/o/${t.org}/t/${TASK}?tab=${options.tab ?? 'chat'}`,
+      // the agent is the card "Agent" of the tab "Details" (the DFX Work design)
+      `/o/${t.org}/t/${TASK}?tab=${options.tab ?? 'details'}`,
       options.locale ?? 'en',
     );
     await screen.findByTestId('task.screen');
@@ -845,7 +846,7 @@ describe('the model change of a task inside its pinned family', () => {
     putTasks(t.store, [row]);
     t.client.on(`GET /v1/orgs/${t.org}/models`, () => FAMILY_MODELS);
     mount(t, [{ path: '/', element: <TaskModel row={row} writer /> }], '/');
-    fireEvent.click(await screen.findByTestId('task.model.change'));
+    // the owner's select "Model"
     return screen.findByTestId('task.model.select');
   }
 
