@@ -73,7 +73,7 @@ How the isolation is achieved (the owner's clarification of 2026-12-19):
 
 - Access to a repository is a decision of the organization, never of repository code: the trusted hub grants it from the organization's own GitHub connection or installation and its authorized repository scope, within the workgroup's restrictions and the user's permissions.
 - DEV and STG are isolated by their own organization configuration and identities: no organization of DEV or STG holds a DFX installation, connection or credential, and their test organizations reach only authorized synthetic fixtures.
-- No hardcoded list of DFX repositories, no tenant or organization name and no host or environment test in code is an authorization decision; lists of core repositories such as `core_repos.json` grant nothing, the hub's merges admit a repository by the organization's kept and coordinated scope alone, a list that refuses what it does not name is only one of the fail-closed checks below, and the read-only inventory tool above is no gate.
+- No hardcoded list of DFX repositories, no tenant or organization name and no host or environment test in code is an authorization decision; lists of core repositories such as `core_repos.json` grant nothing, a list that refuses what it does not name is only one of the fail-closed checks below, and the read-only inventory tool above is no gate.
 - The owner list `REAL_OWNERS` of `agent_runner.github.approval_policy` (ADR-871, addendum of 2026-12-19) refuses a policy by owner name and environment; it is such a fail-closed check, and whether it stands against this clarification is open for the owner.
 - No other organization is denied as a whole by this rule, and the existing fail-closed checks stay until the isolation is verified.
 
