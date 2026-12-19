@@ -113,7 +113,7 @@ Statements that still assume a separate merge App, a separate reader App or a se
 - the hub's read-only reader App of ADR-1137;
 - the image builds' own App of ADR-538 section 4c, `central-executor.md`, `spec/04-crypto.md` section 4.15e and `spec/16-ci-runners.md` section 18.8;
 - the reader App in `spec/00-overview.md` and, as the owner's own rule E-83, in `KONZEPT.md` and `spec/01-requirements.md`, which stay with the owner;
-- the approval gate with this App on the central executor of DEV in ADR-871 (section 6, section 8 steps 3 and 5, the addendum of 2026-12-11 on phase 2), superseded by the rule of section "Production only" as far as they use the App or a real repository (ADR-871 carries the note).
+- the approval gate with this App on the central executor of DEV in ADR-871 (section 6, section 8 steps 3 and 5, the addenda of 2026-12-11 on phase 2 and phase 3), superseded by the rule of section "Production only" as far as they use the App or a real repository (ADR-871 carries the note).
   Only an organization whose configuration holds the App's installation gives the gate real repositories; wherever its switch is on without one it works against isolated synthetic fixtures, whose wiring belongs to the single-App work, and this rule switches nothing off.
 
 ADR-1316, ADR-871, ADR-1137, ADR-538, ADR-1660, ADR-1661, `hub-operation.md` section 2.1, `central-executor.md`, `spec/04-crypto.md`, `spec/16-ci-runners.md` and `spec/00-overview.md` carry a dated note of the decision meanwhile.

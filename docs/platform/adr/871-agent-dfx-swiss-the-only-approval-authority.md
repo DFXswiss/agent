@@ -5,8 +5,9 @@ Amended 2026-12-16 by [ADR-538](538-a-runner-is-only-hardware.md) section 4c (pu
 "DFX Agent" stays the App of the gate, the CI results and the company identity, and the reader App of [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) exists beside it as well.
 Amended on 2026-12-19 by the owner's decision that every GitHub function of the Agent runs under "DFX Agent" alone ([hub-only-merge-github-enforcement.md](../runbooks/hub-only-merge-github-enforcement.md)): the hub's merges and pull request writes use it too, and each host that signs for it holds a private key of its own.
 By the owner's rule of the same day only production holds the App or any other real DFX credential; DEV and STG of the platform have no real access to a DFX repository, not even read-only, and test against isolated synthetic fixtures ([hub-only-merge-github-enforcement.md](../runbooks/hub-only-merge-github-enforcement.md#production-only)).
-So the statements below that run the approval gate with this App on the central executor of DEV (section 6, section 8 steps 3 and 5, and the addendum of 2026-12-11 on phase 2) are superseded as far as they use this App or a real repository.
-Only an organization whose configuration holds the App's installation gives the gate real repositories; wherever the gate's switch is on without one, it works against isolated synthetic fixtures, and this rule switches nothing off.
+So the statements below that run the approval gate with this App on the central executor of DEV (section 6, section 8 steps 3 and 5, and the addenda of 2026-12-11 on phase 2 and phase 3) are superseded as far as they use this App or a real repository.
+Only an organization whose configuration holds the App's installation gives the gate real repositories; wherever the gate's switch is on without one, it works against isolated synthetic fixtures, whose wiring belongs to the single-App work.
+Until that wiring exists the gate has nothing to judge there, a gap of that work and not a decision to switch it off, and this rule switches nothing off.
 The key of the company record (section 1) and the CI controller's copy are never copied, and the further Apps named above are retired by the single-App work.
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-62](../KONZEPT.md#e-62), [E-19](../KONZEPT.md#e-19)
