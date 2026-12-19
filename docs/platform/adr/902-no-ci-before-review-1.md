@@ -24,6 +24,7 @@ Amended narrowly by [ADR-1478](1478-coordinator-light-checks-on-push.md) (the ow
   The label `ci` does not lift that gate, and a new commit voids it.
   Then only the light checks start automatically (a draft only with the label `ci`); heavy suites only by hand; a newer commit cancels everything of the older one at once without a runner, apart from the five cases of section 1 point 3 (a conflicted close, a conflicted release pull request, a skip instruction, a push to a branch created before this rule, a push that changes no file);
   a heavy suite a person started by hand on develop, staging or main runs to its end; the deploy workflows keep their serialization.
+  On feature branches `ci-cancel.yml` cancels older checks immediately, while a push to `develop` replaces only the pending light run in each group.
   Only the bot-opened release pull requests keep their light checks without a Review 1 comment.
   ADR-1478 amends this summary narrowly: a task in the working mode `coordinator` starts the light checks of its own branch on push, in parallel with Review 1, without the label `ci` (section "Addendum: light checks on push for tasks in the working mode coordinator").
   In GitHub Actions the gate is the workflow `ci after review 1`, which dispatches only the missing light workflows for the verified head; in the CI controller every check of a head is held until that head's Review 1 comment exists.
@@ -58,6 +59,7 @@ Combined with ADR-889: draft or not, no CI until the Review 1 comment for the he
 automatically (a draft additionally needs the label `ci`); heavy suites only by manual start; a newer commit cancels
 everything of the older one at once (apart from the five cases of section 1 point 3; a heavy suite a person started by
 hand on develop, staging or main runs to its end); the deploy workflows keep their serialization.
+For light checks on `develop`, a push keeps the running check and replaces only the pending run in each group.
 
 Before this change, a pull request that was no draft started `platform-static` and `platform-pr-check` on every push,
 `a38 pr event` ran on every pull request event of every pull request, and each of its completions started a guard job;
@@ -167,9 +169,9 @@ and the pull request through the API, check out no code of it and build or test 
    The gate's step is pinned exactly: its name, shell and env by equality and its whole script by the SHA-256 of its exact text in `tests/platform/test_ci_start_rule.py`, so no line of it - its light-workflow list, its one dispatch, its checks of the review, the draft, the state and the head - changes without the owner's review and a new pin;
    tests run the pinned script with a fake `gh` for its behaviour.
    The script holds no `${{` at all: every value of the event reaches it through the step's `env`, so no text of a comment, a title or a branch name ever becomes code.
-   The gate has
-   no concurrency group, so a skipped run of an ordinary comment never replaces a waiting gate run; two gate runs for one
-   head dispatch twice, and the light group keeps the newer run.
+   The gate has no concurrency group, so an ordinary comment that skips the job cannot replace a waiting gate run.
+   A later gate run reuses a matching dispatch once it appears in the workflow history.
+   Two gate runs can both dispatch the same check if both read the history before either dispatch appears, in which case the light workflow's concurrency group keeps the newer run.
 3. **Cancel on a new commit without a runner.**
    `ci-cancel.yml` ([ADR-957](957-fewer-ci-runs-per-head.md): one run
    per push instead of one per target) runs on a push to every branch but exactly `develop`, `staging`, `main` and the merge queue's `gh-readonly-queue/**` ([ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md)), on no tag, and on the close of a pull request.
