@@ -108,7 +108,10 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
   gets the order again. The same holds for a link whose organization the hub's merge writer cannot write for now
   (`_writable`, `merging.policy.hand_over_orgs`: the shared provider's organization while it is ready, read from
   memory once per report): the executor would never claim its request, so it is not handed over, and a handed one is
-  stopped and goes back to the device.
+  stopped. Such a stop gives the device the order at once only for a request never written (`_STOP_QUEUED`: `queued`,
+  not in a merge queue, no attempt); a written one is only marked (`_STOP_LIVE`), and its link stays `merging` until
+  the executor lets it go or GitHub reports the merge from its queue - for an organization the writer cannot write
+  for, only once the provider is ready for it again, since the executor claims nothing of it meanwhile.
 - **Settled** (`settled`, `POST /v1/device/auto-merge-attempts`): the device keeps a task's attempt rows until the hub
   no longer awaits them (the wipe's gate `auto_merge`, `agent_runner.taskwipe.wipe`). A row is marked reported when the
   answer of the report that carried its outcome took it, or when the hub answers that no link is `merging` with its

@@ -86,6 +86,8 @@ What existed before this decision:
   A handed attempt is stopped (`automerge.store._stopped`) when its ground went: the hand-over is off, the link is no candidate any more, a person's setting restarted it, the hub's facts of the link moved, or (amendment of 2026-12-19, section 5) its workgroup is no longer judged - no current or a disputed kept row, passed verdicts or separate duties (`_judged`, the report's one read).
   It is stopped the same way when the merge writer can no longer write for its organization (`_writable`).
   Such a stop ends `outdated` and counts nothing against the head, also when the executor refused the request `assessment_failed` on the workgroup's constraints first; the device gets the order again.
+  At once only for a request never written (`queued`, not in a merge queue, no attempt; `_STOP_QUEUED`): a written one is only marked (`_STOP_LIVE`), and its link stays `merging` until the executor lets it go or GitHub reports the merge from its queue.
+  For an organization the writer can no longer write for that happens only once the provider is ready for it again, since the executor claims nothing of it meanwhile.
   The executor merges such an attempt with the hub's one merge writer of section 7; auto-merge has no writer, token or variable of its own.
   Every process of the hub knows from its configuration whether it hands over (`merging.policy.hands_over`), whether or not it runs the executor's job.
 
