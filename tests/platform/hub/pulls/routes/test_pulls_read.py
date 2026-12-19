@@ -910,6 +910,7 @@ def test_every_read_is_audited_and_timed(desk: Desk, seed: Seed) -> None:
     get(desk, "/dfxswiss/agent/77", status=404)
     get(desk, "/ignores")
     get(desk, "/open-counts")
+    get(desk, "/open-history")
     overview = desk.scene.reader.browser.get(f"/v1/orgs/{desk.scene.org}/pull-overview")
     assert overview.status_code == 200, overview.text
     assert {route: _count(route) - before[route] for route in metrics.ROUTES} == {
@@ -920,6 +921,7 @@ def test_every_read_is_audited_and_timed(desk: Desk, seed: Seed) -> None:
         "ignores": 1,
         "open_counts": 1,
         "overview": 1,
+        "open_history": 1,
     }
     found = desk.fleet.rows("SELECT action FROM hub.audit WHERE action LIKE %s", "read.org.pull%")
     actions = {row[0] for row in found}
@@ -930,6 +932,7 @@ def test_every_read_is_audited_and_timed(desk: Desk, seed: Seed) -> None:
         "read.org.pull",
         "read.org.pull_ignores",
         "read.org.pull_open_counts",
+        "read.org.pull_open_history",
         "read.org.pull_overview",
     }
 
