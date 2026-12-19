@@ -11,6 +11,11 @@
 // agent starts at once (`handling.ts` `prepareStarted`, `sendTask`; the same request again after a lost answer). While
 // no option is chosen (the preselection is not read, or its read failed) it is captured as a plain to-do, without a
 // prompt and without `handling` (the hub stores `todo`): no agent starts that nobody chose.
+// While the hub has work management on (ADR-906 sections 2 and 10, WM-18) the form also takes the type and the parent
+// (`CaptureWork.tsx`), which follow the capture in one `PUT /v1/tasks/{task}/fields` before the custom values: a
+// refusal is said in words and "Save" writes them again, as for the custom values. It is the one capture form "Create" of
+// the header opens (`ui/work/CreateDialog.tsx`), preset with the topic of the page (`preset`) and told when it closes
+// (`onClosed`). Off, the form is as before.
 import { useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -27,16 +32,23 @@ import type { TaskRow } from '../../../core/store/slices/tasks';
 import { readableWorkgroups } from '../../../core/tasks/overview';
 import { type Handling, prepareStarted } from '../../../core/tasks/handling';
 import { type PreparedTask, SendError, sendErrorCode, sendTask } from '../../../core/tasks/send';
-import { type PreparedCapture, prepareCapture, sendCapture } from '../../../core/tasks/tickets';
+import { type PreparedCapture, prepareCapture, putFields, sendCapture } from '../../../core/tasks/tickets';
+import type { OwnType } from '../../../core/store/slices/work';
+import { type CapturePreset, captureFields, NO_PRESET, offeredLevel } from '../../../core/work/capture';
 import { HandlingChoice, useHandling } from '../../composer/HandlingChoice';
+import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
+import { useWorkOn } from '../../work/hooks';
+import { CaptureWork, EMPTY_WORK, type WorkValues } from './CaptureWork';
 import { FieldInput, FieldLabel, type RawValue, rawOf, useFieldDefs, useLabels, valueError } from './fieldkit';
 import { useOrgView } from './hooks';
 import { LabelPicker } from './LabelsDialog';
 import { EMPTY_VALUES, INPUT, TicketForm, type TicketValues } from './TicketForm';
 import '../../../core/i18n/lazy/ticketing';
 import '../../../core/i18n/lazy/tickets';
+
+const NO_OWN: Readonly<Record<string, OwnType>> = {};
 
 interface Kept {
   readonly input: string;
@@ -52,6 +64,8 @@ export function CaptureForm({
   open: controlledOpen,
   onOpenChange,
   id,
+  preset = NO_PRESET,
+  onClosed,
 }: {
   readonly org: string;
   /** The workgroups the user may capture in (`wg:write`), the preselected one first. */
@@ -62,6 +76,11 @@ export function CaptureForm({
   readonly open?: boolean;
   readonly onOpenChange?: (open: boolean) => void;
   readonly id?: string;
+  /** Where the form starts ("Create" of the header, WM-18): the topic chosen at first (the workgroup is the first of
+   *  `wgs`, which the caller orders). */
+  readonly preset?: CapturePreset;
+  /** Called when the form closes: with the task it captured (shown as done), null after a plain "Cancel". */
+  readonly onClosed?: (task: string | null) => void;
 }) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
@@ -73,7 +92,15 @@ export function CaptureForm({
     setInternalOpen(next);
     onOpenChange?.(next);
   };
-  const [values, setValues] = useState<TicketValues>(EMPTY_VALUES);
+  const [values, setValues] = useState<TicketValues>(
+    preset.topic === null ? EMPTY_VALUES : { ...EMPTY_VALUES, topic: preset.topic },
+  );
+  // type and parent (work management, WM-18): written after the capture, judged by the hub (`core/work/capture.ts`)
+  const workOn = useWorkOn();
+  const [work, setWork] = useState<WorkValues>(EMPTY_WORK);
+  const [workWritten, setWorkWritten] = useState(false);
+  const [workLater, setWorkLater] = useState<string | null>(null);
+  const ownTypes = useStore((state) => state.work.types[org]?.types ?? NO_OWN, app.store);
   const [chosen, setChosen] = useState('');
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState<string | null>(null);
@@ -84,7 +111,13 @@ export function CaptureForm({
   const [later, setLater] = useState<string | null>(null);
   // the task captured while its custom values and labels are not written yet
   const [captured, setCaptured] = useState<TaskRow | null>(null);
-  const defs = useFieldDefs(org, values.topic === '' ? null : values.topic);
+  // a sub-task takes its parent's topic (WM-03): with a parent chosen the topic field shows it and cannot change
+  const level = offeredLevel(work.type, ownTypes);
+  const lockTopic = workOn && level === 'subtask' && work.parent !== null;
+  const shown: TicketValues = lockTopic ? { ...values, topic: work.parent!.topic_id ?? '' } : values;
+  // a sub-task always has a parent: it is not captured without one
+  const parentMissing = workOn && level === 'subtask' && work.parent === null;
+  const defs = useFieldDefs(org, shown.topic === '' ? null : shown.topic);
   const known = useLabels(org);
   const { state, userId } = useOrgView(org);
   const handling = useHandling(org);
@@ -109,6 +142,8 @@ export function CaptureForm({
     setBusy(true);
     setCode(null);
     setLater(null);
+    setWorkLater(null);
+    const values = shown;
     const input = JSON.stringify([wg, values]);
     try {
       const set = customSet();
@@ -156,6 +191,18 @@ export function CaptureForm({
         setKept(null);
         setCaptured(row);
       }
+      // type and parent follow in one write of the hub fields (WM-18); the form keeps them until the hub took them, so
+      // a refusal loses nothing and "Save" writes them again - also after another choice
+      const hubFields = workOn && !workWritten ? captureFields(work.type, work.parent?.task_id ?? null) : {};
+      if (Object.keys(hubFields).length > 0) {
+        try {
+          await putFields(app.tasks, row, hubFields);
+          setWorkWritten(true);
+        } catch (failure) {
+          setWorkLater(sendErrorCode(failure));
+          return;
+        }
+      }
       // the custom values and labels follow as the task's first `task.fields`; the form keeps them until they are
       // written, so a failure loses nothing and "Save" writes them again
       if (!sameSet(set, EMPTY_SET)) {
@@ -168,10 +215,13 @@ export function CaptureForm({
       }
       setCaptured(null);
       setValues(EMPTY_VALUES);
+      setWork(EMPTY_WORK);
+      setWorkWritten(false);
       setCustom({});
       setLabels([]);
       setOpen(false);
       setDone(row.task_id);
+      onClosed?.(row.task_id);
     } catch (failure) {
       setCode(sendErrorCode(failure));
     } finally {
@@ -249,7 +299,11 @@ export function CaptureForm({
               className={INPUT}
               value={wg}
               disabled={fixed}
-              onChange={(event) => setChosen(event.target.value)}
+              onChange={(event) => {
+                setChosen(event.target.value);
+                // a tree lives in one workgroup: a parent of another workgroup does not fit
+                if (work.parent !== null) setWork({ ...work, parent: null });
+              }}
               data-testid="tickets.capture.wg"
             >
               {wgs.map((id) => (
@@ -263,11 +317,22 @@ export function CaptureForm({
         <TicketForm
           org={org}
           wgs={[wg]}
-          values={values}
+          values={shown}
           onChange={setValues}
           disabled={fixed}
           prefix="tickets.capture"
+          {...(lockTopic && { lockTopic: t('worknav.capture.topic-locked') })}
         />
+        {workOn && (
+          <CaptureWork
+            org={org}
+            wg={wg}
+            topic={shown.topic}
+            values={work}
+            onChange={setWork}
+            disabled={busy || workWritten}
+          />
+        )}
         {captured !== null && (
           <p className="text-sm text-gray-700" role="status" data-testid="tickets.capture.captured">
             {t('ticketing.capture.captured')}
@@ -316,6 +381,19 @@ export function CaptureForm({
             })}
           </p>
         )}
+        {workLater !== null && (
+          <p
+            className="text-sm text-theme-danger-text"
+            role="alert"
+            data-testid="tickets.capture.work-error"
+            data-code={workLater}
+          >
+            {/* the hub's refusal of the type or the parent in words (`409 conflict` `hierarchy`, `400` at a field) */}
+            {t(workLater === 'conflict' ? 'worknav.capture.work-hierarchy' : 'worknav.capture.work-failed', {
+              reason: error(workLater).title,
+            })}
+          </p>
+        )}
         {code !== null && (
           <p className="text-sm text-red-800" role="alert" data-testid="tickets.capture.error" data-code={code}>
             {valueError(t, titleOf, code, {
@@ -328,7 +406,7 @@ export function CaptureForm({
           <button
             type="submit"
             className="min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-50"
-            disabled={busy || values.title.trim() === ''}
+            disabled={busy || values.title.trim() === '' || parentMissing}
             data-testid="tickets.capture.submit"
           >
             {t(captured !== null ? 'ticketing.capture.save' : 'tickets.capture.submit')}
@@ -347,9 +425,13 @@ export function CaptureForm({
                 setLabels([]);
                 setCode(null);
               }
+              setWork(EMPTY_WORK);
+              setWorkWritten(false);
+              setWorkLater(null);
               setCaptured(null);
               setLater(null);
               setOpen(false);
+              onClosed?.(captured?.task_id ?? null);
             }}
             data-testid="tickets.capture.cancel"
           >

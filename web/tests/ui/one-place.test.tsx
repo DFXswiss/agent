@@ -724,6 +724,11 @@ const SUB_PAGES: Readonly<
     landing: '/o/:org/t/:task',
     module: 'src/ui/screens/task/work/ChildrenScreen.tsx',
   },
+  // every topic of the organization by name (WM-18): the landing page and the sidebar show the first ones
+  '/o/:org/topics/all': {
+    landing: '/o/:org/topics',
+    module: 'src/ui/screens/topics/TopicsScreen.tsx',
+  },
   // the task pages (calm pages WP-1): each full list in the shared shell around a body of its own
   '/o/:org/situation': {
     landing: '/o/:org',

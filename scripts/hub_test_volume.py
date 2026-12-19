@@ -149,6 +149,7 @@ COUNTS: dict[str, int] = {
     "core_pulls": 120,
     "pull_overview": 50,
     "children": 500,
+    "topics": 60,
 }
 """The data set of ADR-086 section 4 (operations: one card per chat round, so `chat_per_kind` of them). Members, org
 devices and open org invitations stay below the ADR's 500/600/1 000 while the first sign-in of a browser into an org
@@ -583,7 +584,8 @@ class Seeder:
         self.pull_overview(org, founder, counts["pull_overview"])
         lap("pull overview")
         self.children(tasks[0], tasks[100 : 100 + counts["children"]])
-        lap("children")
+        topic = self.topics(founder, org, counts["topics"])
+        lap("children and topics")
         self.platform_invites(counts["platform_invites"])
         lap("platform invites")
         self.community(founder, counts["community_messages"])
@@ -601,6 +603,7 @@ class Seeder:
             "small_session": small["session"],
             "deep_session": tree,
             "whiteboard_entry": boards["history"],
+            "topic": topic,
             "members": len(members),
             "unseedable": self.unseedable,
             "counts": counts,
@@ -1315,6 +1318,23 @@ class Seeder:
             edits.append(edit)
         self.store(founder, edits)
         return {"history": history}
+
+    def topics(self, founder: Actor, org: Org, count: int) -> str:
+        """`count` topics of the organization (`topic.profile`, ADR-107 section 7), every second one with a key prefix
+        (`topic.key`, WM-03): more than the sidebar (eight) and the landing page of the topics (ten) show, so the
+        navigation of work management (WM-18) is measured with its full list. Returns the first topic by name, the one
+        the volume spec opens."""
+        events: list[Json] = []
+        first = ""
+        for index in range(count):
+            ref = str(uuid7())
+            first = first or ref
+            events.append(org.seal(founder, "topic.profile", {"name": f"Topic {index:03d}"}, scope="org", ref=ref))
+            if index % 2 == 0:
+                key = {"key": f"T{index:03d}", "former_keys": []}
+                events.append(org.seal(founder, "topic.key", key, scope="org", ref=ref))
+        self.store(founder, events)
+        return first
 
     @staticmethod
     def version_text(version: int) -> str:

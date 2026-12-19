@@ -29,6 +29,9 @@ const PATHS: Readonly<Record<string, string>> = {
   settings:
     'M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zm0-13v3m0 13v3M2.5 12h3m13 0h3M5.3 5.3l2.1 2.1m9.2 9.2 2.1 2.1m0-13.4-2.1 2.1M7.4 16.6l-2.1 2.1',
   chevron: 'M9 6l6 6-6 6',
+  // the two actions of work management in the header (WM-18): the search and "Create"
+  search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zm10 3-5.2-5.2',
+  plus: 'M12 5v14M5 12h14',
   // the account menu (the design's shell): preferences, devices, sign out
   preferences: 'M3 6h4m4 0h10M3 18h10m4 0h4M11 6a2 2 0 1 1-4 0 2 2 0 0 1 4 0M17 18a2 2 0 1 1-4 0 2 2 0 0 1 4 0',
   devices: 'M3 4h13v6M3 4v13h9M1 20h11M16 11h6v10h-6z',
