@@ -206,8 +206,9 @@ def hidden(command: str) -> list[str]:  # noqa: PLR0912 - one branch per kind of
     (`_past_substitution`: the tokenizer misses a process substitution inside a word). What the shell does not run is
     skipped: single-quoted text, a character after a backslash (`` \\`pytest\\` `` is a word), a comment (`#` at the
     start of a word outside quotes, to the line end; a line continuation keeps the word state, and a substitution
-    outside quotes is part of its word) and the text lines of a here-document (`resources._HEREDOC`, `resources._past_bodies`; also of an unquoted
-    delimiter, whose substitutions the shell would run: a limit of ADR-1594). Arithmetic `$((...))` is skipped whole
+    outside quotes is part of its word) and the text lines of a here-document (`resources._HEREDOC`,
+    `resources._past_bodies`; also of an unquoted delimiter, whose substitutions the shell would run: a limit of
+    ADR-1594). Arithmetic `$((...))` is skipped whole
     and a here-string `<<<` is no here-document, so neither hides the lines after it. An open quote, backtick or
     substitution ends the scan (the shell refuses such a line)."""
     found: list[str] = []
