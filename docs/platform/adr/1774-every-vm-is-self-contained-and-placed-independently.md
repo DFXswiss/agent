@@ -122,8 +122,8 @@ Both runs show the same:
 - exactly once: no command, test run or operation ran twice and no change was lost, also when the first device refused the start and the hub reassigned it.
 
 The regression scenario of pull request #4234 is mandatory and controlled: the test sets up an eligible second device with room itself, and it does not rely on the fleet of that day.
-It is accepted when: a device whose VM disk quota of 100 GiB is taken by two VMs of 50 GiB keeps them running;
-a fresh test VM of 1 core and one of 2 cores that cannot fit there start on another eligible device with room, automatically and without a person; the main session stays on its device and is not released, moved or restarted; and the test results are the same as when the same test VMs run on the session's device.
+It is accepted when: a device whose VM disk quota of 100 GiB is taken by two VMs of 50 GiB keeps them running; a fresh test VM of 1 core and one of 2 cores that cannot fit there start on another eligible device with room, automatically and without a person;
+the main session stays on its device and is not released, moved or restarted; and the test results are the same as when the same test VMs run on the session's device.
 
 Every hub request and statement of these runs holds the bound of ADR-1191, measured at the hub.
 

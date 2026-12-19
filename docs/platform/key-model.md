@@ -1373,6 +1373,19 @@ bearing on keys).
     No new key, no new key holder.
   - Status: none
   - Section: –
+- Concept: [E-91](KONZEPT.md#e-91)
+  - Bearing on the key model: For the same user, a locally connected agent and the hosted orchestrator have the same platform actions ([ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md)): a rule on which agent of a user may act, not on keys.
+    Personal confirmations and hardware-backed proofs, among them the per-device age keys and the YubiKeys, stay required of both sides alike, and a file of the hosted orchestrator's agent tool never exposes the agent's keys (gap G2).
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
+- Concept: [E-92](KONZEPT.md#e-92)
+  - Bearing on the key model: Every VM is self-contained and the hub places each one independently of the others ([ADR-1774](adr/1774-every-vm-is-self-contained-and-placed-independently.md)): a rule on placement, not on keys.
+    No credential is copied to the hub, to another device or into a VM to make a placement possible; generic platform operations keep their per-task and per-job releases, and DFX's own credentials stay with DFX's per-device process (age files for the device's YubiKey behind its secrets socket).
+    The hub keeps no copy of code, also not encrypted ([E-67](KONZEPT.md#e-67)).
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
 - Concept: [A1](KONZEPT.md#a-1)
   - Bearing on the key model: Subagents have the parent's rights and no keys.
   - Status: carried
