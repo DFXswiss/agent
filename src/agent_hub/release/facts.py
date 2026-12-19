@@ -1,0 +1,262 @@
+"""The hub's facts of the release pull request `staging` -> `main` of DFXswiss/agent (ADR-1821 section 9).
+
+- **Kept in the background** (`read_facts`, the job `release.facts`): for every open pull request of `dfxswiss/agent`
+  from `staging` into `main` that the hub's reader keeps (`hub.core_pull`, ADR-1137) of an organization the shared
+  credential provider of DFX Agent's one App can give a token for, one GraphQL read with the writer's read scope
+  (`github_writer.READ`, `merge.read`): the pull request's state, branches and head, GitHub's computed merge
+  (`potentialMergeCommit`: its commit, parents and tree) and the head of `main`. The answer is kept in
+  `hub.release_fact` (one row per organization and pull request, overwritten, its old values kept by
+  `hub.keep_row()`); a failed read keeps the code in `read_error` and leaves the facts to age out. No GitHub call runs
+  inside a request (E-88, ADR-1191).
+- **Compared inside a request** (`check`): one indexed statement reads the reader's row of the pull request and its
+  kept facts; the first difference to a release text is the refusal: `not_open` (no such open pull request from
+  `staging` into `main`), `stale_head` (another head), `facts_missing` (no facts, or none read within `MAX_AGE`),
+  `stale_base` (`main` moved), `stale_tree` (GitHub's merge is not exactly `[base, head]` with the text's tree). A
+  missing or stale fact refuses, never waits.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+import httpx
+import psycopg
+
+from agent_hub.merging.github_writer import READ, SHA, USER_AGENT
+from agent_hub.merging.policy import TokenSource, TokenUnavailable
+from agent_hub.pulls.github_app import API_URL, API_VERSION, TIMEOUT_SECONDS
+from agent_hub.release.text import BRANCH, HEAD_BRANCH, REPO, Release
+
+Connection = psycopg.Connection[Any]
+LOG = logging.getLogger("agent_hub.release")
+MAX_AGE = timedelta(seconds=180)
+"""Facts older than this refuse (`facts_missing`): the job reads every `jobs.INTERVAL_SECONDS` (30 s)."""
+PULLS_PER_PASS = 20
+"""The most open release pull requests one pass reads (there is one per organization in practice)."""
+_OPEN = (
+    "SELECT r.org_id, p.number FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.state = 'open'"
+    " AND p.base = %(branch)s AND p.head = %(head)s"
+    " WHERE r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated AND r.org_id = ANY(%(orgs)s::uuid[])"
+    " ORDER BY r.org_id, p.number LIMIT %(limit)s"
+)
+"""The open release pull requests of the organizations a token can be given for (`core_repo_listed_name`, then the
+unique `(repo_id, number)` of `hub.core_pull`); only of a coordinated repository (ADR-1516 section 2: one the hub reads
+only for the overview is what an unlisted one is)."""
+CHECK = (
+    "SELECT p.state, p.base, p.head, p.head_sha, f.head_sha, f.main_sha, f.merge_sha, f.parent_base, f.parent_head,"
+    " f.tree, f.read_at FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
+    " LEFT JOIN hub.release_fact f ON f.org_id = r.org_id AND f.number = p.number"
+    " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated"
+)
+"""One indexed read of the reader's row and the kept facts of one pull request (`check`); a repository that is not
+coordinated has no release pull request for the gate (`not_open`, ADR-1516 section 2)."""
+_KEEP = (
+    "INSERT INTO hub.release_fact (org_id, number, head_sha, main_sha, merge_sha, parent_base, parent_head, tree,"
+    " read_at, read_error, error_at) VALUES (%(org)s, %(number)s, %(head)s, %(main)s, %(merge)s, %(first)s,"
+    " %(second)s, %(tree)s, %(now)s, NULL, NULL) ON CONFLICT (org_id, number) DO UPDATE SET"
+    " head_sha = EXCLUDED.head_sha, main_sha = EXCLUDED.main_sha, merge_sha = EXCLUDED.merge_sha,"
+    " parent_base = EXCLUDED.parent_base,"
+    " parent_head = EXCLUDED.parent_head, tree = EXCLUDED.tree, read_at = EXCLUDED.read_at, read_error = NULL,"
+    " error_at = NULL"
+)
+_FAILED = (
+    "INSERT INTO hub.release_fact (org_id, number, read_error, error_at)"
+    " VALUES (%(org)s, %(number)s, %(code)s, %(now)s) ON CONFLICT (org_id, number) DO UPDATE SET"
+    " read_error = EXCLUDED.read_error, error_at = EXCLUDED.error_at"
+)
+QUERY = (
+    "query($owner: String!, $name: String!, $number: Int!, $main: String!) { repository(owner: $owner, name: $name) {"
+    " pullRequest(number: $number) { state isCrossRepository baseRefName headRefName headRefOid"
+    " potentialMergeCommit { oid tree { oid } parents(first: 3) { nodes { oid } } } }"
+    " ref(qualifiedName: $main) { target { oid } } } }"
+)
+
+
+@dataclass(frozen=True)
+class Read:
+    """GitHub's answer for one release pull request (`read_one`)."""
+
+    head_sha: str
+    main_sha: str
+    merge_sha: str | None
+    parents: tuple[str, ...]
+    tree: str | None
+
+
+class FactError(Exception):
+    """A read that gave no facts: its `code` (`token_<code>`, `timeout`, `unreachable`, `http_<status>`,
+    `invalid_answer`, `graphql_error`, `not_release`), never a body or a token."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+def check(connection: Connection, org: UUID, release: Release, now: datetime) -> str | None:
+    """The first difference between the release text and the hub's facts (module docstring), None when they agree."""
+    row = connection.execute(CHECK, {"org": org, "repo": REPO, "number": release.pull}).fetchone()
+    if row is None:
+        return "not_open"
+    state, base, head_branch, pull_head, head, main, merge, first, second, tree, read_at = row
+    checks = (
+        ("not_open", state != "open" or base != BRANCH or head_branch != HEAD_BRANCH),
+        ("stale_head", pull_head != release.head),
+        ("facts_missing", read_at is None or read_at < now - MAX_AGE or head is None),
+        ("stale_head", head != release.head),
+        ("stale_base", main != release.base),
+        ("stale_tree", merge is None or (first, second) != (release.base, release.head) or tree != release.tree),
+    )
+    return next((reason for reason, differs in checks if differs), None)
+
+
+def _node(value: Any, *names: str) -> Any:
+    for name in names:
+        value = value.get(name) if isinstance(value, dict) else None
+    return value
+
+
+def _sha(value: Any) -> str:
+    if not isinstance(value, str) or not SHA.fullmatch(value) or len(value) != 40:
+        raise FactError("invalid_answer")
+    return value
+
+
+def parse_answer(body: Any) -> Read:
+    """The facts of one GraphQL answer (`QUERY`); `FactError` for an error, a malformed answer or a pull request that
+    is not an open one from this repository's `staging` into `main`."""
+    if not isinstance(body, dict) or body.get("errors"):
+        raise FactError("graphql_error")
+    pull = _node(body, "data", "repository", "pullRequest")
+    if not isinstance(pull, dict):
+        raise FactError("invalid_answer")
+    if (pull.get("state"), pull.get("baseRefName"), pull.get("headRefName"), pull.get("isCrossRepository")) != (
+        "OPEN",
+        BRANCH,
+        HEAD_BRANCH,
+        False,
+    ):
+        raise FactError("not_release")
+    head = _sha(pull.get("headRefOid"))
+    main = _sha(_node(body, "data", "repository", "ref", "target", "oid"))
+    merge = pull.get("potentialMergeCommit")
+    if merge is None:  # GitHub computes no merge (a conflict, or not yet): no tree, which refuses `stale_tree`
+        return Read(head, main, None, (), None)
+    nodes = _node(merge, "parents", "nodes")
+    if not isinstance(nodes, list):
+        raise FactError("invalid_answer")
+    parents = tuple(_sha(_node(item, "oid")) for item in nodes)
+    return Read(head, main, _sha(_node(merge, "oid")), parents, _sha(_node(merge, "tree", "oid")))
+
+
+class Reader:
+    """The job's reader of GitHub with the shared provider (module docstring); one client per pass."""
+
+    def __init__(self, tokens: TokenSource, *, transport: httpx.BaseTransport | None = None) -> None:
+        self._tokens = tokens
+        self._client = httpx.Client(
+            base_url=API_URL,
+            timeout=TIMEOUT_SECONDS,
+            transport=transport,
+            follow_redirects=False,
+            headers={
+                "Accept": "application/vnd.github+json",
+                "X-GitHub-Api-Version": API_VERSION,
+                "User-Agent": USER_AGENT,
+            },
+        )
+
+    def close(self) -> None:
+        self._client.close()
+
+    def _token(self, org: str) -> str:
+        try:
+            return self._tokens.token(REPO, READ, org=org)
+        except TokenUnavailable as refused:
+            raise FactError(f"token_{refused.code}") from None
+
+    def read_one(self, org: str, number: int) -> Read:
+        """GitHub's facts of pull request `number` of `dfxswiss/agent` for `org`; a 401 drops the token and asks once
+        more."""
+        owner, name = REPO.split("/", 1)
+        payload = {
+            "query": QUERY,
+            "variables": {"owner": owner, "name": name, "number": number, "main": "refs/heads/main"},
+        }
+        token = self._token(org)
+        try:
+            answer = self._client.post("/graphql", json=payload, headers={"Authorization": f"token {token}"})
+            if answer.status_code == 401:
+                self._tokens.drop(REPO, READ, token, org=org)
+                token = self._token(org)
+                answer = self._client.post("/graphql", json=payload, headers={"Authorization": f"token {token}"})
+        except httpx.TimeoutException:
+            raise FactError("timeout") from None
+        except httpx.TransportError:
+            raise FactError("unreachable") from None
+        if answer.status_code != 200:
+            raise FactError(f"http_{answer.status_code}")
+        try:
+            body = answer.json()
+        except ValueError:
+            body = None
+        return parse_answer(body)
+
+
+def open_pulls(connection: Connection, orgs: Iterable[str]) -> list[tuple[UUID, int]]:
+    """The open release pull requests of `orgs` the reader keeps (`_OPEN`)."""
+    params = {"branch": BRANCH, "head": HEAD_BRANCH, "repo": REPO, "orgs": sorted(orgs), "limit": PULLS_PER_PASS}
+    return [(row[0], int(row[1])) for row in connection.execute(_OPEN, params).fetchall()]
+
+
+def keep(connection: Connection, org: UUID, number: int, found: Read, now: datetime) -> None:
+    """Keep the facts of one read (module docstring)."""
+    two = len(found.parents) == 2  # a merge of exactly two parents; anything else keeps no merge, which refuses
+    connection.execute(
+        _KEEP,
+        {
+            "org": org,
+            "number": number,
+            "head": found.head_sha,
+            "main": found.main_sha,
+            "merge": found.merge_sha if two else None,
+            "first": found.parents[0] if two else None,
+            "second": found.parents[1] if two else None,
+            "tree": found.tree if two else None,
+            "now": now,
+        },
+    )
+
+
+def read_facts(pool: Any, clock: Callable[[], datetime], tokens: TokenSource, *, reader: Reader | None = None) -> int:
+    """One pass of the job: read and keep the facts of every open release pull request of the organizations a token
+    can be given for (module docstring); the number of pull requests read with facts."""
+    orgs = tokens.organizations()
+    if not tokens.ready() or not orgs:
+        return 0
+    with pool.connection() as connection:
+        pulls = open_pulls(connection, orgs)
+    if not pulls:
+        return 0
+    found_reader = Reader(tokens) if reader is None else reader
+    read = 0
+    try:
+        for org, number in pulls:
+            try:
+                found = found_reader.read_one(str(org), number)
+            except FactError as error:
+                with pool.connection() as connection, connection.transaction():
+                    connection.execute(_FAILED, {"org": org, "number": number, "code": error.code, "now": clock()})
+                LOG.warning("release.facts read failed number=%d code=%s", number, error.code)
+                continue
+            with pool.connection() as connection, connection.transaction():
+                keep(connection, org, number, found, clock())
+            read += 1
+    finally:
+        if reader is None:
+            found_reader.close()
+    return read

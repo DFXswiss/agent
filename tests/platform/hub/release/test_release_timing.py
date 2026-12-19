@@ -1,0 +1,177 @@
+"""U-HUB-release (timing, ADR-1821 section 9, ADR-1191): both routes of the release approvals answer every call within
+100 ms in the hub's process on a real PostgreSQL, and so does the executor's check (`gate.check_merge`), which reads
+the hub's own records only: the trusted configuration from memory (`release.trust`) and the mailbox of #1827 by its
+primary keys.
+
+Volume: `REQUESTS` release requests of other workgroups and of other pull requests of the scene's workgroup, each with
+two approvals, `FACTS` kept facts of other organizations, beside the scene's release pull request with its facts.
+Calls (each `CALLS` times after `WARM`, measured by the auto-fix timing test's timer around the whole ASGI stack):
+`GET` of the pull request with `SHOWN` requests; `POST` of a first approval (the request reset outside the timer
+before each call), of an idempotent repetition, and of the second approval that orders the merge (request and merge
+request reset outside the timer). The executor's check is timed `CALLS` times on a fresh connection, and so is the
+background void of a collecting request whose head moved (`stale.sweep_once`, the job `release.facts`, ADR-1821
+section 6), each time in a transaction rolled back."""
+
+from __future__ import annotations
+
+import time
+from typing import Any
+
+import psycopg
+import pytest
+
+from agent_hub.http import limits
+from agent_hub.merging import requests
+from agent_hub.release import gate, stale, text
+from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Timer, figures, ok
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints
+from tests.platform.hub.merging.support import grant
+from tests.platform.hub.pulls.routes.test_pulls_read_timing import V7
+from tests.platform.hub.quiet import quiet
+from tests.platform.hub.release.support import (
+    NUMBER,
+    configure_mailbox,
+    enroll,
+    path,
+    release_text,
+    scene_release,
+)
+
+CALLS, WARM = 100, 10
+REQUESTS, FACTS = 20_000, 5_000
+VOLUME = f"""
+INSERT INTO hub.release_request (id, request_id, org_id, wg_id, number, base, head, tree, target, seq, text,
+  proposal_sig, issued, not_after, state, reason, created_by, created_at, updated_at)
+SELECT {V7}, encode(sha256(convert_to(n::text, 'UTF8')), 'hex'), {V7},
+  CASE WHEN n %% 2 = 0 THEN %(wg)s::uuid ELSE {V7} END, CASE WHEN n %% 2 = 0 THEN 2000 + n %% 500 ELSE %(number)s END,
+  repeat('a', 40), repeat('b', 40), repeat('c', 40), {V7}, n, 'x', 'y', %(now)s, %(now)s, 'void', 'stale_head',
+  %(user)s, %(now)s - n * interval '1 second', %(now)s FROM generate_series(1, %(requests)s) n;
+INSERT INTO hub.release_approval (id, release_id, org_id, wg_id, person_id, credential_id, fingerprint, signature, at)
+SELECT {V7}, r.id, r.org_id, r.wg_id, %(user)s, '\\x01'::bytea,
+  'SHA256:' || rpad(k::text, 43, 'A'), 's', %(now)s FROM hub.release_request r, generate_series(1, 2) k;
+INSERT INTO hub.release_fact (org_id, number, head_sha, main_sha, read_at)
+SELECT {V7}, n, repeat('a', 40), repeat('b', 40), %(now)s FROM generate_series(1, %(facts)s) n;
+ANALYZE hub.release_request, hub.release_approval, hub.release_fact
+"""
+SEEDED = ("hub.release_request", "hub.release_approval", "hub.release_fact")
+
+
+def _measure(timer: Timer, call: Any, reset: Any = None) -> list[float]:
+    for _ in range(WARM):
+        if reset:
+            reset()
+        call()
+    found = []
+    for _ in range(CALLS):
+        if reset:
+            reset()
+        before = len(timer.seen)
+        call()
+        found.extend(timer.seen[before:])
+    return found
+
+
+@pytest.mark.timing
+def test_every_route_and_the_executor_check_stay_below_100_ms(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for kind in limits.PER_MINUTE:
+        monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
+    hub, scene = checkpoints.outbox.hub, checkpoints.scene
+    scene_release(checkpoints)
+    writer = scene.writer
+    assert grant(checkpoints, writer.id, base="main", release=True)[0] == 200
+    _mailbox, device = configure_mailbox(checkpoints)
+    for statement in VOLUME.split(";"):
+        if statement.strip():
+            owner.execute(
+                statement,
+                {"wg": str(scene.wg), "number": NUMBER, "now": hub.clock(), "user": writer.id}
+                | {"requests": REQUESTS, "facts": FACTS},
+            )
+    quiet(migrated_db, *SEEDED)
+    first, second = enroll(checkpoints, writer.id), enroll(checkpoints, writer.id)
+    release = release_text(hub.clock())
+    seq, signed = device.propose(release)
+    one, two = first.approve(release), second.approve(release)
+
+    def body(key: Any, signature: str) -> dict[str, Any]:
+        return {
+            "target": str(device.target),
+            "seq": seq,
+            "text": release,
+            "proposal_sig": signed,
+            "credential_id": key.credential_id,
+            "signature": signature,
+        }
+
+    def reset_open() -> None:
+        """The request with the first approval only, no merge request (outside the timer, the owner's connection)."""
+        owner.execute("ALTER TABLE hub.release_approval DISABLE TRIGGER release_approval_no_change")
+        owner.execute(
+            "DELETE FROM hub.release_approval WHERE release_id IN (SELECT id FROM hub.release_request WHERE"
+            " request_id = %s) AND signature <> %s",
+            (_rid(release), one),
+        )
+        owner.execute("ALTER TABLE hub.release_approval ENABLE TRIGGER release_approval_no_change")
+        owner.execute(
+            "UPDATE hub.release_request SET state = 'open', merge_request_id = NULL WHERE request_id = %s",
+            (_rid(release),),
+        )
+        owner.execute(  # the order's merge request ended, its key freed for the next order of the same text
+            "UPDATE hub.merge_request SET state = 'cancelled', ended_at = now(),"
+            " idempotency_key = 'old-' || replace(id::text, '-', '') WHERE state = 'queued'"
+        )
+
+    timer = Timer(hub.app.middleware_stack)
+    monkeypatch.setattr(hub.app, "middleware_stack", timer)
+    browser = writer.browser
+    assert ok(browser.post(path(checkpoints), json=body(first, one)))["count"] == 1
+    measured = {
+        "GET release-approvals": _measure(
+            timer, lambda: ok(browser.get(path(checkpoints), params={"repo": "DFXswiss/agent", "number": NUMBER}))
+        ),
+        "POST release-approvals (repetition)": _measure(
+            timer, lambda: ok(browser.post(path(checkpoints), json=body(first, one), extensions=NOT_CONTRACT))
+        ),
+        "POST release-approvals (second, orders)": _measure(
+            timer,
+            lambda: ok(browser.post(path(checkpoints), json=body(second, two), extensions=NOT_CONTRACT)),
+            reset_open,
+        ),
+    }
+    gate.relying(hub.config)
+    [row] = owner.execute(
+        f"SELECT {requests.COLUMNS} FROM hub.merge_request WHERE state = 'queued' AND base = 'main'"
+    ).fetchall()
+    checks = []
+    with hub.pool.connection() as connection:
+        for _ in range(CALLS):
+            started = time.perf_counter()
+            assert gate.check_merge(connection, row, hub.clock()) is None
+            checks.append(time.perf_counter() - started)
+    measured["executor check"] = checks
+    # the background void of ADR-1821 section 6 (`stale.sweep_once`, the job `release.facts`): the scene's collecting
+    # request (1/2) whose head moved, among the volume's void requests, voided in a transaction rolled back each time
+    reset_open()
+    owner.execute(
+        "UPDATE hub.release_fact SET head_sha = %s WHERE org_id = %s AND number = %s",
+        ("1" * 40, checkpoints.outbox.desk.org, NUMBER),
+    )
+    sweeps = []
+    with hub.pool.connection() as connection:
+        for _ in range(CALLS):
+            with connection.transaction(force_rollback=True):
+                started = time.perf_counter()
+                assert len(stale.sweep_once(connection, hub.clock())) == 1
+                sweeps.append(time.perf_counter() - started)
+    measured["background void"] = sweeps
+    for name, durations in measured.items():
+        print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
+    over = {name: [round(v * 1000, 1) for v in found if v >= BOUND_SECONDS] for name, found in measured.items()}
+    assert not any(over.values()), {name: found for name, found in over.items() if found}
+
+
+def _rid(release: str) -> str:
+    return text.request_id(release)

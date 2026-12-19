@@ -1,0 +1,79 @@
+"""Routes of the release approvals of DFXswiss/agent (ADR-1821; feature `merge_requests`):
+
+- `GET /v1/workgroups/{wg}/release-approvals?repo=&number=` (`wg:read`): `approvals.list_requests`.
+- `POST /v1/workgroups/{wg}/release-approvals` (`wg:write`, never a session): `approvals.approve`. An approval needs
+  the person's authenticator, so no agent - local or hosted - can give one (`agents.scope`).
+
+Every route reads and writes the hub's own tables only (ADR-1191): the facts of GitHub come from the job
+`release.facts`.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Annotated, Any, cast
+from uuid import UUID
+
+from fastapi import Query
+
+from agent_hub.auth.keys import Principal
+from agent_hub.features import MERGE_REQUESTS
+from agent_hub.http.context import Context, CurrentPrincipal, HubContext
+from agent_hub.http.routing import HubRouter
+from agent_hub.modes.choice import session_agent
+from agent_hub.release import approvals, gate
+from agent_hub.release.models import ApprovalBody
+from agent_hub.workgroups.routes import path_id
+
+router = HubRouter()
+APPROVALS = "/v1/workgroups/{wg}/release-approvals"
+
+
+def _list(context: HubContext, user: UUID, wg: UUID, repo: str, number: int) -> dict[str, Any]:
+    with context.pool.connection() as connection:
+        return approvals.list_requests(connection, user, wg, repo=repo, number=number)
+
+
+@router.get(
+    APPROVALS, auth="browser", right="wg:read", read_resource="workgroup.release_approvals", feature=MERGE_REQUESTS
+)
+async def get_release_approvals(
+    context: Context,
+    principal: CurrentPrincipal,
+    wg: str,
+    repo: Annotated[str, Query(pattern=r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$")],
+    number: Annotated[int, Query(ge=1, le=2_147_483_647)],
+) -> dict[str, Any]:
+    return await asyncio.to_thread(_list, context, cast(UUID, principal.principal_id), path_id(wg), repo, number)
+
+
+def _approve(context: HubContext, principal: Principal, wg: UUID, body: ApprovalBody) -> dict[str, Any]:
+    approval = approvals.Approval(
+        target=UUID(body.target),
+        seq=body.seq,
+        text=body.text,
+        proposal_sig=body.proposal_sig,
+        credential_id=body.credential_id,
+        signature=body.signature,
+    )
+    with context.pool.connection() as connection:
+        with connection.transaction():
+            answer, refusal = approvals.approve(
+                connection,
+                cast(UUID, principal.principal_id),
+                wg,
+                approval,
+                now=context.clock(),
+                rp=gate.relying_of(context.config),
+                session=session_agent(connection, principal),
+            )
+        if refusal is not None:  # raised after the commit, so a request it voided stays void
+            raise refusal
+    return cast(dict[str, Any], answer)
+
+
+@router.post(APPROVALS, auth="browser", right="wg:write", feature=MERGE_REQUESTS)
+async def post_release_approval(
+    context: Context, principal: CurrentPrincipal, wg: str, body: ApprovalBody
+) -> dict[str, Any]:
+    return await asyncio.to_thread(_approve, context, principal, path_id(wg), body)

@@ -873,6 +873,9 @@ def test_the_bump_columns_are_a_seventh_argument_only_where_a_table_has_some() -
         # ADR-1316 P5: a build of the facts of auto-merge that changes nothing but its times
         # (20261215213012_core_pull_facts)
         "core_pull_facts",
+        # ADR-1821 section 9: a re-read of a release pull request that changes nothing but its time
+        # (20261219170459_release_approvals)
+        "release_fact",
     }
 
 
