@@ -290,6 +290,7 @@ Paste the token, press Enter, then Ctrl-D.
 - Way back: `agent-hub platform secret --key-file <root key file> --hub <hub> --kind registry --name registry-1.docker.io --remove` (only these options: a new version without the token), and the token revoked at the registry.
 
 **2. The GitHub App of the image builds.**
+Since the owner's decision of 2026-12-19 that every GitHub function of the Agent runs under the one existing App "DFX Agent" ([hub-only-merge-github-enforcement.md](hub-only-merge-github-enforcement.md)), an owner creates no new App for the builds; the steps below describe the builds' App as it exists until the single-App work retires it.
 The builds use a dedicated GitHub App of their own, never the App "agent CI" of the CI controller: its key can read the code of the build rules' repositories and nothing else.
 An owner of the GitHub organization of the repositories creates it from a manifest (**Settings → Developer settings → GitHub Apps → New GitHub App**, or `POST https://github.com/organizations/<org>/settings/apps/new` with the manifest).
 - Permissions: the repository permissions **Contents: Read-only** and **Metadata: Read-only** only, no organization or account permission, no webhook, no event; installable only on this account.
