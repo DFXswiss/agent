@@ -74,9 +74,11 @@ A dedicated Mac (ADR-325, ADR-1106) is a whole device booked for a workgroup, no
 
 ### 4. What stays
 
-- **No code at the hub.** The hub stores no copy of code or of repository or workspace files in any form, also not encrypted, also not temporarily ([E-67](../KONZEPT.md#e-67), ADR-631 addendum of 2026-12-12).
+- **No code at the hub.**
+  The hub stores no copy of code or of repository or workspace files in any form, also not encrypted, also not temporarily ([E-67](../KONZEPT.md#e-67), ADR-631 addendum of 2026-12-12).
   A transfer between devices may pass through the hub only without being stored there; its mechanism is decided by the implementation.
-- **Credentials stay where their rules keep them.** No credential is copied to the hub, to another device or into a VM to make a placement possible; no credential appears in a log or an output.
+- **Credentials stay where their rules keep them.**
+  No credential is copied to the hub, to another device or into a VM to make a placement possible; no credential appears in a log or an output.
   Two separate regimes stay as they are, and neither stands in for the other:
   - Generic platform operations: the credentials a task's operations use reach a job only as the platform's existing rules release them ([ADR-101](101-agent-vault.md), ADR-904: per task and job; an SSH key never enters a VM).
   - DFX's own credentials: DFX's sole process is the per-device one - age files for the attested YubiKey of one device, served by that device's secrets socket, plaintext only in memory ([ADR-538](538-a-runner-is-only-hardware.md) §4c point 11); DFX needs no vault, and this rule asks for none.
@@ -120,7 +122,8 @@ Both runs show the same:
 - exactly once: no command, test run or operation ran twice and no change was lost, also when the first device refused the start and the hub reassigned it.
 
 The regression scenario of pull request #4234 is mandatory and controlled: the test sets up an eligible second device with room itself, and it does not rely on the fleet of that day.
-It is accepted when: a device whose VM disk quota of 100 GiB is taken by two VMs of 50 GiB keeps them running; a fresh test VM of 1 core and one of 2 cores that cannot fit there start on another eligible device with room, automatically and without a person; the main session stays on its device and is not released, moved or restarted; and the test results are the same as when the same test VMs run on the session's device.
+It is accepted when: a device whose VM disk quota of 100 GiB is taken by two VMs of 50 GiB keeps them running;
+a fresh test VM of 1 core and one of 2 cores that cannot fit there start on another eligible device with room, automatically and without a person; the main session stays on its device and is not released, moved or restarted; and the test results are the same as when the same test VMs run on the session's device.
 
 Every hub request and statement of these runs holds the bound of ADR-1191, measured at the hub.
 
