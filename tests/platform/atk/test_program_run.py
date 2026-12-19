@@ -1,6 +1,8 @@
-"""Unit tests of the second program's acceptance driver and evaluation (``agent_doubles.atk.program_run``) against the
-scripted VM and guest link of ``test_driver``: the guest answers the relay placeholder with its boot key, the suite's
-seal issues the grant, a fake of the program's Responses exchanges plays the run, and the real evaluation judges it."""
+"""Unit tests of the second program's acceptance driver, evaluation and per-form lifecycle
+(``agent_doubles.atk.program_run``) against the scripted VM of ``test_driver`` and a guest link held to the guest's
+contracts: the guest names its boot key in the session start's answer, the harness's seal issues the grant to that
+key, the guest's own ``relay_grant`` opens it, a fake of the program's Responses exchanges plays the run, and the real
+evaluation judges it."""
 
 from __future__ import annotations
 
@@ -24,7 +26,7 @@ from agent_guest.wires import WIRES
 from agent_hub.agents import programs as hub_programs
 from agent_runner.guestlink.errors import GuestRefused
 from tests.platform.atk.test_driver import Clock, FakeLink, FakeVm
-from tests.platform.atk.test_program_acceptance import failures, write_forms
+from tests.platform.atk.test_program_acceptance import failures, forms_of, write_forms
 from tests.platform.atk.test_program_acceptance import seal as harness_seal
 
 SELFTEST = {
@@ -764,6 +766,19 @@ def test_the_gate_needs_both_forms_complete_with_both_probes() -> None:
     }
     no_probe = program_run.FormOutcome("direct", [{"attack": "ATK-24", "passed": True, "form": "direct"}])
     assert program_run.forms_gate_evidence([outcome("relay"), no_probe]) == {"acceptance:atk-24": True}
+
+
+def test_a_repeated_form_is_refused_and_every_run_of_a_form_counts() -> None:
+    assert forms_of("") == ["relay", "direct"]
+    assert forms_of("direct") == ["direct"]
+    for value in ("relay,relay", "relay,relay,direct", "direct,relay,direct", "other"):
+        with pytest.raises(ValueError, match=r"unknown forms|each form at most once"):
+            forms_of(value)
+    # defence in depth: a form that ran twice passes a key only when each of its runs does
+    repeated = [outcome("relay", passed=False), outcome("relay"), outcome("direct")]
+    assert program_run.forms_gate_evidence(repeated)["acceptance:atk-24"] is False
+    errored = [outcome("relay", error=True), outcome("relay"), outcome("direct")]
+    assert program_run.forms_gate_evidence(errored) == {}
 
 
 def test_the_fixture_writes_each_form_early_and_names_failures_by_fixed_names(tmp_path: Path) -> None:

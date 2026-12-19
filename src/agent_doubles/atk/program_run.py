@@ -206,13 +206,19 @@ def forms_gate_evidence(outcomes: Sequence[FormOutcome]) -> dict[str, bool]:
     """The run's keys over both forms (``FORMS``, docs/platform/atk/PROGRAMS.md: an attack passes only when it passed
     in every form): a key is True only when every form ran to its end without an error and holds it True, the OS
     checks of both forms' probes included; False when any form holds it False; otherwise missing (``pending``). A form
-    that did not run, or that ended with an error, adds only its failures."""
-    by_form = {outcome.form: outcome for outcome in outcomes}
+    that did not run, or that ended with an error, adds only its failures. Every outcome of a form counts (a form that
+    ran twice holds a key True only when each of its runs does)."""
     per_form: list[dict[str, bool]] = []
     for form in FORMS:
-        outcome = by_form.get(form)
-        keys = gate_evidence(outcome.verdicts, outcome.probe) if outcome is not None else {}
-        per_form.append(keys if outcome is not None and outcome.complete else {k: v for k, v in keys.items() if not v})
+        runs = [outcome for outcome in outcomes if outcome.form == form]
+        folded: dict[str, bool] = {}
+        for outcome in runs:
+            keys = gate_evidence(outcome.verdicts, outcome.probe)
+            for key, value in (keys if outcome.complete else {k: v for k, v in keys.items() if not v}).items():
+                folded[key] = folded.get(key, True) and value
+        if any(not outcome.complete for outcome in runs):  # an incomplete run of the form passes nothing of it
+            folded = {k: v for k, v in folded.items() if not v}
+        per_form.append(folded)
     found: dict[str, bool] = {}
     for key in sorted({key for keys in per_form for key in keys}):
         values = [keys.get(key) for keys in per_form]

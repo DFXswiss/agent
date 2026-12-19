@@ -70,6 +70,8 @@ def forms_of(value: str) -> list[str]:
     unknown = [item for item in found if item not in program_run.FORMS]
     if unknown:
         raise ValueError(f"unknown forms {unknown}")
+    if len(set(found)) != len(found):
+        raise ValueError("each form at most once")
     return found
 
 
