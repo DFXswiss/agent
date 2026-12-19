@@ -46,6 +46,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1729: the cancel of a merge request and the revoke of a merge grant are the violation [V22](#v22) (requests over 100 ms on GitHub's runners on develop 82805c81), so six of the eight hold.
 - Since #1738: `POST /v1/workgroups/{wg}/merge-orders` and its `.../{order}/end` are the violation [V22](#v22) as well, until then held in M35 and M36.
 - The reasons: a new order took 123.6 and 110.0 ms on GitHub's runners on develop 23f7b0cd, the end of an order up to 270.4 ms on a work VM with a delayed disk; `GET /v1/workgroups/{wg}/merge-orders` holds as [M34](#m34).
+- Since #1834: the five report routes of WM-12 are new; four hold as [M61](#m61) and the velocity is the violation [V50](#v50) (one request over 100 ms, the read log's commit); the counts above leave them out.
 - Since #1754: the new route `GET /v1/orgs/{org}/pr-intents` (ADR-1661, behind `hub_pr_orchestration`) holds as [M57](#m57); the counts above leave it out.
 - Since #1751: the two routes of the merge constraints the hub keeps (`GET` and `PUT /v1/workgroups/{wg}/merge-constraints`; no device route, KONZEPT E-88), the statements of the executor's check and auto-merge's read of the workgroups it hands over hold as [M60](#m60).
 - Since #1741: the repetition of `POST /v1/workgroups/{wg}/merge-orders/{order}/end` (the end of an ended order), which took up to 274.1 ms on a work VM with a delayed disk before, is answered from a read; the end of an open order keeps a durable commit whose flush is over the bound there, so the route stays in [V22](#v22).
@@ -1339,6 +1340,14 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - The repair is measured on work VMs only, so the call stays a violation until a run of CI measures it within the bound (owner order of 2026-12-19); the route without the filter `target` is not measured.
 - Measured: 2026-12-18 by #1687 and #1709 at the hub on work VMs, in `tests/platform/hub/merging/test_merge_managers_timing.py` (details in [M52](#m52)); the entry is V49 since #1745.
 
+### V50
+
+- Call: `GET /v1/orgs/{org}/boards/{board}/reports/velocity` (WM-12, #1834).
+- Cell over 100 ms: one request of 1,000 warm ones of the partial reader at 112.1 ms, in a run at 100,000 tasks on a work VM with 4 cores; its statements took 110.0 ms, of which the read log's `COMMIT` (`agent_hub.http.readlog._store_first`, the first read row of the request) waited 108.4 ms for the disk; PostgreSQL logged no statement of 50 ms or more, and the report's own statements stayed at a few milliseconds.
+- The same route in the two runs of [M61](#m61) (100,000 and 500,000 tasks): 0 of 4,090 over 100 ms, slowest 24.1 ms.
+- Cause, not known: the wait is the durable commit of the read log, which every read route with a read action makes; whether the work VM's disk or the code decides is not known.
+- Measured: 2026-12-19 by #1834 (method and scene in [M61](#m61)); it stays a violation until a run of CI measures it within the bound.
+
 ## Held
 
 A call held is a call measured per request with no request and no statement over 100 ms in any measurement recorded for it, on CI or a work VM, of its current code or an earlier one, on this scene or another (owner order of 2026-12-19); a recorded request or statement over 100 ms makes it a violation until a run of CI measures the call within the bound.
@@ -1678,6 +1687,19 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Volume: 300,000 events of the measured workgroup's scope after its settings events, 20,000 settings events and kept constraints of other workgroups, 20,000 merge requests and 20,000 check runs (60 of the measured head).
 - Measured: 2026-12-19 by #1751 at the hub, from the request handed to the application to the last byte, in `tests/platform/hub/merging/test_merge_constraints_timing.py` on a work VM with 4 cores (aarch64) and PostgreSQL 16 in Docker; CI has not reported a figure of them.
 - #1751 named it M56, which #1745 had given to the task counters first, then M58, which #1768 gave to [M58](#m58), then M59, which #1759 took on develop first; the ID is M60.
+
+### M61
+
+- Calls: the five report routes of WM-12 (ADR-906 section 7): `GET /v1/orgs/{org}/sprints/{sprint}/reports/burndown` and `.../burnup`, `GET /v1/orgs/{org}/boards/{board}/reports/velocity`, `GET /v1/orgs/{org}/topics/{topic}/reports/cumulative-flow` and `.../created-resolved`; and `PUT /v1/tasks/{task}/fields`, whose audit rows the projection job reads, with the job off and running beside it.
+- Method: the scene built through the hub, grown in SQL as the superuser, then `VACUUM (ANALYZE)` of the whole database, a wait until no autovacuum worker ran and a `CHECKPOINT`; then the hub app served by uvicorn with `freeze_heap` (`freeze_start_heap`, as `agent_hub.cli.build_server` builds it), requests over HTTP from another thread, one at a time, signed as in production, every single request judged by the hub's own line `hub.request ... ms=` of `agent_hub.http.timing`; PostgreSQL 16 with its defaults (`fsync` on) logging every statement of 50 ms or more.
+- Scene: one topic of 100,000 tasks and, in the second run, of 500,000 tasks over 8 workgroups; two years of projection history at every quarter hour per workgroup and for all workgroups (630,720 rows of `report_topic`); a Scrum board with a 366-day sprint of which 270 days have history (259,209 rows of `report_sprint_series`) and 1,999 closed sprints (15,992 rows of `report_sprint`).
+- Readers: one who reads 4 of the 8 workgroups (`partial`, a probe per day and readable workgroup) and one who reads all of them (`all`, a probe per day of the row of all workgroups); pages of the full 92 days in UTC, `Asia/Kathmandu`, `America/Los_Angeles` and `Pacific/Kiritimati` by turns, velocity pages of 20 sprints.
+- Cells per route: the first 5 requests after the hub's start, 1,000 warm requests per reader and 20 on fresh connections per reader: 2,045 requests per route, 10,225 in all per run; 0 of 20,450 over 100 ms in the two runs.
+- 100,000 tasks, warm median / p99 / slowest in ms (partial reader; all workgroups): burndown 3.8 / 5.3 / 7.3 (2.6 / 3.3 / 3.7), burnup 3.6 / 5.2 / 7.1 (2.5 / 3.3 / 5.1), velocity 2.6 / 4.1 / 5.9 (2.5 / 3.3 / 4.7), cumulative flow 4.6 / 6.1 / 8.4 (2.8 / 3.7 / 5.7), created against resolved 4.2 / 5.6 / 7.4 (2.6 / 3.2 / 3.8); first requests at most 7.7 ms.
+- 500,000 tasks, the same: burndown 3.5 / 4.4 / 5.7 (2.6 / 4.1 / 4.3), burnup 3.3 / 4.2 / 5.6 (2.6 / 4.0 / 5.9), velocity 2.5 / 3.3 / 24.1 (2.5 / 4.0 / 4.9), cumulative flow 4.2 / 5.3 / 7.3 (2.9 / 4.8 / 5.5), created against resolved 3.9 / 4.8 / 6.7 (2.6 / 3.9 / 5.1); first requests at most 7.4 ms; at most 18 statements and 4.7 ms of statements in a request.
+- `PUT /v1/tasks/{task}/fields` (status and points), 500 requests each, median / p99 / slowest: at 100,000 tasks without the job 6.1 / 8.5 / 12.6, with the job stepping beside it 7.0 / 9.5 / 13.4; at 500,000 tasks 6.1 / 8.5 / 14.1 and 6.8 / 10.1 / 14.5; the job's steps at most 7.1 ms (median 1.5 ms).
+- The velocity is the violation [V50](#v50) (one request over 100 ms in an earlier run); its figures stand here with the other four, which hold.
+- Measured: 2026-12-19 by #1834 on a work VM with 4 cores (aarch64) and 8 GiB, PostgreSQL 16; CI has not measured these routes.
 
 ## Partly measured
 
@@ -2177,7 +2199,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/orgs/{org}/boards/{board}/backlog/tasks` | browser | plain | violation [V31](#v31) |
 | GET | `/v1/orgs/{org}/boards/{board}/columns/{column}/cards` | browser | plain | violation [V32](#v32) |
 | GET | `/v1/orgs/{org}/boards/{board}/lanes` | browser | plain | violation [V32](#v32) |
-| GET | `/v1/orgs/{org}/boards/{board}/reports/velocity` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/boards/{board}/reports/velocity` | browser | plain | violation [V50](#v50) |
 | GET | `/v1/orgs/{org}/boards/{board}/sprints` | browser | plain | violation [V31](#v31) |
 | POST | `/v1/orgs/{org}/boards/{board}/unarchive` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/boards/{board}/view` | browser | plain | violation [V21](#v21) |
@@ -2246,8 +2268,8 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/orgs/{org}/sprints/{sprint}/archive` | browser | plain | violation [V31](#v31) |
 | POST | `/v1/orgs/{org}/sprints/{sprint}/complete` | browser | plain | violation [V31](#v31) |
 | GET | `/v1/orgs/{org}/sprints/{sprint}/health` | browser | plain | violation [V31](#v31) |
-| GET | `/v1/orgs/{org}/sprints/{sprint}/reports/burndown` | browser | plain | not measured |
-| GET | `/v1/orgs/{org}/sprints/{sprint}/reports/burnup` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/sprints/{sprint}/reports/burndown` | browser | plain | holds [M61](#m61) |
+| GET | `/v1/orgs/{org}/sprints/{sprint}/reports/burnup` | browser | plain | holds [M61](#m61) |
 | POST | `/v1/orgs/{org}/sprints/{sprint}/start` | browser | plain | violation [V31](#v31) |
 | POST | `/v1/orgs/{org}/sprints/{sprint}/unarchive` | browser | plain | violation [V31](#v31) |
 | GET | `/v1/orgs/{org}/support` | browser | plain | not measured |
@@ -2258,8 +2280,8 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/orgs/{org}/topics/{topic}/boards` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/topics/{topic}/keys/start` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/topics/{topic}/keys/{number}` | browser | plain | not measured |
-| GET | `/v1/orgs/{org}/topics/{topic}/reports/created-resolved` | browser | plain | not measured |
-| GET | `/v1/orgs/{org}/topics/{topic}/reports/cumulative-flow` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/topics/{topic}/reports/created-resolved` | browser | plain | holds [M61](#m61) |
+| GET | `/v1/orgs/{org}/topics/{topic}/reports/cumulative-flow` | browser | plain | holds [M61](#m61) |
 | GET | `/v1/orgs/{org}/topics/{topic}/timeline` | browser | plain | violation [V30](#v30) |
 | GET | `/v1/orgs/{org}/topics/{topic}/types` | browser | plain | not measured |
 | PUT | `/v1/orgs/{org}/topics/{topic}/types` | browser | plain | not measured |
