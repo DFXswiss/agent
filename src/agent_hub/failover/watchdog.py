@@ -41,7 +41,13 @@ every hub process) ends a session that stays longer:
   and the session's state that old) is ended the same way, `failed`/`stalled`, and the automatic next attempt takes
   the prompt at once, without the wait of `agent_hub.sessions.recovery` (a person waits for the answer). A session
   that holds its prompts on purpose - a model-quota wait (`wait_until`), a credit or budget stop (`HOLDING_REASONS`)
-  - is left alone.
+  - is left alone. A model-quota wait holds only while the hub's order waits (`wait_until` set, or the session's
+  current access order still names a wait, `hub.session_access.wait` - an order without an access keeps its wait in no
+  `wait_until`) or, credit first, while its organization's credit is used up: the reason `model_quota_exhausted` of the
+  `suspended` transition stays on the session after the hub lifted the wait (an urgency hold released, quota back;
+  `agent_hub.models.moves.wait` clears `wait_until`), and the runner then resumes the session with its next prompt.
+  Taken as a hold, that stale reason left a prompt to such a session waiting for good, unseen by this watchdog
+  (owner's report of 2026-12-19: tasks #1718 and #2216 stayed idle with their prompts `waiting`).
 
 Each session is handled in a transaction of its own, under the lock order of the tasks area with `SKIP LOCKED` (the
 audit lock first, then the task row and the session row, as `failover.sweep`): a session another writer holds is taken
@@ -60,6 +66,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.billing import credit
 from agent_hub.db.pool import transaction
 from agent_hub.monitor import store as monitors
 from agent_hub.scheduler import load
@@ -90,8 +97,11 @@ WAITING = ("idle", "suspended")
 or after a resume (a suspended one) - unless the session holds its prompts on purpose (`HOLDING_REASONS`, a wait)."""
 PROMPT_SECONDS = 300
 """The maximum time a prompt waits undelivered for an idle or suspended main session (module docstring)."""
-HOLDING_REASONS = ("model_quota_exhausted", "credit_exhausted", "budget_exceeded")
-"""Reasons for which a waiting session holds its prompts on purpose (model quota, credit; ADR-081, 12-billing.md)."""
+HOLDING_REASONS = ("credit_exhausted", "budget_exceeded")
+"""Reasons for which a waiting session holds its prompts on purpose (credit, budget; 12-billing.md). A model-quota wait
+(ADR-081) holds by its `wait_until`, by its waiting access order (`HOLDS_SQL`) or, credit first, while its
+organization's credit is used up (`_due`), never by its reason `model_quota_exhausted` alone, which outlives the wait
+(module docstring)."""
 RECONCILE_HINT = "reconcile"
 STALLED = recovery.STALLED
 SINCE_SQL = (
@@ -99,11 +109,20 @@ SINCE_SQL = (
     " (SELECT max(t.received_at) FROM hub.session_transition t WHERE t.session_id = s.id) END"
 )
 """SQL over `hub.session s`: since when the session is in its current state (module docstring, "Age")."""
-_HOLDS = "(s.wait_until IS NOT NULL OR COALESCE(s.state_reason, '') = ANY(%s))"
-"""SQL over `hub.session s`: the session holds its prompts on purpose."""
+QUOTA_PAUSED = "(s.state = 'suspended' AND s.state_reason = 'model_quota_exhausted')"
+"""SQL over `hub.session s`: suspended for a model-quota wait - a reason that outlives the wait (module docstring)."""
+ORDER_WAITS = "EXISTS (SELECT 1 FROM hub.session_access a WHERE a.session_id = s.id AND a.wait IS NOT NULL)"
+"""SQL over `hub.session s`: the session's current access order still waits (by the primary key of
+`hub.session_access`), also an order without an access, whose wait the hub keeps in no `wait_until`
+(`agent_hub.models.access._written`)."""
+HOLDS_SQL = (
+    f"(s.wait_until IS NOT NULL OR COALESCE(s.state_reason, '') = ANY(%s) OR ({QUOTA_PAUSED} AND {ORDER_WAITS}))"
+)
+"""SQL over `hub.session s`: the session holds its prompts on purpose (module docstring); a session suspended for model
+quota whose wait was lifted holds them only while its org's credit is used up, which `_due` reads."""
 _WATCHED = (
     f"SELECT s.id, s.task_id, s.state, {SINCE_SQL}, s.depth FROM hub.session s WHERE (s.state = ANY(%s)"
-    f" OR (s.state = ANY(%s) AND s.depth = 0 AND NOT {_HOLDS} AND {SINCE_SQL} <= %s))"
+    f" OR (s.state = ANY(%s) AND s.depth = 0 AND NOT {HOLDS_SQL} AND {SINCE_SQL} <= %s))"
     f" AND s.device_id IS NOT NULL AND NOT {INTERRUPTED_SQL}"
     " AND EXISTS (SELECT 1 FROM hub.device_presence p WHERE p.device_id = s.device_id AND p.disconnected_at IS NULL"
     " AND p.last_heartbeat_at > %s)"
@@ -113,7 +132,8 @@ _WATCHED = (
 
 @dataclass(frozen=True)
 class Watched:
-    """A watched session, locked: its device, state, since when, its depth and whether it holds its prompts."""
+    """A watched session, locked: its device, state, since when, its depth, whether it holds its prompts and whether
+    it is suspended for model quota (`QUOTA_PAUSED`)."""
 
     id: UUID
     device_id: UUID
@@ -121,6 +141,7 @@ class Watched:
     since: datetime
     depth: int
     holds: bool
+    quota_paused: bool = False
 
 
 def overdue(state: str, since: datetime, now: datetime) -> bool:
@@ -151,13 +172,14 @@ def _locked(connection: Connection, task_id: UUID, session_id: UUID) -> tuple[Ta
     if task is None:
         return None
     found = connection.execute(
-        f"SELECT s.id, s.device_id, s.state, {SINCE_SQL}, s.depth, {_HOLDS} FROM hub.session s WHERE s.id = %s"
+        f"SELECT s.id, s.device_id, s.state, {SINCE_SQL}, s.depth, {HOLDS_SQL}, {QUOTA_PAUSED} FROM hub.session s"
+        " WHERE s.id = %s"
         " FOR NO KEY UPDATE SKIP LOCKED",
         (list(HOLDING_REASONS), session_id),
     ).fetchone()
     if found is None:
         return None
-    return TaskRow(*task), Watched(*cast(tuple[UUID, UUID, str, datetime, int, bool], found))
+    return TaskRow(*task), Watched(*cast(tuple[UUID, UUID, str, datetime, int, bool, bool], found))
 
 
 def at_terminal(state: str, depth: int, waited: datetime | None) -> bool:
@@ -214,6 +236,10 @@ def _due(connection: Connection, task: TaskRow, found: Watched, now: datetime) -
         return False
     if found.state in WAITING:
         if found.holds:  # a quota or credit pause began since the candidates were read
+            return False
+        if found.quota_paused and credit.exhausted(connection, task.org_id, now):
+            # credit first (ADR-081 section 4 point 6): the quota wait was lifted, but the device keeps the session
+            # suspended while the organization's credit is used up
             return False
         return lost_prompt(undelivered_since(connection, task.id, found.id), found.since, now)
     if found.state == PROMPT_DELIVERING and found.depth == 0:
