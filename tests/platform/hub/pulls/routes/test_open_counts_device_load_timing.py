@@ -1,5 +1,5 @@
 """U-HUB-open-counts-device-load (timing, ADR-1191, rule E-87): `GET /v1/orgs/{org}/pulls/open-counts` while device
-calls hold every worker thread and every connection they can get, as on 2026-12-18 in production (inventory V24: in
+calls hold every worker thread and every connection they can get, as on 2026-12-18 in production (inventory V47: in
 three minutes 475 slow outbox pushes, 223 pulls and 220 GitHub event polls, and the counts of a member answered in
 533 ms with 34 ms of statements).
 
