@@ -795,6 +795,8 @@ def test_the_fields_of_a_mount_spec() -> None:
         f"FROM rust{PIN}\nRUN env -Scargo\\\\_build\n",  # env -S reads `\_` as a blank
         f"FROM rust{PIN}\nRUN su -ccargo\\ build\n",
         f"FROM rust{PIN}\nRUN env -iScargo build\n",
+        f"FROM rust{PIN}\nRUN env -S/usr/local/cargo/bin/cargo\\\\_build\n",
+        f"FROM rust{PIN}\nRUN su -c/usr/local/cargo/bin/cargo\\ build\n",
     ],
 )
 def test_an_unlocked_cargo_build_of_the_exec_form_is_refused(text: str) -> None:
@@ -915,6 +917,7 @@ def test_json_nested_too_deep_is_refused_or_passes_but_never_raises(form: str, d
         "cargo build --locked --release | tee build.log",
         "cargo build --out=build --locked",
         "cargo build --locked --target-dir=/x/cargo-target",  # an option word with cargo in a proven build
+        "cargo install --locked cargo-chef",
         'echo "$HOME" > /tmp/x && cargo build --frozen --release',  # quotes and expansions elsewhere are no matter
     ],
 )
@@ -943,6 +946,13 @@ def test_a_cargo_command_without_a_build_passes() -> None:
         "cargo doc --no-deps --locked --target-dir build.docs",
         "cargo fetch --locked && cargo metadata --format-version=1 --manifest-path=b.toml",
         "apk add --virtual .cargo-deps cargo",  # cargo in a word that is no option
+        # Review 1 of #1798, pass 3: an option word whose `cargo` is part of a longer path or name names no cargo
+        "tar -xzf x.tgz --directory=/usr/local/cargo/bin",
+        "curl -L --output=/tmp/cargo-binstall.tgz https://example.com/x",
+        "curl -L --output=/tmp/cargo.tgz https://example.com/x",
+        "cp --target-directory=/usr/local/cargo/bin target/release/x",
+        "cargo fetch --target-dir=/x/cargo-target",
+        "cargo fetch --manifest-path=crates/cargo-x/Cargo.toml",
     ],
 )
 def test_paths_through_a_cargo_directory_are_no_cargo_build(command: str) -> None:
