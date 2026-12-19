@@ -74,8 +74,9 @@ What existed before this decision:
   Only a refusal of exactly the head and a person's cancel count as `refused`, and nothing is ever given to the device instead.
   A freeze, any other live request on the pull request (a person's, another workgroup's, or one of the hub's own still being let go or from another path), or a pull request whose lock the report cannot take within 20 ms (a report waits so at most once) orders nothing that round; every other refusal or end of the hub's side counts as unclear.
   One report tries at most two hand-overs; its later ordered links order nothing and are decided at their next report, so a report of many finished links keeps its cost.
-  A try another live request refused gives its turn back, so held pull requests never starve a report's later links.
-  A report reads its organization's freeze at most once; while it holds, a link whose order the hub took back is not decided again and nothing is tried.
+  A report reads its organization's freeze and the live requests on its pull requests at most once each; a link of a held pull request is taken back without a try and uses no turn, so held pull requests never starve a report's later links, and every try counts, a refused one as well.
+  While the freeze holds, a link whose order the hub took back is not decided again as long as its head stays, and nothing is tried; a new head is decided.
+  A report reads the executor's requests of all its handed attempts in one statement, not one per link.
   The executor merges such an attempt with the hub's one merge writer of section 7; auto-merge has no writer, token or variable of its own.
   Every process of the hub knows from its configuration whether it hands over (`merging.policy.hands_over`), whether or not it runs the executor's job.
 

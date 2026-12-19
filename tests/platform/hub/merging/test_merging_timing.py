@@ -299,7 +299,9 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
     """ADR-1191 section 6 for the job `merging.execute` (outside every request, held to the same bound): the expired
     leases, the bases of a pass, the next request of a base under its lock and the assessor's read (ADR-1688); and the
     statements auto-merge's hand-over adds to the device report `POST /v1/device/pr-watch` (ADR-1660 section 3): the
-    executor's request of an attempt, the two stops and the lock timeout's two statements (`Link.handed` is read with
+    executor's request of an attempt, alone and for every link of a report, the two stops, the lock timeout's two
+    statements, the freeze and the live
+    requests on the report's pull requests, both once per report and organization (`Link.handed` is read with
     the link's state, the repository and base of the link's pull request with its kept facts, no statement of their
     own), each of `JOB_CALLS` calls below 100 ms on the volume of `VOLUME` and `JOB_VOLUME`."""
     prepare(checkpoints, owner, monkeypatch)
@@ -328,6 +330,15 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
         # the device report's read of auto-merge's hand-over (ADR-1660 section 3): the executor's request of an
         # attempt by its key
         "automerge.store._EXECUTED": (automerge_store._EXECUTED, (scene_.wg, "auto-" + str(uuid7()))),
+        # the same for every link of a report of `ITEMS_MAX` links at once (`prefetch`)
+        "automerge.store._EXECUTED_MANY": (
+            automerge_store._EXECUTED_MANY,
+            {
+                "wgs": [scene_.wg] * 100,
+                "epochs": [1] * 100,
+                "tags": [f"{index:02d}" + "M" * 41 for index in range(100)],
+            },
+        ),
         # the report's stops of a handed attempt (`_stopped`) and the hand-over's lock timeout (`_hand_over`)
         "automerge.store._STOP_QUEUED": (automerge_store._STOP_QUEUED, stop),
         "automerge.store._STOP_LIVE": (automerge_store._STOP_LIVE, stop),
@@ -335,6 +346,16 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
         "automerge.store._hand_over (lock_timeout)": (
             "SELECT set_config('lock_timeout', %s, true)",
             (automerge_store.HAND_OVER_LOCK_TIMEOUT,),
+        ),
+        # once per report and organization: the freeze (`_frozen`) and the live requests on the report's pull requests
+        # (`_held`), here the 100 pull requests of a report of `ITEMS_MAX` links, 50 of them held
+        "automerge.store._frozen (merging.freeze.frozen)": (
+            "SELECT frozen FROM hub.merge_freeze WHERE org_id = %s",
+            (org,),
+        ),
+        "automerge.store._HELD": (
+            automerge_store._HELD,
+            (org, ["dfxswiss/wallet-api"] * 100, list(range(451, 551))),  # 451 to 500 held by `JOB_VOLUME`
         ),
     }
     measured: dict[str, list[float]] = {}

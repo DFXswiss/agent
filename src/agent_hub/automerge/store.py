@@ -151,7 +151,7 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, cast
@@ -1028,17 +1028,47 @@ class Prefetched:
     """Filled once a hand-over of this report waited out `HAND_OVER_LOCK_TIMEOUT` (`_hand_over`): the report's later
     hand-overs then order nothing, so a report waits for a busy pull request at most once."""
     tried: list[bool] = field(default_factory=list)
-    """One entry per hand-over this report tried (`_hand_over`, `HAND_OVERS_PER_REPORT`); a try another live request
-    refused (`duplicate`) gives its turn back, so held pull requests never starve the report's later links."""
+    """One entry per hand-over this report tried (`_hand_over`, `HAND_OVERS_PER_REPORT`), a refused one included; a
+    pull request another live request holds is known before a try (`held`), so it uses no turn of the report."""
     frozen: dict[UUID, bool] = field(default_factory=dict)
     """Whether an organization's merges are frozen, read at most once per report and organization (`_frozen`)."""
+    held: dict[UUID, dict[tuple[str, int], set[tuple[UUID | None, str]]]] = field(default_factory=dict)
+    """The live merge requests on the report's pull requests by `(repo, number)`, as `(wg_id, idempotency_key)`, read at
+    most once per report and organization (`_held`) and kept up to date by the report's own tries."""
+    executed: Mapping[Key, tuple[UUID, str, str | None]] | None = None
+    """The executor's request of every handed attempt of the report as `(attempt, state, reason)`, read with the
+    report's other rows while the hub hands over (`_EXECUTED_MANY`); None: `_executed` reads each link's own."""
+
+
+_EXECUTED_MANY = (
+    "SELECT s.wg_id, s.epoch, s.tag, s.attempt, m.state, m.reason"
+    " FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[]) w(wg, epoch, tag)"
+    " JOIN hub.auto_merge_state s ON s.wg_id = w.wg AND s.epoch = w.epoch AND s.tag = w.tag AND s.handed = s.attempt"
+    " JOIN hub.merge_request m ON m.wg_id = s.wg_id AND m.actor_kind = 'hub'"
+    " AND m.origin IN ('auto_merge', 'merge_order') AND m.idempotency_key = 'auto-' || s.attempt::text"
+)
+"""The executor's requests of the handed attempts of a report's links in one statement (`_executed`), by the unique key
+of the hub's requests (`merge_request_key_hub`). An end the executor writes after this read is seen at the next report:
+an ended request never comes back to life, so a read before the link's lock only defers an outcome."""
 
 
 def prefetch(connection: Connection, keys: Iterable[Key], now: datetime) -> Prefetched:
-    """The kept facts that are fresh at `now` (`hubfacts.fresh`) and the reads of every link of a report in two
-    statements, whatever the number of links (ADR-1191: one statement per report instead of two per link)."""
+    """The kept facts that are fresh at `now` (`hubfacts.fresh`), the reads and, while the hub hands over, the
+    executor's requests of every link of a report in three statements, whatever the number of links (ADR-1191: one
+    statement per report instead of one or two per link)."""
     wanted = list(dict.fromkeys(keys))
-    return Prefetched(hubfacts.kept_many(connection, wanted, now), reads.rows(connection, wanted))
+    executed = None
+    if merging_policy.hands_over() and wanted:
+        rows = connection.execute(
+            _EXECUTED_MANY,
+            {
+                "wgs": [wg for wg, _epoch, _tag in wanted],
+                "epochs": [epoch for _wg, epoch, _tag in wanted],
+                "tags": [tag for _wg, _epoch, tag in wanted],
+            },
+        ).fetchall()
+        executed = {(str(row[0]), int(row[1]), str(row[2])): (row[3], str(row[4]), row[5]) for row in rows}
+    return Prefetched(hubfacts.kept_many(connection, wanted, now), reads.rows(connection, wanted), executed=executed)
 
 
 _EXECUTED = (
@@ -1059,15 +1089,21 @@ def _key_of(attempt: UUID) -> str:
     return f"auto-{attempt}"
 
 
-def _executed(connection: Connection, link: Link, state: State, *, gone: bool) -> Outcome | None:
+def _executed(
+    connection: Connection, link: Link, state: State, *, gone: bool, known: tuple[UUID, str, str | None] | None
+) -> Outcome | None:
     """The outcome of an attempt the hub's executor carries out (module docstring, "Executed by the hub"), None while
     its request waits or runs: `merged`; `outdated` after a stop that refuses nothing about the head (`STOPPED_BY_HUB`),
     or counted against the head after its attempts ran out or for another stop of the hub's side (`UNCLEAR`);
     `refused` (`rights_denied`, the code a device names for a rule the head broke) for a refusal of exactly the head
     (`HEAD_REFUSALS`) and a person's cancel. A cancel while the attempt's ground went (`gone`, `_gone`) is the hub's own
-    stop (`_stopped`) and `outdated` like it."""
+    stop (`_stopped`) and `outdated` like it. `known`: the report's read of the request (`Prefetched.executed`), used
+    when it names this attempt."""
     attempt = cast(UUID, state.attempt)
-    row = connection.execute(_EXECUTED, (link.wg_id, _key_of(attempt))).fetchone()
+    if known is not None and known[0] == attempt:
+        row: Sequence[Any] | None = known[1:]
+    else:
+        row = connection.execute(_EXECUTED, (link.wg_id, _key_of(attempt))).fetchone()
     if row is None or row[0] in ("queued", "running"):
         return None
     ended, reason = str(row[0]), row[1]
@@ -1086,8 +1122,9 @@ once per report (`Prefetched.waited`): ADR-1191's bound of the report route keep
 HAND_OVERS_PER_REPORT = 2
 """The most hand-overs one report tries (`Prefetched.tried`): each costs a savepoint, the queue's checks, an insert and
 an audit row, so a report of many finished links (the first after a freeze is lifted) would grow with them; the report's
-later ordered links order nothing and are decided again at their next report (ADR-1191, the report route). A try
-another live request refused gives its turn back, and a frozen organization's links try nothing (`_frozen`)."""
+later ordered links order nothing and are decided again at their next report (ADR-1191, the report route). A frozen
+organization's links (`_frozen`) and the links of a pull request another live request holds (`_held`) try nothing and
+use no turn; every try counts, a refused one as well, so nothing makes a report's tries grow with its links."""
 
 
 def _frozen(connection: Connection, org: UUID, known: dict[UUID, bool]) -> bool:
@@ -1095,6 +1132,31 @@ def _frozen(connection: Connection, org: UUID, known: dict[UUID, bool]) -> bool:
     if org not in known:
         known[org] = merge_freeze.frozen(connection, org)
     return known[org]
+
+
+_HELD = (
+    "SELECT repo, number, wg_id, idempotency_key FROM hub.merge_request WHERE org_id = %s"
+    " AND state IN ('queued', 'running') AND (repo, number) IN (SELECT * FROM unnest(%s::text[], %s::int[]))"
+)
+"""The live requests (`merge_request_live`) of an organization on the pull requests of one report (`_held`)."""
+
+
+def _held(connection: Connection, link: Link, found: hubfacts.Kept, key: str, memo: Prefetched) -> bool:
+    """Whether a live request other than the attempt's own (`key`) holds the link's pull request, so the hub's queue
+    would refuse the try (`duplicate`, `merge_request_live`): one statement per report and organization for every pull
+    request of the report (`Prefetched.held`), never one per link."""
+    live = memo.held.get(link.org_id)
+    if live is None:
+        reported = (*memo.kept.values(), found)
+        pulls = sorted({(kept.repo.lower(), kept.number) for kept in reported if kept.repo.lower() in MERGE_REPOS})
+        rows = connection.execute(
+            _HELD, (link.org_id, [repo for repo, _number in pulls], [number for _repo, number in pulls])
+        ).fetchall()
+        live = {}
+        for repo, number, wg, held_key in rows:
+            live.setdefault((str(repo), int(number)), set()).add((wg, str(held_key)))
+        memo.held[link.org_id] = live
+    return bool(live.get((found.repo.lower(), found.number), set()) - {(link.wg_id, key)})
 
 
 def _taken_back(state: State | None) -> bool:
@@ -1139,27 +1201,32 @@ def _hand_over(
     found: hubfacts.Kept,
     now: datetime,
     *,
-    waited: list[bool],
-    tried: list[bool],
-    frozen: dict[UUID, bool],
+    memo: Prefetched,
 ) -> None:
     """Give the attempt ordered now to the hub's merge executor instead of the device (module docstring, "Executed by
     the hub"): a request of the hub's path (`auto_merge`, or `merge_order` under a person's order) pinned to the head,
     keyed by the attempt. A repository outside the executor's mandate keeps the device's way. A freeze, any other live
     request on the pull request or a busy pull request orders nothing this round (`_not_ordered`); any other
     refusal of the hub's own queue (facts that moved) is counted as unclear. Nothing is ever handed to the device
-    instead."""
+    instead. `memo`: what the report keeps across its links (`Prefetched`)."""
     ordered = cast(State, decision.ordered)
     if found.repo.lower() not in MERGE_REPOS:  # the repository and base come with the kept facts (`hubfacts.Kept`)
         return
     origin = "merge_order" if link.merge_order is not None else "auto_merge"
     attempt = cast(UUID, ordered.attempt)
-    if waited or len(tried) >= HAND_OVERS_PER_REPORT or _frozen(connection, link.org_id, frozen):
-        # this report waited for a busy pull request already or tried its hand-overs, or the organization's merges are
-        # frozen: no try, decided at the next report
+    key = _key_of(attempt)
+    if (
+        memo.waited
+        or len(memo.tried) >= HAND_OVERS_PER_REPORT
+        or _frozen(connection, link.org_id, memo.frozen)
+        or _held(connection, link, found, key, memo)
+    ):
+        # this report waited for a busy pull request already or tried its hand-overs, the organization's merges are
+        # frozen, or another live request holds the pull request: no try, decided at the next report
         _not_ordered(decision, link.state, ordered, attempt)
         return
-    tried.append(True)
+    memo.tried.append(True)
+    holders = memo.held.setdefault(link.org_id, {}).setdefault((found.repo.lower(), found.number), set())
     previous = cast(tuple[Any, ...], connection.execute("SELECT current_setting('lock_timeout')").fetchone())[0]
     try:
         with connection.transaction():
@@ -1174,21 +1241,21 @@ def _hand_over(
                 number=found.number,
                 base=found.base,
                 head_sha=cast(str, ordered.head_sha),
-                key=_key_of(attempt),
+                key=key,
                 now=now,
                 order=link.merge_order,
             )
             connection.execute("SELECT set_config('lock_timeout', %s, true)", (previous,))
     except (psycopg.errors.LockNotAvailable, psycopg.errors.DeadlockDetected):
-        waited.append(True)
+        memo.waited.append(True)
         _not_ordered(decision, link.state, ordered, attempt)  # the pull request is busy: decided at the next report
         return
     except HubError as error:
         reason = (error.detail or {}).get("reason")
         if reason == "frozen":
-            frozen[link.org_id] = True  # frozen since the report read it: the organization's later links try nothing
+            memo.frozen[link.org_id] = True  # frozen since the report read it: its later links try nothing
         if reason == "duplicate":
-            tried.pop()  # another live request holds this pull request: the try gives its turn back
+            holders.add((None, ""))  # held since the report read it: the pull request's later links try nothing
         if reason in ("frozen", "duplicate"):
             # an emergency freeze orders nothing, and any other live request (a person's, another workgroup's, or the
             # hub's own still being let go) holds the pull request: decided again at the next report
@@ -1197,6 +1264,7 @@ def _hand_over(
         decision.ordered = None
         _against_head(decision, ordered, Outcome(attempt, "outdated", UNCLEAR))
         return
+    holders.add((link.wg_id, key))  # the request now holds the pull request for the report's later links
     decision.ordered = None  # the device carries nothing out: the answer names no attempt
     decision.state = replace(ordered, handed=attempt)  # kept with the state: `Link.handed` at every later report
 
@@ -1260,16 +1328,17 @@ def _decided(
     they are fresh (ADR-1316 P5, `hubfacts.fresh`; a device's facts are never taken any more, whatever an older runner
     reports), and hand an ordered attempt to the hub's executor (`_hand_over`); the facts decided on, None without."""
     found = hubfacts.kept(connection, key, now) if prefetched is None else prefetched.kept.get(key)
-    known: dict[UUID, bool] = {} if prefetched is None else prefetched.frozen
+    memo = Prefetched({} if found is None else {key: found}, {}) if prefetched is None else prefetched
     if (
         found is not None
         and merging_policy.hands_over()
         and found.repo.lower() in MERGE_REPOS
         and _taken_back(decision.state)
-        and _frozen(connection, link.org_id, known)
+        and cast(State, decision.state).head_key == hubfacts.head_key(found.repo_id, found.number, found.head_sha)
+        and _frozen(connection, link.org_id, memo.frozen)
     ):
-        # the hub took the link's order back and the organization's merges are still frozen: the link stays as it is,
-        # without deciding its facts again at every report (ADR-1191, the report route)
+        # the hub took the order of this head back and the organization's merges are still frozen: the link stays as
+        # it is, without deciding its facts again at every report (ADR-1191, the report route); a new head is decided
         return None
     # the class of the head is the hub's own as well (`hubfacts.head_class`), for every link (ADR-1276)
     facts = None if found is None else hubfacts.facts_of(found, link.conditions)
@@ -1279,16 +1348,7 @@ def _decided(
         unread = reads.why(connection, key) if read is None else reads.reason_of(read)
     _facts(decision, link, facts, now, unread)
     if decision.ordered is not None and found is not None and merging_policy.hands_over():
-        _hand_over(
-            connection,
-            link,
-            decision,
-            found,
-            now,
-            waited=[] if prefetched is None else prefetched.waited,
-            tried=[] if prefetched is None else prefetched.tried,
-            frozen=known,
-        )
+        _hand_over(connection, link, decision, found, now, memo=memo)
     return facts
 
 
@@ -1313,7 +1373,8 @@ def decide(
         # when its ground went (`_stopped`)
         found = hubfacts.kept(connection, key, now) if prefetched is None else prefetched.kept.get(key)
         gone = _gone(link, before, None if found is None else hubfacts.facts_of(found, link.conditions))
-        reported = _executed(connection, link, before, gone=gone)
+        executed = None if prefetched is None or prefetched.executed is None else prefetched.executed.get(key)
+        reported = _executed(connection, link, before, gone=gone, known=executed)
         if reported is None:
             reported = _stopped(connection, link, before, gone, now)
             if reported is None and gone and not before.restarted:

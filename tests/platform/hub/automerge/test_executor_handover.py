@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from typing import Any
+from uuid import UUID
 
 import pytest
 
@@ -17,6 +18,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.merging import policy
 from tests.platform.hub.automerge.support import NUMBER
 from tests.platform.hub.automerge.test_decision import (
+    NEW_HEAD,
     OTHER_FACTS,
     assignment,
     decided,
@@ -342,9 +344,10 @@ def test_a_report_tries_at_most_its_hand_overs(checkpoints: Checkpoints, monkeyp
     assert decided(checkpoints, merge_item(facts()))[0]["state"] == "merging"
 
 
-def test_a_held_pull_request_gives_its_turn_back(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Another live request on the pull request refuses every try (`duplicate`), and each refused try gives its turn
-    back, so held pull requests at the front of a report never use up the budget of its later links."""
+def test_a_held_pull_request_uses_no_turn(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Another live request on the pull request is known before any try: the report reads the live requests of its
+    pull requests once (`Prefetched.held`) and takes the held links back without a try, so held pull requests neither
+    use up the budget of the report's later links nor add statements per link."""
     ready(checkpoints)
     core_repo(checkpoints)
     desk = checkpoints.outbox.desk
@@ -369,8 +372,115 @@ def test_a_held_pull_request_gives_its_turn_back(checkpoints: Checkpoints, monke
     items = automerge_store.HAND_OVERS_PER_REPORT + 2
     found = decided(checkpoints, *(merge_item(facts()) for _ in range(items)))
     assert [entry["attempt"] for entry in found] == [None] * items
-    assert [len(entry.tried) for entry in seen] == [0]  # every refused try gave its turn back
+    # no try, and the live requests read once for the report's organization
+    assert [(len(entry.tried), len(entry.held)) for entry in seen] == [(0, 1)]
     assert len(desk.rows("SELECT 1 FROM hub.merge_request")) == 1
+
+
+def observe(monkeypatch: pytest.MonkeyPatch) -> list[automerge_store.Prefetched]:
+    """The report's own `Prefetched`, only observed."""
+    seen: list[automerge_store.Prefetched] = []
+    prefetch = automerge_store.prefetch
+
+    def observed(*args: Any, **kwargs: Any) -> automerge_store.Prefetched:
+        seen.append(prefetch(*args, **kwargs))
+        return seen[-1]
+
+    monkeypatch.setattr(automerge_store, "prefetch", observed)
+    return seen
+
+
+def test_a_freeze_since_the_reports_read_ends_its_tries(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A freeze set after the report read the organization's freeze (here the report's read answers no freeze): the
+    hub's queue refuses the try (`frozen`), the report keeps it as frozen, and its later links try nothing."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    desk = checkpoints.outbox.desk
+    desk.execute(
+        "INSERT INTO hub.merge_freeze (org_id, frozen, set_by, set_at) VALUES (%s, true, %s, now())",
+        desk.org,
+        checkpoints.scene.admin.id,
+    )
+    monkeypatch.setattr(automerge_store, "_frozen", lambda _connection, org, known: known.get(org, False))
+    seen = observe(monkeypatch)
+    items = automerge_store.HAND_OVERS_PER_REPORT + 2
+    found = decided(checkpoints, *(merge_item(facts()) for _ in range(items)))
+    assert [entry["attempt"] for entry in found] == [None] * items
+    assert [(len(entry.tried), list(entry.frozen.values())) for entry in seen] == [(1, [True])]
+    assert desk.rows("SELECT 1 FROM hub.merge_request") == []
+    assert "pending_attempt" not in assignment(checkpoints)  # nothing reached the device
+    desk.execute("UPDATE hub.merge_freeze SET frozen = false")
+
+
+def test_a_hold_since_the_reports_read_counts_its_try(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A live request written after the report read its pull requests' live requests (here the report's read answers
+    none): the hub's queue refuses each try (`duplicate`) and each counts against the report's budget, so a report's
+    tries never grow with its links."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    desk = checkpoints.outbox.desk
+    desk.execute(
+        "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin,"
+        " idempotency_key, state, created_at, updated_at) VALUES (%s, %s, %s, 'dfxswiss/agent', %s, 'develop', %s,"
+        " 'hub', 'coordinator', 'coordinator-live-3', 'queued', now(), now())",
+        str(uuid7()),
+        desk.org,
+        desk.wg,
+        NUMBER,
+        "a" * 40,
+    )
+    monkeypatch.setattr(automerge_store, "_held", lambda *_args: False)
+    seen = observe(monkeypatch)
+    items = automerge_store.HAND_OVERS_PER_REPORT + 2
+    found = decided(checkpoints, *(merge_item(facts()) for _ in range(items)))
+    assert [entry["attempt"] for entry in found] == [None] * items
+    assert [len(entry.tried) for entry in seen] == [automerge_store.HAND_OVERS_PER_REPORT]
+    assert len(desk.rows("SELECT 1 FROM hub.merge_request")) == 1
+
+
+def test_a_new_head_during_a_freeze_is_decided(checkpoints: Checkpoints) -> None:
+    """A link the hub took back during a freeze stays as it is only while its head stays: a new head is decided on its
+    facts (here its guard still runs), so a freeze stops merges and nothing else of the link."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    desk = checkpoints.outbox.desk
+    desk.execute(
+        "INSERT INTO hub.merge_freeze (org_id, frozen, set_by, set_at) VALUES (%s, true, %s, now())",
+        desk.org,
+        checkpoints.scene.admin.id,
+    )
+    assert decided(checkpoints, merge_item(facts())) == [{"state": "waiting", "reason": "outdated", "attempt": None}]
+    [found] = decided(checkpoints, merge_item(facts(head_key=NEW_HEAD, guard="pending")))
+    assert (found["state"], found["reason"]) == ("waiting", "guard")
+    desk.execute("UPDATE hub.merge_freeze SET frozen = false")
+
+
+def test_a_report_reads_the_executors_requests_once(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A report reads the executor's request of every handed attempt with its other rows (`Prefetched.executed`), not
+    one per link; a link the report handed over again meanwhile (here its attempt ended unclear and the same facts are
+    ordered again) reads its new attempt's request itself."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    decided(checkpoints, merge_item(facts()))
+    desk = checkpoints.outbox.desk
+    first = request_of(checkpoints)[0]
+    seen = observe(monkeypatch)
+    assert decided(checkpoints, merge_item(facts())) == [{"state": "merging", "reason": None, "attempt": None}]
+    attempt = attempt_of(checkpoints)
+    [prefetched] = seen
+    assert list((prefetched.executed or {}).values()) == [(UUID(attempt), "queued", None)]
+    desk.execute(
+        "UPDATE hub.merge_request SET state = 'failed', reason = 'attempts_exhausted', ended_at = now() WHERE id = %s",
+        first,
+    )
+    found = decided(checkpoints, merge_item(facts()), merge_item(facts()))
+    assert [(entry["state"], entry["attempt"]) for entry in found] == [("merging", None), ("merging", None)]
+    assert attempt_of(checkpoints) != attempt  # handed again under a new attempt, whose request is queued
+    assert sorted(state for (state,) in desk.rows("SELECT state FROM hub.merge_request")) == ["failed", "queued"]
 
 
 def test_a_report_beyond_its_budget_orders_nothing(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
