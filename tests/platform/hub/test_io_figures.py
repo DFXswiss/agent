@@ -17,6 +17,7 @@ import time
 from typing import Any, Literal
 
 import pluggy
+import psycopg
 import pytest
 
 from tests.platform.hub import conftest as hub_conftest
@@ -142,6 +143,23 @@ def test_a_server_that_stops_answering_during_the_wait_leaves_no_report(
 
 
 @pytest.mark.timing
+def test_a_query_that_does_not_answer_ends_at_its_timeout(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(io_figures, "QUERY_TIMEOUT_MS", 500)
+    with psycopg.connect(os.environ[io_figures.TEST_POSTGRES]) as locker:
+        # the view `snapshot` reads first waits for this lock: the server accepts the connection and does not answer
+        locker.execute("LOCK TABLE pg_catalog.pg_stat_wal IN ACCESS EXCLUSIVE MODE")
+        began = time.monotonic()
+        assert io_figures.snapshot() is None
+        took = time.monotonic() - began
+        locker.rollback()
+    assert 0.5 <= took < 5.0
+    assert capsys.readouterr().out == "io figures: not read (QueryCanceled)\n"
+    assert io_figures.snapshot() is not None  # the lock is gone: the server answers again
+
+
+@pytest.mark.timing
 def test_without_a_test_server_there_is_no_report(monkeypatch: pytest.MonkeyPatch) -> None:
     started = io_figures.begin()
     monkeypatch.delenv(io_figures.TEST_POSTGRES)
@@ -192,6 +210,10 @@ def test_the_hook_waits_for_the_flush_only_after_a_failed_call(
     assert failed.sections[0][1].startswith("io figures since the measurement began")
     assert "not flushed" not in failed.sections[0][1]  # unchanged for 0.5 s within the 30 s of the limit
     assert io_figures._waited[0] >= 0.5
+    del item.stash[loaded_conftest(item.config)._IO_DEADLINE]  # a run without a hard limit (`--timeout=0`)
+    unlimited = makereport(item, "call", fails=True)
+    assert unlimited.sections[0][1].startswith("io figures since the measurement began")
+    assert "not flushed" not in unlimited.sections[0][1]
     assert makereport(item, "setup", fails=True).sections == []
     del item.stash[loaded_conftest(item.config)._IO_STARTED]
     assert makereport(item, "call", fails=True).sections == []

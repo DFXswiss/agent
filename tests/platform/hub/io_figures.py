@@ -62,6 +62,8 @@ WAIT_BUDGET_SECONDS = 90.0
 """The longest wait of all failed tests of one test process together, so a timing part with many failures keeps the
 9 minutes of its job (`.github/workflows/platform-runner.yml`); after it a failed call waits for nothing."""
 POLL_SECONDS = 0.5
+QUERY_TIMEOUT_MS = 5000
+"""How long one query of `snapshot` may take (`statement_timeout`); the connection has its own 5 s."""
 
 Snapshot = dict[str, dict[str, float]]
 
@@ -72,12 +74,14 @@ _waited: list[float] = [0.0]
 
 
 def snapshot() -> Snapshot | None:
-    """The server's counters now; None without a test server or when they cannot be read."""
+    """The server's counters now; None without a test server or when they cannot be read, also when a query of them
+    does not answer within `QUERY_TIMEOUT_MS` (the report hook must never hang until the test's hard limit)."""
     url = os.environ.get(TEST_POSTGRES)
     if not url:
         return None
     try:
-        with psycopg.connect(url, autocommit=True, connect_timeout=5) as connection:
+        timeout = f"-c statement_timeout={QUERY_TIMEOUT_MS}"
+        with psycopg.connect(url, autocommit=True, connect_timeout=5, options=timeout) as connection:
             wal = connection.execute(_WAL).fetchone()
             io = connection.execute(_IO).fetchall()
             checkpoints = connection.execute(_CHECKPOINTS).fetchone()
