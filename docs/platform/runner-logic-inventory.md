@@ -4132,7 +4132,7 @@ covers that.
   - Verdict: stays
   - Kind: admit, local-state, schedule
   - Where: `src/agent_guest/orchestrator.py` `Orchestrator.keys` (366), `ended` (489), `check` (506), `_reload_when_idle` (427), `relay` (457)
-  - Decides: one orchestrator per VM, only for a running main session; that a stale record of another session is ended on the spot; when the agent is reloaded with the second tool server (once idle, for at most 24 h).
+  - Decides: one orchestrator per VM, only for a running main session (also one resumed and waiting in its terminal after a wake without input); that a stale record of another session is ended on the spot; when the agent is reloaded with the second tool server (once between turns, for at most 24 h).
   - Package: -
 - ID: GU-29
   - Risk: low

@@ -7,7 +7,10 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
 
 - **Read** (`AppRead`, `rules.read.GitHubRead`): REST `GET`s of the reader's App client (`GitHubApp.rest`), each a
   conditional request with the ETag of its last answer - a `304` costs no budget -, a paged list read page by page
-  (`per_page` 100), a file of a branch decoded from base64.
+  (`per_page` 100), a file of a branch decoded from base64. The one exception is a git blob (`BLOBS`, the baselines
+  of the visual carry, ADR-1525): read without its ETag, so no content stays in the cache (E-67), and so each read
+  costs budget; the carry therefore keeps the PNG verdict of each blob SHA (`guard_reviews.VERDICTS`, no content) and
+  reads a blob once, not on every build.
 - **Build** (`build`): the facts of the pull request's current head in the words of the facts contract, step by step
   as `read_facts` read them, with the same failing value of each fact that does not read; a failure of the codes of
   `rules.read.HOLDING` is raised, never a failing value. Not built: `criteria`, which the device's attempt checks under
@@ -108,6 +111,8 @@ PROTECTED_KEY = "protected_paths"
 RULE_MODULES = ("gate", "guard", "guard_config", "migrations", "policy", "text")
 """The rule modules that read through the backbone (`agent_hub.automerge.rules.__init__`, the interface)."""
 SHA_RE = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
+BLOBS = "/git/blobs/"
+"""The part of a REST path that names a git blob: read without keeping its answer (`AppRead.get`)."""
 
 
 class Moved(Exception):
@@ -132,7 +137,9 @@ class AppRead:
         self.app = app
 
     async def get(self, path: str, params: Params | None = None) -> Any:
-        return (await self.app.rest(path, params)).data
+        """One answer; a git blob (`/git/blobs/`, the baselines the visual carry of ADR-1525 reads) is read with
+        `keep` false, so no file content stays in the reader's ETag cache beyond its caller (E-67)."""
+        return (await self.app.rest(path, params, keep=BLOBS not in path)).data
 
     async def items(
         self, path: str, *, key: str | None = None, params: Params | None = None, max_pages: int = 10
@@ -918,12 +925,6 @@ def kept_many(
             str(row[18]),
         )
     return found
-
-
-def kept(connection: Connection, key: tuple[str, int, str], now: datetime) -> Kept | None:
-    """The kept facts of the link's core pull request (`kept_many` of one link; the newest involvement row of the link
-    with a task link, as `reads.rows` maps it); None when they are not `fresh`."""
-    return kept_many(connection, [key], now).get(key)
 
 
 def named_checks(names: tuple[str, ...], found: Kept) -> str:

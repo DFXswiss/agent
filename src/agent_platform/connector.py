@@ -19,21 +19,32 @@ and every other path `404`. The socket gets mode `0666`: the directory it lies i
 guest) decides who reaches it. A stale socket file is replaced, any other file at the path is `invalid_argument`. The
 server runs until `SIGTERM`/`SIGINT` and removes its socket. In session mode the tool `run` also refuses `pair` and the
 commands of `relay.refused_in_session`: the session's agent never pairs another agent or changes this one.
+
+Files travel with the call (ADR-1750 gap G2, `tool_run`): `run` takes `files` (plain name to standard base64) for the
+options that read a file and `collect` for the options that write one; it writes the inputs into a fresh private
+`stage`, names only its paths to the command and returns what the command wrote below the stage as `outputs`. In session
+mode this is the only form of those options, so the hosted orchestrator has the same platform actions with a file as a
+local agent while the tool, which reads the agent's keys, never opens a path the model chose. A local MCP client may
+use the same form, or name paths as before.
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
+import binascii
 import contextlib
 import io
 import json
 import os
+import shutil
 import signal
 import socketserver
 import stat
 import sys
+import tempfile
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any, NoReturn, TextIO
@@ -48,6 +59,11 @@ LEGACY = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 META_VERSION = "io.modelcontextprotocol/protocolVersion"
 META_CAPABILITIES = "io.modelcontextprotocol/clientCapabilities"
 MAX_BODY = 1024 * 1024
+MAX_FILES = 16
+"""At most this many staged input files in one `run` (`task prompt` attaches at most 10); their size is bounded by the
+request (`MAX_BODY` on the socket)."""
+MAX_OUTPUT = 8 * 1024 * 1024
+"""At most this many bytes of staged outputs in one `run` result (`collect_outputs`)."""
 SOCKET_MODE = 0o666
 PARSE_ERROR, INVALID_REQUEST, NO_METHOD, INVALID_PARAMS, UNSUPPORTED_VERSION = -32700, -32600, -32601, -32602, -32022
 # Commands the server never runs: the server itself, its installation, an endless loop and the guest's own command for
@@ -81,13 +97,25 @@ TOOLS: list[dict[str, Any]] = [
             'Run one agent-platform command and get its JSON result. Start with args ["guide"]; find commands with '
             'search; args are the words after agent-platform, e.g. ["task", "list", "--wg", "<id>"]. Where the '
             'guide pipes text into a command (an invitation link, a secret, a prompt with "--text -"), pass that '
-            "text as stdin."
+            "text as stdin. Files go with the call, not as paths: an option that reads a file (--file, "
+            "--private-key) names a key of files; an option that writes one (--output, --out) names a plain file "
+            "name, and with collect the result returns what the command wrote as outputs (name to base64). Inside "
+            "a platform session these options take nothing else."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "args": {"type": "array", "items": {"type": "string"}, "description": "the command line words"},
                 "stdin": {"type": "string", "description": "text the command reads from stdin (optional)"},
+                "files": {
+                    "type": "object",
+                    "additionalProperties": {"type": "string"},
+                    "description": "input files by plain name, each as standard base64 (optional, at most 16)",
+                },
+                "collect": {
+                    "type": "boolean",
+                    "description": "return the files the command wrote as outputs (optional; always inside a session)",
+                },
             },
             "required": ["args"],
             "additionalProperties": False,
@@ -168,23 +196,157 @@ def tool_search(arguments: Mapping[str, Any], environ: Mapping[str, str]) -> dic
     return {"ok": True, **lookup.search(_cli().build_parser(), query)}
 
 
+@contextlib.contextmanager
+def stage() -> Iterator[str]:
+    """A fresh private stage directory of one `run` (ADR-1750 gap G2) with its `in` and `out` directories, all `0700`
+    of the account that serves the tool; removed with everything in it when the call ends."""
+    directory = tempfile.mkdtemp(prefix="agent-stage-")
+    try:
+        os.mkdir(os.path.join(directory, "in"), 0o700)
+        os.mkdir(os.path.join(directory, "out"), 0o700)
+        yield directory
+    finally:
+        shutil.rmtree(directory, ignore_errors=True)
+
+
+def _staged_option(arg: str) -> tuple[str, str, bool] | None:
+    """`(kind, value, inline)` of a staged option written in full (`--file x` or `--file=x`), else None."""
+    name, equals, value = arg.partition("=")
+    if name in relay.STAGED_INPUTS:
+        return "in", value, bool(equals)
+    if name in relay.STAGED_OUTPUTS:
+        return "out", value, bool(equals)
+    return None
+
+
+def staged_argv(argv: Sequence[str], files: Mapping[str, bytes], directory: str) -> list[str]:
+    """`argv` with the file name of every staged option replaced by its path in the stage `directory`: an input names
+    a file of `files`, an output any plain name (`relay.STAGED_NAME`). A path, an unknown input, a missing value or a
+    staged option before the first command word is `invalid_argument` (`staged_name`): no path the caller names is
+    ever opened, and no command word hides behind a staged option."""
+    result: list[str] = []
+    index = 0
+    while index < len(argv):
+        option = _staged_option(argv[index])
+        if option is None:
+            result.append(argv[index])
+            index += 1
+            continue
+        if not any(not word.startswith("-") for word in result):
+            # a staged option before the first command word would hide that word from the session's checks
+            raise PlatformError("invalid_argument", reason="staged_name")
+        kind, value, inline = option
+        if not inline:
+            if index + 1 >= len(argv):
+                raise PlatformError("invalid_argument", reason="staged_name")
+            value = argv[index + 1]
+        if relay.STAGED_NAME.fullmatch(value) is None or (kind == "in" and value not in files):
+            raise PlatformError("invalid_argument", reason="staged_name")
+        name = argv[index].partition("=")[0]
+        result.append(f"{name}={directory}/{kind}/{value}")
+        index += 1 if inline else 2
+    return result
+
+
+def write_inputs(files: Mapping[str, bytes], directory: str) -> None:
+    """Write each staged input as a new regular file `0600` of the stage's `in` directory (never through a link)."""
+    for name, data in files.items():
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+        handle = os.open(os.path.join(directory, "in", name), flags, 0o600)
+        with os.fdopen(handle, "wb") as written:
+            written.write(data)
+
+
+def collect_outputs(directory: str) -> dict[str, str]:
+    """The regular files the command wrote below the stage's `out` directory, by their path below it, as base64; links
+    and other special files are skipped. More than `MAX_OUTPUT` bytes together are `invalid_argument`
+    (`output_too_large`)."""
+    base = os.path.join(directory, "out")
+    found: dict[str, str] = {}
+    total = 0
+    for root, _dirs, names in os.walk(base, followlinks=False):
+        for name in sorted(names):
+            path = os.path.join(root, name)
+            info = os.lstat(path)
+            if not stat.S_ISREG(info.st_mode):
+                continue
+            total += info.st_size
+            if total > MAX_OUTPUT:
+                raise PlatformError("invalid_argument", reason="output_too_large")
+            with open(path, "rb") as source:
+                found[os.path.relpath(path, base)] = base64.b64encode(source.read()).decode("ascii")
+    return found
+
+
+def _files(value: object) -> dict[str, bytes] | None:
+    """The `files` of a `run` call, decoded: at most `MAX_FILES` plain names to standard base64; None when malformed."""
+    if not isinstance(value, dict) or len(value) > MAX_FILES:
+        return None
+    decoded: dict[str, bytes] = {}
+    for name, data in value.items():
+        if not isinstance(name, str) or relay.STAGED_NAME.fullmatch(name) is None or not isinstance(data, str):
+            return None
+        try:
+            decoded[name] = base64.b64decode(data, validate=True)
+        except (ValueError, binascii.Error):
+            return None
+    return decoded
+
+
 def tool_run(arguments: Mapping[str, Any], environ: Mapping[str, str]) -> dict[str, Any]:
+    """One command (module docstring). With `files` or `collect` - and in session mode always, where no option may name
+    a path - the staged options (`relay.STAGED_INPUTS`, `relay.STAGED_OUTPUTS`) name files of a fresh `stage` instead
+    of paths: the inputs come from `files`, and the result carries what the command wrote as `outputs` (ADR-1750 gap
+    G2: the same platform actions with a file for a local agent and the hosted orchestrator, the agent's keys out of
+    reach)."""
     argv = arguments.get("args")
     stdin = arguments.get("stdin", "")
+    collect = arguments.get("collect", False)
+    files = _files(arguments.get("files", {}))
     if (
         not isinstance(argv, list)
         or not all(isinstance(word, str) for word in argv)
         or not isinstance(stdin, str)
-        or not set(arguments) <= {"args", "stdin"}
+        or not isinstance(collect, bool)
+        or files is None
+        or not set(arguments) <= {"args", "stdin", "files", "collect"}
     ):
         return _bad()
     words = relay.command_words(argv)
     if any(words[: len(refused)] == refused for refused in REFUSED):
         return _bad()
-    if environ.get(relay.RELAY_ENV) and (words[:1] == ["pair"] or relay.refused_in_session(argv)):
+    session = bool(environ.get(relay.RELAY_ENV))
+    if bool(files) or collect or (session and any(_staged_option(arg) is not None for arg in argv)):
+        return _staged_run(argv, files, stdin, environ)
+    if session and (words[:1] == ["pair"] or relay.refused_in_session(argv)):
         return PlatformError("not_in_session").to_json()
+    return _run(argv, environ, stdin)
+
+
+def _staged_run(argv: list[str], files: Mapping[str, bytes], stdin: str, environ: Mapping[str, str]) -> dict[str, Any]:
+    """`tool_run` with a fresh `stage`: the command with its staged paths, its inputs written, its outputs returned."""
+    session = bool(environ.get(relay.RELAY_ENV))
+    words = relay.command_words(argv)
+    with stage() as directory:
+        try:
+            command = staged_argv(argv, files, directory)
+        except PlatformError as error:
+            return (PlatformError("not_in_session") if session else error).to_json()
+        if session and (words[:1] == ["pair"] or relay.refused_in_session(command, directory)):
+            return PlatformError("not_in_session").to_json()
+        write_inputs(files, directory)
+        document = _run(command, {**environ, relay.STAGE_ENV: directory}, stdin)
+        if document.get("ok") is True:
+            try:
+                document["outputs"] = collect_outputs(directory)
+            except PlatformError as error:
+                return error.to_json()
+        return document
+
+
+def _run(argv: Sequence[str], environ: Mapping[str, str], stdin: str) -> dict[str, Any]:
     out = io.StringIO()
-    _cli().run(argv, environ, io.StringIO(stdin), out)
+    _cli().run(list(argv), environ, io.StringIO(stdin), out)
     document: dict[str, Any] = json.loads(out.getvalue())
     return document
 
