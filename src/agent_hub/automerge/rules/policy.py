@@ -38,6 +38,12 @@ SWITCHES = "environments"
 RULE_KEYS = frozenset({"bases", "required_checks", "release_held_runs", "review2_waiver"})
 TOP_KEYS = frozenset({"schema", "check_name", "check_app_id", "repositories", "a38"}) | RULE_KEYS
 A38_KEYS = frozenset({"inline", "guard_removed", "accounts"})
+ATTRIBUTION_KEY = "attribution"
+"""The optional key of `a38` that acknowledges an unreadable organization variable of attribution patterns
+(`Policy.a38_org_covered`); parsed as the runner parses it, read by no fact of the hub."""
+ATTRIBUTION_KEYS = frozenset({"org_variable", "verified_digest"})
+COVERED = "covered"
+DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
 LOGIN_RE = re.compile(r"^[A-Za-z0-9-]{1,39}(\[bot\])?$")
 GUARD_CHECK = "A38 / report ({base})"
 """The guard's status in `required_checks`; its base is `BASE_TOKEN`."""
@@ -131,6 +137,8 @@ class Policy:
     a38_guard_removed: tuple[str, ...] = ()
     a38_accounts: frozenset[str] = frozenset()
     check_app_id: int = 0
+    a38_org_covered: str | None = None
+    """`a38.attribution.verified_digest` (the runner's `Policy.a38_org_covered`)."""
 
     def a38_for(self, repo: str) -> tuple[bool, bool]:
         """`(inline, guard_removed)` of `owner/name`."""
@@ -250,13 +258,25 @@ def parse(data: Any) -> Policy:
     if type(app_id) is not int or app_id <= 0:
         raise PolicyInvalid("check_app_id must be a positive GitHub App ID")
     repositories = _strings(entry["repositories"], PATTERN_RE, "repositories", empty=True)
-    a38 = _object(entry["a38"], A38_KEYS, "a38")
+    a38 = _object(entry["a38"], A38_KEYS | {ATTRIBUTION_KEY}, "a38", required=A38_KEYS)
     inline = _strings(a38["inline"], PATTERN_RE, "a38.inline", empty=True)
     removed = _strings(a38["guard_removed"], PATTERN_RE, "a38.guard_removed", empty=True)
     if not set(removed) <= set(inline):
         raise PolicyInvalid("a38.guard_removed names a repository a38.inline does not: it would be left unjudged")
     accounts = _strings(a38["accounts"], LOGIN_RE, "a38.accounts", empty=False)
-    return Policy(check, repositories, _rule(entry), inline, removed, frozenset(accounts), app_id)
+    covered = _attribution(a38[ATTRIBUTION_KEY]) if ATTRIBUTION_KEY in a38 else None
+    return Policy(check, repositories, _rule(entry), inline, removed, frozenset(accounts), app_id, covered)
+
+
+def _attribution(value: Any) -> str:
+    """The digest of `a38.attribution` (`Policy.a38_org_covered`), as the runner's parser reads it."""
+    entry = _object(value, ATTRIBUTION_KEYS, "a38.attribution")
+    if entry["org_variable"] != COVERED:
+        raise PolicyInvalid(f"a38.attribution.org_variable must be {COVERED}")
+    digest = entry["verified_digest"]
+    if not isinstance(digest, str) or not DIGEST_RE.fullmatch(digest):
+        raise PolicyInvalid("a38.attribution.verified_digest must be a SHA-256 in lower-case hex")
+    return digest
 
 
 def load(data: Any = None) -> Policy:
