@@ -173,7 +173,8 @@ D-2 to D-6 and the new D-7 were decided by the orchestrator on 2026-12-15 (22:15
 D-1 was left open by that mandate (it touches a secret); the owner decided it on 2026-12-18 for the merge (header).
 
 - **D-1 A write credential on the hub (decided by the owner on 2026-12-18 for the merge; open for P10 and P11a).**
-  Decided: the hub merges with a GitHub App of its own (contents and pull requests write), separate from the read-only App of ADR-1137; the owner creates and installs it and keeps its key ([ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 7).
+  Decided on 2026-12-18: the hub merges with a GitHub App of its own (contents and pull requests write), separate from the read-only App of ADR-1137.
+  Settled by the owner on 2026-12-19: no separate merge App is created; the hub merges with the one existing App of DFX Agent (6080269) through its shared credential provider, with a key of that App made for the hub alone and delivered through the per-device age/YubiKey process ([ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 7).
   Checks write, commit statuses write and actions write (P10, P11a) are not part of it and still wait for the owner.
   Merge, ready marking and gate dispatch need a GitHub credential that can write, and so do check runs and commit statuses: the approval gate writes the check run `agent/approval`, and the CI controller writes statuses and check runs and dispatches the gate (`src/agent_runner/ci/github.py` lines 22, 79 and 83).
   P6, P10 and P11a need it; P10 and P11a wait for the owner's decision on their permissions, and no code, App or key is built for them until then.

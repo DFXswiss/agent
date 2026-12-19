@@ -147,10 +147,11 @@ A webhook missed in step 2 is refused (`401 signature_invalid`, counted per reas
 
 The merge executor merges with the one existing GitHub App of DFX Agent (`dfx-agent`, App 6080269; the owner's decision of 2026-12-19, superseding a separate merge App of ADR-1316 D-1), through the hub's shared credential provider (`merging.policy.TokenSource`).
 It asks for a short-lived token per repository of the mandate and per operation (`READ`, `WRITE` of `merging.github_writer`), never installation-wide.
-There is no App, installation, key or variable of its own for merging; no App is created and no key is copied for it.
+There is no App, installation or variable of its own for merging, and the merge writer holds no key: the provider holds the hub's key of App 6080269; no App is created and no key is copied for it.
 Without the shared provider the executor's writer stays fail-closed: it claims nothing, and every merge request waits (the assessor, ADR-1688, is put in place by the switch alone).
 
-1. **The shared provider**: a `merging.policy.TokenSource` set as `context.github_tokens` in every hub process before `agent_hub.app._merging_started` runs; it must give only tokens of App 6080269's DFXswiss installation for exactly the asked repository and permissions.
+1. **The shared provider**: a `merging.policy.TokenSource` set as `context.github_tokens` in every hub process at the hub's start, before `agent_hub.app._merging_started` reads it for auto-merge's hand-over and before the first pass of the job `merging.execute`, which wires the writer once per process (a provider set later stays unused until the next restart).
+   It must give only tokens of App 6080269's DFXswiss installation for exactly the asked repository and permissions.
    Without it (`merging.jobs.tokens_of` is None) the writer stays `Unconfigured` and the executor claims nothing.
 2. **GitHub's side** stays as it is: no ruleset, branch protection, role or installation is changed by this runbook.
 3. **The switches**: `merge_requests` and `merge_executor` on for the environment in `src/agent_hub/features.json` (a reviewed change), then a release.
