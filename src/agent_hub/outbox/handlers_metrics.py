@@ -17,6 +17,10 @@ older runner has none (NULL). Every float bound for a `real` column is rounded t
 (`bodies.REAL_SAMPLE_FIELDS`), so a forged tiny value is stored as 0.0.
 Rollups and pruning belong to the monitoring area (HUB-16).
 
+The hub keeps the key, device, session and state of the newest sample of every entity in `hub.metric_latest` (`LATEST`,
+migration `20261219175412_metric_latest`), in the transaction of the samples: the platform overview finds the work VMs
+sampled within its window by that table instead of every raw sample of the window (rule E-87).
+
 The VM start queue of a device sample (`vm_queue`, VM-QUEUE) is not a series: the hub keeps the newest one per device
 in `hub.device_vm_queue` (the item's newest device sample with a queue; an older sample never replaces a newer row).
 Its time `ts` moves with every newer sample (the readers judge freshness by it), but the stored `entries` stay as they
@@ -66,6 +70,13 @@ INSERT = (
     f"INSERT INTO hub.metric_sample (entity_kind, entity_id, ts, device_id, session_id, {', '.join(COLUMNS)})"
     f" VALUES ({', '.join(['%s'] * (5 + len(COLUMNS)))}) ON CONFLICT DO NOTHING"
 )
+LATEST = (
+    "INSERT INTO hub.metric_latest AS l (entity_kind, entity_id, ts, device_id, session_id, state)"
+    " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (entity_kind, entity_id) DO UPDATE SET ts = EXCLUDED.ts,"
+    " device_id = EXCLUDED.device_id, session_id = EXCLUDED.session_id, state = EXCLUDED.state WHERE l.ts < EXCLUDED.ts"
+)
+"""Keep the newest sample of each entity of the item in `hub.metric_latest` (module docstring): an older sample, one
+reported twice or one that arrives after a newer one changes nothing."""
 QUEUE = (
     "INSERT INTO hub.device_vm_queue (device_id, ts, counts, entries) VALUES (%s, %s, %s, %s)"
     " ON CONFLICT (device_id) DO UPDATE SET ts = EXCLUDED.ts, counts = EXCLUDED.counts, entries = EXCLUDED.entries"
@@ -157,8 +168,16 @@ def handle(item: ItemContext, body: MetricsBody) -> None:
                 *(getattr(sample, name) for name in COLUMNS),
             )
         )
+    newest: dict[tuple[str, str], tuple[Any, ...]] = {}
+    for row in rows:
+        key = (row[0], row[1])
+        if key not in newest or row[2] > newest[key][2]:
+            newest[key] = row
+    state = 5 + COLUMNS.index("state")
     with item.connection.cursor() as cursor:
         cursor.executemany(INSERT, rows)
+        # sorted by key: two items of one device in parallel lock the rows in the same order
+        cursor.executemany(LATEST, [(*row[:5], row[state]) for _, row in sorted(newest.items())])
     store_queue(item, body)
 
 

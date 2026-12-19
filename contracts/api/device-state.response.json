@@ -2526,6 +2526,10 @@
                   "external"
                 ],
                 "description": "The fixed command the device runs: the root Dockerfile's of a branch rule, or the recipe's of an external image rule (agent_runner.ci.build.external_command, amendment of #1632)."
+              },
+              "replace_refused": {
+                "const": true,
+                "description": "ADR-1774 section 1.4: the hub takes the report failed with refused and this placement (the device refused the build's VM before it existed) and places just that VM on another eligible device; a device reports refused only for an order that names it, else error as before."
               }
             },
             "required": [
