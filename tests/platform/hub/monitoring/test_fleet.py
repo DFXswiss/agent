@@ -289,11 +289,10 @@ def test_the_fleet_serves_the_figures_of_the_shared_fixture(watch: Watch, monkey
         # the active work of the uncut lists: what the devices' `active` add up to
         "active_vms": sum(item["active"]["vms"] for item in found["devices"]),
         "active_sessions": sum(item["active"]["sessions"] for item in found["devices"]),
+        # the VMs per group of the uncut lists: what the devices' `group_counts` add up to
+        "groups": {group: sum(item["group_counts"][group] for item in found["devices"]) for group in fleet.GROUPS},
     }
     assert (summary["active_vms"], summary["active_sessions"]) == (3, 1)
-    # the VMs per group of the uncut lists: what the devices' `group_counts` add up to
-    summary["groups"] = {group: sum(item["group_counts"][group] for item in found["devices"]) for group in fleet.GROUPS}
-    assert sum(summary["groups"].values()) == summary["vms"]
     assert found["summary"] == summary
     # the hardware of the listed devices: sums of what each reported, never a share
     reported = [item["capacity"]["cpus"] for item in found["devices"] if item["capacity"].get("cpus", 0) > 0]
@@ -380,12 +379,13 @@ def test_active_work_is_apart_from_the_inventory(watch: Watch) -> None:
     assert {item["device_id"]: item for item in found["devices"]}[watch.own.id]["active"] == {"sessions": 2, "vms": 2}
     assert (found["summary"]["active_vms"], found["summary"]["active_sessions"]) == (3, 2)
     # stale samples: the device stopped reporting, so its VMs carry no work the page may show as active
-    watch.desk.execute(
-        "UPDATE hub.metric_sample SET ts = ts - make_interval(secs => %s) WHERE device_id = %s"
-        " AND entity_kind IN ('vm', 'workvm')",
-        STALE_SECONDS + 5,
-        watch.own.id,
-    )
+    for table in ("metric_sample", "metric_latest"):  # the samples and the newest of each, as the hub keeps it
+        watch.desk.execute(
+            f"UPDATE hub.{table} SET ts = ts - make_interval(secs => %s) WHERE device_id = %s"
+            " AND entity_kind IN ('vm', 'workvm')",
+            STALE_SECONDS + 5,
+            watch.own.id,
+        )
     found = read(reader)
     assert WVM in {item["vm_id"] for item in found["vms"]}  # still listed: within the grace of a work VM
     assert {item["device_id"]: item for item in found["devices"]}[watch.own.id]["active"] == {"sessions": 0, "vms": 0}
@@ -470,9 +470,7 @@ def test_a_ci_vm_is_listed_and_counted_as_ci_never_as_work(watch: Watch) -> None
     groups = found["summary"]["groups"]
     assert (groups["ci"], groups["work"]) == (2, before["summary"]["groups"]["work"] - 2)
     assert sum(groups.values()) == found["summary"]["vms"]
-    assert groups == {
-        group: sum(item["group_counts"][group] for item in found["devices"]) for group in fleet.GROUPS
-    }
+    assert groups == {group: sum(item["group_counts"][group] for item in found["devices"]) for group in fleet.GROUPS}
 
 
 def test_the_paused_devices_are_counted(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:

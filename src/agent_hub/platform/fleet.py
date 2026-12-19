@@ -110,6 +110,22 @@ GROUPS = ("agent", "pool", "work", "ci", "stopped", BROKEN)
 """The groups of a device's VMs (`group_of`), in display order."""
 STOPPED = frozenset({"stopping", "stopped", "deleting"})
 """The VM states of the group `stopped`."""
+OCCUPYING_SQL = ", ".join(f"'{state}'" for state in OCCUPYING)
+"""`OCCUPYING` as SQL literals: the predicate of the partial index `session_vm_occupying` (migration
+`20261219172651_session_vm_occupying`), which the planner can prove only from literals, never from a parameter."""
+SESSIONS_SQL = (
+    "(SELECT count(*) FROM hub.session s WHERE s.vm_id = {vm} AND s.vm_id IS NOT NULL"
+    f" AND s.state IN ({OCCUPYING_SQL}))"
+)
+"""The occupying sessions of the VM `{vm}`, read through `session_vm_occupying`: only the sessions on it now, never the
+history of ended sessions."""
+RECENT_WORKVMS = (
+    "(SELECT entity_kind, entity_id, ts, device_id, session_id, state FROM hub.metric_latest"
+    " WHERE entity_kind = 'workvm' AND ts > %s)"
+)
+"""The work VMs sampled since `%s` with the key, device, session and state of their newest sample, read from
+`hub.metric_latest` (index `metric_latest_recent`) instead of every raw sample of the window (migration
+`20261219175412_metric_latest`, rule E-87)."""
 CI_SQL = (
     "(EXISTS (SELECT 1 FROM hub.ci_vm c WHERE c.vm_id = {vm} AND c.session_id = {session})"
     " OR EXISTS (SELECT 1 FROM hub.reservation_counter r WHERE r.session_id = {session} AND r.vm_id = {vm}"
@@ -253,13 +269,11 @@ def _summary(connection: Connection, now: datetime, online_seconds: int) -> dict
         "WITH listed AS (SELECT 'vm' AS entity, v.id,"
         " CASE WHEN v.wg_id IS NULL THEN 'pool' ELSE 'agent' END AS kind, v.state,"
         " v.wg_id IS NOT NULL AND v.state <> ALL(%(stopped)s) AS open,"
-        " (SELECT count(*) FROM hub.session s WHERE s.vm_id = v.id AND s.state = ANY(%(occupying)s)) AS sessions"
+        f" {SESSIONS_SQL.format(vm='v.id')} AS sessions"
         " FROM hub.vm v JOIN hub.device d ON d.id = v.device_id"
         " WHERE v.state <> 'deleted' AND d.state <> 'removed' UNION ALL SELECT 'workvm', w.entity_id,"
         f" CASE WHEN {CI_SQL.format(vm='w.entity_id', session='w.session_id')} THEN 'ci' ELSE 'work' END,"
-        " w.state, w.state = %(running)s, 0 FROM"
-        " (SELECT DISTINCT ON (entity_id) entity_id, device_id, session_id, state FROM hub.metric_sample"
-        " WHERE entity_kind = 'workvm' AND ts > %(grace)s ORDER BY entity_id, ts DESC) w"
+        f" w.state, w.state = %(running)s, 0 FROM {RECENT_WORKVMS.replace('%s', '%(grace)s')} w"
         " JOIN hub.session s ON s.id = w.session_id JOIN hub.device d ON d.id = w.device_id"
         " WHERE d.state <> 'removed'),"
         " sampled AS (SELECT l.entity, l.sessions, n.ts >= %(fresh)s AS fresh, n.mem_alarms,"
@@ -275,7 +289,6 @@ def _summary(connection: Connection, now: datetime, online_seconds: int) -> dict
         + " FROM sampled",
         {
             "stopped": sorted(STOPPED),
-            "occupying": list(OCCUPYING),
             "running": RUNNING,
             "grace": now - SESSION_GRACE,
             "fresh": now - timedelta(seconds=STALE_SECONDS),
@@ -328,11 +341,11 @@ def _vms(connection: Connection, devices: list[str], now: datetime) -> tuple[lis
     found: list[dict[str, Any]] = []
     rows = connection.execute(
         "SELECT v.id, v.device_id, v.wg_id, w.org_id, v.state, v.cpus, v.memory_mib, v.disk_gib,"
-        " (SELECT count(*) FROM hub.session s WHERE s.vm_id = v.id AND s.state = ANY(%s))"
+        f" {SESSIONS_SQL.format(vm='v.id')}"
         " FROM hub.vm v JOIN hub.device d ON d.id = v.device_id LEFT JOIN hub.wg w ON w.id = v.wg_id"
         " WHERE v.state <> 'deleted' AND v.device_id = ANY(%s::uuid[])"
         " ORDER BY d.enrolled_at DESC, d.id DESC, (v.wg_id IS NULL), v.id LIMIT %s",
-        (list(OCCUPYING), devices, VMS_MAX + 1),
+        (devices, VMS_MAX + 1),
     ).fetchall()
     cut = len(rows) > VMS_MAX
     for vm_id, device, wg, org, state, cpus, memory_mib, disk_gib, sessions in rows[:VMS_MAX]:
@@ -351,12 +364,12 @@ def _vms(connection: Connection, devices: list[str], now: datetime) -> tuple[lis
             }
         )
     work = connection.execute(
-        "SELECT w.entity_id, w.device_id, w.session_id, s.org_id, s.wg_id, w.state, w.cpus, w.mem_limit_bytes,"
-        f" w.disk_limit_bytes, {CI_SQL.format(vm='w.entity_id', session='w.session_id')}"
-        " FROM (SELECT DISTINCT ON (entity_id) entity_id, device_id, session_id, state, cpus,"
-        " mem_limit_bytes, disk_limit_bytes FROM hub.metric_sample WHERE entity_kind = 'workvm' AND ts > %s"
-        " AND device_id = ANY(%s::uuid[]) ORDER BY entity_id, ts DESC) w JOIN hub.session s ON s.id = w.session_id"
-        " JOIN hub.device d ON d.id = w.device_id ORDER BY d.enrolled_at DESC, d.id DESC, w.entity_id LIMIT %s",
+        "SELECT w.entity_id, w.device_id, w.session_id, s.org_id, s.wg_id, w.state, m.cpus, m.mem_limit_bytes,"
+        f" m.disk_limit_bytes, {CI_SQL.format(vm='w.entity_id', session='w.session_id')}"
+        f" FROM {RECENT_WORKVMS} w"
+        " JOIN hub.metric_sample m ON m.entity_kind = w.entity_kind AND m.entity_id = w.entity_id AND m.ts = w.ts"
+        " JOIN hub.session s ON s.id = w.session_id JOIN hub.device d ON d.id = w.device_id"
+        " WHERE w.device_id = ANY(%s::uuid[]) ORDER BY d.enrolled_at DESC, d.id DESC, w.entity_id LIMIT %s",
         (now - SESSION_GRACE, devices, VMS_MAX + 1),
     ).fetchall()
     cut = cut or len(work) > VMS_MAX
@@ -414,8 +427,15 @@ def _orgs(connection: Connection, ids: Iterable[str | None]) -> tuple[list[dict[
 
 
 def fleet(connection: Connection, user: UUID, now: datetime, online_seconds: int) -> dict[str, Any]:
-    """`GET /v1/platform/fleet` (module docstring)."""
+    """`GET /v1/platform/fleet` (module docstring) for `user`: `403 forbidden` unless a platform admin."""
     require_admin(connection, user)
+    return overview(connection, now, online_seconds)
+
+
+def overview(connection: Connection, now: datetime, online_seconds: int) -> dict[str, Any]:
+    """The answer of `GET /v1/platform/fleet` (module docstring), the same for every platform admin; the caller has
+    checked the right (`require_admin`). The route shares one computation between the requests that arrive while it
+    runs (`agent_hub.platform.routes.get_fleet`)."""
     devices, devices_cut = _devices(connection, now, online_seconds)
     order = {device["device_id"]: index for index, device in enumerate(devices)}
     found, vms_cut = _vms(connection, list(order), now)

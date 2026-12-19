@@ -85,9 +85,9 @@ _WORK_SAMPLES = """
 INSERT INTO hub.metric_sample (entity_kind, entity_id, ts, device_id, session_id, cpu_ratio, mem_used_bytes,
   mem_limit_bytes, disk_used_bytes, disk_limit_bytes, net_rx_bytes, net_tx_bytes, uptime_seconds, reachable, state,
   cpus)
-SELECT 'workvm', 'wvm-' || lpad(to_hex(%(first)s + i), 8, '0'), %(now)s - make_interval(secs => %(ended)s + k * %(step)s + 3),
-  d.a[1 + i %% cardinality(d.a)], s.a[1 + i %% cardinality(s.a)], 1.0, 2^30, 4 * 2^30, 2^30, 50 * 2^30, k, k, 600,
-  true, 'running', 2
+SELECT 'workvm', 'wvm-' || lpad(to_hex(%(first)s + i), 8, '0'),
+  %(now)s - make_interval(secs => %(ended)s + k * %(step)s + 3), d.a[1 + i %% cardinality(d.a)],
+  s.a[1 + i %% cardinality(s.a)], 1.0, 2^30, 4 * 2^30, 2^30, 50 * 2^30, k, k, 600, true, 'running', 2
 FROM (SELECT array_agg(id ORDER BY id) AS a FROM hub.device) d,
   (SELECT array_agg(id ORDER BY id) AS a FROM (SELECT id FROM hub.session WHERE state = 'stopped' LIMIT 20000) x) s,
   generate_series(0, %(count)s - 1) i, generate_series(0, %(history)s - 1) k
@@ -115,10 +115,25 @@ SELECT s.a[1 + i %% cardinality(s.a)], 'wvm-' || lpad(to_hex(3758096384 + i), 8,
 FROM (SELECT array_agg(id ORDER BY id) AS a FROM (SELECT id FROM hub.session WHERE state = 'stopped' LIMIT 50000) x) s,
   generate_series(1, %(count)s) i
 """
+_LATEST = """
+INSERT INTO hub.metric_latest (entity_kind, entity_id, ts, device_id, session_id, state)
+SELECT DISTINCT ON (entity_kind, entity_id) entity_kind, entity_id, ts, device_id, session_id, state
+FROM hub.metric_sample ORDER BY entity_kind, entity_id, ts DESC
+ON CONFLICT (entity_kind, entity_id) DO UPDATE SET ts = EXCLUDED.ts, device_id = EXCLUDED.device_id,
+  session_id = EXCLUDED.session_id, state = EXCLUDED.state WHERE hub.metric_latest.ts < EXCLUDED.ts
+"""
+"""The newest sample of every entity of the estate, as the outbox handler keeps it (`handlers_metrics.LATEST`)."""
 WORK_FIRST = 0x10000000
 CI_FIRST = 0x20000000
 OLD_FIRST = 0x30000000
-FLEET_TABLES = ("hub.vm", "hub.session", "hub.metric_sample", "hub.ci_vm", "hub.reservation_counter")
+FLEET_TABLES = (
+    "hub.vm",
+    "hub.session",
+    "hub.metric_sample",
+    "hub.metric_latest",
+    "hub.ci_vm",
+    "hub.reservation_counter",
+)
 
 
 def _wvm(number: int) -> str:
@@ -145,6 +160,7 @@ def _fleet(owner: psycopg.Connection[Any], wg: str, now: Any) -> None:
         owner.execute(_CI_COUNTED, {**values, "low": _wvm(half), "high": _wvm(CI_FIRST + CI_VMS)})
         owner.execute(_OLD_CI, {**values, "count": OLD_CI_VMS})
         owner.execute(_COUNTERS, {**values, "count": COUNTERS})
+        owner.execute(_LATEST)
     owner.execute("ANALYZE " + ", ".join(FLEET_TABLES))
 
 
@@ -202,7 +218,7 @@ def test_the_fleet_answers_every_request_within_100_ms_at_a_large_fleet(
         try:
             for _ in range(ROUNDS):
                 _get(browser)
-        except BaseException as exc:  # noqa: BLE001 - reported below
+        except BaseException as exc:  # reported below
             failures.append(exc)
 
     threads = [threading.Thread(target=client, name=f"fleet-client-{n}") for n in range(PARALLEL)]
@@ -218,6 +234,18 @@ def test_the_fleet_answers_every_request_within_100_ms_at_a_large_fleet(
     answer = _get(browser)
     statements = _route_statements()
     phases = {"cold": cold, "warm": warm, "concurrent": concurrent}
+    lines = _figures(phases, statements, wall, per_request)
+    print("\n".join(lines))
+    _complete(answer)
+    slowest_statement = max((largest for _, largest in statements.values()), default=0.0)
+    over = sum(value > BOUND for found in phases.values() for value in found)
+    assert (over, slowest_statement <= BOUND) == (0, True), "\n".join(lines)
+
+
+def _figures(
+    phases: dict[str, list[float]], statements: dict[str, tuple[int, float]], wall: float, per_request: int
+) -> list[str]:
+    """The printed figures (module docstring): per phase every request, then per statement shape its slowest run."""
     lines = [
         f"fleet {name}: {len(found)} requests, slowest {max(found) * 1000:.1f} ms,"
         f" {sum(value > BOUND for value in found)} over 100 ms; every request ms"
@@ -230,8 +258,11 @@ def test_the_fleet_answers_every_request_within_100_ms_at_a_large_fleet(
         f"fleet statement: {count} runs, slowest {largest * 1000:.1f} ms: {shape[:160]}"
         for shape, (count, largest) in sorted(statements.items(), key=lambda item: -item[1][1])
     )
-    print("\n".join(lines))
-    # the estate is what the answer shows: every VM once, the CI VMs as CI, the groups adding up
+    return lines
+
+
+def _complete(answer: dict[str, Any]) -> None:
+    """The estate is what the answer shows: every VM once, the CI VMs as CI, the groups adding up."""
     summary = answer["summary"]
     groups = summary["groups"]
     assert len(answer["devices"]) == summary["devices"] > DEVICES
@@ -241,6 +272,3 @@ def test_the_fleet_answers_every_request_within_100_ms_at_a_large_fleet(
     assert "idle" in OCCUPYING  # the resting sessions of the estate occupy their agent VMs
     assert summary["active_vms"] == AGENT_VMS + WORK_VMS + CI_VMS
     assert summary["active_sessions"] == 2 * AGENT_VMS
-    slowest_statement = max((largest for _, largest in statements.values()), default=0.0)
-    over = sum(value > BOUND for found in phases.values() for value in found)
-    assert (over, slowest_statement <= BOUND) == (0, True), "\n".join(lines)
