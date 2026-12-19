@@ -243,7 +243,7 @@
     },
     "hub_pr_orchestration": {
       "environments": {
-        "dev": true,
+        "dev": false,
         "stg": true,
         "prd": false,
         "local": false

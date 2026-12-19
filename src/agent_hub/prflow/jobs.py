@@ -1,6 +1,8 @@
 """The shadow job of the hub's pull request orchestration (ADR-1661 step 2): `prflow.shadow`.
 
-Every `SWEEP_INTERVAL_SECONDS` while the switch `hub_pr_orchestration` is on, one pass plans at most `SWEEP_LIMIT` pull
+Every `SWEEP_INTERVAL_SECONDS` while the switch `hub_pr_orchestration` is on and the hub is PRD's or a local one
+(`live.ORCHESTRATED_ENVIRONMENTS`: DEV and STG have no real access to the DFX repositories, so a hub there plans
+nothing, whatever its switches say), one pass plans at most `SWEEP_LIMIT` pull
 requests (`store.candidates`, going on after the last one of the pass before) and records their intents in the shadow
 (`store.record_new`). Each pull request is decided in a transaction of its own, so a pass holds no row a request needs
 longer than one decision (ADR-1191 section 3). A pass:
@@ -25,7 +27,8 @@ While the switch `hub_pr_merge_handoff` is on as well (step 4 of ADR-1661), the 
 recorded enter the hub's merge queue of ADR-1660 (`handoff`), in the same transaction; the pass counts each outcome as
 `handoff:<outcome>`. The queue's executor revalidates every request and merges nothing while it is off.
 
-While the switch `hub_pr_live` is on and the hub holds its writer (`live.WRITER`, step 5 of ADR-1661), the intents are
+While the switch `hub_pr_live` is on, the hub is PRD's (`live.LIVE_ENVIRONMENTS`) and it holds its writer
+(`live.WRITER`, step 5 of ADR-1661), the intents are
 recorded in the mode `live`, and the job `prflow.live` carries out their GitHub writes; otherwise in the mode `shadow`,
 which nothing carries out.
 """
@@ -122,7 +125,8 @@ def decide(
 
 def sweep(context: Any) -> dict[str, int]:
     """One pass (module docstring); the count of each outcome and of the recorded intents (empty while off)."""
-    if not context.config.features.enabled(HUB_PR_ORCHESTRATION):
+    switches = context.config.features
+    if switches.environment not in live.ORCHESTRATED_ENVIRONMENTS or not switches.enabled(HUB_PR_ORCHESTRATION):
         return {}
     now = context.clock()
     known = chains()
@@ -132,8 +136,12 @@ def sweep(context: Any) -> dict[str, int]:
     _after[0] = opened[-1] if len(opened) == SWEEP_LIMIT else store.FIRST
     counted: dict[str, int] = {}
     budget = WRITE_BUDGET
-    handing = context.config.features.enabled(HUB_PR_MERGE_HANDOFF)
-    writing = context.config.features.enabled(HUB_PR_LIVE) and live.WRITER[0].available()
+    handing = switches.enabled(HUB_PR_MERGE_HANDOFF)
+    writing = (
+        switches.environment in live.LIVE_ENVIRONMENTS
+        and switches.enabled(HUB_PR_LIVE)
+        and live.WRITER[0].available()
+    )
     mode = store.LIVE if writing else store.SHADOW
     for repo_id, number in [*opened, *ended]:
         handed: list[str] | None = [] if handing else None

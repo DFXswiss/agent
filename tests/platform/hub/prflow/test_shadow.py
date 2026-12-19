@@ -34,8 +34,8 @@ REPO = "invented-org/invented-core"
 OTHER = "invented-org/invented-other"
 HEAD = "a" * 40
 NEXT = "b" * 40
-ON = features.Switches("dev", frozenset({features.HUB_PR_ORCHESTRATION}))
-OFF = features.Switches("dev", frozenset())
+ON = features.Switches("local", frozenset({features.HUB_PR_ORCHESTRATION}))
+OFF = features.Switches("local", frozenset())
 CHAINS = {REPO: Chain.of(["develop", "staging", "main"]), OTHER: Chain.of(["develop", "main"])}
 
 Pool = ConnectionPool[psycopg.Connection[Any]]
@@ -402,16 +402,44 @@ def test_intents_are_live_only_while_the_switch_is_on_and_the_writer_is_there(
     hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """ADR-1661 step 5: `prflow.live` carries out only `live` intents, so a pass records them only when it may."""
-    live_on = features.Switches("dev", frozenset({features.HUB_PR_ORCHESTRATION, features.HUB_PR_LIVE}))
+    on = frozenset({features.HUB_PR_ORCHESTRATION, features.HUB_PR_LIVE})
+    live_on = features.Switches("prd", on)
     _pull(owner, _repo(owner), 7)
     jobs.ASSESSOR[0] = Fixed(review2="missing", light="missing")
     jobs.sweep(_context(hub_pool, clock, live_on))
     assert {mode for _, mode in _modes(owner)} == {"shadow"}
     monkeypatch.setattr(live, "WRITER", [Available()])
+    # a local hub (synthetic fixtures only) plans, but never records a live intent: no real write outside PRD
     _pull(owner, _repo(owner, OTHER), 8)
+    jobs.sweep(_context(hub_pool, clock, features.Switches("local", on)))
     jobs.sweep(_context(hub_pool, clock, live_on))
     rows = owner.execute("SELECT number, mode FROM hub.core_pull_intent").fetchall()
-    assert {(int(row[0]), str(row[1])) for row in rows} == {(7, "shadow"), (8, "live")}
+    assert {(int(row[0]), str(row[1])) for row in rows} == {(7, "shadow"), (8, "shadow")}
+    _pull(owner, _repo(owner, "invented-org/third"), 9)
+    jobs.sweep(_context(hub_pool, clock, live_on))
+    rows = owner.execute("SELECT number, mode FROM hub.core_pull_intent WHERE number = 9").fetchall()
+    assert {str(row[1]) for row in rows} == {"live"}
+
+
+@pytest.mark.parametrize("environment", ["dev", "stg"])
+def test_a_hub_of_dev_or_stg_plans_nothing_whatever_its_switches_say(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, environment: str
+) -> None:
+    """The owner's rule of 2026-12-19: DEV and STG have no real access to the DFX repositories, so the orchestration's
+    jobs read and record nothing there, also with every switch on."""
+    _pull(owner, _repo(owner), 7)
+    on = frozenset({features.HUB_PR_ORCHESTRATION, features.HUB_PR_MERGE_HANDOFF, features.HUB_PR_LIVE})
+    assert jobs.sweep(_context(hub_pool, clock, features.Switches(environment, on))) == {}
+    assert _intents(owner) == []
+
+
+def test_the_shipped_switches_keep_the_orchestration_off_in_dev_and_stg() -> None:
+    """`features.json` never switches the orchestration on in DEV or STG (the owner's rule of 2026-12-19)."""
+    for environment in ("dev", "stg"):
+        switches = features.load().of(environment)
+        assert not {features.HUB_PR_ORCHESTRATION, features.HUB_PR_MERGE_HANDOFF, features.HUB_PR_LIVE} & set(
+            switches.on
+        ), environment
 
 
 def test_a_live_dispatch_counts_from_its_run_not_from_its_record(
