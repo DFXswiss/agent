@@ -27,6 +27,7 @@ from tests.platform.hub.automerge.support import NUMBER
 from tests.platform.hub.automerge.test_decision import (
     NEW_HEAD,
     OTHER_FACTS,
+    UNCLASSED,
     assignment,
     decided,
     events,
@@ -585,6 +586,19 @@ def test_a_decision_on_facts_without_merge_methods_audits_no_method(checkpoints:
     )
     assert "merge_method" not in detail
     assert set(automerge_store.FACT_FLAGS) <= set(detail)
+
+
+def test_a_link_the_workgroup_holds_is_not_decided_on_facts_in_no_class(checkpoints: Checkpoints) -> None:
+    """What `_audit` relies on when it names `change_class` of every row on facts without a merge order that is not
+    `not_eligible`: a reason the hub names before the class (`no_merge_account`) holds the link without a decision, so
+    facts in no class (no `change_class`) are never audited under it - no state row and no `pr.auto_merge` row."""
+    _task, _session, identity = ready(checkpoints)
+    desk = checkpoints.outbox.desk
+    desk.execute("DELETE FROM hub.github_enablement WHERE identity_id = %s", identity)
+    found = decided(checkpoints, merge_item(UNCLASSED))
+    assert found == [{"state": "waiting", "reason": "no_merge_account", "attempt": None}]
+    assert desk.rows("SELECT count(*) FROM hub.auto_merge_state") == [(0,)]
+    assert desk.rows("SELECT count(*) FROM hub.audit WHERE action = 'pr.auto_merge'") == [(0,)]
 
 
 def test_a_report_beyond_its_budget_orders_nothing(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:

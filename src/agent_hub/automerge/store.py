@@ -121,18 +121,18 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
   outcome changes nothing: the assignment carries the attempt (while the link may carry it out, else its ID only)
   until the device reports it.
 - **Without facts** (ADR-1316 P5; incident of 2026-12-15, when ten finished pull requests waited `unread` without a
-  word why): a report of a candidate without facts is decided with the reason `agent_hub.automerge.reads.why` names
-  from the hub's own records of the link's pull request - `read_throttled`, `read_failed`, `not_tied`, `not_core` or
-  `not_read_yet` - and its detail (`State.detail`, `hub.auto_merge_state.reason_detail`: GitHub's code, status and
-  message, the reset and the remaining points of the reader's budget, the source of a failed read). It is audited as
-  the event `waiting` with the detail, flat and without GitHub's message (`READ_AUDIT`, `read_<name>`), whenever the
-  reason or its detail changed, and shown with the link (`detail`, absent where there is none, so a client before
-  ADR-1316 P5 still reads every other link). The answer's `tell` names it once per new reason (with `detail`; not by
-  `told_key`, which needs a head); no device writes a notice of it - a device ignores a waiting reason it has no text
-  for, and the hub-written notice of ADR-1316 P4 tells the session. The `read_error` an older runner reports (why its
-  own read of the facts failed) is ignored like its facts: the hub builds the facts, so a device's read is no cause.
-  Every other reason carries no detail. `unread` is never decided any more; a row a previous hub wrote keeps it until
-  the link is decided again.
+  word why): a report of a candidate without facts is decided with the reason `agent_hub.automerge.reads.reason_of`
+  names from the hub's own records of the link's pull request - `read_throttled`, `read_failed`, `not_tied`,
+  `not_core` or `not_read_yet` - and its detail (`State.detail`, `hub.auto_merge_state.reason_detail`: GitHub's code,
+  status and message, the reset and the remaining points of the reader's budget, the source of a failed read). It is
+  audited as the event `waiting` with the detail, flat and without GitHub's message (`READ_AUDIT`, `read_<name>`),
+  whenever the reason or its detail changed, and shown with the link (`detail`, absent where there is none, so a
+  client before ADR-1316 P5 still reads every other link). The answer's `tell` names it once per new reason (with
+  `detail`; not by `told_key`, which needs a head); no device writes a notice of it - a device ignores a waiting
+  reason it has no text for, and the hub-written notice of ADR-1316 P4 tells the session. The `read_error` an older
+  runner reports (why its own read of the facts failed) is ignored like its facts: the hub builds the facts, so a
+  device's read is no cause. Every other reason carries no detail. `unread` is never decided any more; a row a
+  previous hub wrote keeps it until the link is decided again.
 - **Shown** (`views`): the `auto_merge` of every link answer - the setting and conditions, whether the link is a
   candidate (`effective`), and the state with its reason: a link that the workgroup switch or a missing merge account
   holds shows `waiting` with `workgroup_off` or `no_merge_account`; a link nothing wants any more (setting `off`, or
@@ -829,7 +829,7 @@ def _facts(
     unread: tuple[str, dict[str, Any]] | None = None,
 ) -> None:
     """The decision of a candidate without an open attempt on the facts of the report (module docstring); `unread` is
-    the reason and detail of a report without facts (`reads.why`)."""
+    the reason and detail of a report without facts (`reads.reason_of` of the report's prefetch)."""
     state = replace(decision.state or State(WAITING), classed=link.by_class)
     if facts is None:
         reason, detail = cast(tuple[str, dict[str, Any]], unread)  # `decide` reads it for every report without facts
@@ -992,8 +992,11 @@ def _audit(
             # why the head is in no class (ADR-1276); it stands for `change_class` (then `none` or not reported), so a
             # row keeps within `audit.chain.MAX_DETAIL_KEYS`
             detail["class_reason"] = class_reason(facts, asked=link.by_class)
-        elif facts.change_class is not None:
-            detail["change_class"] = facts.change_class  # the class the head was decided in (ADR-1276)
+        else:
+            # the class the head was decided in (ADR-1276): a head without a merge order that is not `not_eligible` is
+            # in a class (`conditions.classed`), so `change_class` is set; a link the workgroup holds (`workgroup_off`,
+            # `no_merge_account`) is no candidate and never decided
+            detail["change_class"] = facts.change_class
         detail.update({flag: getattr(facts, flag) for flag in FINISHED_FLAGS if getattr(facts, flag) is not None})
         if facts.merge_methods is not None:
             detail["merge_method"] = method_of(facts)  # the method the hub orders on these facts, null for none

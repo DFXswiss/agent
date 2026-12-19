@@ -1033,9 +1033,7 @@ def _batch(
     locks, as a report a moment earlier would have read them."""
     counts = Counter((item.wg_id, item.epoch, item.tag) for item in items)
     single = [item for item in items if counts[(item.wg_id, item.epoch, item.tag)] == 1]
-    rows = _links_all(
-        connection, [(item.wg_id, item.epoch, item.tag) for item in single if view.reads_wg(item.wg_id)]
-    )
+    rows = _links_all(connection, [(item.wg_id, item.epoch, item.tag) for item in single if view.reads_wg(item.wg_id)])
     found: dict[tuple[str, int, str], Batched] = {}
     open_items: list[tuple[Item, UUID]] = []
     closed: list[Item] = []
@@ -1165,8 +1163,6 @@ def _shown_anew(previous: tuple[Any, ...] | None, item: Item, now: datetime) -> 
     key = item.conflict_key if item.state == "conflict" else None
     stale = cast(datetime, previous[2]) < now - timedelta(seconds=CURRENT_S)
     return bool(previous[1] != item.state or previous[0] != key or stale)
-
-
 
 
 def autofix_on(switches: Switches | None) -> bool:

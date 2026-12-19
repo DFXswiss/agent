@@ -1,8 +1,8 @@
 """Support of the timing tests of ADR-1191 section 6 for ADR-1316 P5 (`agent_hub.automerge.reads`): the hub calls
 whose work the reasons without facts change answer every single request within 100 ms at a volume like production's.
 
-- `POST /v1/device/pr-watch`: `decide` reads `reads.why` for every candidate whose report carries no facts (one
-  statement over the link's newest involvement row with a core pull request's task link, the repository and the pull
+- `POST /v1/device/pr-watch`: the report's prefetch reads `reads.rows` for its candidates (one statement for every
+  link, over each link's newest involvement row with a core pull request's task link, the repository and the pull
   request) and writes the reason with its `reason_detail`; measured with a report without facts, with facts, and one
   that alternates between them (every call a new reason: the state row, its audit row and the notice change).
 - `GET /v1/workgroups/{wg}/pr-links` and `GET /v1/device/pr-watch`: the link reads, which select `reason_detail`.

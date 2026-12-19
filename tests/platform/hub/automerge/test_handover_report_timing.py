@@ -87,9 +87,7 @@ class Restore:
         ]
         self.update = sql.SQL("UPDATE {table} t SET {sets} FROM {snapshot} s WHERE {match}").format(
             table=self.table,
-            sets=sql.SQL(", ").join(
-                sql.SQL("{c} = s.{c}").format(c=sql.Identifier(column)) for column in columns
-            ),
+            sets=sql.SQL(", ").join(sql.SQL("{c} = s.{c}").format(c=sql.Identifier(column)) for column in columns),
             snapshot=self.snapshot,
             match=sql.SQL(" AND ").join(sql.SQL("t.{c} = s.{c}").format(c=sql.Identifier(column)) for column in key),
         )
@@ -117,10 +115,7 @@ def handed_over(
     owner.execute("UPDATE hub.core_repo SET full_name = %s WHERE full_name = %s", (MANDATE, rt.REPO))
     candidates = [rt.NUMBER - index for index in range(rt.CANDIDATES)]  # the measured link's, then `candidates`
     eligible = {
-        int(row[0])
-        for row in owner.execute(
-            ELIGIBLE, {"org": org, "numbers": candidates, "repo": MANDATE}
-        ).fetchall()
+        int(row[0]) for row in owner.execute(ELIGIBLE, {"org": org, "numbers": candidates, "repo": MANDATE}).fetchall()
     }
     positions = [index for index, number in enumerate(candidates) if number in eligible][:count]
     assert len(positions) == count, "the seed holds too few candidates open into develop"
