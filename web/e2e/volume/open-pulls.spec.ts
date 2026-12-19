@@ -47,7 +47,7 @@ test('route:/o/:org/pulls/repos/:owner/:name', async ({ volume }, info) => {
     id: 'route:/o/:org/pulls/repos/:owner/:name',
     path: orgPath(volume.data, '/pulls/repos/DFXswiss/agent'),
     primary: (page) => page.getByTestId('open-pulls.repo.back'),
-    ready: (page) => page.getByTestId('open-pulls.repo.none').or(page.getByTestId('open-pulls.repo.rows')),
+    ready: (page) => page.getByTestId('open-pulls.repo.empty').or(page.getByTestId('open-pulls.repo.rows')),
   });
 });
 

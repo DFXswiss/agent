@@ -32,6 +32,7 @@ import {
   splitRepo,
 } from '../../src/ui/screens/open-pulls/OpenPullsScreen';
 import { RepoPullsScreen } from '../../src/ui/screens/open-pulls/RepoPullsScreen';
+import { routes as workgroupRoutes } from '../../src/ui/screens/pulls/routes';
 import { SAME_RETURN_MS } from '../../src/ui/hooks/useFreshReload';
 import { PullOverviewScreen } from '../../src/ui/screens/pull-overview/PullOverviewScreen';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
@@ -760,6 +761,27 @@ describe('one entry "Pull Requests"', () => {
     expect(screen.getByTestId('open-pulls.workgroup.link')).toHaveAttribute('href', `/o/${t.org}/w/${t.wg}/pulls`);
   });
 
+  it.each(['all', 'people', 'obligations'])(
+    "leads the default workgroup's former sub-page /pulls/%s to the default workgroup, filters kept",
+    async (page) => {
+      const t = await taskWorld();
+      const redirects = workgroupRoutes.filter((route) => route.path === `/o/:org/pulls/${page}`);
+      const { router } = mount(
+        t,
+        [
+          ...redirects.map((route) => ({ path: route.path!, element: route.element })),
+          { path: `/o/:org/w/:wg/pulls/${page}`, element: <p data-testid="wg-sub">workgroup</p> },
+        ],
+        `/o/${t.org}/pulls/${page}?state=conflict&person=mine#q=fix`,
+      );
+      await screen.findByTestId('wg-sub');
+      expect(router.state.location.pathname).toBe(`/o/${t.org}/w/${t.wg}/pulls/${page}`);
+      expect(router.state.location.search).toBe('?state=conflict&person=mine');
+      expect(router.state.location.hash).toBe('#q=fix');
+      expect(router.state.historyAction).toBe('REPLACE');
+    },
+  );
+
   it("opens a repository's open pull requests inside the Agent, in pages with the way back", async () => {
     const t = await taskWorld();
     serveCounts(t, () => ({ repos: [{ repo: 'Example-Org/App', open: 55 }], total: 55, uncounted: 0 }));
@@ -773,8 +795,12 @@ describe('one entry "Pull Requests"', () => {
     await waitFor(() => expect(screen.getAllByTestId('open-pulls.repo.row')).toHaveLength(50));
     expect(router.state.location.pathname).toBe(`/o/${t.org}/pulls/repos/Example-Org/App`);
     expect(screen.getByTestId('open-pulls.repo.title')).toHaveTextContent('Example-Org/App · open pull requests');
-    expect(screen.getByTestId('open-pulls.repo.count')).toHaveTextContent('55');
+    expect(screen.getByTestId('open-pulls.repo.open')).toHaveTextContent('55');
     expect(list.reads).toEqual(['repo=Example-Org%2FApp']);
+    // the shared full-list shell (C4): its search, its orders and the filter bar with the person
+    expect(screen.getByTestId('open-pulls.repo')).toHaveAttribute('data-calm-page', 'full-list');
+    expect(screen.getByRole('searchbox', { name: 'Search a pull request' })).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Responsible person' })).toHaveValue('');
     const first = screen.getAllByTestId('open-pulls.repo.row')[0]!;
     expect(first).toHaveAttribute('data-number', '55');
     for (const badge of ['draft', 'release', 'ignored']) {
@@ -784,22 +810,22 @@ describe('one entry "Pull Requests"', () => {
       'href',
       'https://github.com/Example-Org/App/pull/55',
     );
-    expect(screen.queryByTestId('open-pulls.repo.first')).toBeNull();
-    // the next page is an address of its own
-    fireEvent.click(screen.getByTestId('open-pulls.repo.next'));
-    await waitFor(() => expect(screen.getAllByTestId('open-pulls.repo.row')).toHaveLength(5));
-    expect(router.state.location.search).toBe('?after=6');
-    expect(screen.queryByTestId('open-pulls.repo.next')).toBeNull();
-    // a live frame reads the same page again, the selection kept
+    // "Load more" of the shared list reads the next page; how many are loaded stands in the address
+    fireEvent.click(screen.getByTestId('open-pulls.repo.rows.load-more'));
+    await waitFor(() => expect(screen.getAllByTestId('open-pulls.repo.row')).toHaveLength(55));
+    expect(router.state.location.search).toBe('?pages=2');
+    expect(list.reads.slice(-2)).toEqual(['repo=Example-Org%2FApp', 'repo=Example-Org%2FApp&after=6']);
+    expect(screen.queryByTestId('open-pulls.repo.rows.load-more')).toBeNull();
+    // a live frame reads the same two pages again, the rows kept
+    const before = list.reads.length;
     act(() => frames.pulls(t.store, { org_id: t.org }));
-    await waitFor(() => expect(list.reads.at(-1)).toBe('repo=Example-Org%2FApp&after=6'));
-    expect(screen.getAllByTestId('open-pulls.repo.row')).toHaveLength(5);
-    expect(router.state.location.search).toBe('?after=6');
-    // back in the history returns to the first page, and the way back to the landing page
-    await act(async () => {
-      await router.navigate(-1);
-    });
-    await waitFor(() => expect(screen.getAllByTestId('open-pulls.repo.row')).toHaveLength(50));
+    await waitFor(() => expect(list.reads.length).toBe(before + 2));
+    expect(list.reads.slice(-2)).toEqual(['repo=Example-Org%2FApp', 'repo=Example-Org%2FApp&after=6']);
+    expect(screen.getAllByTestId('open-pulls.repo.row')).toHaveLength(55);
+    // a reload of the address shows the same rows, and the way back leads to the landing page
+    cleanup();
+    mount(t, PAGES, `/o/${t.org}/pulls/repos/Example-Org/App?pages=2`);
+    await waitFor(() => expect(screen.getAllByTestId('open-pulls.repo.row')).toHaveLength(55));
     expect(screen.getByTestId('open-pulls.repo.back')).toHaveAttribute('href', `/o/${t.org}/pulls`);
   });
 
@@ -807,8 +833,8 @@ describe('one entry "Pull Requests"', () => {
     const t = await taskWorld();
     serveList(t, 'example-org/never', null);
     const { router } = mount(t, PAGES, `/o/${t.org}/pulls/repos/example-org/never`);
-    expect(await screen.findByTestId('open-pulls.repo.none')).toHaveTextContent('no current read');
-    expect(screen.getByTestId('open-pulls.repo.count')).toHaveTextContent('–');
+    expect(await screen.findByTestId('open-pulls.repo.empty')).toHaveTextContent('no current read');
+    expect(screen.getByTestId('open-pulls.repo.open')).toHaveTextContent('–');
     expect(screen.queryAllByTestId('open-pulls.repo.row')).toHaveLength(0);
     await act(async () => {
       await router.navigate(`/o/${t.org}/pulls/repos/example-org/elsewhere`);
@@ -885,19 +911,21 @@ describe('the filter by responsible person', () => {
     await waitFor(() => expect(reads.length).toBe(before + 1));
     expect(reads.at(-1)).toBe(ada);
     expect(screen.getByRole('combobox', { name: 'Responsible person' })).toHaveValue(ada);
-    // another person, then "Mine" (the signed-in user), then back to All
+    // the calm filter bar (C5): the choice is a chip that removes it, with "Reset"
+    const chip = screen.getByTestId('open-pulls.filter.chip');
+    expect(chip).toHaveAttribute('data-key', 'person');
+    expect(screen.getByTestId('open-pulls.filter.reset')).toBeInTheDocument();
+    // "Mine" (the signed-in user)
     fireEvent.change(select, { target: { value: 'mine' } });
     await waitFor(() => expect(screen.getByTestId('open-pulls.overview.figure.total')).toHaveTextContent('4'));
     expect(router.state.location.search).toBe('?person=mine');
     expect(reads.at(-1)).toBe(bob);
-    // the choice is a step of the history: back returns to Ada
-    await act(async () => {
-      await router.navigate(-1);
-    });
-    await waitFor(() => expect(screen.getByTestId('open-pulls.overview.figure.total')).toHaveTextContent('2'));
-    fireEvent.change(screen.getByRole('combobox', { name: 'Responsible person' }), { target: { value: '' } });
+    // "Reset" returns to All: the unfiltered counts, no person in the address
+    fireEvent.click(screen.getByTestId('open-pulls.filter.reset'));
     await waitFor(() => expect(screen.getByTestId('open-pulls.overview.figure.total')).toHaveTextContent('8'));
     expect(router.state.location.search).toBe('');
+    expect(reads.at(-1)).toBe(null);
+    expect(screen.queryByTestId('open-pulls.person.hint')).toBeNull();
   });
 
   it("filters a repository's page by the person of the address and keeps it in its pages and the way back", async () => {
@@ -924,17 +952,13 @@ describe('the filter by responsible person', () => {
     expect(reads).toEqual([`repo=example-org%2Fapp&person=${ada}`]);
     expect(screen.getByRole('combobox', { name: 'Responsible person' })).toHaveValue(ada);
     expect(screen.getByTestId('open-pulls.repo.back')).toHaveAttribute('href', `/o/${t.org}/pulls?person=${ada}`);
-    fireEvent.click(screen.getByTestId('open-pulls.repo.next'));
-    await waitFor(() => expect(screen.getAllByTestId('open-pulls.repo.row')).toHaveLength(1));
-    expect(router.state.location.search).toBe(`?person=${ada}&after=11`);
+    fireEvent.click(screen.getByTestId('open-pulls.repo.rows.load-more'));
+    await waitFor(() => expect(screen.getAllByTestId('open-pulls.repo.row')).toHaveLength(51));
+    expect(router.state.location.search).toBe(`?person=${ada}&pages=2`);
     expect(reads.at(-1)).toBe(`repo=example-org%2Fapp&after=11&person=${ada}`);
-    expect(screen.getByTestId('open-pulls.repo.first')).toHaveAttribute(
-      'href',
-      `/o/${t.org}/pulls/repos/example-org/app?person=${ada}`,
-    );
-    // another choice starts again at the first page
+    // "All" through the shell's filter bar: the same pages, read without a person
     fireEvent.change(screen.getByRole('combobox', { name: 'Responsible person' }), { target: { value: '' } });
-    await waitFor(() => expect(screen.getAllByTestId('open-pulls.repo.row')).toHaveLength(50));
-    expect(router.state.location.search).toBe('');
+    await waitFor(() => expect(reads.at(-1)).toBe('repo=example-org%2Fapp&after=11'));
+    expect(router.state.location.search).toBe('?pages=2');
   });
 });

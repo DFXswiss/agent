@@ -1308,6 +1308,8 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Measured: the device load on 2026-12-18 by #1697 in a work VM with 4 cores and PostgreSQL 16; the audit-lock wait on 2026-12-18 by #1653 in a work VM with 4 cores and PostgreSQL 16 (the figures above); alone, by #1587 at its head `ed553a4` in a work VM with 4 cores and PostgreSQL 16 (before: 2026-12-17 by #1516, p95 9.2 ms, slowest 10.7 ms, on the answer without the two figures).
 - Volume and measurement: 50 repositories with 1,000 pull requests each (900 open), the setting at its 50 entries, more than production's 8 core repositories with about 280 open pull requests; each request whole through the hub's application (signature, rights, audit, statement, encoding), `tests/platform/hub/pulls/routes/test_pull_overview_timing.py`.
 - Repair: #1697 (merged) for the wait behind device work, #1653 for the audit-lock wait; the call holds under both loads only with both, and it stays a violation until a run of CI measures it within the bound (owner order of 2026-12-19).
+- With the filter `person` of ADR-1516 section 6 (#1828): two more statements, the workgroups the caller reads and the person's tasks, and the count in one grouped pass over the task links of the claimed open pull requests; at the volume above with 9,000 of the open pull requests claimed and a person with 3,001 tasks, 200 requests: p95 34.7 ms, slowest 36.4 ms; without `person` in the same run p95 5.1 ms, slowest 6.1 ms; 0 of 400 over 100 ms.
+- Measured: by #1828 on 2026-12-19 in a work VM with 4 cores and PostgreSQL 16, `test_pull_overview_timing.py`; the call stays a violation as the line above says.
 
 ### V48
 
@@ -1660,6 +1662,11 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - `PUT /v1/github-identities/{id}` with the same App, 50 new versions: base (develop's upsert) 7.0 / 7.2 / 5.1, head 6.5 / 6.7 / 5.0; the upsert at most 0.2 ms in both.
 - Measured: 2026-12-19 by #1759 at the hub, from the request handed to the application to the last byte, in `tests/platform/hub/github/test_installation_timing.py` on a work VM with 1 core and PostgreSQL 16.
 
+### M61
+
+- Call: `GET /v1/orgs/{org}/pulls/open-list` (ADR-1516 section 5), one page of 50 of one repository's open pull requests, at the volume of [V47](#v47): the first page p95 5.0 ms, slowest 5.1 ms; a page after number 101 slowest 7.7 ms; with `person` (ADR-1516 section 6; 9,000 claimed open pull requests, a person with 3,001 tasks) slowest 18.9 ms; 200 requests each, 0 of 600 over 100 ms.
+- Measured: by #1828 on 2026-12-19 in a work VM with 4 cores and PostgreSQL 16, each request whole through the hub's application, `tests/platform/hub/pulls/routes/test_pull_overview_timing.py`.
+
 ### M60
 
 - Calls: the two routes of the merge constraints (ADR-1316 D-7, ADR-1660 amendment of 2026-12-19; no device route, KONZEPT E-88), 200 requests each after 20 warm ones, slowest / p99 / median in ms; 0 of 1,400 over 100 ms.
@@ -1909,6 +1916,8 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/o/{org}/pulls/all` | anon | plain | open, section 5 |
 | GET | `/o/{org}/pulls/obligations` | anon | plain | not measured |
 | GET | `/o/{org}/pulls/people` | anon | plain | not measured |
+| GET | `/o/{org}/pulls/repos` | anon | plain | not measured |
+| GET | `/o/{org}/pulls/repos/{owner}/{name}` | anon | plain | not measured |
 | GET | `/o/{org}/repos` | anon | plain | open, section 5 |
 | GET | `/o/{org}/repos/all` | anon | plain | open, section 5 |
 | GET | `/o/{org}/repos/{former}` | anon | plain | not measured |
@@ -2227,7 +2236,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/orgs/{org}/pulls/ignores` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/pulls/ignores/{id}/remove` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/pulls/open-counts` | browser | plain | violation [V47](#v47) |
-| GET | `/v1/orgs/{org}/pulls/open-list` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/pulls/open-list` | browser | plain | holds [M61](#m61) |
 | GET | `/v1/orgs/{org}/pulls/summary` | browser | plain | partly measured [P2](#p2) |
 | GET | `/v1/orgs/{org}/pulls/{owner}/{name}/{number}` | browser | plain | not measured |
 | PUT | `/v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix` | browser | plain | violation [V17](#v17) |

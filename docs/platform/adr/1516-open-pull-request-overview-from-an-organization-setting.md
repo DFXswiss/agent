@@ -110,7 +110,9 @@ This section is the owner's decision of 2026-12-19.
 
 This section is the owner's decision of 2026-12-19; the semantics were decided by the task's orchestrator on the owner's standing rule.
 
-- The landing page offers "Responsible person" (default "All") in its head; the choice stands in the address as `?person=<user ID>` and goes with "Show all", the repository pages, their pages and the live reads.
+- The landing page, the sub-page of every repository and the page of one repository offer "Responsible person" (default "All") in the calm filter bar (C5, a chip with "Reset" while chosen); the choice stands in the address as `?person=<user ID>` (or `mine`) and goes with "Show all", the repository links, the loaded pages and the live reads.
+- The page of one repository is a full-list sub-page in the shared shell (C4) with search and orders; "Load more" reads the next page of 50 and the number of loaded pages stands in the address (`?pages=`, at most 20), so a reload, a link and back show the same rows and a live read reads the same pages again.
+- The default workgroup's former sub-pages `/o/:org/pulls/all`, `/o/:org/pulls/people` and `/o/:org/pulls/obligations` lead to the same pages of the default workgroup (`/o/:org/w/:wg/pulls/...`), query and fragment kept.
 - The hub filters `open-counts` and `open-list` by `person`: a pull request counts for the responsible person of its responsible task (ADR-1137 section 6), the task's person, else its owner, an agent read as its user - the rule `agent_hub.tasks.people.PERSON_SQL` that the workgroup's pages fall back to.
 - Only a task in a workgroup the caller reads names a person, so the filter reveals nothing of another workgroup, and the options are the people of the organization the page already knows.
 - The person a member sets on one workgroup link by hand is not part of it: those links are sealed and name no repository the hub could count (ADR-014), so a hub count by them is impossible and a count in the browser would break E-58 and read every link page.

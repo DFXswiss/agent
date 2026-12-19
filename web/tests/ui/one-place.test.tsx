@@ -745,20 +745,15 @@ const SUB_PAGES: Readonly<
     // every task of one workgroup with its filters
     module: 'src/ui/screens/tasks/TaskListScreen.tsx',
   },
-  // the pull requests of a workgroup (calm pages WP-6): every open pull request with search, order and filters
-  '/o/:org/pulls/all': { landing: '/o/:org/pulls', module: 'src/ui/screens/pulls/PullsAllScreen.tsx' },
+  // the pull requests of a workgroup (calm pages WP-6): every open pull request with search, order and filters; the
+  // default workgroup's former addresses below `/o/:org/pulls` lead to these (owner decision of 2026-12-19)
   '/o/:org/w/:wg/pulls/all': { landing: '/o/:org/w/:wg/pulls', module: 'src/ui/screens/pulls/PullsAllScreen.tsx' },
   // every responsible person of the open pull requests older than 24 hours (PR-STALE-BY-PERSON)
-  '/o/:org/pulls/people': { landing: '/o/:org/pulls', module: 'src/ui/screens/pulls/PullsPeopleScreen.tsx' },
   '/o/:org/w/:wg/pulls/people': {
     landing: '/o/:org/w/:wg/pulls',
     module: 'src/ui/screens/pulls/PullsPeopleScreen.tsx',
   },
   // the merged pull requests whose reviews or fixes are pending (ADR-1153), which the open list never holds
-  '/o/:org/pulls/obligations': {
-    landing: '/o/:org/pulls',
-    module: 'src/ui/screens/pulls/PullsObligationsScreen.tsx',
-  },
   '/o/:org/w/:wg/pulls/obligations': {
     landing: '/o/:org/w/:wg/pulls',
     module: 'src/ui/screens/pulls/PullsObligationsScreen.tsx',

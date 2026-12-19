@@ -35,7 +35,7 @@
 // `useFreshReload`, never a clock of its own. An answer for another org, of an older read or after the page closed is
 // dropped.
 import '../../../core/i18n/lazy/repos';
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useParams } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
 import { loadOpenCounts, type OpenCount, type OpenCounts } from '../../../core/repos/openCounts';
@@ -43,6 +43,7 @@ import { selectDirectory } from '../../../core/tasks/directory';
 import type { TasksContext } from '../../../core/tasks/pull';
 import { sendErrorCode } from '../../../core/tasks/send';
 import { Card } from '../../calm/Card';
+import { FilterBar, type FilterDef } from '../../calm/FilterBar';
 import { FullListPage } from '../../calm/FullListPage';
 import { type Figure, Overview, OVERVIEW_LIMIT } from '../../calm/Overview';
 import { Info } from '../../calm/Info';
@@ -100,45 +101,52 @@ export function usePersonChoice(): { readonly choice: string; readonly person: s
   return { choice, person };
 }
 
-/** "Responsible person" (ADR-1516 section 6): one choice in the head of the page, "All" by default, then "Mine" and
- *  the people of the organization by name (as the organization's verified log names them; no read of its own); a
- *  person in the address who is no option is named as well, never shown as an ID. The choice stands in the address,
- *  so a link, the back button and the live reads keep it. */
-export function PersonFilter({ org }: { readonly org: string }) {
+/** The filter "Responsible person" (ADR-1516 section 6) as a filter of the calm filter bar (C5): "All" (the bar's
+ *  empty choice) by default, then "Mine" and the people of the organization by name (as the organization's verified log
+ *  names them; no read of its own); a person in the address who is no option is named as well, never shown as an ID.
+ *  The choice stands in the address under `PERSON_KEY`, so a link, the back button and the live reads keep it; the bar
+ *  shows it as a chip with "Reset". */
+export function usePersonFilter(org: string): FilterDef {
   const { t } = useI18n();
-  const id = useId();
   const [choice] = useQueryParam(PERSON_KEY);
-  const { write } = useUrlFilters(PERSON_KEYS);
   const people = usePeople(org);
   const { state } = useOrgView(org);
   const directory = useDirectory(org, state !== null);
-  const known = choice === '' || choice === 'mine' || people.some((person) => person.id === choice);
+  return useMemo(() => {
+    const known = choice === '' || choice === 'mine' || people.some((person) => person.id === choice);
+    return {
+      key: PERSON_KEY,
+      label: t('repos.open.person'),
+      options: [
+        { value: 'mine', label: t('repos.open.person.mine') },
+        ...people.map((person) => ({ value: person.id, label: person.name })),
+        ...(known ? [] : [{ value: choice, label: personName(t, directory, choice) }]),
+      ],
+    };
+  }, [t, choice, people, directory]);
+}
+
+/** The filter bar of the landing page with the one filter "Responsible person" (`usePersonFilter`), and what the chosen
+ *  filter counts in one sentence. */
+function PersonBar({ org }: { readonly org: string }) {
+  const { t } = useI18n();
+  const filter = usePersonFilter(org);
+  const filters = useMemo(() => [filter], [filter]);
+  const { values, set, write } = useUrlFilters(PERSON_KEYS);
   return (
     <div className="flex min-w-0 flex-col gap-1" data-testid="open-pulls.person">
-      <label htmlFor={id} className="text-xs font-medium text-gray-600">
-        {t('repos.open.person')}
-      </label>
-      <select
-        id={id}
-        className="min-h-11 w-full min-w-0 rounded-[10px] border border-gray-300 bg-white px-3 text-sm md:min-h-10 md:w-64"
-        value={choice}
-        aria-describedby={`${id}-hint`}
-        // a new person starts at the first page of a repository's list; the choice is a step "back" undoes
-        onChange={(event) => write({ [PERSON_KEY]: event.target.value, after: null }, 'push')}
-        data-testid="open-pulls.person.select"
-      >
-        <option value="">{t('repos.open.person.all')}</option>
-        <option value="mine">{t('repos.open.person.mine')}</option>
-        {people.map((person) => (
-          <option key={person.id} value={person.id}>
-            {person.name}
-          </option>
-        ))}
-        {!known && <option value={choice}>{personName(t, directory, choice)}</option>}
-      </select>
-      <p id={`${id}-hint`} className="text-xs text-gray-600" data-testid="open-pulls.person.hint">
-        {t(choice === '' ? 'repos.open.person.hint.all' : 'repos.open.person.hint')}
-      </p>
+      <FilterBar
+        filters={filters}
+        values={values}
+        onChange={set}
+        onReset={() => write({ [PERSON_KEY]: null })}
+        testId="open-pulls.filter"
+      />
+      {values[PERSON_KEY] !== '' && (
+        <p className="text-xs text-gray-600" data-testid="open-pulls.person.hint">
+          {t('repos.open.person.hint')}
+        </p>
+      )}
     </div>
   );
 }
@@ -443,7 +451,7 @@ function Landing({ org }: { readonly org: string }) {
           <Heading org={org} />
           <ReadAt at={read.readAt} />
         </header>
-        <PersonFilter org={org} />
+        <PersonBar org={org} />
         <Read read={read} />
         {answer !== null &&
           (answer.repos.length === 0 ? (
@@ -566,11 +574,13 @@ function All({ org }: { readonly org: string }) {
   const { t } = useI18n();
   const { choice, person } = usePersonChoice();
   const read = useOpenCounts(org, person);
+  const filter = usePersonFilter(org);
+  const filters = useMemo(() => [filter], [filter]);
   return (
     <FullListPage<OpenCount>
       title={t('repos.open.all.title')}
       back={{ to: openPullsPath(org, choice), label: t('repos.open.title') }}
-      intro={<PersonFilter org={org} />}
+      filters={filters}
       listId="open-pulls.all"
       items={read.answer?.repos ?? []}
       getKey={(item) => item.repo}
