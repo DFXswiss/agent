@@ -20,7 +20,7 @@ import psycopg
 import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK
-from agent_hub.centralbuilds import loop, seams, store
+from agent_hub.centralbuilds import jobs, loop, seams, store
 from agent_hub.device.features import record_features
 from agent_hub.errors import HubError
 from agent_hub.scheduler import load
@@ -696,11 +696,14 @@ def test_a_refused_vm_goes_to_another_device_and_waits_visibly_on_one(  # noqa: 
         [ordered] = store.executor_orders(connection, UUID(executor.id))
         assert (ordered["state"], ordered["step"]) == ("placing", None)  # the executor serves no head meanwhile
         hold = store.refusal_hold()
-        assert hold >= 60  # the setting's default, never shorter than an interval of the loop
-        _pass_at(connection, now + timedelta(seconds=hold - 1))  # the next pass comes within the hold
+        assert hold == 2 * jobs.INTERVAL_SECONDS  # the setting's default (60 s) is below the floor of two intervals
+        # the next pass: the job sleeps its interval after a pass ends and reads its clock after the heads, so it comes
+        # more than one interval after a refusal right behind the previous pass (Review 1 at d6b2f1c7)
+        _pass_at(connection, now + timedelta(seconds=jobs.INTERVAL_SECONDS + 5))
         placed = _newest(connection)
         if targets == 1:  # no eligible device but the refusing one, held: it waits visibly through the hold
             assert (placed.state, placed.reason, placed.device) == (loop.PLACING, loop.REFUSED, str(refusing))
+            assert _pass_at(connection, now + timedelta(seconds=hold - 1)).rows == 0
             _pass_at(connection, now + timedelta(seconds=hold))  # the first pass after the hold
             placed = _newest(connection)
         assert (placed.state, placed.placements, placed.reason) == (loop.BUILDING, 2, None)

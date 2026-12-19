@@ -31,7 +31,7 @@ decides each next row in one transaction (`decide`, the job `centralbuilds.loop`
    core). Without one the build waits `placing`. A build a device gave back with `refused` (`loop.on_refused`, ADR-1774
    section 1.4: the device refused its VM before it existed) waits `placing` with the reason `refused` and that device
    in its row, and every placement of its head leaves out each device that refused it within the hold (`refusing`,
-   `refusal_hold`: `AGENT_HUB_REFUSAL_HOLD_SECONDS`, at least one interval of the loop): just that VM goes to another
+   `refusal_hold`: `AGENT_HUB_REFUSAL_HOLD_SECONDS`, at least two intervals of the loop): just that VM goes to another
    eligible device, nothing else moves, and while no device
    can take it, it shows `refused` and is placed as soon as one can. The fourth refused placement ends the build
    `error` with `refused`, and the next poll judges the same head again (`loop.judged_again`): nothing ran, so nothing
@@ -739,14 +739,16 @@ def _place(
 def refusal_hold() -> int:
     """How long a device that refused a VM of a head stays out of that head's placements, in seconds (`refusing`): the
     hub's hold after a refusal for lack of capacity, `AGENT_HUB_REFUSAL_HOLD_SECONDS` (`agent_hub.scheduler.settings`,
-    the hold of a refused session's next attempt), and at least one interval of the loop (`jobs.INTERVAL_SECONDS`): a
-    refusal comes between two passes, so the hold always covers the next pass, the one that places the VM elsewhere.
-    The hub cannot see why a device refused (its disk, its admission), and a runner's reported figures change with
-    nearly every heartbeat, so no report ends the hold earlier."""
+    the hold of a refused session's next attempt, bound by the job at every pass), and at least two intervals of the
+    loop (`jobs.INTERVAL_SECONDS`). The job sleeps its interval after a pass ends and reads its clock after the heads,
+    so two passes lie more than one interval apart: a refusal right after a pass would outlast a hold of one interval
+    by less than the next pass's delay (Review 1 at d6b2f1c7). Two intervals always cover the next pass, the one that
+    places the VM elsewhere. The hub cannot see why a device refused (its disk, its admission), and a runner's reported
+    figures change with nearly every heartbeat, so no report ends the hold earlier."""
     from agent_hub.centralbuilds import jobs  # noqa: PLC0415 - the job imports this module
     from agent_hub.scheduler import settings  # noqa: PLC0415 - the scheduler imports the central area
 
-    return max(settings.refusal_hold_seconds(), int(jobs.INTERVAL_SECONDS))
+    return max(settings.refusal_hold_seconds(), 2 * int(jobs.INTERVAL_SECONDS))
 
 
 def refusing(connection: Connection, placing: list[loop.Build], now: datetime) -> dict[str, frozenset[str]]:
