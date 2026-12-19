@@ -6,7 +6,7 @@ Status: Proposed (2026-12-17); amends [ADR-1417](1417-coordinator-mode-the-pull-
 - Deviates from DESIGN.md: no
 - Summary: For a task in the working mode `coordinator` whose head GitHub reports as conflicting, the hub's reader lists the files both sides changed since the merge base, and the conflict job names them with the steps that avoid the refusals measured in 30 days.
   A merge the list predicts as clean gets a job without resolution and without tests.
-  A clean merge without any model turn is not possible today, because the hub's only GitHub write credential is its merge App, which writes only merges (section "The gap").
+  A clean merge without any model turn is not possible today, because the hub's only GitHub write credential is its merge executor's writer on DFX Agent's one App, which writes only merges (section "The gap").
   The option has its own switch, `coordinator_base_merge` in `src/agent_hub/features.json`.
 
 (Numbered after its pull request, `adr/README.md`.)
@@ -82,7 +82,7 @@ An empty list in a job is the hub's own prediction of a clean merge; the next he
 ## The gap: no clean merge without the model
 
 - A merge that turns out clean still needs one short turn of the session: `github.merge_base`, `github.commit` with `merge: true`, `github.push`.
-- The hub cannot make it itself: its only GitHub write credential is its merge App, which writes only merges (ADR-1660; D-1 of ADR-1316 is open for any other write), and it cannot start an operation of a session without the model.
+- The hub cannot make it itself: its only GitHub write credential is its merge executor's writer on DFX Agent's one App, which writes only merges (ADR-1660; D-1 of ADR-1316 is open for any other write), and it cannot start an operation of a session without the model.
 - GitHub's `PUT /repos/{r}/pulls/{n}/update-branch` with `expected_head_sha` would merge a clean base into the head with a merge commit GitHub signs, but only with a write credential.
 - Carrying it out as a new order of a device with the merge account is no way either: it would add GitHub coordination to `src/agent_runner`, which rule E-88 forbids.
 - With D-1 the hub calls `update-branch` itself for a head whose list is empty, and gives the job only when GitHub refuses it (a real conflict).
