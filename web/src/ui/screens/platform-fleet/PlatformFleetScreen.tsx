@@ -123,6 +123,7 @@ import { useAppEnv } from '../../shell/context';
 import { CapacityBadge } from '../devices/CapacityBadge';
 import { wholeGib } from '../devices/Capacity';
 import { LoadFigure } from '../devices/LoadFigure';
+import { RunnerBelow } from '../devices/RunnerBelow';
 import { NotAvailable } from '../errors/pages';
 import { ActionDialog, BUTTON, DANGER } from '../members/ActionDialog';
 import { MemoryBadge, MemoryInside } from '../monitoring/memory';
@@ -394,35 +395,10 @@ function HostValue(props: {
 const DEVICE_STATES: readonly string[] = ['pending_certification', 'active', 'decertified'];
 
 /** KONZEPT E-89: "Outdated" for a device whose runner the hub judged below the minimum runner version, with the
- *  running and the minimum version in words ("unknown" for a runner that reported none of the form), read together by
- *  a screen reader; nothing for any other device. */
+ *  running and the minimum version in words - the one badge of the device card (`devices/RunnerBelow.tsx`); nothing
+ *  for any other device. */
 function RunnerOutdated({ device }: { readonly device: FleetDevice }) {
-  const { t } = useI18n();
-  const below = runnerOutdated(device);
-  if (below === null) return null;
-  return (
-    <span
-      className="flex min-w-0 flex-wrap items-center gap-x-2"
-      data-testid="platform-fleet.device.outdated"
-      data-running={String(below.running ?? '')}
-      data-expected={String(below.expected)}
-    >
-      <StateLabel
-        label={t('platform-fleet.runner.outdated')}
-        tone="bad"
-        code={below.state}
-        testId="platform-fleet.device.outdated.state"
-      />
-      <span className="min-w-0 text-sm text-gray-700 [overflow-wrap:anywhere]">
-        {below.running === null
-          ? t('platform-fleet.runner.outdated.unknown', { expected: String(below.expected) })
-          : t('platform-fleet.runner.outdated.detail', {
-              running: String(below.running),
-              expected: String(below.expected),
-            })}
-      </span>
-    </span>
-  );
+  return <RunnerBelow version={device.runner_version} testId="platform-fleet.device.outdated" />;
 }
 
 /** The runner version of a device in words (the page of one device): the running and the minimum version as the hub

@@ -3814,7 +3814,9 @@ The measured values open by themselves only for the warnings of the host beside 
   Members who are no admins see nothing of it.
 - Rename (admin, `device.profile`).
 - **Runner below the minimum version (KONZEPT E-89).**
-  The card of a device whose `runner_version` the hub judged `below_minimum_version` shows a red badge with the running and the expected version, "Runner below the minimum version (runs 1, needs 2) – gets no new work" / "Runner unter der Mindestversion (läuft 1, braucht 2) – bekommt keine neuen Aufträge" (an unknown running version: "runs an older runner" / "läuft ein älterer Runner").
+  The card of a device whose `runner_version` the hub judged `below_minimum_version` shows the red badge "Outdated" / "Veraltet" followed by the running and the minimum version, "Runner 1, minimum version 2 – gets no new work" / "Runner 1, Mindestversion 2 – bekommt keine neuen Aufträge".
+  A runner that reported no valid version (none, or one out of form) reads "Runner version unknown, minimum version 2 – gets no new work" / "Runner-Version unbekannt, Mindestversion 2 – bekommt keine neuen Aufträge".
+  The platform overview (§7.6) shows the same badge with the same texts (`ui/screens/devices/RunnerBelow.tsx`).
   A device that meets the minimum, a malformed value or an older hub without the field shows nothing; the client judges nothing itself.
 - **Names of devices without a label.**
   The runner proposes a name from the hardware (`name_hint` of the hub's device
