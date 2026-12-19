@@ -87,7 +87,12 @@ describe('the header search', () => {
     t.client.on(`GET /v1/workgroups/${WG2}/tasks`, () => ({ tasks: [], next_before: null }));
     expect(await findByNumber(t.context, t.org, 5)).toBeNull();
     // an answer out of form and a failure fail the search - never "no such task"
-    for (const body of [{ total: 1 }, { groups: { field: 'topic', values: [] } }, { groups: { field: 'workgroup' } }, null]) {
+    for (const body of [
+      { total: 1 },
+      { groups: { field: 'topic', values: [] } },
+      { groups: { field: 'workgroup' } },
+      null,
+    ]) {
       t.client.on(counts, () => body);
       await expect(findByNumber(t.context, t.org, 5)).rejects.toMatchObject({ code: 'unavailable' });
     }

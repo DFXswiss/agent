@@ -61,7 +61,8 @@ export function countedWorkgroup(body: unknown): string | null {
     throw new HubError('unavailable', 200);
   }
   const found = groups.values.find(
-    (item: unknown) => isRecord(item) && typeof item.value === 'string' && typeof item.count === 'number' && item.count > 0,
+    (item: unknown) =>
+      isRecord(item) && typeof item.value === 'string' && typeof item.count === 'number' && item.count > 0,
   ) as { readonly value: string } | undefined;
   return found?.value ?? null;
 }

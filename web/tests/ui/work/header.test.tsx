@@ -210,9 +210,10 @@ describe('the header search', () => {
     type('8');
     await waitFor(() => expect(options()).toHaveLength(1));
     // two requests: the count, then the one workgroup it named
-    expect(
-      second.t.client.calls.slice(before).map((call) => `${call.method} ${call.target.split('?')[0]}`),
-    ).toEqual([`GET /v1/orgs/${second.t.org}/tasks/counts`, `GET /v1/workgroups/${second.t.wg}/tasks`]);
+    expect(second.t.client.calls.slice(before).map((call) => `${call.method} ${call.target.split('?')[0]}`)).toEqual([
+      `GET /v1/orgs/${second.t.org}/tasks/counts`,
+      `GET /v1/workgroups/${second.t.wg}/tasks`,
+    ]);
     act(() =>
       second.t.store.update('tasks', (tasks) => {
         const { [S1]: _gone, ...rest } = tasks.tasks;
