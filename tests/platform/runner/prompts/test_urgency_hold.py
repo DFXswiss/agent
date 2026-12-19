@@ -88,6 +88,50 @@ def test_a_hold_suspends_the_session_keeps_a_prompt_and_continues_both_once(rig:
     run(rig, body)
 
 
+def test_a_released_hold_wakes_the_delivery_and_resumes_the_idle_session_for_its_prompt(rig: Rig) -> None:
+    """2026-12-19 (tasks #1718 and #2216): a session held while idle stays `suspended` after the release (no turn to
+    continue); the prompt that arrived during the hold is said once (`resume_held`), the release wakes the delivery at
+    once (`fallback.release_wake`), and the delivery resumes the session and hands it the prompt - no continuation
+    sentence, nothing twice."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session(1, state="idle")
+        _ordered(pk, sid, 2, wait={"until": time_text(UNTIL), "dfx_choice": False}, reason="urgency_hold")
+        await fallback.run_once(pk.deliverer)
+        assert (await pk.session(sid)).state == "suspended"
+        pause = await _pause(pk, sid)
+        assert pause is not None
+        assert not pause.interrupted
+        event_id = add_prompt(env, 1, "follow", text="Weiter?")
+        await pull(env)
+        await pk.route(sid, 1, event_id)
+        await pk.deliverer.advance(sid)
+        await pk.deliverer.advance(sid)
+        assert pk.guest.texts() == []
+        assert [line for line in pk.lines if "resume_held" in line and event_id in line] != []
+        assert len([line for line in pk.lines if "resume_held" in line]) == 1  # said once per prompt
+        # the release: the hold ends, the session stays suspended, and the delivery is woken at once
+        pk.deliverer.trigger.clear()
+        _ordered(pk, sid, 3, wait=None, reason=None)
+        await fallback.run_once(pk.deliverer)
+        assert await _pause(pk, sid) is None
+        assert not pauses.held(env.context, sid)
+        assert (await pk.session(sid)).state == "suspended"
+        assert pk.deliverer.trigger.is_set()
+        await pk.deliverer.advance(sid)
+        assert "create_session" in pk.guest.names()  # resumed for the prompt
+        assert pk.guest.texts() == ["Weiter?"]
+        # a run that releases nothing wakes nothing
+        pk.deliverer.trigger.clear()
+        await fallback.run_once(pk.deliverer)
+        assert not pk.deliverer.trigger.is_set()
+        await pk.deliverer.advance(sid)
+        assert pk.guest.texts() == ["Weiter?"]
+
+    run(rig, body)
+
+
 async def _pause(pk: PKit, sid: str) -> pauses.Pause | None:
     async with pk.env.pool.connection() as conn:
         return await pauses.get(conn, sid)
