@@ -526,6 +526,8 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - A request over the bound waited for a stall of the runner disk's flush of that one commit.
 - Measured by #1729 on one 4-core work VM with PostgreSQL 16 (`pg_walinspect`): the cancel 18 to 19 statements and 2,816 B of WAL (median), the revoke 20 to 21 statements and 2,344 B; slowest, p99 and median 9.4 / 7.1 / 4.5 ms and 6.1 / 6.0 / 4.1 ms.
 - #1729 removes the durable commit of their repetitions that change nothing ([M49](#m49)); the commit of a change stays, so these figures stay as they are.
+- #1741 does the same for the end of an ended merge order (`POST /v1/workgroups/{wg}/merge-orders/{order}/end`, its repetition): it took the order `FOR UPDATE` before it found nothing to change, a durable commit of a row lock alone.
+- On a work VM whose disk delays each write by 60 ms (dm-delay under the WAL of PostgreSQL 16, 30 requests each) that repetition took 125.1 to 274.1 ms (median 141.6 ms) on develop 23f7b0cd and 1.6 to 2.9 ms (median 1.7 ms) with #1741, which writes only the replay nonce; on the plain disk 1.9 to 3.8 ms and 1.5 to 3.8 ms.
 - Repair: none yet (a pull request of its own, ADR-1191 section 6).
 
 ### V23

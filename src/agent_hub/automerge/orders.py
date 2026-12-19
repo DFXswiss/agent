@@ -189,15 +189,23 @@ def create(
 def end(
     connection: Connection, user: UUID, wg: UUID, order_id: UUID, *, now: datetime, session: bool = False
 ) -> dict[str, Any]:
-    """`POST /v1/workgroups/{wg}/merge-orders/{id}/end` (module docstring, "Record"): an ended order stays ended."""
+    """`POST /v1/workgroups/{wg}/merge-orders/{id}/end` (module docstring, "Record"): an ended order stays ended.
+
+    An order the read finds ended is answered from that read without a row lock: the lock made the repetition a write
+    transaction with a durable commit of its own that changed nothing (ADR-1191 section 4, violation V22 of
+    `docs/platform/hub-call-inventory.md`). Only an order to end is locked and read again, so one ended between the two
+    reads stays as it is."""
     org = admin_of(connection, user, wg, session=session)
-    row = connection.execute(
-        f"SELECT {_COLUMNS} FROM hub.auto_merge_order WHERE id = %s AND wg_id = %s FOR UPDATE", (order_id, wg)
-    ).fetchone()
+    read = f"SELECT {_COLUMNS} FROM hub.auto_merge_order WHERE id = %s AND wg_id = %s"
+    row = connection.execute(read, (order_id, wg)).fetchone()
     if row is None:
         raise HubError("not_found")
     if row[-1] is not None:
         unchanged()
+        return _view(row)
+    row = cast(tuple[Any, ...], connection.execute(f"{read} FOR UPDATE", (order_id, wg)).fetchone())  # never deleted
+    if row[-1] is not None:
+        unchanged()  # ended between the read and the lock
         return _view(row)
     ended = connection.execute(
         f"UPDATE hub.auto_merge_order SET ended_by = %s, ended_at = %s WHERE id = %s RETURNING {_COLUMNS}",
