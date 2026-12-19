@@ -351,7 +351,8 @@ class ReadLog:
     def flush(self, *, all_windows: bool = True, final: bool = False) -> int:
         """End the windows (all, or only the expired ones) and write the `audit.repeat` rows of those with repeats in
         one transaction; the number written. On failure the rows wait for the next call. `final` (the flush of `stop`)
-        waits for the audit lock to chain the waiting first rows, so a stop drops no repeat count."""
+        waits for the audit lock to chain the first rows that wait when it begins, so a stop places their repeat
+        counts; `stop` names the repeats of a later one as lost (`unplaced`)."""
         with self._flushing:
             return self._flush(all_windows=all_windows, final=final)
 
@@ -359,9 +360,10 @@ class ReadLog:
         """Append the first rows that wait for their place (any process's) and give this process's waiting windows
         their `first_seq`, also where another process's pass appended the row. A sweep runs one pass that does not wait
         for the audit lock (`readwait.chain`); the final flush, and a sweep while more windows wait than `max_keys`, run
-        passes that wait for it until no row waits (`readwait.chain_all`), so a stop drops no repeat count and the
-        windows that wait stay bounded (background work, never a request). A failure is logged; the rows and windows
-        wait for the next sweep, and at a stop `stop` names the repeats that are lost (`unplaced`)."""
+        passes that wait for it until every row that waited when they began is appended (`readwait.chain_all`), so the
+        windows that wait stay bounded and a stop places every repeat count of those rows (background work, never a
+        request). A failure is logged; the rows and windows wait for the next sweep, and at a stop `stop` names the
+        repeats that are lost (`unplaced`), also those of a read whose row began to wait after the passes began."""
         with self._lock:
             mine = {
                 window.waiting: window
