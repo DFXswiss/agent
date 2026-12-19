@@ -367,6 +367,7 @@ agent-hub platform build-rule --key-file <root key file> --hub <hub> --label <la
   `from_unpinned` is an image of a `FROM`, `COPY --from`, `ADD --from`, `RUN --mount` or the frontend that is neither pinned by digest nor an earlier stage.
   A `RUN --mount` spec is read as BuildKit's CSV, with quoted fields and its keys in any case; a spec BuildKit could not read (a stray `"`) is `build_conf_invalid`.
   `cargo_unlocked` holds for a `RUN` of the exec form (`RUN ["cargo", "build"]`, also after a leading Unicode space) and for every command with the word `cargo` and later `build`, `install` or `b`, also after global options such as `cargo -q build`.
+  The `--locked` must stand in that command: commands end at `&&`, `||`, `;`, `|`, `&` and a newline, a comment counts for nothing, and of `sh -c` (also `bash`, `ash`, `dash`) only the script counts.
   The frontend is found as BuildKit v0.29.0 finds it: after a BOM and a `#!` line, a `#` or `//` syntax directive, or the `syntax` of a JSON document; a JSON document or a Dockerfile without `FROM` is `build_conf_invalid`.
   It also refuses with `source_tag_missing`, `source_tag_moved` (the tag no longer names `COMMIT` on the source remote), `source_commit_mismatch`.
 - Every step first reads the socket (section 9a) and refuses before anything else without its answer: `credential_socket_unavailable`, `credential_socket_invalid`, `credential_missing`.
