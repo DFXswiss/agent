@@ -48,6 +48,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
+import hmac
 import importlib.metadata
 import json
 import os
@@ -57,7 +58,7 @@ import secrets
 import shutil
 import socket
 import stat
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -136,8 +137,8 @@ class DockerError(Exception):
         self.reason = reason
 
 
-Runner = Callable[[Sequence[str], float], Any]
-"""`await run(argv, timeout) -> (returncode, stdout)`: one Docker call (`Docker.call`; tests replace it)."""
+Runner = Callable[..., Any]
+"""`await run(argv, timeout[, env=...]) -> (returncode, stdout)`: one Docker call (`Docker.call`; tests replace it)."""
 
 
 def rootless_socket(uid: int | None = None) -> Path:
@@ -223,7 +224,11 @@ class Docker:
     engine: Path | None = None
     """The rootless engine's socket (None: `rootless_socket` of the account)."""
 
-    async def call(self, argv: Sequence[str], timeout: float = DOCKER_TIMEOUT_S) -> tuple[int, str]:
+    async def call(
+        self, argv: Sequence[str], timeout: float = DOCKER_TIMEOUT_S, env: Mapping[str, str] | None = None
+    ) -> tuple[int, str]:
+        """One Docker call; `env` adds variables to the client's own environment (a value named by `--env NAME`
+        without a value: never on a command line another account can read)."""
         trusted_client(self.program)
         account = self.account()
         check_account(account)
@@ -232,7 +237,7 @@ class Docker:
         try:
             process = await spawner.start(
                 [self.program, *argv],
-                env=docker_env(self.config_dir, engine),
+                env={**(env or {}), **docker_env(self.config_dir, engine)},
                 stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL,
@@ -257,9 +262,11 @@ def container_name(request_id: str) -> str:
     return NAME_PREFIX + request_id
 
 
-def run_argv(name: str, request_id: str, image: str, box: Path, token: str) -> list[str]:
+def run_argv(name: str, request_id: str, image: str, box: Path) -> list[str]:
     """`docker run` of one login's container (module docstring); nothing of it comes from the hub or a page. Its
-    directory is mounted read-only: the container connects to the executor's two sockets there and writes nothing."""
+    directory is mounted read-only: the container connects to the executor's two sockets there and writes nothing.
+    `TOKEN_ENV` is named without its value; the value reaches the client through its environment (`_run_container`),
+    never through a command line another account could read."""
     return [
         "run",
         "--detach",
@@ -285,7 +292,7 @@ def run_argv(name: str, request_id: str, image: str, box: Path, token: str) -> l
         "/tmp:rw,nosuid,nodev,size=1g",
         *LIMITS,
         "--env",
-        f"{TOKEN_ENV}={token}",
+        TOKEN_ENV,
         "--mount",
         f"type=bind,source={box},target={MOUNT},readonly",
         image,
@@ -560,7 +567,7 @@ class Bridge:
         try:
             try:
                 line = await asyncio.wait_for(reader.readline(), HEAD_TIMEOUT_S)
-                if line != f"GET /{self.token} HTTP/1.1\r\n".encode():
+                if not hmac.compare_digest(line, f"GET /{self.token} HTTP/1.1\r\n".encode()):
                     raise ConnectionError("foreign")
                 inner = await self.control.take(PROBE_TIMEOUT_S)
             except (TimeoutError, OSError, ValueError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
@@ -802,7 +809,7 @@ async def start(
         await parts.control.start()
         token = secrets.token_hex(16)
         parts.started = True
-        await _run_container(call, run_argv(name, request_id, image, mount, token))
+        await _run_container(call, run_argv(name, request_id, image, mount), token)
         log("container_started")
         await check_confined(call, name, mount, log)
         await wait_ready(parts.control, call, name)
@@ -814,10 +821,11 @@ async def start(
         raise
 
 
-async def _run_container(call: Runner, argv: list[str]) -> None:
-    """`docker run`, carried to its end even when the login is cancelled meanwhile (bounded by `DOCKER_TIMEOUT_S`), so
-    the removal that follows never runs before the engine created the container."""
-    task = asyncio.ensure_future(call(argv, DOCKER_TIMEOUT_S))
+async def _run_container(call: Runner, argv: list[str], token: str) -> None:
+    """`docker run` with the token in the client's environment only, carried to its end even when the login is
+    cancelled meanwhile (bounded by `DOCKER_TIMEOUT_S`), so the removal that follows never runs before the engine
+    created the container."""
+    task = asyncio.ensure_future(call(argv, DOCKER_TIMEOUT_S, env={TOKEN_ENV: token}))
     try:
         code, _ = await asyncio.shield(task)
     except asyncio.CancelledError:

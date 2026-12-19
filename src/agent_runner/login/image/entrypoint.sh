@@ -3,11 +3,11 @@
 # and holds two sockets the executor serves; the container has no network of its own (--network none) and writes
 # nothing there.
 # - The browser's proxy on 127.0.0.1:3128 leads only to /run/login/proxy.sock, the executor's sign-in proxy.
-# - Playwright's browser server listens on the container's own loopback, on the login's random path only.
+# - Playwright's browser server (server.js) listens on the container's own loopback, on the login's random path only;
+#   that path comes from the environment, never from a command line.
 # - Two dialers each connect to that server first and only then into /run/login/control.sock, so a connection reaches
 #   the executor only while the server listens; each dials again when its connection ends.
 set -eu
-: "${LOGIN_TOKEN:?}"
 socat TCP-LISTEN:3128,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:/run/login/proxy.sock &
 dial() {
   while :; do
@@ -16,4 +16,4 @@ dial() {
 }
 dial &
 dial &
-exec node /opt/login/node_modules/playwright-core/cli.js run-server --port 3000 --host 127.0.0.1 --path "/${LOGIN_TOKEN}"
+exec node /opt/login/server.js

@@ -7,12 +7,13 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import importlib.metadata
 import json
 import os
 import socket
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -44,12 +45,16 @@ class FakeDocker:
             **answers,
         }
         self.dialers: list[asyncio.Task[None]] = []
+        self.envs: list[dict[str, str]] = []
+        """The client environments the calls added (the token of `docker run`)."""
         self.box: Path | None = None
         self.confinement: dict[str, Any] = {}
         """Changes of the container the fake engine reports back (`confined`)."""
 
-    async def __call__(self, argv: Sequence[str], timeout: float) -> tuple[int, str]:
+    async def __call__(self, argv: Sequence[str], timeout: float, env: dict[str, str] | None = None) -> tuple[int, str]:
         self.calls.append(list(argv))
+        if env is not None:
+            self.envs.append(dict(env))
         if argv[0] == "run":
             source = next(item for item in argv if item.startswith("type=bind,"))
             self.box = Path(source.split("source=", 1)[1].split(",", 1)[0])
@@ -102,8 +107,8 @@ class Serving(FakeDocker):
     """A fake engine whose `run` starts a container that came up: its two dialers connect into the executor's
     `control.sock`, each joined to the browser server (`_browser_server`), as the image's entrypoint does."""
 
-    async def __call__(self, argv: Sequence[str], timeout: float) -> tuple[int, str]:
-        answer = await super().__call__(argv, timeout)
+    async def __call__(self, argv: Sequence[str], timeout: float, env: dict[str, str] | None = None) -> tuple[int, str]:
+        answer = await super().__call__(argv, timeout, env)
         if argv[0] == "run":
             assert self.box is not None
             path = self.box / container.CONTROL_SOCKET
@@ -238,12 +243,11 @@ def start(docker: FakeDocker, tmp_path: Path, manager: FakeManager | None = None
 
 
 def test_the_container_has_no_network_no_privilege_and_only_its_own_directory(tmp_path: Path) -> None:
-    argv = container.run_argv("agent-login-req1", "req1", IMAGE, tmp_path / "box", "f00d")
-    text = " ".join(argv)
-    # its one variable: the login's random path, nothing of the executor's environment
+    argv = container.run_argv("agent-login-req1", "req1", IMAGE, tmp_path / "box")
+    # its one variable: the login's random path, named only - its value is on no command line
     assert argv.count("--env") == 1
-    assert argv[argv.index("--env") + 1] == "LOGIN_TOKEN=f00d"
-    argv = [word for word in argv if word not in ("--env", "LOGIN_TOKEN=f00d")]
+    assert argv[argv.index("--env") + 1] == "LOGIN_TOKEN"
+    argv = [word for word in argv if word not in ("--env", "LOGIN_TOKEN")]
     text = " ".join(argv)
     assert argv[0] == "run"
     assert argv[-1] == IMAGE
@@ -448,8 +452,11 @@ def test_a_login_gets_its_container_and_the_end_removes_it(tmp_path: Path) -> No
     run = next(call for call in docker.calls if call[0] == "run")
     assert "agent-login-req1" in run
     assert "--network" in run
-    token = run[run.index("--env") + 1].removeprefix("LOGIN_TOKEN=")
+    assert run[run.index("--env") + 1] == "LOGIN_TOKEN"
+    assert len(docker.envs) == 1  # only `docker run` gets it, through the client's environment
+    token = docker.envs[0]["LOGIN_TOKEN"]
     assert len(token) == 32
+    assert all(token not in word for call in docker.calls for word in call)
     assert manager.chromium.connected["endpoint"].startswith("ws://127.0.0.1:")
     assert manager.chromium.connected["endpoint"].endswith(f"/{token}")
     options = json.loads(manager.chromium.connected["headers"]["x-playwright-launch-options"])
@@ -957,6 +964,15 @@ def test_the_docker_client_runs_a_call_bounded_and_ends_it_on_timeout_and_cancel
     try:
         code, out = asyncio.run(client.call(["-c", 'printf "%s %s" "$DOCKER_HOST" "$DOCKER_CONFIG"']))
         assert (code, out) == (0, f"unix://{engine} {tmp_path}")
+        # a value named by `--env NAME` reaches the client through its environment; it cannot replace the engine
+        added = {"LOGIN_TOKEN": "f00d", "DOCKER_HOST": "unix:///var/run/docker.sock"}
+        code, out = asyncio.run(client.call(["-c", 'printf "%s %s" "$LOGIN_TOKEN" "$DOCKER_HOST"'], env=added))
+        assert (code, out) == (0, f"f00d unix://{engine}")
+        unusable = container.Docker(tmp_path, program="/etc/hostname", account=lambda: account, engine=engine)
+        if Path("/etc/hostname").is_file() and os.stat("/etc/hostname").st_uid == 0:
+            with pytest.raises(container.DockerError) as caught:
+                asyncio.run(unusable.call(["version"]))  # root's file, but no program: the start fails
+            assert caught.value.reason == "docker_unavailable"
         with pytest.raises(container.DockerError) as caught:
             asyncio.run(client.call(["-c", "sleep 30"], timeout=0.2))
         assert caught.value.reason == "docker_timeout"
@@ -976,6 +992,153 @@ def test_the_docker_client_runs_a_call_bounded_and_ends_it_on_timeout_and_cancel
         server.close()
 
 
+def test_the_proxy_closes_the_providers_side_when_the_browser_leaves_before_the_tunnel() -> None:
+    """The L5 path: the `200` cannot be written, so the upstream connection just opened is closed too."""
+    closed: list[str] = []
+
+    class Gone:
+        def write(self, data: bytes) -> None:
+            pass
+
+        async def drain(self) -> None:
+            raise ConnectionResetError
+
+        def close(self) -> None:
+            closed.append("browser")
+
+    class Upstream:
+        def close(self) -> None:
+            closed.append("provider")
+
+    async def public_name(host: str, port: int) -> list[str]:
+        return [PUBLIC]
+
+    async def opener(address: str, port: int) -> Any:
+        return object(), Upstream()
+
+    async def go() -> None:
+        reader = asyncio.StreamReader()
+        reader.feed_data(b"CONNECT claude.ai:443 HTTP/1.1\r\n\r\n")
+        proxy = container.Proxy(Path("/unused"), lambda _: None, public_name, opener=opener)
+        await proxy._tunnel(reader, cast(Any, Gone()))
+
+    asyncio.run(go())
+    assert closed == ["provider", "browser"]
+
+
+def test_every_failure_of_the_read_back_refuses_and_removes(tmp_path: Path) -> None:
+    async def failing(argv: Sequence[str], timeout: float) -> tuple[int, str]:
+        raise container.DockerError("docker_timeout")
+
+    async def absent(argv: Sequence[str], timeout: float) -> tuple[int, str]:
+        return 1, ""
+
+    def check(run: Any) -> str:
+        with pytest.raises(SandboxError) as caught:
+            asyncio.run(container.check_confined(run, "agent-login-req1", tmp_path, lambda _: None))
+        return caught.value.reason
+
+    assert check(failing) == "docker_timeout"
+    assert check(absent) == "container_start"
+    exec_fails = FakeDocker()
+    exec_fails.box = tmp_path
+
+    async def no_exec(argv: Sequence[str], timeout: float) -> tuple[int, str]:
+        if argv[0] == "exec":
+            raise container.DockerError("docker_timeout")
+        result: tuple[int, str] = await exec_fails(argv, timeout)
+        return result
+
+    assert check(no_exec) == "docker_timeout"
+
+
+def test_the_wait_for_ready_refuses_when_the_engine_does_not_answer(tmp_path: Path) -> None:
+    async def failing(argv: Sequence[str], timeout: float) -> tuple[int, str]:
+        raise container.DockerError("docker_timeout")
+
+    async def go() -> None:
+        control = container.Control(tmp_path / container.CONTROL_SOCKET)
+        await control.start()
+        try:
+            await container.wait_ready(control, failing, "agent-login-req1", timeout=5.0)
+        finally:
+            await control.close()
+
+    with pytest.raises(SandboxError) as caught:
+        asyncio.run(go())
+    assert caught.value.reason == "container_start"
+
+
+def test_a_failing_docker_run_refuses_with_its_reason(tmp_path: Path) -> None:
+    class RunFails(FakeDocker):
+        async def __call__(
+            self, argv: Sequence[str], timeout: float, env: dict[str, str] | None = None
+        ) -> tuple[int, str]:
+            if argv[0] == "run":
+                self.calls.append(list(argv))
+                raise container.DockerError("docker_timeout")
+            return await super().__call__(argv, timeout, env)
+
+    docker = RunFails()
+    with pytest.raises(SandboxError) as caught:
+        start(docker, tmp_path)
+    assert caught.value.reason == "docker_timeout"
+    assert docker.calls[-1] == ["rm", "--force", "agent-login-req1"]
+
+
+def test_a_login_directory_that_exists_already_refuses_before_anything_starts(tmp_path: Path) -> None:
+    work = workdir(tmp_path)
+    container.box_path(work, "req1").write_text("", encoding="utf-8")  # not ours to replace
+    docker = FakeDocker()
+
+    async def go() -> None:
+        await container.start(
+            IMAGE, "req1", work, URL, starter=FakeManager, timeout=5.0, log=lambda _: None, run=docker
+        )
+
+    with pytest.raises(SandboxError) as caught:
+        asyncio.run(go())
+    assert caught.value.reason == "box_invalid"
+    assert docker.calls == []
+
+
+def test_the_sweep_and_the_helpers_fail_quietly(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def failing(argv: Sequence[str], timeout: float) -> tuple[int, str]:
+        raise container.DockerError("docker_timeout")
+
+    async def refused(argv: Sequence[str], timeout: float) -> tuple[int, str]:
+        return 1, "agent-login-old\n"
+
+    lines: list[str] = []
+    asyncio.run(container.sweep(failing, lines.append))
+    asyncio.run(container.sweep(refused, lines.append))
+    assert lines == []  # nothing removed, nothing claimed
+    assert container._json("not json") is None
+    assert container._public("not an address") is False
+    assert "127.0.0.1" in asyncio.run(container.system_resolve("127.0.0.1", 443))
+
+    def missing(name: str) -> str:
+        raise importlib.metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(importlib.metadata, "version", missing)
+    assert container.playwright_version() is None
+
+
+def test_a_probe_on_a_connection_that_breaks_is_no_answer(tmp_path: Path) -> None:
+    async def go() -> bool:
+        control = container.Control(tmp_path / container.CONTROL_SOCKET)
+        await control.start()
+        try:
+            _, writer = await asyncio.open_unix_connection(str(control.path))
+            writer.transport.abort()  # dropped at once: the probe gets no status line
+            await asyncio.sleep(0.05)
+            return await container._answers(control)
+        finally:
+            await control.close()
+
+    assert asyncio.run(go()) is False
+
+
 def test_a_cancelled_login_waits_for_its_docker_run_before_it_removes_the_container(tmp_path: Path) -> None:
     """The removal never runs before the engine created the container: a cancel during `docker run` waits for it."""
     order: list[str] = []
@@ -985,7 +1148,9 @@ def test_a_cancelled_login_waits_for_its_docker_run_before_it_removes_the_contai
             super().__init__()
             self.started = asyncio.Event()
 
-        async def __call__(self, argv: Sequence[str], timeout: float) -> tuple[int, str]:
+        async def __call__(
+            self, argv: Sequence[str], timeout: float, env: dict[str, str] | None = None
+        ) -> tuple[int, str]:
             if argv[0] == "run":
                 order.append("run_started")
                 self.started.set()
@@ -993,7 +1158,7 @@ def test_a_cancelled_login_waits_for_its_docker_run_before_it_removes_the_contai
                 order.append("run_ended")
             if argv[0] == "rm":
                 order.append("rm")
-            return await super().__call__(argv, timeout)
+            return await super().__call__(argv, timeout, env)
 
     async def go() -> None:
         docker = SlowRun()

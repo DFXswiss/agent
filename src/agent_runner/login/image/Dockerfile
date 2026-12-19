@@ -18,6 +18,7 @@ RUN npm install --omit=dev --no-audit --no-fund --no-save "playwright-core@${PLA
     && rm -rf /var/lib/apt/lists/* /root/.npm
 
 COPY --chmod=0555 entrypoint.sh /opt/login/entrypoint.sh
+COPY --chmod=0444 server.js /opt/login/server.js
 RUN groupadd --gid 65532 login && useradd --uid 65532 --gid 65532 --no-create-home --home-dir /tmp login
 
 LABEL agent.login.playwright="${PLAYWRIGHT_VERSION}"

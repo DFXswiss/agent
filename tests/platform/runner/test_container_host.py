@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import grp
 import os
+import platform
 import pwd
 import subprocess
 import sys
@@ -20,6 +21,7 @@ from typing import Any, cast
 import pytest
 
 from agent_runner import service
+from agent_runner.cli import run_cli
 from agent_runner.config import PREFIX, Config, load_config
 from agent_runner.doctor import checks
 from agent_runner.doctor import cli as doctor_cli
@@ -230,10 +232,57 @@ def test_the_unit_needs_root_and_a_working_systemctl(host_config: Config, tmp_pa
     assert caught.value.code == "service_bootstrap_failed"
 
 
-def test_the_account_groups_are_read_from_the_system() -> None:
+def test_the_account_groups_are_read_from_the_system(monkeypatch: pytest.MonkeyPatch) -> None:
     entry = pwd.getpwuid(os.getuid())
     found = account_groups(entry.pw_name, entry.pw_gid)
     assert grp.getgrgid(entry.pw_gid).gr_name in found
+
+    def nameless(gid: int) -> Any:
+        raise KeyError(gid)
+
+    monkeypatch.setattr(grp, "getgrgid", nameless)
+    assert str(entry.pw_gid) in account_groups(entry.pw_name, entry.pw_gid)  # a group without a name keeps its number
+
+
+def test_a_unit_that_cannot_be_written_or_removed_names_the_permission(
+    host_config: Config, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host = service_host(tmp_path)
+    config = replace(host_config, home=tmp_path / "rh")
+    service.install(config, host, user="agentrun")  # under pytest: into the home
+
+    def refused_unlink(self: Path, missing_ok: bool = False) -> None:
+        raise PermissionError(str(self))
+
+    monkeypatch.setattr(Path, "unlink", refused_unlink)
+    with pytest.raises(RunnerError) as caught:
+        service.uninstall(config, host)
+    assert caught.value.code == "service_permission"
+    monkeypatch.undo()
+
+    def refused_open(*args: Any, **kwargs: Any) -> int:
+        raise PermissionError("unit directory")
+
+    monkeypatch.setattr(os, "open", refused_open)
+    with pytest.raises(RunnerError) as caught:
+        service.install(config, host, user="agentrun")
+    assert caught.value.code == "service_permission"
+
+
+def test_the_doctor_of_the_host_checks_the_login_container_and_no_lima(
+    base: dict[str, str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`agent-runner doctor` through the command line on the central executor's Linux host (its machine named)."""
+    monkeypatch.setattr(platform, "machine", lambda: "aarch64")
+    monkeypatch.setattr(doctor_cli, "container_ready", lambda image: None)
+    env = {**base, PREFIX + "LOGIN_SANDBOX": "container", PREFIX + "LOGIN_CONTAINER_IMAGE": IMAGE}
+    code = run_cli(["doctor"], Host(env=env, platform="linux"))
+    out = capsys.readouterr().out
+    assert code == 1  # synthetic: no hub, no login program
+    assert "name=os result=ok detail=supported value=linux-container" in out
+    assert "name=login_container result=ok detail=ready" in out
+    for absent in ("name=lima ", "name=vz ", "name=golden ", "name=workvm_volume ", "name=workvm_queue "):
+        assert absent not in out
 
 
 def test_a_login_on_the_host_gets_its_container_with_the_image_and_url(
