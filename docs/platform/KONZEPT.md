@@ -1231,8 +1231,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   ohne Nachteile für die Bedienung) für die Anmeldung um.
 - **Umsetzung:** gebaut – [ADR-102](adr/102-stay-signed-in.md) (KOR-76): der Gerätschlüssel des Browsers
   ([ADR-006](adr/006-passkey-prf-key-management.md)) öffnet die Identität beim Start, die Sitzung erneuert sich mit dem
-  noch gültigen Sitzungsschlüssel (`POST /v1/session/renew`), „Angemeldet bleiben“ auf der Anmeldeseite und in den
-  Einstellungen.
+  noch gültigen Sitzungsschlüssel (`POST /v1/session/renew`), „Angemeldet bleiben“ in den Einstellungen; die
+  Anmeldeseite meldet seit #1823 ohne Schalter angemeldet bleibend an.
 
 <a id="e-41"></a>
 
