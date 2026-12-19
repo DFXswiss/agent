@@ -439,11 +439,21 @@ class InstallationTokens(_AppHttp):
     def __repr__(self) -> str:
         return f"InstallationTokens(org={self._installation.org_id})"
 
-    def token(self, repo: str, permissions: Mapping[str, str]) -> str:
+    def ready(self) -> bool:
+        """Always, from memory: whether a request may be served is the scope's answer per request (`Scope.known`)."""
+        return True
+
+    def organizations(self) -> frozenset[str]:
+        """The one organization whose installation this is (`policy.writable_orgs`)."""
+        return frozenset({self._installation.org_id})
+
+    def token(self, repo: str, permissions: Mapping[str, str], *, org: str) -> str:
         import httpx  # noqa: PLC0415
 
         from agent_hub.merging.policy import TokenUnavailable  # noqa: PLC0415 - the executor's seam
 
+        if str(org) != self._installation.org_id:  # another organization's request: nothing sent (ADR-1759 section 1)
+            raise TokenUnavailable("identity_mismatch")
         if not self._scope.covers(repo):
             raise TokenUnavailable("repository_refused")
         key = (repo.lower(), tuple(sorted(permissions.items())))
@@ -462,7 +472,7 @@ class InstallationTokens(_AppHttp):
             self._tokens[key] = (token, now + TOKEN_RENEW_SECONDS)
         return token
 
-    def drop(self, repo: str, permissions: Mapping[str, str], token: str) -> None:
+    def drop(self, repo: str, permissions: Mapping[str, str], token: str, *, org: str) -> None:
         key = (repo.lower(), tuple(sorted(permissions.items())))
         with self._lock:
             if self._tokens.get(key, ("", 0.0))[0] == token:

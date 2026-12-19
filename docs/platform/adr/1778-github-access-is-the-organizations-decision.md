@@ -69,7 +69,8 @@ This replaces the first version of this ADR in the same pull request, which keye
 ### 3. Credentials bound to their hub (`AGENT_HUB_GITHUB_APP_PROVISIONED`)
 
 1. A credential carries its provisioning record `origin=<hub public origin>;org=<organization ID>;key=<SHA-256 of the DER public key of the App key>;api=<API origin>;writer=<yes|no>`, written by the operator who provisions it for exactly one hub.
-2. `load_config` loads the credential only when `origin` is this hub's `AGENT_HUB_PUBLIC_URL` origin, `org` its `AGENT_HUB_CORE_REPOS_ORG`, `api` its `AGENT_HUB_GITHUB_API_URL` and `key` the key it holds.
+2. The containment of [ADR-1759](1759-one-github-app-for-dfx-agent.md) section 0 holds first: outside the production hub the settings of real credentials, the reader's `AGENT_HUB_GITHUB_APP_*` included, are never read, also not checked; on the production hub the reader's own form check runs as before.
+   `load_config` then loads the credential only when `origin` is this hub's `AGENT_HUB_PUBLIC_URL` origin, `org` its `AGENT_HUB_CORE_REPOS_ORG`, `api` its `AGENT_HUB_GITHUB_API_URL` and `key` the key it holds.
    `AGENT_HUB_GITHUB_API_URL` has no default: with a credential set and the setting unset nothing is loaded.
 3. No environment class decides it: a host the record does not name loads no credential, also a host the feature switches count as `prd` because it has no `dev-` or `stg-` prefix.
 4. Otherwise the credential is never loaded and the hub keeps running: `HubConfig.github_refused` names the reason, and the start writes one line `agent-hub: github.credential_not_loaded environment=<env> reason=<reason>`, never a value.
@@ -95,6 +96,7 @@ This replaces the first version of this ADR in the same pull request, which keye
   - else the organization's own installation (`github_access.InstallationTokens`, a token of one repository and the asked permissions), only when its provisioning record says `writer=yes`, the operator's decision.
 - PRD's record of its read-only reader App says `writer=no`, so PRD wires no executor writer on it, as before.
 - The auto-merge hand-over (`app._merging_started`) still needs the shared provider at the start, so on DEV and STG auto-merge orders stay with the device until #1759 provides it; merge requests of the routes go to the executor.
+- While the containment of ADR-1759 section 0 holds, a DEV or STG hub leaves the reader's settings unread, so the installation on the double is not loaded there yet; lifting or narrowing the containment is a reviewed change of its own once the isolation is verified (ADR-1759 section 0), and then the provisioning record of section 3 decides.
 - Every feature and job runs the same code there; without an installation it reads and writes nothing for any organization and keeps running.
 
 ### 6. Not changed here, owned elsewhere

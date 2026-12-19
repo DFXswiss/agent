@@ -186,6 +186,7 @@ The double serves the App's JWT, installation tokens narrowed to one repository,
 5. Restart the hub: no line `github.credential_not_loaded`; the summary route shows the organization's repositories with `read_at`, and with `merge_executor` on the log line `merging.execute wired the organization's installation` says the executor merges there.
 
 Without the double and these settings the DEV or STG hub holds no installation: it reads and writes nothing on GitHub and keeps running.
+While the containment of ADR-1759 section 0 holds, a DEV or STG hub leaves `AGENT_HUB_GITHUB_APP_*` unread (its start writes `agent-hub: dfx_app.disabled reason=not_production ignored=...`), so steps 1 to 5 take effect only once that containment is lifted or narrowed by its own reviewed change.
 
 ## 3. Database and start
 

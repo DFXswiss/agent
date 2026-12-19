@@ -212,6 +212,7 @@ def test_the_hub_knows_the_three_variables(key_b64: str) -> None:
     # before ADR-1137 part 2 a set App variable stopped the start as "is not a hub setting"
     environ = hub_environ(
         None,
+        AGENT_HUB_PUBLIC_URL="https://agent.dfx.swiss",  # real DFX access only on the production hub (ADR-1759)
         AGENT_HUB_GITHUB_APP_ID="42",
         AGENT_HUB_GITHUB_APP_INSTALLATION_ID="77",
         AGENT_HUB_GITHUB_APP_KEY=key_b64,

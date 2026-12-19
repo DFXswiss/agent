@@ -55,7 +55,10 @@ def run(checkpoints: Checkpoints, engine: Engine, writer: Any) -> int:
 
 def _writer(scope: github_access.Scope, github: GitHub) -> AppWriter:
     tokens = SimpleNamespace(
-        token=lambda repo, permissions: "ghs_synthetic", drop=lambda repo, permissions, token: None
+        ready=lambda: True,
+        organizations=lambda: frozenset({scope.org_id}),
+        token=lambda repo, permissions, *, org: "ghs_synthetic",
+        drop=lambda repo, permissions, token, *, org: None,
     )
     return AppWriter(tokens, access=scope.permits, known=lambda: scope.known, transport=httpx.MockTransport(github))
 

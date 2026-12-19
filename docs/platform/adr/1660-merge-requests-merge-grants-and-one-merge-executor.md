@@ -5,6 +5,7 @@ Extends [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) (m
 It weakens no condition of [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md), [ADR-1276](1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md), [ADR-1298](1298-no-ready-before-review-1-and-review-2.md) or [ADR-1065](1065-a38-test-and-review-protocol.md).
 Follows [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (rule E-88: coordination runs on the hub only) and carries out its decision D-1 (section 7); this decision builds no GitHub write credential of its own.
 Amended on 2026-12-19 by the owner's decision on D-1 ([hub-only-merge-github-enforcement.md](../runbooks/hub-only-merge-github-enforcement.md)): the executor writes with the one existing App "DFX Agent" (6080269) through the hub's shared credential provider, and the separate merge App of 2026-12-18 is not created.
+[ADR-1759](1759-one-github-app-for-dfx-agent.md) carries it out: the executor's writer merges through the role `writer` of the hub's shared credential provider of that App.
 Every route answers within 100 ms at the hub ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)); the executor's external work runs outside every request.
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-88](../KONZEPT.md#e-88)

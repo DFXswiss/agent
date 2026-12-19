@@ -29,6 +29,7 @@ from agent_hub.http.forwarded import X_FORWARDED_FOR, Network
 from agent_hub.pulls import core_repos
 
 if TYPE_CHECKING:
+    from agent_hub.dfx_app.provider import DfxAppCredentials
     from agent_hub.github_access import Admission
     from agent_hub.pulls.github_app import AppCredentials
 
@@ -94,6 +95,10 @@ GITHUB_API_URL = "AGENT_HUB_GITHUB_API_URL"
 """The GitHub API the organization's installation lives at; no default - a credential needs it, equal to its record's
 `api` (a DEV or STG hub names a test endpoint such as the GitHub double, ADR-1778)."""
 GITHUB_CREDENTIAL_VARIABLES = (GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID, GITHUB_APP_KEY)
+DFX_APP_INSTALLATION_ID = "AGENT_HUB_DFX_APP_INSTALLATION_ID"
+DFX_APP_KEY = "AGENT_HUB_DFX_APP_KEY"
+"""The installation of the one GitHub App of DFX Agent (App 6080269, `agent_hub/dfx_app/dfx_app.json`) and the hub's
+own private key of it (the PEM in base64), both or neither (ADR-1759); read by `agent_hub.dfx_app.credentials`."""
 SLOW_REQUEST_MS = "AGENT_HUB_SLOW_REQUEST_MS"
 """The bound of a slow request's line `hub.slow` and of a stalled event loop's line `hub.stall`."""
 
@@ -149,6 +154,8 @@ KNOWN_VARIABLES = frozenset(
         GITHUB_APP_KEY,
         GITHUB_APP_PROVISIONED,
         GITHUB_API_URL,
+        DFX_APP_INSTALLATION_ID,
+        DFX_APP_KEY,
         SLOW_REQUEST_MS,
     }
 )
@@ -441,8 +448,9 @@ class HubConfig:
     github_app: AppCredentials | None = field(default=None, repr=False)
     """`AGENT_HUB_GITHUB_APP_ID`, `…_INSTALLATION_ID` and `…_KEY`: the hub's read-only GitHub App (ADR-1137 section 2),
     checked at the start (`agent_hub.pulls.github_app.credentials`: all three or none, a malformed value stops the
-    start without naming it); None = the pull reader does not run and every repository says `not_configured`. Loaded
-    only when `AGENT_HUB_GITHUB_APP_PROVISIONED` names this hub's public origin, `core_repos_org`, the API and the key
+    start without naming it); None = the pull reader does not run and every repository says `not_configured`. Read
+    only on the production hub while the containment of ADR-1759 section 0 holds, and there loaded only when
+    `AGENT_HUB_GITHUB_APP_PROVISIONED` names this hub's public origin, `core_repos_org`, the API and the key
     (`agent_hub.github_access.admit`, ADR-1778); otherwise None and `github_refused` says why."""
     github_refused: str | None = None
     """Why credential variables that are set were not loaded (`agent_hub.github_access.REASONS`), None when they were
@@ -453,6 +461,17 @@ class HubConfig:
     github_writer: bool = False
     """The loaded record's `writer=yes`: the operator's decision that the organization's own installation is the merge
     executor's token source where no shared provider is configured (`merging.jobs.wire`, ADR-1778)."""
+    dfx_app: DfxAppCredentials | None = field(default=None, repr=False)
+    """`AGENT_HUB_DFX_APP_INSTALLATION_ID` and `…_KEY`: the hub's credentials of the one GitHub App of DFX Agent
+    (ADR-1759), checked at the start (`agent_hub.dfx_app.credentials`: both or neither, only with
+    `AGENT_HUB_CORE_REPOS_ORG`, never the reader's key); None = no provider, every user of it stays fail-closed. The
+    provider acts for that organization only while the organization itself holds the App in a company record
+    (`agent_hub.dfx_app.binding`). Read only on the production hub while the containment of ADR-1759 section 0 holds;
+    elsewhere always None."""
+    real_access_ignored: tuple[str, ...] = ()
+    """The names of the settings of real credentials set on a hub that is not the production hub: never read, also not
+    checked, named once at the start (`agent_hub.dfx_app.boundary`, ADR-1759 section 0, a containment, no authorization
+    decision); the hub starts with every feature as usual."""
     slow_request_ms: int = DEFAULT_SLOW_REQUEST_MS
     """`AGENT_HUB_SLOW_REQUEST_MS`: the bound of a slow request's line `hub.slow` and of a stalled event loop's line
     `hub.stall` (1 to 600000 ms; default 1000)."""
@@ -914,6 +933,8 @@ def load_config(
     if unknown:
         raise ConfigError(f"{unknown[0]} is not a hub setting")
     public = parse_public_url(_require(environ, PUBLIC_URL))
+    real_ignored = _real_access_ignored(environ, public.origin)
+    real_access = _production(public.origin)
     try:
         database = parse_connection_string(_require(environ, DATABASE))
     except ConnectionStringError:
@@ -935,7 +956,9 @@ def load_config(
     features = _features(public, features_path)
     core_repos_org = parse_core_repos_org(_value(environ, CORE_REPOS_ORG))
     api_url = _github_api_url(environ)
-    admitted = _github_app(environ, public.origin, core_repos_org, api_url)
+    # both hold: the containment of ADR-1759 section 0 (only the production hub reads real credentials) and the
+    # provisioning record of ADR-1778 (only on the hub, for the organization and at the API it names)
+    admitted = _github_app(environ, public.origin, core_repos_org, api_url, readable=real_access)
     return HubConfig(
         public=public,
         database=database,
@@ -1003,23 +1026,34 @@ def load_config(
         core_repo_aliases=parse_core_repo_aliases(
             _value(environ, CORE_REPO_ALIASES), _core_repo_names(core_repos_path)
         ),
+        # outside the production hub the settings of real DFX access are never read, also not checked (ADR-1759 s. 0);
+        # on it the reader's credential also needs its provisioning record (ADR-1778)
         github_app=admitted.credentials,
         github_refused=admitted.reason,
         github_api_url=admitted.api_url,
         github_writer=admitted.writer,
+        dfx_app=_dfx_app(environ) if real_access else None,
+        real_access_ignored=real_ignored,
         slow_request_ms=_bounded_int(
             environ, SLOW_REQUEST_MS, DEFAULT_SLOW_REQUEST_MS, _SECONDS_RE, MAX_SLOW_REQUEST_MS
         ),
     )
 
 
-def _github_app(environ: Mapping[str, str], origin: str, org_id: str | None, api_url: str | None) -> Admission:
-    """The App's credentials, checked at the start (ADR-1137 section 2), loaded only on the hub, for the organization,
-    at the API and with the key their provisioning record names (`agent_hub.github_access.admit`, ADR-1778). Imported
-    here: the client module imports the names and `ConfigError` of this module."""
-    from agent_hub.github_access import admit  # noqa: PLC0415
+def _github_app(
+    environ: Mapping[str, str], origin: str, org_id: str | None, api_url: str | None, *, readable: bool
+) -> Admission:
+    """The App's credentials, checked at the start (ADR-1137 section 2): never read outside the production hub
+    (`readable` false, the containment of ADR-1759 section 0, `agent_hub.dfx_app.boundary`), and on it loaded only on
+    the hub, for the organization, at the API and with the key their provisioning record names
+    (`agent_hub.github_access.admit`, ADR-1778). Imported here: the client module imports the names and `ConfigError`
+    of this module."""
+    from agent_hub.github_access import Admission, admit  # noqa: PLC0415
     from agent_hub.pulls.github_app import credentials  # noqa: PLC0415
 
+    if not readable:  # named by `real_access_ignored` and the start's line of the containment, never read
+        return Admission(None)
+    credentials(environ)  # on the production hub the reader's own check of its settings' form stops a bad start
     return admit(
         environ,
         origin,
@@ -1043,3 +1077,27 @@ def _github_api_url(environ: Mapping[str, str]) -> str | None:
     if _API_URL_RE.fullmatch(value) is None:
         raise ConfigError(f"{GITHUB_API_URL} must be an http(s) origin without path, query or user")
     return value
+
+
+def _production(origin: str) -> bool:
+    """Whether this hub is the production hub, the only one that reads a setting of real DFX access (ADR-1759 section
+    0, `agent_hub.dfx_app.boundary`). Imported here: the package imports the names and `ConfigError` of this module."""
+    from agent_hub.dfx_app import boundary  # noqa: PLC0415
+
+    return boundary.production(origin)
+
+
+def _real_access_ignored(environ: Mapping[str, str], origin: str) -> tuple[str, ...]:
+    """The names of the settings of real DFX access set on a hub that is not the production hub (never their values,
+    `agent_hub.dfx_app.boundary.ignored`)."""
+    from agent_hub.dfx_app import boundary  # noqa: PLC0415
+
+    return boundary.ignored(environ, origin)
+
+
+def _dfx_app(environ: Mapping[str, str]) -> DfxAppCredentials | None:
+    """The hub's credentials of the one GitHub App of DFX Agent, checked at the start (ADR-1759). Imported here: the
+    package imports the names and `ConfigError` of this module."""
+    from agent_hub.dfx_app import credentials  # noqa: PLC0415
+
+    return credentials(environ)

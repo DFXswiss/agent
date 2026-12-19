@@ -155,6 +155,11 @@ def serve_command(_args: argparse.Namespace) -> int:
     for name in config.retired:
         reason = "switch_removed" if name == "AGENT_HUB_CAPACITY_MOVE" else "fixed_limit_removed"  # ADR-1284
         print(f"agent-hub: config.ignored name={name} reason={reason}", file=sys.stderr)
+    from agent_hub.dfx_app import boundary  # noqa: PLC0415 - the package imports the configuration's names
+
+    disabled = boundary.start_line(config.public.origin, config.real_access_ignored)
+    if disabled is not None:  # outside the production hub no real DFX access (ADR-1759 section 0): one line, no value
+        print(disabled, file=sys.stderr)
     refused = github_access.start_line(config.github_refused, config.features.environment)
     if refused is not None:  # a credential not provisioned for this hub and organization is not loaded (ADR-1778)
         print(refused, file=sys.stderr)

@@ -3,7 +3,8 @@ Agent (the owner's decision of 2026-12-19, superseding a separate merge App of A
 
 - **Tokens.** The writer holds no key and exchanges no token itself: every call asks the hub's shared credential
   provider (`merging.policy.TokenSource`) for a token limited to exactly the request's repository and
-  exactly the operation's permissions - `READ` (`pull_requests` and `metadata` read) for the reads, `WRITE`
+  exactly the operation's permissions, for the organization that asked (the request's `org`; a provider that holds
+  another organization's installation refuses) - `READ` (`pull_requests` and `metadata` read) for the reads, `WRITE`
   (`contents` and `pull_requests` write, `metadata` read) for the merge and the merge queue's mutations - never an
   installation-wide token, also not as a fallback. A provider that cannot give exactly that raises `TokenUnavailable`,
   which is `WriterError` with its code: nothing is written. A `401` drops that token at the provider and asks once
@@ -132,31 +133,43 @@ class AppWriter:
             closing()
 
     def available(self) -> bool:
-        return True
+        """Whether the shared provider can give a token now (`TokenSource.ready`, memory only): while it cannot - no
+        key delivered yet, no verified binding, a refusal - the executor claims nothing (`executor.run_pass`), so no
+        request is claimed, assessed, put back or audited before the provider is ready."""
+        return self._tokens.ready()
+
+    def organizations(self) -> frozenset[str]:
+        """The organizations a token can be given for now (`TokenSource.organizations`, memory only): the executor
+        claims only their requests (`policy.writable_orgs`), so another organization's request is never claimed."""
+        return self._tokens.organizations()
 
     # --- the token -------------------------------------------------------------------------------------------------
 
-    def _token(self, repo: str, scope: Mapping[str, str]) -> str:
-        """A token of exactly `repo` and `scope` from the shared provider (module docstring)."""
+    def _token(self, request: Pinned, scope: Mapping[str, str]) -> str:
+        """A token of exactly the request's repository and `scope` from the shared provider, for the organization that
+        asked (`request.org`, module docstring)."""
         try:
-            return self._tokens.token(repo, scope)
+            return self._tokens.token(request.repo, scope, org=request.org)
         except TokenUnavailable as refused:
             raise WriterError(f"token_{refused.code}") from None
 
-    def _call(self, method: str, path: str, repo: str, scope: Mapping[str, str], **options: Any) -> httpx.Response:
-        """One call with a token of `repo` and `scope`; a 401 drops that token at the provider and asks once more."""
-        token = self._token(repo, scope)
+    def _call(
+        self, method: str, path: str, request: Pinned, scope: Mapping[str, str], **options: Any
+    ) -> httpx.Response:
+        """One call with a token of the request's repository and `scope`; a 401 drops that token at the provider and
+        asks once more."""
+        token = self._token(request, scope)
         answer = self._client.request(method, path, headers={"Authorization": f"token {token}"}, **options)
         if answer.status_code == 401:
-            self._tokens.drop(repo, scope, token)
-            token = self._token(repo, scope)
+            self._tokens.drop(request.repo, scope, token, org=request.org)
+            token = self._token(request, scope)
             answer = self._client.request(method, path, headers={"Authorization": f"token {token}"}, **options)
         return answer
 
-    def _read(self, method: str, path: str, repo: str) -> httpx.Response:
+    def _read(self, method: str, path: str, request: Pinned) -> httpx.Response:
         """A read: its answer, `WriterError` for a failed call or one other than `200` (a `404` too)."""
         try:
-            answer = self._call(method, path, repo, READ)
+            answer = self._call(method, path, request, READ)
         except httpx.TimeoutException:
             raise WriterError("timeout") from None
         except httpx.TransportError:
@@ -178,7 +191,7 @@ class AppWriter:
 
     def merged_at(self, request: Pinned) -> str | None:
         self._scoped(request)
-        body = _json(self._read("GET", f"/repos/{request.repo}/pulls/{request.number}", request.repo))
+        body = _json(self._read("GET", f"/repos/{request.repo}/pulls/{request.number}", request))
         head = body.get("head")
         head_sha = head.get("sha") if isinstance(head, dict) else None
         sha = body.get("merge_commit_sha")
@@ -186,9 +199,11 @@ class AppWriter:
             return sha
         return None
 
-    def _graphql(self, query: str, variables: dict[str, Any], repo: str, scope: Mapping[str, str]) -> dict[str, Any]:
+    def _graphql(
+        self, query: str, variables: dict[str, Any], request: Pinned, scope: Mapping[str, str]
+    ) -> dict[str, Any]:
         try:
-            answer = self._call("POST", "/graphql", repo, scope, json={"query": query, "variables": variables})
+            answer = self._call("POST", "/graphql", request, scope, json={"query": query, "variables": variables})
         except httpx.TimeoutException:
             raise WriterError("timeout") from None
         except httpx.TransportError:
@@ -209,7 +224,7 @@ class AppWriter:
         answer is `WriterError`: an answer that tells nothing never counts as "not in the queue", so a request GitHub
         may still merge is never settled on it."""
         owner, name = request.repo.split("/", 1)
-        found = self._graphql(_PULL, {"owner": owner, "name": name, "number": request.number}, request.repo, READ)
+        found = self._graphql(_PULL, {"owner": owner, "name": name, "number": request.number}, request, READ)
         errors = found.get("errors")
         if errors and not (
             isinstance(errors, list)
@@ -250,7 +265,7 @@ class AppWriter:
             pull = self._pull(request)
             if pull is None or pull[1] is None:
                 return True
-            done = self._graphql(_DEQUEUE, {"id": pull[0]}, request.repo, WRITE)
+            done = self._graphql(_DEQUEUE, {"id": pull[0]}, request, WRITE)
             if not done.get("errors"):
                 return True
             again = self._pull(request)
@@ -268,12 +283,12 @@ class AppWriter:
         return self._merge(request, method)
 
     def _merge(self, request: Pinned, method: str) -> Written:
-        self._token(request.repo, WRITE)  # a token not given raises before anything is written (module docstring)
+        self._token(request, WRITE)  # a token not given raises before anything is written (module docstring)
         try:
             answer = self._call(
                 "PUT",
                 f"/repos/{request.repo}/pulls/{request.number}/merge",
-                request.repo,
+                request,
                 WRITE,
                 json={"sha": request.head_sha, "merge_method": method},
             )
@@ -304,7 +319,7 @@ class AppWriter:
     def _send(self, request: Pinned, ident: str) -> Written:
         """The enqueue mutation of a pull request that is not in the queue yet (`_enqueue`)."""
         try:
-            done = self._graphql(_ENQUEUE, {"id": ident, "head": request.head_sha}, request.repo, WRITE)
+            done = self._graphql(_ENQUEUE, {"id": ident, "head": request.head_sha}, request, WRITE)
             again = self._pull(request) if done.get("errors") else (ident, "sent")
         except WriterError:
             return Written("enqueued", code="unclear")  # sent: GitHub may hold it (module docstring)

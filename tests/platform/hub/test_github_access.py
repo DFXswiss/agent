@@ -281,11 +281,17 @@ class Tokens:
     def __init__(self) -> None:
         self.asked: list[str] = []
 
-    def token(self, repo: str, permissions: Any) -> str:
+    def ready(self) -> bool:
+        return True
+
+    def organizations(self) -> frozenset[str]:
+        return frozenset({ORG_A, ORG_B})  # the provider would serve either: the scope decides (ADR-1778)
+
+    def token(self, repo: str, permissions: Any, *, org: str) -> str:
         self.asked.append(repo)
         return "ghs_synthetic"
 
-    def drop(self, repo: str, permissions: Any, token: str) -> None:
+    def drop(self, repo: str, permissions: Any, token: str, *, org: str) -> None:
         return None
 
 

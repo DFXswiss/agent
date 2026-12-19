@@ -179,7 +179,12 @@ def test_an_installation_that_may_write_wires_no_writer_without_the_record_s_dec
         broken.github_tokens = {"synthetic-org/alpha": "t"}
         assert jobs.wire(broken) is False
         assert isinstance(policy.writer(), policy.Unconfigured)
-        provider = SimpleNamespace(token=lambda repo, permissions: "t", drop=lambda repo, permissions, token: None)
+        provider = SimpleNamespace(
+            ready=lambda: True,
+            organizations=frozenset,
+            token=lambda repo, permissions, *, org: "t",
+            drop=lambda repo, permissions, token, *, org: None,
+        )
         shared = _context(pool, "prd", double.url, writer=True)
         shared.github_tokens = provider
         assert jobs.wire(shared) is True
