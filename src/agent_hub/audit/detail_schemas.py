@@ -3065,6 +3065,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.market_prices": {"properties": {}, "required": []},
     "read.org.merge_freeze": {"properties": {}, "required": []},
     "read.org.merge_managers": {"properties": {}, "required": []},
+    "read.org.pr_intents": {"properties": {}, "required": []},
     "read.org.models": {"properties": {}, "required": []},
     "read.org.people.agents": {"properties": {}, "required": []},
     "read.org.pull": {"properties": {}, "required": []},

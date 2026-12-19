@@ -439,7 +439,7 @@ def test_a_window_ended_during_its_first_write(
     row = make_row()
     key = read_key(row)
 
-    def ended_then_failed(_connection: Any, _row: AuditRow) -> None:
+    def ended_then_failed(_connection: Any, _rows: list[AuditRow]) -> None:
         # more keys than `max_keys` end the window while its first row is written; a repeat is counted meanwhile
         window = log._open[key]
         window.repeats = 1
@@ -450,7 +450,8 @@ def test_a_window_ended_during_its_first_write(
         assert log.pending() == 1
         raise RuntimeError("database gone")
 
-    monkeypatch.setattr(readlog, "append_audit", ended_then_failed)
+    # a read's first row is appended without waiting for the audit lock (ADR-063 section 3 amendment of 2026-12-18)
+    monkeypatch.setattr(readlog, "try_append_audits", ended_then_failed)
     with pytest.raises(RuntimeError):
         log.admit(row)
     # the first row failed: nothing to repeat, nothing written, nothing left

@@ -57,6 +57,9 @@ _LIST = (
     " AND state IN ('merged', 'refused', 'cancelled', 'failed') ORDER BY created_at DESC, id DESC LIMIT %(ended)s)"
     " ORDER BY created_at DESC, id DESC"
 )
+_ONE = f"SELECT {COLUMNS} FROM hub.merge_request WHERE id = %s AND wg_id = %s"
+"""One request of a workgroup; `cancel` reads it, then locks it `FOR UPDATE` (a module constant, so the row-lock scan of
+`tests/platform/hub/contexts/test_row_locks.py` sees the table it locks)."""
 PULL = (
     "SELECT p.state, p.base, p.head_sha, EXISTS (SELECT 1 FROM hub.core_pull_task ct"
     " JOIN hub.task t ON t.id = ct.task_id WHERE ct.repo_id = r.id AND ct.number = p.number AND t.wg_id = %(wg)s)"
@@ -392,8 +395,7 @@ def cancel(
     rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
     if session:
         raise HubError("mode_needs_instruction")
-    read = f"SELECT {COLUMNS} FROM hub.merge_request WHERE id = %s AND wg_id = %s"
-    row = connection.execute(read, (request, wg)).fetchone()
+    row = connection.execute(_ONE, (request, wg)).fetchone()
     if row is None:
         raise HubError("not_found")
     if row[8] != user and not rights.can(connection, user, rights.ORG_ADMIN, org_id=row[1]):
@@ -401,7 +403,7 @@ def cancel(
     if _settled(row):
         unchanged()
         return view(row)
-    row = cast(tuple[Any, ...], connection.execute(f"{read} FOR UPDATE", (request, wg)).fetchone())  # never deleted
+    row = cast(tuple[Any, ...], connection.execute(f"{_ONE} FOR UPDATE", (request, wg)).fetchone())  # never deleted
     if _settled(row):
         unchanged()  # ended or marked between the read and the lock
         return view(row)

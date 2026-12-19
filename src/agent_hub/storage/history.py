@@ -720,6 +720,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " 2026-12-14 (class event-contents-2026-12, owner's decision of 2026-12-15); only grows",
         ),
         "browser_watch": ("3c", "watch leases of 30 s; who watched is in the audit (read.stream.browser)"),
+        "access_pending": (
+            "3c",
+            "an open decision per occasion, subject and trigger, made open again by the next change and closed by its"
+            " decision; the decisions are in session_access and the audit chain (models.pending, migration"
+            " 20261218193348_access_pending)",
+        ),
         "pr_fix_state": ("cursor", "the newest version of a pull request auto-fix decided, its lock row (ADR-1088)"),
         "schema_version": ("3c", "written by `agent-hub migrate` only"),
         "dedupe_slot": ("3c", "the operation keeps dedupe_epoch and dedupe_tag, its course is in operation_transition"),
@@ -839,6 +845,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " (20261210111730_central_executor, operations/register.py)",
         ),
         "session_ping": ("kept", "never deleted; a delivered ping keeps delivered_at"),
+        "audit_read_wait": (
+            "kept",
+            "never deleted (no DELETE grant); chained_seq is set once when the read log's sweeper appends the row to"
+            " the audit chain (ADR-063 section 3 amendment of 2026-12-18, agent_hub.audit.readwait)",
+        ),
         "review_claim": (
             "kept",
             "never deleted; released_at is set once when its operation fails or expires (ADR-1145,"

@@ -116,11 +116,13 @@ def _seed(
         _insert(ops, task, "degraded", now - timedelta(seconds=TASKS - index)) for index, task in enumerate(tasks)
     ]
     listed = listed[:TASKS]  # the list's maximum: the oldest 100
-    ops.desk.execute(OTHERS_SQL, tasks[0], now, now, ops.device.id, OTHERS)
-    ops.desk.execute(OWN_SQL, tasks[0], ops.scene.writer.id, now, now, ops.device.id, OWN)
+    # the bulk rows of the seed go through the test's own owner connection, as its sessions below: they are the test's
+    # SQL, no statement of the hub, so they never run on the hub's timed pool (tests/platform/hub/statement_budget.py)
+    owner.execute(OTHERS_SQL, (tasks[0], now, now, ops.device.id, OTHERS))
+    owner.execute(OWN_SQL, (tasks[0], ops.scene.writer.id, now, now, ops.device.id, OWN))
     if messages:
-        ops.desk.execute(MESSAGES_SQL, tasks[0], None, now, now, ops.device.id, OTHERS)
-        ops.desk.execute(MESSAGES_SQL, tasks[0], ops.scene.writer.id, now, now, ops.device.id, OWN)
+        owner.execute(MESSAGES_SQL, (tasks[0], None, now, now, ops.device.id, OTHERS))
+        owner.execute(MESSAGES_SQL, (tasks[0], ops.scene.writer.id, now, now, ops.device.id, OWN))
     # the seed's sessions are copies of a main session of the hub's own (a main session has no agent path)
     owner.execute("ALTER TABLE hub.session DISABLE TRIGGER session_agent_path")
     owner.execute(SESSIONS_SQL, (ENDED_SESSIONS, False, session))
@@ -348,8 +350,9 @@ def test_the_notice_routes_with_restart_prompts_stay_below_100_ms(
         )
         keys.append((key, session))
     writer = ops.scene.writer.id
-    ops.desk.execute(RESTARTS_ENDED_SQL, live[0][1], writer, RESTART_TEXT, now, RESTARTS_ENDED)
-    ops.desk.execute(RESTARTS_DELIVERED_SQL, live[0][1], RESTART_TEXT, now, now, ops.device.id, RESTARTS_DELIVERED)
+    # the test's own bulk rows, on its owner connection (as in `_seed`)
+    owner.execute(RESTARTS_ENDED_SQL, (live[0][1], writer, RESTART_TEXT, now, RESTARTS_ENDED))
+    owner.execute(RESTARTS_DELIVERED_SQL, (live[0][1], RESTART_TEXT, now, now, ops.device.id, RESTARTS_DELIVERED))
     owner.execute("ANALYZE hub.monitor_message")
     quiet(migrated_db, *(f"hub.{table}" for table in SEEDED))
     device = ops.fleet.client(ops.device)

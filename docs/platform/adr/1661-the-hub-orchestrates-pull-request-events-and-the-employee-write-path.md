@@ -4,6 +4,9 @@ Status: Proposed (2026-12-18).
 Builds on [ADR-1316](1316-hub-work-runs-only-on-the-hub.md), [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md), [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) and [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md).
 It weakens no condition of [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md), [ADR-1276](1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md), [ADR-1298](1298-no-ready-before-review-1-and-review-2.md) or [ADR-1065](1065-a38-test-and-review-protocol.md).
 Nor of [ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md) and [ADR-1471](1471-a-merge-queue-on-develop.md), the merge queue of `develop`.
+Amended on 2026-12-18 by the owner's decision that no GitHub role, ACL, ruleset or setting changes for hub-only merges ([hub-only-merge-github-enforcement.md](../runbooks/hub-only-merge-github-enforcement.md)): part 5 moves nobody to Triage, and people keep their GitHub roles.
+The statements below about Triage (the mandate quoted as it was, part 5, step 4 of the order and the employee's role) describe the mandate before that decision.
+Amended on 2026-12-19 by the owner's decision that every GitHub function of the Agent runs under the one existing App "DFX Agent" (6080269): the hub's write credential below is a key of that App made for the hub, not the separate merge App of #1682.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-60](../KONZEPT.md#e-60), [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: no
@@ -132,7 +135,7 @@ The job of step 2 runs outside every request, each pull request in a statement o
 
 `writepath.check` decides one write of an employee, deny by default.
 
-- The employee holds Triage on GitHub and no write token; the Agent checks the request and hands an allowed one to the executor's isolated installation, the only holder of the write credential.
+- The employee holds Triage on GitHub and no write token; the Agent checks the request and hands an allowed one to the hub, which writes it with its own operation scope of the agent's one existing GitHub App installation (`dfx-agent`, the owner's decision of 2026-12-19); no person, device or session holds the credential.
 - The grant is part 2's record and is revalidated at every request: missing, revoked or ended grants, another actor, organization or workgroup, another repository or action are refused.
 - A request ID is used once, and a request older than five minutes is refused.
 - Only a plain feature branch is written: a branch of the chain or a case variant of one, a branch the repository protects, a merge queue branch and a release branch are refused, and no grant lifts that.
@@ -163,7 +166,7 @@ The second review of this ADR's first pull request found seven defects, and the 
 - A pull request event of a later second than the view takes its own receipt as `View.arrived_at`, so a newer event heals an unknown arrival; an event of the view's second keeps the later of both receipts.
 - Cancels: the cancel of a closed or merged pull request names its reason in its attempt, apart from the cancel of the same head for a moved head.
 - A head the branch returns to and leaves again or closes on gets a new cancel: the view counts the heads it left (`View.left`), and the attempt adds `return<n>` for a head left `n` times before; the cancel of a head left once keeps its key.
-- The shadow job's store (`agent_hub.prflow.store`, step 2) builds its view from the reader's row and does not fill `View.left`, `View.cycle` or `Done.transition_shown` yet, so there a returned head, a reopened pull request and a second Ready click on a held head get no new intent; the follow-up pull request #1674 fills them, and it is owed before the parity of section 6 step 3.
+- The shadow job's store (`agent_hub.prflow.store`, step 2) fills these fields from the hub's own facts: `View.cycle` and `Done.transition_shown` since pull request #1674, `View.left` since pull request #1749 (the addendum of step 2 below).
 - Labels are compared as a set.
 - Write path: a branch name follows the rules of `agent_runner.operations.rules.branch_valid` (repeated in the hub, which does not ship `agent_runner`, and compared by the tests), and the repository's protected branches are matched as patterns as `agent_runner.operations.rules.protected` matches them, without case.
 
@@ -183,6 +186,11 @@ The second review of this ADR's first pull request found seven defects, and the 
 - A recorded transition is not repeated while the reader has not shown its result: `Done.transition_shown` holds once the reader's row is a draft after a hold or Ready after a Ready, or the reader recorded that `draft` change after the intent in `hub.core_pull_change`, so a person's next Ready click on a held head is held back again (pull request #1674).
 - The open cycle of a pull request (`View.cycle`) is the number of its `reopened` changes in `hub.core_pull_change`, and a dispatch or recovery counts only in the cycle its detail names (pull request #1674).
 - Both reads use the partial index `core_pull_change_cycle` (migration `20261218203050_core_pull_change_cycle`) and are measured within 100 ms on every call (`tests/platform/hub/prflow/test_shadow_timing.py`).
+- The heads a pull request left (`View.left`) are the old values of its `head` changes in `hub.core_pull_change`, in the order the reader recorded them, the newest `LEFT_LIMIT`, and `previous_head` is the last of them, so a head the branch returns to and leaves again or closes on gets a new cancel (pull request #1749).
+- `previous_head` names that last departure only when it came after the job's first record of the pull request or the job recorded an intent of the head left, so a head left before the job saw it and never recorded by it gets no cancel, as `events.reconcile` starts a new view without one; a recorded head always counts, since the reader's and the job's times come from two clocks.
+- The cancel of a moved head names the departure alone (`return<n>`), not the open cycle, since `View.left` holds every departure of every cycle; so a reopen never cancels the same departure again, while the cancel of a closed pull request still carries its cycle.
+- Only a pull request whose head changes the reader never recorded takes `previous_head` from the newest intent of another head, as before.
+- The read uses the partial index `core_pull_change_head` (migration `20261219081756_core_pull_change_head`) and is measured within 100 ms on every call with the view's other reads.
 - The job writes nothing on GitHub, tells no device and starts no session; the writer may only read and insert the table.
 - Each statement is measured within 100 ms on every call at a volume above the real one (`tests/platform/hub/prflow/test_shadow_timing.py`).
 
@@ -195,7 +203,7 @@ The second review of this ADR's first pull request found seven defects, and the 
 - The executor revalidates every request with its own assessor, which stays `Unassessed` (every request refused `assessment_unavailable`) until the decision engine of ADR-1658 is wired into it.
 - As built in pull request #1674: the switch `hub_pr_merge_handoff` (set in `src/agent_hub/features.json`, read only while `hub_pr_orchestration` is on) makes the job hand each merge request it has just recorded to the queue (`agent_hub.prflow.handoff`), in a savepoint of the pull request's transaction.
 - Each outcome is counted per pass: `enqueued`, `needs_person`, `unlinked` or `refused:<reason>` of the queue; a refused handoff is not tried again for the same head, and a person can always ask through the Agent.
-- Live writes of the other intents wait for the hub's own write credential (ADR-1316 D-1, the owner's decision) and for the parity of section 6.
+- Live writes of the other intents wait for the call of the agent's one GitHub App installation (`dfx-agent`, the owner's decision of 2026-12-19, step 5 below) and for the parity of section 6.
 
 ## Addendum: steps 3 and 5 as built (pull request #1674)
 
@@ -237,18 +245,23 @@ The second review of this ADR's first pull request found seven defects, and the 
 - So no reader is held by it: the guard's lifecycle, the hub's derived class of a pull request and the merge and approval gates of every runner, older ones included; no runner depends on the exclusions above, and the runner version stays as it is.
 - The CI rollup of the pull request overview stays GitHub's own (`statusCheckRollup`, which the reader compares to find changed heads), so it shows the explanation as GitHub shows it.
 - A re-run starts only the red runs of the repository's light workflows again; a heavy suite, the guard or a release workflow starts only by hand (ADR-902).
-- The hub has exactly one GitHub App credential for its writes: the merge App installation of the merge executor, `HubConfig.merge_app` of pull request #1682 (`AGENT_HUB_MERGE_APP_ID`, `AGENT_HUB_MERGE_APP_INSTALLATION_ID`, `AGENT_HUB_MERGE_APP_KEY`).
-- `GitHubWriter` carries a write out over one authenticated call (`live.Call`) built from that same installation once #1682 is on `develop`; it never holds a token, and the light workflows a dispatch starts are named with it per repository.
+- All GitHub functions of the agent run under one existing GitHub App, the DFX Agent App `dfx-agent` (the owner's decision of 2026-12-19, which supersedes a separate merge App), each with its own least-privilege operation scope; no new App or installation and no copied key.
+- `GitHubWriter` carries a write out over one authenticated call (`live.Call`) that the hub's start hands it from that App's existing installation, scoped to this step's writes (commit statuses, Ready and draft, the dispatch, re-run and cancel of the light workflows); it never holds a token, and the light workflows a dispatch starts are named with it per repository.
 - This step adds no configuration key, environment variable or secret of its own and never a second credential.
-- Until the call is built from the merge App installation the writer is `Unconfigured`: the job reads and writes nothing.
+- Until the hub's start hands it that call the writer is `Unconfigured`: the job reads and writes nothing.
 - A merge is never written by this job: a merge request goes to the single merge executor of ADR-1660 (step 4).
 - Every statement of the live job, of the assessor's facts and of the handoff's workgroup is measured within 100 ms on every call over 100,000 older intents and their runs (`tests/platform/hub/prflow/test_live_timing.py`).
+
+## Addendum: the Agent shows the shadow (pull request #1754)
+
+- The Agent shows the shadow read-only through the Agent API: `GET /v1/orgs/{org}/pr-intents` (`org:member`, behind `hub_pr_orchestration`, `agent_hub.prflow.view`) answers an organization's newest 200 recorded intents with their runs' outcomes, counts per kind and mode, and `cut`, as codes only ([KONZEPT E-67](../KONZEPT.md#e-67)).
+- It reads with one statement along the index `core_pull_intent_org_recorded` (hub migration `20261219082502_core_pull_intent_org_recorded`), measured within 100 ms on every call (`tests/platform/hub/merging/test_pr_intents_timing.py`, hub-call inventory M57).
 
 ## Consequences
 
 - No GitHub command, label or bot comment starts or permits anything in a migrated repository; the hub alone decides from validated facts.
 - Duplicate, out-of-order and lost events change the timing at most, never the outcome.
-- The employee write path adds no token and no bypass: the one credential stays with the executor's installation.
+- The employee write path adds no token and no bypass: the one credential, of the agent's one existing GitHub App `dfx-agent`, stays with the hub, and each of its writes has its own operation scope.
 - Until step 4 nothing changes for any repository, person or session.
 
 ## Open points and handoffs

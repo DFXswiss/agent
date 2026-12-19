@@ -46,7 +46,9 @@ malformed or missing `owner_id`); only the list clears the device's change notic
 to the time it read (it shows every record of the owner).
 
 After a committed change the noticed devices get `credentials {owner_id}`; a write or delete by the caller's agent
-writes the account notification `credential_changed` (target `claude_subscription`).
+writes the account notification `credential_changed` (target `claude_subscription`). A stored or removed further
+subscription keeps, in its transaction, the open decision of the sessions it concerns, which the hub makes right after
+the answer (`_decide_again`, `agent_hub.models.pending`, ADR-1191 section 4).
 """
 
 from __future__ import annotations
@@ -70,12 +72,13 @@ from agent_hub.errors import HubError
 from agent_hub.features import MULTI_AGENT, URGENCY_QUOTA_PAUSE, WORKSPACE_USAGE
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
-from agent_hub.models import occasions
+from agent_hub.models import pending
 from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs import rights
 from agent_hub.orgs.logs import platform_state
 from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.requests.store import authorizes_write
+from agent_hub.sessions.effects import Effects
 from agent_hub.subscriptions import hours, refusals, store, summary, tokens, usage
 from agent_hub.urgency import store as urgency
 from agent_hub.workgroups.routes import path_id
@@ -146,13 +149,14 @@ async def _after(context: HubContext, change: records.Change, owner: UUID, accou
     await publish_rows_async(context, account)
 
 
-async def _decide_again(context: HubContext, owner: UUID, record_id: UUID) -> None:
+def _decide_again(connection: Any, effects: Effects, owner: UUID, record_id: UUID, now: datetime) -> None:
     """A further subscription was stored or removed: the hub decides the model access again for the sessions on it,
-    of its owner and those that wait where it is released (ADR-818 section 6; `agent_hub.models.occasions.credential`).
-    The record carries the sealed use, so this is also the occasion of a release that changed (ADR-788 section 4).
-    Called after the commit of the record's write, in a transaction of its own: the write holds the lock of the audit
-    chain, and a decision locks task rows first (`occasions.credential_stored`)."""
-    await asyncio.to_thread(occasions.credential_stored, context, owner, KIND, context.clock(), record=record_id)
+    of its owner and those that wait where it is released (ADR-818 section 6;
+    `agent_hub.models.occasions.credential_sessions`). The record carries the sealed use, so this is also the occasion
+    of a release that changed (ADR-788 section 4). The record's transaction keeps the open decision, which the hub
+    makes right after the answer (`agent_hub.models.pending`): the write holds the lock of the audit chain, and a
+    decision locks task rows first."""
+    pending.credential(connection, effects, owner, KIND, now, record=record_id)
 
 
 def _primary(connection: Any, record_id: UUID) -> bool:
@@ -313,6 +317,7 @@ async def get_subscription_limits(
 @router.put("/v1/subscriptions/{id}", auth="browser", right="user", max_body=EVENT_BATCH_BYTES)
 async def put_subscription(context: Context, principal: CurrentPrincipal, id: str, body: PutBody) -> dict[str, Any]:
     user, record_id, now = user_id(principal), _path(id, write=True), context.clock()
+    effects = Effects()
 
     def work(connection: Any) -> tuple[records.Change, list[Notification]]:
         if _primary(connection, record_id):
@@ -331,17 +336,19 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
         if body.use is not None:
             store.set_use(connection, record_id, user, pool=body.use.pool, orgs=list(body.use.orgs), now=now)
         account = account_change(connection, user, "credential_changed", now, target=KIND)
+        _decide_again(connection, effects, user, record_id, now)
         return change, account
 
     change, account = await _in_transaction(context, work)
     await _after(context, change, user, account)
-    await _decide_again(context, user, record_id)
+    effects.flush()
     return {"version": change.version}
 
 
 @router.delete("/v1/subscriptions/{id}", auth="browser", right="user")
 async def delete_subscription(context: Context, principal: CurrentPrincipal, id: str) -> dict[str, Any]:
     user, record_id, now = user_id(principal), _path(id), context.clock()
+    effects = Effects()
 
     def work(connection: Any) -> tuple[records.Change, list[Notification]]:
         identity = store.own(connection, record_id, user)
@@ -350,11 +357,12 @@ async def delete_subscription(context: Context, principal: CurrentPrincipal, id:
             connection, identity, actor=actor, now=now, root_key=context.config.platform_root_key
         )
         account = account_change(connection, user, "credential_changed", now, target=KIND)
+        _decide_again(connection, effects, user, record_id, now)
         return change, account
 
     change, account = await _in_transaction(context, work)
     await _after(context, change, user, account)
-    await _decide_again(context, user, record_id)
+    effects.flush()
     return {}
 
 
@@ -417,6 +425,7 @@ async def put_device_subscription(
 ) -> dict[str, Any]:
     device, record_id, now = device_id(principal), _path(id, write=True), context.clock()
     owner_id = UUID(body.owner_id)
+    effects = Effects()
 
     def work(connection: Any) -> records.Change:
         if body.request_id is None:
@@ -441,9 +450,10 @@ async def put_device_subscription(
             root_key=context.config.platform_root_key,
             kind=KIND,
         )
+        _decide_again(connection, effects, owner_id, record_id, now)
         return change
 
     change = await _in_transaction(context, work)
     await _after(context, change, owner_id, [])
-    await _decide_again(context, owner_id, record_id)
+    effects.flush()
     return {"version": change.version}
